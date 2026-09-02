@@ -3,6 +3,7 @@
 mod agent;
 mod history;
 mod model;
+mod repository;
 mod tools;
 
 pub use agent::{
@@ -15,4 +16,5 @@ pub use history::{
 pub use model::{
     Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
 };
+pub use repository::{RepositoryBinding, RepositoryError, RepositoryPath};
 pub use tools::{NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolResult};

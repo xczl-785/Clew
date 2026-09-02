@@ -5,25 +5,25 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1.3-repository-binding-design` |
+| State | `m1.3-repository-binding-implemented-awaiting-review` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 固定 M1.3 RepositoryBinding 的根目录、路径解析和拒绝语义 |
-| Current exit condition | 正常相对路径、绝对路径、`..` 与符号链接逃逸都有明确且可测试的处理结果 |
-| Post-exit disposition | 先实现 RepositoryBinding，再在其上实现三个只读工具和完整 R1 闭环 |
+| Downstream target | 学习者走查 RepositoryBinding 的准入、词法拒绝、规范化与根内复验顺序 |
+| Current exit condition | 学习者能够解释每类路径为何允许、返回 `NotFound` 或返回越界错误，以及当前 TOCTOU 边界 |
+| Post-exit disposition | 进入三个只读工具的参数、输出上限和错误语义设计，再完成真实 R1 与 `ask`/`trace` 命令 |
 
 ## Phase
 
-`design / M1.3 RepositoryBinding`
+`implementation / M1.3 RepositoryBinding review`
 
-M1.2 已实现、测试并完成学习者走查。M1.3 从 RepositoryBinding 的安全边界开始，不先实现具体文件工具。
+M1.3 RepositoryBinding 已实现并通过聚焦测试，等待学习者按测试场景走查。真实工具和命令入口尚未实现。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 设计 M1.3 的 RepositoryBinding：固定仓库根目录何时规范化、工具相对路径如何解析，以及绝对路径、`..` 和符号链接越界分别返回什么稳定错误；先用正常读取和逃逸反例建立测试，再实现文件访问。
+> 走查 `tests/repository_binding.rs`：确认 Binding 先规范化有效根目录；请求路径先拒绝绝对路径和 `..`，再解析实际目标；不存在目标与符号链接越界得到不同错误。
 
-本节只决定 RepositoryBinding 的所有权和路径边界，不同时展开三个工具的输出格式、注册分发或 M1.4 的完整生命周期 ID。
+第一版不声称防御另一个进程在路径复验与打开之间实施的对抗性符号链接替换；若威胁模型以后扩大，再引入基于目录句柄或 capability 的访问。M1.3 同时建立 `ask` 与 `trace` 两个命令视图，保证用户输入输出与观测事件分离；当前仍不展开三个工具的输出格式、注册分发或 M1.4 的完整生命周期 ID。
 
 ## Completed
 
@@ -41,6 +41,7 @@ M1.2 已实现、测试并完成学习者走查。M1.3 从 RepositoryBinding 的
 - 实现由 Agent 产生的最小确定性 TraceEvent 和可运行示例；覆盖正常闭环、工具失败继续、模型失败和 History 拒绝。
 - 学习者完成 M1.2 走查并运行示例，确认 Call/Output、失败继续和 Trace 语义。
 - 增加独立 ProviderCallId：ScriptedModel 提供供应商身份，Agent 生成并绑定内部 CallId，History 保存映射；重复 ProviderCallId 不会复用内部 CallId。
+- 实现 RepositoryBinding、RepositoryPath 和稳定 RepositoryError；聚焦测试覆盖有效/无效根目录、正常路径、绝对路径、`..`、不存在目标及根内外真实符号链接。
 
 ## Accepted decisions
 
@@ -60,6 +61,9 @@ M1.2 已实现、测试并完成学习者走查。M1.3 从 RepositoryBinding 的
 - CallId 只表达 Call/Output 关联，不能作为事件顺序；ProviderCallId 由 Model adapter 提供并保存在 Call 中，不被信任为内部或跨 Step 唯一身份。
 - History 保存 Model 可见事实，Trace 保存操作者可见执行过程；最小 Trace 不复制参数、工具正文或诊断，也不回流给 Model。
 - History 拒绝 Call 时不执行工具；拒绝 Output 时不继续请求 Model。两者作为 Harness 一致性错误终止 Turn，并由 Trace 记录拒绝位置。
+- Repository Binding 创建时规范化一个必须存在的目录；工具路径必须相对且不含 `..`，符号链接解析后仍须位于根内。根内链接允许，根外链接拒绝，不存在目标返回 `NotFound`。
+- M1 路径安全不覆盖对抗性并发替换路径组件的 TOCTOU；扩大到主动恶意仓库前需改用目录句柄或 capability 访问。
+- 从 M1.3 开始提供 `ask` 和 `trace` 两个独立命令视图：用户视图不显示 Trace，操作者视图不回显问题、工具正文、最终回答或模型诊断；M1 中二者分别运行同一确定性场景。
 
 ## M1 incremental slices
 
@@ -70,7 +74,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
 | M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
 | M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
-| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `in progress / repository design` |
+| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `in progress / repository review` |
 | M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `pending` |
 
 后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
@@ -84,7 +88,8 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.1 输入与终止语义 | `accepted` | 无 | 已确认正常最终文本、结构化 ModelError 和不自动重试 |
 | M1.1 最小 Rust 边界 | `accepted` | 无 | 已通过代码与测试走查，解释 Model、Agent 和 Interface 的责任 |
 | M1.2 Call/Output 与 History 规则 | `accepted` | 无 | 已通过代码、测试和 Trace 走查；ProviderCallId 与内部 CallId 的边界已有反例测试 |
-| M1.3 RepositoryBinding 路径安全 | `in-review` | M1.3 repository 实现 | 固定正常路径、绝对路径、`..` 和符号链接逃逸语义 |
+| M1.3 RepositoryBinding 路径安全 | `accepted` | 无 | 已固定根目录准入、相对路径、`..`、根内外符号链接、`NotFound` 和 M1 TOCTOU 威胁边界 |
+| M1.3 RepositoryBinding 实现 | `awaiting-review` | M1.3 tools | 聚焦测试已通过；学习者解释解析顺序、错误分类和 TOCTOU 边界 |
 | M1.3 工具与输出上限 | `deferred` | M1.3 tools | RepositoryBinding 通过后进入设计 |
 | M1.4 完整生命周期 ID、trace 后端与步骤上限 | `deferred` | M1.4 | 完整 R1 通过后进入设计 |
 
