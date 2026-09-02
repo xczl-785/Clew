@@ -1,6 +1,7 @@
 use codebase_agent::{
     Agent, AgentLimits, AgentLimitsError, ModelResponse, ProviderCallId, ScriptedModel,
-    ScriptedTool, ToolCallIntent, ToolResult, TraceEvent, TurnError, TurnFailureKind,
+    ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError,
+    TurnFailureKind,
 };
 
 fn tool_call(provider_id: &str) -> ModelResponse {
@@ -19,7 +20,8 @@ fn a_final_answer_on_the_last_allowed_model_request_completes_the_turn() {
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("evidence"));
     let limits = AgentLimits::new(2).unwrap();
-    let mut agent = Agent::with_tool_executor(model, tool, limits);
+    let identity = SessionIdentity::new("test-thread", "exact-limit-session").unwrap();
+    let mut agent = Agent::with_tool_executor(model, tool, limits, identity);
 
     let answer = agent
         .run_turn("finish exactly at the limit")
@@ -38,7 +40,8 @@ fn exceeding_the_budget_fails_before_another_model_request() {
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("first output"));
     let limits = AgentLimits::new(2).unwrap();
-    let mut agent = Agent::with_tool_executor(model, tool, limits);
+    let identity = SessionIdentity::new("test-thread", "exceeded-limit-session").unwrap();
+    let mut agent = Agent::with_tool_executor(model, tool, limits, identity);
 
     let error = agent
         .run_turn("keep calling tools")
@@ -49,12 +52,19 @@ fn exceeding_the_budget_fails_before_another_model_request() {
         TurnError::ModelRequestLimitExceeded { limit: 2, used: 2 }
     );
     assert!(matches!(
-        &agent.trace_events()[agent.trace_events().len() - 2..],
+        agent
+            .trace_records()
+            .iter()
+            .rev()
+            .take(2)
+            .map(|record| record.event())
+            .collect::<Vec<_>>()
+            .as_slice(),
         [
-            TraceEvent::ModelRequestLimitReached { limit: 2, used: 2 },
             TraceEvent::TurnFailed {
                 kind: TurnFailureKind::ModelRequestLimit
-            }
+            },
+            TraceEvent::ModelRequestLimitReached { limit: 2, used: 2 }
         ]
     ));
 

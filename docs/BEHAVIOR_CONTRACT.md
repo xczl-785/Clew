@@ -38,6 +38,8 @@ Question：需要通过代码证据回答的问题
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
 - **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
 
+ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并且不得为空；Agent 在 Session 内生成单调递增的 TurnId，在每个 Turn 内从 1 开始生成 StepId。CallId 继续由 Agent 在 Session 运行范围内生成。任何单独 ID 都不被解释为全局事件顺序。
+
 ## Normal turn loop
 
 ```text
@@ -138,10 +140,12 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 ### Minimal trace boundary
 
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
+- Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。
+- Turn 开始、完成和 Turn 级失败不冒充某个 Step；模型请求/结果、Call、工具和 History 操作携带产生它们的 StepId。StepId 在每个 Turn 内从 1 重新开始。
 - 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
 - 模型请求预算耗尽时，Trace 记录 `ModelRequestLimitReached { limit, used }`，随后记录预算类型的 `TurnFailed`；History 只保留此前真实发生的消息、Call 和 Output。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
-- 最小 Trace 不复制工具参数、工具正文或模型诊断。时间戳、完整生命周期 ID、外部日志后端和持久化属于后续可靠性门禁。
+- 最小 Trace 不复制工具参数、工具正文或模型诊断。M1 以内存 TraceRecord 作为当前运行事实，并通过 CLI 投影为 JSONL；时间戳、外部日志后端和持久化属于后续基础设施，不是 Harness 执行语义的事实来源。
 
 ## Acceptance scenarios
 

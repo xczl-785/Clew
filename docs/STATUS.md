@@ -5,25 +5,27 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1.4-lifecycle-identities-implementation` |
+| State | `m1-completed` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 为每条 TraceRecord 建立 Thread/Session/Turn/Step 身份与独立事件顺序 |
-| Current exit condition | 正常和失败 Trace 都能按作用域关联，且不再借 CallId 或 Vec 位置表达事件顺序 |
-| Post-exit disposition | 进入可替换 TraceSink 及其失败策略设计 |
+| Downstream target | M2 真实模型接入前的 Provider、凭据、网络失败、超时和重试语义设计 |
+| Current exit condition | M1 已完成；没有仍阻塞 M1 的决定 |
+| Post-exit disposition | 保持当前确定性基线，下一工作单元从 M2 的真实 Model adapter 契约开始 |
 
 ## Phase
 
-`implementation / M1.4b lifecycle identities`
+`completed / M1 deterministic harness`
 
-学习者已确认 M1.4a：显式、正数的 `max_model_requests_per_turn`，不存在隐含通用默认值。固定 R1 配置为恰好需要的 3 次模型请求；聚焦测试覆盖刚好完成、超限前保留完整 Call/Output 和零预算拒绝。当前进入已确认的分层生命周期身份实现。
+M1 已离线、确定性地跑通 `search_text -> read_file -> answer`。路径边界、Call/Output 因果关系、工具失败继续、模型请求预算、Thread/Session/Turn/Step 生命周期身份和独立事件顺序均有自动化证据；`ask` 与 `trace` 视图保持隔离。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 先用正常 R1 和预算耗尽反例固定 TraceRecord 的 Thread/Session/Turn/Step 作用域与 `event_sequence`，再迁移现有 TraceEvent。
+> 在进入 M2 实现前，先确定首个真实 Provider 的认证方式，并设计网络错误、超时和重试语义；在该决定完成前保持 Model 契约和确定性测试基线不变。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
+
+TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness 主线语义；内存记录与 CLI JSONL 是 M1 的验证载体。外部 TraceSink、文件/异步投递、OpenTelemetry 和投递失败策略属于可替换基础设施，当前没有第二个真实消费者，不作为 M1 门禁。
 
 ## Completed
 
@@ -44,6 +46,8 @@
 - 实现 RepositoryBinding、RepositoryPath 和稳定 RepositoryError；聚焦测试覆盖有效/无效根目录、正常路径、绝对路径、`..`、不存在目标及根内外真实符号链接。
 - 实现有界 `read_file`、`search_text`、`list_files` 和 ToolRegistry；固定敏感路径、二进制、大文件、数量与 32 KiB 输出边界。
 - 在真实 Rust fixture 上跑通 `search_text -> read_file -> answer`，并增加输出互斥的 `ask` 与 JSONL `trace` 命令。
+- 实现 ThreadId、SessionId、TurnId、StepId、EventSequence 和 TraceRecord；正常与失败路径证明 ID 表达归属、事件序号表达顺序。
+- 完成 M1 可靠性门禁；将外部 Trace 投递明确归为后续基础设施，而不是当前 Harness 语义。
 
 ## Accepted decisions
 
@@ -66,6 +70,8 @@
 - Repository Binding 创建时规范化一个必须存在的目录；工具路径必须相对且不含 `..`，符号链接解析后仍须位于根内。根内链接允许，根外链接拒绝，不存在目标返回 `NotFound`。
 - M1 路径安全不覆盖对抗性并发替换路径组件的 TOCTOU；扩大到主动恶意仓库前需改用目录句柄或 capability 访问。
 - 从 M1.3 开始提供 `ask` 和 `trace` 两个独立命令视图：用户视图不显示 Trace，操作者视图不回显问题、工具正文、最终回答或模型诊断；M1 中二者分别运行同一确定性场景。
+- ThreadId/SessionId 由 composition root 提供；Agent 在 Session 内生成 TurnId 和 EventSequence，在每个 Turn 内生成 StepId。生命周期 ID 表达归属，EventSequence 表达事件顺序。
+- Trace 的事件语义和生命周期归属是 Harness 主线；外部 TraceSink 只是可替换输出基础设施，在出现真实消费者前不为它建立 M1 抽象和失败策略。
 
 ## M1 incremental slices
 
@@ -77,7 +83,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
 | M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
 | M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `completed` |
-| M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `in progress / lifecycle identities` |
+| M1.4 可靠性门禁 | 路径逃逸、历史不一致、模型请求上限、完整生命周期标识和可审计 trace | 正常、对抗和失败测试全部通过 | `completed` |
 
 后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
 
@@ -97,8 +103,8 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.4a 模型请求预算语义 | `accepted` | 无 | 明确限制每 Turn 的 Model::sample 次数，不将其误称为工具、耗时或循环限制 |
 | M1.4a 模型请求预算实现 | `accepted` | 无 | 29 个测试与 Clippy 通过；学习者确认继续并要求单独提交 |
 | M1.4b 生命周期 ID 语义 | `accepted` | 无 | Thread/Session 由上层提供；Turn/Step/Call 由 Agent 生成；事件顺序独立表达 |
-| M1.4b 生命周期 ID 实现 | `in-progress` | M1.4c | 正常与失败 TraceRecord 作用域测试通过 |
-| M1.4c TraceSink | `deferred` | M1.4c | 生命周期 ID 实现并走查后进入失败策略设计 |
+| M1.4b 生命周期 ID 实现 | `accepted` | 无 | 生命周期聚焦测试与完整回归通过；学习者确认作用域语义 |
+| M1.4c 外部 Trace 投递 | `deferred` | 无 | 它是基础设施而非 Harness 主线；出现文件、OpenTelemetry 等真实消费者时再决定接口和失败策略 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 
@@ -116,5 +122,6 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | `search_text` 使用库还是调用 `rg` | 第一版库实现，后续把 `rg` 作为适配器 | M1.3 工具设计 |
 | 符号链接全部拒绝还是解析后复验 | 优先解析后复验，但必须先固定跨平台反例 | M1.3 repository 设计 |
 | DeepSeek、OpenAI 登录或 API 接入 | M1 全程离线；真实 Provider 属于后续里程碑 | M2 |
+| 外部 TraceSink、OpenTelemetry 和投递失败策略 | 保留内存 TraceRecord 为 Harness 事实；出现第二个真实输出目标时再增加薄适配器 | M3 或产品化观测需求出现时 |
 
 本文件只保存仍会影响下一动作的过程事实。决定被接受后，应写回对应稳定文档；过期状态直接替换，不追加聊天式历史。

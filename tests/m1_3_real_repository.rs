@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
-    ScriptedModel, ToolCallIntent, ToolOutcome, ToolRegistry, TraceEvent,
+    ScriptedModel, SessionIdentity, ToolCallIntent, ToolOutcome, ToolRegistry, TraceEvent,
 };
 use serde_json::Value;
 
@@ -26,15 +26,16 @@ fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
     let tools = ToolRegistry::new(RepositoryBinding::new(fixture).unwrap());
-    let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(3).unwrap());
+    let identity = SessionIdentity::new("r1-thread", "r1-test-session").unwrap();
+    let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(3).unwrap(), identity);
 
     let result = agent.run_turn(question).expect("R1 should complete");
 
     assert_eq!(result.content(), answer);
     let tool_finishes = agent
-        .trace_events()
+        .trace_records()
         .iter()
-        .filter_map(|event| match event {
+        .filter_map(|record| match record.event() {
             TraceEvent::ToolFinished { outcome, .. } => Some(*outcome),
             _ => None,
         })

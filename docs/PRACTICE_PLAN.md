@@ -61,6 +61,8 @@ Step 3 → 最终回答
 
 完成标准：离线、确定性地完成“搜索—读取—回答”闭环，并通过路径与因果测试。
 
+M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺序，只以内存记录和 CLI JSONL 作为验证载体；文件写入、异步投递、OpenTelemetry 和其他外部 Trace 后端不属于本里程碑。
+
 ## Milestone 2：真实模型
 
 保留内部 Model 契约，接入一个真实 Tool Calling API：

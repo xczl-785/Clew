@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use serde_json::Value;
+
 const QUESTION: &str = "这个程序的可执行入口在哪里，它直接调用哪个函数？";
 const ANSWER: &str = "可执行入口是 src/main.rs:5 的 main；它在 src/main.rs:7 直接调用 app::run()。";
 
@@ -36,4 +38,15 @@ fn trace_contains_events_and_status_but_no_user_or_tool_content() {
     assert!(!stdout.contains(ANSWER));
     assert!(!stdout.contains("fn main() {"));
     assert!(output.stderr.is_empty());
+
+    let records = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(records[0]["event_sequence"], 1);
+    assert_eq!(records[0]["thread_id"], "m1-r1-thread");
+    assert_eq!(records[0]["session_id"], "m1-r1-session");
+    assert_eq!(records[0]["turn_id"], 1);
+    assert_eq!(records[0]["step_id"], Value::Null);
+    assert_eq!(records[1]["step_id"], 1);
 }

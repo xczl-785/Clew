@@ -1,6 +1,6 @@
 use codebase_agent::{
-    Agent, AgentLimits, ModelError, ModelErrorKind, ScriptedModel, TraceEvent, TurnError,
-    TurnFailureKind,
+    Agent, AgentLimits, ModelError, ModelErrorKind, ScriptedModel, SessionIdentity, TraceEvent,
+    TurnError, TurnFailureKind,
 };
 
 #[test]
@@ -8,7 +8,8 @@ fn agent_returns_the_models_final_answer() {
     let question = "这个项目做什么？";
     let expected_answer = "这是一个代码理解 Agent。";
     let model = ScriptedModel::respond_with(expected_answer);
-    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap());
+    let identity = SessionIdentity::new("test-thread", "success-session").unwrap();
+    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
 
     let answer = agent
         .run_turn(question)
@@ -27,7 +28,8 @@ fn agent_classifies_model_failure_and_preserves_diagnostics() {
         ModelErrorKind::Unavailable,
         "connection reset by peer",
     ));
-    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap());
+    let identity = SessionIdentity::new("test-thread", "failure-session").unwrap();
+    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
 
     let error = agent
         .run_turn(question)
@@ -41,8 +43,12 @@ fn agent_classifies_model_failure_and_preserves_diagnostics() {
         }
     );
     assert_eq!(
-        agent.trace_events(),
-        &[
+        agent
+            .trace_records()
+            .iter()
+            .map(|record| record.event().clone())
+            .collect::<Vec<_>>(),
+        [
             TraceEvent::TurnStarted,
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelFailed {
@@ -53,6 +59,12 @@ fn agent_classifies_model_failure_and_preserves_diagnostics() {
             },
         ]
     );
+    let records = agent.trace_records();
+    assert!(records.iter().all(|record| record.turn_id().value() == 1));
+    assert_eq!(records[0].step_id(), None);
+    assert_eq!(records[1].step_id().unwrap().value(), 1);
+    assert_eq!(records[2].step_id().unwrap().value(), 1);
+    assert_eq!(records[3].step_id(), None);
 
     let model = agent.into_model();
     assert_eq!(model.received_questions(), &[question]);

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use codebase_agent::{
     Agent, AgentLimits, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel,
-    ToolCallIntent, ToolRegistry, TraceEvent, TurnError,
+    SessionIdentity, ToolCallIntent, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -54,7 +54,9 @@ fn run() -> Result<(), String> {
     ]);
     let tools = ToolRegistry::new(repository);
     let limits = AgentLimits::new(3).expect("the fixed R1 request budget must be valid");
-    let mut agent = Agent::with_tool_executor(model, tools, limits);
+    let identity = SessionIdentity::new("m1-r1-thread", "m1-r1-session")
+        .expect("the fixed R1 lifecycle identity must be valid");
+    let mut agent = Agent::with_tool_executor(model, tools, limits, identity);
     let result = agent.run_turn(question);
 
     match view {
@@ -63,8 +65,8 @@ fn run() -> Result<(), String> {
             Err(error) => return Err(user_error(error)),
         },
         "trace" => {
-            for event in agent.trace_events() {
-                println!("{}", trace_json(event));
+            for record in agent.trace_records() {
+                println!("{}", trace_json(record));
             }
             println!(
                 "{}",
@@ -86,8 +88,8 @@ fn user_error(error: TurnError) -> String {
     }
 }
 
-fn trace_json(event: &TraceEvent) -> Value {
-    match event {
+fn trace_json(record: &TraceRecord) -> Value {
+    let mut value = match record.event() {
         TraceEvent::TurnStarted => json!({ "event": "turn_started" }),
         TraceEvent::ModelRequested { history_len } => {
             json!({ "event": "model_requested", "history_len": history_len })
@@ -139,5 +141,23 @@ fn trace_json(event: &TraceEvent) -> Value {
         TraceEvent::TurnFailed { kind } => {
             json!({ "event": "turn_failed", "kind": format!("{kind:?}") })
         }
-    }
+    };
+    let object = value
+        .as_object_mut()
+        .expect("trace event JSON must be an object");
+    object.insert(
+        "event_sequence".to_owned(),
+        json!(record.event_sequence().value()),
+    );
+    object.insert("thread_id".to_owned(), json!(record.thread_id().as_str()));
+    object.insert("session_id".to_owned(), json!(record.session_id().as_str()));
+    object.insert("turn_id".to_owned(), json!(record.turn_id().value()));
+    object.insert(
+        "step_id".to_owned(),
+        record
+            .step_id()
+            .map(|step_id| json!(step_id.value()))
+            .unwrap_or(Value::Null),
+    );
+    value
 }

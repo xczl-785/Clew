@@ -7,8 +7,9 @@ mod repository;
 mod tools;
 
 pub use agent::{
-    Agent, AgentLimits, AgentLimitsError, FinalAnswer, HistoryOperation, ToolOutcome, TraceEvent,
-    TurnError, TurnFailureKind,
+    Agent, AgentLimits, AgentLimitsError, EventSequence, FinalAnswer, HistoryOperation, SessionId,
+    SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome, TraceEvent, TraceRecord,
+    TurnError, TurnFailureKind, TurnId,
 };
 pub use history::{
     CallId, FunctionCall, FunctionCallOutput, HistoryEntry, HistoryError, InMemoryHistory,

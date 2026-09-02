@@ -25,6 +25,8 @@
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
 - 生成最小结构化 TraceEvent；Trace 是执行投影，不是 Model 可见 History。
+- 将 TraceEvent 包装为带完整生命周期作用域和独立事件序号的 TraceRecord。
+- 在内存中保留当前 Turn 的 TraceRecord，供测试和 Interface 投影；外部观测库不拥有 Harness 的事件语义或生命周期 ID。
 
 不拥有具体文件读取、模型 HTTP 或 CLI 渲染。
 
@@ -130,6 +132,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 模型协议转换和供应商调用身份 | model |
 | Call/Output 历史关系 | history |
 | 执行事件的产生顺序 | agent |
+| ThreadId/SessionId 的提供 | 创建或恢复相应生命周期的 composition root；Agent 只校验并持有 |
+| TurnId/StepId/EventSequence 的生成 | agent；分别按 Session、Turn、Session 作用域递增 |
 | CLI 表现 | interface |
 
 重复状态只允许是可重建投影，不得形成两个可独立修改的事实来源。
@@ -149,6 +153,7 @@ CodebaseAgent 不加入 Codex workspace：
 
 - 真实模型供应商；
 - JSONL、SQLite 或其他历史存储；
+- `tracing`、OpenTelemetry 或其他外部 Trace 输出适配器；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - TUI、Desktop、IDE 或 Server；
 - 并行工具、取消和 Subagent。

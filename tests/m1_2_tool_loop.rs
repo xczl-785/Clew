@@ -1,7 +1,11 @@
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool,
-    ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
+    SessionIdentity, ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
 };
+
+fn identity(session_id: &str) -> SessionIdentity {
+    SessionIdentity::new("test-thread", session_id).unwrap()
+}
 
 #[test]
 fn agent_records_call_before_output_and_samples_again() {
@@ -18,7 +22,12 @@ fn agent_records_call_before_output_and_samples_again() {
         ModelResponse::final_text(expected_answer),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("fn main() {}"));
-    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(2).unwrap());
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2).unwrap(),
+        identity("successful-loop"),
+    );
 
     let answer = agent
         .run_turn(question)
@@ -26,7 +35,7 @@ fn agent_records_call_before_output_and_samples_again() {
 
     assert_eq!(answer.content(), expected_answer);
 
-    let call_id = match &agent.trace_events()[3] {
+    let call_id = match agent.trace_records()[3].event() {
         TraceEvent::CallIdAllocated {
             call_id,
             provider_call_id: recorded_provider_call_id,
@@ -38,8 +47,12 @@ fn agent_records_call_before_output_and_samples_again() {
     };
     assert_eq!(call_id.value(), 1);
     assert_eq!(
-        agent.trace_events(),
-        &[
+        agent
+            .trace_records()
+            .iter()
+            .map(|record| record.event().clone())
+            .collect::<Vec<_>>(),
+        [
             TraceEvent::TurnStarted,
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelReturnedToolIntent {
@@ -114,7 +127,12 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
         ModelResponse::final_text(expected_answer),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::failure("file not found"));
-    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(2).unwrap());
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2).unwrap(),
+        identity("recoverable-failure"),
+    );
 
     let answer = agent
         .run_turn(question)
@@ -122,16 +140,16 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
 
     assert_eq!(answer.content(), expected_answer);
 
-    assert!(agent.trace_events().iter().any(|event| matches!(
-        event,
+    assert!(agent.trace_records().iter().any(|record| matches!(
+        record.event(),
         TraceEvent::ToolFinished {
             call_id,
             outcome: ToolOutcome::Failure,
         } if call_id.value() == 1
     )));
     assert!(matches!(
-        agent.trace_events().last(),
-        Some(TraceEvent::TurnCompleted)
+        agent.trace_records().last().map(|record| record.event()),
+        Some(&TraceEvent::TurnCompleted)
     ));
 
     let (model, _, history) = agent.into_parts();
@@ -164,7 +182,12 @@ fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
         ModelResponse::final_text("done"),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("first"));
-    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(3).unwrap());
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(3).unwrap(),
+        identity("repeated-provider-id"),
+    );
 
     agent
         .run_turn("读取两个文件")
