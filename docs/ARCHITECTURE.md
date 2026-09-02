@@ -21,6 +21,7 @@
 - StepContext 捕获；
 - 继续、完成、失败和以后取消的判断；
 - 接受工具意图后生成内部 CallId；
+- 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
 - 生成最小结构化 TraceEvent；Trace 是执行投影，不是 Model 可见 History。
 
@@ -57,7 +58,7 @@
 - ScriptedModel；
 - 后续真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
-- 后续真实供应商调用身份的保留和协议回传；供应商身份不替代内部 CallId。
+- 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
@@ -66,6 +67,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 拥有：
 
 - 用户消息、助手消息、FunctionCall 和 FunctionCallOutput 等历史事实；
+- 在 FunctionCall 中保存内部 CallId 与 ProviderCallId 的既定映射；
 - Call/Output 因果一致性；
 - 校验内部 CallId 的唯一性和引用关系，但不生成 CallId；
 - 第一版内存历史；
@@ -119,6 +121,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
 | 内部 CallId 的生成 | agent |
+| ProviderCallId 的捕获与协议回传 | model |
+| 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
 | 工具身份、Schema 和 Handler | tools |
 | 模型协议转换和供应商调用身份 | model |
 | Call/Output 历史关系 | history |

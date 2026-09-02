@@ -1,4 +1,6 @@
-use crate::history::{CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory};
+use crate::history::{
+    CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory, ProviderCallId,
+};
 use crate::model::{Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse};
 use crate::tools::{NoTools, ToolExecutor};
 
@@ -55,6 +57,7 @@ pub enum TraceEvent {
     },
     CallIdAllocated {
         call_id: CallId,
+        provider_call_id: ProviderCallId,
     },
     CallRecorded {
         call_id: CallId,
@@ -162,14 +165,16 @@ where
                     return Ok(FinalAnswer { content });
                 }
                 ModelResponse::ToolCall(intent) => {
-                    let (tool_name, arguments) = intent.into_parts();
+                    let (provider_call_id, tool_name, arguments) = intent.into_parts();
                     self.trace_events.push(TraceEvent::ModelReturnedToolIntent {
                         tool_name: tool_name.clone(),
                     });
                     let call_id = self.allocate_call_id();
-                    self.trace_events
-                        .push(TraceEvent::CallIdAllocated { call_id });
-                    let call = FunctionCall::new(call_id, tool_name, arguments);
+                    self.trace_events.push(TraceEvent::CallIdAllocated {
+                        call_id,
+                        provider_call_id: provider_call_id.clone(),
+                    });
+                    let call = FunctionCall::new(call_id, provider_call_id, tool_name, arguments);
 
                     if let Err(error) = self.history.append_call(call.clone()) {
                         return Err(self.fail_for_history(HistoryOperation::RecordCall, error));
@@ -237,7 +242,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{Agent, HistoryOperation, TraceEvent, TurnError, TurnFailureKind};
-    use crate::history::{CallId, FunctionCall, HistoryError, InMemoryHistory};
+    use crate::history::{CallId, FunctionCall, HistoryError, InMemoryHistory, ProviderCallId};
     use crate::model::{ModelResponse, ScriptedModel, ToolCallIntent};
     use crate::tools::{ScriptedTool, ToolResult};
 
@@ -245,9 +250,15 @@ mod tests {
     fn history_rejection_fails_closed_before_the_tool_runs() {
         let mut history = InMemoryHistory::new();
         history
-            .append_call(FunctionCall::new(CallId::new(1), "existing_call", "{}"))
+            .append_call(FunctionCall::new(
+                CallId::new(1),
+                ProviderCallId::new("existing-provider-call"),
+                "existing_call",
+                "{}",
+            ))
             .expect("test setup should contain call id 1");
         let model = ScriptedModel::from_responses([ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("provider-call-1"),
             "read_file",
             r#"{"path":"src/main.rs"}"#,
         ))]);

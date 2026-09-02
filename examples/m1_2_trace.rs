@@ -1,10 +1,11 @@
 use codebase_agent::{
-    Agent, ModelResponse, ScriptedModel, ScriptedTool, ToolCallIntent, ToolResult,
+    Agent, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool, ToolCallIntent, ToolResult,
 };
 
 fn main() {
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("scripted-call-missing-file"),
             "read_file",
             r#"{"path":"src/missing.rs"}"#,
         )),

@@ -13,9 +13,23 @@ impl CallId {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProviderCallId(String);
+
+impl ProviderCallId {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionCall {
     id: CallId,
+    provider_call_id: ProviderCallId,
     tool_name: String,
     arguments: String,
 }
@@ -23,11 +37,13 @@ pub struct FunctionCall {
 impl FunctionCall {
     pub(crate) fn new(
         id: CallId,
+        provider_call_id: ProviderCallId,
         tool_name: impl Into<String>,
         arguments: impl Into<String>,
     ) -> Self {
         Self {
             id,
+            provider_call_id,
             tool_name: tool_name.into(),
             arguments: arguments.into(),
         }
@@ -35,6 +51,10 @@ impl FunctionCall {
 
     pub fn id(&self) -> CallId {
         self.id
+    }
+
+    pub fn provider_call_id(&self) -> &ProviderCallId {
+        &self.provider_call_id
     }
 
     pub fn tool_name(&self) -> &str {
@@ -154,7 +174,9 @@ impl Default for InMemoryHistory {
 
 #[cfg(test)]
 mod tests {
-    use super::{CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory};
+    use super::{
+        CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory, ProviderCallId,
+    };
 
     #[test]
     fn rejects_an_output_without_a_recorded_call() {
@@ -170,7 +192,12 @@ mod tests {
     #[test]
     fn rejects_a_duplicate_call_id() {
         let mut history = InMemoryHistory::new();
-        let call = FunctionCall::new(CallId::new(1), "read_file", r#"{"path":"src/main.rs"}"#);
+        let call = FunctionCall::new(
+            CallId::new(1),
+            ProviderCallId::new("provider-call-1"),
+            "read_file",
+            r#"{"path":"src/main.rs"}"#,
+        );
 
         history
             .append_call(call.clone())

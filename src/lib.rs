@@ -10,6 +10,7 @@ pub use agent::{
 };
 pub use history::{
     CallId, FunctionCall, FunctionCallOutput, HistoryEntry, HistoryError, InMemoryHistory,
+    ProviderCallId,
 };
 pub use model::{
     Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,

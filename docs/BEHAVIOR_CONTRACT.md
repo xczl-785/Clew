@@ -27,7 +27,7 @@ Question：需要通过代码证据回答的问题
 - **Session**：Thread 在当前进程中的运行体，持有 Repository Binding、模型和工具服务。
 - **Turn**：一个用户问题从开始到完成、失败或取消的执行边界。
 - **Step**：Turn 内一次模型采样使用的稳定请求快照。
-- **FunctionCall**：模型提出的结构化工具意图。
+- **FunctionCall**：模型提出的结构化工具意图；同时保存 Agent 分配的内部 `call_id` 和模型适配器提供的 `provider_call_id`。
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
 - **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
 
@@ -62,13 +62,14 @@ Question：需要通过代码证据回答的问题
 3. FunctionCall 必须先记录，再执行外部工具。
 4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
 5. 内部 `call_id` 由 Agent 在接受工具意图后、记录 Call 前生成；History 只校验和保存该身份，工具不生成或改写它。
-6. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
-7. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
-8. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
-9. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
-10. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
-11. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
-12. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
+6. `provider_call_id` 由 Model adapter 提供并保存在 Call 中，只用于无损重建供应商协议关联；它不替代内部 `call_id`，也不被假定为跨 Step 或 Session 唯一。
+7. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
+8. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
+9. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
+10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
+11. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
+12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
+13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 
 ## First-version tools
 
@@ -120,7 +121,7 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 ### Minimal trace boundary
 
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
-- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、CallId 分配、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
+- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。时间戳、完整生命周期 ID、外部日志后端和持久化属于后续可靠性门禁。
 
@@ -133,7 +134,7 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 3. 模型请求未知工具，Registry 拒绝且没有外部读取。
 4. `../secret.txt`、仓库外绝对路径和符号链接逃逸均被阻止。
 5. 搜索命中过多和文件过大时返回有界结果与截断信息。
-6. Output 与 Call 使用相同 `call_id`，且顺序可审计。
+6. Output 与 Call 使用相同的内部 `call_id`，ProviderCallId 作为独立协议身份保存在 Call 中，且顺序可审计。
 7. fixture 缺少答案时，最终输出明确表示证据不足。
 8. 相同 Harness 能处理 Rust 和 C++ 两种 fixture repository。
 9. 模型显式失败时，Turn 返回稳定错误分类、保留诊断原因且不产生伪造回答。

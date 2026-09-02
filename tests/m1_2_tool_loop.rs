@@ -1,6 +1,6 @@
 use codebase_agent::{
-    Agent, HistoryEntry, ModelResponse, ScriptedModel, ScriptedTool, ToolCallIntent, ToolOutcome,
-    ToolResult, TraceEvent,
+    Agent, HistoryEntry, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool,
+    ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
 };
 
 #[test]
@@ -8,8 +8,13 @@ fn agent_records_call_before_output_and_samples_again() {
     let question = "main 函数在哪里？";
     let arguments = r#"{"path":"src/main.rs"}"#;
     let expected_answer = "main 函数位于 src/main.rs。";
+    let provider_call_id = ProviderCallId::new("provider-call-1");
     let model = ScriptedModel::from_responses([
-        ModelResponse::tool_call(ToolCallIntent::new("read_file", arguments)),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            provider_call_id.clone(),
+            "read_file",
+            arguments,
+        )),
         ModelResponse::final_text(expected_answer),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("fn main() {}"));
@@ -22,7 +27,13 @@ fn agent_records_call_before_output_and_samples_again() {
     assert_eq!(answer.content(), expected_answer);
 
     let call_id = match &agent.trace_events()[3] {
-        TraceEvent::CallIdAllocated { call_id } => *call_id,
+        TraceEvent::CallIdAllocated {
+            call_id,
+            provider_call_id: recorded_provider_call_id,
+        } => {
+            assert_eq!(recorded_provider_call_id, &provider_call_id);
+            *call_id
+        }
         other => panic!("expected CallIdAllocated, got {other:?}"),
     };
     assert_eq!(call_id.value(), 1);
@@ -34,7 +45,10 @@ fn agent_records_call_before_output_and_samples_again() {
             TraceEvent::ModelReturnedToolIntent {
                 tool_name: "read_file".to_owned(),
             },
-            TraceEvent::CallIdAllocated { call_id },
+            TraceEvent::CallIdAllocated {
+                call_id,
+                provider_call_id: provider_call_id.clone(),
+            },
             TraceEvent::CallRecorded { call_id },
             TraceEvent::ToolStarted {
                 call_id,
@@ -66,6 +80,7 @@ fn agent_records_call_before_output_and_samples_again() {
         other => panic!("expected FunctionCall, got {other:?}"),
     };
     assert_eq!(call.id().value(), 1);
+    assert_eq!(call.provider_call_id(), &provider_call_id);
     assert_eq!(call.tool_name(), "read_file");
     assert_eq!(call.arguments(), arguments);
     assert_eq!(tool.received_invocations()[0].tool_name(), "read_file");
@@ -92,6 +107,7 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
     let expected_answer = "无法读取指定文件，目前证据不足。";
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("provider-call-missing-file"),
             "read_file",
             r#"{"path":"src/missing.rs"}"#,
         )),
@@ -129,4 +145,41 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
         model.received_requests()[1].history(),
         &history.entries()[..3]
     );
+}
+
+#[test]
+fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
+    let repeated_provider_id = ProviderCallId::new("provider-step-local-0");
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            repeated_provider_id.clone(),
+            "read_file",
+            r#"{"path":"src/first.rs"}"#,
+        )),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            repeated_provider_id.clone(),
+            "read_file",
+            r#"{"path":"src/second.rs"}"#,
+        )),
+        ModelResponse::final_text("done"),
+    ]);
+    let tool = ScriptedTool::respond_with(ToolResult::success("first"));
+    let mut agent = Agent::with_tool_executor(model, tool);
+
+    agent
+        .run_turn("读取两个文件")
+        .expect("provider-local identity must not control internal uniqueness");
+
+    let (_, _, history) = agent.into_parts();
+    let calls = history.entries().iter().filter_map(|entry| match entry {
+        HistoryEntry::FunctionCall(call) => Some(call),
+        _ => None,
+    });
+    let calls = calls.collect::<Vec<_>>();
+
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].id().value(), 1);
+    assert_eq!(calls[1].id().value(), 2);
+    assert_eq!(calls[0].provider_call_id(), &repeated_provider_id);
+    assert_eq!(calls[1].provider_call_id(), &repeated_provider_id);
 }

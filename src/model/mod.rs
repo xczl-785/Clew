@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::history::HistoryEntry;
+use crate::history::{HistoryEntry, ProviderCallId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelErrorKind {
@@ -29,16 +29,26 @@ impl ModelError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallIntent {
+    provider_call_id: ProviderCallId,
     tool_name: String,
     arguments: String,
 }
 
 impl ToolCallIntent {
-    pub fn new(tool_name: impl Into<String>, arguments: impl Into<String>) -> Self {
+    pub fn new(
+        provider_call_id: ProviderCallId,
+        tool_name: impl Into<String>,
+        arguments: impl Into<String>,
+    ) -> Self {
         Self {
+            provider_call_id,
             tool_name: tool_name.into(),
             arguments: arguments.into(),
         }
+    }
+
+    pub fn provider_call_id(&self) -> &ProviderCallId {
+        &self.provider_call_id
     }
 
     pub fn tool_name(&self) -> &str {
@@ -49,8 +59,8 @@ impl ToolCallIntent {
         &self.arguments
     }
 
-    pub(crate) fn into_parts(self) -> (String, String) {
-        (self.tool_name, self.arguments)
+    pub(crate) fn into_parts(self) -> (ProviderCallId, String, String) {
+        (self.provider_call_id, self.tool_name, self.arguments)
     }
 }
 

@@ -5,25 +5,25 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1.2-implemented-awaiting-review` |
+| State | `m1.3-repository-binding-design` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 学习者走查 M1.2 的 CallId 所有权、Call/Output 顺序、工具失败和再次采样 |
-| Current exit condition | 学习者能够解释 Agent、History、Model 和 ScriptedTool 在单次工具闭环中的责任 |
-| Post-exit disposition | 将 M1.2 标记完成，进入 M1.3 RepositoryBinding 和真实只读工具设计 |
+| Downstream target | 固定 M1.3 RepositoryBinding 的根目录、路径解析和拒绝语义 |
+| Current exit condition | 正常相对路径、绝对路径、`..` 与符号链接逃逸都有明确且可测试的处理结果 |
+| Post-exit disposition | 先实现 RepositoryBinding，再在其上实现三个只读工具和完整 R1 闭环 |
 
 ## Phase
 
-`implementation / M1.2 review`
+`design / M1.3 RepositoryBinding`
 
-M1.2 已实现并通过确定性测试，尚待学习者根据事件序列、代码和测试完成理解走查。
+M1.2 已实现、测试并完成学习者走查。M1.3 从 RepositoryBinding 的安全边界开始，不先实现具体文件工具。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 运行 `cargo run --example m1_2_trace` 并走查 M1.2“单次工具闭环”：确认 Model 只提出 ToolCallIntent，Agent 生成 CallId 并先记录 Call，ScriptedTool 返回结果，Agent 构造配对 Output 后再次请求 Model。
+> 设计 M1.3 的 RepositoryBinding：固定仓库根目录何时规范化、工具相对路径如何解析，以及绝对路径、`..` 和符号链接越界分别返回什么稳定错误；先用正常读取和逃逸反例建立测试，再实现文件访问。
 
-学习者能够解释正常工具结果、可恢复工具失败、孤儿 Output、重复 CallId，以及 History 与最小 Trace 的区别后，M1.2 才完成。RepositoryBinding、真实文件读取、完整生命周期 ID、时间戳和外部 trace 后端不属于本次走查。
+本节只决定 RepositoryBinding 的所有权和路径边界，不同时展开三个工具的输出格式、注册分发或 M1.4 的完整生命周期 ID。
 
 ## Completed
 
@@ -39,6 +39,8 @@ M1.2 已实现并通过确定性测试，尚待学习者根据事件序列、代
 - 学习者完成 M1.1 走查：确认 Agent 是控制主体、Model 可替换、错误按层流转，并理解本地化文本属于 Interface。
 - 实现 ScriptedTool、InMemoryHistory、ToolCallIntent、FunctionCall、FunctionCallOutput 和单次工具循环；完整测试与格式检查通过。
 - 实现由 Agent 产生的最小确定性 TraceEvent 和可运行示例；覆盖正常闭环、工具失败继续、模型失败和 History 拒绝。
+- 学习者完成 M1.2 走查并运行示例，确认 Call/Output、失败继续和 Trace 语义。
+- 增加独立 ProviderCallId：ScriptedModel 提供供应商身份，Agent 生成并绑定内部 CallId，History 保存映射；重复 ProviderCallId 不会复用内部 CallId。
 
 ## Accepted decisions
 
@@ -55,7 +57,7 @@ M1.2 已实现并通过确定性测试，尚待学习者根据事件序列、代
 - Model 失败时，Agent 返回稳定错误分类并保留诊断；Interface 负责用户提示，第一版不自动重试。
 - M1.2 使用 ScriptedTool 隔离文件系统；工具结果可以成功或非致命失败，两者都形成 Output 并进入下一次模型请求。
 - 内部 CallId 由 Agent 在记录 Call 前以当前运行内的确定性序列生成；History 校验唯一性和配对，工具不接触 CallId。
-- CallId 只表达 Call/Output 关联，不能作为事件顺序；真实供应商调用身份由后续 Model adapter 单独保存。
+- CallId 只表达 Call/Output 关联，不能作为事件顺序；ProviderCallId 由 Model adapter 提供并保存在 Call 中，不被信任为内部或跨 Step 唯一身份。
 - History 保存 Model 可见事实，Trace 保存操作者可见执行过程；最小 Trace 不复制参数、工具正文或诊断，也不回流给 Model。
 - History 拒绝 Call 时不执行工具；拒绝 Output 时不继续请求 Model。两者作为 Harness 一致性错误终止 Turn，并由 Trace 记录拒绝位置。
 
@@ -67,8 +69,8 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | --- | --- | --- | --- |
 | M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
 | M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
-| M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；等待学习者走查 | `implemented / awaiting-review` |
-| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `pending` |
+| M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
+| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `in progress / repository design` |
 | M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `pending` |
 
 后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
@@ -81,8 +83,9 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | 正常闭环完整事件序列 | `accepted` | 无 | 已确认每个 Step 的输入、Call、Output、证据范围与断言 |
 | M1.1 输入与终止语义 | `accepted` | 无 | 已确认正常最终文本、结构化 ModelError 和不自动重试 |
 | M1.1 最小 Rust 边界 | `accepted` | 无 | 已通过代码与测试走查，解释 Model、Agent 和 Interface 的责任 |
-| M1.2 Call/Output 与 History 规则 | `awaiting-review` | M1.2 完成 | 通过代码与测试走查，解释 CallId 所有权、因果顺序和失败继续语义 |
-| M1.3 路径安全、工具与输出上限 | `deferred` | M1.3 | M1.2 通过后进入设计 |
+| M1.2 Call/Output 与 History 规则 | `accepted` | 无 | 已通过代码、测试和 Trace 走查；ProviderCallId 与内部 CallId 的边界已有反例测试 |
+| M1.3 RepositoryBinding 路径安全 | `in-review` | M1.3 repository 实现 | 固定正常路径、绝对路径、`..` 和符号链接逃逸语义 |
+| M1.3 工具与输出上限 | `deferred` | M1.3 tools | RepositoryBinding 通过后进入设计 |
 | M1.4 完整生命周期 ID、trace 后端与步骤上限 | `deferred` | M1.4 | 完整 R1 通过后进入设计 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
@@ -94,7 +97,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | 问题 | 推荐方向 | 进入何时决定 |
 | --- | --- | --- |
 | Thread/Session/Turn/Step 的具体表示和生成 | 只为可观察性与生命周期引入实际需要的强类型 ID | M1.4 |
-| CallId 的持久化范围和供应商 ID 映射 | 当前为 Agent 内确定性序列；供应商身份保持独立 | M2 或 M3 |
+| CallId 的持久化范围 | 当前为 Agent 内确定性序列；ProviderCallId 映射已存在，持久化范围到 M3 决定 | M3 |
 | ToolRegistry 使用 enum 还是 Handler trait | 根据第二种工具出现后的真实差异决定 | M1.3 |
 | 同一进程是否连续输入多个问题 | 第一版单次问答；领域语义不封死多 Turn | M1 CLI 设计 |
 | 历史是否立即写入 JSONL | 第一版内存，M3 再持久化 | M1.2 History 设计 |
