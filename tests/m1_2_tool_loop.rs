@@ -1,5 +1,5 @@
 use codebase_agent::{
-    Agent, HistoryEntry, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool,
+    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool,
     ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
 };
 
@@ -18,7 +18,7 @@ fn agent_records_call_before_output_and_samples_again() {
         ModelResponse::final_text(expected_answer),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("fn main() {}"));
-    let mut agent = Agent::with_tool_executor(model, tool);
+    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(2).unwrap());
 
     let answer = agent
         .run_turn(question)
@@ -114,7 +114,7 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
         ModelResponse::final_text(expected_answer),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::failure("file not found"));
-    let mut agent = Agent::with_tool_executor(model, tool);
+    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(2).unwrap());
 
     let answer = agent
         .run_turn(question)
@@ -164,7 +164,7 @@ fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
         ModelResponse::final_text("done"),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("first"));
-    let mut agent = Agent::with_tool_executor(model, tool);
+    let mut agent = Agent::with_tool_executor(model, tool, AgentLimits::new(3).unwrap());
 
     agent
         .run_turn("读取两个文件")

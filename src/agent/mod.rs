@@ -15,6 +15,31 @@ impl FinalAnswer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentLimits {
+    max_model_requests_per_turn: usize,
+}
+
+impl AgentLimits {
+    pub fn new(max_model_requests_per_turn: usize) -> Result<Self, AgentLimitsError> {
+        if max_model_requests_per_turn == 0 {
+            return Err(AgentLimitsError::ZeroModelRequestLimit);
+        }
+        Ok(Self {
+            max_model_requests_per_turn,
+        })
+    }
+
+    pub fn max_model_requests_per_turn(self) -> usize {
+        self.max_model_requests_per_turn
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentLimitsError {
+    ZeroModelRequestLimit,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnError {
     Model {
@@ -22,6 +47,10 @@ pub enum TurnError {
         diagnostic: String,
     },
     History(HistoryError),
+    ModelRequestLimitExceeded {
+        limit: usize,
+        used: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +69,7 @@ pub enum HistoryOperation {
 pub enum TurnFailureKind {
     Model,
     History,
+    ModelRequestLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +84,10 @@ pub enum TraceEvent {
     ModelReturnedFinalAnswer,
     ModelFailed {
         kind: ModelErrorKind,
+    },
+    ModelRequestLimitReached {
+        limit: usize,
+        used: usize,
     },
     CallIdAllocated {
         call_id: CallId,
@@ -100,6 +134,7 @@ pub struct Agent<M, T = NoTools> {
     model: M,
     tool_executor: T,
     history: InMemoryHistory,
+    limits: AgentLimits,
     next_call_id: u64,
     trace_events: Vec<TraceEvent>,
 }
@@ -108,11 +143,12 @@ impl<M> Agent<M, NoTools>
 where
     M: Model,
 {
-    pub fn new(model: M) -> Self {
+    pub fn new(model: M, limits: AgentLimits) -> Self {
         Self {
             model,
             tool_executor: NoTools,
             history: InMemoryHistory::new(),
+            limits,
             next_call_id: 1,
             trace_events: Vec::new(),
         }
@@ -124,11 +160,12 @@ where
     M: Model,
     T: ToolExecutor,
 {
-    pub fn with_tool_executor(model: M, tool_executor: T) -> Self {
+    pub fn with_tool_executor(model: M, tool_executor: T, limits: AgentLimits) -> Self {
         Self {
             model,
             tool_executor,
             history: InMemoryHistory::new(),
+            limits,
             next_call_id: 1,
             trace_events: Vec::new(),
         }
@@ -138,9 +175,27 @@ where
         self.trace_events.clear();
         self.trace_events.push(TraceEvent::TurnStarted);
         self.history.append_user_message(question);
+        let mut model_requests_used = 0usize;
 
         loop {
+            let model_request_limit = self.limits.max_model_requests_per_turn();
+            if model_requests_used == model_request_limit {
+                self.trace_events
+                    .push(TraceEvent::ModelRequestLimitReached {
+                        limit: model_request_limit,
+                        used: model_requests_used,
+                    });
+                self.trace_events.push(TraceEvent::TurnFailed {
+                    kind: TurnFailureKind::ModelRequestLimit,
+                });
+                return Err(TurnError::ModelRequestLimitExceeded {
+                    limit: model_request_limit,
+                    used: model_requests_used,
+                });
+            }
+
             let request = ModelRequest::from_history(self.history.entries().to_vec());
+            model_requests_used += 1;
             self.trace_events.push(TraceEvent::ModelRequested {
                 history_len: request.history().len(),
             });
@@ -241,7 +296,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Agent, HistoryOperation, TraceEvent, TurnError, TurnFailureKind};
+    use super::{Agent, AgentLimits, HistoryOperation, TraceEvent, TurnError, TurnFailureKind};
     use crate::history::{CallId, FunctionCall, HistoryError, InMemoryHistory, ProviderCallId};
     use crate::model::{ModelResponse, ScriptedModel, ToolCallIntent};
     use crate::tools::{ScriptedTool, ToolResult};
@@ -267,6 +322,7 @@ mod tests {
             model,
             tool_executor: tool,
             history,
+            limits: AgentLimits::new(1).unwrap(),
             next_call_id: 1,
             trace_events: Vec::new(),
         };

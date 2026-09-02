@@ -1,5 +1,6 @@
 use codebase_agent::{
-    Agent, ModelError, ModelErrorKind, ScriptedModel, TraceEvent, TurnError, TurnFailureKind,
+    Agent, AgentLimits, ModelError, ModelErrorKind, ScriptedModel, TraceEvent, TurnError,
+    TurnFailureKind,
 };
 
 #[test]
@@ -7,7 +8,7 @@ fn agent_returns_the_models_final_answer() {
     let question = "这个项目做什么？";
     let expected_answer = "这是一个代码理解 Agent。";
     let model = ScriptedModel::respond_with(expected_answer);
-    let mut agent = Agent::new(model);
+    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap());
 
     let answer = agent
         .run_turn(question)
@@ -26,7 +27,7 @@ fn agent_classifies_model_failure_and_preserves_diagnostics() {
         ModelErrorKind::Unavailable,
         "connection reset by peer",
     ));
-    let mut agent = Agent::new(model);
+    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap());
 
     let error = agent
         .run_turn(question)

@@ -2,8 +2,8 @@ use std::env;
 use std::process::ExitCode;
 
 use codebase_agent::{
-    Agent, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel, ToolCallIntent,
-    ToolRegistry, TraceEvent, TurnError,
+    Agent, AgentLimits, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel,
+    ToolCallIntent, ToolRegistry, TraceEvent, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -53,7 +53,8 @@ fn run() -> Result<(), String> {
         ModelResponse::final_text(R1_ANSWER),
     ]);
     let tools = ToolRegistry::new(repository);
-    let mut agent = Agent::with_tool_executor(model, tools);
+    let limits = AgentLimits::new(3).expect("the fixed R1 request budget must be valid");
+    let mut agent = Agent::with_tool_executor(model, tools, limits);
     let result = agent.run_turn(question);
 
     match view {
@@ -79,6 +80,9 @@ fn user_error(error: TurnError) -> String {
     match error {
         TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
+        TurnError::ModelRequestLimitExceeded { limit, .. } => {
+            format!("model request limit exceeded: {limit}")
+        }
     }
 }
 
@@ -97,6 +101,11 @@ fn trace_json(event: &TraceEvent) -> Value {
         TraceEvent::ModelFailed { kind } => {
             json!({ "event": "model_failed", "kind": format!("{kind:?}") })
         }
+        TraceEvent::ModelRequestLimitReached { limit, used } => json!({
+            "event": "model_request_limit_reached",
+            "limit": limit,
+            "used": used
+        }),
         TraceEvent::CallIdAllocated {
             call_id,
             provider_call_id,

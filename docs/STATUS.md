@@ -5,25 +5,25 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1.3-implemented-awaiting-review` |
+| State | `m1.4-lifecycle-identities-implementation` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 学习者运行并走查真实 R1、工具边界及 `ask`/`trace` 分离 |
-| Current exit condition | 学习者能解释三个工具为何返回成功、截断或稳定失败，并确认两个命令视图符合预期 |
-| Post-exit disposition | 接受 M1.3，进入 M1.4 的步骤上限与完整生命周期标识设计 |
+| Downstream target | 为每条 TraceRecord 建立 Thread/Session/Turn/Step 身份与独立事件顺序 |
+| Current exit condition | 正常和失败 Trace 都能按作用域关联，且不再借 CallId 或 Vec 位置表达事件顺序 |
+| Post-exit disposition | 进入可替换 TraceSink 及其失败策略设计 |
 
 ## Phase
 
-`review / M1.3 complete R1`
+`implementation / M1.4b lifecycle identities`
 
-M1.3 已实现三个真实只读工具、注册分发、fixture R1 纵向闭环及 `ask`/`trace` 分离命令。完整测试 26 个通过，`cargo clippy --all-targets -- -D warnings` 通过，等待学习者运行和走查。
+学习者已确认 M1.4a：显式、正数的 `max_model_requests_per_turn`，不存在隐含通用默认值。固定 R1 配置为恰好需要的 3 次模型请求；聚焦测试覆盖刚好完成、超限前保留完整 Call/Output 和零预算拒绝。当前进入已确认的分层生命周期身份实现。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 分别运行 README 中的 `ask` 和 `trace` 命令，再走查 `tests/read_file_tool.rs`、`tests/repository_tools.rs` 与 `tests/m1_3_real_repository.rs` 的成功、截断和拒绝场景。
+> 先用正常 R1 和预算耗尽反例固定 TraceRecord 的 Thread/Session/Turn/Step 作用域与 `event_sequence`，再迁移现有 TraceEvent。
 
-第一版不声称防御另一个进程在路径复验与打开之间实施的对抗性符号链接替换；若威胁模型以后扩大，再引入基于目录句柄或 capability 的访问。M1.3 同时建立 `ask` 与 `trace` 两个命令视图，保证用户输入输出与观测事件分离；当前仍不展开三个工具的输出格式、注册分发或 M1.4 的完整生命周期 ID。
+步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
 ## Completed
 
@@ -76,8 +76,8 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
 | M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
 | M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
-| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `implemented / awaiting review` |
-| M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `pending` |
+| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `completed` |
+| M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `in progress / lifecycle identities` |
 
 后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
 
@@ -93,8 +93,12 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.3 RepositoryBinding 路径安全 | `accepted` | 无 | 已固定根目录准入、相对路径、`..`、根内外符号链接、`NotFound` 和 M1 TOCTOU 威胁边界 |
 | M1.3 RepositoryBinding 实现 | `accepted` | 无 | 聚焦测试通过，学习者确认继续工具实现 |
 | M1.3 工具与输出上限 | `accepted` | 无 | 三个工具的参数、排序、截断、错误和敏感路径语义已确认 |
-| M1.3 工具、R1 与命令实现 | `awaiting-review` | M1.4 | 26 个测试与 Clippy 已通过；学习者运行两条命令并解释关键边界 |
-| M1.4 完整生命周期 ID、trace 后端与步骤上限 | `deferred` | M1.4 | 完整 R1 通过后进入设计 |
+| M1.3 工具、R1 与命令实现 | `accepted` | 无 | 26 个测试与 Clippy 通过；学习者已运行并确认两条命令 |
+| M1.4a 模型请求预算语义 | `accepted` | 无 | 明确限制每 Turn 的 Model::sample 次数，不将其误称为工具、耗时或循环限制 |
+| M1.4a 模型请求预算实现 | `accepted` | 无 | 29 个测试与 Clippy 通过；学习者确认继续并要求单独提交 |
+| M1.4b 生命周期 ID 语义 | `accepted` | 无 | Thread/Session 由上层提供；Turn/Step/Call 由 Agent 生成；事件顺序独立表达 |
+| M1.4b 生命周期 ID 实现 | `in-progress` | M1.4c | 正常与失败 TraceRecord 作用域测试通过 |
+| M1.4c TraceSink | `deferred` | M1.4c | 生命周期 ID 实现并走查后进入失败策略设计 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 

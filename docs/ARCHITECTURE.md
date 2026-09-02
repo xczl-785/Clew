@@ -20,6 +20,7 @@
 - `run_turn` 主循环；
 - StepContext 捕获；
 - 继续、完成、失败和以后取消的判断；
+- 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
 - 接受工具意图后生成内部 CallId；
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
@@ -121,6 +122,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | --- | --- |
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
+| Turn 的模型请求预算和已使用次数 | agent |
 | 内部 CallId 的生成 | agent |
 | ProviderCallId 的捕获与协议回传 | model |
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |

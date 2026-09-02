@@ -77,6 +77,7 @@ Question：需要通过代码证据回答的问题
 11. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
 12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
+14. 每个 Turn 必须由 Agent 配置一个正数 `max_model_requests_per_turn`；一次 `Model::sample` 计为一次模型请求，工具调用数量和耗时不计入该预算。
 
 ## First-version tools
 
@@ -119,7 +120,9 @@ Question：需要通过代码证据回答的问题
 
 ### Turn failure
 
-历史不一致、Output 找不到对应 Call、模型协议无法解析、不可恢复内部错误或明确取消。Turn 结束并保留可诊断状态。
+历史不一致、Output 找不到对应 Call、模型协议无法解析、模型请求预算耗尽、不可恢复内部错误或明确取消。Turn 结束并保留可诊断状态。
+
+Agent 在每次 `Model::sample` 前检查预算。最后一个允许的模型请求可以正常完成，也可以产生工具调用；若产生调用，仍完整记录 Call、执行工具并记录 Output。只有下一次模型请求被拒绝，并以 `ModelRequestLimitExceeded { limit, used }` 结束 Turn，不产生伪造回答。该限制只提供确定终止的硬保证，不声称限制工具数、墙钟时间、Token、费用或识别重复循环。
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
@@ -136,6 +139,7 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
 - 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
+- 模型请求预算耗尽时，Trace 记录 `ModelRequestLimitReached { limit, used }`，随后记录预算类型的 `TurnFailed`；History 只保留此前真实发生的消息、Call 和 Output。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。时间戳、完整生命周期 ID、外部日志后端和持久化属于后续可靠性门禁。
 

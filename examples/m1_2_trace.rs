@@ -1,5 +1,6 @@
 use codebase_agent::{
-    Agent, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool, ToolCallIntent, ToolResult,
+    Agent, AgentLimits, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool, ToolCallIntent,
+    ToolResult,
 };
 
 fn main() {
@@ -12,7 +13,11 @@ fn main() {
         ModelResponse::final_text("工具读取失败，当前证据不足。"),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::failure("file not found"));
-    let mut agent = Agent::with_tool_executor(model, tool);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2).expect("valid example budget"),
+    );
 
     let result = agent.run_turn("读取缺失的文件");
 
