@@ -1,0 +1,54 @@
+# CodebaseAgent Agent Instructions
+
+## 项目定位
+
+本项目是一个学习和验证 Agent Harness 核心机制的独立 Rust 实践工程。目标是实现可绑定任意本地代码库的只读代码理解 Agent，而不是复制 Codex，也不是尽快堆叠完整产品功能。
+
+Codex 只作为架构参考和后期大型测试目标。本项目不得成为 Codex workspace 成员、Git submodule 或源码路径依赖，也不得把 Codex 的目录、类型或 Prompt 硬编码进通用实现。
+
+## 开始工作
+
+没有继承上下文的 Agent：
+
+1. 必须先读 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、唯一推荐动作和门禁状态。
+2. 再按任务读取下面的唯一事实来源，不要默认全文读取所有文档。
+
+| 当前任务 | 需要读取 |
+| --- | --- |
+| 初次了解项目用途 | [README.md](README.md) |
+| 判断目标、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
+| 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md) |
+| 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
+| 设计或检查测试代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
+| 与 Codex 对照或判断两个工程的关系 | [docs/CODEX_RELATIONSHIP.md](docs/CODEX_RELATIONSHIP.md) |
+
+[docs/README.md](docs/README.md) 只提供文档职责索引，不是另一条强制阅读链。
+
+## 不可越过的边界
+
+- 运行时绑定的目标代码库只读；不得通过本项目修改目标仓库。
+- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 为准，不能用实现便利弱化。
+- 当前允许做什么、哪些决定尚未确认、何时可以进入代码里程碑，只以 `STATUS.md` 为准。
+- 门禁解除前，只做状态文档允许的工作，不批量生成实现骨架，不引入模型 SDK 或高层 Agent 编排框架。
+- 不为“看起来完整”而提前增加 CI、发布、Docker、TUI、插件或服务端结构。
+- 不提交 API key、token、`.env` 或机器相关的绝对路径配置。
+
+## 工作与验证方式
+
+- 先固定一个具体场景、预期事件序列和失败结果，再定义最小接口和实现。
+- 关键控制面可以借助 AI 编写，但生命周期、状态所有权、路径安全、Call/Output 顺序、循环终止和测试含义必须能由学习者解释和确认。
+- Cargo 工程建立后，行为修改应先运行相关最小测试，并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
+- 当前没有 Cargo 工程。纯文档和 fixture 内容变更只做静态检查，不为此编译仓库。
+
+## 文档维护
+
+- 稳定目标写入 `MISSION.md`，可测试语义写入 `BEHAVIOR_CONTRACT.md`，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
+- 当前阶段、当前动作、门禁和开放决定只写入 `STATUS.md`。
+- 不在 `AGENTS.md`、README 和稳定文档中复制当前状态；使用链接指向唯一事实来源。
+- 只有出现多个需要长期追踪的已接受决定时才建立 ADR 目录。
+
+## 外部仓库
+
+- Codex 或其他仓库只可作为只读学习或测试目标。
+- 不复制大段外部实现来代替行为设计；确需复制第三方代码或资产时，先核对许可证、NOTICE 和来源标注。

@@ -1,0 +1,143 @@
+# Architecture
+
+## Architectural goal
+
+结构首先保护三类行为：
+
+1. 仓库访问始终受 Repository Binding 限制；
+2. 模型—工具循环的状态、因果关系和结束条件可测试；
+3. CLI、模型供应商、存储和仓库增强能力可以替换，而不重写核心语义。
+
+第一版采用单一 Rust package。目录表示责任边界，不提前拆成多个 crate。
+
+## Module ownership
+
+### `src/agent/`
+
+拥有：
+
+- Thread、Session、Turn 和 Step 的生命周期；
+- `run_turn` 主循环；
+- StepContext 捕获；
+- 继续、完成、失败和以后取消的判断；
+- 调用模型、工具和历史能力的顺序。
+
+不拥有具体文件读取、模型 HTTP 或 CLI 渲染。
+
+### `src/repository/`
+
+拥有：
+
+- Repository Binding；
+- 根目录规范化和路径边界；
+- 文件元信息、编码和大小限制；
+- 工具可复用的底层只读操作。
+
+这是路径安全的唯一事实来源。各个工具不得自行实现不同的根目录判断。
+
+### `src/tools/`
+
+拥有：
+
+- ToolSpec 和参数 Schema；
+- ToolRegistry；
+- 参数解析和 Handler 分发；
+- `list_files`、`search_text`、`read_file` 的行为适配；
+- 把成功或失败转换成模型可见 Tool Output。
+
+文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。
+
+### `src/model/`
+
+拥有：
+
+- 模型请求和响应的内部契约；
+- ScriptedModel；
+- 后续真实供应商适配器；
+- Tool Calling 协议到内部 ResponseItem 的转换。
+
+Model 不拥有 Turn 循环，也不决定工具是否获准执行。
+
+### `src/history/`
+
+拥有：
+
+- 用户消息、助手消息、FunctionCall 和 FunctionCallOutput 等历史事实；
+- Call/Output 因果一致性；
+- 第一版内存历史；
+- 后续 JSONL 或其他持久化适配。
+
+历史格式不能反向控制 Agent 生命周期。
+
+### `src/interface/`
+
+拥有：
+
+- CLI 参数和标准输入输出；
+- 用户路径和问题转换为应用输入；
+- 最终回答和错误的展示。
+
+CLI 不直接操作 History 或 Tool Handler，不保存重复领域状态。
+
+## Dependency direction
+
+```text
+interface
+    ↓
+agent ─────→ model contract
+  │ ├──────→ history contract
+  │ └──────→ tools registry
+  │                ↓
+  └────────→ repository binding/read capabilities
+
+model adapters、history implementations、tool handlers
+由 composition root 组装，不反向拥有 agent。
+```
+
+`main` 只作为 composition root：创建配置和具体实现，然后交给 interface/agent。它不承载业务规则。
+
+## Lifecycle model
+
+```text
+Thread：长期研究身份
+└─ Session：当前进程运行体 + Repository Binding + 服务
+   └─ Turn：一次代码问题
+      └─ Step：一次模型请求快照
+         └─ FunctionCall：该次决策产生的行动
+```
+
+Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step 可以产生多个 FunctionCall。第一版先串行执行工具，避免并行完成顺序掩盖因果关系。
+
+## Sources of truth
+
+| 事实 | 唯一所有者 |
+| --- | --- |
+| 允许读取的根目录和路径规则 | repository |
+| Turn/Step 生命周期 | agent |
+| 工具身份、Schema 和 Handler | tools |
+| 模型协议转换 | model |
+| Call/Output 历史关系 | history |
+| CLI 表现 | interface |
+
+重复状态只允许是可重建投影，不得形成两个可独立修改的事实来源。
+
+## Why an independent project
+
+CodebaseAgent 不加入 Codex workspace：
+
+- 可以用最小实现观察通用语义，不被生产工程细节支配；
+- 可以读取任意仓库，包括 Codex，而不形成循环依赖；
+- 早期设计可以自由重写；
+- 后续比较基于行为，不基于复制函数名。
+
+## Deferred variation points
+
+以下是后续适配点，不是第一版抽象任务：
+
+- 真实模型供应商；
+- JSONL、SQLite 或其他历史存储；
+- Git、CodeGraph、LSP、AST 和编译数据库；
+- TUI、Desktop、IDE 或 Server；
+- 并行工具、取消和 Subagent。
+
+只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

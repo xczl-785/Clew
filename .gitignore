@@ -1,0 +1,10 @@
+/target/
+/.codegraph/
+/.idea/
+/.vscode/
+/.env
+/.env.*
+!/.env.example
+*.log
+*.tmp
+/tmp/

@@ -1,0 +1,65 @@
+# CodebaseAgent
+
+CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent 实践工程。
+
+它接收一个代码库根目录和一个源码问题，通过有界、可审计的工具调用收集证据，最终输出带相对路径和行号的解释。Codex 是后续的重要对照样本，但不是本项目的运行依赖或硬编码服务对象。
+
+## 当前状态
+
+项目仍处于设计与测试样本准备阶段，尚未初始化 Cargo 工程，也没有运行代码。当前唯一推荐动作和代码里程碑门禁见 [Current Status](docs/STATUS.md)。
+
+## 从哪里开始
+
+- 第一次了解项目：继续阅读 [Mission](docs/MISSION.md)，再查看 [Current Status](docs/STATUS.md)。
+- Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
+- 查找某份文档的职责：[Documentation Guide](docs/README.md)。
+- 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
+
+README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
+
+## 计划目录
+
+```text
+CodebaseAgent/
+├─ AGENTS.md
+├─ README.md
+├─ docs/
+│  ├─ README.md
+│  ├─ MISSION.md
+│  ├─ STATUS.md
+│  ├─ BEHAVIOR_CONTRACT.md
+│  ├─ ARCHITECTURE.md
+│  ├─ PRACTICE_PLAN.md
+│  └─ CODEX_RELATIONSHIP.md
+├─ src/
+│  ├─ agent/          Turn、Step 和模型—工具循环
+│  ├─ repository/     Repository Binding、路径与只读访问
+│  ├─ model/          Model 契约、ScriptedModel 与真实模型适配
+│  ├─ tools/          ToolSpec、Registry 和通用只读工具
+│  ├─ history/        对话事实、Call/Output 和后续持久化
+│  └─ interface/      CLI，后续可扩展 TUI 或 Server
+└─ tests/
+   ├─ integration/
+   └─ fixtures/repositories/
+      ├─ README.md
+      ├─ rust-sample/
+      └─ cpp-sample/
+```
+
+这些目录表达责任边界，不代表必须立即为每个目录创建复杂抽象或独立 crate。
+
+## 第一版用户场景
+
+```text
+codebase-agent --repo <repository-root> "这个项目的启动入口在哪里？"
+```
+
+Agent 应当：
+
+1. 只在显式仓库根目录内读取；
+2. 使用 `list_files`、`search_text`、`read_file` 收集证据；
+3. 记录 FunctionCall 与 FunctionCallOutput；
+4. 在证据不足时明确说明未知；
+5. 最终回答引用仓库相对路径和行号。
+
+第一版不包含文件修改、Shell、编译执行、TUI、Desktop、Server、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。

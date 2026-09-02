@@ -1,0 +1,26 @@
+# Documentation Guide
+
+本目录把稳定目标、当前过程状态、行为契约、架构和实践计划分开保存。这里是职责索引，不是另一条强制阅读链；Agent 的任务路由以根 [AGENTS.md](../AGENTS.md) 为准。
+
+## 权威边界
+
+| 文档 | 唯一职责 | 何时读取 | 何时更新 |
+| --- | --- | --- | --- |
+| [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
+| [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定 | 每次开始工作时 | 工作流状态或决定变化后 |
+| [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 可验证的输入、输出、不变量和失败语义 | 实现或评审行为时 | 行为契约经确认后变化时 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
+| [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 未来里程碑、学习重点和完成标准 | 安排实施顺序时 | 计划调整时 |
+| [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
+
+fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
+
+## 暂不创建
+
+- `DEVELOPMENT.md`：等 Cargo 工程、依赖和命令稳定后再创建。
+- `CONTRIBUTING.md`：当前是个人学习工程，没有独立贡献流程。
+- `SECURITY.md`：第一版安全约束已由行为契约拥有；对外发布或增加写工具后再建立。
+- ADR 目录：等多个已接受决定需要长期追踪时再建立。
+- API Reference：代码和公共接口尚不存在。
+
+文档应从当前视角说明有效结论，不保存聊天流水。当前状态不得复制到其他文档形成第二事实来源。

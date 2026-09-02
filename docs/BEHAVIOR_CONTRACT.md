@@ -1,0 +1,121 @@
+# Behavior Contract
+
+这份文档描述第一版 CodebaseAgent 必须满足的可观察行为。实现类型和第三方库可以变化，但不应在没有明确决定和测试更新的情况下改变这些语义。
+
+## System boundary
+
+### Input
+
+```text
+RepositoryRoot：用户明确指定的本地代码库根目录
+Question：需要通过代码证据回答的问题
+```
+
+### Output
+
+一份包含以下内容的回答：
+
+- 直接结论；
+- 支持结论的仓库相对路径和行号；
+- 必要的调用或数据流说明；
+- 被排除的常见误判；
+- 仍然未知或仅能推断的部分。
+
+## Core entities
+
+- **Thread**：一次可持续、后续可恢复的代码库研究身份。
+- **Session**：Thread 在当前进程中的运行体，持有 Repository Binding、模型和工具服务。
+- **Turn**：一个用户问题从开始到完成、失败或取消的执行边界。
+- **Step**：Turn 内一次模型采样使用的稳定请求快照。
+- **FunctionCall**：模型提出的结构化工具意图。
+- **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
+- **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
+
+## Normal turn loop
+
+```text
+接收问题并创建 Turn
+  ↓
+捕获 StepContext
+  ↓
+组装历史、工具说明和当前仓库信息
+  ↓
+请求 Model
+  ├─ 最终回答且无待处理调用 → 完成 Turn
+  └─ 一个或多个 FunctionCall
+       ↓
+     先记录 Call
+       ↓
+     Registry 查找并校验工具
+       ↓
+     Handler 在 Repository Binding 内执行
+       ↓
+     记录对应 Output
+       ↓
+     开始下一 Step
+```
+
+## Required invariants
+
+1. 一个用户问题启动一个 Turn；一个 Turn 可以有多个 Step。
+2. 每个 Step 使用稳定的模型设置、工具视图和 Repository Binding。
+3. FunctionCall 必须先记录，再执行外部工具。
+4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
+5. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
+6. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
+7. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
+8. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
+9. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
+10. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
+11. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
+
+## First-version tools
+
+### `list_files`
+
+列出某个相对目录下的有限文件集合。不得默认递归返回整个大型仓库。
+
+### `search_text`
+
+在可选相对范围和文件过滤内搜索文本，返回有限数量的相对路径、行号和短上下文。
+
+### `read_file`
+
+读取一个相对文件路径的有限行范围，保留原始行号。
+
+## Repository safety rules
+
+- 输入路径先相对于 RepositoryRoot 解析，再规范化和验证。
+- 绝对路径、`..` 和符号链接不能绕过根目录边界。
+- 第一版拒绝二进制文件和超过上限的整文件读取。
+- 工具不得读取 `.env`、凭据文件或仓库规则明确排除的路径；具体默认排除集合在实现前通过测试确定。
+- 被拒绝的读取要返回可理解的错误类型，不泄露目标内容。
+
+## Completion and failure
+
+### Successful completion
+
+模型提供最终回答，且没有尚未处理的 FunctionCall。
+
+### Recoverable tool failure
+
+工具不存在、参数错误、路径不存在、输出过大或访问被拒绝。这些结果记录为 Output，模型可以修正或说明限制。
+
+### Turn failure
+
+历史不一致、Output 找不到对应 Call、模型协议无法解析、不可恢复内部错误或明确取消。Turn 结束并保留可诊断状态。
+
+第一版不自动重试。真实模型和暂时性网络错误的重试策略在接入网络模型时另行定义。
+
+## Acceptance scenarios
+
+确定性 fixture 的文件树、问题、标准答案和正常事件剧本见 [fixture repositories](../tests/fixtures/repositories/README.md)。该文件提供测试输入，不取代本节的稳定验收语义。
+
+1. 搜索候选、读取精确范围、输出带路径和行号的答案。
+2. 模型请求不存在路径，收到错误后修正。
+3. 模型请求未知工具，Registry 拒绝且没有外部读取。
+4. `../secret.txt`、仓库外绝对路径和符号链接逃逸均被阻止。
+5. 搜索命中过多和文件过大时返回有界结果与截断信息。
+6. Output 与 Call 使用相同 `call_id`，且顺序可审计。
+7. fixture 缺少答案时，最终输出明确表示证据不足。
+8. 相同 Harness 能处理 Rust 和 C++ 两种 fixture repository。
