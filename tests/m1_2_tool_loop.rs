@@ -1,0 +1,132 @@
+use codebase_agent::{
+    Agent, HistoryEntry, ModelResponse, ScriptedModel, ScriptedTool, ToolCallIntent, ToolOutcome,
+    ToolResult, TraceEvent,
+};
+
+#[test]
+fn agent_records_call_before_output_and_samples_again() {
+    let question = "main 函数在哪里？";
+    let arguments = r#"{"path":"src/main.rs"}"#;
+    let expected_answer = "main 函数位于 src/main.rs。";
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new("read_file", arguments)),
+        ModelResponse::final_text(expected_answer),
+    ]);
+    let tool = ScriptedTool::respond_with(ToolResult::success("fn main() {}"));
+    let mut agent = Agent::with_tool_executor(model, tool);
+
+    let answer = agent
+        .run_turn(question)
+        .expect("a successful tool result should continue to a final answer");
+
+    assert_eq!(answer.content(), expected_answer);
+
+    let call_id = match &agent.trace_events()[3] {
+        TraceEvent::CallIdAllocated { call_id } => *call_id,
+        other => panic!("expected CallIdAllocated, got {other:?}"),
+    };
+    assert_eq!(call_id.value(), 1);
+    assert_eq!(
+        agent.trace_events(),
+        &[
+            TraceEvent::TurnStarted,
+            TraceEvent::ModelRequested { history_len: 1 },
+            TraceEvent::ModelReturnedToolIntent {
+                tool_name: "read_file".to_owned(),
+            },
+            TraceEvent::CallIdAllocated { call_id },
+            TraceEvent::CallRecorded { call_id },
+            TraceEvent::ToolStarted {
+                call_id,
+                tool_name: "read_file".to_owned(),
+            },
+            TraceEvent::ToolFinished {
+                call_id,
+                outcome: ToolOutcome::Success,
+            },
+            TraceEvent::OutputRecorded { call_id },
+            TraceEvent::ModelRequested { history_len: 3 },
+            TraceEvent::ModelReturnedFinalAnswer,
+            TraceEvent::TurnCompleted,
+        ]
+    );
+
+    let (model, tool, history) = agent.into_parts();
+    assert_eq!(model.received_requests().len(), 2);
+    assert_eq!(tool.received_invocations().len(), 1);
+
+    let entries = history.entries();
+    assert!(matches!(
+        &entries[0],
+        HistoryEntry::UserMessage(content) if content == question
+    ));
+
+    let call = match &entries[1] {
+        HistoryEntry::FunctionCall(call) => call,
+        other => panic!("expected FunctionCall, got {other:?}"),
+    };
+    assert_eq!(call.id().value(), 1);
+    assert_eq!(call.tool_name(), "read_file");
+    assert_eq!(call.arguments(), arguments);
+    assert_eq!(tool.received_invocations()[0].tool_name(), "read_file");
+    assert_eq!(tool.received_invocations()[0].arguments(), arguments);
+
+    let output = match &entries[2] {
+        HistoryEntry::FunctionCallOutput(output) => output,
+        other => panic!("expected FunctionCallOutput, got {other:?}"),
+    };
+    assert_eq!(output.call_id(), call.id());
+    assert!(!output.is_error());
+    assert_eq!(output.content(), "fn main() {}");
+
+    assert_eq!(model.received_requests()[1].history(), &entries[..3]);
+    assert!(matches!(
+        &entries[3],
+        HistoryEntry::AssistantMessage(content) if content == expected_answer
+    ));
+}
+
+#[test]
+fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
+    let question = "读取缺失的文件";
+    let expected_answer = "无法读取指定文件，目前证据不足。";
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            "read_file",
+            r#"{"path":"src/missing.rs"}"#,
+        )),
+        ModelResponse::final_text(expected_answer),
+    ]);
+    let tool = ScriptedTool::respond_with(ToolResult::failure("file not found"));
+    let mut agent = Agent::with_tool_executor(model, tool);
+
+    let answer = agent
+        .run_turn(question)
+        .expect("a recoverable tool failure should be returned to the model");
+
+    assert_eq!(answer.content(), expected_answer);
+
+    assert!(agent.trace_events().iter().any(|event| matches!(
+        event,
+        TraceEvent::ToolFinished {
+            call_id,
+            outcome: ToolOutcome::Failure,
+        } if call_id.value() == 1
+    )));
+    assert!(matches!(
+        agent.trace_events().last(),
+        Some(TraceEvent::TurnCompleted)
+    ));
+
+    let (model, _, history) = agent.into_parts();
+    let output = match &history.entries()[2] {
+        HistoryEntry::FunctionCallOutput(output) => output,
+        other => panic!("expected FunctionCallOutput, got {other:?}"),
+    };
+    assert!(output.is_error());
+    assert_eq!(output.content(), "file not found");
+    assert_eq!(
+        model.received_requests()[1].history(),
+        &history.entries()[..3]
+    );
+}

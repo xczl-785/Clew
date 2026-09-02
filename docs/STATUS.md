@@ -4,34 +4,41 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| Role | 当前教学与实现工作的唯一过程状态入口 |
-| State | `awaiting-review` |
-| Truth sources | 稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 学习者评审准备里程碑 M0 的 fixture 与正常事件剧本 |
-| Exit condition | M0 获得确认，且首个代码里程碑 M1 的阻塞决定均已关闭 |
-| Post-exit disposition | 更新为 M1 的当前状态；保留本文件作为持续状态入口，不保留过期检查点列表 |
+| Role | 当前教学、设计与实现工作的唯一过程状态入口 |
+| State | `m1.2-implemented-awaiting-review` |
+| Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
+| Downstream target | 学习者走查 M1.2 的 CallId 所有权、Call/Output 顺序、工具失败和再次采样 |
+| Current exit condition | 学习者能够解释 Agent、History、Model 和 ScriptedTool 在单次工具闭环中的责任 |
+| Post-exit disposition | 将 M1.2 标记完成，进入 M1.3 RepositoryBinding 和真实只读工具设计 |
 
 ## Phase
 
-`docs-first / pre-implementation`
+`implementation / M1.2 review`
 
-目录边界、稳定行为契约和实践顺序已经建立。Cargo 工程与运行代码尚不存在。
+M1.2 已实现并通过确定性测试，尚待学习者根据事件序列、代码和测试完成理解走查。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 评审 [fixture repositories](../tests/fixtures/repositories/README.md) 中的两个微型代码库、问题、标准答案和 `search → read → answer` 事件剧本。
+> 运行 `cargo run --example m1_2_trace` 并走查 M1.2“单次工具闭环”：确认 Model 只提出 ToolCallIntent，Agent 生成 CallId 并先记录 Call，ScriptedTool 返回结果，Agent 构造配对 Output 后再次请求 Model。
 
-在这项评审结束前，不进入首个代码里程碑 M1，不设计完整接口集合，也不初始化 Cargo 工程。
+学习者能够解释正常工具结果、可恢复工具失败、孤儿 Output、重复 CallId，以及 History 与最小 Trace 的区别后，M1.2 才完成。RepositoryBinding、真实文件读取、完整生命周期 ID、时间戳和外部 trace 后端不属于本次走查。
 
 ## Completed
 
 - 确定项目是独立的通用代码库理解 Agent，而不是 Codex 专用工具。
 - 建立六个模块的责任目录，以及集成测试和 fixture 目录。
 - 建立 Mission、Behavior Contract、Architecture、Practice Plan 和 Codex Relationship 的文档边界。
-- 将 Agent 固定启动集收敛为 `AGENTS.md` 与本文件，其余文档按任务读取。
+- 将 Agent 启动入口收敛为 `AGENTS.md` 和本文件；设计、实现或接替工作再读取 `WORKFLOW.md`，其余文档按任务读取。
 - 建立 Rust/C++ 两个确定性 fixture 的文件树、问题、预期证据和正常事件剧本候选。
+- 确认 M0 的四个 fixture 场景与首个正常闭环；明确三步闭环不声称已读取 `Cargo.toml`。
+- 重新审查 M1：确认其适合作为完整纵向里程碑，但不适合作为一次完成的首个学习与设计单元。
+- 建立无第三方依赖的 Rust package，以及 Model、ScriptedModel、Agent 和结构化模型失败的最小实现。
+- 用两条确定性测试证明成功回答原样返回，以及模型失败被分类并保留诊断；完整 `cargo test` 与格式检查通过。
+- 学习者完成 M1.1 走查：确认 Agent 是控制主体、Model 可替换、错误按层流转，并理解本地化文本属于 Interface。
+- 实现 ScriptedTool、InMemoryHistory、ToolCallIntent、FunctionCall、FunctionCallOutput 和单次工具循环；完整测试与格式检查通过。
+- 实现由 Agent 产生的最小确定性 TraceEvent 和可运行示例；覆盖正常闭环、工具失败继续、模型失败和 History 拒绝。
 
 ## Accepted decisions
 
@@ -40,30 +47,59 @@
 - 第一版先使用 ScriptedModel 和 fixture repository，不接真实模型。
 - 默认实现语言为 Rust，目标代码库保持语言无关。
 - 第一阶段不使用高层 Agent 编排框架。
+- 项目已经初始化独立 Git 仓库；Git 根目录是 `D:\Program\CodebaseAgent`。
+- M1 按可运行、可解释、可测试的薄切片推进；只关闭当前切片的阻塞决定，不做全量前置设计。
+- 学习者与 Agent 按 [WORKFLOW.md](WORKFLOW.md) 协作；实现前先做轻量对抗性审查，无阻塞问题时直接推进当前切片。
+- 输入在 M1.1 仅为自然语言；图片、音频和文件输入不进入当前范围。
+- Model 成功时返回回复内容；Agent 将其标记为完成而不改写文本。
+- Model 失败时，Agent 返回稳定错误分类并保留诊断；Interface 负责用户提示，第一版不自动重试。
+- M1.2 使用 ScriptedTool 隔离文件系统；工具结果可以成功或非致命失败，两者都形成 Output 并进入下一次模型请求。
+- 内部 CallId 由 Agent 在记录 Call 前以当前运行内的确定性序列生成；History 校验唯一性和配对，工具不接触 CallId。
+- CallId 只表达 Call/Output 关联，不能作为事件顺序；真实供应商调用身份由后续 Model adapter 单独保存。
+- History 保存 Model 可见事实，Trace 保存操作者可见执行过程；最小 Trace 不复制参数、工具正文或诊断，也不回流给 Model。
+- History 拒绝 Call 时不执行工具；拒绝 Output 时不继续请求 Model。两者作为 Harness 一致性错误终止 Turn，并由 Trace 记录拒绝位置。
+
+## M1 incremental slices
+
+M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> read_file -> answer`，并通过路径边界、Call/Output 因果关系和循环终止测试。实施拆为以下切片：
+
+| 切片 | 只解决的问题 | 完成证据 | 状态 |
+| --- | --- | --- | --- |
+| M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
+| M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
+| M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；等待学习者走查 | `implemented / awaiting-review` |
+| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `pending` |
+| M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `pending` |
+
+后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
 
 ## Gate board
 
 | 决定或交付物 | 状态 | 阻塞范围 | 解除条件 |
 | --- | --- | --- | --- |
-| M0 fixture 文件树、问题与标准答案 | `awaiting-review` | M0 完成 | 学习者确认场景能代表入口追踪、干扰符号和证据不足 |
-| 正常闭环完整事件序列 | `awaiting-review` | M0 完成、M1 测试 | 学习者确认每个 Step 的输入、Call、Output 与断言 |
-| 第一批领域 ID 和最小接口 | `blocked` | M1 | M0 完成后提出小型类型草案并确认 |
-| 路径安全策略、默认排除项与输出上限 | `blocked` | M1 repository/tools 实现 | 给出推荐值、反例和测试后由学习者确认 |
-| Tool Output/Error 与多调用规则 | `blocked` | M1 agent/tools/history 实现 | 固定最小结构、串行失败规则和因果断言 |
-| Cargo package 名和第一批依赖 | `blocked` | M1 初始化 | 结合已确认接口给出最小依赖清单并确认 |
-| 是否初始化独立 Git 仓库 | `awaiting-decision` | 不阻塞行为设计 | 开始 M1 前决定；推荐初始化独立 Git |
+| M0 fixture 文件树、问题与标准答案 | `accepted` | 无 | 已确认入口追踪、同名干扰和证据不足场景 |
+| 正常闭环完整事件序列 | `accepted` | 无 | 已确认每个 Step 的输入、Call、Output、证据范围与断言 |
+| M1.1 输入与终止语义 | `accepted` | 无 | 已确认正常最终文本、结构化 ModelError 和不自动重试 |
+| M1.1 最小 Rust 边界 | `accepted` | 无 | 已通过代码与测试走查，解释 Model、Agent 和 Interface 的责任 |
+| M1.2 Call/Output 与 History 规则 | `awaiting-review` | M1.2 完成 | 通过代码与测试走查，解释 CallId 所有权、因果顺序和失败继续语义 |
+| M1.3 路径安全、工具与输出上限 | `deferred` | M1.3 | M1.2 通过后进入设计 |
+| M1.4 完整生命周期 ID、trace 后端与步骤上限 | `deferred` | M1.4 | 完整 R1 通过后进入设计 |
 
-`blocked` 在这里表示有明确前置条件，不能由后续 Agent 自行补全，不表示项目陷入故障。
+`blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 
 ## Deferred decisions
 
-以下问题不阻塞 M0，也不应混入当前评审：
+以下问题不影响 M1.1，不在当前切片讨论：
 
 | 问题 | 推荐方向 | 进入何时决定 |
 | --- | --- | --- |
+| Thread/Session/Turn/Step 的具体表示和生成 | 只为可观察性与生命周期引入实际需要的强类型 ID | M1.4 |
+| CallId 的持久化范围和供应商 ID 映射 | 当前为 Agent 内确定性序列；供应商身份保持独立 | M2 或 M3 |
+| ToolRegistry 使用 enum 还是 Handler trait | 根据第二种工具出现后的真实差异决定 | M1.3 |
 | 同一进程是否连续输入多个问题 | 第一版单次问答；领域语义不封死多 Turn | M1 CLI 设计 |
-| 历史是否立即写入 JSONL | 第一版内存，M3 再持久化 | M1 History 契约 |
-| `search_text` 使用库还是调用 `rg` | 第一版库实现，后续把 `rg` 作为适配器 | M1 工具设计 |
-| 符号链接全部拒绝还是解析后复验 | 优先解析后复验，但必须先固定跨平台反例 | M1 repository 设计 |
+| 历史是否立即写入 JSONL | 第一版内存，M3 再持久化 | M1.2 History 设计 |
+| `search_text` 使用库还是调用 `rg` | 第一版库实现，后续把 `rg` 作为适配器 | M1.3 工具设计 |
+| 符号链接全部拒绝还是解析后复验 | 优先解析后复验，但必须先固定跨平台反例 | M1.3 repository 设计 |
+| DeepSeek、OpenAI 登录或 API 接入 | M1 全程离线；真实 Provider 属于后续里程碑 | M2 |
 
 本文件只保存仍会影响下一动作的过程事实。决定被接受后，应写回对应稳定文档；过期状态直接替换，不追加聊天式历史。

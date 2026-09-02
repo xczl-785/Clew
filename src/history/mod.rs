@@ -1,0 +1,184 @@
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CallId(u64);
+
+impl CallId {
+    pub(crate) fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub fn value(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCall {
+    id: CallId,
+    tool_name: String,
+    arguments: String,
+}
+
+impl FunctionCall {
+    pub(crate) fn new(
+        id: CallId,
+        tool_name: impl Into<String>,
+        arguments: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            tool_name: tool_name.into(),
+            arguments: arguments.into(),
+        }
+    }
+
+    pub fn id(&self) -> CallId {
+        self.id
+    }
+
+    pub fn tool_name(&self) -> &str {
+        &self.tool_name
+    }
+
+    pub fn arguments(&self) -> &str {
+        &self.arguments
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCallOutput {
+    call_id: CallId,
+    content: String,
+    is_error: bool,
+}
+
+impl FunctionCallOutput {
+    pub(crate) fn success(call_id: CallId, content: impl Into<String>) -> Self {
+        Self {
+            call_id,
+            content: content.into(),
+            is_error: false,
+        }
+    }
+
+    pub(crate) fn failure(call_id: CallId, content: impl Into<String>) -> Self {
+        Self {
+            call_id,
+            content: content.into(),
+            is_error: true,
+        }
+    }
+
+    pub fn call_id(&self) -> CallId {
+        self.call_id
+    }
+
+    pub fn content(&self) -> &str {
+        &self.content
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.is_error
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryEntry {
+    UserMessage(String),
+    FunctionCall(FunctionCall),
+    FunctionCallOutput(FunctionCallOutput),
+    AssistantMessage(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryError {
+    DuplicateCall(CallId),
+    UnknownCall(CallId),
+    DuplicateOutput(CallId),
+}
+
+pub struct InMemoryHistory {
+    entries: Vec<HistoryEntry>,
+    output_recorded: HashMap<CallId, bool>,
+}
+
+impl InMemoryHistory {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            output_recorded: HashMap::new(),
+        }
+    }
+
+    pub fn entries(&self) -> &[HistoryEntry] {
+        &self.entries
+    }
+
+    pub(crate) fn append_user_message(&mut self, content: impl Into<String>) {
+        self.entries.push(HistoryEntry::UserMessage(content.into()));
+    }
+
+    pub(crate) fn append_assistant_message(&mut self, content: impl Into<String>) {
+        self.entries
+            .push(HistoryEntry::AssistantMessage(content.into()));
+    }
+
+    pub(crate) fn append_call(&mut self, call: FunctionCall) -> Result<(), HistoryError> {
+        if self.output_recorded.contains_key(&call.id()) {
+            return Err(HistoryError::DuplicateCall(call.id()));
+        }
+
+        self.output_recorded.insert(call.id(), false);
+        self.entries.push(HistoryEntry::FunctionCall(call));
+        Ok(())
+    }
+
+    pub(crate) fn append_output(&mut self, output: FunctionCallOutput) -> Result<(), HistoryError> {
+        match self.output_recorded.get_mut(&output.call_id()) {
+            None => return Err(HistoryError::UnknownCall(output.call_id())),
+            Some(true) => return Err(HistoryError::DuplicateOutput(output.call_id())),
+            Some(recorded) => *recorded = true,
+        }
+
+        self.entries.push(HistoryEntry::FunctionCallOutput(output));
+        Ok(())
+    }
+}
+
+impl Default for InMemoryHistory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory};
+
+    #[test]
+    fn rejects_an_output_without_a_recorded_call() {
+        let mut history = InMemoryHistory::new();
+        let output = FunctionCallOutput::success(CallId::new(1), "orphan output");
+
+        assert_eq!(
+            history.append_output(output),
+            Err(HistoryError::UnknownCall(CallId::new(1)))
+        );
+    }
+
+    #[test]
+    fn rejects_a_duplicate_call_id() {
+        let mut history = InMemoryHistory::new();
+        let call = FunctionCall::new(CallId::new(1), "read_file", r#"{"path":"src/main.rs"}"#);
+
+        history
+            .append_call(call.clone())
+            .expect("the first call should be accepted");
+
+        assert_eq!(
+            history.append_call(call),
+            Err(HistoryError::DuplicateCall(CallId::new(1)))
+        );
+    }
+}

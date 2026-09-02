@@ -6,7 +6,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 
 ## 当前状态
 
-项目仍处于设计与测试样本准备阶段，尚未初始化 Cargo 工程，也没有运行代码。当前唯一推荐动作和代码里程碑门禁见 [Current Status](docs/STATUS.md)。
+项目已经进入增量实现阶段，当前切片及其走查门禁见 [Current Status](docs/STATUS.md)。
 
 ## 从哪里开始
 
@@ -23,15 +23,18 @@ README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅
 CodebaseAgent/
 ├─ AGENTS.md
 ├─ README.md
+├─ Cargo.toml
 ├─ docs/
 │  ├─ README.md
 │  ├─ MISSION.md
 │  ├─ STATUS.md
+│  ├─ WORKFLOW.md
 │  ├─ BEHAVIOR_CONTRACT.md
 │  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
 │  └─ CODEX_RELATIONSHIP.md
 ├─ src/
+│  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
 │  ├─ repository/     Repository Binding、路径与只读访问
 │  ├─ model/          Model 契约、ScriptedModel 与真实模型适配

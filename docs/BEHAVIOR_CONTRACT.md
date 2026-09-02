@@ -61,13 +61,14 @@ Question：需要通过代码证据回答的问题
 2. 每个 Step 使用稳定的模型设置、工具视图和 Repository Binding。
 3. FunctionCall 必须先记录，再执行外部工具。
 4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
-5. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
-6. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
-7. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
-8. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
-9. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
-10. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
-11. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
+5. 内部 `call_id` 由 Agent 在接受工具意图后、记录 Call 前生成；History 只校验和保存该身份，工具不生成或改写它。
+6. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
+7. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
+8. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
+9. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
+10. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
+11. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
+12. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 
 ## First-version tools
 
@@ -105,7 +106,23 @@ Question：需要通过代码证据回答的问题
 
 历史不一致、Output 找不到对应 Call、模型协议无法解析、不可恢复内部错误或明确取消。Turn 结束并保留可诊断状态。
 
+History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
+
 第一版不自动重试。真实模型和暂时性网络错误的重试策略在接入网络模型时另行定义。
+
+### Error presentation boundary
+
+- Model adapter 将供应商或测试模型的原始失败规范化为稳定的模型错误分类。
+- Agent 根据模型错误结束 Turn，并保留分类和诊断原因；不得把失败伪装成正常回答。
+- Interface 将稳定错误分类转换为用户可理解的提示，不直接展示底层诊断内容。
+- 底层诊断保留给 trace 和开发排查；面向用户的提示与诊断信息不能相互替代。
+
+### Minimal trace boundary
+
+- Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
+- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、CallId 分配、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
+- 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
+- 最小 Trace 不复制工具参数、工具正文或模型诊断。时间戳、完整生命周期 ID、外部日志后端和持久化属于后续可靠性门禁。
 
 ## Acceptance scenarios
 
@@ -119,3 +136,4 @@ Question：需要通过代码证据回答的问题
 6. Output 与 Call 使用相同 `call_id`，且顺序可审计。
 7. fixture 缺少答案时，最终输出明确表示证据不足。
 8. 相同 Harness 能处理 Rust 和 C++ 两种 fixture repository。
+9. 模型显式失败时，Turn 返回稳定错误分类、保留诊断原因且不产生伪造回答。

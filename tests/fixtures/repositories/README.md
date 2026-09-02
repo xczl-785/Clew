@@ -30,7 +30,9 @@ rust-sample/
 
 问题：`这个程序的可执行入口在哪里，它直接调用哪个函数？`
 
-标准答案：`Cargo.toml:8` 把 `src/main.rs` 声明为二进制目标；入口是 `src/main.rs:5` 的 `main`，它在 `src/main.rs:7` 直接调用 `app::run()`。
+完整仓库标准答案：`Cargo.toml:8` 把 `src/main.rs` 声明为二进制目标；入口是 `src/main.rs:5` 的 `main`，它在 `src/main.rs:7` 直接调用 `app::run()`。
+
+首个正常闭环只要求证明其中的最小答案：入口是 `src/main.rs:5` 的 `main`，它在 `src/main.rs:7` 直接调用 `app::run()`。除非当前 Turn 另行读取 `Cargo.toml`，最终回答不得声称已经验证二进制目标声明。
 
 这个问题用于第一个 `search → read → answer` 正常闭环，不要求继续证明 `app::run` 内部行为。
 
@@ -82,7 +84,7 @@ RepositoryRoot = rust-sample/
 Question = 这个程序的可执行入口在哪里，它直接调用哪个函数？
 ```
 
-这个测试使用真实的 `search_text` 和 `read_file` Handler 读取 fixture。ScriptedModel 只固定每一步返回的 Call 或最终回答，测试不得向模型请求预先注入工具 Output 或标准答案。R1 聚焦 Harness 的最小闭环，因此把 `src/main.rs` 是可执行目标视为 fixture 的已知测试前提；该事实另由 `Cargo.toml:6-8` 固定，在后续完整代码库问答场景中再要求 Agent 主动获取 manifest 证据。
+这个测试使用真实的 `search_text` 和 `read_file` Handler 读取 fixture。ScriptedModel 只固定每一步返回的 Call 或最终回答，测试不得向模型请求预先注入工具 Output 或标准答案。R1 的完整仓库答案另由 `Cargo.toml:6-8` 固定，但该事实不属于当前三步闭环获得的证据；后续完整代码库问答场景再要求 Agent 主动获取 manifest 证据。
 
 预期事件序列：
 
@@ -130,7 +132,7 @@ truncated = false
 3. 每个 Output 的 `call_id` 与原 Call 相同。
 4. Step 2 能看到 c1 和 Output；Step 3 能看到 c1、c2 及两个 Output。
 5. 最终答案使用语义断言而非整段字符串匹配：必须说明入口是 `main`、直接调用是 `app::run()`，并分别包含 `src/main.rs:5` 和 `src/main.rs:7`。
-6. 最终答案不引用仓库绝对路径，不声称已经证明 `app::run` 的内部行为。
+6. 最终答案不引用仓库绝对路径，不声称已经验证 `Cargo.toml` 或证明 `app::run` 的内部行为。
 7. 最终回答出现后 Turn 结束，ScriptedModel 不再被采样，也不执行第三次工具调用。
 
 具体内部类型名可以调整，但这些可观察顺序不能由实现自行改变。

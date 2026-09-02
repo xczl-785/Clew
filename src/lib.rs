@@ -1,0 +1,17 @@
+//! Deterministic harness for learning and validating code-understanding agent behavior.
+
+mod agent;
+mod history;
+mod model;
+mod tools;
+
+pub use agent::{
+    Agent, FinalAnswer, HistoryOperation, ToolOutcome, TraceEvent, TurnError, TurnFailureKind,
+};
+pub use history::{
+    CallId, FunctionCall, FunctionCallOutput, HistoryEntry, HistoryError, InMemoryHistory,
+};
+pub use model::{
+    Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
+};
+pub use tools::{NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolResult};

@@ -1,0 +1,150 @@
+use std::collections::VecDeque;
+
+use crate::history::HistoryEntry;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelErrorKind {
+    Unavailable,
+    InvalidResponse,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModelError {
+    kind: ModelErrorKind,
+    diagnostic: String,
+}
+
+impl ModelError {
+    pub fn new(kind: ModelErrorKind, diagnostic: impl Into<String>) -> Self {
+        Self {
+            kind,
+            diagnostic: diagnostic.into(),
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (ModelErrorKind, String) {
+        (self.kind, self.diagnostic)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallIntent {
+    tool_name: String,
+    arguments: String,
+}
+
+impl ToolCallIntent {
+    pub fn new(tool_name: impl Into<String>, arguments: impl Into<String>) -> Self {
+        Self {
+            tool_name: tool_name.into(),
+            arguments: arguments.into(),
+        }
+    }
+
+    pub fn tool_name(&self) -> &str {
+        &self.tool_name
+    }
+
+    pub fn arguments(&self) -> &str {
+        &self.arguments
+    }
+
+    pub(crate) fn into_parts(self) -> (String, String) {
+        (self.tool_name, self.arguments)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRequest {
+    history: Vec<HistoryEntry>,
+}
+
+impl ModelRequest {
+    pub(crate) fn from_history(history: Vec<HistoryEntry>) -> Self {
+        Self { history }
+    }
+
+    pub fn question(&self) -> &str {
+        self.history
+            .iter()
+            .find_map(|entry| match entry {
+                HistoryEntry::UserMessage(content) => Some(content.as_str()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn history(&self) -> &[HistoryEntry] {
+        &self.history
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelResponse {
+    FinalText(String),
+    ToolCall(ToolCallIntent),
+}
+
+impl ModelResponse {
+    pub fn final_text(content: impl Into<String>) -> Self {
+        Self::FinalText(content.into())
+    }
+
+    pub fn tool_call(intent: ToolCallIntent) -> Self {
+        Self::ToolCall(intent)
+    }
+}
+
+pub trait Model {
+    fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError>;
+}
+
+pub struct ScriptedModel {
+    results: VecDeque<Result<ModelResponse, ModelError>>,
+    received_questions: Vec<String>,
+    received_requests: Vec<ModelRequest>,
+}
+
+impl ScriptedModel {
+    pub fn respond_with(content: impl Into<String>) -> Self {
+        Self::from_results([Ok(ModelResponse::final_text(content))])
+    }
+
+    pub fn fail_with(error: ModelError) -> Self {
+        Self::from_results([Err(error)])
+    }
+
+    pub fn from_responses(responses: impl IntoIterator<Item = ModelResponse>) -> Self {
+        Self::from_results(responses.into_iter().map(Ok))
+    }
+
+    pub fn received_questions(&self) -> &[String] {
+        &self.received_questions
+    }
+
+    pub fn received_requests(&self) -> &[ModelRequest] {
+        &self.received_requests
+    }
+
+    fn from_results(results: impl IntoIterator<Item = Result<ModelResponse, ModelError>>) -> Self {
+        Self {
+            results: results.into_iter().collect(),
+            received_questions: Vec::new(),
+            received_requests: Vec::new(),
+        }
+    }
+}
+
+impl Model for ScriptedModel {
+    fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.received_questions.push(request.question().to_owned());
+        self.received_requests.push(request);
+
+        self.results.pop_front().unwrap_or_else(|| {
+            Err(ModelError::new(
+                ModelErrorKind::InvalidResponse,
+                "scripted model has no response remaining",
+            ))
+        })
+    }
+}

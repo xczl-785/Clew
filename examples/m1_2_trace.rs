@@ -1,0 +1,26 @@
+use codebase_agent::{
+    Agent, ModelResponse, ScriptedModel, ScriptedTool, ToolCallIntent, ToolResult,
+};
+
+fn main() {
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            "read_file",
+            r#"{"path":"src/missing.rs"}"#,
+        )),
+        ModelResponse::final_text("工具读取失败，当前证据不足。"),
+    ]);
+    let tool = ScriptedTool::respond_with(ToolResult::failure("file not found"));
+    let mut agent = Agent::with_tool_executor(model, tool);
+
+    let result = agent.run_turn("读取缺失的文件");
+
+    for event in agent.trace_events() {
+        println!("{event:?}");
+    }
+
+    match result {
+        Ok(answer) => println!("FinalAnswer: {}", answer.content()),
+        Err(error) => println!("TurnError: {error:?}"),
+    }
+}
