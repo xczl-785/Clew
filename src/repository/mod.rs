@@ -10,6 +10,9 @@ pub enum RepositoryError {
     ParentTraversalNotAllowed,
     NotFound,
     PathEscapesRepository,
+    NotAFile,
+    FileTooLarge,
+    BinaryFile,
     Io(ErrorKind),
 }
 
@@ -32,6 +35,46 @@ impl RepositoryPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryBinding {
     root: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryFile {
+    relative_path: PathBuf,
+    text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryEntryKind {
+    File,
+    Directory,
+    Symlink,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryEntry {
+    relative_path: PathBuf,
+    kind: RepositoryEntryKind,
+}
+
+impl RepositoryEntry {
+    pub fn relative_path(&self) -> &Path {
+        &self.relative_path
+    }
+
+    pub fn kind(&self) -> RepositoryEntryKind {
+        self.kind
+    }
+}
+
+impl RepositoryFile {
+    pub fn relative_path(&self) -> &Path {
+        &self.relative_path
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 impl RepositoryBinding {
@@ -66,6 +109,67 @@ impl RepositoryBinding {
             relative_path,
             canonical_path,
         })
+    }
+
+    pub fn read_text(
+        &self,
+        relative_path: impl AsRef<Path>,
+        maximum_bytes: u64,
+    ) -> Result<RepositoryFile, RepositoryError> {
+        let path = self.resolve(relative_path)?;
+        let metadata = fs::metadata(path.canonical_path()).map_err(map_target_error)?;
+        if !metadata.is_file() {
+            return Err(RepositoryError::NotAFile);
+        }
+        if metadata.len() > maximum_bytes {
+            return Err(RepositoryError::FileTooLarge);
+        }
+
+        let bytes = fs::read(path.canonical_path()).map_err(map_target_error)?;
+        if bytes.len() as u64 > maximum_bytes {
+            return Err(RepositoryError::FileTooLarge);
+        }
+        if bytes.contains(&0) {
+            return Err(RepositoryError::BinaryFile);
+        }
+        let text = String::from_utf8(bytes).map_err(|_| RepositoryError::BinaryFile)?;
+        Ok(RepositoryFile {
+            relative_path: path.relative_path,
+            text,
+        })
+    }
+
+    pub fn list_directory(
+        &self,
+        relative_path: impl AsRef<Path>,
+    ) -> Result<Vec<RepositoryEntry>, RepositoryError> {
+        let path = self.resolve(relative_path)?;
+        let metadata = fs::metadata(path.canonical_path()).map_err(map_target_error)?;
+        if !metadata.is_dir() {
+            return Err(RepositoryError::RootNotDirectory);
+        }
+
+        let mut entries = Vec::new();
+        let directory = fs::read_dir(path.canonical_path()).map_err(map_target_error)?;
+        for entry in directory {
+            let entry = entry.map_err(map_target_error)?;
+            let file_type = entry.file_type().map_err(map_target_error)?;
+            let kind = if file_type.is_symlink() {
+                RepositoryEntryKind::Symlink
+            } else if file_type.is_dir() {
+                RepositoryEntryKind::Directory
+            } else if file_type.is_file() {
+                RepositoryEntryKind::File
+            } else {
+                RepositoryEntryKind::Other
+            };
+            entries.push(RepositoryEntry {
+                relative_path: path.relative_path.join(entry.file_name()),
+                kind,
+            });
+        }
+        entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        Ok(entries)
     }
 }
 

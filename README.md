@@ -66,3 +66,14 @@ Agent 应当：
 5. 最终回答引用仓库相对路径和行号。
 
 第一版不包含文件修改、Shell、编译执行、TUI、Desktop、Server、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
+
+## 当前可运行的 M1 场景
+
+M1 目前使用 `ScriptedModel`，只支持 fixture README 中固定的 R1 问题；它用于验证 Harness 的真实文件工具与生命周期，不代表已经接入通用语言模型。
+
+```powershell
+cargo run -- ask --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+cargo run -- trace --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+```
+
+`ask` 只显示最终回答；`trace` 只显示 JSONL 事件和结束状态。两条命令在 M1 中分别重新运行同一个确定性场景。

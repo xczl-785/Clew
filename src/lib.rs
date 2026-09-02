@@ -16,5 +16,8 @@ pub use history::{
 pub use model::{
     Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
 };
-pub use repository::{RepositoryBinding, RepositoryError, RepositoryPath};
-pub use tools::{NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolResult};
+pub use repository::{
+    RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,
+    RepositoryPath,
+};
+pub use tools::{NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult};

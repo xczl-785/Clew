@@ -5,23 +5,23 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1.3-repository-binding-implemented-awaiting-review` |
+| State | `m1.3-implemented-awaiting-review` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 学习者走查 RepositoryBinding 的准入、词法拒绝、规范化与根内复验顺序 |
-| Current exit condition | 学习者能够解释每类路径为何允许、返回 `NotFound` 或返回越界错误，以及当前 TOCTOU 边界 |
-| Post-exit disposition | 进入三个只读工具的参数、输出上限和错误语义设计，再完成真实 R1 与 `ask`/`trace` 命令 |
+| Downstream target | 学习者运行并走查真实 R1、工具边界及 `ask`/`trace` 分离 |
+| Current exit condition | 学习者能解释三个工具为何返回成功、截断或稳定失败，并确认两个命令视图符合预期 |
+| Post-exit disposition | 接受 M1.3，进入 M1.4 的步骤上限与完整生命周期标识设计 |
 
 ## Phase
 
-`implementation / M1.3 RepositoryBinding review`
+`review / M1.3 complete R1`
 
-M1.3 RepositoryBinding 已实现并通过聚焦测试，等待学习者按测试场景走查。真实工具和命令入口尚未实现。
+M1.3 已实现三个真实只读工具、注册分发、fixture R1 纵向闭环及 `ask`/`trace` 分离命令。完整测试 26 个通过，`cargo clippy --all-targets -- -D warnings` 通过，等待学习者运行和走查。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 走查 `tests/repository_binding.rs`：确认 Binding 先规范化有效根目录；请求路径先拒绝绝对路径和 `..`，再解析实际目标；不存在目标与符号链接越界得到不同错误。
+> 分别运行 README 中的 `ask` 和 `trace` 命令，再走查 `tests/read_file_tool.rs`、`tests/repository_tools.rs` 与 `tests/m1_3_real_repository.rs` 的成功、截断和拒绝场景。
 
 第一版不声称防御另一个进程在路径复验与打开之间实施的对抗性符号链接替换；若威胁模型以后扩大，再引入基于目录句柄或 capability 的访问。M1.3 同时建立 `ask` 与 `trace` 两个命令视图，保证用户输入输出与观测事件分离；当前仍不展开三个工具的输出格式、注册分发或 M1.4 的完整生命周期 ID。
 
@@ -42,6 +42,8 @@ M1.3 RepositoryBinding 已实现并通过聚焦测试，等待学习者按测试
 - 学习者完成 M1.2 走查并运行示例，确认 Call/Output、失败继续和 Trace 语义。
 - 增加独立 ProviderCallId：ScriptedModel 提供供应商身份，Agent 生成并绑定内部 CallId，History 保存映射；重复 ProviderCallId 不会复用内部 CallId。
 - 实现 RepositoryBinding、RepositoryPath 和稳定 RepositoryError；聚焦测试覆盖有效/无效根目录、正常路径、绝对路径、`..`、不存在目标及根内外真实符号链接。
+- 实现有界 `read_file`、`search_text`、`list_files` 和 ToolRegistry；固定敏感路径、二进制、大文件、数量与 32 KiB 输出边界。
+- 在真实 Rust fixture 上跑通 `search_text -> read_file -> answer`，并增加输出互斥的 `ask` 与 JSONL `trace` 命令。
 
 ## Accepted decisions
 
@@ -74,7 +76,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
 | M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
 | M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
-| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `in progress / repository review` |
+| M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `implemented / awaiting review` |
 | M1.4 可靠性门禁 | 路径逃逸、历史不一致、步骤上限、完整生命周期标识和可接外部后端的 trace | 正常、对抗和失败测试全部通过 | `pending` |
 
 后续切片可以影响前一切片的内部结构，但不得推翻已经确认的行为语义；需要重构时以测试保持行为稳定。
@@ -89,8 +91,9 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.1 最小 Rust 边界 | `accepted` | 无 | 已通过代码与测试走查，解释 Model、Agent 和 Interface 的责任 |
 | M1.2 Call/Output 与 History 规则 | `accepted` | 无 | 已通过代码、测试和 Trace 走查；ProviderCallId 与内部 CallId 的边界已有反例测试 |
 | M1.3 RepositoryBinding 路径安全 | `accepted` | 无 | 已固定根目录准入、相对路径、`..`、根内外符号链接、`NotFound` 和 M1 TOCTOU 威胁边界 |
-| M1.3 RepositoryBinding 实现 | `awaiting-review` | M1.3 tools | 聚焦测试已通过；学习者解释解析顺序、错误分类和 TOCTOU 边界 |
-| M1.3 工具与输出上限 | `deferred` | M1.3 tools | RepositoryBinding 通过后进入设计 |
+| M1.3 RepositoryBinding 实现 | `accepted` | 无 | 聚焦测试通过，学习者确认继续工具实现 |
+| M1.3 工具与输出上限 | `accepted` | 无 | 三个工具的参数、排序、截断、错误和敏感路径语义已确认 |
+| M1.3 工具、R1 与命令实现 | `awaiting-review` | M1.4 | 26 个测试与 Clippy 已通过；学习者运行两条命令并解释关键边界 |
 | M1.4 完整生命周期 ID、trace 后端与步骤上限 | `deferred` | M1.4 | 完整 R1 通过后进入设计 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。

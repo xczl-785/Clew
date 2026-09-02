@@ -1,4 +1,16 @@
 use std::collections::VecDeque;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
+
+const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
+const MAXIMUM_READ_LINES: usize = 200;
+const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
+const MAXIMUM_LIST_ENTRIES: usize = 500;
+const DEFAULT_LIST_ENTRIES: usize = 200;
+const MAXIMUM_SEARCH_MATCHES: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolResult {
@@ -32,6 +44,412 @@ impl ToolResult {
 
 pub trait ToolExecutor {
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult;
+}
+
+pub struct ToolRegistry {
+    repository: RepositoryBinding,
+}
+
+impl ToolRegistry {
+    pub fn new(repository: RepositoryBinding) -> Self {
+        Self { repository }
+    }
+
+    fn read_file(&self, arguments: &str) -> ToolResult {
+        let arguments: ReadFileArguments = match parse_arguments(arguments) {
+            Ok(arguments) => arguments,
+            Err(result) => return result,
+        };
+        if arguments.start_line == 0
+            || arguments.end_line == 0
+            || arguments.start_line > arguments.end_line
+        {
+            return failure(
+                "InvalidArguments",
+                "line range must be a valid 1-based interval",
+            );
+        }
+        if is_sensitive(Path::new(&arguments.path)) {
+            return failure("AccessDenied", "path is excluded from repository tools");
+        }
+
+        let file = match self
+            .repository
+            .read_text(&arguments.path, MAXIMUM_FILE_BYTES)
+        {
+            Ok(file) => file,
+            Err(error) => return repository_failure(error),
+        };
+        let all_lines: Vec<&str> = file.text().lines().collect();
+        if arguments.start_line > all_lines.len() {
+            return failure(
+                "LineRangeOutOfBounds",
+                "start_line is beyond the end of the file",
+            );
+        }
+
+        let requested_end = arguments.end_line.min(all_lines.len());
+        let capped_end = requested_end.min(arguments.start_line + MAXIMUM_READ_LINES - 1);
+        let mut response = ReadFileResponse {
+            path: slash_path(file.relative_path()),
+            start_line: arguments.start_line,
+            end_line: capped_end,
+            truncated: capped_end < requested_end,
+            lines: (arguments.start_line..=capped_end)
+                .map(|line| NumberedLine {
+                    line,
+                    text: truncate_utf8(all_lines[line - 1], 30_000),
+                })
+                .collect(),
+        };
+        if response
+            .lines
+            .iter()
+            .any(|line| line.text.len() < all_lines[line.line - 1].len())
+        {
+            response.truncated = true;
+        }
+        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && response.lines.len() > 1 {
+            response.lines.pop();
+            response.end_line -= 1;
+            response.truncated = true;
+        }
+        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES {
+            let Some(line) = response.lines.first_mut() else {
+                break;
+            };
+            if line.text.is_empty() {
+                break;
+            }
+            line.text = truncate_utf8(&line.text, line.text.len() / 2);
+            response.truncated = true;
+        }
+
+        ToolResult::success(serialize(&response))
+    }
+
+    fn search_text(&self, arguments: &str) -> ToolResult {
+        let arguments: SearchTextArguments = match parse_arguments(arguments) {
+            Ok(arguments) => arguments,
+            Err(result) => return result,
+        };
+        if arguments.query.is_empty() {
+            return failure("InvalidArguments", "query must not be empty");
+        }
+        let scope = PathBuf::from(&arguments.path);
+        if is_sensitive(&scope) {
+            return failure("AccessDenied", "path is excluded from repository tools");
+        }
+
+        let mut pending = vec![scope];
+        let mut candidate_files = Vec::new();
+        let mut skipped_files = 0usize;
+        while let Some(directory) = pending.pop() {
+            let entries = match self.repository.list_directory(&directory) {
+                Ok(entries) => entries,
+                Err(error) => return repository_failure(error),
+            };
+            for entry in entries {
+                let path = entry.relative_path();
+                if is_sensitive(path) {
+                    skipped_files += 1;
+                    continue;
+                }
+                match entry.kind() {
+                    RepositoryEntryKind::Directory => pending.push(path.to_owned()),
+                    RepositoryEntryKind::File if extension_matches(path, &arguments.extensions) => {
+                        candidate_files.push(path.to_owned());
+                    }
+                    RepositoryEntryKind::Symlink | RepositoryEntryKind::Other => {
+                        skipped_files += 1;
+                    }
+                    RepositoryEntryKind::File => {}
+                }
+            }
+        }
+        candidate_files.sort();
+
+        let mut matches = Vec::new();
+        let mut truncated = false;
+        'files: for path in candidate_files {
+            let file = match self.repository.read_text(path, MAXIMUM_FILE_BYTES) {
+                Ok(file) => file,
+                Err(RepositoryError::BinaryFile | RepositoryError::FileTooLarge) => {
+                    skipped_files += 1;
+                    continue;
+                }
+                Err(error) => return repository_failure(error),
+            };
+            for (index, line) in file.text().lines().enumerate() {
+                if line.contains(&arguments.query) {
+                    if matches.len() == MAXIMUM_SEARCH_MATCHES {
+                        truncated = true;
+                        break 'files;
+                    }
+                    matches.push(SearchMatch {
+                        path: slash_path(file.relative_path()),
+                        line: index + 1,
+                        text: truncate_utf8(line, 300),
+                    });
+                }
+            }
+        }
+        let mut response = SearchTextResponse {
+            query: arguments.query,
+            path: display_scope(&arguments.path),
+            returned: matches.len(),
+            truncated,
+            skipped_files,
+            matches,
+        };
+        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && !response.matches.is_empty() {
+            response.matches.pop();
+            response.returned = response.matches.len();
+            response.truncated = true;
+        }
+        ToolResult::success(serialize(&response))
+    }
+
+    fn list_files(&self, arguments: &str) -> ToolResult {
+        let arguments: ListFilesArguments = match parse_arguments(arguments) {
+            Ok(arguments) => arguments,
+            Err(result) => return result,
+        };
+        if arguments.limit == 0 || arguments.limit > MAXIMUM_LIST_ENTRIES {
+            return failure("InvalidArguments", "limit must be between 1 and 500");
+        }
+        let path = Path::new(&arguments.path);
+        if is_sensitive(path) {
+            return failure("AccessDenied", "path is excluded from repository tools");
+        }
+        let repository_entries = match self.repository.list_directory(path) {
+            Ok(entries) => entries,
+            Err(error) => return repository_failure(error),
+        };
+        let skipped_entries = repository_entries
+            .iter()
+            .filter(|entry| is_sensitive(entry.relative_path()))
+            .count();
+        let eligible: Vec<_> = repository_entries
+            .into_iter()
+            .filter(|entry| !is_sensitive(entry.relative_path()))
+            .collect();
+        let mut response = ListFilesResponse {
+            path: display_scope(&arguments.path),
+            returned: eligible.len().min(arguments.limit),
+            limit: arguments.limit,
+            truncated: eligible.len() > arguments.limit,
+            skipped_entries,
+            entries: eligible
+                .into_iter()
+                .take(arguments.limit)
+                .map(|entry| ListedEntry {
+                    path: slash_path(entry.relative_path()),
+                    kind: entry_kind_name(entry.kind()),
+                })
+                .collect(),
+        };
+        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && !response.entries.is_empty() {
+            response.entries.pop();
+            response.returned = response.entries.len();
+            response.truncated = true;
+        }
+        ToolResult::success(serialize(&response))
+    }
+}
+
+impl ToolExecutor for ToolRegistry {
+    fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
+        match tool_name {
+            "read_file" => self.read_file(arguments),
+            "search_text" => self.search_text(arguments),
+            "list_files" => self.list_files(arguments),
+            _ => failure("UnknownTool", "tool is not registered"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadFileArguments {
+    path: String,
+    start_line: usize,
+    end_line: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchTextArguments {
+    query: String,
+    #[serde(default = "default_path")]
+    path: String,
+    #[serde(default)]
+    extensions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListFilesArguments {
+    #[serde(default = "default_path")]
+    path: String,
+    #[serde(default = "default_list_limit")]
+    limit: usize,
+}
+
+#[derive(Serialize)]
+struct ReadFileResponse {
+    path: String,
+    start_line: usize,
+    end_line: usize,
+    truncated: bool,
+    lines: Vec<NumberedLine>,
+}
+
+#[derive(Serialize)]
+struct NumberedLine {
+    line: usize,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct SearchTextResponse {
+    query: String,
+    path: String,
+    returned: usize,
+    truncated: bool,
+    skipped_files: usize,
+    matches: Vec<SearchMatch>,
+}
+
+#[derive(Serialize)]
+struct SearchMatch {
+    path: String,
+    line: usize,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct ListFilesResponse {
+    path: String,
+    returned: usize,
+    limit: usize,
+    truncated: bool,
+    skipped_entries: usize,
+    entries: Vec<ListedEntry>,
+}
+
+#[derive(Serialize)]
+struct ListedEntry {
+    path: String,
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct ErrorEnvelope<'a> {
+    error: ErrorBody<'a>,
+}
+
+#[derive(Serialize)]
+struct ErrorBody<'a> {
+    code: &'a str,
+    message: &'a str,
+}
+
+fn parse_arguments<'a, T: Deserialize<'a>>(arguments: &'a str) -> Result<T, ToolResult> {
+    serde_json::from_str(arguments)
+        .map_err(|_| failure("InvalidArguments", "arguments must match the tool schema"))
+}
+
+fn failure(code: &str, message: &str) -> ToolResult {
+    ToolResult::failure(serialize(&ErrorEnvelope {
+        error: ErrorBody { code, message },
+    }))
+}
+
+fn repository_failure(error: RepositoryError) -> ToolResult {
+    let code = match error {
+        RepositoryError::RootNotFound | RepositoryError::NotFound => "NotFound",
+        RepositoryError::RootNotDirectory => "NotADirectory",
+        RepositoryError::AbsolutePathNotAllowed
+        | RepositoryError::ParentTraversalNotAllowed
+        | RepositoryError::PathEscapesRepository => "PathEscapesRepository",
+        RepositoryError::NotAFile => "NotAFile",
+        RepositoryError::FileTooLarge => "FileTooLarge",
+        RepositoryError::BinaryFile => "BinaryFile",
+        RepositoryError::Io(_) => "Io",
+    };
+    failure(code, "repository operation failed")
+}
+
+fn is_sensitive(path: &Path) -> bool {
+    path.components().any(|component| {
+        let Component::Normal(value) = component else {
+            return false;
+        };
+        let name = value.to_string_lossy().to_ascii_lowercase();
+        matches!(name.as_str(), ".git" | ".svn" | ".hg")
+            || name == ".env"
+            || name.starts_with(".env.")
+            || name.ends_with(".pem")
+            || name.ends_with(".key")
+    })
+}
+
+fn slash_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn display_scope(path: &str) -> String {
+    let path = slash_path(Path::new(path));
+    if path.is_empty() {
+        ".".to_owned()
+    } else {
+        path
+    }
+}
+
+fn extension_matches(path: &Path, extensions: &[String]) -> bool {
+    if extensions.is_empty() {
+        return true;
+    }
+    let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    extensions
+        .iter()
+        .any(|candidate| candidate.trim_start_matches('.') == extension)
+}
+
+fn entry_kind_name(kind: RepositoryEntryKind) -> &'static str {
+    match kind {
+        RepositoryEntryKind::File => "file",
+        RepositoryEntryKind::Directory => "directory",
+        RepositoryEntryKind::Symlink => "symlink",
+        RepositoryEntryKind::Other => "other",
+    }
+}
+
+fn default_path() -> String {
+    ".".to_owned()
+}
+
+fn default_list_limit() -> usize {
+    DEFAULT_LIST_ENTRIES
+}
+
+fn truncate_utf8(text: &str, maximum_bytes: usize) -> String {
+    if text.len() <= maximum_bytes {
+        return text.to_owned();
+    }
+    let mut end = maximum_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn serialize<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value).expect("internal tool output must serialize")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
