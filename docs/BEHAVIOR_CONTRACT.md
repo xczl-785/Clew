@@ -24,8 +24,8 @@ Question：需要通过代码证据回答的问题
 ### User and operator views
 
 - `ask` 命令接收 RepositoryRoot 和 Question，只输出最终回答或面向用户的稳定错误；不得混入 TraceEvent、底层诊断或工具正文。
-- `trace` 命令使用相同的执行契约，只输出操作者可见的结构化 TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
-- 两种视图都只能消费 Agent 已产生的结果和 Trace，不得各自实现另一套生命周期或工具循环。
+- `trace` 命令使用相同的执行契约，只输出操作者可见的结构化恢复事件、Agent TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
+- 两种视图都只能消费 store 已报告的实际恢复动作、Agent 已产生的结果和 Trace，不得自行推断修复动作或实现另一套生命周期与工具循环。
 - 当前没有持久化 trace，两个命令分别启动一次独立的真实 Provider 运行；查看同一次历史运行属于 M3 持久化之后的能力。
 - 正常 `ask` 和 `trace` 运行只组装真实 Provider；当前唯一 CLI Provider 是 DeepSeek，未指定 `--provider` 时也选择 DeepSeek。确定性 Model 替身只用于测试，不是可选产品 Provider。
 
@@ -100,6 +100,7 @@ M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边�
 - 每个持久事件独占一条 JSONL 记录。恢复只可忽略文件末尾被中断写入的不完整记录；中间损坏、未知 schema、顺序倒退或非法引用必须稳定失败，不得跳过后继续。
 - Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
 - 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
+- 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
 - Thread 日志永久保留全量事实。M3.3 在模型可见上下文超限时返回稳定失败，并允许通过显式操作写入完整 compaction checkpoint。恢复投影从最近有效 checkpoint 与其后事实构造，不删除旧日志，也不在本阶段自动生成摘要。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
@@ -182,6 +183,7 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 ### Minimal trace boundary
 
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
+- Thread recovery event 描述 `open` 在新 Agent 建立前实际执行的修复；它与带 Session/Turn 作用域的 Agent TraceRecord 分开建模，但可以由 `trace --resume` 投影到同一操作者 JSONL 流。
 - Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。
 - Turn 开始、完成和 Turn 级失败不冒充某个 Step；模型请求/结果、Call、工具和 History 操作携带产生它们的 StepId。StepId 在每个 Turn 内从 1 重新开始。
 - 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果及返回的工具批次数量、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录、预算拒绝和 History 拒绝。

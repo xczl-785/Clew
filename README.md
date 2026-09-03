@@ -102,4 +102,14 @@ cargo run -- ask --resume research.jsonl "继续检查错误处理路径"
 
 状态文件必须位于绑定仓库之外，避免恢复机制修改只读目标代码库。
 
-真实入口使用 15 秒连接超时、300 秒读取空闲超时、30 秒等待观察阈值和 300 秒单次请求总期限；当前不自动重试。`trace` 仍不会输出用户问题、工具正文、最终回答或凭据。
+恢复会为没有终态的旧 Turn 追加 `Interrupted`；只有 Call、没有 Output 时还会追加 `CallOutcomeUnknown`，并向新 Session 投影明确的未知结果错误，而不会重新执行工具。同一 Thread 同时只允许一个 writer；相邻的 `.lock` 文件只是 OS 锁载体，文件留存不表示旧 Session 仍存在。
+
+M3.2 提供一个无需 API key 的确定性恢复走查。它逐行输出“遗留崩溃尾部、只读检查、恢复追加、新 Session 的 ModelRequest History、重复恢复”五段观察结果，并保留临时 JSONL 路径供手工查看：
+
+```powershell
+cargo run --example m3_2_recovery_walkthrough -- --interactive "这是新 Session 的问题"
+```
+
+`--interactive` 会在恢复前、只读检查后和恢复事实写入后暂停；去掉该参数即可自动跑完整段流程。
+
+真实入口使用 15 秒连接超时、300 秒读取空闲超时、30 秒等待观察阈值和 300 秒单次请求总期限；当前不自动重试。`trace --resume` 会在新 Session 的 Agent 事件前输出本次实际恢复动作；`trace` 仍不会输出用户问题、工具正文、最终回答或凭据。

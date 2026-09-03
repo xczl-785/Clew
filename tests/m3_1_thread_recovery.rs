@@ -220,7 +220,33 @@ fn thread_state_cannot_be_created_inside_the_bound_repository() {
 }
 
 #[test]
-fn invalid_sequence_and_incomplete_turn_fail_closed() {
+fn opening_forged_state_inside_repository_does_not_create_a_lock_file() {
+    let case = TemporaryCase::new("forged-state-inside-repository");
+    let repository = create_repository(&case.repository());
+    let state = case.repository().join("thread.jsonl");
+    let record = json!({
+        "schema_version": 1,
+        "sequence": 1,
+        "thread_id": "thread-alpha",
+        "event": "thread_created",
+        "repository_root": repository.root()
+    });
+    fs::write(
+        &state,
+        format!("{}\n", serde_json::to_string(&record).unwrap()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        JsonlThreadStore::open(&state).unwrap_err(),
+        ThreadStoreError::StateInsideRepository
+    );
+    let lock_path = PathBuf::from(format!("{}.lock", state.display()));
+    assert!(!lock_path.exists());
+}
+
+#[test]
+fn invalid_sequence_fails_closed() {
     let sequence_case = TemporaryCase::new("invalid-sequence");
     let repository = create_repository(&sequence_case.repository());
     drop(
@@ -243,28 +269,6 @@ fn invalid_sequence_and_incomplete_turn_fail_closed() {
             expected: 2,
             actual: 3
         }
-    );
-
-    let incomplete_case = TemporaryCase::new("incomplete-turn");
-    let repository = create_repository(&incomplete_case.repository());
-    drop(
-        JsonlThreadStore::create(incomplete_case.thread_log(), "thread-alpha", &repository)
-            .unwrap(),
-    );
-    append_records(
-        &incomplete_case.thread_log(),
-        [json!({
-            "schema_version": 1,
-            "sequence": 2,
-            "thread_id": "thread-alpha",
-            "session_id": "session-one",
-            "turn_id": 1,
-            "event": "turn_started"
-        })],
-    );
-    assert_eq!(
-        JsonlThreadStore::open(incomplete_case.thread_log()).unwrap_err(),
-        ThreadStoreError::IncompleteTurn
     );
 }
 

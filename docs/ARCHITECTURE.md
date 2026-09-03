@@ -91,7 +91,7 @@ M3 将历史相关责任分成两个层次：
 - 持久 Thread store 追加领域事实、恢复元数据和 Thread 范围记录顺序，是恢复的唯一事实来源；
 - Session history projector 校验日志并重建模型可见运行态，包括对 Interrupted Turn 和 CallOutcomeUnknown 的协议完整投影。
 
-生命周期管理者而不是存储适配器负责取得 Thread 独占写权、创建新 Session、决定 Turn 的提交或中断并启动恢复。JSONL、文件锁和具体序列化库只是适配机制，不得拥有恢复政策。Trace 继续是观察通道，不能作为恢复输入。
+生命周期发起者负责决定何时创建或恢复 Thread、何时创建新 Session，以及何时提出新问题。当前只有一个 JSONL 实现和一个真实消费者，因此 `JsonlThreadStore::open` 作为恢复组合边界，代调用者取得 OS 独占写权并执行已经固定的尾部修复政策；Agent 仍决定运行中 Turn 的提交时机。出现第二种存储实现前不为机制与恢复服务增加空抽象。Trace 继续是观察通道，不能作为恢复输入。
 
 ### `src/thread_store.rs`
 
@@ -101,8 +101,9 @@ M3 将历史相关责任分成两个层次：
 - Repository Binding 描述和事实来源 Session/Turn/Step 作用域的持久化；
 - 从已提交 Turn 重建新的 Session History 投影；
 - 恢复前重新绑定仓库并拒绝失效或错位目标。
+- 暴露本次 `open` 实际执行的低敏感恢复事件，供 composition root 投影；这些事件不作为下次恢复输入。
 
-M3.1 只接受以 `TurnCompleted` 或 `TurnFailed` 结束的完整 Turn；崩溃尾部修复、独占写锁和 compaction 属于后续切片。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
+M3.2 会在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影；compaction 仍属于后续切片。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
 ### `src/interface/`
 
@@ -111,7 +112,7 @@ M3.1 只接受以 `TurnCompleted` 或 `TurnFailed` 结束的完整 Turn；崩溃
 - CLI 参数和标准输入输出；
 - 用户路径和问题转换为应用输入；
 - 最终回答和错误的展示。
-- `ask` 用户视图和 `trace` 操作者视图的分离；两者消费同一 Agent 结果，不复制执行循环。
+- `ask` 用户视图和 `trace` 操作者视图的分离；两者消费同一 Agent 结果，`trace --resume` 还投影 store 报告的实际恢复动作，不复制执行或恢复逻辑。
 
 CLI 不直接操作 History 或 Tool Handler，不保存重复领域状态。
 

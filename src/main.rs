@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
     Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, FinalAnswer, JsonlThreadStore,
-    ModelRequestTiming, RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent, TraceRecord,
-    TurnError,
+    ModelRequestTiming, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent, ToolRegistry,
+    TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -35,22 +35,29 @@ async fn run() -> Result<(), String> {
     }
     let arguments = CliArguments::parse(raw_arguments)?;
 
-    let (repository, thread_store, thread_id) = if let Some(path) = &arguments.resume_path {
-        let store = JsonlThreadStore::open(path)
-            .map_err(|error| format!("thread recovery failed: {error:?}"))?;
-        let repository = store.repository().clone();
-        let thread_id = store.thread_id().to_owned();
-        (repository, Some(store), thread_id)
-    } else {
-        let repository = RepositoryBinding::new(
-            arguments
-                .repository_root
-                .as_deref()
-                .expect("a non-resume command requires --repo"),
-        )
-        .map_err(|error| format!("repository binding failed: {error:?}"))?;
-        (repository, None, new_runtime_id("ephemeral-thread"))
-    };
+    let (repository, thread_store, thread_id, recovery_events) =
+        if let Some(path) = &arguments.resume_path {
+            let store = JsonlThreadStore::open(path)
+                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+            let repository = store.repository().clone();
+            let thread_id = store.thread_id().to_owned();
+            let recovery_events = store.recovery_events().to_vec();
+            (repository, Some(store), thread_id, recovery_events)
+        } else {
+            let repository = RepositoryBinding::new(
+                arguments
+                    .repository_root
+                    .as_deref()
+                    .expect("a non-resume command requires --repo"),
+            )
+            .map_err(|error| format!("repository binding failed: {error:?}"))?;
+            (
+                repository,
+                None,
+                new_runtime_id("ephemeral-thread"),
+                Vec::new(),
+            )
+        };
     load_local_environment()?;
     if env::var("DEEPSEEK_API_KEY")
         .ok()
@@ -72,7 +79,7 @@ async fn run() -> Result<(), String> {
     let model = DeepSeekModel::new(config);
     let tools = ToolRegistry::new(repository);
     let limits = AgentLimits::new(8, 16, 1).expect("the CLI execution limits must be valid");
-    let identity = SessionIdentity::new(thread_id, new_runtime_id("session"))
+    let identity = SessionIdentity::new(thread_id.clone(), new_runtime_id("session"))
         .expect("the CLI lifecycle identity must be valid");
     let mut agent =
         Agent::with_tool_executor(model, tools, limits, identity).with_model_request_timing(timing);
@@ -86,7 +93,12 @@ async fn run() -> Result<(), String> {
     match arguments.view.as_str() {
         "ask" => println!("{}", project_ask(result)?),
         "trace" => {
-            for line in project_trace(agent.trace_records(), result.is_ok()) {
+            for line in project_trace(
+                &thread_id,
+                &recovery_events,
+                agent.trace_records(),
+                result.is_ok(),
+            ) {
                 println!("{line}");
             }
         }
@@ -140,15 +152,16 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
             if repository_root.is_some() {
                 return Err("--repo is only valid with thread create".to_owned());
             }
-            let store = JsonlThreadStore::open(&state)
-                .map_err(|error| format!("thread open failed: {error:?}"))?;
+            let inspection = JsonlThreadStore::inspect(&state)
+                .map_err(|error| format!("thread inspect failed: {error:?}"))?;
             println!(
                 "{}",
                 json!({
-                    "thread_id": store.thread_id(),
-                    "repository_root": store.repository().root(),
-                    "history_entries": store.history_len(),
-                    "state": store.path()
+                    "thread_id": inspection.thread_id(),
+                    "repository_root": inspection.repository().root(),
+                    "history_entries": inspection.history_len(),
+                    "recovery_required": inspection.recovery_required(),
+                    "state": inspection.path()
                 })
             );
         }
@@ -171,14 +184,50 @@ fn project_ask(result: Result<FinalAnswer, TurnError>) -> Result<String, String>
         .map_err(user_error)
 }
 
-fn project_trace(records: &[TraceRecord], succeeded: bool) -> Vec<String> {
-    records
+fn project_trace(
+    thread_id: &str,
+    recovery_events: &[ThreadRecoveryEvent],
+    records: &[TraceRecord],
+    succeeded: bool,
+) -> Vec<String> {
+    recovery_events
         .iter()
-        .map(|record| trace_json(record).to_string())
+        .map(|event| recovery_trace_json(thread_id, event).to_string())
+        .chain(records.iter().map(|record| trace_json(record).to_string()))
         .chain(std::iter::once(
             json!({ "status": if succeeded { "completed" } else { "failed" } }).to_string(),
         ))
         .collect()
+}
+
+fn recovery_trace_json(thread_id: &str, event: &ThreadRecoveryEvent) -> Value {
+    match event {
+        ThreadRecoveryEvent::TailBytesDiscarded { bytes } => json!({
+            "event": "recovery_tail_bytes_discarded",
+            "thread_id": thread_id,
+            "bytes": bytes
+        }),
+        ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
+            interrupted_session_id,
+            interrupted_turn_id,
+            call_id,
+        } => json!({
+            "event": "recovery_call_outcome_unknown_recorded",
+            "thread_id": thread_id,
+            "interrupted_session_id": interrupted_session_id,
+            "interrupted_turn_id": interrupted_turn_id,
+            "call_id": call_id
+        }),
+        ThreadRecoveryEvent::InterruptedRecorded {
+            interrupted_session_id,
+            interrupted_turn_id,
+        } => json!({
+            "event": "recovery_interrupted_recorded",
+            "thread_id": thread_id,
+            "interrupted_session_id": interrupted_session_id,
+            "interrupted_turn_id": interrupted_turn_id
+        }),
+    }
 }
 
 struct CliArguments {
@@ -394,7 +443,8 @@ mod tests {
 
     use codebase_agent::{
         Agent, AgentLimits, Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest,
-        ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult,
+        ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity, ThreadRecoveryEvent,
+        ToolCallIntent, ToolResult,
     };
     use serde_json::Value;
 
@@ -514,7 +564,7 @@ mod tests {
             Agent::with_tool_executor(model, tool, AgentLimits::new(2, 16, 1).unwrap(), identity);
 
         let result = agent.run_turn(private_question).await;
-        let lines = project_trace(agent.trace_records(), result.is_ok());
+        let lines = project_trace("trace-thread", &[], agent.trace_records(), result.is_ok());
         let output = lines.join("\n");
 
         assert!(output.contains(r#""event":"tool_started""#));
@@ -568,5 +618,40 @@ mod tests {
         assert_eq!(model_failure["step_id"], 1);
         assert!(!model_failure.to_string().contains("private"));
         assert!(!model_failure.to_string().contains("provider returned"));
+    }
+
+    #[test]
+    fn trace_projects_recovery_events_before_the_run_status() {
+        let recovery_events = vec![
+            ThreadRecoveryEvent::TailBytesDiscarded { bytes: 17 },
+            ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
+                interrupted_session_id: "old-session".to_owned(),
+                interrupted_turn_id: 3,
+                call_id: 8,
+            },
+            ThreadRecoveryEvent::InterruptedRecorded {
+                interrupted_session_id: "old-session".to_owned(),
+                interrupted_turn_id: 3,
+            },
+        ];
+
+        let lines = project_trace("recovery-thread", &recovery_events, &[], true);
+        let records = lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+
+        assert_eq!(records[0]["event"], "recovery_tail_bytes_discarded");
+        assert_eq!(records[0]["thread_id"], "recovery-thread");
+        assert_eq!(records[0]["bytes"], 17);
+        assert_eq!(
+            records[1]["event"],
+            "recovery_call_outcome_unknown_recorded"
+        );
+        assert_eq!(records[1]["interrupted_session_id"], "old-session");
+        assert_eq!(records[1]["interrupted_turn_id"], 3);
+        assert_eq!(records[1]["call_id"], 8);
+        assert_eq!(records[2]["event"], "recovery_interrupted_recorded");
+        assert_eq!(records[3]["status"], "completed");
     }
 }

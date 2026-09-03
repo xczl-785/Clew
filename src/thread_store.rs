@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, ErrorKind, Write};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use crate::history::{
 use crate::repository::{RepositoryBinding, RepositoryError};
 
 const THREAD_SCHEMA_VERSION: u32 = 1;
+const OUTCOME_UNKNOWN_CONTENT: &str = r#"{"error":{"code":"CallOutcomeUnknown","message":"tool outcome is unknown after session interruption; do not treat it as repository evidence"}}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadStoreError {
@@ -27,6 +28,7 @@ pub enum ThreadStoreError {
     RepositoryUnavailable(RepositoryError),
     RepositoryMismatch,
     StateInsideRepository,
+    ThreadAlreadyActive,
     IncompleteTurn,
     InvalidHistory(HistoryError),
 }
@@ -34,12 +36,61 @@ pub enum ThreadStoreError {
 #[derive(Debug)]
 pub struct JsonlThreadStore {
     path: PathBuf,
+    _lock: File,
     writer: BufWriter<File>,
     thread_id: String,
     repository: RepositoryBinding,
     restored_history: InMemoryHistory,
+    recovery_events: Vec<ThreadRecoveryEvent>,
     next_sequence: u64,
     next_call_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThreadRecoveryEvent {
+    TailBytesDiscarded {
+        bytes: u64,
+    },
+    CallOutcomeUnknownRecorded {
+        interrupted_session_id: String,
+        interrupted_turn_id: u64,
+        call_id: u64,
+    },
+    InterruptedRecorded {
+        interrupted_session_id: String,
+        interrupted_turn_id: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadInspection {
+    path: PathBuf,
+    thread_id: String,
+    repository: RepositoryBinding,
+    history_len: usize,
+    recovery_required: bool,
+}
+
+impl ThreadInspection {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    pub fn repository(&self) -> &RepositoryBinding {
+        &self.repository
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history_len
+    }
+
+    pub fn recovery_required(&self) -> bool {
+        self.recovery_required
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +133,15 @@ pub(crate) enum ThreadEvent {
     TurnFailed {
         kind: String,
     },
+    CallOutcomeUnknown {
+        interrupted_session_id: String,
+        interrupted_turn_id: u64,
+        call_id: u64,
+    },
+    Interrupted {
+        interrupted_session_id: String,
+        interrupted_turn_id: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,9 +175,11 @@ impl JsonlThreadStore {
             return Err(ThreadStoreError::EmptyThreadId);
         }
         ensure_state_outside_repository(&path, repository, false)?;
+        let lock = acquire_thread_lock(&path)?;
         let file = OpenOptions::new()
             .create_new(true)
-            .append(true)
+            .read(true)
+            .write(true)
             .open(&path)
             .map_err(|error| match error.kind() {
                 ErrorKind::AlreadyExists => ThreadStoreError::AlreadyExists,
@@ -125,10 +187,12 @@ impl JsonlThreadStore {
             })?;
         let mut store = Self {
             path,
+            _lock: lock,
             writer: BufWriter::new(file),
             thread_id,
             repository: repository.clone(),
             restored_history: InMemoryHistory::new(),
+            recovery_events: Vec::new(),
             next_sequence: 1,
             next_call_id: 1,
         };
@@ -145,39 +209,101 @@ impl JsonlThreadStore {
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
-        let content = fs::read_to_string(&path).map_err(|error| match error.kind() {
+        Self::inspect(&path)?;
+
+        let lock = acquire_thread_lock(&path)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(|error| match error.kind() {
+                ErrorKind::NotFound => ThreadStoreError::NotFound,
+                kind => ThreadStoreError::Io(kind),
+            })?;
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)
+            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        let (records, valid_length) = parse_records(&content)?;
+        let (thread_id, repository) = validate_thread_header(&records, &path)?;
+        let mut recovery_events = Vec::new();
+        if valid_length < content.len() {
+            recovery_events.push(ThreadRecoveryEvent::TailBytesDiscarded {
+                bytes: (content.len() - valid_length) as u64,
+            });
+            file.set_len(valid_length as u64)
+                .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+            file.sync_data()
+                .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        }
+        file.seek(SeekFrom::End(0))
+            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        let repair = find_incomplete_turn(&records[1..])?;
+        let mut virtual_records = records.clone();
+        if let Some(repair) = &repair {
+            extend_with_repair_records(&mut virtual_records, &thread_id, repair);
+        }
+        let (restored_history, next_call_id) = restore_history(&virtual_records[1..])?;
+        let mut store = Self {
+            path,
+            _lock: lock,
+            writer: BufWriter::new(file),
+            thread_id,
+            repository,
+            restored_history,
+            recovery_events,
+            next_sequence: records.len() as u64 + 1,
+            next_call_id,
+        };
+        if let Some(repair) = repair {
+            for call_id in repair.unresolved_call_ids {
+                store.append_recovery(ThreadEvent::CallOutcomeUnknown {
+                    interrupted_session_id: repair.session_id.clone(),
+                    interrupted_turn_id: repair.turn_id,
+                    call_id,
+                })?;
+                store
+                    .recovery_events
+                    .push(ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
+                        interrupted_session_id: repair.session_id.clone(),
+                        interrupted_turn_id: repair.turn_id,
+                        call_id,
+                    });
+            }
+            store.append_recovery(ThreadEvent::Interrupted {
+                interrupted_session_id: repair.session_id.clone(),
+                interrupted_turn_id: repair.turn_id,
+            })?;
+            store
+                .recovery_events
+                .push(ThreadRecoveryEvent::InterruptedRecorded {
+                    interrupted_session_id: repair.session_id,
+                    interrupted_turn_id: repair.turn_id,
+                });
+        }
+        Ok(store)
+    }
+
+    pub fn inspect(path: impl AsRef<Path>) -> Result<ThreadInspection, ThreadStoreError> {
+        let path = path.as_ref().to_path_buf();
+        let content = fs::read(&path).map_err(|error| match error.kind() {
             ErrorKind::NotFound => ThreadStoreError::NotFound,
             kind => ThreadStoreError::Io(kind),
         })?;
-        let records = parse_records(&content)?;
-        let first = records
-            .first()
-            .ok_or(ThreadStoreError::MissingThreadCreated)?;
-        if first.thread_id.trim().is_empty() {
-            return Err(ThreadStoreError::EmptyThreadId);
+        let (records, valid_length) = parse_records(&content)?;
+        let (thread_id, repository) = validate_thread_header(&records, &path)?;
+        let repair = find_incomplete_turn(&records[1..])?;
+        let recovery_required = valid_length < content.len() || repair.is_some();
+        let mut virtual_records = records;
+        if let Some(repair) = &repair {
+            extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
-        let ThreadEvent::ThreadCreated { repository_root } = &first.event else {
-            return Err(ThreadStoreError::MissingThreadCreated);
-        };
-        let repository = RepositoryBinding::new(repository_root)
-            .map_err(ThreadStoreError::RepositoryUnavailable)?;
-        if repository.root() != repository_root {
-            return Err(ThreadStoreError::RepositoryMismatch);
-        }
-        ensure_state_outside_repository(&path, &repository, true)?;
-        let (restored_history, next_call_id) = restore_history(&records[1..])?;
-        let file = OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        Ok(Self {
+        let (history, _) = restore_history(&virtual_records[1..])?;
+        Ok(ThreadInspection {
             path,
-            writer: BufWriter::new(file),
-            thread_id: first.thread_id.clone(),
+            thread_id,
             repository,
-            restored_history,
-            next_sequence: records.len() as u64 + 1,
-            next_call_id,
+            history_len: history.entries().len(),
+            recovery_required,
         })
     }
 
@@ -197,6 +323,10 @@ impl JsonlThreadStore {
         self.restored_history.entries().len()
     }
 
+    pub fn recovery_events(&self) -> &[ThreadRecoveryEvent] {
+        &self.recovery_events
+    }
+
     pub(crate) fn restored_history(&self) -> &InMemoryHistory {
         &self.restored_history
     }
@@ -213,6 +343,10 @@ impl JsonlThreadStore {
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
         self.append_scoped(Some(session_id.to_owned()), Some(turn_id), step_id, event)
+    }
+
+    fn append_recovery(&mut self, event: ThreadEvent) -> Result<(), ThreadStoreError> {
+        self.append_scoped(None, None, None, event)
     }
 
     fn append_scoped(
@@ -248,6 +382,45 @@ impl JsonlThreadStore {
     }
 }
 
+fn validate_thread_header(
+    records: &[ThreadRecord],
+    path: &Path,
+) -> Result<(String, RepositoryBinding), ThreadStoreError> {
+    let first = records
+        .first()
+        .ok_or(ThreadStoreError::MissingThreadCreated)?;
+    if first.thread_id.trim().is_empty() {
+        return Err(ThreadStoreError::EmptyThreadId);
+    }
+    let ThreadEvent::ThreadCreated { repository_root } = &first.event else {
+        return Err(ThreadStoreError::MissingThreadCreated);
+    };
+    let repository =
+        RepositoryBinding::new(repository_root).map_err(ThreadStoreError::RepositoryUnavailable)?;
+    if repository.root() != repository_root {
+        return Err(ThreadStoreError::RepositoryMismatch);
+    }
+    ensure_state_outside_repository(path, &repository, true)?;
+    Ok((first.thread_id.clone(), repository))
+}
+
+fn acquire_thread_lock(path: &Path) -> Result<File, ThreadStoreError> {
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(PathBuf::from(lock_path))
+        .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+    file.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
+        TryLockError::Error(error) => ThreadStoreError::Io(error.kind()),
+    })?;
+    Ok(file)
+}
+
 fn ensure_state_outside_repository(
     path: &Path,
     repository: &RepositoryBinding,
@@ -268,10 +441,16 @@ fn ensure_state_outside_repository(
     Ok(())
 }
 
-fn parse_records(content: &str) -> Result<Vec<ThreadRecord>, ThreadStoreError> {
+fn parse_records(content: &[u8]) -> Result<(Vec<ThreadRecord>, usize), ThreadStoreError> {
+    let valid_length = content
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1);
+    let complete = std::str::from_utf8(&content[..valid_length])
+        .map_err(|_| ThreadStoreError::InvalidRecord)?;
     let mut records = Vec::new();
     let mut thread_id: Option<String> = None;
-    for (expected_sequence, line) in (1_u64..).zip(content.lines()) {
+    for (expected_sequence, line) in (1_u64..).zip(complete.lines()) {
         if line.trim().is_empty() {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -295,7 +474,178 @@ fn parse_records(content: &str) -> Result<Vec<ThreadRecord>, ThreadStoreError> {
         }
         records.push(record);
     }
-    Ok(records)
+    Ok((records, valid_length))
+}
+
+#[derive(Debug)]
+struct IncompleteTurnRepair {
+    session_id: String,
+    turn_id: u64,
+    unresolved_call_ids: Vec<u64>,
+}
+
+fn find_incomplete_turn(
+    records: &[ThreadRecord],
+) -> Result<Option<IncompleteTurnRepair>, ThreadStoreError> {
+    let mut active_turn: Option<(String, u64)> = None;
+    let mut pending = Vec::new();
+    let mut repair_started = false;
+
+    for record in records {
+        match &record.event {
+            ThreadEvent::TurnStarted => {
+                if active_turn.is_some() {
+                    return Err(ThreadStoreError::IncompleteTurn);
+                }
+                let session_id = record
+                    .session_id
+                    .clone()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let turn_id = record.turn_id.ok_or(ThreadStoreError::InvalidRecord)?;
+                active_turn = Some((session_id, turn_id));
+                pending.clear();
+                repair_started = false;
+            }
+            ThreadEvent::TurnCompleted | ThreadEvent::TurnFailed { .. } => {
+                if repair_started {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                ensure_active_scope(record, active_turn.as_ref())?;
+                active_turn = None;
+                pending.clear();
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                interrupted_turn_id,
+                ..
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                repair_started = true;
+                pending.push(record.clone());
+            }
+            ThreadEvent::Interrupted {
+                interrupted_session_id,
+                interrupted_turn_id,
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                active_turn = None;
+                pending.clear();
+                repair_started = false;
+            }
+            ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
+            _ => {
+                if repair_started {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                ensure_active_scope(record, active_turn.as_ref())?;
+                pending.push(record.clone());
+            }
+        }
+    }
+
+    let Some((session_id, turn_id)) = active_turn else {
+        return Ok(None);
+    };
+    let unresolved_call_ids = unresolved_call_ids(&pending, &session_id, turn_id)?;
+    Ok(Some(IncompleteTurnRepair {
+        session_id,
+        turn_id,
+        unresolved_call_ids,
+    }))
+}
+
+fn unresolved_call_ids(
+    records: &[ThreadRecord],
+    session_id: &str,
+    turn_id: u64,
+) -> Result<Vec<u64>, ThreadStoreError> {
+    let mut call_order = Vec::new();
+    let mut calls = HashSet::new();
+    let mut resolved = HashSet::new();
+    for record in records {
+        match &record.event {
+            ThreadEvent::FunctionCallBatch { calls: batch } => {
+                for call in batch {
+                    if !calls.insert(call.call_id) {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    call_order.push(call.call_id);
+                }
+            }
+            ThreadEvent::FunctionCallOutput { call_id, .. } => {
+                if !calls.contains(call_id) || !resolved.insert(*call_id) {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                interrupted_turn_id,
+                call_id,
+            } => {
+                if interrupted_session_id != session_id
+                    || *interrupted_turn_id != turn_id
+                    || !calls.contains(call_id)
+                    || !resolved.insert(*call_id)
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+            }
+            ThreadEvent::UserMessage { .. } | ThreadEvent::AssistantMessage { .. } => {}
+            ThreadEvent::TurnStarted
+            | ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
+        }
+    }
+    Ok(call_order
+        .into_iter()
+        .filter(|call_id| !resolved.contains(call_id))
+        .collect())
+}
+
+fn extend_with_repair_records(
+    records: &mut Vec<ThreadRecord>,
+    thread_id: &str,
+    repair: &IncompleteTurnRepair,
+) {
+    for call_id in &repair.unresolved_call_ids {
+        records.push(ThreadRecord {
+            schema_version: THREAD_SCHEMA_VERSION,
+            sequence: records.len() as u64 + 1,
+            thread_id: thread_id.to_owned(),
+            session_id: None,
+            turn_id: None,
+            step_id: None,
+            event: ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id: repair.session_id.clone(),
+                interrupted_turn_id: repair.turn_id,
+                call_id: *call_id,
+            },
+        });
+    }
+    records.push(ThreadRecord {
+        schema_version: THREAD_SCHEMA_VERSION,
+        sequence: records.len() as u64 + 1,
+        thread_id: thread_id.to_owned(),
+        session_id: None,
+        turn_id: None,
+        step_id: None,
+        event: ThreadEvent::Interrupted {
+            interrupted_session_id: repair.session_id.clone(),
+            interrupted_turn_id: repair.turn_id,
+        },
+    });
 }
 
 fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), ThreadStoreError> {
@@ -321,7 +671,49 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
             }
             ThreadEvent::TurnCompleted | ThreadEvent::TurnFailed { .. } => {
                 ensure_active_scope(record, active_turn.as_ref())?;
-                replay_turn(&mut history, &pending, &mut call_ids, &mut next_call_id)?;
+                replay_turn(
+                    &mut history,
+                    &pending,
+                    &mut call_ids,
+                    &mut next_call_id,
+                    true,
+                )?;
+                if history.has_pending_calls() {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                active_turn = None;
+                pending.clear();
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                interrupted_turn_id,
+                ..
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                pending.push(record.clone());
+            }
+            ThreadEvent::Interrupted {
+                interrupted_session_id,
+                interrupted_turn_id,
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                replay_turn(
+                    &mut history,
+                    &pending,
+                    &mut call_ids,
+                    &mut next_call_id,
+                    false,
+                )?;
                 if history.has_pending_calls() {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -339,6 +731,24 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
         return Err(ThreadStoreError::IncompleteTurn);
     }
     Ok((history, next_call_id))
+}
+
+fn ensure_recovery_scope(
+    record: &ThreadRecord,
+    active_turn: Option<&(String, u64)>,
+    interrupted_session_id: &str,
+    interrupted_turn_id: u64,
+) -> Result<(), ThreadStoreError> {
+    if record.session_id.is_some() || record.turn_id.is_some() || record.step_id.is_some() {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    let Some((session_id, turn_id)) = active_turn else {
+        return Err(ThreadStoreError::InvalidRecord);
+    };
+    if session_id != interrupted_session_id || *turn_id != interrupted_turn_id {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
 }
 
 fn ensure_active_scope(
@@ -360,6 +770,7 @@ fn replay_turn(
     records: &[ThreadRecord],
     call_ids: &mut HashMap<(String, u64), CallId>,
     next_call_id: &mut u64,
+    include_assistant: bool,
 ) -> Result<(), ThreadStoreError> {
     for record in records {
         match &record.event {
@@ -413,11 +824,30 @@ fn replay_turn(
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::AssistantMessage { content } => {
-                history.append_assistant_message(content.clone());
+                if include_assistant {
+                    history.append_assistant_message(content.clone());
+                }
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                call_id,
+                ..
+            } => {
+                let runtime_id = call_ids
+                    .get(&(interrupted_session_id.clone(), *call_id))
+                    .copied()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                history
+                    .append_output(FunctionCallOutput::failure(
+                        runtime_id,
+                        OUTCOME_UNKNOWN_CONTENT,
+                    ))
+                    .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::TurnStarted
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::Interrupted { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
         }
     }

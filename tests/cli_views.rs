@@ -81,6 +81,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     let shown: Value = serde_json::from_slice(&show.stdout).unwrap();
     assert_eq!(shown["thread_id"], created["thread_id"]);
     assert_eq!(shown["history_entries"], 0);
+    assert_eq!(shown["recovery_required"], false);
     assert_eq!(
         PathBuf::from(shown["repository_root"].as_str().unwrap()),
         fs::canonicalize(&repository).unwrap()
