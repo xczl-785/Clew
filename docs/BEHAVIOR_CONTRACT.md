@@ -101,7 +101,7 @@ M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边�
 - Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
 - 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
 - Thread 日志永久保留全量事实。M3.1 在模型可见上下文超限时返回稳定失败；后续 M3 切片可通过显式操作写入完整 compaction checkpoint。恢复投影从最近有效 checkpoint 与其后事实构造，不删除旧日志，也不在本阶段自动生成摘要。
-- 最小持久事件还必须显式表达 ThreadCreated、SessionStarted 和 SessionEnded，避免从带 SessionId 的 Turn 记录反推生命周期。崩溃 Session 不会伪造 SessionEnded；恢复记录明确引用被中断的旧 Session 和 Turn。
+- 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
 
 ### M3 recovery acceptance scenarios

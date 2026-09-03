@@ -83,7 +83,7 @@ M2 只建立明确的上下文组装点，不实现自动压缩或通用 Context
 
 ## Milestone 3：历史与恢复
 
-- 记录 ThreadCreated、SessionStarted、SessionEnded、TurnStarted、UserMessage、FunctionCall、FunctionCallOutput、AssistantMessage、TurnCompleted、TurnFailed，以及恢复产生的 Interrupted 和 CallOutcomeUnknown 事实；
+- 记录 ThreadCreated、TurnStarted、UserMessage、FunctionCall、FunctionCallOutput、AssistantMessage、TurnCompleted、TurnFailed，以及恢复产生的 Interrupted 和 CallOutcomeUnknown 事实；SessionId 只作为这些事实的来源与局部 ID 作用域，不把 Session 运行对象持久化；
 - 引入 JSONL 或另一种简单持久化；
 - 退出后恢复 Thread，创建新的 Session；
 - 仓库移动或消失时给出明确错误；

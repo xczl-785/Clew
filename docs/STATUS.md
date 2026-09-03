@@ -75,7 +75,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 将 ScriptedModel 从产品库、公开导出和 CLI composition root 中移除；正常 `ask`/`trace` 只使用 DeepSeek，等价确定性 Model 替身保留在 `tests/support/` 作为离线回归设施。
 - 学习者完成 M2.2 上下文组装复核：确认 History 是模型可见事实，ModelRequest 是每个 Step 的投影，instructions 与 ToolSpec 是当前控制和能力输入；当前 InMemoryHistory 是 Session 运行态而非 Codex rollout 等持久事实源。
 - 接受 M3 设计基线：恢复 Thread 创建新 Session；旧活跃 Session 拒绝并发恢复；不完整 Turn 显式标记 Interrupted；悬空 Call 记录 OutcomeUnknown 并投影为失败 Output；持久日志保留全量事实，运行态 History 只重建有效投影。
-- 完成 M3 设计基线的对抗性走查，补齐 Thread/Session 生命周期事件、TurnFailed 终态和“先持久化事实、后推进副作用”的写入顺序；十个恢复验收场景已写入行为契约，没有剩余阻塞决定。
+- 完成 M3 设计基线的对抗性走查，补齐 ThreadCreated、TurnFailed 终态和“先持久化事实、后推进副作用”的写入顺序；Session 不作为可恢复对象持久化，SessionId 只标注事实来源和局部 ID 作用域。十个恢复验收场景已写入行为契约，没有剩余阻塞决定。
 
 ## Accepted decisions
 
