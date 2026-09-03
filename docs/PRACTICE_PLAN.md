@@ -83,13 +83,19 @@ M2 只建立明确的上下文组装点，不实现自动压缩或通用 Context
 
 ## Milestone 3：历史与恢复
 
-- 记录 TurnStarted、UserMessage、FunctionCall、FunctionCallOutput、AssistantMessage、TurnCompleted；
+- 记录 ThreadCreated、SessionStarted、SessionEnded、TurnStarted、UserMessage、FunctionCall、FunctionCallOutput、AssistantMessage、TurnCompleted、TurnFailed，以及恢复产生的 Interrupted 和 CallOutcomeUnknown 事实；
 - 引入 JSONL 或另一种简单持久化；
 - 退出后恢复 Thread，创建新的 Session；
 - 仓库移动或消失时给出明确错误；
 - 不恢复旧文件句柄或异步任务。
-- 固定持久 History 与模型可见上下文投影的边界，并为上下文超限定义简单、确定性的处理；
-- 不在本阶段实现自动摘要、Fork、Revert、文件 checkpoint 或多分支历史。
+- 固定持久 Thread 日志、Session 运行态 History 与模型可见上下文投影的边界，并为上下文超限定义简单、确定性的处理；
+- M3.1 先以稳定错误处理上下文超限；后续薄切片只增加显式 compaction checkpoint，不自动生成摘要，也不实现 Fork、Revert 或多分支历史。
+
+按以下薄切片推进：
+
+1. M3.1：持久事件、Thread 范围顺序、正常退出后的新 Session 恢复，以及 Repository Binding 复验；
+2. M3.2：崩溃尾部识别、Interrupted、CallOutcomeUnknown、独占写入与幂等恢复；
+3. M3.3：容量判断和显式 compaction checkpoint，旧日志仍完整保留。
 
 完成标准：能够证明恢复的是事实和绑定描述，不是旧运行现场。
 

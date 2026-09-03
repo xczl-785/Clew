@@ -5,15 +5,15 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m2.2-learning-review-reopened` |
+| State | `m3.1-ready-for-implementation` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 完成 M2.2 上下文组装走查与 Codex 同尺度对照，再恢复 M3 历史与恢复设计 |
-| Current exit condition | 学习者能够解释 History、ModelRequest、Provider 请求的转换链路，以及当前实现与 Codex 的关键差异和边界 |
-| Post-exit disposition | 回到已经开始表达的 M3 持久事实、恢复边界、仓库失效和上下文超限语义，完成对抗性审查后再实现首个薄切片 |
+| Downstream target | 实现 M3.1 持久事件、身份、Repository Binding 复验和正常退出后的新 Session 恢复 |
+| Current exit condition | M3.1 正常与失败场景具有离线确定性测试，学习者能够解释持久事实如何重建为新的 Session 运行态 |
+| Post-exit disposition | 进入 M3.2 崩溃尾部、Interrupted、CallOutcomeUnknown、独占写入与幂等恢复 |
 
 ## Phase
 
-`learning review / M2.2 model context assembly`
+`implementation / M3.1 durable facts and normal recovery`
 
 M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C2 Trace 暴露的上下文增长与工具预算压力继续作为 M3/M4 输入，不在 fixture 上过拟合。近期协作核对确认技术路线未偏离，但控制面设计一度从“学习者先表达”弱化为“Agent 给方案、学习者审批”；后续按 `WORKFLOW.md` 明确区分控制面、机械实现和混合切片。
 
@@ -21,7 +21,7 @@ M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已�
 
 当前唯一推荐动作是：
 
-> 暂停 M3 实现，先走查 CodebaseAgent 的 `History -> ModelRequest -> Provider request` 链路，并与 Codex 的模型可见上下文组装做同尺度静态对照；学习者完成复核后再恢复 M3。
+> 只实现 M3.1：建立持久事实与运行态 History 的边界，证明完整 Turn 能由新 Session 恢复且 Repository Binding 在运行前复验；不提前实现崩溃修复或 compaction。
 
 M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；当前单 Turn CLI 使用完整 History，多 Turn 的选择、容量和超限策略在 M3 决定。
 
@@ -73,6 +73,9 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 完成 M2 协作方式核对：Provider/SDK 机械工作由 Agent 主导是合理分工；History、恢复、终止等控制面仍必须由学习者先表达设计，再由 Agent 对抗审查和落地。
 - 修复 M2 后只读评测发现的两个 P1 契约漏洞：Repository Binding 会在符号链接规范化后复验敏感目标，三个仓库工具的最终序列化输出统一执行 32 KiB 后置条件；聚焦别名与超长 ASCII/UTF-8/JSON 转义查询回归通过。
 - 将 ScriptedModel 从产品库、公开导出和 CLI composition root 中移除；正常 `ask`/`trace` 只使用 DeepSeek，等价确定性 Model 替身保留在 `tests/support/` 作为离线回归设施。
+- 学习者完成 M2.2 上下文组装复核：确认 History 是模型可见事实，ModelRequest 是每个 Step 的投影，instructions 与 ToolSpec 是当前控制和能力输入；当前 InMemoryHistory 是 Session 运行态而非 Codex rollout 等持久事实源。
+- 接受 M3 设计基线：恢复 Thread 创建新 Session；旧活跃 Session 拒绝并发恢复；不完整 Turn 显式标记 Interrupted；悬空 Call 记录 OutcomeUnknown 并投影为失败 Output；持久日志保留全量事实，运行态 History 只重建有效投影。
+- 完成 M3 设计基线的对抗性走查，补齐 Thread/Session 生命周期事件、TurnFailed 终态和“先持久化事实、后推进副作用”的写入顺序；十个恢复验收场景已写入行为契约，没有剩余阻塞决定。
 
 ## Accepted decisions
 
@@ -104,6 +107,10 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - Agent 拥有稳定的代码理解 instructions，并在每个 Step 组装 ModelRequest；instructions 不进入 History，Provider adapter 只负责协议映射。该指令要求代码事实基于仓库证据、未验证内容不冒充事实、关键结论尽可能引用相对路径和行号、证据不足时说明无法确认，但不固定回答深度或格式。
 - 后续切片先分类为控制面、机械实现或混合切片：控制面由学习者先设计，机械实现由 Agent 直接完成并解释，混合切片先确认外部语义；简单批准 Agent 方案不替代控制面设计与完成后的理解复核。
 - 敏感路径排除由 Repository Binding 统一拥有，并同时应用于调用方词法路径与规范化后的真实仓库相对路径；所有仓库工具成功响应都以最终 JSON 序列化大小不超过 32 KiB 为后置条件。
+- M3 将持久 Thread 事实、Session 运行态 History 和每 Step ModelRequest 分为三层；恢复只重建事实与绑定描述，不恢复旧对象、文件句柄、网络请求或异步任务。
+- `TurnCompleted` 是 Turn 的提交标记；恢复者对不完整尾部追加幂等的 Interrupted/OutcomeUnknown 事实，不自动重试结果未知的工具调用，也不把结果未知描述为工具执行失败。
+- Thread 持久日志使用独立的全局记录顺序；Call 的持久身份包含 Session 作用域。恢复后的新 Session 使用当前 instructions、ToolSpec 和 Provider 配置，旧配置只可作为审计元数据而不进入 History。
+- Thread 永久保留全量事实；M3.1 在模型上下文超限时稳定失败，后续 M3 切片通过显式 compaction 写入完整 checkpoint，恢复时从最近有效 checkpoint 加后续事实生成模型投影，不自动生成摘要。
 
 ## M1 incremental slices
 
@@ -145,7 +152,9 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M2.1 Provider 映射实现 | `accepted` | 无 | ToolSpec、History、ProviderCallId、流式响应和错误分类的确定性测试及完整离线回归通过 |
 | M2.1 多工具调用批次 | `accepted` | 无 | 批次原子写入、Provider 顺序串行执行、失败继续、预算整批拒绝和 DeepSeek 协议重建测试通过 |
 | M2.1 真实 DeepSeek 闭环 | `accepted` | 无 | Rust fixture 上真实 `trace` 完成多工具 Model—Tools—Model 闭环，真实 `ask` 返回与仓库一致的入口和直接调用关系 |
-| M2.2 最小依据回答与上下文组装 | `review-required` | M3 实现 | 实现、确定性组装/映射测试和 C++ C1/C2 真实验证已完成；学习者尚需完成上下文组装链路、软指令边界及 Codex 差异的复核 |
+| M2.2 最小依据回答与上下文组装 | `accepted` | 无 | 实现、确定性组装/映射测试和 C++ C1/C2 真实验证已完成；学习者能够解释 History、ModelRequest、Provider 映射和 Codex rollout 的边界 |
+| M3 历史与恢复设计基线 | `accepted` | 无 | 十组控制面决定与派生写入顺序已进入稳定文档；正常、崩溃、损坏、仓库和容量共十个场景完成对抗性审查 |
+| M3.1 持久事实与正常恢复 | `ready` | 无 | 只实现完整 Turn 的持久化、新 Session 重建和 Repository Binding 复验，不提前吸收 M3.2/M3.3 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 

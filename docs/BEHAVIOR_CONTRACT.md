@@ -87,6 +87,36 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边界。当前单 Turn CLI 将完整 History 交给每个后续 Step，尚不实现整体 Token 预算、裁剪、自动摘要或通用 ContextManager；多 Turn 后的模型可见投影与超限处理在 M3 决定。
 
+## M3 persistence and recovery contract
+
+以下语义已经接受，但在对应 M3 切片完成前不代表当前实现能力：
+
+- 持久 Thread 日志是恢复的事实来源；Session 中的 History 是从持久事实重建的模型可见运行态，ModelRequest 仍是每个 Step 的请求投影。三者不得合并为同一个所有者。
+- 恢复已有 Thread 必须创建新的 Session。若旧 Session 仍持有该 Thread 的独占写锁，恢复返回 `ThreadAlreadyActive`；连接仍在运行的 Session 不属于当前范围。
+- `TurnCompleted` 是成功 Turn 的提交标记，`TurnFailed` 是正常失败的终态标记。两者都不存在的旧 Turn 才记为 `Interrupted`；已持久化的未提交 AssistantMessage 留在事实日志和审计视图中，但不进入新的模型 History。
+- 已持久化的 UserMessage、完整 FunctionCall 与真实 FunctionCallOutput 继续作为历史事实使用。只有 Call、没有 Output 时，不自动重新执行工具；恢复者持久化幂等的 `CallOutcomeUnknown`，并在模型投影中生成同一 Call 的错误 Output，明确结果未知且不可作为仓库证据。
+- Thread 日志使用独立、单调递增的记录序号表达跨 Session 顺序。SessionId、TurnId、StepId 保持生命周期归属；持久 Call 引用必须包含 Session 作用域，不能假设 CallId 或 ProviderCallId 跨 Session 唯一。
+- 持久化内容是领域事实和恢复元数据，不是原样复制的 TraceRecord、ModelRequest 或 Provider 请求。恢复使用当前 Session 的 instructions、ToolSpec、Provider 和运行时对象；旧文件句柄、网络请求、异步任务和内存实例一律不恢复。
+- 每个持久事件独占一条 JSONL 记录。恢复只可忽略文件末尾被中断写入的不完整记录；中间损坏、未知 schema、顺序倒退或非法引用必须稳定失败，不得跳过后继续。
+- Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
+- 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
+- Thread 日志永久保留全量事实。M3.1 在模型可见上下文超限时返回稳定失败；后续 M3 切片可通过显式操作写入完整 compaction checkpoint。恢复投影从最近有效 checkpoint 与其后事实构造，不删除旧日志，也不在本阶段自动生成摘要。
+- 最小持久事件还必须显式表达 ThreadCreated、SessionStarted 和 SessionEnded，避免从带 SessionId 的 Turn 记录反推生命周期。崩溃 Session 不会伪造 SessionEnded；恢复记录明确引用被中断的旧 Session 和 Turn。
+- UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
+
+### M3 recovery acceptance scenarios
+
+1. 完整 Turn 在进程退出后由新 Session 恢复，模型可见消息、Call/Output 顺序和仓库绑定保持一致，旧运行对象不复活。
+2. Thread 写锁仍被旧 Session 持有时，第二个恢复者在读取模型或执行工具前收到 `ThreadAlreadyActive`。
+3. 已持久化 Call、缺少 Output 时，首次恢复追加一次 CallOutcomeUnknown 和 Interrupted；再次恢复不重复追加，模型投影得到明确的未知结果错误 Output。
+4. Output 已持久化但 Turn 没有终态时，真实 Output 保留、旧 Turn 标记 Interrupted，工具不重新执行。
+5. AssistantMessage 已持久化但缺少 TurnCompleted 时，该消息可审计但不进入恢复后的模型 History，也不作为已交付回答显示。
+6. TurnFailed 已持久化时，恢复不把它改写为 Interrupted；TurnCompleted 已持久化时，即使回答尚未来得及输出，恢复视图仍能识别成功结果。
+7. 最后一条 JSONL 被截断时，恢复忽略该残缺尾部并按前一条完整事实处理；文件中部损坏、记录顺序倒退或引用不存在的 Call 时稳定失败。
+8. Repository Binding 失效时，恢复在创建模型和工具运行前失败，不产生新的 Turn 事实。
+9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
+10. 当前模型投影超过配置容量且没有可用 checkpoint 时，在 Provider 请求前稳定失败；Thread 全量日志保持不变。
+
 ## First-version tools
 
 ### `list_files`

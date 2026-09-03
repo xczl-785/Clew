@@ -87,6 +87,13 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 历史格式不能反向控制 Agent 生命周期，也不拥有某次模型请求的上下文选择策略。
 
+M3 将这一模块内部责任继续分成两个可替换层次：
+
+- 持久 Thread store 追加领域事实、恢复元数据和 Thread 范围记录顺序，是恢复的唯一事实来源；
+- Session history projector 校验日志并重建模型可见运行态，包括对 Interrupted Turn 和 CallOutcomeUnknown 的协议完整投影。
+
+生命周期管理者而不是存储适配器负责取得 Thread 独占写权、创建新 Session、决定 Turn 的提交或中断并启动恢复。JSONL、文件锁和具体序列化库只是适配机制，不得拥有恢复政策。Trace 继续是观察通道，不能作为恢复输入。
+
 ### `src/interface/`
 
 拥有：
