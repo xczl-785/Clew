@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -103,7 +103,7 @@ impl ToolRegistry {
                 "line range must be a valid 1-based interval",
             );
         }
-        if is_sensitive(Path::new(&arguments.path)) {
+        if self.repository.is_excluded(Path::new(&arguments.path)) {
             return failure("AccessDenied", "path is excluded from repository tools");
         }
 
@@ -143,23 +143,22 @@ impl ToolRegistry {
         {
             response.truncated = true;
         }
-        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && response.lines.len() > 1 {
-            response.lines.pop();
-            response.end_line -= 1;
+        let content = serialize_bounded(&mut response, |response| {
             response.truncated = true;
-        }
-        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES {
-            let Some(line) = response.lines.first_mut() else {
-                break;
-            };
-            if line.text.is_empty() {
-                break;
+            if response.lines.len() > 1 {
+                response.lines.pop();
+                response.end_line -= 1;
+                return true;
             }
-            line.text = truncate_utf8(&line.text, line.text.len() / 2);
-            response.truncated = true;
-        }
+            if let Some(line) = response.lines.first_mut()
+                && shrink_string(&mut line.text)
+            {
+                return true;
+            }
+            shrink_string(&mut response.path)
+        });
 
-        ToolResult::success(serialize(&response))
+        ToolResult::success(content)
     }
 
     fn search_text(&self, arguments: &str) -> ToolResult {
@@ -171,7 +170,7 @@ impl ToolRegistry {
             return failure("InvalidArguments", "query must not be empty");
         }
         let scope = PathBuf::from(&arguments.path);
-        if is_sensitive(&scope) {
+        if self.repository.is_excluded(&scope) {
             return failure("AccessDenied", "path is excluded from repository tools");
         }
 
@@ -185,7 +184,7 @@ impl ToolRegistry {
             };
             for entry in entries {
                 let path = entry.relative_path();
-                if is_sensitive(path) {
+                if self.repository.is_excluded(path) {
                     skipped_files += 1;
                     continue;
                 }
@@ -236,12 +235,15 @@ impl ToolRegistry {
             skipped_files,
             matches,
         };
-        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && !response.matches.is_empty() {
-            response.matches.pop();
-            response.returned = response.matches.len();
+        let content = serialize_bounded(&mut response, |response| {
             response.truncated = true;
-        }
-        ToolResult::success(serialize(&response))
+            if response.matches.pop().is_some() {
+                response.returned = response.matches.len();
+                return true;
+            }
+            shrink_string(&mut response.query) || shrink_string(&mut response.path)
+        });
+        ToolResult::success(content)
     }
 
     fn list_files(&self, arguments: &str) -> ToolResult {
@@ -253,7 +255,7 @@ impl ToolRegistry {
             return failure("InvalidArguments", "limit must be between 1 and 500");
         }
         let path = Path::new(&arguments.path);
-        if is_sensitive(path) {
+        if self.repository.is_excluded(path) {
             return failure("AccessDenied", "path is excluded from repository tools");
         }
         let repository_entries = match self.repository.list_directory(path) {
@@ -262,11 +264,11 @@ impl ToolRegistry {
         };
         let skipped_entries = repository_entries
             .iter()
-            .filter(|entry| is_sensitive(entry.relative_path()))
+            .filter(|entry| self.repository.is_excluded(entry.relative_path()))
             .count();
         let eligible: Vec<_> = repository_entries
             .into_iter()
-            .filter(|entry| !is_sensitive(entry.relative_path()))
+            .filter(|entry| !self.repository.is_excluded(entry.relative_path()))
             .collect();
         let mut response = ListFilesResponse {
             path: display_scope(&arguments.path),
@@ -283,12 +285,15 @@ impl ToolRegistry {
                 })
                 .collect(),
         };
-        while serialize(&response).len() > MAXIMUM_OUTPUT_BYTES && !response.entries.is_empty() {
-            response.entries.pop();
-            response.returned = response.entries.len();
+        let content = serialize_bounded(&mut response, |response| {
             response.truncated = true;
-        }
-        ToolResult::success(serialize(&response))
+            if response.entries.pop().is_some() {
+                response.returned = response.entries.len();
+                return true;
+            }
+            shrink_string(&mut response.path)
+        });
+        ToolResult::success(content)
     }
 }
 
@@ -465,26 +470,13 @@ fn repository_failure(error: RepositoryError) -> ToolResult {
         RepositoryError::AbsolutePathNotAllowed
         | RepositoryError::ParentTraversalNotAllowed
         | RepositoryError::PathEscapesRepository => "PathEscapesRepository",
+        RepositoryError::AccessDenied => "AccessDenied",
         RepositoryError::NotAFile => "NotAFile",
         RepositoryError::FileTooLarge => "FileTooLarge",
         RepositoryError::BinaryFile => "BinaryFile",
         RepositoryError::Io(_) => "Io",
     };
     failure(code, "repository operation failed")
-}
-
-fn is_sensitive(path: &Path) -> bool {
-    path.components().any(|component| {
-        let Component::Normal(value) = component else {
-            return false;
-        };
-        let name = value.to_string_lossy().to_ascii_lowercase();
-        matches!(name.as_str(), ".git" | ".svn" | ".hg")
-            || name == ".env"
-            || name.starts_with(".env.")
-            || name.ends_with(".pem")
-            || name.ends_with(".key")
-    })
 }
 
 fn slash_path(path: &Path) -> String {
@@ -542,6 +534,30 @@ fn truncate_utf8(text: &str, maximum_bytes: usize) -> String {
 
 fn serialize<T: Serialize>(value: &T) -> String {
     serde_json::to_string(value).expect("internal tool output must serialize")
+}
+
+fn serialize_bounded<T: Serialize>(
+    value: &mut T,
+    mut shrink: impl FnMut(&mut T) -> bool,
+) -> String {
+    loop {
+        let serialized = serialize(value);
+        if serialized.len() <= MAXIMUM_OUTPUT_BYTES {
+            return serialized;
+        }
+        assert!(
+            shrink(value),
+            "bounded tool response must be reducible below the output limit"
+        );
+    }
+}
+
+fn shrink_string(value: &mut String) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    *value = truncate_utf8(value, value.len() / 2);
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

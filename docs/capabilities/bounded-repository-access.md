@@ -30,7 +30,7 @@ ToolRegistry 提供 `list_files`、`search_text` 和 `read_file`，所有操作�
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
-| `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界 |
+| `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界和真实目标的敏感路径规则 |
 | `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute` | 只分发三个已注册只读工具 |
 
 ## Current Rules
@@ -53,19 +53,19 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 ### RR-003: Sensitive and unsuitable files are bounded
 
-版本控制元数据、环境文件和 key/pem 文件不得被工具读取；二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
+版本控制元数据、环境文件和 key/pem 文件不得被工具读取；敏感规则由 Repository Binding 在词法路径和规范化后的真实路径上共同执行，仓库内别名不能绕过。二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
 
 **Evidence**:
-- implementation: `src/tools/mod.rs` — `is_sensitive`, `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
-- tests: `tests/read_file_tool.rs` — `rejects_sensitive_and_parent_traversal_paths_with_stable_errors`, `bounds_large_line_ranges_and_rejects_binary_files`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`
+- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::is_excluded`; `src/tools/mod.rs` — `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
+- tests: `tests/repository_binding.rs` — `allows_ordinary_directory_aliases_but_rejects_sensitive_targets`; `tests/read_file_tool.rs` — `rejects_sensitive_and_parent_traversal_paths_with_stable_errors`, `bounds_large_line_ranges_and_rejects_binary_files`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`, `tools_reject_aliases_to_sensitive_targets_after_canonicalization`
 
 ### RR-004: Tool outputs are deterministic and limited
 
-列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和序列化输出均有硬上限。
+列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和包含元数据在内的最终序列化输出均有硬上限。
 
 **Evidence**:
-- implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize`
-- tests: `tests/repository_tools.rs` — `searches_literal_text_recursively_with_stable_evidence`, `lists_only_one_directory_level_in_stable_order`, `list_limit_is_agent_controlled_but_strictly_bounded`; `tests/read_file_tool.rs` — `reads_an_explicit_inclusive_line_range_with_original_line_numbers`, `escaped_json_content_still_obeys_the_total_output_limit`
+- implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize_bounded`
+- tests: `tests/repository_tools.rs` — `searches_literal_text_recursively_with_stable_evidence`, `search_output_limit_includes_ascii_utf8_and_json_escaped_queries`, `lists_only_one_directory_level_in_stable_order`, `list_limit_is_agent_controlled_but_strictly_bounded`; `tests/read_file_tool.rs` — `reads_an_explicit_inclusive_line_range_with_original_line_numbers`, `escaped_json_content_still_obeys_the_total_output_limit`
 
 ### RR-005: Tool errors remain model-visible data
 

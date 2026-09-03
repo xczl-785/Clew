@@ -71,6 +71,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 真实 DeepSeek C++ 验证通过：C1 给出正确声明、定义和调用证据；C2 在实际搜索、读取后明确仓库缺少实现。C2 Trace 使用 6 个 Step、13 个工具调用，形成首个工具预算与上下文增长样本。
 - 学习者完成 M2.2 走查，确认 instructions、History、ToolSpec 的分层，以及回答正确性与探索效率是不同验收维度。
 - 完成 M2 协作方式核对：Provider/SDK 机械工作由 Agent 主导是合理分工；History、恢复、终止等控制面仍必须由学习者先表达设计，再由 Agent 对抗审查和落地。
+- 修复 M2 后只读评测发现的两个 P1 契约漏洞：Repository Binding 会在符号链接规范化后复验敏感目标，三个仓库工具的最终序列化输出统一执行 32 KiB 后置条件；聚焦别名与超长 ASCII/UTF-8/JSON 转义查询回归通过。
 
 ## Accepted decisions
 
@@ -101,6 +102,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - AgentLimits 显式包含每 Turn 工具调用总预算和并行调用上限。当前 CLI 将前者暂定为 16、后者设为 1；实现拒绝大于 1 的并行配置，避免配置声称与实际能力不一致。
 - Agent 拥有稳定的代码理解 instructions，并在每个 Step 组装 ModelRequest；instructions 不进入 History，Provider adapter 只负责协议映射。该指令要求代码事实基于仓库证据、未验证内容不冒充事实、关键结论尽可能引用相对路径和行号、证据不足时说明无法确认，但不固定回答深度或格式。
 - 后续切片先分类为控制面、机械实现或混合切片：控制面由学习者先设计，机械实现由 Agent 直接完成并解释，混合切片先确认外部语义；简单批准 Agent 方案不替代控制面设计与完成后的理解复核。
+- 敏感路径排除由 Repository Binding 统一拥有，并同时应用于调用方词法路径与规范化后的真实仓库相对路径；所有仓库工具成功响应都以最终 JSON 序列化大小不超过 32 KiB 为后置条件。
 
 ## M1 incremental slices
 

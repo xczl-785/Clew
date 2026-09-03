@@ -10,6 +10,7 @@ pub enum RepositoryError {
     ParentTraversalNotAllowed,
     NotFound,
     PathEscapesRepository,
+    AccessDenied,
     NotAFile,
     FileTooLarge,
     BinaryFile,
@@ -98,17 +99,30 @@ impl RepositoryBinding {
         relative_path: impl AsRef<Path>,
     ) -> Result<RepositoryPath, RepositoryError> {
         let relative_path = normalize_relative_path(relative_path.as_ref())?;
+        if is_sensitive(&relative_path) {
+            return Err(RepositoryError::AccessDenied);
+        }
         let candidate = self.root.join(&relative_path);
         let canonical_path = fs::canonicalize(candidate).map_err(map_target_error)?;
 
         if !canonical_path.starts_with(&self.root) {
             return Err(RepositoryError::PathEscapesRepository);
         }
+        let canonical_relative_path = canonical_path
+            .strip_prefix(&self.root)
+            .expect("a path inside the repository must have the repository root as its prefix");
+        if is_sensitive(canonical_relative_path) {
+            return Err(RepositoryError::AccessDenied);
+        }
 
         Ok(RepositoryPath {
             relative_path,
             canonical_path,
         })
+    }
+
+    pub fn is_excluded(&self, relative_path: impl AsRef<Path>) -> bool {
+        is_sensitive(relative_path.as_ref())
     }
 
     pub fn read_text(
@@ -171,6 +185,20 @@ impl RepositoryBinding {
         entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
         Ok(entries)
     }
+}
+
+fn is_sensitive(path: &Path) -> bool {
+    path.components().any(|component| {
+        let Component::Normal(value) = component else {
+            return false;
+        };
+        let name = value.to_string_lossy().to_ascii_lowercase();
+        matches!(name.as_str(), ".git" | ".svn" | ".hg")
+            || name == ".env"
+            || name.starts_with(".env.")
+            || name.ends_with(".pem")
+            || name.ends_with(".key")
+    })
 }
 
 fn normalize_relative_path(path: &Path) -> Result<PathBuf, RepositoryError> {

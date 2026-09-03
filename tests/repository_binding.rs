@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use codebase_agent::{RepositoryBinding, RepositoryError};
@@ -123,6 +125,37 @@ fn allows_internal_symlinks_and_rejects_external_symlinks() {
     );
 }
 
+#[test]
+fn allows_ordinary_directory_aliases_but_rejects_sensitive_targets() {
+    let repository = TempRepository::new();
+    let source = repository.root.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("lib.rs"), "pub fn answer() {}\n").unwrap();
+    let source_alias = repository.root.join("safe-source");
+    create_directory_link(&source, &source_alias);
+
+    let metadata = repository.root.join(".GiT");
+    fs::create_dir(&metadata).unwrap();
+    fs::write(metadata.join("config"), "credential=secret\n").unwrap();
+    let alias = repository.root.join("safe-metadata");
+    create_directory_link(&metadata, &alias);
+    let binding = RepositoryBinding::new(&repository.root).unwrap();
+
+    let ordinary_alias = binding.resolve("safe-source/lib.rs").unwrap();
+    assert_eq!(
+        ordinary_alias.canonical_path(),
+        fs::canonicalize(source.join("lib.rs")).unwrap()
+    );
+    assert_eq!(
+        binding.resolve("safe-metadata"),
+        Err(RepositoryError::AccessDenied)
+    );
+    assert_eq!(
+        binding.resolve("safe-metadata/config"),
+        Err(RepositoryError::AccessDenied)
+    );
+}
+
 #[cfg(unix)]
 fn create_file_symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).expect("symlink test requires symlink support");
@@ -132,4 +165,23 @@ fn create_file_symlink(target: &Path, link: &Path) {
 fn create_file_symlink(target: &Path, link: &Path) {
     std::os::windows::fs::symlink_file(target, link)
         .expect("symlink test requires Windows symlink permission");
+}
+
+#[cfg(unix)]
+fn create_directory_link(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink test requires symlink support");
+}
+
+#[cfg(windows)]
+fn create_directory_link(target: &Path, link: &Path) {
+    let output = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("junction command should run");
+    assert!(
+        output.status.success(),
+        "junction test requires NTFS junction support"
+    );
 }
