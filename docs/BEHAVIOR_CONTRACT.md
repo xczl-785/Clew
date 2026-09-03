@@ -128,7 +128,9 @@ Agent 在每次 `Model::sample` 前检查预算。最后一个允许的模型请
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
-第一版不自动重试。真实模型和暂时性网络错误的重试策略在接入网络模型时另行定义。
+第一版真实 Provider 不自动重试；一次 Agent 模型请求只发出一次 Provider 请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；单次模型请求总期限属于 Agent 的执行预算。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
+
+DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个工具调用转换为携带 ProviderCallId 的 ToolCallIntent；同时返回多个工具调用、空工具身份、畸形 JSON 参数、空响应或无终止事件均属于 `InvalidResponse`。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
 
 ### Error presentation boundary
 

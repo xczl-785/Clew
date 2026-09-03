@@ -21,6 +21,7 @@
 - StepContext 捕获；
 - 继续、完成、失败和以后取消的判断；
 - 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
+- 单次模型请求总期限和等待观察阈值；阈值事件不负责判断 Provider 传输是否存活；
 - 接受工具意图后生成内部 CallId；
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
@@ -62,6 +63,7 @@
 - 后续真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
 - 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
+- Provider 连接与读取空闲超时、认证、流式协议聚合和供应商错误分类。
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
@@ -130,6 +132,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
 | 工具身份、Schema 和 Handler | tools |
 | 模型协议转换和供应商调用身份 | model |
+| Provider 连接/读取空闲超时 | model adapter |
+| 单次模型请求总期限与等待观察阈值 | agent；由 composition root 显式配置 |
 | Call/Output 历史关系 | history |
 | 执行事件的产生顺序 | agent |
 | ThreadId/SessionId 的提供 | 创建或恢复相应生命周期的 composition root 或后续生命周期管理器；不是用户、Model 或远程 Provider，Agent 只校验并持有 |

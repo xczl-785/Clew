@@ -7,19 +7,22 @@ mod repository;
 mod tools;
 
 pub use agent::{
-    Agent, AgentLimits, AgentLimitsError, EventSequence, FinalAnswer, HistoryOperation, SessionId,
-    SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome, TraceEvent, TraceRecord,
-    TurnError, TurnFailureKind, TurnId,
+    Agent, AgentLimits, AgentLimitsError, EventSequence, FinalAnswer, HistoryOperation,
+    ModelRequestTiming, ModelRequestTimingError, SessionId, SessionIdentity, SessionIdentityError,
+    StepId, ThreadId, ToolOutcome, TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
 };
 pub use history::{
     CallId, FunctionCall, FunctionCallOutput, HistoryEntry, HistoryError, InMemoryHistory,
     ProviderCallId,
 };
 pub use model::{
-    Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
+    DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelError,
+    ModelErrorKind, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,
     RepositoryPath,
 };
-pub use tools::{NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult};
+pub use tools::{
+    NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult, ToolSpec,
+};

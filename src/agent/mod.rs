@@ -3,6 +3,7 @@ use crate::history::{
 };
 use crate::model::{Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse};
 use crate::tools::{NoTools, ToolExecutor};
+use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalAnswer {
@@ -38,6 +39,48 @@ impl AgentLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLimitsError {
     ZeroModelRequestLimit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelRequestTiming {
+    wait_notice_after: Duration,
+    deadline: Duration,
+}
+
+impl ModelRequestTiming {
+    pub fn new(
+        wait_notice_after: Duration,
+        deadline: Duration,
+    ) -> Result<Self, ModelRequestTimingError> {
+        if wait_notice_after.is_zero() {
+            return Err(ModelRequestTimingError::ZeroWaitNotice);
+        }
+        if deadline.is_zero() {
+            return Err(ModelRequestTimingError::ZeroDeadline);
+        }
+        if wait_notice_after >= deadline {
+            return Err(ModelRequestTimingError::WaitNoticeNotBeforeDeadline);
+        }
+        Ok(Self {
+            wait_notice_after,
+            deadline,
+        })
+    }
+
+    pub fn wait_notice_after(self) -> Duration {
+        self.wait_notice_after
+    }
+
+    pub fn deadline(self) -> Duration {
+        self.deadline
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRequestTimingError {
+    ZeroWaitNotice,
+    ZeroDeadline,
+    WaitNoticeNotBeforeDeadline,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +198,9 @@ pub enum TraceEvent {
     ModelRequested {
         history_len: usize,
     },
+    ModelWaitThresholdReached {
+        threshold_millis: u64,
+    },
     ModelReturnedToolIntent {
         tool_name: String,
     },
@@ -253,6 +299,7 @@ pub struct Agent<M, T = NoTools> {
     next_turn_id: u64,
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
+    model_request_timing: Option<ModelRequestTiming>,
 }
 
 impl<M> Agent<M, NoTools>
@@ -270,6 +317,7 @@ where
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            model_request_timing: None,
         }
     }
 }
@@ -295,7 +343,13 @@ where
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            model_request_timing: None,
         }
+    }
+
+    pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
+        self.model_request_timing = Some(timing);
+        self
     }
 
     pub async fn run_turn(
@@ -332,7 +386,10 @@ where
                 });
             }
 
-            let request = ModelRequest::from_history(self.history.entries().to_vec());
+            let request = ModelRequest::new(
+                self.history.entries().to_vec(),
+                self.tool_executor.specifications(),
+            );
             model_requests_used += 1;
             let step_id = StepId(model_requests_used as u64);
             self.record_trace(
@@ -343,7 +400,24 @@ where
                 },
             );
 
-            let response = match self.model.sample(request).await {
+            let (wait_threshold_reached, model_result) =
+                sample_model(&mut self.model, request, self.model_request_timing).await;
+            if wait_threshold_reached {
+                let threshold_millis = self
+                    .model_request_timing
+                    .expect("a reached wait threshold requires timing configuration")
+                    .wait_notice_after()
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(u64::MAX);
+                self.record_trace(
+                    turn_id,
+                    Some(step_id),
+                    TraceEvent::ModelWaitThresholdReached { threshold_millis },
+                );
+            }
+
+            let response = match model_result {
                 Ok(response) => response,
                 Err(error) => {
                     let (kind, diagnostic) = error.into_parts();
@@ -501,6 +575,41 @@ where
     }
 }
 
+async fn sample_model<M: Model>(
+    model: &mut M,
+    request: ModelRequest,
+    timing: Option<ModelRequestTiming>,
+) -> (bool, Result<ModelResponse, ModelError>) {
+    let Some(timing) = timing else {
+        return (false, model.sample(request).await);
+    };
+
+    let sample = model.sample(request);
+    tokio::pin!(sample);
+    let notice = tokio::time::sleep(timing.wait_notice_after());
+    tokio::pin!(notice);
+
+    tokio::select! {
+        result = &mut sample => (false, result),
+        () = &mut notice => {
+            let remaining = timing.deadline() - timing.wait_notice_after();
+            match tokio::time::timeout(remaining, &mut sample).await {
+                Ok(result) => (true, result),
+                Err(_) => {
+                    let deadline_millis = timing.deadline().as_millis();
+                    (
+                        true,
+                        Err(ModelError::new(
+                            ModelErrorKind::DeadlineExceeded,
+                            format!("model request exceeded the {deadline_millis} ms harness deadline"),
+                        )),
+                    )
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -538,6 +647,7 @@ mod tests {
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            model_request_timing: None,
         };
 
         let error = agent

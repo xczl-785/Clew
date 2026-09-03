@@ -78,3 +78,20 @@ cargo run -- trace --repo tests\fixtures\repositories\rust-sample "这个程序�
 ```
 
 `ask` 只显示最终回答；`trace` 只显示 JSONL 事件和结束状态。两条命令在 M1 中分别重新运行同一个确定性场景。
+
+## 当前可验证的 DeepSeek 场景
+
+先在进程环境中设置 `DEEPSEEK_API_KEY`，或在项目根目录创建已被 Git 忽略的 `.env.local`：
+
+```text
+DEEPSEEK_API_KEY=你的本地密钥
+```
+
+然后显式选择真实 Provider；模型缺省为 `deepseek-v4-flash`，也可用 `--model` 覆盖：
+
+```powershell
+cargo run -- ask --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+```
+
+真实入口使用 15 秒连接超时、300 秒读取空闲超时、30 秒等待观察阈值和 300 秒单次请求总期限；当前不自动重试。`trace` 仍不会输出用户问题、工具正文、最终回答或凭据。

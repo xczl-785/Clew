@@ -1,0 +1,47 @@
+use std::path::PathBuf;
+
+use codebase_agent::{
+    Agent, AgentLimits, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel,
+    SessionIdentity, ToolCallIntent, ToolRegistry,
+};
+
+#[tokio::test]
+async fn agent_supplies_the_same_repository_tool_view_to_each_model_step() {
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("provider-call-1"),
+            "list_files",
+            r#"{"path":".","limit":1}"#,
+        )),
+        ModelResponse::final_text("done"),
+    ]);
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
+    let tools = ToolRegistry::new(RepositoryBinding::new(fixture).unwrap());
+    let identity = SessionIdentity::new("tool-spec-thread", "tool-spec-session").unwrap();
+    let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(2).unwrap(), identity);
+
+    agent.run_turn("inspect the repository").await.unwrap();
+
+    let model = agent.into_model();
+    let requests = model.received_requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        let names = request
+            .tools()
+            .iter()
+            .map(|tool| tool.name())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["list_files", "search_text", "read_file"]);
+    }
+
+    let list_files = &requests[0].tools()[0];
+    assert_eq!(
+        list_files.parameters()["properties"]["limit"]["maximum"],
+        500
+    );
+    assert_eq!(
+        list_files.parameters()["properties"]["limit"]["default"],
+        200
+    );
+}

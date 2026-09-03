@@ -1,0 +1,459 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use futures::StreamExt;
+use genai::adapter::AdapterKind;
+use genai::chat::{
+    ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, Tool, ToolCall,
+    ToolResponse,
+};
+use genai::{Client, WebConfig};
+use serde_json::{Value, json};
+
+use super::{Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ToolCallIntent};
+use crate::history::{CallId, HistoryEntry, ProviderCallId};
+
+pub struct DeepSeekModel {
+    client: Client,
+    model_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeepSeekModelConfig {
+    model_name: String,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+}
+
+impl DeepSeekModelConfig {
+    pub fn new(
+        model_name: impl Into<String>,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+    ) -> Result<Self, DeepSeekModelConfigError> {
+        let model_name = model_name.into();
+        if model_name.trim().is_empty() {
+            return Err(DeepSeekModelConfigError::EmptyModelName);
+        }
+        if connect_timeout.is_zero() {
+            return Err(DeepSeekModelConfigError::ZeroConnectTimeout);
+        }
+        if read_timeout.is_zero() {
+            return Err(DeepSeekModelConfigError::ZeroReadTimeout);
+        }
+        Ok(Self {
+            model_name,
+            connect_timeout,
+            read_timeout,
+        })
+    }
+
+    pub fn model_name(&self) -> &str {
+        &self.model_name
+    }
+
+    pub fn connect_timeout(&self) -> Duration {
+        self.connect_timeout
+    }
+
+    pub fn read_timeout(&self) -> Duration {
+        self.read_timeout
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeepSeekModelConfigError {
+    EmptyModelName,
+    ZeroConnectTimeout,
+    ZeroReadTimeout,
+}
+
+impl DeepSeekModel {
+    pub fn new(config: DeepSeekModelConfig) -> Self {
+        let web_config = WebConfig {
+            read_timeout: Some(config.read_timeout()),
+            ..WebConfig::default().with_connect_timeout(config.connect_timeout())
+        };
+        let client = Client::builder()
+            .with_adapter_kind(AdapterKind::DeepSeek)
+            .with_web_config(web_config)
+            .with_chat_options(deepseek_chat_options())
+            .build();
+        Self {
+            client,
+            model_name: config.model_name,
+        }
+    }
+}
+
+impl Model for DeepSeekModel {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        let chat_request = to_genai_request(&request)?;
+        let mut response = self
+            .client
+            .exec_chat_stream(self.model_name.as_str(), chat_request, None)
+            .await
+            .map_err(map_genai_error)?;
+
+        while let Some(event) = response.stream.next().await {
+            match event.map_err(map_genai_error)? {
+                ChatStreamEvent::End(end) => {
+                    let mut text = String::new();
+                    let mut tool_calls = Vec::new();
+                    if let Some(content) = end.captured_content {
+                        for part in content {
+                            match part {
+                                ContentPart::Text(chunk) => text.push_str(&chunk),
+                                ContentPart::ToolCall(tool_call) => tool_calls.push(tool_call),
+                                _ => {}
+                            }
+                        }
+                    }
+                    return map_provider_turn(ProviderTurn { text, tool_calls });
+                }
+                ChatStreamEvent::Start
+                | ChatStreamEvent::Chunk(_)
+                | ChatStreamEvent::ReasoningChunk(_)
+                | ChatStreamEvent::ThoughtSignatureChunk(_)
+                | ChatStreamEvent::ToolCallChunk(_) => {}
+            }
+        }
+
+        Err(ModelError::new(
+            ModelErrorKind::InvalidResponse,
+            "DeepSeek stream ended without a terminal event",
+        ))
+    }
+}
+
+fn deepseek_chat_options() -> ChatOptions {
+    ChatOptions::default()
+        .with_capture_content(true)
+        .with_capture_tool_calls(true)
+        .with_capture_usage(true)
+        .with_extra_body(json!({"thinking": {"type": "disabled"}}))
+}
+
+fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
+    let mut messages = Vec::with_capacity(request.history().len());
+    let mut calls = HashMap::<CallId, (ProviderCallId, String)>::new();
+
+    for entry in request.history() {
+        match entry {
+            HistoryEntry::UserMessage(content) => messages.push(ChatMessage::user(content)),
+            HistoryEntry::AssistantMessage(content) => {
+                messages.push(ChatMessage::assistant(content))
+            }
+            HistoryEntry::FunctionCall(call) => {
+                let arguments =
+                    serde_json::from_str::<Value>(call.arguments()).map_err(|error| {
+                        ModelError::new(
+                            ModelErrorKind::InvalidResponse,
+                            format!("stored tool arguments are not valid JSON: {error}"),
+                        )
+                    })?;
+                calls.insert(
+                    call.id(),
+                    (call.provider_call_id().clone(), call.tool_name().to_owned()),
+                );
+                messages.push(ChatMessage::from(vec![ToolCall {
+                    call_id: call.provider_call_id().as_str().to_owned(),
+                    fn_name: call.tool_name().to_owned(),
+                    fn_arguments: arguments,
+                    thought_signatures: None,
+                }]));
+            }
+            HistoryEntry::FunctionCallOutput(output) => {
+                let Some((provider_call_id, tool_name)) = calls.get(&output.call_id()) else {
+                    return Err(ModelError::new(
+                        ModelErrorKind::InvalidResponse,
+                        "tool output has no provider call identity",
+                    ));
+                };
+                messages.push(ChatMessage::from(
+                    ToolResponse::new(provider_call_id.as_str(), output.content())
+                        .with_fn_name(tool_name),
+                ));
+            }
+        }
+    }
+
+    let tools = request
+        .tools()
+        .iter()
+        .map(|spec| {
+            Tool::new(spec.name())
+                .with_description(spec.description())
+                .with_schema(spec.parameters().clone())
+        })
+        .collect::<Vec<_>>();
+    Ok(ChatRequest::from_messages(messages).with_tools(tools))
+}
+
+struct ProviderTurn {
+    text: String,
+    tool_calls: Vec<ToolCall>,
+}
+
+impl ProviderTurn {
+    #[cfg(test)]
+    fn final_text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tool_calls: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn tool_calls(tool_calls: Vec<ToolCall>) -> Self {
+        Self {
+            text: String::new(),
+            tool_calls,
+        }
+    }
+}
+
+fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, ModelError> {
+    match turn.tool_calls.len() {
+        0 if turn.text.trim().is_empty() => Err(ModelError::new(
+            ModelErrorKind::InvalidResponse,
+            "DeepSeek returned neither final text nor a tool call",
+        )),
+        0 => Ok(ModelResponse::final_text(turn.text)),
+        1 => {
+            let mut tool_call = turn.tool_calls.into_iter().next().unwrap();
+            if tool_call.call_id.trim().is_empty() || tool_call.fn_name.trim().is_empty() {
+                return Err(ModelError::new(
+                    ModelErrorKind::InvalidResponse,
+                    "DeepSeek returned an incomplete tool identity",
+                ));
+            }
+            let arguments = match tool_call.fn_arguments {
+                Value::String(ref raw) => serde_json::from_str::<Value>(raw).map_err(|error| {
+                    ModelError::new(
+                        ModelErrorKind::InvalidResponse,
+                        format!("DeepSeek returned malformed tool arguments: {error}"),
+                    )
+                })?,
+                value => value,
+            };
+            tool_call.fn_arguments = arguments;
+            Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new(tool_call.call_id),
+                tool_call.fn_name,
+                tool_call.fn_arguments.to_string(),
+            )))
+        }
+        count => Err(ModelError::new(
+            ModelErrorKind::InvalidResponse,
+            format!("DeepSeek returned {count} tool calls; parallel calls are not supported"),
+        )),
+    }
+}
+
+fn map_genai_error(error: genai::Error) -> ModelError {
+    let kind = match &error {
+        genai::Error::RequiresApiKey { .. }
+        | genai::Error::NoAuthResolver { .. }
+        | genai::Error::NoAuthData { .. }
+        | genai::Error::Resolver { .. } => ModelErrorKind::Authentication,
+        genai::Error::HttpError { status, .. } => model_error_kind_for_status(*status),
+        genai::Error::WebAdapterCall { webc_error, .. }
+        | genai::Error::WebModelCall { webc_error, .. } => match webc_error {
+            genai::webc::Error::ResponseFailedStatus { status, .. } => {
+                model_error_kind_for_status(*status)
+            }
+            genai::webc::Error::Reqwest(source) if source.is_timeout() => {
+                ModelErrorKind::DeadlineExceeded
+            }
+            genai::webc::Error::ResponseFailedNotJson { .. }
+            | genai::webc::Error::ResponseFailedInvalidJson { .. }
+            | genai::webc::Error::JsonValueExt(_) => ModelErrorKind::InvalidResponse,
+            genai::webc::Error::Reqwest(_) => ModelErrorKind::Unavailable,
+        },
+        genai::Error::StreamParse { .. }
+        | genai::Error::ChatResponseGeneration { .. }
+        | genai::Error::InvalidJsonResponseElement { .. }
+        | genai::Error::NoChatResponse { .. } => ModelErrorKind::InvalidResponse,
+        genai::Error::WebStream { error, .. }
+            if error
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_timeout) =>
+        {
+            ModelErrorKind::DeadlineExceeded
+        }
+        _ => ModelErrorKind::Unavailable,
+    };
+    ModelError::new(kind, error.to_string())
+}
+
+fn model_error_kind_for_status(status: reqwest::StatusCode) -> ModelErrorKind {
+    match status.as_u16() {
+        401 | 403 => ModelErrorKind::Authentication,
+        429 => ModelErrorKind::RateLimited,
+        400..=499 => ModelErrorKind::RequestRejected,
+        _ => ModelErrorKind::Unavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use reqwest::StatusCode;
+    use serde_json::{Value, json};
+
+    use super::{
+        DeepSeekModelConfig, DeepSeekModelConfigError, ProviderTurn, deepseek_chat_options,
+        map_genai_error, map_provider_turn, to_genai_request,
+    };
+    use crate::history::{CallId, FunctionCall, FunctionCallOutput, HistoryEntry, ProviderCallId};
+    use crate::model::{ModelErrorKind, ModelRequest, ModelResponse};
+    use crate::tools::ToolSpec;
+
+    fn request_with_tool_history() -> ModelRequest {
+        let call_id = CallId::new(7);
+        ModelRequest::new(
+            vec![
+                HistoryEntry::UserMessage("inspect it".to_owned()),
+                HistoryEntry::FunctionCall(FunctionCall::new(
+                    call_id,
+                    ProviderCallId::new("provider-call-7"),
+                    "read_file",
+                    r#"{"path":"src/main.rs","start_line":1,"end_line":3}"#,
+                )),
+                HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                    call_id,
+                    "1: fn main() {}",
+                )),
+            ],
+            vec![ToolSpec::new(
+                "read_file",
+                "Read a bounded line range.",
+                json!({
+                    "type": "object",
+                    "properties": { "path": { "type": "string" } },
+                    "required": ["path"]
+                }),
+            )],
+        )
+    }
+
+    #[test]
+    fn maps_history_provider_call_ids_and_tool_specs_without_internal_call_ids() {
+        let request = to_genai_request(&request_with_tool_history()).unwrap();
+        let value = serde_json::to_value(request).unwrap();
+
+        assert_eq!(value["messages"][0]["role"], "User");
+        assert_eq!(value["messages"][1]["role"], "Assistant");
+        assert_eq!(
+            value["messages"][1]["content"][0]["ToolCall"]["call_id"],
+            "provider-call-7"
+        );
+        assert_eq!(value["messages"][2]["role"], "Tool");
+        assert_eq!(
+            value["messages"][2]["content"][0]["ToolResponse"]["call_id"],
+            "provider-call-7"
+        );
+        assert_eq!(value["tools"][0]["name"], "read_file");
+        assert!(!value.to_string().contains("\"7\""));
+    }
+
+    #[test]
+    fn explicitly_disables_thinking_and_captures_streamed_results() {
+        let value = serde_json::to_value(deepseek_chat_options()).unwrap();
+
+        assert_eq!(value["extra_body"]["thinking"]["type"], "disabled");
+        assert_eq!(value["capture_content"], true);
+        assert_eq!(value["capture_tool_calls"], true);
+    }
+
+    #[test]
+    fn maps_final_text_or_one_provider_tool_call() {
+        assert_eq!(
+            map_provider_turn(ProviderTurn::final_text("answer")).unwrap(),
+            ModelResponse::final_text("answer")
+        );
+
+        let response = map_provider_turn(ProviderTurn::tool_calls(vec![genai::chat::ToolCall {
+            call_id: "provider-call-9".to_owned(),
+            fn_name: "search_text".to_owned(),
+            fn_arguments: json!({"query": "Agent"}),
+            thought_signatures: None,
+        }]))
+        .unwrap();
+        let ModelResponse::ToolCall(intent) = response else {
+            panic!("one provider tool call should become one internal intent");
+        };
+        assert_eq!(intent.provider_call_id().as_str(), "provider-call-9");
+        assert_eq!(intent.tool_name(), "search_text");
+        assert_eq!(
+            serde_json::from_str::<Value>(intent.arguments()).unwrap(),
+            json!({"query": "Agent"})
+        );
+    }
+
+    #[test]
+    fn rejects_multiple_tool_calls_and_malformed_arguments() {
+        let tool_call = genai::chat::ToolCall {
+            call_id: "provider-call".to_owned(),
+            fn_name: "read_file".to_owned(),
+            fn_arguments: json!({"path": "src/main.rs"}),
+            thought_signatures: None,
+        };
+        let error = map_provider_turn(ProviderTurn::tool_calls(vec![tool_call.clone(), tool_call]))
+            .unwrap_err();
+        assert_eq!(error.into_parts().0, ModelErrorKind::InvalidResponse);
+
+        let error = map_provider_turn(ProviderTurn::tool_calls(vec![genai::chat::ToolCall {
+            call_id: "provider-call".to_owned(),
+            fn_name: "read_file".to_owned(),
+            fn_arguments: Value::String("{not-json".to_owned()),
+            thought_signatures: None,
+        }]))
+        .unwrap_err();
+        assert_eq!(error.into_parts().0, ModelErrorKind::InvalidResponse);
+    }
+
+    #[test]
+    fn classifies_provider_status_without_exposing_it_as_a_normal_response() {
+        let cases = [
+            (StatusCode::UNAUTHORIZED, ModelErrorKind::Authentication),
+            (StatusCode::TOO_MANY_REQUESTS, ModelErrorKind::RateLimited),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ModelErrorKind::RequestRejected,
+            ),
+            (StatusCode::SERVICE_UNAVAILABLE, ModelErrorKind::Unavailable),
+        ];
+
+        for (status, expected) in cases {
+            let error = genai::Error::HttpError {
+                status,
+                canonical_reason: status.canonical_reason().unwrap_or_default().to_owned(),
+                body: "provider diagnostic".to_owned(),
+            };
+            assert_eq!(map_genai_error(error).into_parts().0, expected);
+        }
+    }
+
+    #[test]
+    fn rejects_ambiguous_transport_configuration() {
+        assert_eq!(
+            DeepSeekModelConfig::new("", Duration::from_secs(15), Duration::from_secs(300)),
+            Err(DeepSeekModelConfigError::EmptyModelName)
+        );
+        assert_eq!(
+            DeepSeekModelConfig::new(
+                "deepseek-v4-flash",
+                Duration::ZERO,
+                Duration::from_secs(300)
+            ),
+            Err(DeepSeekModelConfigError::ZeroConnectTimeout)
+        );
+        assert_eq!(
+            DeepSeekModelConfig::new("deepseek-v4-flash", Duration::from_secs(15), Duration::ZERO),
+            Err(DeepSeekModelConfigError::ZeroReadTimeout)
+        );
+    }
+}

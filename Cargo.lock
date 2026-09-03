@@ -173,7 +173,9 @@ name = "codebase-agent"
 version = "0.1.0"
 dependencies = [
  "dotenvy",
+ "futures",
  "genai",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

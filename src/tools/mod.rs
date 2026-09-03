@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
@@ -11,6 +12,35 @@ const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
 const MAXIMUM_LIST_ENTRIES: usize = 500;
 const DEFAULT_LIST_ENTRIES: usize = 200;
 const MAXIMUM_SEARCH_MATCHES: usize = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolSpec {
+    name: String,
+    description: String,
+    parameters: Value,
+}
+
+impl ToolSpec {
+    pub fn new(name: impl Into<String>, description: impl Into<String>, parameters: Value) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            parameters,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+
+    pub fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolResult {
@@ -43,6 +73,10 @@ impl ToolResult {
 }
 
 pub trait ToolExecutor {
+    fn specifications(&self) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult;
 }
 
@@ -259,6 +293,10 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn specifications(&self) -> Vec<ToolSpec> {
+        repository_tool_specs()
+    }
+
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
         match tool_name {
             "read_file" => self.read_file(arguments),
@@ -267,6 +305,60 @@ impl ToolExecutor for ToolRegistry {
             _ => failure("UnknownTool", "tool is not registered"),
         }
     }
+}
+
+fn repository_tool_specs() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec::new(
+            "list_files",
+            "List a bounded, non-recursive directory within the bound repository.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "default": "." },
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAXIMUM_LIST_ENTRIES,
+                        "default": DEFAULT_LIST_ENTRIES
+                    }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        ToolSpec::new(
+            "search_text",
+            "Search for case-sensitive literal text within the bound repository.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "minLength": 1 },
+                    "path": { "type": "string", "default": "." },
+                    "extensions": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "default": []
+                    }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            }),
+        ),
+        ToolSpec::new(
+            "read_file",
+            "Read a bounded inclusive line range from a file in the bound repository.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string" },
+                    "start_line": { "type": "integer", "minimum": 1 },
+                    "end_line": { "type": "integer", "minimum": 1 }
+                },
+                "required": ["path", "start_line", "end_line"],
+                "additionalProperties": false
+            }),
+        ),
+    ]
 }
 
 #[derive(Deserialize)]

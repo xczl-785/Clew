@@ -2,11 +2,20 @@ use std::collections::VecDeque;
 use std::future::Future;
 
 use crate::history::{HistoryEntry, ProviderCallId};
+use crate::tools::ToolSpec;
+
+mod deepseek;
+
+pub use deepseek::{DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelErrorKind {
+    Authentication,
+    RateLimited,
+    RequestRejected,
     Unavailable,
     InvalidResponse,
+    DeadlineExceeded,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -68,11 +77,12 @@ impl ToolCallIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     history: Vec<HistoryEntry>,
+    tools: Vec<ToolSpec>,
 }
 
 impl ModelRequest {
-    pub(crate) fn from_history(history: Vec<HistoryEntry>) -> Self {
-        Self { history }
+    pub(crate) fn new(history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
+        Self { history, tools }
     }
 
     pub fn question(&self) -> &str {
@@ -87,6 +97,10 @@ impl ModelRequest {
 
     pub fn history(&self) -> &[HistoryEntry] {
         &self.history
+    }
+
+    pub fn tools(&self) -> &[ToolSpec] {
+        &self.tools
     }
 }
 

@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，并维护生命周期、因果关系、终止预算和可审计 Trace。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行；不包含真实网络 Provider、持久化、取消、并行工具或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行及可选模型请求期限；不包含 Provider 传输、持久化、取消、并行工具或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -25,6 +25,7 @@ Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文�
 Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触身份生成。
 每个 Turn 使用显式模型请求预算；TraceRecord 独立记录生命周期归属和事件顺序。
 ScriptedModel 为这些行为提供离线、确定性的验证基线。
+可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 
 ## Entries
 
@@ -66,6 +67,12 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 **Evidence**: `src/agent/mod.rs:68`, `src/agent/mod.rs:198`, `tests/lifecycle_trace.rs:6`
 
+### AR-006: Model waiting and request deadline have different meanings
+
+达到等待阈值只记录 `ModelWaitThresholdReached`；模型仍可继续运行。达到总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限。
+
+**Evidence**: `src/agent/mod.rs`, `tests/model_request_timing.rs`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -85,8 +92,8 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 ## Uncertainties
 
-- M2 会把同步 Model 请求迁移为异步等待；已验证行为语义应保持不变，但尚未实现。
-- 真实 Provider 的超时和网络错误细分尚未确认。
+- 当前内存 Trace 只能在 Turn 返回后由调用者读取，因此等待阈值尚不能形成实时 UI 进度通知。
+- 实时取消、Provider 心跳可见性和有界自动重试尚未实现。
 - 外部 Trace 投递和持久化不属于当前能力。
 
 ## Known Consumers

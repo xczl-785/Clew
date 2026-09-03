@@ -52,11 +52,11 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 **Evidence**: `src/main.rs:141`, `tests/cli_views.rs:43`
 
-### CV-004: M1 CLI remains a deterministic fixture entry
+### CV-004: CLI keeps deterministic and real-provider paths explicit
 
-当前 CLI 只接受固定 R1 问题并使用 ScriptedModel，适合验证 Harness，不宣称已经提供通用真实模型问答。
+未指定 Provider 时，CLI 保留固定 R1 ScriptedModel 场景；显式使用 `--provider deepseek` 时才读取 DeepSeek 凭据并进入真实网络模型。两条路径共用同一个 Agent 和工具实现。
 
-**Evidence**: `src/main.rs:10`, `src/main.rs:36`, `tests/cli_views.rs:9`
+**Evidence**: `src/main.rs`, `tests/cli_views.rs`
 
 ## Impact Surface
 
@@ -75,7 +75,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ## Uncertainties
 
-- M2 的 Provider、模型、超时和凭据参数尚未加入 CLI。
+- 等待阈值目前只在 Turn 结束后的 `trace` 结果中可见，不是实时进度 UI。
 - M3 持久化之前，`ask` 和 `trace` 不能查看同一次历史运行。
 
 ## Known Consumers
