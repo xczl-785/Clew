@@ -44,7 +44,7 @@ FunctionCall 使用已经保存的 ProviderCallId 重建助手工具调用，Fun
 
 ### DP-002: Streaming is normalized at the Model boundary
 
-流式响应只允许形成最终文本或一个完整工具调用。多工具调用、畸形参数、空身份、空结果和缺失终止事件返回 `InvalidResponse`。
+流式响应只允许形成最终文本或一个完整工具调用。多工具调用、畸形参数、空身份、空结果和缺失终止事件返回 `InvalidResponse`，并分别附带不含响应正文的稳定原因码；第三方流解析失败统一为 `ProviderResponseParse`。
 
 **Evidence**: `src/model/deepseek.rs`, `model::deepseek::tests::maps_final_text_or_one_provider_tool_call`, `model::deepseek::tests::rejects_multiple_tool_calls_and_malformed_arguments`
 
@@ -67,6 +67,7 @@ DeepSeek adapter 配置连接和逐次读取空闲超时；Agent 另行执行整
 | History 映射 | Call/Output 使用 ProviderCallId 且不泄露内部 CallId | `src/model/deepseek.rs` 单元测试 |
 | 工具协议 | 三个 ToolSpec 在每个 Step 保持一致 | `tests/model_tool_specs.rs` |
 | 错误边界 | 认证、限流、请求拒绝、不可用、期限和协议错误保持可区分 | `src/model/deepseek.rs` 单元测试 |
+| 协议错误观测 | 多工具、畸形参数等安全原因码进入 Trace，原始诊断不进入 | `src/model/deepseek.rs`、`tests/m1_1_minimal_loop.rs`、`src/main.rs` 单元测试 |
 | Harness 终止 | 等待阈值不终止，期限终止且保留 Trace | `tests/model_request_timing.rs` |
 | CLI 隔离 | `ask` 与 `trace` 继续保持内容隔离 | `tests/cli_views.rs` |
 
@@ -75,7 +76,7 @@ DeepSeek adapter 配置连接和逐次读取空闲超时；Agent 另行执行整
 | Shared rule | Dependency | Shared owner confirmed |
 | --- | --- | --- |
 | Model 请求总期限 | DeepSeek adapter 返回的 Future 由 Agent 限定总等待时间 | yes，`agent-runtime` |
-| 用户/操作者视图隔离 | Provider 诊断只进入 TurnError，不进入 ask 或最小 Trace | yes，`cli-views` |
+| 用户/操作者视图隔离 | Provider 原始诊断只进入 TurnError；Trace 只接收稳定大类和低基数安全原因码 | yes，`cli-views` |
 
 ## Uncertainties
 

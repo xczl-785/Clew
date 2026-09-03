@@ -251,8 +251,18 @@ fn trace_json(record: &TraceRecord) -> Value {
         TraceEvent::ModelReturnedFinalAnswer => {
             json!({ "event": "model_returned_final_answer" })
         }
-        TraceEvent::ModelFailed { kind } => {
-            json!({ "event": "model_failed", "kind": format!("{kind:?}") })
+        TraceEvent::ModelFailed { kind, reason } => {
+            let mut value = json!({
+                "event": "model_failed",
+                "kind": format!("{kind:?}")
+            });
+            if let Some(reason) = reason {
+                value
+                    .as_object_mut()
+                    .expect("model failure JSON must be an object")
+                    .insert("reason".to_owned(), json!(format!("{reason:?}")));
+            }
+            value
         }
         TraceEvent::ModelRequestLimitReached { limit, used } => json!({
             "event": "model_request_limit_reached",
@@ -315,7 +325,12 @@ fn trace_json(record: &TraceRecord) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, ProviderChoice};
+    use codebase_agent::{
+        Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, ScriptedModel,
+        SessionIdentity,
+    };
+
+    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, ProviderChoice, trace_json};
 
     #[test]
     fn parses_an_explicit_deepseek_request_without_changing_the_question() {
@@ -355,5 +370,34 @@ mod tests {
         assert_eq!(arguments.provider, ProviderChoice::Scripted);
         assert_eq!(arguments.repository_root, "fixture");
         assert_eq!(arguments.question, "question");
+    }
+
+    #[tokio::test]
+    async fn trace_exposes_a_safe_model_reason_without_the_raw_diagnostic() {
+        let model = ScriptedModel::fail_with(ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MultipleToolCalls,
+            "provider returned 2 calls with private payload details",
+        ));
+        let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
+        let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
+
+        let _ = agent.run_turn("private question").await;
+        let model_failure = agent
+            .trace_records()
+            .iter()
+            .find(|record| {
+                matches!(
+                    record.event(),
+                    codebase_agent::TraceEvent::ModelFailed { .. }
+                )
+            })
+            .map(trace_json)
+            .unwrap();
+
+        assert_eq!(model_failure["kind"], "InvalidResponse");
+        assert_eq!(model_failure["reason"], "MultipleToolCalls");
+        assert!(!model_failure.to_string().contains("private"));
+        assert!(!model_failure.to_string().contains("provider returned"));
     }
 }

@@ -5,7 +5,7 @@
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，避免内容相互泄露。
-- **scope**: 包含当前非交互 CLI 的两种输出；不包含 TUI、Server、持久化运行查询或通用 Provider 选择。
+- **scope**: 包含当前非交互 CLI 的两种输出及显式 Scripted/DeepSeek Provider 选择；不包含 TUI、Server 或持久化运行查询。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -15,7 +15,7 @@
   - `ask` 不输出 Trace 或底层诊断。
   - `trace` 不回显问题、工具正文、最终回答或模型诊断。
   - 两种视图不复制 Agent 循环。
-- **last_verified**: 2026-09-02
+- **last_verified**: 2026-09-03
 
 ## Capability Summary
 
@@ -58,6 +58,12 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 **Evidence**: `src/main.rs`, `tests/cli_views.rs`
 
+### CV-005: Operator errors expose safe reasons only
+
+`trace` 的 `model_failed` 事件始终包含稳定错误大类；Model 能安全细分时再附加低基数 `reason`。该字段不包含用户问题、工具正文、原始 Provider 响应或诊断字符串；没有可靠原因时省略，而不是输出猜测。
+
+**Evidence**: `src/main.rs` 单元测试, `tests/m1_1_minimal_loop.rs`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -65,6 +71,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 | 参数解析 | 命令、仓库根和问题仍映射到唯一 Agent 运行 | `src/main.rs:24` |
 | 用户视图 | 回答与稳定错误中没有观测内容 | `tests/cli_views.rs:21` |
 | 操作者视图 | JSONL 可解析且没有对话/工具正文泄露 | `tests/cli_views.rs:29` |
+| Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` 单元测试 |
 | 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `tests/cli_views.rs:43` |
 
 ## Shared Rules Dependency

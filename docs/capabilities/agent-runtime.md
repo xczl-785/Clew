@@ -17,7 +17,7 @@
   - Call 必须先于工具执行，Output 必须配回原 Call。
   - 工具失败仍可继续，History/Model/预算失败必须明确结束 Turn。
   - 生命周期 ID 表达归属，EventSequence 表达顺序。
-- **last_verified**: 2026-09-02
+- **last_verified**: 2026-09-03
 
 ## Capability Summary
 
@@ -26,6 +26,7 @@ Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触�
 每个 Turn 使用显式模型请求预算；TraceRecord 独立记录生命周期归属和事件顺序。
 ScriptedModel 为这些行为提供离线、确定性的验证基线。
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
+Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
 
 ## Entries
 
@@ -73,6 +74,12 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 **Evidence**: `src/agent/mod.rs`, `tests/model_request_timing.rs`
 
+### AR-007: Core Trace records transitions, not activity volume
+
+核心 Trace 为生命周期和控制面状态转换各记录一次事件，不记录 token、SSE chunk、文件行或逐扫描项。Model 失败可附带供应商无关的低基数原因码，但不复制原始诊断或 Provider 正文。
+
+**Evidence**: `src/agent/mod.rs`, `tests/m1_1_minimal_loop.rs`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -81,6 +88,7 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 | History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs`, `src/agent/mod.rs` 内部测试 |
 | 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` |
 | 生命周期 Trace | 连续 Turn 的计数重置范围和事件序号保持正确 | `tests/lifecycle_trace.rs` |
+| Model 失败观测 | 安全原因码可见，原始诊断不进入 Trace | `tests/m1_1_minimal_loop.rs`, `src/main.rs` 单元测试 |
 | 真实仓库闭环 | 搜索、读取、回答仍由同一 Agent 循环驱动 | `tests/m1_3_real_repository.rs` |
 
 ## Shared Rules Dependency

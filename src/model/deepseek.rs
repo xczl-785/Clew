@@ -10,7 +10,10 @@ use genai::chat::{
 use genai::{Client, WebConfig};
 use serde_json::{Value, json};
 
-use super::{Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse, ToolCallIntent};
+use super::{
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
+    ToolCallIntent,
+};
 use crate::history::{CallId, HistoryEntry, ProviderCallId};
 
 pub struct DeepSeekModel {
@@ -119,8 +122,9 @@ impl Model for DeepSeekModel {
             }
         }
 
-        Err(ModelError::new(
+        Err(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MissingTerminalEvent,
             "DeepSeek stream ended without a terminal event",
         ))
     }
@@ -147,8 +151,9 @@ fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
             HistoryEntry::FunctionCall(call) => {
                 let arguments =
                     serde_json::from_str::<Value>(call.arguments()).map_err(|error| {
-                        ModelError::new(
+                        ModelError::with_reason(
                             ModelErrorKind::InvalidResponse,
+                            ModelErrorReason::ProviderResponseParse,
                             format!("stored tool arguments are not valid JSON: {error}"),
                         )
                     })?;
@@ -165,8 +170,9 @@ fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
             }
             HistoryEntry::FunctionCallOutput(output) => {
                 let Some((provider_call_id, tool_name)) = calls.get(&output.call_id()) else {
-                    return Err(ModelError::new(
+                    return Err(ModelError::with_reason(
                         ModelErrorKind::InvalidResponse,
+                        ModelErrorReason::ProviderResponseParse,
                         "tool output has no provider call identity",
                     ));
                 };
@@ -215,23 +221,26 @@ impl ProviderTurn {
 
 fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, ModelError> {
     match turn.tool_calls.len() {
-        0 if turn.text.trim().is_empty() => Err(ModelError::new(
+        0 if turn.text.trim().is_empty() => Err(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
+            ModelErrorReason::EmptyResponse,
             "DeepSeek returned neither final text nor a tool call",
         )),
         0 => Ok(ModelResponse::final_text(turn.text)),
         1 => {
             let mut tool_call = turn.tool_calls.into_iter().next().unwrap();
             if tool_call.call_id.trim().is_empty() || tool_call.fn_name.trim().is_empty() {
-                return Err(ModelError::new(
+                return Err(ModelError::with_reason(
                     ModelErrorKind::InvalidResponse,
+                    ModelErrorReason::IncompleteToolIdentity,
                     "DeepSeek returned an incomplete tool identity",
                 ));
             }
             let arguments = match tool_call.fn_arguments {
                 Value::String(ref raw) => serde_json::from_str::<Value>(raw).map_err(|error| {
-                    ModelError::new(
+                    ModelError::with_reason(
                         ModelErrorKind::InvalidResponse,
+                        ModelErrorReason::MalformedToolArguments,
                         format!("DeepSeek returned malformed tool arguments: {error}"),
                     )
                 })?,
@@ -244,47 +253,60 @@ fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, ModelError> {
                 tool_call.fn_arguments.to_string(),
             )))
         }
-        count => Err(ModelError::new(
+        count => Err(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MultipleToolCalls,
             format!("DeepSeek returned {count} tool calls; parallel calls are not supported"),
         )),
     }
 }
 
 fn map_genai_error(error: genai::Error) -> ModelError {
-    let kind = match &error {
+    let (kind, reason) = match &error {
         genai::Error::RequiresApiKey { .. }
         | genai::Error::NoAuthResolver { .. }
         | genai::Error::NoAuthData { .. }
-        | genai::Error::Resolver { .. } => ModelErrorKind::Authentication,
-        genai::Error::HttpError { status, .. } => model_error_kind_for_status(*status),
+        | genai::Error::Resolver { .. } => (ModelErrorKind::Authentication, None),
+        genai::Error::HttpError { status, .. } => (model_error_kind_for_status(*status), None),
         genai::Error::WebAdapterCall { webc_error, .. }
         | genai::Error::WebModelCall { webc_error, .. } => match webc_error {
             genai::webc::Error::ResponseFailedStatus { status, .. } => {
-                model_error_kind_for_status(*status)
+                (model_error_kind_for_status(*status), None)
             }
             genai::webc::Error::Reqwest(source) if source.is_timeout() => {
-                ModelErrorKind::DeadlineExceeded
+                (ModelErrorKind::DeadlineExceeded, None)
             }
             genai::webc::Error::ResponseFailedNotJson { .. }
             | genai::webc::Error::ResponseFailedInvalidJson { .. }
-            | genai::webc::Error::JsonValueExt(_) => ModelErrorKind::InvalidResponse,
-            genai::webc::Error::Reqwest(_) => ModelErrorKind::Unavailable,
+            | genai::webc::Error::JsonValueExt(_) => (
+                ModelErrorKind::InvalidResponse,
+                Some(ModelErrorReason::ProviderResponseParse),
+            ),
+            genai::webc::Error::Reqwest(_) => (ModelErrorKind::Unavailable, None),
         },
         genai::Error::StreamParse { .. }
         | genai::Error::ChatResponseGeneration { .. }
-        | genai::Error::InvalidJsonResponseElement { .. }
-        | genai::Error::NoChatResponse { .. } => ModelErrorKind::InvalidResponse,
+        | genai::Error::InvalidJsonResponseElement { .. } => (
+            ModelErrorKind::InvalidResponse,
+            Some(ModelErrorReason::ProviderResponseParse),
+        ),
+        genai::Error::NoChatResponse { .. } => (
+            ModelErrorKind::InvalidResponse,
+            Some(ModelErrorReason::EmptyResponse),
+        ),
         genai::Error::WebStream { error, .. }
             if error
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(reqwest::Error::is_timeout) =>
         {
-            ModelErrorKind::DeadlineExceeded
+            (ModelErrorKind::DeadlineExceeded, None)
         }
-        _ => ModelErrorKind::Unavailable,
+        _ => (ModelErrorKind::Unavailable, None),
     };
-    ModelError::new(kind, error.to_string())
+    match reason {
+        Some(reason) => ModelError::with_reason(kind, reason, error.to_string()),
+        None => ModelError::new(kind, error.to_string()),
+    }
 }
 
 fn model_error_kind_for_status(status: reqwest::StatusCode) -> ModelErrorKind {
@@ -308,7 +330,7 @@ mod tests {
         map_genai_error, map_provider_turn, to_genai_request,
     };
     use crate::history::{CallId, FunctionCall, FunctionCallOutput, HistoryEntry, ProviderCallId};
-    use crate::model::{ModelErrorKind, ModelRequest, ModelResponse};
+    use crate::model::{ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse};
     use crate::tools::ToolSpec;
 
     fn request_with_tool_history() -> ModelRequest {
@@ -403,7 +425,9 @@ mod tests {
         };
         let error = map_provider_turn(ProviderTurn::tool_calls(vec![tool_call.clone(), tool_call]))
             .unwrap_err();
-        assert_eq!(error.into_parts().0, ModelErrorKind::InvalidResponse);
+        let (kind, reason, _) = error.into_parts();
+        assert_eq!(kind, ModelErrorKind::InvalidResponse);
+        assert_eq!(reason, Some(ModelErrorReason::MultipleToolCalls));
 
         let error = map_provider_turn(ProviderTurn::tool_calls(vec![genai::chat::ToolCall {
             call_id: "provider-call".to_owned(),
@@ -412,7 +436,9 @@ mod tests {
             thought_signatures: None,
         }]))
         .unwrap_err();
-        assert_eq!(error.into_parts().0, ModelErrorKind::InvalidResponse);
+        let (kind, reason, _) = error.into_parts();
+        assert_eq!(kind, ModelErrorKind::InvalidResponse);
+        assert_eq!(reason, Some(ModelErrorReason::MalformedToolArguments));
     }
 
     #[test]

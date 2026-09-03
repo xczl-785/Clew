@@ -64,6 +64,7 @@
 - Tool Calling 协议到内部 ResponseItem 的转换。
 - 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
 - Provider 连接与读取空闲超时、认证、流式协议聚合和供应商错误分类。
+- 将可安全区分的协议失败归一为低基数原因码；原始响应和诊断不得进入核心 Trace。
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
@@ -132,6 +133,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
 | 工具身份、Schema 和 Handler | tools |
 | 模型协议转换和供应商调用身份 | model |
+| 模型失败大类、协议原因码与原始诊断 | model；Agent 只把安全大类和原因码投影到 Trace |
 | Provider 连接/读取空闲超时 | model adapter |
 | 单次模型请求总期限与等待观察阈值 | agent；由 composition root 显式配置 |
 | Call/Output 历史关系 | history |
@@ -141,6 +143,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | CLI 表现 | interface |
 
 重复状态只允许是可重建投影，不得形成两个可独立修改的事实来源。
+
+核心 Trace 的密度按控制面状态转换约束，而不是按底层活动量增长：Model 请求/结果、Call、工具执行和 History 写入形成事件；token、SSE chunk、文件行与扫描项不形成核心事件。高频遥测以后由独立 metrics 或采样诊断承担，避免改变审计轨迹的语义与容量模型。
 
 ## Why an independent project
 

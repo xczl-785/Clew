@@ -21,7 +21,7 @@ M1 的确定性 Harness 基线保持完成。DeepSeek adapter、流式结果聚�
 
 当前唯一推荐动作是：
 
-> 使用 `--provider deepseek` 对一个小型 fixture 运行真实 `ask`，确认模型能发出单个工具调用、接收 Output 并给出最终回答；若失败，先依据稳定错误分类和 Trace 定位 Provider 兼容边界。
+> 重新运行真实 DeepSeek `trace`，使用新增的安全协议原因码确认第二次模型请求是否因 `MultipleToolCalls` 失败；确认后再决定接受一组调用并串行执行，还是修正其他 Provider 兼容问题。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
@@ -63,6 +63,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 实现 DeepSeek `genai` adapter：映射 History、ProviderCallId、工具 Schema、流式最终文本和单工具调用；多工具调用、畸形参数及空响应按协议错误拒绝。
 - 增加 15 秒连接超时、300 秒读取空闲超时、30 秒等待阈值和 300 秒 Harness 请求期限；等待阈值与期限分别形成 Trace 和稳定错误分类。
 - 增加 `ask|trace --provider deepseek [--model ...] --repo ...` 入口；凭据只从进程环境或被忽略的 `.env.local` 读取。
+- 真实 Trace 已证明首个 `list_files` Call/Output 闭环成功，第二次模型请求以 `InvalidResponse` 失败；随后为已有 `ModelFailed` 事件增加不含原始正文的稳定协议原因码，以便下一次运行确认具体边界。
 
 ## Accepted decisions
 

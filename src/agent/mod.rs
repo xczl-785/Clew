@@ -1,7 +1,9 @@
 use crate::history::{
     CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory, ProviderCallId,
 };
-use crate::model::{Model, ModelError, ModelErrorKind, ModelRequest, ModelResponse};
+use crate::model::{
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
+};
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
 
@@ -207,6 +209,7 @@ pub enum TraceEvent {
     ModelReturnedFinalAnswer,
     ModelFailed {
         kind: ModelErrorKind,
+        reason: Option<ModelErrorReason>,
     },
     ModelRequestLimitReached {
         limit: usize,
@@ -278,7 +281,7 @@ impl TraceRecord {
 
 impl From<ModelError> for TurnError {
     fn from(error: ModelError) -> Self {
-        let (kind, diagnostic) = error.into_parts();
+        let (kind, _, diagnostic) = error.into_parts();
         Self::Model { kind, diagnostic }
     }
 }
@@ -420,8 +423,12 @@ where
             let response = match model_result {
                 Ok(response) => response,
                 Err(error) => {
-                    let (kind, diagnostic) = error.into_parts();
-                    self.record_trace(turn_id, Some(step_id), TraceEvent::ModelFailed { kind });
+                    let (kind, reason, diagnostic) = error.into_parts();
+                    self.record_trace(
+                        turn_id,
+                        Some(step_id),
+                        TraceEvent::ModelFailed { kind, reason },
+                    );
                     self.record_trace(
                         turn_id,
                         None,

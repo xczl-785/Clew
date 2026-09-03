@@ -54,7 +54,8 @@ async fn request_deadline_fails_the_turn_after_recording_the_wait_threshold() {
         matches!(
             record.event(),
             TraceEvent::ModelFailed {
-                kind: ModelErrorKind::DeadlineExceeded
+                kind: ModelErrorKind::DeadlineExceeded,
+                reason: None,
             }
         )
     }));

@@ -135,9 +135,10 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 ### Error presentation boundary
 
 - Model adapter 将供应商或测试模型的原始失败规范化为稳定的模型错误分类。
+- 对可安全区分的协议失败，Model adapter 同时提供低基数稳定原因码；当前包括空响应、缺失终止事件、不完整工具身份、畸形工具参数、多工具调用和 Provider 响应解析失败。原因码不得包含供应商原始正文。
 - Agent 根据模型错误结束 Turn，并保留分类和诊断原因；不得把失败伪装成正常回答。
 - Interface 将稳定错误分类转换为用户可理解的提示，不直接展示底层诊断内容。
-- 底层诊断保留给 trace 和开发排查；面向用户的提示与诊断信息不能相互替代。
+- 底层诊断保留在 TurnError 供受控开发排查；核心 Trace 只接收稳定分类和安全原因码。面向用户的提示、操作者事件与原始诊断不能相互替代。
 
 ### Minimal trace boundary
 
@@ -147,6 +148,8 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 - 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
 - 模型请求预算耗尽时，Trace 记录 `ModelRequestLimitReached { limit, used }`，随后记录预算类型的 `TurnFailed`；History 只保留此前真实发生的消息、Call 和 Output。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
+- `ModelFailed` 记录稳定错误分类，并在 Model 提供安全原因码时附带该原因；不得复制供应商原始响应或诊断正文。
+- 核心 Trace 只在 Harness 生命周期和控制面状态发生变化时产生事件；不得为流式 token、SSE chunk、逐文件扫描或工具正文逐项产生审计事件。高频性能数据应由后续 metrics、采样日志或专用诊断通道承载。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。M1 以内存 TraceRecord 作为当前运行事实，并通过 CLI 投影为 JSONL；时间戳、外部日志后端和持久化属于后续基础设施，不是 Harness 执行语义的事实来源。
 
 ## Acceptance scenarios

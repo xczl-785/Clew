@@ -18,9 +18,20 @@ pub enum ModelErrorKind {
     DeadlineExceeded,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelErrorReason {
+    EmptyResponse,
+    MissingTerminalEvent,
+    IncompleteToolIdentity,
+    MalformedToolArguments,
+    MultipleToolCalls,
+    ProviderResponseParse,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelError {
     kind: ModelErrorKind,
+    reason: Option<ModelErrorReason>,
     diagnostic: String,
 }
 
@@ -28,12 +39,25 @@ impl ModelError {
     pub fn new(kind: ModelErrorKind, diagnostic: impl Into<String>) -> Self {
         Self {
             kind,
+            reason: None,
             diagnostic: diagnostic.into(),
         }
     }
 
-    pub(crate) fn into_parts(self) -> (ModelErrorKind, String) {
-        (self.kind, self.diagnostic)
+    pub fn with_reason(
+        kind: ModelErrorKind,
+        reason: ModelErrorReason,
+        diagnostic: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            reason: Some(reason),
+            diagnostic: diagnostic.into(),
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (ModelErrorKind, Option<ModelErrorReason>, String) {
+        (self.kind, self.reason, self.diagnostic)
     }
 }
 

@@ -1,6 +1,6 @@
 use codebase_agent::{
-    Agent, AgentLimits, ModelError, ModelErrorKind, ScriptedModel, SessionIdentity, TraceEvent,
-    TurnError, TurnFailureKind,
+    Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, ScriptedModel,
+    SessionIdentity, TraceEvent, TurnError, TurnFailureKind,
 };
 
 #[tokio::test]
@@ -20,6 +20,29 @@ async fn agent_returns_the_models_final_answer() {
 
     let model = agent.into_model();
     assert_eq!(model.received_questions(), &[question]);
+}
+
+#[tokio::test]
+async fn agent_records_a_safe_model_failure_reason_without_copying_the_diagnostic() {
+    let model = ScriptedModel::fail_with(ModelError::with_reason(
+        ModelErrorKind::InvalidResponse,
+        ModelErrorReason::MultipleToolCalls,
+        "provider returned two calls with raw payload details",
+    ));
+    let identity = SessionIdentity::new("test-thread", "reason-session").unwrap();
+    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
+
+    let _ = agent.run_turn("question").await;
+
+    assert!(agent.trace_records().iter().any(|record| {
+        matches!(
+            record.event(),
+            TraceEvent::ModelFailed {
+                kind: ModelErrorKind::InvalidResponse,
+                reason: Some(ModelErrorReason::MultipleToolCalls),
+            }
+        )
+    }));
 }
 
 #[tokio::test]
@@ -55,6 +78,7 @@ async fn agent_classifies_model_failure_and_preserves_diagnostics() {
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelFailed {
                 kind: ModelErrorKind::Unavailable,
+                reason: None,
             },
             TraceEvent::TurnFailed {
                 kind: TurnFailureKind::Model,
