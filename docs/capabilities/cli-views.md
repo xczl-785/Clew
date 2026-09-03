@@ -39,16 +39,16 @@ CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 `ask` 只输出最终回答或面向用户的稳定错误，不混入 TraceEvent、工具正文或底层模型诊断。
 
 **Evidence**:
-- implementation: `src/main.rs` — `run` 的 `ask` 分支, `user_error`
-- test: `tests/cli_views.rs` — `ask_defaults_to_the_real_provider_and_reports_missing_credentials`
+- implementation: `src/main.rs` — `run` 的 `ask` 分支, `project_ask`, `user_error`
+- test: `src/main.rs` — `ask_projection_contains_only_the_successful_answer`; `tests/cli_views.rs` — `ask_defaults_to_the_real_provider_and_reports_missing_credentials`
 
 ### CV-002: Operator output excludes conversation content
 
 `trace` 输出结构化事件和结束状态，但不回显用户问题、工具正文、最终回答或底层模型诊断。
 
 **Evidence**:
-- implementation: `src/main.rs` — `run` 的 `trace` 分支, `trace_json`
-- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
+- implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`, `trace_json`
+- test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`, `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
 
 ### CV-003: Lifecycle fields survive projection
 
@@ -56,7 +56,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 **Evidence**:
 - implementation: `src/main.rs` — `trace_json`
-- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
+- test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`
 
 ### CV-004: CLI exposes only the real provider
 
@@ -79,18 +79,18 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 当前 CLI 在 `Agent::run_turn` 返回后读取内存 TraceRecord 并输出 JSONL；等待阈值事件可供事后检查，但不能在同一次运行尚未返回时充当实时进度通知。
 
 **Evidence**:
-- implementation: `src/main.rs` — `run` 的 `trace` 分支; `src/agent/mod.rs` — `Agent::trace_records`
-- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
+- implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`; `src/agent/mod.rs` — `Agent::trace_records`
+- test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`
 
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
 | 参数解析 | 命令、仓库根和问题仍映射到唯一 Agent 运行 | `src/main.rs` — `CliArguments::parse`, `run` |
-| 用户视图 | 回答与稳定错误中没有观测内容 | `src/main.rs` — `run` 的 `ask` 分支 |
-| 操作者视图 | JSONL 投影不包含对话/工具正文 | `src/main.rs` — `trace_json`；`trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
+| 用户视图 | 回答与稳定错误中没有观测内容 | `src/main.rs` — `project_ask`, `ask_projection_contains_only_the_successful_answer` |
+| 操作者视图 | JSONL 投影不包含对话/工具正文 | `src/main.rs` — `project_trace`, `trace_projection_keeps_success_events_and_scope_without_private_content` |
 | Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
-| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `src/main.rs` — `trace_json` |
+| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `src/main.rs` — `trace_json`, `trace_projection_keeps_success_events_and_scope_without_private_content` |
 
 ## Shared Rules Dependency
 

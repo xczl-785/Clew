@@ -4,8 +4,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use codebase_agent::{
-    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, ModelRequestTiming, RepositoryBinding,
-    SessionIdentity, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, FinalAnswer, ModelRequestTiming,
+    RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -59,22 +59,31 @@ async fn run() -> Result<(), String> {
     let result = agent.run_turn(arguments.question).await;
 
     match arguments.view.as_str() {
-        "ask" => match result {
-            Ok(answer) => println!("{}", answer.content()),
-            Err(error) => return Err(user_error(error)),
-        },
+        "ask" => println!("{}", project_ask(result)?),
         "trace" => {
-            for record in agent.trace_records() {
-                println!("{}", trace_json(record));
+            for line in project_trace(agent.trace_records(), result.is_ok()) {
+                println!("{line}");
             }
-            println!(
-                "{}",
-                json!({ "status": if result.is_ok() { "completed" } else { "failed" } })
-            );
         }
         _ => unreachable!(),
     }
     Ok(())
+}
+
+fn project_ask(result: Result<FinalAnswer, TurnError>) -> Result<String, String> {
+    result
+        .map(|answer| answer.content().to_owned())
+        .map_err(user_error)
+}
+
+fn project_trace(records: &[TraceRecord], succeeded: bool) -> Vec<String> {
+    records
+        .iter()
+        .map(|record| trace_json(record).to_string())
+        .chain(std::iter::once(
+            json!({ "status": if succeeded { "completed" } else { "failed" } }).to_string(),
+        ))
+        .collect()
 }
 
 struct CliArguments {
@@ -270,18 +279,33 @@ fn trace_json(record: &TraceRecord) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use codebase_agent::{
         Agent, AgentLimits, Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest,
-        ModelResponse, SessionIdentity,
+        ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult,
     };
+    use serde_json::Value;
 
-    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, trace_json};
+    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, project_ask, project_trace, trace_json};
 
-    struct FailingModel(Option<ModelError>);
+    struct DeterministicModel(VecDeque<Result<ModelResponse, ModelError>>);
 
-    impl Model for FailingModel {
+    impl DeterministicModel {
+        fn from_responses(responses: impl IntoIterator<Item = ModelResponse>) -> Self {
+            Self(responses.into_iter().map(Ok).collect())
+        }
+
+        fn fail_with(error: ModelError) -> Self {
+            Self(VecDeque::from([Err(error)]))
+        }
+    }
+
+    impl Model for DeterministicModel {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
-            Err(self.0.take().expect("the test model is sampled once"))
+            self.0
+                .pop_front()
+                .expect("the deterministic test model has a response")
         }
     }
 
@@ -343,12 +367,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ask_projection_contains_only_the_successful_answer() {
+        let expected_answer = "private final answer";
+        let model =
+            DeterministicModel::from_responses([ModelResponse::final_text(expected_answer)]);
+        let identity = SessionIdentity::new("ask-thread", "ask-session").unwrap();
+        let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+
+        let output = project_ask(agent.run_turn("private question").await).unwrap();
+
+        assert_eq!(output, expected_answer);
+        assert!(!output.contains("turn_started"));
+        assert!(!output.contains("model_returned_final_answer"));
+    }
+
+    #[tokio::test]
+    async fn trace_projection_keeps_success_events_and_scope_without_private_content() {
+        let private_question = "private question body";
+        let private_arguments = r#"{"path":"private-source.rs"}"#;
+        let private_output = "private tool output";
+        let private_answer = "private final answer";
+        let model = DeterministicModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("provider-call-1"),
+                "read_file",
+                private_arguments,
+            )),
+            ModelResponse::final_text(private_answer),
+        ]);
+        let tool = ScriptedTool::respond_with(ToolResult::success(private_output));
+        let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
+        let mut agent =
+            Agent::with_tool_executor(model, tool, AgentLimits::new(2, 16, 1).unwrap(), identity);
+
+        let result = agent.run_turn(private_question).await;
+        let lines = project_trace(agent.trace_records(), result.is_ok());
+        let output = lines.join("\n");
+
+        assert!(output.contains(r#""event":"tool_started""#));
+        assert!(output.contains(r#""event":"output_recorded""#));
+        assert_eq!(lines.last().unwrap(), r#"{"status":"completed"}"#);
+        assert!(!output.contains(private_question));
+        assert!(!output.contains(private_arguments));
+        assert!(!output.contains(private_output));
+        assert!(!output.contains(private_answer));
+
+        let records = lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(records[0]["event_sequence"], 1);
+        assert_eq!(records[0]["thread_id"], "trace-thread");
+        assert_eq!(records[0]["session_id"], "trace-session");
+        assert_eq!(records[0]["turn_id"], 1);
+        assert_eq!(records[0]["step_id"], Value::Null);
+        assert_eq!(records[1]["step_id"], 1);
+    }
+
+    #[tokio::test]
     async fn trace_exposes_a_safe_model_reason_without_the_raw_diagnostic() {
-        let model = FailingModel(Some(ModelError::with_reason(
+        let model = DeterministicModel::fail_with(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
             ModelErrorReason::DuplicateToolCallId,
             "provider returned 2 calls with private payload details",
-        )));
+        ));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
         let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
 
