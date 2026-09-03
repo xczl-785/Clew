@@ -78,6 +78,10 @@ pub trait ToolExecutor {
     }
 
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult;
+
+    fn repository_binding(&self) -> Option<&RepositoryBinding> {
+        None
+    }
 }
 
 pub struct ToolRegistry {
@@ -309,6 +313,10 @@ impl ToolExecutor for ToolRegistry {
             "list_files" => self.list_files(arguments),
             _ => failure("UnknownTool", "tool is not registered"),
         }
+    }
+
+    fn repository_binding(&self) -> Option<&RepositoryBinding> {
+        Some(&self.repository)
     }
 }
 

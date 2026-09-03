@@ -4,6 +4,7 @@ mod agent;
 mod history;
 mod model;
 mod repository;
+mod thread_store;
 mod tools;
 
 pub use agent::{
@@ -24,6 +25,7 @@ pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,
     RepositoryPath,
 };
+pub use thread_store::{JsonlThreadStore, ThreadStoreError};
 pub use tools::{
     NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult, ToolSpec,
 };

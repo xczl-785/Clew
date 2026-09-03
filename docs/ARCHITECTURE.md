@@ -82,17 +82,27 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 在 FunctionCall 中保存内部 CallId 与 ProviderCallId 的既定映射；
 - Call/Output 因果一致性；
 - 校验内部 CallId 的唯一性和引用关系，但不生成 CallId；
-- 第一版内存历史；
-- 后续 JSONL 或其他持久化适配。
+- Session 内的运行态 History 投影。
 
 历史格式不能反向控制 Agent 生命周期，也不拥有某次模型请求的上下文选择策略。
 
-M3 将这一模块内部责任继续分成两个可替换层次：
+M3 将历史相关责任分成两个层次：
 
 - 持久 Thread store 追加领域事实、恢复元数据和 Thread 范围记录顺序，是恢复的唯一事实来源；
 - Session history projector 校验日志并重建模型可见运行态，包括对 Interrupted Turn 和 CallOutcomeUnknown 的协议完整投影。
 
 生命周期管理者而不是存储适配器负责取得 Thread 独占写权、创建新 Session、决定 Turn 的提交或中断并启动恢复。JSONL、文件锁和具体序列化库只是适配机制，不得拥有恢复政策。Trace 继续是观察通道，不能作为恢复输入。
+
+### `src/thread_store.rs`
+
+拥有：
+
+- JSONL Thread 日志的追加与 schema/全局序号校验；
+- Repository Binding 描述和事实来源 Session/Turn/Step 作用域的持久化；
+- 从已提交 Turn 重建新的 Session History 投影；
+- 恢复前重新绑定仓库并拒绝失效或错位目标。
+
+M3.1 只接受以 `TurnCompleted` 或 `TurnFailed` 结束的完整 Turn；崩溃尾部修复、独占写锁和 compaction 属于后续切片。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
 ### `src/interface/`
 
@@ -112,6 +122,7 @@ interface
     ↓
 agent ─────→ model contract
   │ ├──────→ history contract
+  │ ├──────→ thread store
   │ └──────→ tools registry
   │                ↓
   └────────→ repository binding/read capabilities
@@ -148,6 +159,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 工具身份、Schema 和 Handler | tools |
 | 稳定 Agent instructions 与当前 ModelRequest 的组装 | agent |
 | 对话、Call 和 Output 的完整事实 | history |
+| 跨进程 Thread 事实、全局记录顺序和恢复投影 | thread store；agent 决定写入时机 |
 | 模型协议转换和供应商调用身份 | model |
 | 模型失败大类、协议原因码与原始诊断 | model；Agent 只把安全大类和原因码投影到 Trace |
 | Provider 连接/读取空闲超时 | model adapter |
@@ -176,7 +188,7 @@ CodebaseAgent 不加入 Codex workspace：
 以下是后续适配点，不是第一版抽象任务：
 
 - 真实模型供应商；
-- JSONL、SQLite 或其他历史存储；
+- SQLite 或其他 Thread store 实现；当前只有 JSONL 消费者，不先抽象通用存储接口；
 - `tracing`、OpenTelemetry 或其他外部 Trace 输出适配器；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - TUI、Desktop、IDE 或 Server；

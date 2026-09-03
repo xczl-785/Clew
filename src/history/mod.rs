@@ -135,6 +135,7 @@ pub enum HistoryError {
     DuplicateOutput(CallId),
 }
 
+#[derive(Debug, Clone)]
 pub struct InMemoryHistory {
     entries: Vec<HistoryEntry>,
     output_recorded: HashMap<CallId, bool>,
@@ -150,6 +151,10 @@ impl InMemoryHistory {
 
     pub fn entries(&self) -> &[HistoryEntry] {
         &self.entries
+    }
+
+    pub(crate) fn has_pending_calls(&self) -> bool {
+        self.output_recorded.values().any(|recorded| !recorded)
     }
 
     pub(crate) fn append_user_message(&mut self, content: impl Into<String>) {

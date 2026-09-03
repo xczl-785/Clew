@@ -2,10 +2,12 @@ use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, FinalAnswer, ModelRequestTiming,
-    RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, FinalAnswer, JsonlThreadStore,
+    ModelRequestTiming, RepositoryBinding, SessionIdentity, ToolRegistry, TraceEvent, TraceRecord,
+    TurnError,
 };
 use serde_json::{Value, json};
 
@@ -27,10 +29,28 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), String> {
-    let arguments = CliArguments::parse(env::args().skip(1).collect())?;
+    let raw_arguments = env::args().skip(1).collect::<Vec<_>>();
+    if raw_arguments.first().map(String::as_str) == Some("thread") {
+        return run_thread_command(&raw_arguments[1..]);
+    }
+    let arguments = CliArguments::parse(raw_arguments)?;
 
-    let repository = RepositoryBinding::new(&arguments.repository_root)
+    let (repository, thread_store, thread_id) = if let Some(path) = &arguments.resume_path {
+        let store = JsonlThreadStore::open(path)
+            .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+        let repository = store.repository().clone();
+        let thread_id = store.thread_id().to_owned();
+        (repository, Some(store), thread_id)
+    } else {
+        let repository = RepositoryBinding::new(
+            arguments
+                .repository_root
+                .as_deref()
+                .expect("a non-resume command requires --repo"),
+        )
         .map_err(|error| format!("repository binding failed: {error:?}"))?;
+        (repository, None, new_runtime_id("ephemeral-thread"))
+    };
     load_local_environment()?;
     if env::var("DEEPSEEK_API_KEY")
         .ok()
@@ -52,10 +72,15 @@ async fn run() -> Result<(), String> {
     let model = DeepSeekModel::new(config);
     let tools = ToolRegistry::new(repository);
     let limits = AgentLimits::new(8, 16, 1).expect("the CLI execution limits must be valid");
-    let identity = SessionIdentity::new("deepseek-cli-thread", "deepseek-cli-session")
+    let identity = SessionIdentity::new(thread_id, new_runtime_id("session"))
         .expect("the CLI lifecycle identity must be valid");
     let mut agent =
         Agent::with_tool_executor(model, tools, limits, identity).with_model_request_timing(timing);
+    if let Some(store) = thread_store {
+        agent = agent
+            .with_thread_store(store)
+            .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+    }
     let result = agent.run_turn(arguments.question).await;
 
     match arguments.view.as_str() {
@@ -68,6 +93,76 @@ async fn run() -> Result<(), String> {
         _ => unreachable!(),
     }
     Ok(())
+}
+
+fn run_thread_command(arguments: &[String]) -> Result<(), String> {
+    let usage = "usage: codebase-agent thread <create|show> --state <thread.jsonl> [--repo <repository-root>]";
+    let Some(action) = arguments.first().map(String::as_str) else {
+        return Err(usage.to_owned());
+    };
+    let mut state = None;
+    let mut repository_root = None;
+    let mut index = 1;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--state" => {
+                index += 1;
+                state = arguments.get(index).cloned();
+                index += 1;
+            }
+            "--repo" => {
+                index += 1;
+                repository_root = arguments.get(index).cloned();
+                index += 1;
+            }
+            value => return Err(format!("unknown thread option: {value}")),
+        }
+    }
+    let state = state.ok_or_else(|| usage.to_owned())?;
+    match action {
+        "create" => {
+            let repository_root = repository_root.ok_or_else(|| usage.to_owned())?;
+            let repository = RepositoryBinding::new(repository_root)
+                .map_err(|error| format!("repository binding failed: {error:?}"))?;
+            let thread_id = new_runtime_id("thread");
+            let store = JsonlThreadStore::create(&state, &thread_id, &repository)
+                .map_err(|error| format!("thread creation failed: {error:?}"))?;
+            println!(
+                "{}",
+                json!({
+                    "thread_id": store.thread_id(),
+                    "repository_root": store.repository().root(),
+                    "state": store.path()
+                })
+            );
+        }
+        "show" => {
+            if repository_root.is_some() {
+                return Err("--repo is only valid with thread create".to_owned());
+            }
+            let store = JsonlThreadStore::open(&state)
+                .map_err(|error| format!("thread open failed: {error:?}"))?;
+            println!(
+                "{}",
+                json!({
+                    "thread_id": store.thread_id(),
+                    "repository_root": store.repository().root(),
+                    "history_entries": store.history_len(),
+                    "state": store.path()
+                })
+            );
+        }
+        _ => return Err("thread command must be create or show".to_owned()),
+    }
+    Ok(())
+}
+
+fn new_runtime_id(prefix: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{prefix}-{}-{nanos}", std::process::id())
 }
 
 fn project_ask(result: Result<FinalAnswer, TurnError>) -> Result<String, String> {
@@ -89,13 +184,14 @@ fn project_trace(records: &[TraceRecord], succeeded: bool) -> Vec<String> {
 struct CliArguments {
     view: String,
     model_name: Option<String>,
-    repository_root: String,
+    repository_root: Option<String>,
+    resume_path: Option<String>,
     question: String,
 }
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace> [--provider deepseek] [--model <model>] --repo <repository-root> <question>";
+        let usage = "usage: codebase-agent <ask|trace> [--provider deepseek] [--model <model>] (--repo <repository-root> | --resume <thread.jsonl>) <question>";
         let Some(view) = arguments.first().cloned() else {
             return Err(usage.to_owned());
         };
@@ -105,6 +201,7 @@ impl CliArguments {
 
         let mut model_name = None;
         let mut repository_root = None;
+        let mut resume_path = None;
         let mut index = 1;
         while index < arguments.len() {
             match arguments[index].as_str() {
@@ -137,6 +234,16 @@ impl CliArguments {
                     );
                     index += 1;
                 }
+                "--resume" => {
+                    index += 1;
+                    resume_path = Some(
+                        arguments
+                            .get(index)
+                            .cloned()
+                            .ok_or_else(|| "--resume requires a thread state path".to_owned())?,
+                    );
+                    index += 1;
+                }
                 value if value.starts_with("--") => {
                     return Err(format!("unknown option: {value}"));
                 }
@@ -144,7 +251,9 @@ impl CliArguments {
             }
         }
 
-        let repository_root = repository_root.ok_or_else(|| usage.to_owned())?;
+        if repository_root.is_some() == resume_path.is_some() {
+            return Err(usage.to_owned());
+        }
         let question = arguments[index..].join(" ");
         if question.trim().is_empty() {
             return Err(usage.to_owned());
@@ -153,6 +262,7 @@ impl CliArguments {
             view,
             model_name,
             repository_root,
+            resume_path,
             question,
         })
     }
@@ -176,6 +286,7 @@ fn user_error(error: TurnError) -> String {
         TurnError::ToolCallLimitExceeded { limit, .. } => {
             format!("tool call limit exceeded: {limit}")
         }
+        TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }
 }
 
@@ -329,7 +440,8 @@ mod tests {
             arguments.model_name.as_deref(),
             Some(DEFAULT_DEEPSEEK_MODEL)
         );
-        assert_eq!(arguments.repository_root, "D:\\code");
+        assert_eq!(arguments.repository_root.as_deref(), Some("D:\\code"));
+        assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question, "where is main?");
     }
 
@@ -344,7 +456,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(arguments.model_name, None);
-        assert_eq!(arguments.repository_root, "fixture");
+        assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
+        assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question, "question");
     }
 

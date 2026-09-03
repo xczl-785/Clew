@@ -12,6 +12,7 @@
   - `Agent::trace_records`
 - **shared_with**:
   - `bounded-repository-access`
+  - `durable-thread-recovery`
   - `cli-views`
 - **check_on_change**:
   - Call 必须先于工具执行，Output 必须配回原 Call。
@@ -28,6 +29,7 @@ Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触�
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
 Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。
+配置持久 Thread store 后，Agent 按副作用边界先追加领域事实，再请求 Model、执行工具或向调用者确认成功。
 
 ## Entries
 
@@ -36,6 +38,7 @@ Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 
 | `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
 | `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品实现为 DeepSeek adapter；确定性替身仅在 `tests/support/` |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
+| `Agent::with_thread_store` | 新 Session 绑定已有或新建的持久 Thread | `src/agent/mod.rs` — `Agent::with_thread_store` | 注入重建 History，并校验 Thread 与 Repository Binding |
 
 ## Current Rules
 
@@ -139,6 +142,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的�
 | --- | --- | --- |
 | Repository Binding 只读边界 | Agent 只能通过 ToolExecutor 使用已经绑定的仓库能力 | yes，`bounded-repository-access` |
 | 用户/操作者视图隔离 | Agent 只提供结果与 TraceRecord，不负责混合渲染 | yes，`cli-views` |
+| 持久事实提交顺序 | Agent 决定事实何时先行写入，store 负责耐久追加与恢复投影 | yes，`durable-thread-recovery` |
 
 ## Uncertainties
 

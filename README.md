@@ -40,7 +40,8 @@ CodebaseAgent/
 │  ├─ repository/     Repository Binding、路径与只读访问
 │  ├─ model/          Model 契约与真实模型适配
 │  ├─ tools/          ToolSpec、Registry 和通用只读工具
-│  ├─ history/        对话事实、Call/Output 和后续持久化
+│  ├─ history/        Session 运行态对话事实与 Call/Output
+│  ├─ thread_store.rs 持久 Thread JSONL 与恢复投影
 │  └─ interface/      CLI，后续可扩展 TUI 或 Server
 └─ tests/
    ├─ support/        测试专用确定性 Model 替身
@@ -90,5 +91,15 @@ CLI 只使用真实 DeepSeek Provider；模型缺省为 `deepseek-v4-flash`，`-
 cargo run -- ask --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
 cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
 ```
+
+需要跨进程继续同一个 Thread 时，先显式创建日志；之后每次 `--resume` 都建立新的 Session，并复验日志中保存的仓库绑定：
+
+```powershell
+cargo run -- thread create --state research.jsonl --repo tests\fixtures\repositories\rust-sample
+cargo run -- thread show --state research.jsonl
+cargo run -- ask --resume research.jsonl "继续检查错误处理路径"
+```
+
+状态文件必须位于绑定仓库之外，避免恢复机制修改只读目标代码库。
 
 真实入口使用 15 秒连接超时、300 秒读取空闲超时、30 秒等待观察阈值和 300 秒单次请求总期限；当前不自动重试。`trace` 仍不会输出用户问题、工具正文、最终回答或凭据。

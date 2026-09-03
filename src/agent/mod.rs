@@ -5,6 +5,7 @@ use crate::history::{
 use crate::model::{
     Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
 };
+use crate::thread_store::{JsonlThreadStore, PersistedCall, ThreadEvent, ThreadStoreError};
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
 
@@ -158,6 +159,14 @@ impl SessionIdentity {
             session_id: SessionId(session_id),
         })
     }
+
+    pub fn thread_id(&self) -> &ThreadId {
+        &self.thread_id
+    }
+
+    pub fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +218,7 @@ pub enum TurnError {
         used: usize,
         requested: usize,
     },
+    ThreadStore(ThreadStoreError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +239,17 @@ pub enum TurnFailureKind {
     History,
     ModelRequestLimit,
     ToolCallLimit,
+}
+
+impl TurnFailureKind {
+    fn as_persisted_str(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::History => "history",
+            Self::ModelRequestLimit => "model_request_limit",
+            Self::ToolCallLimit => "tool_call_limit",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,6 +366,7 @@ pub struct Agent<M, T = NoTools> {
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
     model_request_timing: Option<ModelRequestTiming>,
+    thread_store: Option<JsonlThreadStore>,
 }
 
 impl<M> Agent<M, NoTools>
@@ -363,6 +385,7 @@ where
             next_event_sequence: 1,
             trace_records: Vec::new(),
             model_request_timing: None,
+            thread_store: None,
         }
     }
 }
@@ -389,6 +412,7 @@ where
             next_event_sequence: 1,
             trace_records: Vec::new(),
             model_request_timing: None,
+            thread_store: None,
         }
     }
 
@@ -397,13 +421,42 @@ where
         self
     }
 
+    pub fn with_thread_store(
+        mut self,
+        thread_store: JsonlThreadStore,
+    ) -> Result<Self, ThreadStoreError> {
+        if thread_store.thread_id() != self.identity.thread_id.as_str() {
+            return Err(ThreadStoreError::ThreadMismatch);
+        }
+        if self
+            .tool_executor
+            .repository_binding()
+            .is_some_and(|repository| repository.root() != thread_store.repository().root())
+        {
+            return Err(ThreadStoreError::RepositoryMismatch);
+        }
+        self.history = thread_store.restored_history().clone();
+        self.next_call_id = thread_store.next_call_id();
+        self.thread_store = Some(thread_store);
+        Ok(self)
+    }
+
     pub async fn run_turn(
         &mut self,
         question: impl Into<String>,
     ) -> Result<FinalAnswer, TurnError> {
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
+        self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
+        let question = question.into();
+        self.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::UserMessage {
+                content: question.clone(),
+            },
+        )?;
         self.history.append_user_message(question);
         let mut model_requests_used = 0usize;
         let mut tool_calls_used = 0usize;
@@ -419,6 +472,7 @@ where
                         used: model_requests_used,
                     },
                 );
+                self.persist_turn_failed(turn_id, TurnFailureKind::ModelRequestLimit)?;
                 self.record_trace(
                     turn_id,
                     None,
@@ -473,6 +527,7 @@ where
                         Some(step_id),
                         TraceEvent::ModelFailed { kind, reason },
                     );
+                    self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
                     self.record_trace(
                         turn_id,
                         None,
@@ -487,6 +542,14 @@ where
             match response {
                 ModelResponse::FinalText(content) => {
                     self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
+                    self.persist_event(
+                        turn_id,
+                        Some(step_id),
+                        ThreadEvent::AssistantMessage {
+                            content: content.clone(),
+                        },
+                    )?;
+                    self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
                     self.history.append_assistant_message(content.clone());
                     self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
                     return Ok(FinalAnswer { content });
@@ -510,6 +573,7 @@ where
                                 requested,
                             },
                         );
+                        self.persist_turn_failed(turn_id, TurnFailureKind::ToolCallLimit)?;
                         self.record_trace(
                             turn_id,
                             None,
@@ -555,6 +619,13 @@ where
                             error,
                         ));
                     }
+                    self.persist_event(
+                        turn_id,
+                        Some(step_id),
+                        ThreadEvent::FunctionCallBatch {
+                            calls: calls.iter().map(PersistedCall::from_call).collect(),
+                        },
+                    )?;
                     for call in &calls {
                         self.record_trace(
                             turn_id,
@@ -594,7 +665,7 @@ where
                                 FunctionCallOutput::success(call_id, result.content())
                             };
 
-                            if let Err(error) = self.history.append_output(output) {
+                            if let Err(error) = self.history.append_output(output.clone()) {
                                 return Err(self.fail_for_history(
                                     turn_id,
                                     step_id,
@@ -602,6 +673,15 @@ where
                                     error,
                                 ));
                             }
+                            self.persist_event(
+                                turn_id,
+                                Some(step_id),
+                                ThreadEvent::FunctionCallOutput {
+                                    call_id: output.call_id().value(),
+                                    content: output.content().to_owned(),
+                                    is_error: output.is_error(),
+                                },
+                            )?;
                             self.record_trace(
                                 turn_id,
                                 Some(step_id),
@@ -651,6 +731,39 @@ where
         });
     }
 
+    fn persist_event(
+        &mut self,
+        turn_id: TurnId,
+        step_id: Option<StepId>,
+        event: ThreadEvent,
+    ) -> Result<(), TurnError> {
+        let Some(thread_store) = self.thread_store.as_mut() else {
+            return Ok(());
+        };
+        thread_store
+            .append(
+                self.identity.session_id.as_str(),
+                turn_id.value(),
+                step_id.map(StepId::value),
+                event,
+            )
+            .map_err(TurnError::ThreadStore)
+    }
+
+    fn persist_turn_failed(
+        &mut self,
+        turn_id: TurnId,
+        kind: TurnFailureKind,
+    ) -> Result<(), TurnError> {
+        self.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::TurnFailed {
+                kind: kind.as_persisted_str().to_owned(),
+            },
+        )
+    }
+
     fn fail_for_history(
         &mut self,
         turn_id: TurnId,
@@ -663,6 +776,9 @@ where
             Some(step_id),
             TraceEvent::HistoryRejected { operation, error },
         );
+        if let Err(store_error) = self.persist_turn_failed(turn_id, TurnFailureKind::History) {
+            return store_error;
+        }
         self.record_trace(
             turn_id,
             None,
@@ -757,6 +873,7 @@ mod tests {
             next_event_sequence: 1,
             trace_records: Vec::new(),
             model_request_timing: None,
+            thread_store: None,
         };
 
         let error = agent

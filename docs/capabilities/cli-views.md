@@ -4,13 +4,16 @@
 
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
-- **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，避免内容相互泄露。
-- **scope**: 包含当前非交互 CLI 的两种输出及 DeepSeek Provider 选择；不包含测试 Model、TUI、Server 或持久化运行查询。
+- **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，并提供持久 Thread 的创建、查看和恢复入口。
+- **scope**: 包含当前非交互 CLI 的两种运行输出、DeepSeek Provider 选择和完整 Thread 的基础生命周期命令；不包含测试 Model、TUI、Server、崩溃修复或历史内容浏览器。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
+  - `codebase-agent thread create`
+  - `codebase-agent thread show`
 - **shared_with**:
   - `agent-runtime`
+  - `durable-thread-recovery`
 - **check_on_change**:
   - `ask` 不输出 Trace 或底层诊断。
   - `trace` 不回显问题、工具正文、最终回答或模型诊断。
@@ -22,7 +25,7 @@
 CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 `ask` 面向使用者，只呈现最终回答或稳定错误。
 `trace` 面向操作者，只呈现 TraceRecord JSONL 和结束状态。
-两个命令消费相同领域结果，但每次命令执行都会启动一次独立 Agent 运行；当前没有持久化运行记录查询。
+两个运行命令消费相同领域结果；`--resume` 从持久 Thread 创建新的 Session，而不是复活旧运行对象。`thread show` 只显示身份、绑定和模型 History 条目数，不创建 Session 或 Turn。
 
 ## Entries
 
@@ -31,6 +34,9 @@ CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 | `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
 | `trace` | 操作者需要执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 每个 TraceRecord 输出一行 JSON |
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
+| `thread create` | 为绑定仓库创建空的持久 Thread | `src/main.rs` — `run_thread_command` | 使用 `create_new`，不覆盖现有日志 |
+| `thread show` | 查看持久 Thread 身份、绑定和 History 条目数 | `src/main.rs` — `run_thread_command` | 只读恢复视图，不创建 Session/Turn |
+| `ask/trace --resume` | 在旧 Thread 上提出新问题 | `src/main.rs` — `run` | 使用日志绑定的仓库并生成新 SessionId |
 
 ## Current Rules
 
@@ -82,6 +88,14 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 - implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`; `src/agent/mod.rs` — `Agent::trace_records`
 - test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`
 
+### CV-007: Persistent Thread commands preserve lifecycle boundaries
+
+`thread create` 显式绑定仓库并创建 Thread；`thread show` 不产生运行事实；`ask/trace --resume` 复验日志中的仓库绑定并创建新 Session。`--repo` 与 `--resume` 互斥，恢复不会接受另一个仓库静默改绑。
+
+**Evidence**:
+- implementation: `src/main.rs` — `run`, `run_thread_command`, `CliArguments::parse`
+- test: `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -91,12 +105,14 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 | 操作者视图 | JSONL 投影不包含对话/工具正文 | `src/main.rs` — `project_trace`, `trace_projection_keeps_success_events_and_scope_without_private_content` |
 | Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
 | 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `src/main.rs` — `trace_json`, `trace_projection_keeps_success_events_and_scope_without_private_content` |
+| Thread 生命周期 | create/show/resume 不混淆 Thread、Session 与 Turn | `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding` |
 
 ## Shared Rules Dependency
 
 | Shared rule | Dependency | Shared owner confirmed |
 | --- | --- | --- |
 | TraceRecord 语义 | Interface 只投影 Agent 已产生的记录，不重新生成生命周期事实 | yes，`agent-runtime` |
+| Thread 恢复语义 | CLI 只创建或装配 store，不自行重建 History | yes，`durable-thread-recovery` |
 
 ## Uncertainties
 
@@ -107,7 +123,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
 | 命令行使用者与操作者 | 分别通过 `ask` 获取回答、通过 `trace` 检查控制面事件 | `README.md` — `当前可验证的 DeepSeek 场景` |
-| CLI 集成测试 | 验证默认真实 Provider、缺少凭据失败和 scripted Provider 拒绝 | `tests/cli_views.rs` |
+| CLI 集成测试 | 验证默认真实 Provider、缺少凭据失败、scripted Provider 拒绝和 Thread 生命周期入口 | `tests/cli_views.rs` |
 
 ## Archive Pointer
 
