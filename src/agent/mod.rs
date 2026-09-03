@@ -1,5 +1,6 @@
 use crate::history::{
-    CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory, ProviderCallId,
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
+    ProviderCallId,
 };
 use crate::model::{
     Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
@@ -21,26 +22,54 @@ impl FinalAnswer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentLimits {
     max_model_requests_per_turn: usize,
+    max_tool_calls_per_turn: usize,
+    max_parallel_tool_calls: usize,
 }
 
 impl AgentLimits {
-    pub fn new(max_model_requests_per_turn: usize) -> Result<Self, AgentLimitsError> {
+    pub fn new(
+        max_model_requests_per_turn: usize,
+        max_tool_calls_per_turn: usize,
+        max_parallel_tool_calls: usize,
+    ) -> Result<Self, AgentLimitsError> {
         if max_model_requests_per_turn == 0 {
             return Err(AgentLimitsError::ZeroModelRequestLimit);
         }
+        if max_tool_calls_per_turn == 0 {
+            return Err(AgentLimitsError::ZeroToolCallLimit);
+        }
+        if max_parallel_tool_calls == 0 {
+            return Err(AgentLimitsError::ZeroParallelToolCallLimit);
+        }
+        if max_parallel_tool_calls > 1 {
+            return Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 });
+        }
         Ok(Self {
             max_model_requests_per_turn,
+            max_tool_calls_per_turn,
+            max_parallel_tool_calls,
         })
     }
 
     pub fn max_model_requests_per_turn(self) -> usize {
         self.max_model_requests_per_turn
     }
+
+    pub fn max_tool_calls_per_turn(self) -> usize {
+        self.max_tool_calls_per_turn
+    }
+
+    pub fn max_parallel_tool_calls(self) -> usize {
+        self.max_parallel_tool_calls
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLimitsError {
     ZeroModelRequestLimit,
+    ZeroToolCallLimit,
+    ZeroParallelToolCallLimit,
+    UnsupportedParallelToolCallLimit { maximum: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +202,11 @@ pub enum TurnError {
         limit: usize,
         used: usize,
     },
+    ToolCallLimitExceeded {
+        limit: usize,
+        used: usize,
+        requested: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +226,7 @@ pub enum TurnFailureKind {
     Model,
     History,
     ModelRequestLimit,
+    ToolCallLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,8 +238,8 @@ pub enum TraceEvent {
     ModelWaitThresholdReached {
         threshold_millis: u64,
     },
-    ModelReturnedToolIntent {
-        tool_name: String,
+    ModelReturnedToolCalls {
+        count: usize,
     },
     ModelReturnedFinalAnswer,
     ModelFailed {
@@ -214,6 +249,11 @@ pub enum TraceEvent {
     ModelRequestLimitReached {
         limit: usize,
         used: usize,
+    },
+    ToolCallLimitReached {
+        limit: usize,
+        used: usize,
+        requested: usize,
     },
     CallIdAllocated {
         call_id: CallId,
@@ -364,6 +404,7 @@ where
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
         self.history.append_user_message(question);
         let mut model_requests_used = 0usize;
+        let mut tool_calls_used = 0usize;
 
         loop {
             let model_request_limit = self.limits.max_model_requests_per_turn();
@@ -447,27 +488,63 @@ where
                     self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
                     return Ok(FinalAnswer { content });
                 }
-                ModelResponse::ToolCall(intent) => {
-                    let (provider_call_id, tool_name, arguments) = intent.into_parts();
+                ModelResponse::ToolCalls(batch) => {
+                    let requested = batch.len();
                     self.record_trace(
                         turn_id,
                         Some(step_id),
-                        TraceEvent::ModelReturnedToolIntent {
-                            tool_name: tool_name.clone(),
-                        },
+                        TraceEvent::ModelReturnedToolCalls { count: requested },
                     );
-                    let call_id = self.allocate_call_id();
-                    self.record_trace(
-                        turn_id,
-                        Some(step_id),
-                        TraceEvent::CallIdAllocated {
-                            call_id,
-                            provider_call_id: provider_call_id.clone(),
-                        },
-                    );
-                    let call = FunctionCall::new(call_id, provider_call_id, tool_name, arguments);
 
-                    if let Err(error) = self.history.append_call(call.clone()) {
+                    let tool_call_limit = self.limits.max_tool_calls_per_turn();
+                    if tool_calls_used.saturating_add(requested) > tool_call_limit {
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolCallLimitReached {
+                                limit: tool_call_limit,
+                                used: tool_calls_used,
+                                requested,
+                            },
+                        );
+                        self.record_trace(
+                            turn_id,
+                            None,
+                            TraceEvent::TurnFailed {
+                                kind: TurnFailureKind::ToolCallLimit,
+                            },
+                        );
+                        return Err(TurnError::ToolCallLimitExceeded {
+                            limit: tool_call_limit,
+                            used: tool_calls_used,
+                            requested,
+                        });
+                    }
+
+                    let mut calls = Vec::with_capacity(requested);
+                    for intent in batch.into_intents() {
+                        let (provider_call_id, tool_name, arguments) = intent.into_parts();
+                        let call_id = self.allocate_call_id();
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::CallIdAllocated {
+                                call_id,
+                                provider_call_id: provider_call_id.clone(),
+                            },
+                        );
+                        calls.push(FunctionCall::new(
+                            call_id,
+                            provider_call_id,
+                            tool_name,
+                            arguments,
+                        ));
+                    }
+
+                    if let Err(error) = self
+                        .history
+                        .append_call_batch(FunctionCallBatch::new(calls.clone()))
+                    {
                         return Err(self.fail_for_history(
                             turn_id,
                             step_id,
@@ -475,48 +552,60 @@ where
                             error,
                         ));
                     }
-                    self.record_trace(turn_id, Some(step_id), TraceEvent::CallRecorded { call_id });
-
-                    self.record_trace(
-                        turn_id,
-                        Some(step_id),
-                        TraceEvent::ToolStarted {
-                            call_id,
-                            tool_name: call.tool_name().to_owned(),
-                        },
-                    );
-                    let result = self
-                        .tool_executor
-                        .execute(call.tool_name(), call.arguments());
-                    let outcome = if result.is_error() {
-                        ToolOutcome::Failure
-                    } else {
-                        ToolOutcome::Success
-                    };
-                    self.record_trace(
-                        turn_id,
-                        Some(step_id),
-                        TraceEvent::ToolFinished { call_id, outcome },
-                    );
-                    let output = if result.is_error() {
-                        FunctionCallOutput::failure(call_id, result.content())
-                    } else {
-                        FunctionCallOutput::success(call_id, result.content())
-                    };
-
-                    if let Err(error) = self.history.append_output(output) {
-                        return Err(self.fail_for_history(
+                    for call in &calls {
+                        self.record_trace(
                             turn_id,
-                            step_id,
-                            HistoryOperation::RecordOutput,
-                            error,
-                        ));
+                            Some(step_id),
+                            TraceEvent::CallRecorded { call_id: call.id() },
+                        );
                     }
-                    self.record_trace(
-                        turn_id,
-                        Some(step_id),
-                        TraceEvent::OutputRecorded { call_id },
-                    );
+                    tool_calls_used += requested;
+
+                    for group in calls.chunks(self.limits.max_parallel_tool_calls()) {
+                        for call in group {
+                            let call_id = call.id();
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolStarted {
+                                    call_id,
+                                    tool_name: call.tool_name().to_owned(),
+                                },
+                            );
+                            let result = self
+                                .tool_executor
+                                .execute(call.tool_name(), call.arguments());
+                            let outcome = if result.is_error() {
+                                ToolOutcome::Failure
+                            } else {
+                                ToolOutcome::Success
+                            };
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolFinished { call_id, outcome },
+                            );
+                            let output = if result.is_error() {
+                                FunctionCallOutput::failure(call_id, result.content())
+                            } else {
+                                FunctionCallOutput::success(call_id, result.content())
+                            };
+
+                            if let Err(error) = self.history.append_output(output) {
+                                return Err(self.fail_for_history(
+                                    turn_id,
+                                    step_id,
+                                    HistoryOperation::RecordOutput,
+                                    error,
+                                ));
+                            }
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::OutputRecorded { call_id },
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -623,7 +712,9 @@ mod tests {
         Agent, AgentLimits, HistoryOperation, SessionIdentity, TraceEvent, TurnError,
         TurnFailureKind,
     };
-    use crate::history::{CallId, FunctionCall, HistoryError, InMemoryHistory, ProviderCallId};
+    use crate::history::{
+        CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
+    };
     use crate::model::{ModelResponse, ScriptedModel, ToolCallIntent};
     use crate::tools::{ScriptedTool, ToolResult};
 
@@ -631,12 +722,12 @@ mod tests {
     async fn history_rejection_fails_closed_before_the_tool_runs() {
         let mut history = InMemoryHistory::new();
         history
-            .append_call(FunctionCall::new(
+            .append_call_batch(FunctionCallBatch::new(vec![FunctionCall::new(
                 CallId::new(1),
                 ProviderCallId::new("existing-provider-call"),
                 "existing_call",
                 "{}",
-            ))
+            )]))
             .expect("test setup should contain call id 1");
         let model = ScriptedModel::from_responses([ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("provider-call-1"),
@@ -648,7 +739,7 @@ mod tests {
             model,
             tool_executor: tool,
             history,
-            limits: AgentLimits::new(1).unwrap(),
+            limits: AgentLimits::new(1, 16, 1).unwrap(),
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             next_turn_id: 1,

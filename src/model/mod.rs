@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 
 use crate::history::{HistoryEntry, ProviderCallId};
@@ -24,8 +24,14 @@ pub enum ModelErrorReason {
     MissingTerminalEvent,
     IncompleteToolIdentity,
     MalformedToolArguments,
-    MultipleToolCalls,
+    DuplicateToolCallId,
     ProviderResponseParse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolCallBatchError {
+    Empty,
+    DuplicateProviderCallId(ProviderCallId),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,6 +105,49 @@ impl ToolCallIntent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallBatch {
+    intents: Vec<ToolCallIntent>,
+}
+
+impl ToolCallBatch {
+    pub fn new(
+        intents: impl IntoIterator<Item = ToolCallIntent>,
+    ) -> Result<Self, ToolCallBatchError> {
+        let intents = intents.into_iter().collect::<Vec<_>>();
+        if intents.is_empty() {
+            return Err(ToolCallBatchError::Empty);
+        }
+
+        let mut provider_call_ids = HashSet::new();
+        for intent in &intents {
+            if !provider_call_ids.insert(intent.provider_call_id().clone()) {
+                return Err(ToolCallBatchError::DuplicateProviderCallId(
+                    intent.provider_call_id().clone(),
+                ));
+            }
+        }
+
+        Ok(Self { intents })
+    }
+
+    pub fn intents(&self) -> &[ToolCallIntent] {
+        &self.intents
+    }
+
+    pub fn len(&self) -> usize {
+        self.intents.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.intents.is_empty()
+    }
+
+    pub fn into_intents(self) -> Vec<ToolCallIntent> {
+        self.intents
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
@@ -131,7 +180,7 @@ impl ModelRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelResponse {
     FinalText(String),
-    ToolCall(ToolCallIntent),
+    ToolCalls(ToolCallBatch),
 }
 
 impl ModelResponse {
@@ -140,7 +189,15 @@ impl ModelResponse {
     }
 
     pub fn tool_call(intent: ToolCallIntent) -> Self {
-        Self::ToolCall(intent)
+        Self::ToolCalls(ToolCallBatch {
+            intents: vec![intent],
+        })
+    }
+
+    pub fn tool_calls(
+        intents: impl IntoIterator<Item = ToolCallIntent>,
+    ) -> Result<Self, ToolCallBatchError> {
+        ToolCallBatch::new(intents).map(Self::ToolCalls)
     }
 }
 

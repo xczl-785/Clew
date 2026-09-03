@@ -19,7 +19,8 @@ async fn agent_supplies_the_same_repository_tool_view_to_each_model_step() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
     let tools = ToolRegistry::new(RepositoryBinding::new(fixture).unwrap());
     let identity = SessionIdentity::new("tool-spec-thread", "tool-spec-session").unwrap();
-    let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(2).unwrap(), identity);
+    let mut agent =
+        Agent::with_tool_executor(model, tools, AgentLimits::new(2, 16, 1).unwrap(), identity);
 
     agent.run_turn("inspect the repository").await.unwrap();
 

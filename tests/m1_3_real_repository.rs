@@ -27,7 +27,8 @@ async fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
     let tools = ToolRegistry::new(RepositoryBinding::new(fixture).unwrap());
     let identity = SessionIdentity::new("r1-thread", "r1-test-session").unwrap();
-    let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(3).unwrap(), identity);
+    let mut agent =
+        Agent::with_tool_executor(model, tools, AgentLimits::new(3, 16, 1).unwrap(), identity);
 
     let result = agent.run_turn(question).await.expect("R1 should complete");
 

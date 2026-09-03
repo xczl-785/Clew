@@ -34,7 +34,8 @@ Question：需要通过代码证据回答的问题
 - **Session**：Thread 在当前进程中的运行体，持有 Repository Binding、模型和工具服务。
 - **Turn**：一个用户问题从开始到完成、失败或取消的执行边界。
 - **Step**：Turn 内一次模型采样使用的稳定请求快照。
-- **FunctionCall**：模型提出的结构化工具意图；同时保存 Agent 分配的内部 `call_id` 和模型适配器提供的 `provider_call_id`。
+- **FunctionCallBatch**：一次模型响应中按 Provider 顺序产生的非空 FunctionCall 集合，在 History 中对应一条助手工具调用消息。
+- **FunctionCall**：批次内一个结构化工具意图；同时保存 Agent 分配的内部 `call_id` 和模型适配器提供的 `provider_call_id`。
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
 - **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
 
@@ -53,9 +54,9 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
   ├─ 最终回答且无待处理调用 → 完成 Turn
   └─ 一个或多个 FunctionCall
        ↓
-     先记录 Call
+     为整个批次分配 CallId，并原子记录批次
        ↓
-     Registry 查找并校验工具
+     按批次顺序调度 Registry 查找与工具校验
        ↓
      Handler 在 Repository Binding 内执行
        ↓
@@ -68,7 +69,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 1. 一个用户问题启动一个 Turn；一个 Turn 可以有多个 Step。
 2. 每个 Step 使用稳定的模型设置、工具视图和 Repository Binding。
-3. FunctionCall 必须先记录，再执行外部工具。
+3. 同一模型响应中的 FunctionCall 必须保持为一个有序批次；整个批次成功写入 History 后，才可执行其中任何工具。
 4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
 5. 内部 `call_id` 由 Agent 在接受工具意图后、记录 Call 前生成；History 只校验和保存该身份，工具不生成或改写它。
 6. `provider_call_id` 由 Model adapter 提供并保存在 Call 中，只用于无损重建供应商协议关联；它不替代内部 `call_id`，也不被假定为跨 Step 或 Session 唯一。
@@ -79,7 +80,8 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 11. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
 12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
-14. 每个 Turn 必须由 Agent 配置一个正数 `max_model_requests_per_turn`；一次 `Model::sample` 计为一次模型请求，工具调用数量和耗时不计入该预算。
+14. 每个 Turn 必须由 Agent 配置正数的 `max_model_requests_per_turn` 和 `max_tool_calls_per_turn`；一次 `Model::sample` 计为一次模型请求，模型返回的每个 FunctionCall 计为一次工具调用。批次会让工具总数超限时，整个批次在分配 CallId 和执行工具前被拒绝。
+15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
 ## First-version tools
 
@@ -126,16 +128,18 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 Agent 在每次 `Model::sample` 前检查预算。最后一个允许的模型请求可以正常完成，也可以产生工具调用；若产生调用，仍完整记录 Call、执行工具并记录 Output。只有下一次模型请求被拒绝，并以 `ModelRequestLimitExceeded { limit, used }` 结束 Turn，不产生伪造回答。该限制只提供确定终止的硬保证，不声称限制工具数、墙钟时间、Token、费用或识别重复循环。
 
+Agent 在接受一个工具调用批次前检查 Turn 工具调用总预算。超限时产生 `ToolCallLimitExceeded { limit, used, requested }`，整个批次不分配内部 CallId、不写入 History、也不执行。当前 CLI 显式配置的 `16` 只是 M2 验证期初值，不是稳定产品默认值，其校准属于 STATUS 中登记的延迟项。
+
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
 第一版真实 Provider 不自动重试；一次 Agent 模型请求只发出一次 Provider 请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；单次模型请求总期限属于 Agent 的执行预算。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
 
-DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个工具调用转换为携带 ProviderCallId 的 ToolCallIntent；同时返回多个工具调用、空工具身份、畸形 JSON 参数、空响应或无终止事件均属于 `InvalidResponse`。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
+DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个或多个工具调用转换为保持 Provider 顺序的 ToolCallBatch。批次中任一空工具身份、畸形 JSON 参数或重复 ProviderCallId，以及空响应或无终止事件，均属于 `InvalidResponse`，整个响应不产生工具动作。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
 
 ### Error presentation boundary
 
 - Model adapter 将供应商或测试模型的原始失败规范化为稳定的模型错误分类。
-- 对可安全区分的协议失败，Model adapter 同时提供低基数稳定原因码；当前包括空响应、缺失终止事件、不完整工具身份、畸形工具参数、多工具调用和 Provider 响应解析失败。原因码不得包含供应商原始正文。
+- 对可安全区分的协议失败，Model adapter 同时提供低基数稳定原因码；当前包括空响应、缺失终止事件、不完整工具身份、畸形工具参数、同批重复 ProviderCallId 和 Provider 响应解析失败。原因码不得包含供应商原始正文。
 - Agent 根据模型错误结束 Turn，并保留分类和诊断原因；不得把失败伪装成正常回答。
 - Interface 将稳定错误分类转换为用户可理解的提示，不直接展示底层诊断内容。
 - 底层诊断保留在 TurnError 供受控开发排查；核心 Trace 只接收稳定分类和安全原因码。面向用户的提示、操作者事件与原始诊断不能相互替代。
@@ -145,7 +149,7 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
 - Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。
 - Turn 开始、完成和 Turn 级失败不冒充某个 Step；模型请求/结果、Call、工具和 History 操作携带产生它们的 StepId。StepId 在每个 Turn 内从 1 重新开始。
-- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录和 History 拒绝。
+- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果及返回的工具批次数量、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录、预算拒绝和 History 拒绝。
 - 模型请求预算耗尽时，Trace 记录 `ModelRequestLimitReached { limit, used }`，随后记录预算类型的 `TurnFailed`；History 只保留此前真实发生的消息、Call 和 Output。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
 - `ModelFailed` 记录稳定错误分类，并在 Model 提供安全原因码时附带该原因；不得复制供应商原始响应或诊断正文。

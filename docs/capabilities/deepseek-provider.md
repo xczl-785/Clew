@@ -5,7 +5,7 @@
 - **id**: `deepseek-provider`
 - **name**: DeepSeek 模型适配
 - **summary**: 通过 `genai` 把通用 History 与 ToolSpec 映射到 DeepSeek，并将流式结果规范化为 ModelResponse 或稳定 ModelError。
-- **scope**: 包含 DeepSeek 认证入口、流式聚合、协议映射和传输超时；不包含自动重试、thinking 状态续接、并行工具或实时心跳展示。
+- **scope**: 包含 DeepSeek 认证入口、流式聚合、多工具批次协议映射和传输超时；不包含自动重试、thinking 状态续接、真正的并行执行或实时心跳展示。
 - **entry_points**:
   - `DeepSeekModel::new`
   - `DeepSeekModel::sample`
@@ -15,7 +15,7 @@
   - `cli-views`
 - **check_on_change**:
   - 内部 CallId 不得作为 Provider 身份发出。
-  - thinking 保持显式关闭，工具调用必须是单个且参数为合法 JSON。
+  - thinking 保持显式关闭；工具批次必须完整保序，身份无歧义且参数为合法 JSON。
   - 凭据不得写入、回显或进入 Trace。
 - **last_verified**: 2026-09-03
 
@@ -23,7 +23,7 @@
 
 DeepSeekModel 是通用 Model trait 的真实网络实现，`genai` 只负责 Provider 协议和 HTTP。
 适配器重建 Provider 可见 History，并使用既有 ProviderCallId 配对工具结果。
-流式内容在 Model 边界聚合为最终文本或单个工具意图；协议异常成为稳定错误。
+流式内容在 Model 边界聚合为最终文本或保持 Provider 顺序的工具意图批次；协议异常成为稳定错误。
 Agent 仍然拥有工具循环、History 写入和总请求期限。
 
 ## Entries
@@ -44,9 +44,9 @@ FunctionCall 使用已经保存的 ProviderCallId 重建助手工具调用，Fun
 
 ### DP-002: Streaming is normalized at the Model boundary
 
-流式响应只允许形成最终文本或一个完整工具调用。多工具调用、畸形参数、空身份、空结果和缺失终止事件返回 `InvalidResponse`，并分别附带不含响应正文的稳定原因码；第三方流解析失败统一为 `ProviderResponseParse`。
+流式响应形成最终文本或一个非空有序工具调用批次。批次整体完成身份和参数解析后才交给 Agent；同批重复 ProviderCallId、畸形参数、空身份、空结果和缺失终止事件返回 `InvalidResponse`，并分别附带不含响应正文的稳定原因码；第三方流解析失败统一为 `ProviderResponseParse`。
 
-**Evidence**: `src/model/deepseek.rs`, `model::deepseek::tests::maps_final_text_or_one_provider_tool_call`, `model::deepseek::tests::rejects_multiple_tool_calls_and_malformed_arguments`
+**Evidence**: `src/model/deepseek.rs`, `model::deepseek::tests::maps_final_text_or_one_provider_tool_call`, `model::deepseek::tests::maps_multiple_tool_calls_and_rejects_duplicate_ids_or_malformed_arguments`
 
 ### DP-003: Transport timeout and Harness deadline remain separate
 
@@ -64,10 +64,10 @@ DeepSeek adapter 配置连接和逐次读取空闲超时；Agent 另行执行整
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
-| History 映射 | Call/Output 使用 ProviderCallId 且不泄露内部 CallId | `src/model/deepseek.rs` 单元测试 |
+| History 映射 | 一个 FunctionCallBatch 重建为一条含多个 ToolCall 的助手消息；Output 使用 ProviderCallId 且不泄露内部 CallId | `src/model/deepseek.rs` 单元测试 |
 | 工具协议 | 三个 ToolSpec 在每个 Step 保持一致 | `tests/model_tool_specs.rs` |
 | 错误边界 | 认证、限流、请求拒绝、不可用、期限和协议错误保持可区分 | `src/model/deepseek.rs` 单元测试 |
-| 协议错误观测 | 多工具、畸形参数等安全原因码进入 Trace，原始诊断不进入 | `src/model/deepseek.rs`、`tests/m1_1_minimal_loop.rs`、`src/main.rs` 单元测试 |
+| 协议错误观测 | 重复调用身份、畸形参数等安全原因码进入 Trace，原始诊断不进入 | `src/model/deepseek.rs`、`tests/m1_1_minimal_loop.rs`、`src/main.rs` 单元测试 |
 | Harness 终止 | 等待阈值不终止，期限终止且保留 Trace | `tests/model_request_timing.rs` |
 | CLI 隔离 | `ask` 与 `trace` 继续保持内容隔离 | `tests/cli_views.rs` |
 
@@ -80,7 +80,7 @@ DeepSeek adapter 配置连接和逐次读取空闲超时；Agent 另行执行整
 
 ## Uncertainties
 
-- 尚未使用学习者的真实 DeepSeek key 验证当前 V4 模型的完整工具闭环。
+- 当前只在 Rust fixture 上完成一次真实 DeepSeek 多工具闭环；不同语言和较大仓库的兼容性仍待 M2/M4 验证。
 - `genai` 不向上层暴露 SSE keepalive；实时活性事件、实时 Trace 投递、取消和自动重试属于已登记的后续升级项。
 - 真实延迟分布尚未采集，当前 15/300/30/300 秒均为明确但待校准的初值。
 

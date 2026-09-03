@@ -18,7 +18,7 @@ async fn main() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2).expect("valid example budget"),
+        AgentLimits::new(2, 16, 1).expect("valid example limits"),
         identity,
     );
 

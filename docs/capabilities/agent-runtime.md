@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，并维护生命周期、因果关系、终止预算和可审计 Trace。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行及可选模型请求期限；不包含 Provider 传输、持久化、取消、并行工具或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、工具调用批次、模型/工具预算及可选模型请求期限；并行配置当前只接受 1，不包含真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -21,9 +21,9 @@
 
 ## Capability Summary
 
-Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文本或工具意图。
+Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文本或有序工具意图批次。
 Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触身份生成。
-每个 Turn 使用显式模型请求预算；TraceRecord 独立记录生命周期归属和事件顺序。
+每个 Turn 使用显式模型请求预算和工具调用预算；TraceRecord 独立记录生命周期归属和事件顺序。
 ScriptedModel 为这些行为提供离线、确定性的验证基线。
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
@@ -80,12 +80,25 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 **Evidence**: `src/agent/mod.rs`, `tests/m1_1_minimal_loop.rs`
 
+### AR-008: A model tool response remains one ordered history batch
+
+Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录整个 FunctionCallBatch；只有写入成功后才按 Provider 顺序执行。普通工具失败形成 Output，但不取消同批后续调用；下一次模型请求等待整个批次处理完成。
+
+**Evidence**: `src/agent/mod.rs`, `src/history/mod.rs`, `tests/multiple_tool_calls.rs`
+
+### AR-009: Tool fan-out and concurrency are explicit limits
+
+Agent 在批次准入前检查 `max_tool_calls_per_turn`，超限批次零执行。`max_parallel_tool_calls` 当前必须为 1，并通过调度分组壳表达未来并发边界；大于 1 会在配置创建时被拒绝。
+
+**Evidence**: `src/agent/mod.rs`, `tests/multiple_tool_calls.rs`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
 | Model 契约 | 成功、工具意图和失败仍映射为既定 Turn 结果 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs` |
 | History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs`, `src/agent/mod.rs` 内部测试 |
+| 工具批次 | 批次原子记录、串行顺序、失败继续和总预算准入 | `tests/multiple_tool_calls.rs` |
 | 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` |
 | 生命周期 Trace | 连续 Turn 的计数重置范围和事件序号保持正确 | `tests/lifecycle_trace.rs` |
 | Model 失败观测 | 安全原因码可见，原始诊断不进入 Trace | `tests/m1_1_minimal_loop.rs`, `src/main.rs` 单元测试 |
@@ -103,6 +116,7 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 - 当前内存 Trace 只能在 Turn 返回后由调用者读取，因此等待阈值尚不能形成实时 UI 进度通知。
 - 实时取消、Provider 心跳可见性和有界自动重试尚未实现。
 - 外部 Trace 投递和持久化不属于当前能力。
+- CLI 的每 Turn 工具调用上限 16 是验证期初值，尚无真实工作负载分布支持其成为长期默认值。
 
 ## Known Consumers
 

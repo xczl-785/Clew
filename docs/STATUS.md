@@ -5,23 +5,23 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m2.1-provider-adapter-validation` |
+| State | `m2.2-answer-evidence-contract` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 用学习者自己的 key 验证 DeepSeek CLI 的真实工具闭环，再固定 M2 的 Agent 指令与证据输出要求 |
-| Current exit condition | DeepSeek adapter 的确定性测试保持通过，真实 `ask` 至少完成一次模型—工具—模型闭环 |
-| Post-exit disposition | 根据真实 Trace 修正 Provider 兼容问题；无阻塞问题则进入 M2 回答约束设计 |
+| Downstream target | 固定供应商无关的回答范围、证据引用和证据不足语义，再验证第二种语言仓库 |
+| Current exit condition | 学习者确认回答契约；确定性场景能区分有证据结论、推断和证据不足，并保持真实 DeepSeek 闭环 |
+| Post-exit disposition | 实现最小 Agent 指令与验收场景，然后在 C++ fixture 上完成 M2 的第二语言验证 |
 
 ## Phase
 
-`validation / M2.1 provider adapter`
+`design / M2.2 answer evidence contract`
 
-M1 的确定性 Harness 基线保持完成。DeepSeek adapter、流式结果聚合、ToolSpec、请求期限和真实 CLI 入口已经实现并通过离线回归；下一步由学习者提供本地 key 运行真实闭环。真实调用用于兼容性验证，不能取代 ScriptedModel 和纯映射测试的确定性证据。
+M1 的确定性 Harness 基线保持完成。DeepSeek adapter 已通过离线回归和真实 Rust fixture 的四 Step 工具闭环；其中一次响应包含两个工具调用，批次原子记录、串行执行、ProviderCallId 回传和最终回答均成功。真实调用只证明 Provider 兼容性，ScriptedModel 和纯映射测试继续承担确定性证据。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 重新运行真实 DeepSeek `trace`，使用新增的安全协议原因码确认第二次模型请求是否因 `MultipleToolCalls` 失败；确认后再决定接受一组调用并串行执行，还是修正其他 Provider 兼容问题。
+> 以已完成的 Rust fixture 回答为样本，由学习者确认三项供应商无关语义：回答应直接覆盖问题到什么范围、事实如何绑定文件/行号证据、证据不足时必须怎样表达。确认后再实现最小 Agent 指令与确定性验收。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
@@ -33,7 +33,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 学习者已确认可以随时创建并使用 DeepSeek API key；DeepSeek 是首个真实 Provider。
 - DeepSeek thinking mode 携带工具时要求后续请求完整回传供应商 `reasoning_content`。当前通用 History 不保存该内容；学习者已确认首版显式关闭 thinking，不引入 Model adapter 私有协议续接状态。
 - `.env` 与 `.env.*` 已被忽略；尚未向仓库写入任何凭据或 Provider 配置。
-- 学习者已确认使用 `genai` 作为传输和供应商协议库，从 `DEEPSEEK_API_KEY` 读取凭据，应用不写入、不回显 key，首版不自动重试。DeepSeek adapter 使用流式接口聚合最终文本或单个工具调用，并显式关闭 thinking。
+- 学习者已确认使用 `genai` 作为传输和供应商协议库，从 `DEEPSEEK_API_KEY` 读取凭据，应用不写入、不回显 key，首版不自动重试。DeepSeek adapter 使用流式接口聚合最终文本或有序工具调用批次，并显式关闭 thinking。
 - `genai` 会过滤 Provider SSE keepalive，但其底层 `reqwest` read timeout 仍由原始网络读取重置；当前可靠性不依赖把 keepalive 暴露给 Agent。
 
 ## Completed
@@ -60,10 +60,10 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 建立按已实现用户能力组织的 capability 文档入口，并接入项目文档阅读路径。
 - 将 Model、Agent、CLI 和确定性测试迁移为异步调用边界，为真实网络 Model 做准备；迁移后的完整回归测试通过。
 - 为三个仓库工具建立供应商无关 ToolSpec，并在每次模型请求中提供相同工具视图。
-- 实现 DeepSeek `genai` adapter：映射 History、ProviderCallId、工具 Schema、流式最终文本和单工具调用；多工具调用、畸形参数及空响应按协议错误拒绝。
+- 实现 DeepSeek `genai` adapter：映射 History、ProviderCallId、工具 Schema、流式最终文本和工具调用；畸形参数及空响应按协议错误拒绝。
 - 增加 15 秒连接超时、300 秒读取空闲超时、30 秒等待阈值和 300 秒 Harness 请求期限；等待阈值与期限分别形成 Trace 和稳定错误分类。
 - 增加 `ask|trace --provider deepseek [--model ...] --repo ...` 入口；凭据只从进程环境或被忽略的 `.env.local` 读取。
-- 真实 Trace 已证明首个 `list_files` Call/Output 闭环成功，第二次模型请求以 `InvalidResponse` 失败；随后为已有 `ModelFailed` 事件增加不含原始正文的稳定协议原因码，以便下一次运行确认具体边界。
+- 真实 DeepSeek Trace 已在 Rust fixture 上完成四个 Model Step、四个工具调用和最终回答；Step 2 的两个调用验证了 ToolCallBatch 原子记录、Provider 顺序串行执行及全部 Output 完成后再采样。
 
 ## Accepted decisions
 
@@ -89,7 +89,9 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - ThreadId/SessionId 由创建或恢复 Agent 生命周期的 composition root 或后续管理器提供，不是由用户、Model 或远程 Provider 生成；Agent 在 Session 内生成 TurnId 和 EventSequence，在每个 Turn 内生成 StepId。生命周期 ID 表达归属，EventSequence 表达事件顺序。
 - Trace 的事件语义和生命周期归属是 Harness 主线；外部 TraceSink 只是可替换输出基础设施，在出现真实消费者前不为它建立 M1 抽象和失败策略。
 - Provider 传输空闲由 Model adapter 的 HTTP 配置约束；单次模型请求的总等待预算由 Agent 执行。30 秒只表示达到等待观察阈值，不能声称 Provider 已无响应。
-- M2.1 的 DeepSeek CLI 默认模型为 `deepseek-v4-flash`，允许显式 `--model` 覆盖；首版仍关闭 thinking、拒绝并行工具调用且不自动重试。
+- M2.1 的 DeepSeek CLI 默认模型为 `deepseek-v4-flash`，允许显式 `--model` 覆盖；首版仍关闭 thinking 且不自动重试。
+- 一次模型响应可以产生一个有序 FunctionCallBatch；History 原子记录完整批次后，Agent 才执行任何成员。普通工具失败不取消同批后续调用，下一次 Model 请求等待整个批次完成。
+- AgentLimits 显式包含每 Turn 工具调用总预算和并行调用上限。当前 CLI 将前者暂定为 16、后者设为 1；实现拒绝大于 1 的并行配置，避免配置声称与实际能力不一致。
 
 ## M1 incremental slices
 
@@ -129,7 +131,9 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M2.0 重试语义 | `accepted` | 无 | 首版不自动重试；每次 Agent 模型请求只触发一次 Provider 请求 |
 | M2.1 请求超时 | `accepted` | 无 | 连接 15 秒、读取空闲 300 秒、等待观察 30 秒、Harness 总期限 300 秒；`DeadlineExceeded` 不等同于证明 Provider 死亡 |
 | M2.1 Provider 映射实现 | `accepted` | 无 | ToolSpec、History、ProviderCallId、流式响应和错误分类的确定性测试及完整离线回归通过 |
-| M2.1 真实 DeepSeek 闭环 | `awaiting-validation` | M2.1 退出 | 学习者使用自己的 key 在 fixture 上至少完成一次真实工具闭环 |
+| M2.1 多工具调用批次 | `accepted` | 无 | 批次原子写入、Provider 顺序串行执行、失败继续、预算整批拒绝和 DeepSeek 协议重建测试通过 |
+| M2.1 真实 DeepSeek 闭环 | `accepted` | 无 | Rust fixture 上真实 `trace` 完成多工具 Model—Tools—Model 闭环，真实 `ask` 返回与仓库一致的入口和直接调用关系 |
+| M2.2 回答证据契约 | `awaiting-design` | M2.2 实现 | 学习者确认回答范围、文件/行号证据形式和证据不足表达 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 
@@ -149,5 +153,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | OpenAI API 接入 | 当前只有账号登录，不能作为独立 Harness 的 API 凭据；以后具备独立 API key 和计费时再进入 | M2 后续 Provider |
 | 外部 TraceSink、OpenTelemetry 和投递失败策略 | 保留内存 TraceRecord 为 Harness 事实；出现第二个真实输出目标时再增加薄适配器 | M3 或产品化观测需求出现时 |
 | Provider 实时活性与恢复策略 | 当前依赖底层 read timeout、Harness 总期限和 Turn 结束后可读的内存 Trace；后续补充响应头/keepalive/首个语义事件的分阶段观测、实时 Trace 投递、用户取消、基于实测分位数调参，以及仅针对暂时性错误的有界退避重试 | M5 取消机制之前，或真实 Provider 验证证明当前信息不足时提前 |
+| 工具调用总预算初值 | CLI 当前显式使用 16，只是防止单次/多次模型响应扇出失控的 M2 验证值；根据真实仓库任务的调用分布、上下文成本和失败轨迹重新校准，不得把 16 当成无依据的长期默认值 | 获得一批真实 Provider 运行样本后，最迟在 M4 大仓库验证时 |
+| 工具并行执行 | 已建立 `max_parallel_tool_calls` 配置和按上限分组的调度边界，当前只接受 1；大于 1 前需先增加取消传播、工具并发安全分类、异步/可重入执行边界、结果按模型顺序提交及竞态测试 | M5 |
 
 本文件只保存仍会影响下一动作的过程事实。决定被接受后，应写回对应稳定文档；过期状态直接替换，不追加聊天式历史。

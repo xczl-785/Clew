@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CallId(u64);
@@ -32,6 +32,22 @@ pub struct FunctionCall {
     provider_call_id: ProviderCallId,
     tool_name: String,
     arguments: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCallBatch {
+    calls: Vec<FunctionCall>,
+}
+
+impl FunctionCallBatch {
+    pub(crate) fn new(calls: Vec<FunctionCall>) -> Self {
+        debug_assert!(!calls.is_empty());
+        Self { calls }
+    }
+
+    pub fn calls(&self) -> &[FunctionCall] {
+        &self.calls
+    }
 }
 
 impl FunctionCall {
@@ -106,13 +122,14 @@ impl FunctionCallOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEntry {
     UserMessage(String),
-    FunctionCall(FunctionCall),
+    FunctionCallBatch(FunctionCallBatch),
     FunctionCallOutput(FunctionCallOutput),
     AssistantMessage(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryError {
+    EmptyCallBatch,
     DuplicateCall(CallId),
     UnknownCall(CallId),
     DuplicateOutput(CallId),
@@ -144,13 +161,25 @@ impl InMemoryHistory {
             .push(HistoryEntry::AssistantMessage(content.into()));
     }
 
-    pub(crate) fn append_call(&mut self, call: FunctionCall) -> Result<(), HistoryError> {
-        if self.output_recorded.contains_key(&call.id()) {
-            return Err(HistoryError::DuplicateCall(call.id()));
+    pub(crate) fn append_call_batch(
+        &mut self,
+        batch: FunctionCallBatch,
+    ) -> Result<(), HistoryError> {
+        if batch.calls().is_empty() {
+            return Err(HistoryError::EmptyCallBatch);
         }
 
-        self.output_recorded.insert(call.id(), false);
-        self.entries.push(HistoryEntry::FunctionCall(call));
+        let mut batch_ids = HashSet::new();
+        for call in batch.calls() {
+            if self.output_recorded.contains_key(&call.id()) || !batch_ids.insert(call.id()) {
+                return Err(HistoryError::DuplicateCall(call.id()));
+            }
+        }
+
+        for call in batch.calls() {
+            self.output_recorded.insert(call.id(), false);
+        }
+        self.entries.push(HistoryEntry::FunctionCallBatch(batch));
         Ok(())
     }
 
@@ -175,7 +204,8 @@ impl Default for InMemoryHistory {
 #[cfg(test)]
 mod tests {
     use super::{
-        CallId, FunctionCall, FunctionCallOutput, HistoryError, InMemoryHistory, ProviderCallId,
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
+        ProviderCallId,
     };
 
     #[test]
@@ -200,12 +230,48 @@ mod tests {
         );
 
         history
-            .append_call(call.clone())
+            .append_call_batch(FunctionCallBatch::new(vec![call.clone()]))
             .expect("the first call should be accepted");
 
         assert_eq!(
-            history.append_call(call),
+            history.append_call_batch(FunctionCallBatch::new(vec![call])),
             Err(HistoryError::DuplicateCall(CallId::new(1)))
+        );
+    }
+
+    #[test]
+    fn rejects_a_batch_atomically_when_any_call_id_is_duplicate() {
+        let mut history = InMemoryHistory::new();
+        history
+            .append_call_batch(FunctionCallBatch::new(vec![FunctionCall::new(
+                CallId::new(2),
+                ProviderCallId::new("existing"),
+                "read_file",
+                "{}",
+            )]))
+            .unwrap();
+        let entries_before = history.entries().to_vec();
+
+        let result = history.append_call_batch(FunctionCallBatch::new(vec![
+            FunctionCall::new(
+                CallId::new(1),
+                ProviderCallId::new("new"),
+                "list_files",
+                "{}",
+            ),
+            FunctionCall::new(
+                CallId::new(2),
+                ProviderCallId::new("duplicate"),
+                "read_file",
+                "{}",
+            ),
+        ]));
+
+        assert_eq!(result, Err(HistoryError::DuplicateCall(CallId::new(2))));
+        assert_eq!(history.entries(), entries_before);
+        assert_eq!(
+            history.append_output(FunctionCallOutput::success(CallId::new(1), "not recorded")),
+            Err(HistoryError::UnknownCall(CallId::new(1)))
         );
     }
 }

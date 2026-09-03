@@ -25,7 +25,7 @@ async fn agent_records_call_before_output_and_samples_again() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2).unwrap(),
+        AgentLimits::new(2, 16, 1).unwrap(),
         identity("successful-loop"),
     );
 
@@ -56,9 +56,7 @@ async fn agent_records_call_before_output_and_samples_again() {
         [
             TraceEvent::TurnStarted,
             TraceEvent::ModelRequested { history_len: 1 },
-            TraceEvent::ModelReturnedToolIntent {
-                tool_name: "read_file".to_owned(),
-            },
+            TraceEvent::ModelReturnedToolCalls { count: 1 },
             TraceEvent::CallIdAllocated {
                 call_id,
                 provider_call_id: provider_call_id.clone(),
@@ -90,8 +88,8 @@ async fn agent_records_call_before_output_and_samples_again() {
     ));
 
     let call = match &entries[1] {
-        HistoryEntry::FunctionCall(call) => call,
-        other => panic!("expected FunctionCall, got {other:?}"),
+        HistoryEntry::FunctionCallBatch(batch) => &batch.calls()[0],
+        other => panic!("expected FunctionCallBatch, got {other:?}"),
     };
     assert_eq!(call.id().value(), 1);
     assert_eq!(call.provider_call_id(), &provider_call_id);
@@ -131,7 +129,7 @@ async fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2).unwrap(),
+        AgentLimits::new(2, 16, 1).unwrap(),
         identity("recoverable-failure"),
     );
 
@@ -187,7 +185,7 @@ async fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(3).unwrap(),
+        AgentLimits::new(3, 16, 1).unwrap(),
         identity("repeated-provider-id"),
     );
 
@@ -197,9 +195,9 @@ async fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
         .expect("provider-local identity must not control internal uniqueness");
 
     let (_, _, history) = agent.into_parts();
-    let calls = history.entries().iter().filter_map(|entry| match entry {
-        HistoryEntry::FunctionCall(call) => Some(call),
-        _ => None,
+    let calls = history.entries().iter().flat_map(|entry| match entry {
+        HistoryEntry::FunctionCallBatch(batch) => batch.calls(),
+        _ => &[],
     });
     let calls = calls.collect::<Vec<_>>();
 

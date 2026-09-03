@@ -12,12 +12,13 @@ pub use agent::{
     StepId, ThreadId, ToolOutcome, TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
 };
 pub use history::{
-    CallId, FunctionCall, FunctionCallOutput, HistoryEntry, HistoryError, InMemoryHistory,
-    ProviderCallId,
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,
+    InMemoryHistory, ProviderCallId,
 };
 pub use model::{
     DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelError,
-    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ScriptedModel, ToolCallIntent,
+    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ScriptedModel, ToolCallBatch,
+    ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

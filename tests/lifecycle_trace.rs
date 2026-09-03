@@ -9,7 +9,7 @@ async fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_s
         ModelResponse::final_text("second"),
     ]);
     let identity = SessionIdentity::new("thread-alpha", "session-one").unwrap();
-    let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
+    let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
 
     agent.run_turn("first question").await.unwrap();
     let first = agent.trace_records();

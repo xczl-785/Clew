@@ -89,8 +89,8 @@ async fn run() -> Result<(), String> {
         }
     };
     let tools = ToolRegistry::new(repository);
-    let limits =
-        AgentLimits::new(model_request_limit).expect("the CLI request budget must be valid");
+    let limits = AgentLimits::new(model_request_limit, 16, 1)
+        .expect("the CLI execution limits must be valid");
     let identity = SessionIdentity::new(thread_id, session_id)
         .expect("the CLI lifecycle identity must be valid");
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity);
@@ -232,6 +232,9 @@ fn user_error(error: TurnError) -> String {
         TurnError::ModelRequestLimitExceeded { limit, .. } => {
             format!("model request limit exceeded: {limit}")
         }
+        TurnError::ToolCallLimitExceeded { limit, .. } => {
+            format!("tool call limit exceeded: {limit}")
+        }
     }
 }
 
@@ -245,8 +248,8 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "model_wait_threshold_reached",
             "threshold_millis": threshold_millis
         }),
-        TraceEvent::ModelReturnedToolIntent { tool_name } => {
-            json!({ "event": "model_returned_tool_intent", "tool_name": tool_name })
+        TraceEvent::ModelReturnedToolCalls { count } => {
+            json!({ "event": "model_returned_tool_calls", "count": count })
         }
         TraceEvent::ModelReturnedFinalAnswer => {
             json!({ "event": "model_returned_final_answer" })
@@ -268,6 +271,16 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "model_request_limit_reached",
             "limit": limit,
             "used": used
+        }),
+        TraceEvent::ToolCallLimitReached {
+            limit,
+            used,
+            requested,
+        } => json!({
+            "event": "tool_call_limit_reached",
+            "limit": limit,
+            "used": used,
+            "requested": requested
         }),
         TraceEvent::CallIdAllocated {
             call_id,
@@ -376,11 +389,11 @@ mod tests {
     async fn trace_exposes_a_safe_model_reason_without_the_raw_diagnostic() {
         let model = ScriptedModel::fail_with(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
-            ModelErrorReason::MultipleToolCalls,
+            ModelErrorReason::DuplicateToolCallId,
             "provider returned 2 calls with private payload details",
         ));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
+        let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
 
         let _ = agent.run_turn("private question").await;
         let model_failure = agent
@@ -396,7 +409,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(model_failure["kind"], "InvalidResponse");
-        assert_eq!(model_failure["reason"], "MultipleToolCalls");
+        assert_eq!(model_failure["reason"], "DuplicateToolCallId");
         assert!(!model_failure.to_string().contains("private"));
         assert!(!model_failure.to_string().contains("provider returned"));
     }

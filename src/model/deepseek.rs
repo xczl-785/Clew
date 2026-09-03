@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{
     Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
-    ToolCallIntent,
+    ToolCallBatchError, ToolCallIntent,
 };
 use crate::history::{CallId, HistoryEntry, ProviderCallId};
 
@@ -148,25 +148,29 @@ fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
             HistoryEntry::AssistantMessage(content) => {
                 messages.push(ChatMessage::assistant(content))
             }
-            HistoryEntry::FunctionCall(call) => {
-                let arguments =
-                    serde_json::from_str::<Value>(call.arguments()).map_err(|error| {
-                        ModelError::with_reason(
-                            ModelErrorKind::InvalidResponse,
-                            ModelErrorReason::ProviderResponseParse,
-                            format!("stored tool arguments are not valid JSON: {error}"),
-                        )
-                    })?;
-                calls.insert(
-                    call.id(),
-                    (call.provider_call_id().clone(), call.tool_name().to_owned()),
-                );
-                messages.push(ChatMessage::from(vec![ToolCall {
-                    call_id: call.provider_call_id().as_str().to_owned(),
-                    fn_name: call.tool_name().to_owned(),
-                    fn_arguments: arguments,
-                    thought_signatures: None,
-                }]));
+            HistoryEntry::FunctionCallBatch(batch) => {
+                let mut provider_calls = Vec::with_capacity(batch.calls().len());
+                for call in batch.calls() {
+                    let arguments =
+                        serde_json::from_str::<Value>(call.arguments()).map_err(|error| {
+                            ModelError::with_reason(
+                                ModelErrorKind::InvalidResponse,
+                                ModelErrorReason::ProviderResponseParse,
+                                format!("stored tool arguments are not valid JSON: {error}"),
+                            )
+                        })?;
+                    calls.insert(
+                        call.id(),
+                        (call.provider_call_id().clone(), call.tool_name().to_owned()),
+                    );
+                    provider_calls.push(ToolCall {
+                        call_id: call.provider_call_id().as_str().to_owned(),
+                        fn_name: call.tool_name().to_owned(),
+                        fn_arguments: arguments,
+                        thought_signatures: None,
+                    });
+                }
+                messages.push(ChatMessage::from(provider_calls));
             }
             HistoryEntry::FunctionCallOutput(output) => {
                 let Some((provider_call_id, tool_name)) = calls.get(&output.call_id()) else {
@@ -220,45 +224,53 @@ impl ProviderTurn {
 }
 
 fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, ModelError> {
-    match turn.tool_calls.len() {
-        0 if turn.text.trim().is_empty() => Err(ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::EmptyResponse,
-            "DeepSeek returned neither final text nor a tool call",
-        )),
-        0 => Ok(ModelResponse::final_text(turn.text)),
-        1 => {
-            let mut tool_call = turn.tool_calls.into_iter().next().unwrap();
-            if tool_call.call_id.trim().is_empty() || tool_call.fn_name.trim().is_empty() {
-                return Err(ModelError::with_reason(
-                    ModelErrorKind::InvalidResponse,
-                    ModelErrorReason::IncompleteToolIdentity,
-                    "DeepSeek returned an incomplete tool identity",
-                ));
-            }
-            let arguments = match tool_call.fn_arguments {
-                Value::String(ref raw) => serde_json::from_str::<Value>(raw).map_err(|error| {
-                    ModelError::with_reason(
-                        ModelErrorKind::InvalidResponse,
-                        ModelErrorReason::MalformedToolArguments,
-                        format!("DeepSeek returned malformed tool arguments: {error}"),
-                    )
-                })?,
-                value => value,
-            };
-            tool_call.fn_arguments = arguments;
-            Ok(ModelResponse::tool_call(ToolCallIntent::new(
-                ProviderCallId::new(tool_call.call_id),
-                tool_call.fn_name,
-                tool_call.fn_arguments.to_string(),
-            )))
-        }
-        count => Err(ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::MultipleToolCalls,
-            format!("DeepSeek returned {count} tool calls; parallel calls are not supported"),
-        )),
+    if turn.tool_calls.is_empty() {
+        return if turn.text.trim().is_empty() {
+            Err(ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::EmptyResponse,
+                "DeepSeek returned neither final text nor a tool call",
+            ))
+        } else {
+            Ok(ModelResponse::final_text(turn.text))
+        };
     }
+
+    let mut intents = Vec::with_capacity(turn.tool_calls.len());
+    for mut tool_call in turn.tool_calls {
+        if tool_call.call_id.trim().is_empty() || tool_call.fn_name.trim().is_empty() {
+            return Err(ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::IncompleteToolIdentity,
+                "DeepSeek returned an incomplete tool identity",
+            ));
+        }
+        let arguments = match tool_call.fn_arguments {
+            Value::String(ref raw) => serde_json::from_str::<Value>(raw).map_err(|error| {
+                ModelError::with_reason(
+                    ModelErrorKind::InvalidResponse,
+                    ModelErrorReason::MalformedToolArguments,
+                    format!("DeepSeek returned malformed tool arguments: {error}"),
+                )
+            })?,
+            value => value,
+        };
+        tool_call.fn_arguments = arguments;
+        intents.push(ToolCallIntent::new(
+            ProviderCallId::new(tool_call.call_id),
+            tool_call.fn_name,
+            tool_call.fn_arguments.to_string(),
+        ));
+    }
+
+    ModelResponse::tool_calls(intents).map_err(|error| match error {
+        ToolCallBatchError::DuplicateProviderCallId(_) => ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::DuplicateToolCallId,
+            "DeepSeek returned duplicate tool call identities in one response",
+        ),
+        ToolCallBatchError::Empty => unreachable!("provider calls were checked as non-empty"),
+    })
 }
 
 fn map_genai_error(error: genai::Error) -> ModelError {
@@ -329,24 +341,39 @@ mod tests {
         DeepSeekModelConfig, DeepSeekModelConfigError, ProviderTurn, deepseek_chat_options,
         map_genai_error, map_provider_turn, to_genai_request,
     };
-    use crate::history::{CallId, FunctionCall, FunctionCallOutput, HistoryEntry, ProviderCallId};
+    use crate::history::{
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, ProviderCallId,
+    };
     use crate::model::{ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse};
     use crate::tools::ToolSpec;
 
     fn request_with_tool_history() -> ModelRequest {
-        let call_id = CallId::new(7);
+        let first_call_id = CallId::new(7);
+        let second_call_id = CallId::new(8);
         ModelRequest::new(
             vec![
                 HistoryEntry::UserMessage("inspect it".to_owned()),
-                HistoryEntry::FunctionCall(FunctionCall::new(
-                    call_id,
-                    ProviderCallId::new("provider-call-7"),
-                    "read_file",
-                    r#"{"path":"src/main.rs","start_line":1,"end_line":3}"#,
+                HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![
+                    FunctionCall::new(
+                        first_call_id,
+                        ProviderCallId::new("provider-call-7"),
+                        "read_file",
+                        r#"{"path":"src/main.rs","start_line":1,"end_line":3}"#,
+                    ),
+                    FunctionCall::new(
+                        second_call_id,
+                        ProviderCallId::new("provider-call-8"),
+                        "list_files",
+                        r#"{"path":"src"}"#,
+                    ),
+                ])),
+                HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                    first_call_id,
+                    "1: fn main() {}",
                 )),
                 HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
-                    call_id,
-                    "1: fn main() {}",
+                    second_call_id,
+                    "src/main.rs",
                 )),
             ],
             vec![ToolSpec::new(
@@ -372,10 +399,19 @@ mod tests {
             value["messages"][1]["content"][0]["ToolCall"]["call_id"],
             "provider-call-7"
         );
+        assert_eq!(
+            value["messages"][1]["content"][1]["ToolCall"]["call_id"],
+            "provider-call-8"
+        );
         assert_eq!(value["messages"][2]["role"], "Tool");
         assert_eq!(
             value["messages"][2]["content"][0]["ToolResponse"]["call_id"],
             "provider-call-7"
+        );
+        assert_eq!(value["messages"][3]["role"], "Tool");
+        assert_eq!(
+            value["messages"][3]["content"][0]["ToolResponse"]["call_id"],
+            "provider-call-8"
         );
         assert_eq!(value["tools"][0]["name"], "read_file");
         assert!(!value.to_string().contains("\"7\""));
@@ -404,9 +440,10 @@ mod tests {
             thought_signatures: None,
         }]))
         .unwrap();
-        let ModelResponse::ToolCall(intent) = response else {
+        let ModelResponse::ToolCalls(batch) = response else {
             panic!("one provider tool call should become one internal intent");
         };
+        let intent = &batch.intents()[0];
         assert_eq!(intent.provider_call_id().as_str(), "provider-call-9");
         assert_eq!(intent.tool_name(), "search_text");
         assert_eq!(
@@ -416,18 +453,32 @@ mod tests {
     }
 
     #[test]
-    fn rejects_multiple_tool_calls_and_malformed_arguments() {
+    fn maps_multiple_tool_calls_and_rejects_duplicate_ids_or_malformed_arguments() {
         let tool_call = genai::chat::ToolCall {
             call_id: "provider-call".to_owned(),
             fn_name: "read_file".to_owned(),
             fn_arguments: json!({"path": "src/main.rs"}),
             thought_signatures: None,
         };
+        let second_tool_call = genai::chat::ToolCall {
+            call_id: "provider-call-2".to_owned(),
+            ..tool_call.clone()
+        };
+        let response = map_provider_turn(ProviderTurn::tool_calls(vec![
+            tool_call.clone(),
+            second_tool_call,
+        ]))
+        .unwrap();
+        let ModelResponse::ToolCalls(batch) = response else {
+            panic!("provider calls must remain one batch");
+        };
+        assert_eq!(batch.len(), 2);
+
         let error = map_provider_turn(ProviderTurn::tool_calls(vec![tool_call.clone(), tool_call]))
             .unwrap_err();
         let (kind, reason, _) = error.into_parts();
         assert_eq!(kind, ModelErrorKind::InvalidResponse);
-        assert_eq!(reason, Some(ModelErrorReason::MultipleToolCalls));
+        assert_eq!(reason, Some(ModelErrorReason::DuplicateToolCallId));
 
         let error = map_provider_turn(ProviderTurn::tool_calls(vec![genai::chat::ToolCall {
             call_id: "provider-call".to_owned(),

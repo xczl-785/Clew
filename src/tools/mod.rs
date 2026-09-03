@@ -567,8 +567,12 @@ pub struct ScriptedTool {
 
 impl ScriptedTool {
     pub fn respond_with(result: ToolResult) -> Self {
+        Self::from_results([result])
+    }
+
+    pub fn from_results(results: impl IntoIterator<Item = ToolResult>) -> Self {
         Self {
-            results: [result].into(),
+            results: results.into_iter().collect(),
             received_invocations: Vec::new(),
         }
     }

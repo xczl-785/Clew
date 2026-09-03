@@ -21,6 +21,8 @@
 - StepContext 捕获；
 - 继续、完成、失败和以后取消的判断；
 - 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
+- 每个 Turn 的工具调用总预算，以及批次进入前的原子准入检查；
+- 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
 - 单次模型请求总期限和等待观察阈值；阈值事件不负责判断 Provider 传输是否存活；
 - 接受工具意图后生成内部 CallId；
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
@@ -73,6 +75,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 拥有：
 
 - 用户消息、助手消息、FunctionCall 和 FunctionCallOutput 等历史事实；
+- 将一次模型响应中的多个 FunctionCall 原子保存为一个有序 FunctionCallBatch；
 - 在 FunctionCall 中保存内部 CallId 与 ProviderCallId 的既定映射；
 - Call/Output 因果一致性；
 - 校验内部 CallId 的唯一性和引用关系，但不生成 CallId；
@@ -128,6 +131,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
 | Turn 的模型请求预算和已使用次数 | agent |
+| Turn 的工具调用预算、已使用次数和并行上限 | agent |
 | 内部 CallId 的生成 | agent |
 | ProviderCallId 的捕获与协议回传 | model |
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
@@ -164,6 +168,6 @@ CodebaseAgent 不加入 Codex workspace：
 - `tracing`、OpenTelemetry 或其他外部 Trace 输出适配器；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - TUI、Desktop、IDE 或 Server；
-- 并行工具、取消和 Subagent。
+- 大于 1 的并行工具调度、取消和 Subagent。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。
