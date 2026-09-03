@@ -5,15 +5,15 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m3-design-preparation` |
+| State | `m2.2-learning-review-reopened` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 完成一次 Codex 上下文组装对照，再由学习者设计缩小后的 M3 历史与恢复语义 |
-| Current exit condition | 学习者用自然语言、伪代码或类 C++ 说明持久事实、恢复边界、仓库失效和上下文超限行为，Agent 完成对抗性审查 |
-| Post-exit disposition | 只实现经过确认的首个 M3 薄切片，并由学习者复核控制流和失败语义 |
+| Downstream target | 完成 M2.2 上下文组装走查与 Codex 同尺度对照，再恢复 M3 历史与恢复设计 |
+| Current exit condition | 学习者能够解释 History、ModelRequest、Provider 请求的转换链路，以及当前实现与 Codex 的关键差异和边界 |
+| Post-exit disposition | 回到已经开始表达的 M3 持久事实、恢复边界、仓库失效和上下文超限语义，完成对抗性审查后再实现首个薄切片 |
 
 ## Phase
 
-`design / M3 history and recovery preparation`
+`learning review / M2.2 model context assembly`
 
 M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C2 Trace 暴露的上下文增长与工具预算压力继续作为 M3/M4 输入，不在 fixture 上过拟合。近期协作核对确认技术路线未偏离，但控制面设计一度从“学习者先表达”弱化为“Agent 给方案、学习者审批”；后续按 `WORKFLOW.md` 明确区分控制面、机械实现和混合切片。
 
@@ -21,7 +21,7 @@ M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已�
 
 当前唯一推荐动作是：
 
-> 新 Thread 先围绕一个具体差异问题静态对照 Codex 的上下文组装；随后由学习者先设计 M3 的持久事实、恢复边界、仓库失效和上下文超限语义，Agent 不直接开始实现。
+> 暂停 M3 实现，先走查 CodebaseAgent 的 `History -> ModelRequest -> Provider request` 链路，并与 Codex 的模型可见上下文组装做同尺度静态对照；学习者完成复核后再恢复 M3。
 
 M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；当前单 Turn CLI 使用完整 History，多 Turn 的选择、容量和超限策略在 M3 决定。
 
@@ -69,7 +69,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 调整实践路线：当前必修主线止于 M4 真实仓库压力测试；取消、真正并行和 Subagent 改为学习相应 Codex 机制后再开启的未来研究候选。
 - 实现 M2.2 最小上下文组装：ModelRequest 独立携带 Agent instructions、History 和 ToolSpec；DeepSeek 使用 Provider system channel；聚焦确定性测试通过。
 - 真实 DeepSeek C++ 验证通过：C1 给出正确声明、定义和调用证据；C2 在实际搜索、读取后明确仓库缺少实现。C2 Trace 使用 6 个 Step、13 个工具调用，形成首个工具预算与上下文增长样本。
-- 学习者完成 M2.2 走查，确认 instructions、History、ToolSpec 的分层，以及回答正确性与探索效率是不同验收维度。
+- M2.2 的实现、确定性测试和真实 C++ 验证已完成；此前过早记录为学习者已完成走查，现已重新打开上下文组装与 Codex 对照的学习复核。
 - 完成 M2 协作方式核对：Provider/SDK 机械工作由 Agent 主导是合理分工；History、恢复、终止等控制面仍必须由学习者先表达设计，再由 Agent 对抗审查和落地。
 - 修复 M2 后只读评测发现的两个 P1 契约漏洞：Repository Binding 会在符号链接规范化后复验敏感目标，三个仓库工具的最终序列化输出统一执行 32 KiB 后置条件；聚焦别名与超长 ASCII/UTF-8/JSON 转义查询回归通过。
 
@@ -144,7 +144,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M2.1 Provider 映射实现 | `accepted` | 无 | ToolSpec、History、ProviderCallId、流式响应和错误分类的确定性测试及完整离线回归通过 |
 | M2.1 多工具调用批次 | `accepted` | 无 | 批次原子写入、Provider 顺序串行执行、失败继续、预算整批拒绝和 DeepSeek 协议重建测试通过 |
 | M2.1 真实 DeepSeek 闭环 | `accepted` | 无 | Rust fixture 上真实 `trace` 完成多工具 Model—Tools—Model 闭环，真实 `ask` 返回与仓库一致的入口和直接调用关系 |
-| M2.2 最小依据回答与上下文组装 | `accepted` | 无 | 确定性组装/映射测试和 C++ C1/C2 真实验证已通过；学习者已完成上下文组装、软指令边界及正确性/效率走查 |
+| M2.2 最小依据回答与上下文组装 | `review-required` | M3 实现 | 实现、确定性组装/映射测试和 C++ C1/C2 真实验证已完成；学习者尚需完成上下文组装链路、软指令边界及 Codex 差异的复核 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 

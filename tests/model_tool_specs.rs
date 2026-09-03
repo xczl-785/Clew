@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use codebase_agent::{
-    Agent, AgentLimits, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel,
-    SessionIdentity, ToolCallIntent, ToolRegistry,
+    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
+    ScriptedModel, SessionIdentity, ToolCallIntent, ToolRegistry,
 };
 
 #[tokio::test]
@@ -24,9 +24,31 @@ async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step()
 
     agent.run_turn("inspect the repository").await.unwrap();
 
-    let model = agent.into_model();
+    let (model, _, completed_history) = agent.into_parts();
     let requests = model.received_requests();
     assert_eq!(requests.len(), 2);
+
+    assert_eq!(requests[0].history().len(), 1);
+    assert!(matches!(
+        &requests[0].history()[0],
+        HistoryEntry::UserMessage(content) if content == "inspect the repository"
+    ));
+    assert_eq!(requests[1].history(), &completed_history.entries()[..3]);
+    assert!(matches!(
+        &requests[1].history()[1],
+        HistoryEntry::FunctionCallBatch(_)
+    ));
+    assert!(matches!(
+        &requests[1].history()[2],
+        HistoryEntry::FunctionCallOutput(_)
+    ));
+    assert_eq!(completed_history.entries().len(), 4);
+    assert!(matches!(
+        &completed_history.entries()[3],
+        HistoryEntry::AssistantMessage(content) if content == "done"
+    ));
+    assert_eq!(requests[0].history().len(), 1);
+
     let instructions = requests[0].instructions();
     assert!(instructions.contains("仓库证据"));
     assert!(instructions.contains("未验证"));
