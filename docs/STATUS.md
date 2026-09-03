@@ -47,13 +47,13 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 建立 Rust/C++ 两个确定性 fixture 的文件树、问题、预期证据和正常事件剧本候选。
 - 确认 M0 的四个 fixture 场景与首个正常闭环；明确三步闭环不声称已读取 `Cargo.toml`。
 - 重新审查 M1：确认其适合作为完整纵向里程碑，但不适合作为一次完成的首个学习与设计单元。
-- 建立无第三方依赖的 Rust package，以及 Model、ScriptedModel、Agent 和结构化模型失败的最小实现。
+- 建立无第三方依赖的 Rust package，以及 Model 测试替身、Agent 和结构化模型失败的最小实现。
 - 用两条确定性测试证明成功回答原样返回，以及模型失败被分类并保留诊断；完整 `cargo test` 与格式检查通过。
 - 学习者完成 M1.1 走查：确认 Agent 是控制主体、Model 可替换、错误按层流转，并理解本地化文本属于 Interface。
 - 实现 ScriptedTool、InMemoryHistory、ToolCallIntent、FunctionCall、FunctionCallOutput 和单次工具循环；完整测试与格式检查通过。
 - 实现由 Agent 产生的最小确定性 TraceEvent 和可运行示例；覆盖正常闭环、工具失败继续、模型失败和 History 拒绝。
 - 学习者完成 M1.2 走查并运行示例，确认 Call/Output、失败继续和 Trace 语义。
-- 增加独立 ProviderCallId：ScriptedModel 提供供应商身份，Agent 生成并绑定内部 CallId，History 保存映射；重复 ProviderCallId 不会复用内部 CallId。
+- 增加独立 ProviderCallId：确定性 Model 测试替身提供供应商身份，Agent 生成并绑定内部 CallId，History 保存映射；重复 ProviderCallId 不会复用内部 CallId。
 - 实现 RepositoryBinding、RepositoryPath 和稳定 RepositoryError；聚焦测试覆盖有效/无效根目录、正常路径、绝对路径、`..`、不存在目标及根内外真实符号链接。
 - 实现有界 `read_file`、`search_text`、`list_files` 和 ToolRegistry；固定敏感路径、二进制、大文件、数量与 32 KiB 输出边界。
 - 在真实 Rust fixture 上跑通 `search_text -> read_file -> answer`，并增加输出互斥的 `ask` 与 JSONL `trace` 命令。
@@ -72,12 +72,13 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - M2.2 的实现、确定性测试和真实 C++ 验证已完成；此前过早记录为学习者已完成走查，现已重新打开上下文组装与 Codex 对照的学习复核。
 - 完成 M2 协作方式核对：Provider/SDK 机械工作由 Agent 主导是合理分工；History、恢复、终止等控制面仍必须由学习者先表达设计，再由 Agent 对抗审查和落地。
 - 修复 M2 后只读评测发现的两个 P1 契约漏洞：Repository Binding 会在符号链接规范化后复验敏感目标，三个仓库工具的最终序列化输出统一执行 32 KiB 后置条件；聚焦别名与超长 ASCII/UTF-8/JSON 转义查询回归通过。
+- 将 ScriptedModel 从产品库、公开导出和 CLI composition root 中移除；正常 `ask`/`trace` 只使用 DeepSeek，等价确定性 Model 替身保留在 `tests/support/` 作为离线回归设施。
 
 ## Accepted decisions
 
 - 与 `D:\Program\codex` 保持工程和版本控制独立。
 - 第一版为非交互 CLI，只提供 `list_files`、`search_text`、`read_file` 三个只读工具。
-- 第一版先使用 ScriptedModel 和 fixture repository，不接真实模型。
+- 早期 M1 先用确定性 Model 测试替身和 fixture repository 固定行为；接入真实模型后，测试替身只留在测试树，不作为产品 Provider。
 - 默认实现语言为 Rust，目标代码库保持语言无关。
 - 第一阶段不使用高层 Agent 编排框架。
 - 项目已经初始化独立 Git 仓库；Git 根目录是 `D:\Program\CodebaseAgent`。
@@ -111,7 +112,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | 切片 | 只解决的问题 | 完成证据 | 状态 |
 | --- | --- | --- | --- |
 | M1.0 事件剧本 | 正常闭环中发生什么、证据边界是什么 | fixture 问题、标准答案和正常事件序列已确认 | `completed` |
-| M1.1 无工具最小循环 | Agent 如何把用户输入交给 ScriptedModel，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
+| M1.1 无工具最小循环 | Agent 如何把用户输入交给 Model，并以最终文本成功结束或以模型错误失败 | 两条确定性测试通过；学习者已解释各层责任 | `completed` |
 | M1.2 单次工具闭环 | FunctionCall、Tool Output、History、最小 Trace 和继续采样如何形成因果闭环 | ScriptedTool 正常/失败闭环、History 反例及 Trace 顺序测试已通过；学习者已完成走查 | `completed` |
 | M1.3 完整 R1 | RepositoryBinding、三个只读工具和注册分发如何形成代码理解闭环 | fixture 上稳定通过 `search_text -> read_file -> answer` | `completed` |
 | M1.4 可靠性门禁 | 路径逃逸、历史不一致、模型请求上限、完整生命周期标识和可审计 trace | 正常、对抗和失败测试全部通过 | `completed` |

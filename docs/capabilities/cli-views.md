@@ -5,7 +5,7 @@
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，避免内容相互泄露。
-- **scope**: 包含当前非交互 CLI 的两种输出及显式 Scripted/DeepSeek Provider 选择；不包含 TUI、Server 或持久化运行查询。
+- **scope**: 包含当前非交互 CLI 的两种输出及 DeepSeek Provider 选择；不包含测试 Model、TUI、Server 或持久化运行查询。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -19,7 +19,7 @@
 
 ## Capability Summary
 
-CLI 作为 composition root 组装当前确定性 Agent 场景。
+CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 `ask` 面向使用者，只呈现最终回答或稳定错误。
 `trace` 面向操作者，只呈现 TraceRecord JSONL 和结束状态。
 两个命令消费相同领域结果，但每次命令执行都会启动一次独立 Agent 运行；当前没有持久化运行记录查询。
@@ -40,7 +40,7 @@ CLI 作为 composition root 组装当前确定性 Agent 场景。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `ask` 分支, `user_error`
-- test: `tests/cli_views.rs` — `ask_contains_only_the_user_answer`
+- test: `tests/cli_views.rs` — `ask_defaults_to_the_real_provider_and_reports_missing_credentials`
 
 ### CV-002: Operator output excludes conversation content
 
@@ -48,7 +48,7 @@ CLI 作为 composition root 组装当前确定性 Agent 场景。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `trace` 分支, `trace_json`
-- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
+- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
 
 ### CV-003: Lifecycle fields survive projection
 
@@ -56,15 +56,15 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 **Evidence**:
 - implementation: `src/main.rs` — `trace_json`
-- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
+- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
 
-### CV-004: CLI keeps deterministic and real-provider paths explicit
+### CV-004: CLI exposes only the real provider
 
-未指定 Provider 时，CLI 保留固定 R1 ScriptedModel 场景；显式使用 `--provider deepseek` 时才读取 DeepSeek 凭据并进入真实网络模型。两条路径共用同一个 Agent 和工具实现。
+正常 `ask` 和 `trace` 只使用 DeepSeek；`--provider deepseek` 可显式声明，省略时也默认 DeepSeek。`scripted` 不是可选 Provider，确定性 Model 替身只存在于测试支持代码。
 
 **Evidence**:
-- implementation: `src/main.rs` — `ProviderChoice`, `CliArguments::parse`, `run`
-- tests: `src/main.rs` — `preserves_the_existing_scripted_command_shape`, `parses_an_explicit_deepseek_request_without_changing_the_question`
+- implementation: `src/main.rs` — `CliArguments::parse`, `run`
+- tests: `src/main.rs` — `defaults_to_deepseek_without_requiring_a_provider_flag`, `rejects_scripted_as_a_cli_provider`; `tests/cli_views.rs` — `ask_defaults_to_the_real_provider_and_reports_missing_credentials`, `scripted_is_not_an_available_cli_provider`
 
 ### CV-005: Operator errors expose safe reasons only
 
@@ -80,17 +80,17 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `trace` 分支; `src/agent/mod.rs` — `Agent::trace_records`
-- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
+- test: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`
 
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
 | 参数解析 | 命令、仓库根和问题仍映射到唯一 Agent 运行 | `src/main.rs` — `CliArguments::parse`, `run` |
-| 用户视图 | 回答与稳定错误中没有观测内容 | `tests/cli_views.rs` — `ask_contains_only_the_user_answer` |
-| 操作者视图 | JSONL 可解析且没有对话/工具正文泄露 | `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content` |
+| 用户视图 | 回答与稳定错误中没有观测内容 | `src/main.rs` — `run` 的 `ask` 分支 |
+| 操作者视图 | JSONL 投影不包含对话/工具正文 | `src/main.rs` — `trace_json`；`trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
 | Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
-| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content` |
+| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `src/main.rs` — `trace_json` |
 
 ## Shared Rules Dependency
 
@@ -106,8 +106,8 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| 命令行使用者与操作者 | 分别通过 `ask` 获取回答、通过 `trace` 检查控制面事件 | `README.md` — `当前可运行的 M1 场景`, `当前可验证的 DeepSeek 场景` |
-| CLI 集成测试 | 验证输出互斥和 JSON 生命周期字段 | `tests/cli_views.rs` |
+| 命令行使用者与操作者 | 分别通过 `ask` 获取回答、通过 `trace` 检查控制面事件 | `README.md` — `当前可验证的 DeepSeek 场景` |
+| CLI 集成测试 | 验证默认真实 Provider、缺少凭据失败和 scripted Provider 拒绝 | `tests/cli_views.rs` |
 
 ## Archive Pointer
 

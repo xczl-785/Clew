@@ -38,12 +38,12 @@ CodebaseAgent/
 │  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
 │  ├─ repository/     Repository Binding、路径与只读访问
-│  ├─ model/          Model 契约、ScriptedModel 与真实模型适配
+│  ├─ model/          Model 契约与真实模型适配
 │  ├─ tools/          ToolSpec、Registry 和通用只读工具
 │  ├─ history/        对话事实、Call/Output 和后续持久化
 │  └─ interface/      CLI，后续可扩展 TUI 或 Server
 └─ tests/
-   ├─ integration/
+   ├─ support/        测试专用确定性 Model 替身
    └─ fixtures/repositories/
       ├─ README.md
       ├─ rust-sample/
@@ -55,7 +55,7 @@ CodebaseAgent/
 ## 第一版用户场景
 
 ```text
-codebase-agent --repo <repository-root> "这个项目的启动入口在哪里？"
+codebase-agent ask --repo <repository-root> "这个项目的启动入口在哪里？"
 ```
 
 Agent 应当：
@@ -68,16 +68,13 @@ Agent 应当：
 
 第一版不包含文件修改、Shell、编译执行、TUI、Desktop、Server、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
 
-## 当前可运行的 M1 场景
+## 离线确定性验证
 
-M1 目前使用 `ScriptedModel`，只支持 fixture README 中固定的 R1 问题；它用于验证 Harness 的真实文件工具与生命周期，不代表已经接入通用语言模型。
+Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 中的确定性 Model 替身和 fixture repository。该替身不从产品库导出，也不是 CLI Provider：
 
 ```powershell
-cargo run -- ask --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
-cargo run -- trace --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+cargo test
 ```
-
-`ask` 只显示最终回答；`trace` 只显示 JSONL 事件和结束状态。两条命令在 M1 中分别重新运行同一个确定性场景。
 
 ## 当前可验证的 DeepSeek 场景
 
@@ -87,7 +84,7 @@ cargo run -- trace --repo tests\fixtures\repositories\rust-sample "这个程序�
 DEEPSEEK_API_KEY=你的本地密钥
 ```
 
-然后显式选择真实 Provider；模型缺省为 `deepseek-v4-flash`，也可用 `--model` 覆盖：
+CLI 只使用真实 DeepSeek Provider；模型缺省为 `deepseek-v4-flash`，`--provider deepseek` 可省略，也可用 `--model` 覆盖：
 
 ```powershell
 cargo run -- ask --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"

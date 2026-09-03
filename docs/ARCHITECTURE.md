@@ -63,14 +63,15 @@
 
 - 模型请求和响应的内部契约；
 - 将供应商无关 instructions 保持为 ModelRequest 的独立字段；
-- ScriptedModel；
-- 后续真实供应商适配器；
+- 真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
 - 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
 - Provider 连接与读取空闲超时、认证、流式协议聚合和供应商错误分类。
 - 将可安全区分的协议失败归一为低基数原因码；原始响应和诊断不得进入核心 Trace。
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
+
+确定性 Model 替身属于 `tests/support/` 的测试设施，通过公开 `Model` 契约驱动离线回归；它不由 `src/model/`、公开库导出或生产 composition root 拥有。
 
 ### `src/history/`
 

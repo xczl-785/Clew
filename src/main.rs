@@ -4,15 +4,11 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use codebase_agent::{
-    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, Model, ModelError, ModelRequest,
-    ModelRequestTiming, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedModel,
-    SessionIdentity, ToolCallIntent, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, ModelRequestTiming, RepositoryBinding,
+    SessionIdentity, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
-const R1_QUESTION: &str = "这个程序的可执行入口在哪里，它直接调用哪个函数？";
-const R1_ANSWER: &str =
-    "可执行入口是 src/main.rs:5 的 main；它在 src/main.rs:7 直接调用 app::run()。";
 const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
 const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
@@ -35,68 +31,31 @@ async fn run() -> Result<(), String> {
 
     let repository = RepositoryBinding::new(&arguments.repository_root)
         .map_err(|error| format!("repository binding failed: {error:?}"))?;
-    let (model, timing, model_request_limit, thread_id, session_id) = match arguments.provider {
-        ProviderChoice::Scripted => {
-            if arguments.question != R1_QUESTION {
-                return Err("M1 ScriptedModel only supports the built-in R1 question".to_owned());
-            }
-            (
-                SelectedModel::Scripted(ScriptedModel::from_responses([
-                    ModelResponse::tool_call(ToolCallIntent::new(
-                        ProviderCallId::new("r1-search"),
-                        "search_text",
-                        r#"{"query":"fn main","extensions":["rs"]}"#,
-                    )),
-                    ModelResponse::tool_call(ToolCallIntent::new(
-                        ProviderCallId::new("r1-read"),
-                        "read_file",
-                        r#"{"path":"src/main.rs","start_line":1,"end_line":8}"#,
-                    )),
-                    ModelResponse::final_text(R1_ANSWER),
-                ])),
-                None,
-                3,
-                "m1-r1-thread",
-                "m1-r1-session",
-            )
-        }
-        ProviderChoice::DeepSeek => {
-            load_local_environment()?;
-            if env::var("DEEPSEEK_API_KEY")
-                .ok()
-                .is_none_or(|key| key.trim().is_empty())
-            {
-                return Err("DEEPSEEK_API_KEY is required for the DeepSeek provider".to_owned());
-            }
-            let config = DeepSeekModelConfig::new(
-                arguments
-                    .model_name
-                    .as_deref()
-                    .unwrap_or(DEFAULT_DEEPSEEK_MODEL),
-                DEEPSEEK_CONNECT_TIMEOUT,
-                DEEPSEEK_READ_TIMEOUT,
-            )
-            .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))?;
-            let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
-                .expect("fixed DeepSeek timing must be valid");
-            (
-                SelectedModel::DeepSeek(DeepSeekModel::new(config)),
-                Some(timing),
-                8,
-                "deepseek-cli-thread",
-                "deepseek-cli-session",
-            )
-        }
-    };
-    let tools = ToolRegistry::new(repository);
-    let limits = AgentLimits::new(model_request_limit, 16, 1)
-        .expect("the CLI execution limits must be valid");
-    let identity = SessionIdentity::new(thread_id, session_id)
-        .expect("the CLI lifecycle identity must be valid");
-    let mut agent = Agent::with_tool_executor(model, tools, limits, identity);
-    if let Some(timing) = timing {
-        agent = agent.with_model_request_timing(timing);
+    load_local_environment()?;
+    if env::var("DEEPSEEK_API_KEY")
+        .ok()
+        .is_none_or(|key| key.trim().is_empty())
+    {
+        return Err("DEEPSEEK_API_KEY is required for the DeepSeek provider".to_owned());
     }
+    let config = DeepSeekModelConfig::new(
+        arguments
+            .model_name
+            .as_deref()
+            .unwrap_or(DEFAULT_DEEPSEEK_MODEL),
+        DEEPSEEK_CONNECT_TIMEOUT,
+        DEEPSEEK_READ_TIMEOUT,
+    )
+    .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))?;
+    let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
+        .expect("fixed DeepSeek timing must be valid");
+    let model = DeepSeekModel::new(config);
+    let tools = ToolRegistry::new(repository);
+    let limits = AgentLimits::new(8, 16, 1).expect("the CLI execution limits must be valid");
+    let identity = SessionIdentity::new("deepseek-cli-thread", "deepseek-cli-session")
+        .expect("the CLI lifecycle identity must be valid");
+    let mut agent =
+        Agent::with_tool_executor(model, tools, limits, identity).with_model_request_timing(timing);
     let result = agent.run_turn(arguments.question).await;
 
     match arguments.view.as_str() {
@@ -118,29 +77,8 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-enum SelectedModel {
-    Scripted(ScriptedModel),
-    DeepSeek(DeepSeekModel),
-}
-
-impl Model for SelectedModel {
-    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-        match self {
-            Self::Scripted(model) => model.sample(request).await,
-            Self::DeepSeek(model) => model.sample(request).await,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProviderChoice {
-    Scripted,
-    DeepSeek,
-}
-
 struct CliArguments {
     view: String,
-    provider: ProviderChoice,
     model_name: Option<String>,
     repository_root: String,
     question: String,
@@ -148,7 +86,7 @@ struct CliArguments {
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace> [--provider scripted|deepseek] [--model <model>] --repo <repository-root> <question>";
+        let usage = "usage: codebase-agent <ask|trace> [--provider deepseek] [--model <model>] --repo <repository-root> <question>";
         let Some(view) = arguments.first().cloned() else {
             return Err(usage.to_owned());
         };
@@ -156,7 +94,6 @@ impl CliArguments {
             return Err("command must be ask or trace".to_owned());
         }
 
-        let mut provider = ProviderChoice::Scripted;
         let mut model_name = None;
         let mut repository_root = None;
         let mut index = 1;
@@ -164,11 +101,10 @@ impl CliArguments {
             match arguments[index].as_str() {
                 "--provider" => {
                     index += 1;
-                    provider = match arguments.get(index).map(String::as_str) {
-                        Some("scripted") => ProviderChoice::Scripted,
-                        Some("deepseek") => ProviderChoice::DeepSeek,
-                        _ => return Err("provider must be scripted or deepseek".to_owned()),
-                    };
+                    match arguments.get(index).map(String::as_str) {
+                        Some("deepseek") => {}
+                        _ => return Err("provider must be deepseek".to_owned()),
+                    }
                     index += 1;
                 }
                 "--model" => {
@@ -204,12 +140,8 @@ impl CliArguments {
         if question.trim().is_empty() {
             return Err(usage.to_owned());
         }
-        if provider == ProviderChoice::Scripted && model_name.is_some() {
-            return Err("--model is only valid with --provider deepseek".to_owned());
-        }
         Ok(Self {
             view,
-            provider,
             model_name,
             repository_root,
             question,
@@ -339,11 +271,19 @@ fn trace_json(record: &TraceRecord) -> Value {
 #[cfg(test)]
 mod tests {
     use codebase_agent::{
-        Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, ScriptedModel,
-        SessionIdentity,
+        Agent, AgentLimits, Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest,
+        ModelResponse, SessionIdentity,
     };
 
-    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, ProviderChoice, trace_json};
+    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, trace_json};
+
+    struct FailingModel(Option<ModelError>);
+
+    impl Model for FailingModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Err(self.0.take().expect("the test model is sampled once"))
+        }
+    }
 
     #[test]
     fn parses_an_explicit_deepseek_request_without_changing_the_question() {
@@ -361,7 +301,6 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(arguments.provider, ProviderChoice::DeepSeek);
         assert_eq!(
             arguments.model_name.as_deref(),
             Some(DEFAULT_DEEPSEEK_MODEL)
@@ -371,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_the_existing_scripted_command_shape() {
+    fn defaults_to_deepseek_without_requiring_a_provider_flag() {
         let arguments = CliArguments::parse(vec![
             "trace".to_owned(),
             "--repo".to_owned(),
@@ -380,18 +319,36 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(arguments.provider, ProviderChoice::Scripted);
+        assert_eq!(arguments.model_name, None);
         assert_eq!(arguments.repository_root, "fixture");
         assert_eq!(arguments.question, "question");
     }
 
+    #[test]
+    fn rejects_scripted_as_a_cli_provider() {
+        let result = CliArguments::parse(vec![
+            "ask".to_owned(),
+            "--provider".to_owned(),
+            "scripted".to_owned(),
+            "--repo".to_owned(),
+            "fixture".to_owned(),
+            "question".to_owned(),
+        ]);
+        let error = match result {
+            Ok(_) => panic!("scripted must not be accepted as a CLI provider"),
+            Err(error) => error,
+        };
+
+        assert_eq!(error, "provider must be deepseek");
+    }
+
     #[tokio::test]
     async fn trace_exposes_a_safe_model_reason_without_the_raw_diagnostic() {
-        let model = ScriptedModel::fail_with(ModelError::with_reason(
+        let model = FailingModel(Some(ModelError::with_reason(
             ModelErrorKind::InvalidResponse,
             ModelErrorReason::DuplicateToolCallId,
             "provider returned 2 calls with private payload details",
-        ));
+        )));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
         let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
 
@@ -410,6 +367,10 @@ mod tests {
 
         assert_eq!(model_failure["kind"], "InvalidResponse");
         assert_eq!(model_failure["reason"], "DuplicateToolCallId");
+        assert_eq!(model_failure["thread_id"], "trace-thread");
+        assert_eq!(model_failure["session_id"], "trace-session");
+        assert_eq!(model_failure["turn_id"], 1);
+        assert_eq!(model_failure["step_id"], 1);
         assert!(!model_failure.to_string().contains("private"));
         assert!(!model_failure.to_string().contains("provider returned"));
     }

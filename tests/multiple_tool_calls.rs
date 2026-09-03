@@ -1,8 +1,11 @@
 use codebase_agent::{
     Agent, AgentLimits, AgentLimitsError, HistoryEntry, ModelResponse, ProviderCallId,
-    ScriptedModel, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent,
-    TurnError, TurnFailureKind,
+    ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError,
+    TurnFailureKind,
 };
+
+mod support;
+use support::ScriptedModel;
 
 fn intent(provider_call_id: &str, tool_name: &str) -> ToolCallIntent {
     ToolCallIntent::new(ProviderCallId::new(provider_call_id), tool_name, "{}")

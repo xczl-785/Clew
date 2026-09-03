@@ -1,7 +1,10 @@
 use codebase_agent::{
-    Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, ScriptedModel,
-    SessionIdentity, TraceEvent, TurnError, TurnFailureKind,
+    Agent, AgentLimits, ModelError, ModelErrorKind, ModelErrorReason, SessionIdentity, TraceEvent,
+    TurnError, TurnFailureKind,
 };
+
+mod support;
+use support::ScriptedModel;
 
 #[tokio::test]
 async fn agent_returns_the_models_final_answer() {

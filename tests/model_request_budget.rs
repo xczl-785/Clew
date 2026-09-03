@@ -1,8 +1,10 @@
 use codebase_agent::{
-    Agent, AgentLimits, AgentLimitsError, ModelResponse, ProviderCallId, ScriptedModel,
-    ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError,
-    TurnFailureKind,
+    Agent, AgentLimits, AgentLimitsError, ModelResponse, ProviderCallId, ScriptedTool,
+    SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError, TurnFailureKind,
 };
+
+mod support;
+use support::ScriptedModel;
 
 fn tool_call(provider_id: &str) -> ModelResponse {
     ModelResponse::tool_call(ToolCallIntent::new(

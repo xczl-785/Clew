@@ -3,8 +3,11 @@ use std::time::Duration;
 
 use codebase_agent::{
     Agent, AgentLimits, Model, ModelErrorKind, ModelRequest, ModelRequestTiming,
-    ModelRequestTimingError, ScriptedModel, SessionIdentity, TraceEvent, TurnError,
+    ModelRequestTimingError, SessionIdentity, TraceEvent, TurnError,
 };
+
+mod support;
+use support::ScriptedModel;
 
 struct PendingModel;
 

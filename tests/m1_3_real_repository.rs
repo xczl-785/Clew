@@ -2,9 +2,12 @@ use std::path::PathBuf;
 
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
-    ScriptedModel, SessionIdentity, ToolCallIntent, ToolOutcome, ToolRegistry, TraceEvent,
+    SessionIdentity, ToolCallIntent, ToolOutcome, ToolRegistry, TraceEvent,
 };
 use serde_json::Value;
+
+mod support;
+use support::ScriptedModel;
 
 #[tokio::test]
 async fn r1_searches_then_reads_real_fixture_evidence_before_answering() {

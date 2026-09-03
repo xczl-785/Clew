@@ -31,7 +31,7 @@ AI 或学习者实现一个小模块
 - `rust-sample`：入口、跨模块调用、同名干扰符号；
 - `cpp-sample`：头文件/实现分离、入口调用、缺失信息场景。
 
-为 ScriptedModel 固定一个正常闭环：
+为测试专用确定性 Model 替身固定一个正常闭环：
 
 ```text
 Step 1 → search_text
@@ -54,7 +54,7 @@ Step 3 → 最终回答
 - 内存 History；
 - ToolRegistry；
 - 三个只读工具；
-- ScriptedModel；
+- 测试专用确定性 Model 替身；
 - 串行 `run_turn`；
 - 生命周期 tracing；
 - Behavior Contract 中的第一批测试。

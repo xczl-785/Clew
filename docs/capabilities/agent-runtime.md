@@ -24,7 +24,7 @@
 Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文本或有序工具意图批次。
 Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触身份生成。
 每个 Turn 使用显式模型请求预算和工具调用预算；TraceRecord 独立记录生命周期归属和事件顺序。
-ScriptedModel 为这些行为提供离线、确定性的验证基线。
+`tests/support/` 中的确定性 Model 替身为这些行为提供离线验证基线；它不属于产品库 API 或 CLI Provider。
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
 Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。
@@ -34,7 +34,7 @@ Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
-| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 当前实现包含 ScriptedModel |
+| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品实现为 DeepSeek adapter；确定性替身仅在 `tests/support/` |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
 
 ## Current Rules

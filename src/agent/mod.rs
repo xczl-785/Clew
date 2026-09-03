@@ -718,8 +718,16 @@ mod tests {
     use crate::history::{
         CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
     };
-    use crate::model::{ModelResponse, ScriptedModel, ToolCallIntent};
+    use crate::model::{Model, ModelError, ModelRequest, ModelResponse, ToolCallIntent};
     use crate::tools::{ScriptedTool, ToolResult};
+
+    struct OneResponseModel(Option<ModelResponse>);
+
+    impl Model for OneResponseModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(self.0.take().expect("the test model is sampled once"))
+        }
+    }
 
     #[tokio::test]
     async fn history_rejection_fails_closed_before_the_tool_runs() {
@@ -732,11 +740,11 @@ mod tests {
                 "{}",
             )]))
             .expect("test setup should contain call id 1");
-        let model = ScriptedModel::from_responses([ModelResponse::tool_call(ToolCallIntent::new(
+        let model = OneResponseModel(Some(ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("provider-call-1"),
             "read_file",
             r#"{"path":"src/main.rs"}"#,
-        ))]);
+        ))));
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
             model,

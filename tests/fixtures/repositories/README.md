@@ -84,7 +84,7 @@ RepositoryRoot = rust-sample/
 Question = 这个程序的可执行入口在哪里，它直接调用哪个函数？
 ```
 
-这个测试使用真实的 `search_text` 和 `read_file` Handler 读取 fixture。ScriptedModel 只固定每一步返回的 Call 或最终回答，测试不得向模型请求预先注入工具 Output 或标准答案。R1 的完整仓库答案另由 `Cargo.toml:6-8` 固定，但该事实不属于当前三步闭环获得的证据；后续完整代码库问答场景再要求 Agent 主动获取 manifest 证据。
+这个测试使用真实的 `search_text` 和 `read_file` Handler 读取 fixture。`tests/support/` 中的确定性 Model 替身只固定每一步返回的 Call 或最终回答，测试不得向模型请求预先注入工具 Output 或标准答案。R1 的完整仓库答案另由 `Cargo.toml:6-8` 固定，但该事实不属于当前三步闭环获得的证据；后续完整代码库问答场景再要求 Agent 主动获取 manifest 证据。
 
 预期事件序列：
 
@@ -133,6 +133,6 @@ truncated = false
 4. Step 2 能看到 c1 和 Output；Step 3 能看到 c1、c2 及两个 Output。
 5. 最终答案使用语义断言而非整段字符串匹配：必须说明入口是 `main`、直接调用是 `app::run()`，并分别包含 `src/main.rs:5` 和 `src/main.rs:7`。
 6. 最终答案不引用仓库绝对路径，不声称已经验证 `Cargo.toml` 或证明 `app::run` 的内部行为。
-7. 最终回答出现后 Turn 结束，ScriptedModel 不再被采样，也不执行第三次工具调用。
+7. 最终回答出现后 Turn 结束，确定性 Model 替身不再被采样，也不执行第三次工具调用。
 
 具体内部类型名可以调整，但这些可观察顺序不能由实现自行改变。

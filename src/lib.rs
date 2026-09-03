@@ -17,7 +17,7 @@ pub use history::{
 };
 pub use model::{
     DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelError,
-    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ScriptedModel, ToolCallBatch,
+    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ToolCallBatch,
     ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{

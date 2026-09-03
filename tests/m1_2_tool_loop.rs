@@ -1,7 +1,10 @@
 use codebase_agent::{
-    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ScriptedModel, ScriptedTool,
-    SessionIdentity, ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
+    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity,
+    ToolCallIntent, ToolOutcome, ToolResult, TraceEvent,
 };
+
+mod support;
+use support::ScriptedModel;
 
 fn identity(session_id: &str) -> SessionIdentity {
     SessionIdentity::new("test-thread", session_id).unwrap()

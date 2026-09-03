@@ -26,7 +26,8 @@ Question：需要通过代码证据回答的问题
 - `ask` 命令接收 RepositoryRoot 和 Question，只输出最终回答或面向用户的稳定错误；不得混入 TraceEvent、底层诊断或工具正文。
 - `trace` 命令使用相同的执行契约，只输出操作者可见的结构化 TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
 - 两种视图都只能消费 Agent 已产生的结果和 Trace，不得各自实现另一套生命周期或工具循环。
-- M1 没有持久化 trace，两个命令分别运行同一确定性场景；查看同一次历史运行属于 M3 持久化之后的能力。
+- 当前没有持久化 trace，两个命令分别启动一次独立的真实 Provider 运行；查看同一次历史运行属于 M3 持久化之后的能力。
+- 正常 `ask` 和 `trace` 运行只组装真实 Provider；当前唯一 CLI Provider 是 DeepSeek，未指定 `--provider` 时也选择 DeepSeek。确定性 Model 替身只用于测试，不是可选产品 Provider。
 
 ## Core entities
 
@@ -173,4 +174,4 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 7. fixture 缺少答案时，最终输出明确表示证据不足。
 8. 相同 Harness 能处理 Rust 和 C++ 两种 fixture repository。
 9. 模型显式失败时，Turn 返回稳定错误分类、保留诊断原因且不产生伪造回答。
-10. `ask` 与 `trace` 对同一确定性场景展示不同内容：前者看不到观测事件，后者看不到用户问题、工具正文和最终回答。
+10. `ask` 与 `trace` 对同一执行契约展示不同内容：前者看不到观测事件，后者看不到用户问题、工具正文和最终回答；确定性输出隔离由测试专用 Model 替身在进程内验证。

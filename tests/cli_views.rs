@@ -1,52 +1,42 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use serde_json::Value;
+const QUESTION: &str = "这个程序的可执行入口在哪里？";
 
-const QUESTION: &str = "这个程序的可执行入口在哪里，它直接调用哪个函数？";
-const ANSWER: &str = "可执行入口是 src/main.rs:5 的 main；它在 src/main.rs:7 直接调用 app::run()。";
-
-fn run(command: &str) -> std::process::Output {
+fn run(arguments: &[&str]) -> std::process::Output {
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
-    Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args([command, "--repo"])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    command
+        .args(arguments)
+        .args(["--repo"])
         .arg(repository)
         .arg(QUESTION)
+        .env("DEEPSEEK_API_KEY", " ")
         .output()
         .expect("CLI should run")
 }
 
 #[test]
-fn ask_contains_only_the_user_answer() {
-    let output = run("ask");
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), ANSWER);
-    assert!(output.stderr.is_empty());
+fn ask_defaults_to_the_real_provider_and_reports_missing_credentials() {
+    let output = run(&["ask"]);
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "DEEPSEEK_API_KEY is required for the DeepSeek provider"
+    );
 }
 
 #[test]
-fn trace_contains_events_and_status_but_no_user_or_tool_content() {
-    let output = run("trace");
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).unwrap();
+fn scripted_is_not_an_available_cli_provider() {
+    let output = run(&["ask", "--provider", "scripted"]);
 
-    assert!(stdout.contains(r#""event":"tool_started""#));
-    assert!(stdout.contains(r#""event":"output_recorded""#));
-    assert!(stdout.contains(r#""status":"completed""#));
-    assert!(!stdout.contains(QUESTION));
-    assert!(!stdout.contains(ANSWER));
-    assert!(!stdout.contains("fn main() {"));
-    assert!(output.stderr.is_empty());
-
-    let records = stdout
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .collect::<Vec<_>>();
-    assert_eq!(records[0]["event_sequence"], 1);
-    assert_eq!(records[0]["thread_id"], "m1-r1-thread");
-    assert_eq!(records[0]["session_id"], "m1-r1-session");
-    assert_eq!(records[0]["turn_id"], 1);
-    assert_eq!(records[0]["step_id"], Value::Null);
-    assert_eq!(records[1]["step_id"], 1);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "provider must be deepseek"
+    );
 }

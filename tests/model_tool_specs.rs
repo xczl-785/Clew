@@ -2,8 +2,11 @@ use std::path::PathBuf;
 
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
-    ScriptedModel, SessionIdentity, ToolCallIntent, ToolRegistry,
+    SessionIdentity, ToolCallIntent, ToolRegistry,
 };
+
+mod support;
+use support::ScriptedModel;
 
 #[tokio::test]
 async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step() {

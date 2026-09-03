@@ -1,6 +1,7 @@
-use codebase_agent::{
-    Agent, AgentLimits, ModelResponse, ScriptedModel, SessionIdentity, TraceEvent,
-};
+use codebase_agent::{Agent, AgentLimits, ModelResponse, SessionIdentity, TraceEvent};
+
+mod support;
+use support::ScriptedModel;
 
 #[tokio::test]
 async fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes() {
