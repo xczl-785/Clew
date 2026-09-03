@@ -16,7 +16,7 @@
   - 绝对路径、父目录和仓库外符号链接仍被拒绝。
   - 敏感文件不被读取或批量枚举泄露。
   - 文件、行数、匹配数和总输出上限仍生效。
-- **last_verified**: 2026-09-02
+- **last_verified**: 2026-09-03
 
 ## Capability Summary
 
@@ -29,9 +29,9 @@ ToolRegistry 提供 `list_files`、`search_text` 和 `read_file`，所有操作�
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
-| `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs:81` | 要求根存在且为目录，并保存规范化根 |
-| `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs:96` | 解析符号链接后重新验证根内边界 |
-| `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs:261` | 只分发三个已注册只读工具 |
+| `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
+| `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界 |
+| `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute` | 只分发三个已注册只读工具 |
 
 ## Current Rules
 
@@ -39,40 +39,58 @@ ToolRegistry 提供 `list_files`、`search_text` 和 `read_file`，所有操作�
 
 RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续工具不能自行采用另一套根目录或路径判断。
 
-**Evidence**: `src/repository/mod.rs:81`, `tests/repository_binding.rs:41`
+**Evidence**:
+- implementation: `src/repository/mod.rs` — `RepositoryBinding::new`
+- test: `tests/repository_binding.rs` — `binding_requires_an_existing_directory_and_canonicalizes_it`
 
 ### RR-002: Escape paths are rejected before reading
 
 绝对路径和包含 `..` 的路径被拒绝；已有符号链接解析后必须仍位于规范化根内。根内链接允许，根外链接拒绝。
 
-**Evidence**: `src/repository/mod.rs:96`, `tests/repository_binding.rs:88`, `tests/repository_binding.rs:103`
+**Evidence**:
+- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `normalize_relative_path`
+- tests: `tests/repository_binding.rs` — `rejects_absolute_paths_and_parent_traversal_before_resolution`, `allows_internal_symlinks_and_rejects_external_symlinks`
 
 ### RR-003: Sensitive and unsuitable files are bounded
 
 版本控制元数据、环境文件和 key/pem 文件不得被工具读取；二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
 
-**Evidence**: `src/tools/mod.rs:287`, `tests/read_file_tool.rs:50`, `tests/repository_tools.rs:107`
+**Evidence**:
+- implementation: `src/tools/mod.rs` — `is_sensitive`, `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
+- tests: `tests/read_file_tool.rs` — `rejects_sensitive_and_parent_traversal_paths_with_stable_errors`, `bounds_large_line_ranges_and_rejects_binary_files`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`
 
 ### RR-004: Tool outputs are deterministic and limited
 
 列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和序列化输出均有硬上限。
 
-**Evidence**: `src/tools/mod.rs:58`, `src/tools/mod.rs:131`, `src/tools/mod.rs:213`, `tests/repository_tools.rs:23`, `tests/read_file_tool.rs:23`
+**Evidence**:
+- implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize`
+- tests: `tests/repository_tools.rs` — `searches_literal_text_recursively_with_stable_evidence`, `lists_only_one_directory_level_in_stable_order`, `list_limit_is_agent_controlled_but_strictly_bounded`; `tests/read_file_tool.rs` — `reads_an_explicit_inclusive_line_range_with_original_line_numbers`, `escaped_json_content_still_obeys_the_total_output_limit`
 
 ### RR-005: Tool errors remain model-visible data
 
 未知工具、参数错误、路径拒绝、文件类型和大小问题被转换为稳定错误 envelope，由 Agent 作为失败 Output 记录，而不是触发未定义文件操作。
 
-**Evidence**: `src/tools/mod.rs:261`, `tests/repository_tools.rs:135`, `tests/read_file_tool.rs:38`
+**Evidence**:
+- implementation: `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute`, `failure`, `repository_failure`
+- tests: `tests/repository_tools.rs` — `registry_rejects_unknown_tools_without_repository_access`; `tests/read_file_tool.rs` — `rejects_invalid_arguments_and_a_range_starting_after_eof`
+
+### RR-006: The path boundary does not claim adversarial TOCTOU protection
+
+当前实现先规范化并复验路径，再通过普通文件系统 API 打开目标；它不保证抵抗另一个进程在复验与打开之间恶意替换路径组件。该限制不能被解释为目标仓库可主动配合攻击时仍然安全。
+
+**Evidence**:
+- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::read_text`
+- contract: `docs/BEHAVIOR_CONTRACT.md` — `Repository safety rules`
 
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
-| 路径解析 | 根规范化、相对路径和符号链接复验 | `tests/repository_binding.rs` |
-| 工具契约 | 参数缺省、上限、排序、截断和错误分类 | `tests/repository_tools.rs`, `tests/read_file_tool.rs` |
-| Agent 恢复路径 | 工具失败形成 Output 后仍能继续模型循环 | `tests/m1_2_tool_loop.rs:118` |
-| 真实证据闭环 | fixture 搜索和读取结果能支持带行号回答 | `tests/m1_3_real_repository.rs:10` |
+| 路径解析 | 根规范化、相对路径和符号链接复验 | `tests/repository_binding.rs` — 全部命名测试 |
+| 工具契约 | 参数缺省、上限、排序、截断和错误分类 | `tests/repository_tools.rs`, `tests/read_file_tool.rs` — 全部命名测试 |
+| Agent 恢复路径 | 工具失败形成 Output 后仍能继续模型循环 | `tests/m1_2_tool_loop.rs` — `recoverable_tool_failure_is_recorded_and_shown_to_the_model` |
+| 真实证据闭环 | fixture 搜索和读取结果能支持带行号回答 | `tests/m1_3_real_repository.rs` — `r1_searches_then_reads_real_fixture_evidence_before_answering` |
 
 ## Shared Rules Dependency
 
@@ -82,15 +100,14 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 ## Uncertainties
 
-- 当前安全保证不覆盖另一个进程在路径复验与打开之间恶意替换路径组件的 TOCTOU。
-- Git、CodeGraph、LSP、AST 和编译数据库适配器尚未实现。
+- 无。TOCTOU 已作为 RR-006 的明确安全边界记录。
 
 ## Known Consumers
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| Agent runtime | 通过 ToolExecutor 串行执行仓库工具 | `src/agent/mod.rs:398` |
-| CLI composition root | 根据 `--repo` 创建 RepositoryBinding 和 ToolRegistry | `src/main.rs:40`, `src/main.rs:56` |
+| Agent runtime | 通过 ToolExecutor 调度仓库工具 | `src/agent/mod.rs` — `Agent::run_turn` |
+| CLI composition root | 根据 `--repo` 创建 RepositoryBinding 和 ToolRegistry | `src/main.rs` — `run`, `CliArguments::parse` |
 
 ## Archive Pointer
 

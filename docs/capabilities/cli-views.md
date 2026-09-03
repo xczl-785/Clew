@@ -22,15 +22,15 @@
 CLI 作为 composition root 组装当前确定性 Agent 场景。
 `ask` 面向使用者，只呈现最终回答或稳定错误。
 `trace` 面向操作者，只呈现 TraceRecord JSONL 和结束状态。
-两个命令消费相同领域结果，但 M1 中分别重新运行确定性场景。
+两个命令消费相同领域结果，但每次命令执行都会启动一次独立 Agent 运行；当前没有持久化运行记录查询。
 
 ## Entries
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
-| `ask` | 用户需要代码问题的最终答案 | `src/main.rs:62` | 成功时只写回答正文 |
-| `trace` | 操作者需要执行事件和结束状态 | `src/main.rs:67` | 每个 TraceRecord 输出一行 JSON |
-| `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs:91` | 不改变事件语义 |
+| `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
+| `trace` | 操作者需要执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 每个 TraceRecord 输出一行 JSON |
+| `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
 
 ## Current Rules
 
@@ -38,41 +38,59 @@ CLI 作为 composition root 组装当前确定性 Agent 场景。
 
 `ask` 只输出最终回答或面向用户的稳定错误，不混入 TraceEvent、工具正文或底层模型诊断。
 
-**Evidence**: `src/main.rs:62`, `tests/cli_views.rs:21`
+**Evidence**:
+- implementation: `src/main.rs` — `run` 的 `ask` 分支, `user_error`
+- test: `tests/cli_views.rs` — `ask_contains_only_the_user_answer`
 
 ### CV-002: Operator output excludes conversation content
 
 `trace` 输出结构化事件和结束状态，但不回显用户问题、工具正文、最终回答或底层模型诊断。
 
-**Evidence**: `src/main.rs:67`, `tests/cli_views.rs:29`
+**Evidence**:
+- implementation: `src/main.rs` — `run` 的 `trace` 分支, `trace_json`
+- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
 
 ### CV-003: Lifecycle fields survive projection
 
 JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepId；Turn 级事件的 StepId 为 null。
 
-**Evidence**: `src/main.rs:141`, `tests/cli_views.rs:43`
+**Evidence**:
+- implementation: `src/main.rs` — `trace_json`
+- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
 
 ### CV-004: CLI keeps deterministic and real-provider paths explicit
 
 未指定 Provider 时，CLI 保留固定 R1 ScriptedModel 场景；显式使用 `--provider deepseek` 时才读取 DeepSeek 凭据并进入真实网络模型。两条路径共用同一个 Agent 和工具实现。
 
-**Evidence**: `src/main.rs`, `tests/cli_views.rs`
+**Evidence**:
+- implementation: `src/main.rs` — `ProviderChoice`, `CliArguments::parse`, `run`
+- tests: `src/main.rs` — `preserves_the_existing_scripted_command_shape`, `parses_an_explicit_deepseek_request_without_changing_the_question`
 
 ### CV-005: Operator errors expose safe reasons only
 
 `trace` 的 `model_failed` 事件始终包含稳定错误大类；Model 能安全细分时再附加低基数 `reason`。该字段不包含用户问题、工具正文、原始 Provider 响应或诊断字符串；没有可靠原因时省略，而不是输出猜测。
 
-**Evidence**: `src/main.rs` 单元测试, `tests/m1_1_minimal_loop.rs`
+**Evidence**:
+- implementation: `src/main.rs` — `trace_json`
+- tests: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`; `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`
+
+### CV-006: Trace is a completed-run projection, not live delivery
+
+当前 CLI 在 `Agent::run_turn` 返回后读取内存 TraceRecord 并输出 JSONL；等待阈值事件可供事后检查，但不能在同一次运行尚未返回时充当实时进度通知。
+
+**Evidence**:
+- implementation: `src/main.rs` — `run` 的 `trace` 分支; `src/agent/mod.rs` — `Agent::trace_records`
+- test: `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content`
 
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
-| 参数解析 | 命令、仓库根和问题仍映射到唯一 Agent 运行 | `src/main.rs:24` |
-| 用户视图 | 回答与稳定错误中没有观测内容 | `tests/cli_views.rs:21` |
-| 操作者视图 | JSONL 可解析且没有对话/工具正文泄露 | `tests/cli_views.rs:29` |
-| Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` 单元测试 |
-| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `tests/cli_views.rs:43` |
+| 参数解析 | 命令、仓库根和问题仍映射到唯一 Agent 运行 | `src/main.rs` — `CliArguments::parse`, `run` |
+| 用户视图 | 回答与稳定错误中没有观测内容 | `tests/cli_views.rs` — `ask_contains_only_the_user_answer` |
+| 操作者视图 | JSONL 可解析且没有对话/工具正文泄露 | `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content` |
+| Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
+| 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `tests/cli_views.rs` — `trace_contains_events_and_status_but_no_user_or_tool_content` |
 
 ## Shared Rules Dependency
 
@@ -82,14 +100,13 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ## Uncertainties
 
-- 等待阈值目前只在 Turn 结束后的 `trace` 结果中可见，不是实时进度 UI。
-- M3 持久化之前，`ask` 和 `trace` 不能查看同一次历史运行。
+- 无。Trace 的非实时边界已由 CV-006 明确记录。
 
 ## Known Consumers
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| 本地学习者 | 运行固定问题并分别观察答案和 Trace | `README.md` 的“当前可运行的 M1 场景” |
+| 命令行使用者与操作者 | 分别通过 `ask` 获取回答、通过 `trace` 检查控制面事件 | `README.md` — `当前可运行的 M1 场景`, `当前可验证的 DeepSeek 场景` |
 | CLI 集成测试 | 验证输出互斥和 JSON 生命周期字段 | `tests/cli_views.rs` |
 
 ## Archive Pointer

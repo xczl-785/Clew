@@ -5,23 +5,23 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m2-process-alignment-review` |
+| State | `m3-design-preparation` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 核对近期协作是否仍符合学习者负责控制面设计、Agent 负责对抗审查与 Rust 落地的约定 |
-| Current exit condition | 明确哪些参与减少属于合理的 Provider 机械工作，哪些属于学习设计环节被弱化，并确认后续纠偏方式 |
-| Post-exit disposition | 完成一次 Codex 上下文组装对照，再由学习者先设计缩小后的 M3 历史与恢复语义 |
+| Downstream target | 完成一次 Codex 上下文组装对照，再由学习者设计缩小后的 M3 历史与恢复语义 |
+| Current exit condition | 学习者用自然语言、伪代码或类 C++ 说明持久事实、恢复边界、仓库失效和上下文超限行为，Agent 完成对抗性审查 |
+| Post-exit disposition | 只实现经过确认的首个 M3 薄切片，并由学习者复核控制流和失败语义 |
 
 ## Phase
 
-`review / M2 closeout and collaboration alignment`
+`design / M3 history and recovery preparation`
 
-M1 的确定性 Harness 基线保持完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C1 正确定位声明、定义和下游调用，但额外展开了返回值；C2 正确确认只有声明、没有实现。C2 Trace 同时暴露了 6 次模型请求、13 次工具调用和最终 `history_len=19` 的探索成本，作为 M3/M4 的容量与效率输入，不在 M2.2 针对 fixture 过拟合。学习者已确认 instructions、History、ToolSpec 的责任边界，以及正确性与探索效率需要分开验收；M2.2 门禁关闭。
+M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C2 Trace 暴露的上下文增长与工具预算压力继续作为 M3/M4 输入，不在 fixture 上过拟合。近期协作核对确认技术路线未偏离，但控制面设计一度从“学习者先表达”弱化为“Agent 给方案、学习者审批”；后续按 `WORKFLOW.md` 明确区分控制面、机械实现和混合切片。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 先核对近期 M2 协作中，学习者是否从控制面设计者退化成了方案审批者；按 `WORKFLOW.md` 恢复“学习者先表达设计—Agent 对抗审查—实现—学习者解释验证”的闭环，再进入 M3。
+> 新 Thread 先围绕一个具体差异问题静态对照 Codex 的上下文组装；随后由学习者先设计 M3 的持久事实、恢复边界、仓库失效和上下文超限语义，Agent 不直接开始实现。
 
 M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；当前单 Turn CLI 使用完整 History，多 Turn 的选择、容量和超限策略在 M3 决定。
 
@@ -70,6 +70,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 实现 M2.2 最小上下文组装：ModelRequest 独立携带 Agent instructions、History 和 ToolSpec；DeepSeek 使用 Provider system channel；聚焦确定性测试通过。
 - 真实 DeepSeek C++ 验证通过：C1 给出正确声明、定义和调用证据；C2 在实际搜索、读取后明确仓库缺少实现。C2 Trace 使用 6 个 Step、13 个工具调用，形成首个工具预算与上下文增长样本。
 - 学习者完成 M2.2 走查，确认 instructions、History、ToolSpec 的分层，以及回答正确性与探索效率是不同验收维度。
+- 完成 M2 协作方式核对：Provider/SDK 机械工作由 Agent 主导是合理分工；History、恢复、终止等控制面仍必须由学习者先表达设计，再由 Agent 对抗审查和落地。
 
 ## Accepted decisions
 
@@ -99,6 +100,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 一次模型响应可以产生一个有序 FunctionCallBatch；History 原子记录完整批次后，Agent 才执行任何成员。普通工具失败不取消同批后续调用，下一次 Model 请求等待整个批次完成。
 - AgentLimits 显式包含每 Turn 工具调用总预算和并行调用上限。当前 CLI 将前者暂定为 16、后者设为 1；实现拒绝大于 1 的并行配置，避免配置声称与实际能力不一致。
 - Agent 拥有稳定的代码理解 instructions，并在每个 Step 组装 ModelRequest；instructions 不进入 History，Provider adapter 只负责协议映射。该指令要求代码事实基于仓库证据、未验证内容不冒充事实、关键结论尽可能引用相对路径和行号、证据不足时说明无法确认，但不固定回答深度或格式。
+- 后续切片先分类为控制面、机械实现或混合切片：控制面由学习者先设计，机械实现由 Agent 直接完成并解释，混合切片先确认外部语义；简单批准 Agent 方案不替代控制面设计与完成后的理解复核。
 
 ## M1 incremental slices
 
