@@ -7,8 +7,8 @@ fn identity(session_id: &str) -> SessionIdentity {
     SessionIdentity::new("test-thread", session_id).unwrap()
 }
 
-#[test]
-fn agent_records_call_before_output_and_samples_again() {
+#[tokio::test]
+async fn agent_records_call_before_output_and_samples_again() {
     let question = "main 函数在哪里？";
     let arguments = r#"{"path":"src/main.rs"}"#;
     let expected_answer = "main 函数位于 src/main.rs。";
@@ -31,6 +31,7 @@ fn agent_records_call_before_output_and_samples_again() {
 
     let answer = agent
         .run_turn(question)
+        .await
         .expect("a successful tool result should continue to a final answer");
 
     assert_eq!(answer.content(), expected_answer);
@@ -114,8 +115,8 @@ fn agent_records_call_before_output_and_samples_again() {
     ));
 }
 
-#[test]
-fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
+#[tokio::test]
+async fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
     let question = "读取缺失的文件";
     let expected_answer = "无法读取指定文件，目前证据不足。";
     let model = ScriptedModel::from_responses([
@@ -136,6 +137,7 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
 
     let answer = agent
         .run_turn(question)
+        .await
         .expect("a recoverable tool failure should be returned to the model");
 
     assert_eq!(answer.content(), expected_answer);
@@ -165,8 +167,8 @@ fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
     );
 }
 
-#[test]
-fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
+#[tokio::test]
+async fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
     let repeated_provider_id = ProviderCallId::new("provider-step-local-0");
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
@@ -191,6 +193,7 @@ fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
 
     agent
         .run_turn("读取两个文件")
+        .await
         .expect("provider-local identity must not control internal uniqueness");
 
     let (_, _, history) = agent.into_parts();

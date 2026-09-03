@@ -1,0 +1,101 @@
+# agent-runtime
+
+## Quick Read
+
+- **id**: `agent-runtime`
+- **name**: Agent 确定性运行时
+- **summary**: 驱动 Model—Tool 循环，并维护生命周期、因果关系、终止预算和可审计 Trace。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行；不包含真实网络 Provider、持久化、取消、并行工具或 Subagent。
+- **entry_points**:
+  - `Agent::run_turn`
+  - `Model::sample`
+  - `Agent::trace_records`
+- **shared_with**:
+  - `bounded-repository-access`
+  - `cli-views`
+- **check_on_change**:
+  - Call 必须先于工具执行，Output 必须配回原 Call。
+  - 工具失败仍可继续，History/Model/预算失败必须明确结束 Turn。
+  - 生命周期 ID 表达归属，EventSequence 表达顺序。
+- **last_verified**: 2026-09-02
+
+## Capability Summary
+
+Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文本或工具意图。
+Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触身份生成。
+每个 Turn 使用显式模型请求预算；TraceRecord 独立记录生命周期归属和事件顺序。
+ScriptedModel 为这些行为提供离线、确定性的验证基线。
+
+## Entries
+
+| Entry | Trigger | Evidence | Notes |
+| --- | --- | --- | --- |
+| `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs:301` | 创建 Turn 并串行驱动多个 Step |
+| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs:148` | 当前实现包含 ScriptedModel |
+| `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs:441` | Trace 不回流给 Model |
+
+## Current Rules
+
+### AR-001: Agent owns the loop
+
+Agent 决定何时请求 Model、记录 Call、执行工具、记录 Output，以及继续、完成或失败 Turn；Model 和 History 不反向控制生命周期。
+
+**Evidence**: `src/agent/mod.rs:301`, `tests/m1_2_tool_loop.rs:11`
+
+### AR-002: Call/Output causality is enforced
+
+Agent 在执行工具前生成并记录内部 CallId；History 拒绝重复 Call、未知 Output 和重复 Output。ProviderCallId 只保存供应商关联，不替代内部身份。
+
+**Evidence**: `src/agent/mod.rs:386`, `src/history/mod.rs:147`, `src/history/mod.rs:157`, `tests/m1_2_tool_loop.rs:169`
+
+### AR-003: Tool failure is recoverable
+
+工具失败形成 FunctionCallOutput 并进入下一次模型请求，不直接产生 TurnFailed；History 拒绝、Model 失败和预算耗尽属于 Turn 失败。
+
+**Evidence**: `src/agent/mod.rs:409`, `tests/m1_2_tool_loop.rs:118`, `tests/m1_1_minimal_loop.rs:24`
+
+### AR-004: Every Turn has a model request budget
+
+每个 Agent 必须获得正数 `max_model_requests_per_turn`；达到上限后，在下一次 Model 请求前失败，不伪造回答，也不撤销此前真实 Call/Output。
+
+**Evidence**: `src/agent/mod.rs:24`, `src/agent/mod.rs:309`, `tests/model_request_budget.rs:35`
+
+### AR-005: Trace order and lifecycle scope are separate
+
+ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 TurnId、StepId、CallId 和 EventSequence。生命周期 ID 只表达归属，Session 内递增的 EventSequence 表达执行顺序。
+
+**Evidence**: `src/agent/mod.rs:68`, `src/agent/mod.rs:198`, `tests/lifecycle_trace.rs:6`
+
+## Impact Surface
+
+| Area | What to check | Evidence |
+| --- | --- | --- |
+| Model 契约 | 成功、工具意图和失败仍映射为既定 Turn 结果 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs` |
+| History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs`, `src/agent/mod.rs` 内部测试 |
+| 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` |
+| 生命周期 Trace | 连续 Turn 的计数重置范围和事件序号保持正确 | `tests/lifecycle_trace.rs` |
+| 真实仓库闭环 | 搜索、读取、回答仍由同一 Agent 循环驱动 | `tests/m1_3_real_repository.rs` |
+
+## Shared Rules Dependency
+
+| Shared rule | Dependency | Shared owner confirmed |
+| --- | --- | --- |
+| Repository Binding 只读边界 | Agent 只能通过 ToolExecutor 使用已经绑定的仓库能力 | yes，`bounded-repository-access` |
+| 用户/操作者视图隔离 | Agent 只提供结果与 TraceRecord，不负责混合渲染 | yes，`cli-views` |
+
+## Uncertainties
+
+- M2 会把同步 Model 请求迁移为异步等待；已验证行为语义应保持不变，但尚未实现。
+- 真实 Provider 的超时和网络错误细分尚未确认。
+- 外部 Trace 投递和持久化不属于当前能力。
+
+## Known Consumers
+
+| Consumer | Usage | Evidence |
+| --- | --- | --- |
+| CLI composition root | 组装 Model、ToolRegistry、预算和 SessionIdentity | `src/main.rs:24` |
+| 集成测试 | 验证正常、失败、预算和生命周期路径 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs`, `tests/model_request_budget.rs`, `tests/lifecycle_trace.rs` |
+
+## Archive Pointer
+
+- M1 的当前完成状态和 M2 入口决定见 `docs/STATUS.md`。

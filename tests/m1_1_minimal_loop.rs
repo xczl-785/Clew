@@ -3,8 +3,8 @@ use codebase_agent::{
     TurnError, TurnFailureKind,
 };
 
-#[test]
-fn agent_returns_the_models_final_answer() {
+#[tokio::test]
+async fn agent_returns_the_models_final_answer() {
     let question = "这个项目做什么？";
     let expected_answer = "这是一个代码理解 Agent。";
     let model = ScriptedModel::respond_with(expected_answer);
@@ -13,6 +13,7 @@ fn agent_returns_the_models_final_answer() {
 
     let answer = agent
         .run_turn(question)
+        .await
         .expect("a scripted final answer should complete the turn");
 
     assert_eq!(answer.content(), expected_answer);
@@ -21,8 +22,8 @@ fn agent_returns_the_models_final_answer() {
     assert_eq!(model.received_questions(), &[question]);
 }
 
-#[test]
-fn agent_classifies_model_failure_and_preserves_diagnostics() {
+#[tokio::test]
+async fn agent_classifies_model_failure_and_preserves_diagnostics() {
     let question = "这个项目做什么？";
     let model = ScriptedModel::fail_with(ModelError::new(
         ModelErrorKind::Unavailable,
@@ -33,6 +34,7 @@ fn agent_classifies_model_failure_and_preserves_diagnostics() {
 
     let error = agent
         .run_turn(question)
+        .await
         .expect_err("a model failure must fail the turn");
 
     assert_eq!(

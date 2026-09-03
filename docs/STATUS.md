@@ -5,27 +5,35 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m1-completed` |
+| State | `m2.1-provider-adapter-design` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | M2 真实模型接入前的 Provider、凭据、网络失败、超时和重试语义设计 |
-| Current exit condition | M1 已完成；没有仍阻塞 M1 的决定 |
-| Post-exit disposition | 保持当前确定性基线，下一工作单元从 M2 的真实 Model adapter 契约开始 |
+| Downstream target | 固定 DeepSeek Model adapter 的请求、响应、错误和超时映射，再接入真实 CLI |
+| Current exit condition | DeepSeek adapter 的供应商无关输入、确定性映射测试和网络失败边界得到实现与验证 |
+| Post-exit disposition | 增加不落盘、不回显凭据的真实 `ask` 命令，并由学习者使用自己的 key 验证 |
 
 ## Phase
 
-`completed / M1 deterministic harness`
+`implementation / M2.1 provider adapter`
 
-M1 已离线、确定性地跑通 `search_text -> read_file -> answer`。路径边界、Call/Output 因果关系、工具失败继续、模型请求预算、Thread/Session/Turn/Step 生命周期身份和独立事件顺序均有自动化证据；`ask` 与 `trace` 视图保持隔离。
+M1 的确定性 Harness 基线保持完成。M2 已确认首个 Provider、客户端与凭据边界，并把同步 Model 契约迁移为异步边界；接下来用确定性测试固定 DeepSeek adapter，真实调用不能取代 ScriptedModel 的确定性证据。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 在进入 M2 实现前，先确定首个真实 Provider 的认证方式，并设计网络错误、超时和重试语义；在该决定完成前保持 Model 契约和确定性测试基线不变。
+> 为三个只读工具建立供应商无关的 ToolSpec，并固定 History 到 DeepSeek 请求、DeepSeek 响应到 ModelResponse 以及网络失败到 ModelError 的确定性映射；同时单独确定请求超时，不增加自动重试。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
 TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness 主线语义；内存记录与 CLI JSONL 是 M1 的验证载体。外部 TraceSink、文件/异步投递、OpenTelemetry 和投递失败策略属于可替换基础设施，当前没有第二个真实消费者，不作为 M1 门禁。
+
+## M2 entry findings
+
+- OpenAI 的 ChatGPT/Codex 账号登录不是独立应用调用 OpenAI API 的通用凭据；API key 和 API 计费需要单独建立。当前不读取或复用 Codex 的登录状态。
+- 学习者已确认可以随时创建并使用 DeepSeek API key；DeepSeek 是首个真实 Provider。
+- DeepSeek thinking mode 携带工具时要求后续请求完整回传供应商 `reasoning_content`。当前通用 History 不保存该内容；学习者已确认首版显式关闭 thinking，不引入 Model adapter 私有协议续接状态。
+- `.env` 与 `.env.*` 已被忽略；尚未向仓库写入任何凭据或 Provider 配置。
+- 学习者已确认使用 `genai` 作为传输和供应商协议库，从 `DEEPSEEK_API_KEY` 读取凭据，应用不写入、不回显 key，首版不自动重试。`genai` 与 `dotenvy` 依赖已经锁定，但真实 adapter 尚未实现。
 
 ## Completed
 
@@ -48,6 +56,8 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 在真实 Rust fixture 上跑通 `search_text -> read_file -> answer`，并增加输出互斥的 `ask` 与 JSONL `trace` 命令。
 - 实现 ThreadId、SessionId、TurnId、StepId、EventSequence 和 TraceRecord；正常与失败路径证明 ID 表达归属、事件序号表达顺序。
 - 完成 M1 可靠性门禁；将外部 Trace 投递明确归为后续基础设施，而不是当前 Harness 语义。
+- 建立按已实现用户能力组织的 capability 文档入口，并接入项目文档阅读路径。
+- 将 Model、Agent、CLI 和确定性测试迁移为异步调用边界，为真实网络 Model 做准备；迁移后的完整回归测试通过。
 
 ## Accepted decisions
 
@@ -70,7 +80,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - Repository Binding 创建时规范化一个必须存在的目录；工具路径必须相对且不含 `..`，符号链接解析后仍须位于根内。根内链接允许，根外链接拒绝，不存在目标返回 `NotFound`。
 - M1 路径安全不覆盖对抗性并发替换路径组件的 TOCTOU；扩大到主动恶意仓库前需改用目录句柄或 capability 访问。
 - 从 M1.3 开始提供 `ask` 和 `trace` 两个独立命令视图：用户视图不显示 Trace，操作者视图不回显问题、工具正文、最终回答或模型诊断；M1 中二者分别运行同一确定性场景。
-- ThreadId/SessionId 由 composition root 提供；Agent 在 Session 内生成 TurnId 和 EventSequence，在每个 Turn 内生成 StepId。生命周期 ID 表达归属，EventSequence 表达事件顺序。
+- ThreadId/SessionId 由创建或恢复 Agent 生命周期的 composition root 或后续管理器提供，不是由用户、Model 或远程 Provider 生成；Agent 在 Session 内生成 TurnId 和 EventSequence，在每个 Turn 内生成 StepId。生命周期 ID 表达归属，EventSequence 表达事件顺序。
 - Trace 的事件语义和生命周期归属是 Harness 主线；外部 TraceSink 只是可替换输出基础设施，在出现真实消费者前不为它建立 M1 抽象和失败策略。
 
 ## M1 incremental slices
@@ -105,6 +115,11 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M1.4b 生命周期 ID 语义 | `accepted` | 无 | Thread/Session 由上层提供；Turn/Step/Call 由 Agent 生成；事件顺序独立表达 |
 | M1.4b 生命周期 ID 实现 | `accepted` | 无 | 生命周期聚焦测试与完整回归通过；学习者确认作用域语义 |
 | M1.4c 外部 Trace 投递 | `deferred` | 无 | 它是基础设施而非 Harness 主线；出现文件、OpenTelemetry 等真实消费者时再决定接口和失败策略 |
+| M2.0 首个 Provider 认证路径 | `accepted` | 无 | 学习者确认可创建并使用 DeepSeek API key；OpenAI 账号登录不作为 API 凭据 |
+| M2.0 客户端与凭据边界 | `accepted` | 无 | 使用 `genai`；用户通过进程环境或被忽略的本地环境文件保存 key，应用不写入、不回显凭据 |
+| M2.0 thinking 协议状态 | `accepted` | 无 | 首版显式关闭 thinking，不在通用 History 之外建立供应商续接状态 |
+| M2.0 重试语义 | `accepted` | 无 | 首版不自动重试；每次 Agent 模型请求只触发一次 Provider 请求 |
+| M2.1 请求超时 | `awaiting-decision` | 真实网络调用 | 在发出首个真实请求前固定显式超时及错误分类 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 
@@ -121,7 +136,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | 历史是否立即写入 JSONL | 第一版内存，M3 再持久化 | M1.2 History 设计 |
 | `search_text` 使用库还是调用 `rg` | 第一版库实现，后续把 `rg` 作为适配器 | M1.3 工具设计 |
 | 符号链接全部拒绝还是解析后复验 | 优先解析后复验，但必须先固定跨平台反例 | M1.3 repository 设计 |
-| DeepSeek、OpenAI 登录或 API 接入 | M1 全程离线；真实 Provider 属于后续里程碑 | M2 |
+| OpenAI API 接入 | 当前只有账号登录，不能作为独立 Harness 的 API 凭据；以后具备独立 API key 和计费时再进入 | M2 后续 Provider |
 | 外部 TraceSink、OpenTelemetry 和投递失败策略 | 保留内存 TraceRecord 为 Harness 事实；出现第二个真实输出目标时再增加薄适配器 | M3 或产品化观测需求出现时 |
 
 本文件只保存仍会影响下一动作的过程事实。决定被接受后，应写回对应稳定文档；过期状态直接替换，不追加聊天式历史。

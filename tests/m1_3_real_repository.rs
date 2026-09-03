@@ -6,8 +6,8 @@ use codebase_agent::{
 };
 use serde_json::Value;
 
-#[test]
-fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
+#[tokio::test]
+async fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
     let question = "这个程序的可执行入口在哪里，它直接调用哪个函数？";
     let answer = "可执行入口是 src/main.rs:5 的 main；它在 src/main.rs:7 直接调用 app::run()。";
     let model = ScriptedModel::from_responses([
@@ -29,7 +29,7 @@ fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
     let identity = SessionIdentity::new("r1-thread", "r1-test-session").unwrap();
     let mut agent = Agent::with_tool_executor(model, tools, AgentLimits::new(3).unwrap(), identity);
 
-    let result = agent.run_turn(question).expect("R1 should complete");
+    let result = agent.run_turn(question).await.expect("R1 should complete");
 
     assert_eq!(result.content(), answer);
     let tool_finishes = agent

@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::future::Future;
 
 use crate::history::{HistoryEntry, ProviderCallId};
 
@@ -106,7 +107,10 @@ impl ModelResponse {
 }
 
 pub trait Model {
-    fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError>;
+    fn sample(
+        &mut self,
+        request: ModelRequest,
+    ) -> impl Future<Output = Result<ModelResponse, ModelError>> + Send;
 }
 
 pub struct ScriptedModel {
@@ -146,7 +150,7 @@ impl ScriptedModel {
 }
 
 impl Model for ScriptedModel {
-    fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.received_questions.push(request.question().to_owned());
         self.received_requests.push(request);
 

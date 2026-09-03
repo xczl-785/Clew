@@ -13,6 +13,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 - 第一次了解项目：继续阅读 [Mission](docs/MISSION.md)，再查看 [Current Status](docs/STATUS.md)。
 - Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
+- 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。

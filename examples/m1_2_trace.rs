@@ -3,7 +3,8 @@ use codebase_agent::{
     SessionIdentity, ToolCallIntent, ToolResult,
 };
 
-fn main() {
+#[tokio::main]
+async fn main() {
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("scripted-call-missing-file"),
@@ -21,7 +22,7 @@ fn main() {
         identity,
     );
 
-    let result = agent.run_turn("读取缺失的文件");
+    let result = agent.run_turn("读取缺失的文件").await;
 
     for record in agent.trace_records() {
         println!("{record:?}");

@@ -298,7 +298,10 @@ where
         }
     }
 
-    pub fn run_turn(&mut self, question: impl Into<String>) -> Result<FinalAnswer, TurnError> {
+    pub async fn run_turn(
+        &mut self,
+        question: impl Into<String>,
+    ) -> Result<FinalAnswer, TurnError> {
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
@@ -340,7 +343,7 @@ where
                 },
             );
 
-            let response = match self.model.sample(request) {
+            let response = match self.model.sample(request).await {
                 Ok(response) => response,
                 Err(error) => {
                     let (kind, diagnostic) = error.into_parts();
@@ -508,8 +511,8 @@ mod tests {
     use crate::model::{ModelResponse, ScriptedModel, ToolCallIntent};
     use crate::tools::{ScriptedTool, ToolResult};
 
-    #[test]
-    fn history_rejection_fails_closed_before_the_tool_runs() {
+    #[tokio::test]
+    async fn history_rejection_fails_closed_before_the_tool_runs() {
         let mut history = InMemoryHistory::new();
         history
             .append_call(FunctionCall::new(
@@ -539,6 +542,7 @@ mod tests {
 
         let error = agent
             .run_turn("触发重复 CallId")
+            .await
             .expect_err("History rejection must fail the turn");
 
         assert_eq!(

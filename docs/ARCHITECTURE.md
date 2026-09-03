@@ -132,7 +132,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 模型协议转换和供应商调用身份 | model |
 | Call/Output 历史关系 | history |
 | 执行事件的产生顺序 | agent |
-| ThreadId/SessionId 的提供 | 创建或恢复相应生命周期的 composition root；Agent 只校验并持有 |
+| ThreadId/SessionId 的提供 | 创建或恢复相应生命周期的 composition root 或后续生命周期管理器；不是用户、Model 或远程 Provider，Agent 只校验并持有 |
 | TurnId/StepId/EventSequence 的生成 | agent；分别按 Session、Turn、Session 作用域递增 |
 | CLI 表现 | interface |
 

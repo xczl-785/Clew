@@ -12,8 +12,8 @@ fn tool_call(provider_id: &str) -> ModelResponse {
     ))
 }
 
-#[test]
-fn a_final_answer_on_the_last_allowed_model_request_completes_the_turn() {
+#[tokio::test]
+async fn a_final_answer_on_the_last_allowed_model_request_completes_the_turn() {
     let model = ScriptedModel::from_responses([
         tool_call("provider-call-1"),
         ModelResponse::final_text("done"),
@@ -25,14 +25,15 @@ fn a_final_answer_on_the_last_allowed_model_request_completes_the_turn() {
 
     let answer = agent
         .run_turn("finish exactly at the limit")
+        .await
         .expect("the last allowed model request may complete normally");
 
     assert_eq!(answer.content(), "done");
     assert_eq!(agent.into_model().received_requests().len(), 2);
 }
 
-#[test]
-fn exceeding_the_budget_fails_before_another_model_request() {
+#[tokio::test]
+async fn exceeding_the_budget_fails_before_another_model_request() {
     let model = ScriptedModel::from_responses([
         tool_call("provider-call-1"),
         tool_call("provider-call-2"),
@@ -45,6 +46,7 @@ fn exceeding_the_budget_fails_before_another_model_request() {
 
     let error = agent
         .run_turn("keep calling tools")
+        .await
         .expect_err("a third model request must not start");
 
     assert_eq!(

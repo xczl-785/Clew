@@ -21,6 +21,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md) |
 | 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
+| 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
 | 设计或检查测试代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
 | 与 Codex 对照或判断两个工程的关系 | [docs/CODEX_RELATIONSHIP.md](docs/CODEX_RELATIONSHIP.md) |
 
@@ -40,11 +41,12 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 - 先固定一个具体场景、预期事件序列和失败结果，再定义最小接口和实现。
 - 关键控制面可以借助 AI 编写，但生命周期、状态所有权、路径安全、Call/Output 顺序、循环终止和测试含义必须能由学习者解释和确认。
 - Cargo 工程建立后，行为修改应先运行相关最小测试，并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
-- 当前没有 Cargo 工程。纯文档和 fixture 内容变更只做静态检查，不为此编译仓库。
+- 纯文档和 fixture 内容变更只做静态检查，不为此额外运行 Cargo；行为代码变更按上一条执行相关测试和格式化。
 
 ## 文档维护
 
 - 稳定目标写入 `MISSION.md`，可测试语义写入 `BEHAVIOR_CONTRACT.md`，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
+- 当前已实现、可从入口验证的能力及其影响面写入 `docs/capabilities/`；能力文档不取代行为契约、架构或当前状态。
 - 当前阶段、当前动作、门禁和开放决定只写入 `STATUS.md`。
 - 不在 `AGENTS.md`、README 和稳定文档中复制当前状态；使用链接指向唯一事实来源。
 - 只有出现多个需要长期追踪的已接受决定时才建立 ADR 目录。

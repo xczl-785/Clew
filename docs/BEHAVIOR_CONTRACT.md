@@ -38,7 +38,7 @@ Question：需要通过代码证据回答的问题
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
 - **Repository Binding**：当前 Session 允许读取的规范化仓库根目录和访问上限。
 
-ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并且不得为空；Agent 在 Session 内生成单调递增的 TurnId，在每个 Turn 内从 1 开始生成 StepId。CallId 继续由 Agent 在 Session 运行范围内生成。任何单独 ID 都不被解释为全局事件顺序。
+ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并且不得为空；这里的“上层”是创建 Agent 的 composition root 或后续生命周期管理器，不是用户、Model 或远程 Provider。Agent 校验并持有这两个身份，在 Session 内生成单调递增的 TurnId，在每个 Turn 内从 1 开始生成 StepId。CallId 继续由 Agent 在 Session 运行范围内生成。任何单独 ID 都不被解释为全局事件顺序。
 
 ## Normal turn loop
 

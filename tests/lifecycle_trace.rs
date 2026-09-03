@@ -2,8 +2,8 @@ use codebase_agent::{
     Agent, AgentLimits, ModelResponse, ScriptedModel, SessionIdentity, TraceEvent,
 };
 
-#[test]
-fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes() {
+#[tokio::test]
+async fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes() {
     let model = ScriptedModel::from_responses([
         ModelResponse::final_text("first"),
         ModelResponse::final_text("second"),
@@ -11,7 +11,7 @@ fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes(
     let identity = SessionIdentity::new("thread-alpha", "session-one").unwrap();
     let mut agent = Agent::new(model, AgentLimits::new(1).unwrap(), identity);
 
-    agent.run_turn("first question").unwrap();
+    agent.run_turn("first question").await.unwrap();
     let first = agent.trace_records();
     assert_eq!(
         first
@@ -31,7 +31,7 @@ fn trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes(
     assert_eq!(first[3].step_id(), None);
     assert!(matches!(first[3].event(), TraceEvent::TurnCompleted));
 
-    agent.run_turn("second question").unwrap();
+    agent.run_turn("second question").await.unwrap();
     let second = agent.trace_records();
     assert_eq!(
         second

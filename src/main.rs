@@ -11,8 +11,9 @@ const R1_QUESTION: &str = "这个程序的可执行入口在哪里，它直接�
 const R1_ANSWER: &str =
     "可执行入口是 src/main.rs:5 的 main；它在 src/main.rs:7 直接调用 app::run()。";
 
-fn main() -> ExitCode {
-    match run() {
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -21,7 +22,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
+async fn run() -> Result<(), String> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     if arguments.len() < 4 || arguments[1] != "--repo" {
         return Err(
@@ -57,7 +58,7 @@ fn run() -> Result<(), String> {
     let identity = SessionIdentity::new("m1-r1-thread", "m1-r1-session")
         .expect("the fixed R1 lifecycle identity must be valid");
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity);
-    let result = agent.run_turn(question);
+    let result = agent.run_turn(question).await;
 
     match view {
         "ask" => match result {
