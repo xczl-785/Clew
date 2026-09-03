@@ -70,12 +70,16 @@ M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺
 - 运行时参数解析与校验；
 - 非致命失败反馈；
 - 一次 Provider 响应中的多工具调用批次，并以并行上限 1 串行执行；
-- 有界 Prompt 和工具结果；
-- 最终回答的证据格式约束。
+- 由 Agent 将稳定 instructions、模型可见 History 和当前 ToolSpec 组装为每个 Step 的 ModelRequest；
+- instructions 与 History 分离，由 Provider adapter 映射为供应商的 system message；
+- 保持工具结果的硬上限；第一版单 Turn 发送完整 History，整体 Token 预算和裁剪策略留到 M3；
+- 基于仓库证据回答的最低原则，不强制固定回答层级或逐句引用格式。
 
 完成标准：同一二进制通过 `--repo` 回答至少两个不同语言仓库的问题。
 
 真实模型接入前必须单独决定 API key 管理、网络错误、超时和重试语义。
+
+M2 只建立明确的上下文组装点，不实现自动压缩或通用 ContextManager。History 是已经发生的事实；ModelRequest 中的上下文是某个 Step 实际看到的投影。当前单 Turn CLI 可以发送完整 History，多 Turn 后的选择和容量策略在 M3 决定。
 
 ## Milestone 3：历史与恢复
 
@@ -84,6 +88,8 @@ M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺
 - 退出后恢复 Thread，创建新的 Session；
 - 仓库移动或消失时给出明确错误；
 - 不恢复旧文件句柄或异步任务。
+- 固定持久 History 与模型可见上下文投影的边界，并为上下文超限定义简单、确定性的处理；
+- 不在本阶段实现自动摘要、Fork、Revert、文件 checkpoint 或多分支历史。
 
 完成标准：能够证明恢复的是事实和绑定描述，不是旧运行现场。
 
@@ -98,7 +104,15 @@ M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺
 
 完成标准：核心 Turn/Step 循环不依赖任何特定仓库或适配器。
 
-## Milestone 5：取消与并行
+前三项是当前实践主线的压力测试。第四项不是预定交付物：只有 Trace 和回答质量证明三个基础工具已成为具体瓶颈时，才实现一个最小适配器。完成本里程碑后先做阶段复盘，不自动进入后续扩展。
+
+## 当前必修主线与未来研究候选
+
+当前实践主线到 M4 的真实仓库压力测试为止：M2 验证真实模型和上下文组装，M3 验证历史事实与新 Session 恢复，M4 验证最小 Harness 能否迁移到真实仓库。每个里程碑完成后，围绕一个具体差异问题静态对照 Codex，而不是复制其模块结构。
+
+取消、真正的并行工具和 Subagent 不属于当前主线。它们保留为学习相应 Codex 机制后的独立研究候选；后续 Agent 不得仅因编号存在就自动实施 M5 或 M6。
+
+## Future study 5：取消与并行
 
 先实现取消传播，再允许多个只读工具并行：
 
@@ -108,7 +122,7 @@ M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺
 - 不依赖完成顺序；
 - 输出上限在并行下仍成立。
 
-## Milestone 6：Subagent
+## Future study 6：Subagent
 
 最后加入：
 

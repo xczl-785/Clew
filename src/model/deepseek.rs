@@ -197,7 +197,9 @@ fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
                 .with_schema(spec.parameters().clone())
         })
         .collect::<Vec<_>>();
-    Ok(ChatRequest::from_messages(messages).with_tools(tools))
+    Ok(ChatRequest::from_messages(messages)
+        .with_system(request.instructions())
+        .with_tools(tools))
 }
 
 struct ProviderTurn {
@@ -351,6 +353,7 @@ mod tests {
         let first_call_id = CallId::new(7);
         let second_call_id = CallId::new(8);
         ModelRequest::new(
+            "system instructions".to_owned(),
             vec![
                 HistoryEntry::UserMessage("inspect it".to_owned()),
                 HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![
@@ -393,6 +396,7 @@ mod tests {
         let request = to_genai_request(&request_with_tool_history()).unwrap();
         let value = serde_json::to_value(request).unwrap();
 
+        assert_eq!(value["system"], "system instructions");
         assert_eq!(value["messages"][0]["role"], "User");
         assert_eq!(value["messages"][1]["role"], "Assistant");
         assert_eq!(

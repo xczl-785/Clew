@@ -19,6 +19,7 @@
 - Thread、Session、Turn 和 Step 的生命周期；
 - `run_turn` 主循环；
 - StepContext 捕获；
+- 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
 - 继续、完成、失败和以后取消的判断；
 - 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
 - 每个 Turn 的工具调用总预算，以及批次进入前的原子准入检查；
@@ -61,6 +62,7 @@
 拥有：
 
 - 模型请求和响应的内部契约；
+- 将供应商无关 instructions 保持为 ModelRequest 的独立字段；
 - ScriptedModel；
 - 后续真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
@@ -82,7 +84,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 第一版内存历史；
 - 后续 JSONL 或其他持久化适配。
 
-历史格式不能反向控制 Agent 生命周期。
+历史格式不能反向控制 Agent 生命周期，也不拥有某次模型请求的上下文选择策略。
 
 ### `src/interface/`
 
@@ -136,6 +138,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | ProviderCallId 的捕获与协议回传 | model |
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
 | 工具身份、Schema 和 Handler | tools |
+| 稳定 Agent instructions 与当前 ModelRequest 的组装 | agent |
+| 对话、Call 和 Output 的完整事实 | history |
 | 模型协议转换和供应商调用身份 | model |
 | 模型失败大类、协议原因码与原始诊断 | model；Agent 只把安全大类和原因码投影到 Trace |
 | Provider 连接/读取空闲超时 | model adapter |
@@ -169,5 +173,6 @@ CodebaseAgent 不加入 Codex workspace：
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - TUI、Desktop、IDE 或 Server；
 - 大于 1 的并行工具调度、取消和 Subagent。
+- 多 Turn 的上下文预算、选择、裁剪和摘要策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

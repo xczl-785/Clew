@@ -5,23 +5,25 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m2.2-answer-evidence-contract` |
+| State | `m2-process-alignment-review` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 固定供应商无关的回答范围、证据引用和证据不足语义，再验证第二种语言仓库 |
-| Current exit condition | 学习者确认回答契约；确定性场景能区分有证据结论、推断和证据不足，并保持真实 DeepSeek 闭环 |
-| Post-exit disposition | 实现最小 Agent 指令与验收场景，然后在 C++ fixture 上完成 M2 的第二语言验证 |
+| Downstream target | 核对近期协作是否仍符合学习者负责控制面设计、Agent 负责对抗审查与 Rust 落地的约定 |
+| Current exit condition | 明确哪些参与减少属于合理的 Provider 机械工作，哪些属于学习设计环节被弱化，并确认后续纠偏方式 |
+| Post-exit disposition | 完成一次 Codex 上下文组装对照，再由学习者先设计缩小后的 M3 历史与恢复语义 |
 
 ## Phase
 
-`design / M2.2 answer evidence contract`
+`review / M2 closeout and collaboration alignment`
 
-M1 的确定性 Harness 基线保持完成。DeepSeek adapter 已通过离线回归和真实 Rust fixture 的四 Step 工具闭环；其中一次响应包含两个工具调用，批次原子记录、串行执行、ProviderCallId 回传和最终回答均成功。真实调用只证明 Provider 兼容性，ScriptedModel 和纯映射测试继续承担确定性证据。
+M1 的确定性 Harness 基线保持完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C1 正确定位声明、定义和下游调用，但额外展开了返回值；C2 正确确认只有声明、没有实现。C2 Trace 同时暴露了 6 次模型请求、13 次工具调用和最终 `history_len=19` 的探索成本，作为 M3/M4 的容量与效率输入，不在 M2.2 针对 fixture 过拟合。学习者已确认 instructions、History、ToolSpec 的责任边界，以及正确性与探索效率需要分开验收；M2.2 门禁关闭。
 
 ## Current action
 
 当前唯一推荐动作是：
 
-> 以已完成的 Rust fixture 回答为样本，由学习者确认三项供应商无关语义：回答应直接覆盖问题到什么范围、事实如何绑定文件/行号证据、证据不足时必须怎样表达。确认后再实现最小 Agent 指令与确定性验收。
+> 先核对近期 M2 协作中，学习者是否从控制面设计者退化成了方案审批者；按 `WORKFLOW.md` 恢复“学习者先表达设计—Agent 对抗审查—实现—学习者解释验证”的闭环，再进入 M3。
+
+M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；当前单 Turn CLI 使用完整 History，多 Turn 的选择、容量和超限策略在 M3 决定。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
@@ -64,6 +66,10 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 增加 15 秒连接超时、300 秒读取空闲超时、30 秒等待阈值和 300 秒 Harness 请求期限；等待阈值与期限分别形成 Trace 和稳定错误分类。
 - 增加 `ask|trace --provider deepseek [--model ...] --repo ...` 入口；凭据只从进程环境或被忽略的 `.env.local` 读取。
 - 真实 DeepSeek Trace 已在 Rust fixture 上完成四个 Model Step、四个工具调用和最终回答；Step 2 的两个调用验证了 ToolCallBatch 原子记录、Provider 顺序串行执行及全部 Output 完成后再采样。
+- 调整实践路线：当前必修主线止于 M4 真实仓库压力测试；取消、真正并行和 Subagent 改为学习相应 Codex 机制后再开启的未来研究候选。
+- 实现 M2.2 最小上下文组装：ModelRequest 独立携带 Agent instructions、History 和 ToolSpec；DeepSeek 使用 Provider system channel；聚焦确定性测试通过。
+- 真实 DeepSeek C++ 验证通过：C1 给出正确声明、定义和调用证据；C2 在实际搜索、读取后明确仓库缺少实现。C2 Trace 使用 6 个 Step、13 个工具调用，形成首个工具预算与上下文增长样本。
+- 学习者完成 M2.2 走查，确认 instructions、History、ToolSpec 的分层，以及回答正确性与探索效率是不同验收维度。
 
 ## Accepted decisions
 
@@ -92,6 +98,7 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - M2.1 的 DeepSeek CLI 默认模型为 `deepseek-v4-flash`，允许显式 `--model` 覆盖；首版仍关闭 thinking 且不自动重试。
 - 一次模型响应可以产生一个有序 FunctionCallBatch；History 原子记录完整批次后，Agent 才执行任何成员。普通工具失败不取消同批后续调用，下一次 Model 请求等待整个批次完成。
 - AgentLimits 显式包含每 Turn 工具调用总预算和并行调用上限。当前 CLI 将前者暂定为 16、后者设为 1；实现拒绝大于 1 的并行配置，避免配置声称与实际能力不一致。
+- Agent 拥有稳定的代码理解 instructions，并在每个 Step 组装 ModelRequest；instructions 不进入 History，Provider adapter 只负责协议映射。该指令要求代码事实基于仓库证据、未验证内容不冒充事实、关键结论尽可能引用相对路径和行号、证据不足时说明无法确认，但不固定回答深度或格式。
 
 ## M1 incremental slices
 
@@ -133,7 +140,7 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M2.1 Provider 映射实现 | `accepted` | 无 | ToolSpec、History、ProviderCallId、流式响应和错误分类的确定性测试及完整离线回归通过 |
 | M2.1 多工具调用批次 | `accepted` | 无 | 批次原子写入、Provider 顺序串行执行、失败继续、预算整批拒绝和 DeepSeek 协议重建测试通过 |
 | M2.1 真实 DeepSeek 闭环 | `accepted` | 无 | Rust fixture 上真实 `trace` 完成多工具 Model—Tools—Model 闭环，真实 `ask` 返回与仓库一致的入口和直接调用关系 |
-| M2.2 回答证据契约 | `awaiting-design` | M2.2 实现 | 学习者确认回答范围、文件/行号证据形式和证据不足表达 |
+| M2.2 最小依据回答与上下文组装 | `accepted` | 无 | 确定性组装/映射测试和 C++ C1/C2 真实验证已通过；学习者已完成上下文组装、软指令边界及正确性/效率走查 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 
@@ -152,8 +159,9 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | 符号链接全部拒绝还是解析后复验 | 优先解析后复验，但必须先固定跨平台反例 | M1.3 repository 设计 |
 | OpenAI API 接入 | 当前只有账号登录，不能作为独立 Harness 的 API 凭据；以后具备独立 API key 和计费时再进入 | M2 后续 Provider |
 | 外部 TraceSink、OpenTelemetry 和投递失败策略 | 保留内存 TraceRecord 为 Harness 事实；出现第二个真实输出目标时再增加薄适配器 | M3 或产品化观测需求出现时 |
-| Provider 实时活性与恢复策略 | 当前依赖底层 read timeout、Harness 总期限和 Turn 结束后可读的内存 Trace；后续补充响应头/keepalive/首个语义事件的分阶段观测、实时 Trace 投递、用户取消、基于实测分位数调参，以及仅针对暂时性错误的有界退避重试 | M5 取消机制之前，或真实 Provider 验证证明当前信息不足时提前 |
-| 工具调用总预算初值 | CLI 当前显式使用 16，只是防止单次/多次模型响应扇出失控的 M2 验证值；根据真实仓库任务的调用分布、上下文成本和失败轨迹重新校准，不得把 16 当成无依据的长期默认值 | 获得一批真实 Provider 运行样本后，最迟在 M4 大仓库验证时 |
-| 工具并行执行 | 已建立 `max_parallel_tool_calls` 配置和按上限分组的调度边界，当前只接受 1；大于 1 前需先增加取消传播、工具并发安全分类、异步/可重入执行边界、结果按模型顺序提交及竞态测试 | M5 |
+| Provider 实时活性与恢复策略 | 当前依赖底层 read timeout、Harness 总期限和 Turn 结束后可读的内存 Trace；后续补充响应头/keepalive/首个语义事件的分阶段观测、实时 Trace 投递、用户取消、基于实测分位数调参，以及仅针对暂时性错误的有界退避重试 | 若未来启动取消专题，或真实 Provider 验证证明当前信息不足时提前 |
+| 工具调用总预算初值 | CLI 当前显式使用 16，只是防止单次/多次模型响应扇出失控的 M2 验证值；C++ C2 的一次真实 Trace 已使用 13 次工具调用和 6 次模型请求，样本不足以校准长期默认值，但证明 16 对证据不足探索并不宽裕 | 获得一批真实 Provider 运行样本后，最迟在 M4 大仓库验证时 |
+| 工具并行执行 | 已建立 `max_parallel_tool_calls` 配置和按上限分组的调度边界，当前只接受 1；大于 1 前需先增加取消传播、工具并发安全分类、异步/可重入执行边界、结果按模型顺序提交及竞态测试 | Future study 5，仅在学习目标主动开启时 |
+| 多 Turn 上下文管理 | 当前 ModelRequest 使用完整内存 History；M2 不实现整体 Token 预算、裁剪或摘要。持久化 History 与模型可见投影必须保持不同事实边界 | M3 历史与恢复设计 |
 
 本文件只保存仍会影响下一动作的过程事实。决定被接受后，应写回对应稳定文档；过期状态直接替换，不追加聊天式历史。

@@ -6,7 +6,7 @@ use codebase_agent::{
 };
 
 #[tokio::test]
-async fn agent_supplies_the_same_repository_tool_view_to_each_model_step() {
+async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step() {
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(
             ProviderCallId::new("provider-call-1"),
@@ -27,7 +27,12 @@ async fn agent_supplies_the_same_repository_tool_view_to_each_model_step() {
     let model = agent.into_model();
     let requests = model.received_requests();
     assert_eq!(requests.len(), 2);
+    let instructions = requests[0].instructions();
+    assert!(instructions.contains("仓库证据"));
+    assert!(instructions.contains("未验证"));
+    assert!(instructions.contains("相对文件路径和行号"));
     for request in requests {
+        assert_eq!(request.instructions(), instructions);
         let names = request
             .tools()
             .iter()

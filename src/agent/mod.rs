@@ -8,6 +8,8 @@ use crate::model::{
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
 
+const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalAnswer {
     content: String,
@@ -431,6 +433,7 @@ where
             }
 
             let request = ModelRequest::new(
+                CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
                 self.history.entries().to_vec(),
                 self.tool_executor.specifications(),
             );

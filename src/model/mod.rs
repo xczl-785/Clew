@@ -149,13 +149,26 @@ impl ToolCallBatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
+    instructions: String,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
 }
 
 impl ModelRequest {
-    pub(crate) fn new(history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
-        Self { history, tools }
+    pub(crate) fn new(
+        instructions: String,
+        history: Vec<HistoryEntry>,
+        tools: Vec<ToolSpec>,
+    ) -> Self {
+        Self {
+            instructions,
+            history,
+            tools,
+        }
+    }
+
+    pub fn instructions(&self) -> &str {
+        &self.instructions
     }
 
     pub fn question(&self) -> &str {

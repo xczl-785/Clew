@@ -34,6 +34,7 @@ Question：需要通过代码证据回答的问题
 - **Session**：Thread 在当前进程中的运行体，持有 Repository Binding、模型和工具服务。
 - **Turn**：一个用户问题从开始到完成、失败或取消的执行边界。
 - **Step**：Turn 内一次模型采样使用的稳定请求快照。
+- **ModelRequest**：某个 Step 实际交给 Model 的上下文投影，由稳定 Agent instructions、当前完整 History 和当前 ToolSpec 组成；它不是另一份持久 History。
 - **FunctionCallBatch**：一次模型响应中按 Provider 顺序产生的非空 FunctionCall 集合，在 History 中对应一条助手工具调用消息。
 - **FunctionCall**：批次内一个结构化工具意图；同时保存 Agent 分配的内部 `call_id` 和模型适配器提供的 `provider_call_id`。
 - **FunctionCallOutput**：工具执行、拒绝或失败后返回的结构化结果。
@@ -48,7 +49,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
   ↓
 捕获 StepContext
   ↓
-组装历史、工具说明和当前仓库信息
+组装 Agent instructions、历史和工具说明
   ↓
 请求 Model
   ├─ 最终回答且无待处理调用 → 完成 Turn
@@ -68,7 +69,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 ## Required invariants
 
 1. 一个用户问题启动一个 Turn；一个 Turn 可以有多个 Step。
-2. 每个 Step 使用稳定的模型设置、工具视图和 Repository Binding。
+2. 每个 Step 使用稳定的 Agent instructions、模型设置、工具视图和 Repository Binding；instructions 不写入 History，由 Model adapter 映射为供应商 system message。
 3. 同一模型响应中的 FunctionCall 必须保持为一个有序批次；整个批次成功写入 History 后，才可执行其中任何工具。
 4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
 5. 内部 `call_id` 由 Agent 在接受工具意图后、记录 Call 前生成；History 只校验和保存该身份，工具不生成或改写它。
@@ -77,11 +78,13 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 8. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
 9. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
 10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
-11. 最终事实性结论必须来自本 Turn 获得的仓库证据，或明确标记为背景知识/推断。
+11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
 12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 14. 每个 Turn 必须由 Agent 配置正数的 `max_model_requests_per_turn` 和 `max_tool_calls_per_turn`；一次 `Model::sample` 计为一次模型请求，模型返回的每个 FunctionCall 计为一次工具调用。批次会让工具总数超限时，整个批次在分配 CallId 和执行工具前被拒绝。
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
+
+M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边界。当前单 Turn CLI 将完整 History 交给每个后续 Step，尚不实现整体 Token 预算、裁剪、自动摘要或通用 ContextManager；多 Turn 后的模型可见投影与超限处理在 M3 决定。
 
 ## First-version tools
 
@@ -160,7 +163,7 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 
 确定性 fixture 的文件树、问题、标准答案和正常事件剧本见 [fixture repositories](../tests/fixtures/repositories/README.md)。该文件提供测试输入，不取代本节的稳定验收语义。
 
-1. 搜索候选、读取精确范围、输出带路径和行号的答案。
+1. 搜索候选、读取精确范围，并让关键结论尽可能带相对路径和行号。
 2. 模型请求不存在路径，收到错误后修正。
 3. 模型请求未知工具，Registry 拒绝且没有外部读取。
 4. `../secret.txt`、仓库外绝对路径和符号链接逃逸均被阻止。

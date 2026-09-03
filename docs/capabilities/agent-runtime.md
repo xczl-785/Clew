@@ -4,8 +4,8 @@
 
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
-- **summary**: 驱动 Model—Tool 循环，并维护生命周期、因果关系、终止预算和可审计 Trace。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、工具调用批次、模型/工具预算及可选模型请求期限；并行配置当前只接受 1，不包含真正的并发执行、取消或 Subagent。
+- **summary**: 驱动 Model—Tool 循环，组装每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算和可审计 Trace。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、完整内存 History 与 ToolSpec 的请求组装、工具调用批次、模型/工具预算及可选模型请求期限；不包含多 Turn 上下文选择、压缩、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -27,14 +27,15 @@ Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触�
 ScriptedModel 为这些行为提供离线、确定性的验证基线。
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
+Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。
 
 ## Entries
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
-| `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs:301` | 创建 Turn 并串行驱动多个 Step |
-| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs:148` | 当前实现包含 ScriptedModel |
-| `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs:441` | Trace 不回流给 Model |
+| `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
+| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 当前实现包含 ScriptedModel |
+| `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
 
 ## Current Rules
 
@@ -42,31 +43,31 @@ Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始�
 
 Agent 决定何时请求 Model、记录 Call、执行工具、记录 Output，以及继续、完成或失败 Turn；Model 和 History 不反向控制生命周期。
 
-**Evidence**: `src/agent/mod.rs:301`, `tests/m1_2_tool_loop.rs:11`
+**Evidence**: `src/agent/mod.rs` — `Agent::run_turn`; `tests/m1_2_tool_loop.rs` — `agent_records_call_before_output_and_samples_again`
 
 ### AR-002: Call/Output causality is enforced
 
 Agent 在执行工具前生成并记录内部 CallId；History 拒绝重复 Call、未知 Output 和重复 Output。ProviderCallId 只保存供应商关联，不替代内部身份。
 
-**Evidence**: `src/agent/mod.rs:386`, `src/history/mod.rs:147`, `src/history/mod.rs:157`, `tests/m1_2_tool_loop.rs:169`
+**Evidence**: `src/agent/mod.rs` — `Agent::run_turn`; `src/history/mod.rs` — `InMemoryHistory::append_call_batch`, `InMemoryHistory::append_output`; `tests/m1_2_tool_loop.rs` — `repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id`
 
 ### AR-003: Tool failure is recoverable
 
 工具失败形成 FunctionCallOutput 并进入下一次模型请求，不直接产生 TurnFailed；History 拒绝、Model 失败和预算耗尽属于 Turn 失败。
 
-**Evidence**: `src/agent/mod.rs:409`, `tests/m1_2_tool_loop.rs:118`, `tests/m1_1_minimal_loop.rs:24`
+**Evidence**: `src/agent/mod.rs` — `Agent::run_turn`; `tests/m1_2_tool_loop.rs` — `recoverable_tool_failure_is_recorded_and_shown_to_the_model`; `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`
 
 ### AR-004: Every Turn has a model request budget
 
 每个 Agent 必须获得正数 `max_model_requests_per_turn`；达到上限后，在下一次 Model 请求前失败，不伪造回答，也不撤销此前真实 Call/Output。
 
-**Evidence**: `src/agent/mod.rs:24`, `src/agent/mod.rs:309`, `tests/model_request_budget.rs:35`
+**Evidence**: `src/agent/mod.rs` — `AgentLimits`, `Agent::run_turn`; `tests/model_request_budget.rs` — `exceeding_the_budget_fails_before_another_model_request`
 
 ### AR-005: Trace order and lifecycle scope are separate
 
 ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 TurnId、StepId、CallId 和 EventSequence。生命周期 ID 只表达归属，Session 内递增的 EventSequence 表达执行顺序。
 
-**Evidence**: `src/agent/mod.rs:68`, `src/agent/mod.rs:198`, `tests/lifecycle_trace.rs:6`
+**Evidence**: `src/agent/mod.rs` — `SessionIdentity`, `TraceRecord`; `tests/lifecycle_trace.rs` — `trace_records_keep_session_order_while_turn_and_step_ids_follow_their_scopes`
 
 ### AR-006: Model waiting and request deadline have different meanings
 
@@ -92,11 +93,21 @@ Agent 在批次准入前检查 `max_tool_calls_per_turn`，超限批次零执行
 
 **Evidence**: `src/agent/mod.rs`, `tests/multiple_tool_calls.rs`
 
+### AR-010: Model context is assembled separately from History
+
+Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的完整 History 和 ToolSpec 共同组成 ModelRequest。History 只保存已经发生的对话、Call 和 Output，不保存 system instructions；M2 尚不选择、裁剪或摘要 History。
+
+**Evidence**:
+- implementation: `src/agent/mod.rs` — `Agent::run_turn`, `CODE_UNDERSTANDING_INSTRUCTIONS`
+- contract: `src/model/mod.rs` — `ModelRequest`
+- test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
 | --- | --- | --- |
 | Model 契约 | 成功、工具意图和失败仍映射为既定 Turn 结果 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs` |
+| ModelRequest 上下文 | instructions 在每个 Step 保持稳定且与 History、ToolSpec 分离 | `tests/model_tool_specs.rs`, `src/model/deepseek.rs` 单元测试 |
 | History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs`, `src/agent/mod.rs` 内部测试 |
 | 工具批次 | 批次原子记录、串行顺序、失败继续和总预算准入 | `tests/multiple_tool_calls.rs` |
 | 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` |
@@ -116,7 +127,8 @@ Agent 在批次准入前检查 `max_tool_calls_per_turn`，超限批次零执行
 - 当前内存 Trace 只能在 Turn 返回后由调用者读取，因此等待阈值尚不能形成实时 UI 进度通知。
 - 实时取消、Provider 心跳可见性和有界自动重试尚未实现。
 - 外部 Trace 投递和持久化不属于当前能力。
-- CLI 的每 Turn 工具调用上限 16 是验证期初值，尚无真实工作负载分布支持其成为长期默认值。
+- CLI 的每 Turn 工具调用上限 16 是验证期初值；一次 C++ 证据不足 Trace 使用了 13 次工具调用和 6 次模型请求，样本不足以校准长期默认值，但说明当前上限并不宽裕。
+- 多 Turn 后的上下文预算、History 选择、裁剪和摘要策略尚未实现，进入 M3 时决定。
 
 ## Known Consumers
 
