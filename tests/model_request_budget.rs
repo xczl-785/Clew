@@ -21,7 +21,7 @@ async fn a_final_answer_on_the_last_allowed_model_request_completes_the_turn() {
         ModelResponse::final_text("done"),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("evidence"));
-    let limits = AgentLimits::new(2, 16, 1).unwrap();
+    let limits = AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap();
     let identity = SessionIdentity::new("test-thread", "exact-limit-session").unwrap();
     let mut agent = Agent::with_tool_executor(model, tool, limits, identity);
 
@@ -42,7 +42,7 @@ async fn exceeding_the_budget_fails_before_another_model_request() {
         ModelResponse::final_text("must not be sampled"),
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("first output"));
-    let limits = AgentLimits::new(2, 16, 1).unwrap();
+    let limits = AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap();
     let identity = SessionIdentity::new("test-thread", "exceeded-limit-session").unwrap();
     let mut agent = Agent::with_tool_executor(model, tool, limits, identity);
 
@@ -81,7 +81,7 @@ async fn exceeding_the_budget_fails_before_another_model_request() {
 #[test]
 fn zero_model_requests_is_rejected_as_invalid_configuration() {
     assert_eq!(
-        AgentLimits::new(0, 16, 1),
+        AgentLimits::new(0, 16, 1, 1024 * 1024),
         Err(AgentLimitsError::ZeroModelRequestLimit)
     );
 }

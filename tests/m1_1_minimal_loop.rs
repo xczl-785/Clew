@@ -12,7 +12,11 @@ async fn agent_returns_the_models_final_answer() {
     let expected_answer = "这是一个代码理解 Agent。";
     let model = ScriptedModel::respond_with(expected_answer);
     let identity = SessionIdentity::new("test-thread", "success-session").unwrap();
-    let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let answer = agent
         .run_turn(question)
@@ -33,7 +37,11 @@ async fn agent_records_a_safe_model_failure_reason_without_copying_the_diagnosti
         "provider returned two calls with raw payload details",
     ));
     let identity = SessionIdentity::new("test-thread", "reason-session").unwrap();
-    let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let _ = agent.run_turn("question").await;
 
@@ -56,7 +64,11 @@ async fn agent_classifies_model_failure_and_preserves_diagnostics() {
         "connection reset by peer",
     ));
     let identity = SessionIdentity::new("test-thread", "failure-session").unwrap();
-    let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let error = agent
         .run_turn(question)

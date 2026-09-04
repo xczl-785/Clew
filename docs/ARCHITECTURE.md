@@ -22,6 +22,7 @@
 - 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
 - 继续、完成、失败和以后取消的判断；
 - 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
+- 每个 Step 的完整 ModelRequest 规范字节容量判断；容量上限由 composition root 显式配置；
 - 每个 Turn 的工具调用总预算，以及批次进入前的原子准入检查；
 - 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
 - 单次模型请求总期限和等待观察阈值；阈值事件不负责判断 Provider 传输是否存活；
@@ -63,6 +64,7 @@
 
 - 模型请求和响应的内部契约；
 - 将供应商无关 instructions 保持为 ModelRequest 的独立字段；
+- 定义完整 ModelRequest 的供应商无关规范 JSON 字节计量；该计量不声称等于任一 Provider tokenizer；
 - 真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
 - 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
@@ -82,7 +84,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 在 FunctionCall 中保存内部 CallId 与 ProviderCallId 的既定映射；
 - Call/Output 因果一致性；
 - 校验内部 CallId 的唯一性和引用关系，但不生成 CallId；
-- Session 内的运行态 History 投影。
+- Session 内的运行态 History 投影，包括显式 checkpoint 摘要这一非对话型替代上下文。
 
 历史格式不能反向控制 Agent 生命周期，也不拥有某次模型请求的上下文选择策略。
 
@@ -102,8 +104,9 @@ M3 将历史相关责任分成两个层次：
 - 从已提交 Turn 重建新的 Session History 投影；
 - 恢复前重新绑定仓库并拒绝失效或错位目标。
 - 暴露本次 `open` 实际执行的低敏感恢复事件，供 composition root 投影；这些事件不作为下次恢复输入。
+- 在独占写权下追加显式 compaction checkpoint，校验覆盖边界并从最近 checkpoint 加后续事实重建模型投影；旧日志保持完整。
 
-M3.2 会在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影；compaction 仍属于后续切片。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
+该模块在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影。显式 checkpoint 摘要由调用者提供并接受，store 不负责生成或判断摘要质量。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
 ### `src/interface/`
 
@@ -153,6 +156,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
 | Turn 的模型请求预算和已使用次数 | agent |
+| ModelRequest 的规范字节计量 | model contract；agent 执行容量准入，composition root 提供上限 |
 | Turn 的工具调用预算、已使用次数和并行上限 | agent |
 | 内部 CallId 的生成 | agent |
 | ProviderCallId 的捕获与协议回传 | model |
@@ -161,6 +165,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 稳定 Agent instructions 与当前 ModelRequest 的组装 | agent |
 | 对话、Call 和 Output 的完整事实 | history |
 | 跨进程 Thread 事实、全局记录顺序和恢复投影 | thread store；agent 决定写入时机 |
+| compaction checkpoint 的耐久追加、边界校验和恢复投影 | thread store；调用者提供并接受完整摘要 |
 | 模型协议转换和供应商调用身份 | model |
 | 模型失败大类、协议原因码与原始诊断 | model；Agent 只把安全大类和原因码投影到 Trace |
 | Provider 连接/读取空闲超时 | model adapter |
@@ -194,6 +199,6 @@ CodebaseAgent 不加入 Codex workspace：
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - TUI、Desktop、IDE 或 Server；
 - 大于 1 的并行工具调度、取消和 Subagent。
-- 多 Turn 的上下文预算、选择、裁剪和摘要策略。
+- 自动摘要生成、摘要质量判断和更复杂的上下文选择策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

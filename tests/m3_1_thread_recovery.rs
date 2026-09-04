@@ -129,7 +129,7 @@ async fn completed_thread_facts_are_rebuilt_for_a_fresh_session() {
     let mut first_agent = Agent::with_tool_executor(
         first_model,
         first_tool,
-        AgentLimits::new(2, 16, 1).unwrap(),
+        AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
         first_identity,
     )
     .with_thread_store(first_store)
@@ -146,7 +146,7 @@ async fn completed_thread_facts_are_rebuilt_for_a_fresh_session() {
     let second_identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
     let mut second_agent = Agent::new(
         second_model,
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         second_identity,
     )
     .with_thread_store(resumed_store)
@@ -338,7 +338,7 @@ async fn session_scoped_call_ids_can_repeat_without_cross_pairing() {
     let identity = SessionIdentity::new("thread-alpha", "session-three").unwrap();
     let mut agent = Agent::new(
         ScriptedModel::respond_with("third answer"),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_thread_store(store)
@@ -379,7 +379,7 @@ fn attaching_a_store_rejects_a_different_tool_repository() {
     let agent = Agent::with_tool_executor(
         ScriptedModel::respond_with("unused"),
         ToolRegistry::new(second_repository),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         identity,
     );
 
@@ -398,7 +398,7 @@ async fn a_failed_turn_is_terminal_and_recoverable() {
             codebase_agent::ModelErrorKind::Unavailable,
             "deterministic failure",
         )),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         first_identity,
     )
     .with_thread_store(store)
@@ -414,7 +414,7 @@ async fn a_failed_turn_is_terminal_and_recoverable() {
     let second_identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
     let mut second_agent = Agent::new(
         ScriptedModel::respond_with("recovered answer"),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         second_identity,
     )
     .with_thread_store(resumed_store)
@@ -444,10 +444,14 @@ async fn durable_facts_precede_model_tool_and_success_boundaries() {
         samples: 0,
     };
     let tool = OrderingTool { log: log.clone() };
-    let mut agent =
-        Agent::with_tool_executor(model, tool, AgentLimits::new(2, 16, 1).unwrap(), identity)
-            .with_thread_store(store)
-            .unwrap();
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+        identity,
+    )
+    .with_thread_store(store)
+    .unwrap();
 
     let answer = agent.run_turn("ordering question").await.unwrap();
     assert_eq!(answer.content(), "ordered answer");

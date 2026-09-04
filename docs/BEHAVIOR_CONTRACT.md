@@ -101,7 +101,8 @@ M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边�
 - Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
 - 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
 - 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
-- Thread 日志永久保留全量事实。M3.3 在模型可见上下文超限时返回稳定失败，并允许通过显式操作写入完整 compaction checkpoint。恢复投影从最近有效 checkpoint 与其后事实构造，不删除旧日志，也不在本阶段自动生成摘要。
+- Thread 日志永久保留全量事实。每个 Step 在调用 Provider 前，以完整供应商无关 `ModelRequest`（instructions、History 投影和 ToolSpec）的规范 JSON UTF-8 字节数做容量判断；限制由 composition root 通过 `AgentLimits` 显式提供，不冒充供应商 tokenizer 或精确 token window。超限时 UserMessage 已作为事实持久化，但不得记录 `ModelRequested` 或调用 Model；Agent 记录 `ContextLimitReached`，持久化 `TurnFailed(context_limit)`，并返回带限制值和实际值的稳定失败。
+- 显式 compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份调用者已接受、可独立替代此前模型上下文的完整摘要。checkpoint 只能在没有活跃 Turn 时追加，摘要不得为空，覆盖序号必须紧邻 checkpoint；恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage，本阶段不自动生成摘要。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
 
@@ -116,7 +117,7 @@ M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边�
 7. 最后一条 JSONL 被截断时，恢复忽略该残缺尾部并按前一条完整事实处理；文件中部损坏、记录顺序倒退或引用不存在的 Call 时稳定失败。
 8. Repository Binding 失效时，恢复在创建模型和工具运行前失败，不产生新的 Turn 事实。
 9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
-10. 当前模型投影超过配置容量且没有可用 checkpoint 时，在 Provider 请求前稳定失败；Thread 全量日志保持不变。
+10. 当前模型投影超过配置容量时，UserMessage 与 `TurnFailed(context_limit)` 留在 Thread 全量日志中，但 Provider 未被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
 
 ## First-version tools
 

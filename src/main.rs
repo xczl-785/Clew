@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -78,7 +79,8 @@ async fn run() -> Result<(), String> {
         .expect("fixed DeepSeek timing must be valid");
     let model = DeepSeekModel::new(config);
     let tools = ToolRegistry::new(repository);
-    let limits = AgentLimits::new(8, 16, 1).expect("the CLI execution limits must be valid");
+    let limits =
+        AgentLimits::new(8, 16, 1, 256 * 1024).expect("the CLI execution limits must be valid");
     let identity = SessionIdentity::new(thread_id.clone(), new_runtime_id("session"))
         .expect("the CLI lifecycle identity must be valid");
     let mut agent =
@@ -108,12 +110,13 @@ async fn run() -> Result<(), String> {
 }
 
 fn run_thread_command(arguments: &[String]) -> Result<(), String> {
-    let usage = "usage: codebase-agent thread <create|show> --state <thread.jsonl> [--repo <repository-root>]";
+    let usage = "usage: codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]";
     let Some(action) = arguments.first().map(String::as_str) else {
         return Err(usage.to_owned());
     };
     let mut state = None;
     let mut repository_root = None;
+    let mut summary_file = None;
     let mut index = 1;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -127,12 +130,20 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
                 repository_root = arguments.get(index).cloned();
                 index += 1;
             }
+            "--summary-file" => {
+                index += 1;
+                summary_file = arguments.get(index).cloned();
+                index += 1;
+            }
             value => return Err(format!("unknown thread option: {value}")),
         }
     }
     let state = state.ok_or_else(|| usage.to_owned())?;
     match action {
         "create" => {
+            if summary_file.is_some() {
+                return Err("--summary-file is only valid with thread compact".to_owned());
+            }
             let repository_root = repository_root.ok_or_else(|| usage.to_owned())?;
             let repository = RepositoryBinding::new(repository_root)
                 .map_err(|error| format!("repository binding failed: {error:?}"))?;
@@ -149,8 +160,8 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
             );
         }
         "show" => {
-            if repository_root.is_some() {
-                return Err("--repo is only valid with thread create".to_owned());
+            if repository_root.is_some() || summary_file.is_some() {
+                return Err("--repo and --summary-file are not valid with thread show".to_owned());
             }
             let inspection = JsonlThreadStore::inspect(&state)
                 .map_err(|error| format!("thread inspect failed: {error:?}"))?;
@@ -165,7 +176,30 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
                 })
             );
         }
-        _ => return Err("thread command must be create or show".to_owned()),
+        "compact" => {
+            if repository_root.is_some() {
+                return Err("--repo is only valid with thread create".to_owned());
+            }
+            let summary_file = summary_file.ok_or_else(|| usage.to_owned())?;
+            let summary = fs::read_to_string(&summary_file)
+                .map_err(|error| format!("failed to read compaction summary: {error}"))?;
+            let mut store = JsonlThreadStore::open(&state)
+                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+            let receipt = store
+                .compact(summary)
+                .map_err(|error| format!("thread compaction failed: {error:?}"))?;
+            println!(
+                "{}",
+                json!({
+                    "thread_id": store.thread_id(),
+                    "state": store.path(),
+                    "checkpoint_sequence": receipt.checkpoint_sequence(),
+                    "compacted_through_sequence": receipt.compacted_through_sequence(),
+                    "summary_bytes": receipt.summary_bytes()
+                })
+            );
+        }
+        _ => return Err("thread command must be create, show, or compact".to_owned()),
     }
     Ok(())
 }
@@ -335,6 +369,12 @@ fn user_error(error: TurnError) -> String {
         TurnError::ToolCallLimitExceeded { limit, .. } => {
             format!("tool call limit exceeded: {limit}")
         }
+        TurnError::ContextLimitExceeded {
+            limit_bytes,
+            actual_bytes,
+        } => format!(
+            "model request context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"
+        ),
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }
 }
@@ -372,6 +412,14 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "model_request_limit_reached",
             "limit": limit,
             "used": used
+        }),
+        TraceEvent::ContextLimitReached {
+            limit_bytes,
+            actual_bytes,
+        } => json!({
+            "event": "context_limit_reached",
+            "limit_bytes": limit_bytes,
+            "actual_bytes": actual_bytes
         }),
         TraceEvent::ToolCallLimitReached {
             limit,
@@ -535,7 +583,11 @@ mod tests {
         let model =
             DeterministicModel::from_responses([ModelResponse::final_text(expected_answer)]);
         let identity = SessionIdentity::new("ask-thread", "ask-session").unwrap();
-        let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+        let mut agent = Agent::new(
+            model,
+            AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+            identity,
+        );
 
         let output = project_ask(agent.run_turn("private question").await).unwrap();
 
@@ -560,8 +612,12 @@ mod tests {
         ]);
         let tool = ScriptedTool::respond_with(ToolResult::success(private_output));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent =
-            Agent::with_tool_executor(model, tool, AgentLimits::new(2, 16, 1).unwrap(), identity);
+        let mut agent = Agent::with_tool_executor(
+            model,
+            tool,
+            AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+            identity,
+        );
 
         let result = agent.run_turn(private_question).await;
         let lines = project_trace("trace-thread", &[], agent.trace_records(), result.is_ok());
@@ -595,7 +651,11 @@ mod tests {
             "provider returned 2 calls with private payload details",
         ));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent = Agent::new(model, AgentLimits::new(1, 16, 1).unwrap(), identity);
+        let mut agent = Agent::new(
+            model,
+            AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+            identity,
+        );
 
         let _ = agent.run_turn("private question").await;
         let model_failure = agent

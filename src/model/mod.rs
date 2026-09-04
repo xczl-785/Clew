@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::future::Future;
 
+use serde_json::{Value, json};
+
 use crate::history::{HistoryEntry, ProviderCallId};
 use crate::tools::ToolSpec;
 
@@ -178,6 +180,57 @@ impl ModelRequest {
     pub fn tools(&self) -> &[ToolSpec] {
         &self.tools
     }
+
+    pub fn encoded_size_bytes(&self) -> usize {
+        let history = self
+            .history
+            .iter()
+            .map(|entry| match entry {
+                HistoryEntry::CompactionSummary(content) => {
+                    json!({ "kind": "compaction_summary", "content": content })
+                }
+                HistoryEntry::UserMessage(content) => {
+                    json!({ "kind": "user_message", "content": content })
+                }
+                HistoryEntry::AssistantMessage(content) => {
+                    json!({ "kind": "assistant_message", "content": content })
+                }
+                HistoryEntry::FunctionCallBatch(batch) => json!({
+                    "kind": "function_call_batch",
+                    "calls": batch.calls().iter().map(|call| json!({
+                        "call_id": call.id().value(),
+                        "provider_call_id": call.provider_call_id().as_str(),
+                        "tool_name": call.tool_name(),
+                        "arguments": call.arguments()
+                    })).collect::<Vec<_>>()
+                }),
+                HistoryEntry::FunctionCallOutput(output) => json!({
+                    "kind": "function_call_output",
+                    "call_id": output.call_id().value(),
+                    "content": output.content(),
+                    "is_error": output.is_error()
+                }),
+            })
+            .collect::<Vec<Value>>();
+        let tools = self
+            .tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "name": tool.name(),
+                    "description": tool.description(),
+                    "parameters": tool.parameters()
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_vec(&json!({
+            "instructions": self.instructions,
+            "history": history,
+            "tools": tools
+        }))
+        .expect("the provider-neutral ModelRequest projection must serialize")
+        .len()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,4 +262,39 @@ pub trait Model {
         &mut self,
         request: ModelRequest,
     ) -> impl Future<Output = Result<ModelResponse, ModelError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::ModelRequest;
+    use crate::history::HistoryEntry;
+    use crate::tools::ToolSpec;
+
+    #[test]
+    fn canonical_request_size_accounts_for_each_model_visible_component() {
+        let base = ModelRequest::new("i".to_owned(), Vec::new(), Vec::new());
+        let with_instructions =
+            ModelRequest::new("instructions expanded".to_owned(), Vec::new(), Vec::new());
+        let with_history = ModelRequest::new(
+            "i".to_owned(),
+            vec![HistoryEntry::UserMessage("history".to_owned())],
+            Vec::new(),
+        );
+        let with_tools = ModelRequest::new(
+            "i".to_owned(),
+            Vec::new(),
+            vec![ToolSpec::new(
+                "read_file",
+                "read evidence",
+                json!({ "type": "object" }),
+            )],
+        );
+
+        assert!(with_instructions.encoded_size_bytes() > base.encoded_size_bytes());
+        assert!(with_history.encoded_size_bytes() > base.encoded_size_bytes());
+        assert!(with_tools.encoded_size_bytes() > base.encoded_size_bytes());
+        assert_eq!(base.encoded_size_bytes(), base.encoded_size_bytes());
+    }
 }

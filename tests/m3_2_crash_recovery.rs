@@ -144,7 +144,7 @@ async fn dangling_call_is_repaired_once_and_projected_as_unknown_output() {
     let identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
     let mut agent = Agent::new(
         ScriptedModel::respond_with("recovered"),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_thread_store(second_recovery)
@@ -212,7 +212,7 @@ async fn persisted_output_survives_interruption_without_tool_reexecution() {
     let identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
     let mut agent = Agent::new(
         ScriptedModel::respond_with("done"),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_thread_store(recovered)
@@ -252,7 +252,7 @@ async fn uncommitted_assistant_message_remains_auditable_but_is_not_projected() 
     let identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
     let mut agent = Agent::new(
         ScriptedModel::respond_with("new answer"),
-        AgentLimits::new(1, 16, 1).unwrap(),
+        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_thread_store(recovered)

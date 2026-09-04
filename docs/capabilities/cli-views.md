@@ -4,13 +4,14 @@
 
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
-- **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，并提供持久 Thread 的创建、查看和恢复入口。
-- **scope**: 包含当前非交互 CLI 的两种运行输出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复入口；不包含测试 Model、TUI、Server、历史内容浏览器、容量判断或 compaction。
+- **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，并提供持久 Thread 的创建、查看、恢复和显式压缩入口。
+- **scope**: 包含当前非交互 CLI 的两种运行输出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、TUI、Server、历史内容浏览器或自动摘要生成。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
   - `codebase-agent thread create`
   - `codebase-agent thread show`
+  - `codebase-agent thread compact`
 - **shared_with**:
   - `agent-runtime`
   - `durable-thread-recovery`
@@ -18,7 +19,7 @@
   - `ask` 不输出 Trace 或底层诊断。
   - `trace` 不回显问题、工具正文、最终回答或模型诊断。
   - 两种视图不复制 Agent 循环。
-- **last_verified**: 2026-09-03
+- **last_verified**: 2026-09-04
 
 ## Capability Summary
 
@@ -26,6 +27,7 @@ CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 `ask` 面向使用者，只呈现最终回答或稳定错误。
 `trace` 面向操作者，呈现恢复动作、TraceRecord JSONL 和结束状态。
 两个运行命令消费相同领域结果；`--resume` 从持久 Thread 创建新的 Session，而不是复活旧运行对象。`thread show` 只显示身份、绑定和模型 History 条目数，不创建 Session 或 Turn。
+`thread compact --summary-file` 读取调用者已经接受的完整摘要并追加 checkpoint；CLI 不生成或评判摘要。
 
 ## Entries
 
@@ -36,6 +38,7 @@ CLI 作为 composition root 组装当前 DeepSeek Agent 场景。
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
 | `thread create` | 为绑定仓库创建空的持久 Thread | `src/main.rs` — `run_thread_command` | 使用 `create_new`，不覆盖现有日志 |
 | `thread show` | 查看持久 Thread 身份、绑定、History 条目数和是否需要恢复 | `src/main.rs` — `run_thread_command` | 通过 `JsonlThreadStore::inspect` 只读投影，不创建 Session/Turn 或修复事实 |
+| `thread compact` | 为 Thread 显式写入完整摘要 checkpoint | `src/main.rs` — `run_thread_command` | 需要 `--summary-file`，输出 checkpoint receipt |
 | `ask/trace --resume` | 在旧 Thread 上提出新问题 | `src/main.rs` — `run` | 使用日志绑定的仓库并生成新 SessionId |
 
 ## Current Rules
@@ -96,6 +99,14 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 - implementation: `src/main.rs` — `run`, `run_thread_command`, `CliArguments::parse`
 - test: `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding`
 
+### CV-008: Compaction is an explicit operator action
+
+CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` 时追加 checkpoint；它取得 store 写权、拒绝空摘要并输出覆盖序号与摘要字节数。`thread show` 随后报告 checkpoint 投影后的 History 条目数，但不会展示摘要正文。
+
+**Evidence**:
+- implementation: `src/main.rs` — `run_thread_command`
+- test: `tests/cli_views.rs` — `thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -106,6 +117,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 | Model 失败原因 | 安全原因码可见且原始诊断不可见 | `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
 | 生命周期字段 | JSON 字段与 TraceRecord 作用域一致 | `src/main.rs` — `trace_json`, `trace_projection_keeps_success_events_and_scope_without_private_content` |
 | Thread 生命周期 | create/show/resume 不混淆 Thread、Session 与 Turn | `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding` |
+| 显式 checkpoint | compact 参数、receipt 与 show 投影一致 | `tests/cli_views.rs` — `thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary` |
 
 ## Shared Rules Dependency
 

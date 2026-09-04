@@ -30,6 +30,7 @@ pub enum ThreadStoreError {
     StateInsideRepository,
     ThreadAlreadyActive,
     IncompleteTurn,
+    EmptyCompactionSummary,
     InvalidHistory(HistoryError),
 }
 
@@ -60,6 +61,27 @@ pub enum ThreadRecoveryEvent {
         interrupted_session_id: String,
         interrupted_turn_id: u64,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionReceipt {
+    checkpoint_sequence: u64,
+    compacted_through_sequence: u64,
+    summary_bytes: usize,
+}
+
+impl CompactionReceipt {
+    pub fn checkpoint_sequence(&self) -> u64 {
+        self.checkpoint_sequence
+    }
+
+    pub fn compacted_through_sequence(&self) -> u64 {
+        self.compacted_through_sequence
+    }
+
+    pub fn summary_bytes(&self) -> usize {
+        self.summary_bytes
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +163,10 @@ pub(crate) enum ThreadEvent {
     Interrupted {
         interrupted_session_id: String,
         interrupted_turn_id: u64,
+    },
+    CompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
     },
 }
 
@@ -325,6 +351,30 @@ impl JsonlThreadStore {
 
     pub fn recovery_events(&self) -> &[ThreadRecoveryEvent] {
         &self.recovery_events
+    }
+
+    pub fn compact(
+        &mut self,
+        summary: impl Into<String>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        let summary = summary.into();
+        if summary.trim().is_empty() {
+            return Err(ThreadStoreError::EmptyCompactionSummary);
+        }
+        let compacted_through_sequence = self.next_sequence - 1;
+        let checkpoint_sequence = self.next_sequence;
+        self.append_recovery(ThreadEvent::CompactionCheckpoint {
+            compacted_through_sequence,
+            summary: summary.clone(),
+        })?;
+        self.restored_history
+            .replace_with_compaction_summary(summary.clone());
+        self.next_call_id = 1;
+        Ok(CompactionReceipt {
+            checkpoint_sequence,
+            compacted_through_sequence,
+            summary_bytes: summary.len(),
+        })
     }
 
     pub(crate) fn restored_history(&self) -> &InMemoryHistory {
@@ -542,6 +592,20 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
+            ThreadEvent::CompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+            } => {
+                if repair_started {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                ensure_valid_checkpoint(
+                    record,
+                    active_turn.as_ref(),
+                    *compacted_through_sequence,
+                    summary,
+                )?;
+            }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 if repair_started {
@@ -605,6 +669,7 @@ fn unresolved_call_ids(
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
         }
     }
@@ -720,6 +785,20 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
                 active_turn = None;
                 pending.clear();
             }
+            ThreadEvent::CompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+            } => {
+                ensure_valid_checkpoint(
+                    record,
+                    active_turn.as_ref(),
+                    *compacted_through_sequence,
+                    summary,
+                )?;
+                history.replace_with_compaction_summary(summary.clone());
+                call_ids.clear();
+                next_call_id = 1;
+            }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
                 ensure_active_scope(record, active_turn.as_ref())?;
@@ -746,6 +825,24 @@ fn ensure_recovery_scope(
         return Err(ThreadStoreError::InvalidRecord);
     };
     if session_id != interrupted_session_id || *turn_id != interrupted_turn_id {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
+}
+
+fn ensure_valid_checkpoint(
+    record: &ThreadRecord,
+    active_turn: Option<&(String, u64)>,
+    compacted_through_sequence: u64,
+    summary: &str,
+) -> Result<(), ThreadStoreError> {
+    if active_turn.is_some()
+        || record.session_id.is_some()
+        || record.turn_id.is_some()
+        || record.step_id.is_some()
+        || summary.trim().is_empty()
+        || compacted_through_sequence.checked_add(1) != Some(record.sequence)
+    {
         return Err(ThreadStoreError::InvalidRecord);
     }
     Ok(())
@@ -848,6 +945,7 @@ fn replay_turn(
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
         }
     }

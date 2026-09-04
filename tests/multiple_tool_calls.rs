@@ -26,8 +26,12 @@ async fn records_one_model_batch_then_executes_every_call_serially_in_model_orde
         ToolResult::success("second output"),
     ]);
     let identity = SessionIdentity::new("test-thread", "batch-session").unwrap();
-    let mut agent =
-        Agent::with_tool_executor(model, tool, AgentLimits::new(2, 4, 1).unwrap(), identity);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2, 4, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let answer = agent.run_turn("run both").await.unwrap();
     assert_eq!(answer.content(), "done");
@@ -94,8 +98,12 @@ async fn a_recoverable_failure_does_not_cancel_later_calls_in_the_batch() {
         ToolResult::success("second succeeded"),
     ]);
     let identity = SessionIdentity::new("test-thread", "failure-session").unwrap();
-    let mut agent =
-        Agent::with_tool_executor(model, tool, AgentLimits::new(2, 4, 1).unwrap(), identity);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2, 4, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let answer = agent.run_turn("keep going").await.unwrap();
     assert_eq!(answer.content(), "adapted");
@@ -114,8 +122,12 @@ async fn rejects_an_entire_batch_before_execution_when_the_turn_tool_budget_is_e
         ToolResult::success("must not run"),
     ]);
     let identity = SessionIdentity::new("test-thread", "budget-session").unwrap();
-    let mut agent =
-        Agent::with_tool_executor(model, tool, AgentLimits::new(2, 1, 1).unwrap(), identity);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(2, 1, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let error = agent.run_turn("too many").await.unwrap_err();
     assert_eq!(
@@ -151,8 +163,12 @@ async fn tool_call_budget_accumulates_across_model_steps() {
     ]);
     let tool = ScriptedTool::respond_with(ToolResult::success("first output"));
     let identity = SessionIdentity::new("test-thread", "cumulative-budget-session").unwrap();
-    let mut agent =
-        Agent::with_tool_executor(model, tool, AgentLimits::new(3, 1, 1).unwrap(), identity);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tool,
+        AgentLimits::new(3, 1, 1, 1024 * 1024).unwrap(),
+        identity,
+    );
 
     let error = agent.run_turn("two steps").await.unwrap_err();
     assert_eq!(
@@ -169,15 +185,19 @@ async fn tool_call_budget_accumulates_across_model_steps() {
 #[test]
 fn validates_tool_and_parallel_limits_explicitly() {
     assert_eq!(
-        AgentLimits::new(1, 0, 1),
+        AgentLimits::new(1, 0, 1, 1024 * 1024),
         Err(AgentLimitsError::ZeroToolCallLimit)
     );
     assert_eq!(
-        AgentLimits::new(1, 1, 0),
+        AgentLimits::new(1, 1, 0, 1024 * 1024),
         Err(AgentLimitsError::ZeroParallelToolCallLimit)
     );
     assert_eq!(
-        AgentLimits::new(1, 1, 2),
+        AgentLimits::new(1, 1, 2, 1024 * 1024),
         Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 })
+    );
+    assert_eq!(
+        AgentLimits::new(1, 1, 1, 0),
+        Err(AgentLimitsError::ZeroModelRequestByteLimit)
     );
 }

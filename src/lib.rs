@@ -25,7 +25,9 @@ pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,
     RepositoryPath,
 };
-pub use thread_store::{JsonlThreadStore, ThreadInspection, ThreadRecoveryEvent, ThreadStoreError};
+pub use thread_store::{
+    CompactionReceipt, JsonlThreadStore, ThreadInspection, ThreadRecoveryEvent, ThreadStoreError,
+};
 pub use tools::{
     NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult, ToolSpec,
 };

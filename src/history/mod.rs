@@ -121,6 +121,7 @@ impl FunctionCallOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEntry {
+    CompactionSummary(String),
     UserMessage(String),
     FunctionCallBatch(FunctionCallBatch),
     FunctionCallOutput(FunctionCallOutput),
@@ -159,6 +160,13 @@ impl InMemoryHistory {
 
     pub(crate) fn append_user_message(&mut self, content: impl Into<String>) {
         self.entries.push(HistoryEntry::UserMessage(content.into()));
+    }
+
+    pub(crate) fn replace_with_compaction_summary(&mut self, content: impl Into<String>) {
+        self.entries.clear();
+        self.output_recorded.clear();
+        self.entries
+            .push(HistoryEntry::CompactionSummary(content.into()));
     }
 
     pub(crate) fn append_assistant_message(&mut self, content: impl Into<String>) {

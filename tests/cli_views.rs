@@ -103,3 +103,60 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
 
     fs::remove_dir_all(state_root).unwrap();
 }
+
+#[test]
+fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let state_root = std::env::temp_dir().join(format!(
+        "codebase-agent-cli-compact-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&state_root).unwrap();
+    let state = state_root.join("thread.jsonl");
+    let summary_file = state_root.join("summary.md");
+    fs::write(&summary_file, "accepted complete summary\n").unwrap();
+    let repository =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
+
+    let create = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["thread", "create", "--state"])
+        .arg(&state)
+        .arg("--repo")
+        .arg(&repository)
+        .output()
+        .unwrap();
+    assert!(create.status.success());
+
+    let compact = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["thread", "compact", "--state"])
+        .arg(&state)
+        .arg("--summary-file")
+        .arg(&summary_file)
+        .output()
+        .unwrap();
+    assert!(compact.status.success());
+    assert!(compact.stderr.is_empty());
+    let receipt: Value = serde_json::from_slice(&compact.stdout).unwrap();
+    assert_eq!(receipt["checkpoint_sequence"], 2);
+    assert_eq!(receipt["compacted_through_sequence"], 1);
+    assert_eq!(receipt["summary_bytes"], 26);
+
+    let show = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["thread", "show", "--state"])
+        .arg(&state)
+        .output()
+        .unwrap();
+    assert!(show.status.success());
+    let shown: Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(shown["history_entries"], 1);
+    assert_eq!(shown["recovery_required"], false);
+
+    let log = fs::read_to_string(&state).unwrap();
+    assert!(log.contains(r#""event":"compaction_checkpoint""#));
+    assert!(log.contains("accepted complete summary"));
+
+    fs::remove_dir_all(state_root).unwrap();
+}

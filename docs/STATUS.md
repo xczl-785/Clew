@@ -5,15 +5,15 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前教学、设计与实现工作的唯一过程状态入口 |
-| State | `m3.3-ready-for-design` |
+| State | `m4-ready-for-scenario-selection` |
 | Truth sources | 协作闭环来自 `WORKFLOW.md`；稳定行为来自 `BEHAVIOR_CONTRACT.md`；模块责任来自 `ARCHITECTURE.md`；里程碑目标与顺序来自 `PRACTICE_PLAN.md` |
-| Downstream target | 固定 M3.3 容量判断、稳定超限失败和显式 compaction checkpoint 的控制面语义 |
-| Current exit condition | 容量计量、限制来源、失败边界、checkpoint 内容与显式触发入口均有可测试定义 |
-| Post-exit disposition | 实现并走查 M3.3，然后进入 M4 真实仓库验证 |
+| Downstream target | 在真实仓库上验证最小 Harness 的迁移性、回答质量和具体瓶颈 |
+| Current exit condition | 固定首个熟悉小型业务仓库、问题、预期证据与失败判据 |
+| Post-exit disposition | 按小型业务仓库、大型 C++/混合仓库、Codex workspace 顺序执行压力测试 |
 
 ## Phase
 
-`design / M3.3 capacity and explicit compaction checkpoint`
+`design / M4 real-repository validation`
 
 M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已实现供应商无关的最小代码理解 instructions，并完成真实 C++ 正常与证据不足验证。C2 Trace 暴露的上下文增长与工具预算压力继续作为 M3/M4 输入，不在 fixture 上过拟合。近期协作核对确认技术路线未偏离，但控制面设计一度从“学习者先表达”弱化为“Agent 给方案、学习者审批”；后续按 `WORKFLOW.md` 明确区分控制面、机械实现和混合切片。
 
@@ -21,9 +21,9 @@ M1 的确定性 Harness 基线和 M2 真实模型能力均已完成。M2.2 已�
 
 当前唯一推荐动作是：
 
-> 设计 M3.3：在不自动生成摘要、不删除旧日志的边界内，固定模型可见上下文的容量计量与限制来源、超限失败时机、完整 checkpoint 载荷，以及显式写入入口；完成控制面确认后再实现。
+> 为 M4.1 选择一个熟悉的小型业务仓库，并在运行前固定一个具体代码理解问题、预期证据、Trace 观察点和失败判据。
 
-M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；当前单 Turn CLI 使用完整 History，多 Turn 的选择、容量和超限策略在 M3 决定。
+M2.2 不强制固定回答层级、逐句引用或“事实/推断/未知”模板，也不实现自然语言 verifier。History 是已发生事实，ModelRequest 是每个 Step 的模型可见投影；M3 已提供确定性容量失败与显式 checkpoint，但不自动生成或评判摘要。
 
 步数预算是确定终止的最后保险，不是循环检测器。M1 不提供具有产品含义的通用默认值；每个 composition root 或测试必须根据场景显式配置。Token、工具数、墙钟时间、取消和主动循环检测属于独立预算或后续机制。
 
@@ -79,6 +79,8 @@ TraceEvent、TraceRecord、生命周期作用域和事件顺序属于 Harness �
 - 完成 M3.1 持久事实与正常恢复：JSONL 记录 Thread 范围顺序和来源作用域；Agent 在 Model、工具与成功返回前耐久提交对应事实；新 Session 从完整成功/失败 Turn 重建 History 并复验 Repository Binding。CLI 提供 `thread create/show` 和 `ask|trace --resume`。
 - 实现 M3.2 崩溃恢复：无终态 Turn 幂等追加 `Interrupted`，悬空 Call 先追加 `CallOutcomeUnknown` 并投影为不可作为证据的错误 Output；真实 Output 保留，未提交 Assistant 不投影。未换行的末尾字节在独占写权下修剪，完整坏记录稳定失败；OS sidecar 锁阻止第二个 writer 且随句柄关闭自动释放。
 - 学习者接受 M3.2：确定性 walkthrough 通过逐步交互展示崩溃尾部、只读检查、实际修复报告、新 Session ModelRequest History 与幂等恢复；`trace --resume` 在 Agent Trace 前投影 store 实际报告的恢复动作。
+- 实现 M3.3 容量与显式 compaction：完整 ModelRequest 使用供应商无关规范 JSON UTF-8 字节计量；超限在 Model 前记录 Trace、持久化 `TurnFailed(context_limit)` 并稳定失败。`JsonlThreadStore::compact` 和 `thread compact --summary-file` 追加完整 checkpoint，旧日志保留，恢复投影使用最近摘要加后续事实；聚焦测试覆盖超限、空摘要、伪造边界、Provider 映射和 CLI 入口。确定性 walkthrough 已展示实际超限 Trace、持久事件、旧日志前缀和 checkpoint 后 ModelRequest History。
+- 学习者完成 M3.3 交互与 Trace 走查并接受实现；M3 历史、恢复、容量和显式 checkpoint 主线完成，进入 M4 真实仓库压力测试。
 
 ## Accepted decisions
 
@@ -159,7 +161,8 @@ M1 的最终完成条件不变：离线、确定性地跑通 `search_text -> rea
 | M3 历史与恢复设计基线 | `accepted` | 无 | 十组控制面决定与派生写入顺序已进入稳定文档；正常、崩溃、损坏、仓库和容量共十个场景完成对抗性审查 |
 | M3.1 持久事实与正常恢复 | `accepted` | 无 | 10 条聚焦恢复测试、CLI 生命周期测试、其余离线回归和 Clippy 通过；完整 Turn、新 Session、写入顺序、Session 作用域 Call 引用和 Repository Binding 已验证 |
 | M3.2 崩溃尾部与独占写入 | `accepted` | 无 | walkthrough 与恢复 trace 展示实际修复和新 Session History；8 条故障测试覆盖真实 Output、未提交 Assistant、残缺末行、部分修复、inspect、恢复报告和独占写入 |
-| M3.3 容量与显式 compaction | `design` | M4 | 已接受超限稳定失败、显式 checkpoint、不自动摘要和旧日志完整保留；容量计量、限制来源、失败边界、checkpoint 载荷与入口待确认 |
+| M3.3 容量与显式 compaction | `accepted` | 无 | 规范字节容量、Provider 前失败、checkpoint 边界、旧日志保留、恢复投影和显式 CLI 的回归与 walkthrough 均通过；学习者已接受 |
+| M4.1 熟悉的小型业务仓库 | `design` | M4.2 | 待固定仓库、问题、预期证据、Trace 观察点和失败判据 |
 
 `blocked` 表示当前切片存在明确前置条件；`deferred` 表示尚未到需要作决定的切片，后续 Agent 不得提前展开。
 

@@ -98,11 +98,14 @@ cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-s
 cargo run -- thread create --state research.jsonl --repo tests\fixtures\repositories\rust-sample
 cargo run -- thread show --state research.jsonl
 cargo run -- ask --resume research.jsonl "继续检查错误处理路径"
+cargo run -- thread compact --state research.jsonl --summary-file accepted-summary.md
 ```
 
 状态文件必须位于绑定仓库之外，避免恢复机制修改只读目标代码库。
 
 恢复会为没有终态的旧 Turn 追加 `Interrupted`；只有 Call、没有 Output 时还会追加 `CallOutcomeUnknown`，并向新 Session 投影明确的未知结果错误，而不会重新执行工具。同一 Thread 同时只允许一个 writer；相邻的 `.lock` 文件只是 OS 锁载体，文件留存不表示旧 Session 仍存在。
+
+每次 Model 请求前会对完整供应商无关请求执行规范 JSON 字节容量检查；CLI 当前显式上限为 256 KiB，这不是 Provider token 估算。超限 Turn 稳定失败且不会调用 Provider。`thread compact` 只接受操作者已确认的完整摘要并追加 checkpoint：旧 JSONL 事实不会删除，下一次恢复的模型投影从摘要和后续事实开始，本阶段不自动生成摘要。
 
 M3.2 提供一个无需 API key 的确定性恢复走查。它逐行输出“遗留崩溃尾部、只读检查、恢复追加、新 Session 的 ModelRequest History、重复恢复”五段观察结果，并保留临时 JSONL 路径供手工查看：
 
@@ -111,5 +114,11 @@ cargo run --example m3_2_recovery_walkthrough -- --interactive "这是新 Sessio
 ```
 
 `--interactive` 会在恢复前、只读检查后和恢复事实写入后暂停；去掉该参数即可自动跑完整段流程。
+
+M3.3 也提供无需 API key 的容量与 checkpoint 走查，依次展示 Provider 前超限、持久失败终态、旧日志仍为前缀，以及新 Session 实际看到的摘要与后续问题：
+
+```powershell
+cargo run --example m3_3_context_compaction_walkthrough -- --interactive "checkpoint 后的新问题"
+```
 
 真实入口使用 15 秒连接超时、300 秒读取空闲超时、30 秒等待观察阈值和 300 秒单次请求总期限；当前不自动重试。`trace --resume` 会在新 Session 的 Agent 事件前输出本次实际恢复动作；`trace` 仍不会输出用户问题、工具正文、最终回答或凭据。

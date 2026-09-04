@@ -4,13 +4,14 @@
 
 - **id**: `durable-thread-recovery`
 - **name**: 持久 Thread 与崩溃恢复
-- **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、为新 Session 重建 History 和 Repository Binding。
-- **scope**: 包含 Thread 创建、成功/失败 Turn 提交、崩溃尾部修复、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试、容量判断或 compaction。
+- **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、写入显式 checkpoint、为新 Session 重建 History 和 Repository Binding。
+- **scope**: 包含 Thread 创建、成功/失败 Turn 提交、崩溃尾部修复、显式 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试或自动摘要生成。
 - **entry_points**:
   - `JsonlThreadStore::create`
   - `JsonlThreadStore::open`
   - `JsonlThreadStore::inspect`
   - `JsonlThreadStore::recovery_events`
+  - `JsonlThreadStore::compact`
   - `Agent::with_thread_store`
 - **shared_with**:
   - `agent-runtime`
@@ -23,7 +24,7 @@
   - Thread 状态文件不得位于绑定仓库内。
   - 恢复修复必须幂等，OutcomeUnknown 不得触发工具重执行。
   - 同一时刻只有一个 store 可以取得 Thread 写权。
-- **last_verified**: 2026-09-03
+- **last_verified**: 2026-09-04
 
 ## Capability Summary
 
@@ -31,6 +32,7 @@ JSONL 日志是跨进程恢复的事实来源，`InMemoryHistory` 是新 Session
 每条记录具有 Thread 范围单调序号，并携带产生事实的 Session/Turn/Step 作用域。
 Agent 决定写入时机；store 负责追加、同步、校验、崩溃修复和 History 投影。
 恢复重新建立 Repository Binding，不恢复旧 Session、模型连接、文件句柄或工具执行现场。Thread 状态文件必须位于绑定仓库之外，避免持久化机制反向修改只读目标。
+显式 checkpoint 保留此前全量事实，只改变新 Session 的模型可见 History 投影；摘要由调用者提供，store 不自动生成。
 
 ## Entries
 
@@ -40,6 +42,7 @@ Agent 决定写入时机；store 负责追加、同步、校验、崩溃修复�
 | `JsonlThreadStore::open` | 退出后恢复已有 Thread | `src/thread_store.rs` — `JsonlThreadStore::open` | 校验日志并重建 History 投影 |
 | `JsonlThreadStore::inspect` | 不改变 Thread 地查看恢复投影 | `src/thread_store.rs` — `JsonlThreadStore::inspect` | 不取写锁、不截断、不追加修复事实 |
 | `JsonlThreadStore::recovery_events` | 查看本次 open 实际执行的修复动作 | `src/thread_store.rs` — `JsonlThreadStore::recovery_events` | 运行态报告，不是持久事实源或恢复输入 |
+| `JsonlThreadStore::compact` | 调用者显式提交已接受的完整摘要 | `src/thread_store.rs` — `JsonlThreadStore::compact` | 追加 checkpoint，不删除旧记录 |
 | `Agent::with_thread_store` | 新 Session 接管持久事实继续运行 | `src/agent/mod.rs` — `Agent::with_thread_store` | 校验 ThreadId 与工具仓库绑定 |
 
 ## Current Rules
@@ -118,6 +121,14 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执
 - implementation: `src/thread_store.rs` — `ThreadRecoveryEvent`, `JsonlThreadStore::open`, `JsonlThreadStore::recovery_events`
 - tests: `tests/m3_2_crash_recovery.rs` — `dangling_call_is_repaired_once_and_projected_as_unknown_output`, `an_unterminated_final_json_fragment_is_discarded_before_recovery_appends`
 
+### DTR-010: Compaction changes projection without deleting facts
+
+checkpoint 只能在无活跃 Turn 时以 Thread scope 追加，摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History；此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
+
+**Evidence**:
+- implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`, `ensure_valid_checkpoint`, `restore_history`
+- tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`
+
 ## Impact Surface
 
 | Area | What to check | Evidence |
@@ -132,6 +143,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执
 | 并发恢复 | 第二个 writer 在 Model/工具运行前被拒绝，释放后可恢复 | `a_second_writer_is_rejected_until_the_first_store_is_dropped` |
 | 只读查看 | show/inspect 不持锁也不写入恢复事实 | `read_only_inspection_neither_locks_nor_repairs_the_thread` |
 | 恢复可观察性 | 报告来自本次实际修复，不复制内容或驱动恢复 | `JsonlThreadStore::recovery_events`, `trace_projects_recovery_events_before_the_run_status` |
+| checkpoint | 旧日志保留，最近有效摘要替代此前模型投影，伪造边界失败关闭 | `tests/m3_3_context_compaction.rs` |
 
 ## Shared Rules Dependency
 
@@ -143,7 +155,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执
 
 ## Uncertainties
 
-- 无。容量判断和 compaction 是明确未实现的 M3.3 范围，不是当前能力的不确定事实。
+- 无。自动摘要生成明确不属于当前能力。
 
 ## Known Consumers
 
@@ -152,6 +164,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执
 | Agent runtime | 在控制面边界提交持久事实并取得恢复 History | `src/agent/mod.rs` — `Agent::with_thread_store`, `persist_event` |
 | CLI composition root | 创建、查看和恢复 JSONL Thread | `src/main.rs` — `run`, `run_thread_command` |
 | M3.2 recovery walkthrough | 逐节点展示崩溃尾部、恢复追加和新 Session History 投影 | `examples/m3_2_recovery_walkthrough.rs` |
+| M3.3 context walkthrough | 逐节点展示超限终态、checkpoint 追加、旧日志保留和新投影 | `examples/m3_3_context_compaction_walkthrough.rs` |
 | M3.1 integration tests | 验证正常/失败恢复、写入顺序、身份与仓库边界 | `tests/m3_1_thread_recovery.rs` |
 | M3.2 integration tests | 验证中断投影、OutcomeUnknown、残缺末行、幂等修复和独占写入 | `tests/m3_2_crash_recovery.rs` |
 

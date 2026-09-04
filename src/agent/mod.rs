@@ -27,6 +27,7 @@ pub struct AgentLimits {
     max_model_requests_per_turn: usize,
     max_tool_calls_per_turn: usize,
     max_parallel_tool_calls: usize,
+    max_model_request_bytes: usize,
 }
 
 impl AgentLimits {
@@ -34,6 +35,7 @@ impl AgentLimits {
         max_model_requests_per_turn: usize,
         max_tool_calls_per_turn: usize,
         max_parallel_tool_calls: usize,
+        max_model_request_bytes: usize,
     ) -> Result<Self, AgentLimitsError> {
         if max_model_requests_per_turn == 0 {
             return Err(AgentLimitsError::ZeroModelRequestLimit);
@@ -47,10 +49,14 @@ impl AgentLimits {
         if max_parallel_tool_calls > 1 {
             return Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 });
         }
+        if max_model_request_bytes == 0 {
+            return Err(AgentLimitsError::ZeroModelRequestByteLimit);
+        }
         Ok(Self {
             max_model_requests_per_turn,
             max_tool_calls_per_turn,
             max_parallel_tool_calls,
+            max_model_request_bytes,
         })
     }
 
@@ -65,6 +71,10 @@ impl AgentLimits {
     pub fn max_parallel_tool_calls(self) -> usize {
         self.max_parallel_tool_calls
     }
+
+    pub fn max_model_request_bytes(self) -> usize {
+        self.max_model_request_bytes
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +82,7 @@ pub enum AgentLimitsError {
     ZeroModelRequestLimit,
     ZeroToolCallLimit,
     ZeroParallelToolCallLimit,
+    ZeroModelRequestByteLimit,
     UnsupportedParallelToolCallLimit { maximum: usize },
 }
 
@@ -218,6 +229,10 @@ pub enum TurnError {
         used: usize,
         requested: usize,
     },
+    ContextLimitExceeded {
+        limit_bytes: usize,
+        actual_bytes: usize,
+    },
     ThreadStore(ThreadStoreError),
 }
 
@@ -239,6 +254,7 @@ pub enum TurnFailureKind {
     History,
     ModelRequestLimit,
     ToolCallLimit,
+    ContextLimit,
 }
 
 impl TurnFailureKind {
@@ -248,6 +264,7 @@ impl TurnFailureKind {
             Self::History => "history",
             Self::ModelRequestLimit => "model_request_limit",
             Self::ToolCallLimit => "tool_call_limit",
+            Self::ContextLimit => "context_limit",
         }
     }
 }
@@ -277,6 +294,10 @@ pub enum TraceEvent {
         limit: usize,
         used: usize,
         requested: usize,
+    },
+    ContextLimitReached {
+        limit_bytes: usize,
+        actual_bytes: usize,
     },
     CallIdAllocated {
         call_id: CallId,
@@ -491,6 +512,30 @@ where
                 self.history.entries().to_vec(),
                 self.tool_executor.specifications(),
             );
+            let actual_bytes = request.encoded_size_bytes();
+            let limit_bytes = self.limits.max_model_request_bytes();
+            if actual_bytes > limit_bytes {
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::ContextLimitReached {
+                        limit_bytes,
+                        actual_bytes,
+                    },
+                );
+                self.persist_turn_failed(turn_id, TurnFailureKind::ContextLimit)?;
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::TurnFailed {
+                        kind: TurnFailureKind::ContextLimit,
+                    },
+                );
+                return Err(TurnError::ContextLimitExceeded {
+                    limit_bytes,
+                    actual_bytes,
+                });
+            }
             model_requests_used += 1;
             let step_id = StepId(model_requests_used as u64);
             self.record_trace(
@@ -866,7 +911,7 @@ mod tests {
             model,
             tool_executor: tool,
             history,
-            limits: AgentLimits::new(1, 16, 1).unwrap(),
+            limits: AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             next_turn_id: 1,

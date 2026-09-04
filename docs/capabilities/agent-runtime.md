@@ -4,8 +4,8 @@
 
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
-- **summary**: 驱动 Model—Tool 循环，组装每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算和可审计 Trace。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、完整内存 History 与 ToolSpec 的请求组装、工具调用批次、模型/工具预算及可选模型请求期限；不包含多 Turn 上下文选择、压缩、真正的并发执行、取消或 Subagent。
+- **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算和可审计 Trace。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、模型/工具预算及可选模型请求期限；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -18,7 +18,7 @@
   - Call 必须先于工具执行，Output 必须配回原 Call。
   - 工具失败仍可继续，History/Model/预算失败必须明确结束 Turn。
   - 生命周期 ID 表达归属，EventSequence 表达顺序。
-- **last_verified**: 2026-09-03
+- **last_verified**: 2026-09-04
 
 ## Capability Summary
 
@@ -28,7 +28,7 @@ Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触�
 `tests/support/` 中的确定性 Model 替身为这些行为提供离线验证基线；它不属于产品库 API 或 CLI Provider。
 可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
 Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
-Agent 在每个 Step 将稳定 instructions、当前完整 History 和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。
+Agent 在每个 Step 将稳定 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。完整请求超过显式规范字节上限时，在 Model 调用前以稳定失败结束 Turn。
 配置持久 Thread store 后，Agent 按副作用边界先追加领域事实，再请求 Model、执行工具或向调用者确认成功。
 
 ## Entries
@@ -116,12 +116,20 @@ Agent 在批次准入前检查 `max_tool_calls_per_turn`，超限批次零执行
 
 ### AR-010: Model context is assembled separately from History
 
-Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的完整 History 和 ToolSpec 共同组成 ModelRequest。History 只保存已经发生的对话、Call 和 Output，不保存 system instructions；M2 尚不选择、裁剪或摘要 History。
+Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 History 投影和 ToolSpec 共同组成 ModelRequest。History 不保存 system instructions；显式 checkpoint 摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `CODE_UNDERSTANDING_INSTRUCTIONS`
 - contract: `src/model/mod.rs` — `ModelRequest`
 - test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
+
+### AR-011: Context capacity fails before Model sampling
+
+`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；超限记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。该数值是确定性工程门槛，不是 Provider token 估算。
+
+**Evidence**:
+- implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
+- test: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`
 
 ## Impact Surface
 
@@ -129,6 +137,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的�
 | --- | --- | --- |
 | Model 契约 | 成功、工具意图和失败仍映射为既定 Turn 结果 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs` — 全部命名测试 |
 | ModelRequest 上下文 | instructions 在每个 Step 保持稳定且与 History、ToolSpec 分离 | `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`; `src/model/deepseek.rs` — `maps_history_provider_call_ids_and_tool_specs_without_internal_call_ids` |
+| 上下文容量 | 完整请求在 Model 前计量，超限值、终态和 Trace 保持稳定 | `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal` |
 | History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs` — `InMemoryHistory` 及其单元测试; `src/agent/mod.rs` — `history_rejection_fails_closed_before_the_tool_runs` |
 | 工具批次 | 批次原子记录、串行顺序、失败继续和总预算准入 | `tests/multiple_tool_calls.rs` — 全部命名测试 |
 | 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` — 全部命名测试 |
@@ -154,6 +163,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的�
 | --- | --- | --- |
 | CLI composition root | 组装 Model、ToolRegistry、预算和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
 | 集成测试 | 验证正常、失败、预算和生命周期路径 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs`, `tests/model_request_budget.rs`, `tests/lifecycle_trace.rs` |
+| M3.3 walkthrough | 展示容量失败 Trace 与 checkpoint 后的实际 ModelRequest History | `examples/m3_3_context_compaction_walkthrough.rs` |
 
 ## Archive Pointer
 

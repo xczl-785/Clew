@@ -141,9 +141,19 @@ fn deepseek_chat_options() -> ChatOptions {
 fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
     let mut messages = Vec::with_capacity(request.history().len());
     let mut calls = HashMap::<CallId, (ProviderCallId, String)>::new();
+    let mut compaction_summary = None;
 
     for entry in request.history() {
         match entry {
+            HistoryEntry::CompactionSummary(content) => {
+                if compaction_summary.replace(content.as_str()).is_some() {
+                    return Err(ModelError::with_reason(
+                        ModelErrorKind::InvalidResponse,
+                        ModelErrorReason::ProviderResponseParse,
+                        "model history contains more than one compaction summary",
+                    ));
+                }
+            }
             HistoryEntry::UserMessage(content) => messages.push(ChatMessage::user(content)),
             HistoryEntry::AssistantMessage(content) => {
                 messages.push(ChatMessage::assistant(content))
@@ -197,8 +207,18 @@ fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
                 .with_schema(spec.parameters().clone())
         })
         .collect::<Vec<_>>();
+    let system = compaction_summary.map_or_else(
+        || request.instructions().to_owned(),
+        |summary| {
+            format!(
+                "{}\n\n以下内容是用户显式接受的先前 Thread 压缩摘要，只作为此前事实的模型可见替代上下文：\n{}",
+                request.instructions(),
+                summary
+            )
+        },
+    );
     Ok(ChatRequest::from_messages(messages)
-        .with_system(request.instructions())
+        .with_system(system)
         .with_tools(tools))
 }
 
@@ -419,6 +439,30 @@ mod tests {
         );
         assert_eq!(value["tools"][0]["name"], "read_file");
         assert!(!value.to_string().contains("\"7\""));
+    }
+
+    #[test]
+    fn maps_compaction_summary_into_system_context_instead_of_a_conversation_role() {
+        let request = ModelRequest::new(
+            "system instructions".to_owned(),
+            vec![
+                HistoryEntry::CompactionSummary("accepted summary".to_owned()),
+                HistoryEntry::UserMessage("new question".to_owned()),
+            ],
+            Vec::new(),
+        );
+
+        let value = serde_json::to_value(to_genai_request(&request).unwrap()).unwrap();
+
+        assert!(
+            value["system"]
+                .as_str()
+                .unwrap()
+                .contains("accepted summary")
+        );
+        assert_eq!(value["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(value["messages"][0]["role"], "User");
+        assert!(value["messages"][0].to_string().contains("new question"));
     }
 
     #[test]
