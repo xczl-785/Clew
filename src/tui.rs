@@ -6,7 +6,10 @@ use codebase_agent::{
     Agent, ConversationCatalog, Model, ObservationDeliveryError, RunObservation, RunObserver,
     ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
 };
-use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseEvent, MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -20,7 +23,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
     Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
-    ScrollbarState, Wrap,
+    ScrollbarState,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -109,22 +112,7 @@ where
     M: Model,
     T: ToolExecutor,
 {
-    enable_raw_mode().map_err(|error| format!("failed to enable terminal raw mode: {error}"))?;
-    let mut stdout = io::stdout();
-    if let Err(error) = execute!(stdout, EnterAlternateScreen) {
-        let _ = disable_raw_mode();
-        return Err(format!("failed to enter alternate screen: {error}"));
-    }
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = match Terminal::new(backend) {
-        Ok(terminal) => terminal,
-        Err(error) => {
-            let _ = disable_raw_mode();
-            let mut stdout = io::stdout();
-            let _ = execute!(stdout, LeaveAlternateScreen);
-            return Err(format!("failed to initialize terminal: {error}"));
-        }
-    };
+    let mut terminal = initialize_terminal()?;
 
     let result = run_loop(
         &mut terminal,
@@ -134,25 +122,7 @@ where
         managed.as_ref(),
     )
     .await;
-    let raw_mode_result = disable_raw_mode();
-    let screen_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
-    let cursor_result = terminal.show_cursor();
-    result
-        .and_then(|outcome| {
-            raw_mode_result
-                .map_err(|error| format!("failed to restore terminal: {error}"))
-                .map(|()| outcome)
-        })
-        .and_then(|outcome| {
-            screen_result
-                .map_err(|error| format!("failed to leave screen: {error}"))
-                .map(|()| outcome)
-        })
-        .and_then(|outcome| {
-            cursor_result
-                .map_err(|error| format!("failed to show cursor: {error}"))
-                .map(|()| outcome)
-        })
+    restore_terminal(&mut terminal, result)
 }
 
 async fn run_loop<M, T>(
@@ -183,10 +153,7 @@ where
                 .await
                 .ok_or_else(|| "terminal event stream closed".to_owned())?
                 .map_err(|error| format!("terminal input failed: {error}"))?;
-            let Event::Key(key) = event else {
-                continue;
-            };
-            state.handle_key(key)
+            state.handle_event(event)
         };
         match action {
             UiAction::Continue => {}
@@ -227,9 +194,7 @@ where
                             let event = event
                                 .ok_or_else(|| "terminal event stream closed".to_owned())?
                                 .map_err(|error| format!("terminal input failed: {error}"))?;
-                            if let Event::Key(key) = event {
-                                let _ = state.handle_key(key);
-                            }
+                            let _ = state.handle_event(event);
                         }
                         result = &mut turn => {
                             while let Some(Some(observation)) = observations.next().now_or_never() {
@@ -249,42 +214,43 @@ pub async fn run_blank(
     metadata: TuiMetadata,
     managed: ManagedTuiContext,
 ) -> Result<TuiOutcome, String> {
+    let mut terminal = initialize_terminal()?;
+    let result = run_blank_loop(&mut terminal, metadata, &managed).await;
+    restore_terminal(&mut terminal, result)
+}
+
+type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
+
+fn initialize_terminal() -> Result<TuiTerminal, String> {
     enable_raw_mode().map_err(|error| format!("failed to enable terminal raw mode: {error}"))?;
     let mut stdout = io::stdout();
-    if let Err(error) = execute!(stdout, EnterAlternateScreen) {
+    if let Err(error) = execute!(stdout, EnterAlternateScreen, EnableMouseCapture) {
+        let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
         let _ = disable_raw_mode();
-        return Err(format!("failed to enter alternate screen: {error}"));
+        return Err(format!("failed to enter terminal screen: {error}"));
     }
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = match Terminal::new(backend) {
-        Ok(terminal) => terminal,
-        Err(error) => {
-            let _ = disable_raw_mode();
-            let mut stdout = io::stdout();
-            let _ = execute!(stdout, LeaveAlternateScreen);
-            return Err(format!("failed to initialize terminal: {error}"));
-        }
-    };
-    let result = run_blank_loop(&mut terminal, metadata, &managed).await;
+    Terminal::new(CrosstermBackend::new(stdout)).map_err(|error| {
+        let mut stdout = io::stdout();
+        let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
+        let _ = disable_raw_mode();
+        format!("failed to initialize terminal: {error}")
+    })
+}
+
+fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) -> Result<T, String> {
+    let screen_result = execute!(
+        terminal.backend_mut(),
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    );
     let raw_mode_result = disable_raw_mode();
-    let screen_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
     let cursor_result = terminal.show_cursor();
-    result
-        .and_then(|outcome| {
-            raw_mode_result
-                .map_err(|error| format!("failed to restore terminal: {error}"))
-                .map(|()| outcome)
-        })
-        .and_then(|outcome| {
-            screen_result
-                .map_err(|error| format!("failed to leave screen: {error}"))
-                .map(|()| outcome)
-        })
-        .and_then(|outcome| {
-            cursor_result
-                .map_err(|error| format!("failed to show cursor: {error}"))
-                .map(|()| outcome)
-        })
+    result.and_then(|outcome| {
+        screen_result.map_err(|error| format!("failed to leave terminal screen: {error}"))?;
+        raw_mode_result.map_err(|error| format!("failed to restore terminal: {error}"))?;
+        cursor_result.map_err(|error| format!("failed to show cursor: {error}"))?;
+        Ok(outcome)
+    })
 }
 
 async fn run_blank_loop(
@@ -304,10 +270,7 @@ async fn run_blank_loop(
             .await
             .ok_or_else(|| "terminal event stream closed".to_owned())?
             .map_err(|error| format!("terminal input failed: {error}"))?;
-        let Event::Key(key) = event else {
-            continue;
-        };
-        match state.handle_key(key) {
+        match state.handle_event(event) {
             UiAction::Continue | UiAction::NewConversation => {}
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => return Ok(TuiOutcome::StartConversation(question)),
@@ -370,8 +333,104 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Input,
-    Conversation,
     Timeline,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct TuiRegions {
+    conversation: Rect,
+    timeline: Rect,
+    detail: Rect,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ScrollViewport {
+    offset: usize,
+    max_offset: usize,
+    content_lines: usize,
+    viewport_lines: usize,
+    page_lines: usize,
+    follow_tail: bool,
+}
+
+impl ScrollViewport {
+    fn new_following_tail() -> Self {
+        Self {
+            offset: 0,
+            max_offset: 0,
+            content_lines: 0,
+            viewport_lines: 0,
+            page_lines: 1,
+            follow_tail: true,
+        }
+    }
+
+    fn set_dimensions(&mut self, content_lines: usize, viewport_lines: usize) {
+        self.content_lines = content_lines;
+        self.viewport_lines = viewport_lines;
+        self.max_offset = content_lines.saturating_sub(viewport_lines);
+        self.page_lines = viewport_lines.saturating_sub(2).max(1);
+        self.offset = if self.follow_tail {
+            self.max_offset
+        } else {
+            self.offset.min(self.max_offset)
+        };
+    }
+
+    fn scroll_up(&mut self, lines: usize) {
+        if self.max_offset == 0 {
+            return;
+        }
+        self.offset = self.offset.saturating_sub(lines);
+        self.follow_tail = false;
+    }
+
+    fn scroll_down(&mut self, lines: usize) {
+        self.offset = self.offset.saturating_add(lines).min(self.max_offset);
+        self.follow_tail = self.offset == self.max_offset;
+    }
+
+    fn page_up(&mut self) {
+        self.scroll_up(self.page_lines);
+    }
+
+    fn page_down(&mut self) {
+        self.scroll_down(self.page_lines);
+    }
+
+    fn jump_to_start(&mut self) {
+        self.offset = 0;
+        self.follow_tail = false;
+    }
+
+    fn jump_to_end(&mut self) {
+        self.offset = self.max_offset;
+        self.follow_tail = true;
+    }
+
+    #[cfg(test)]
+    fn offset(self) -> usize {
+        self.offset
+    }
+
+    fn render_offset(self) -> u16 {
+        self.offset.min(usize::from(u16::MAX)) as u16
+    }
+
+    fn scrollbar_metrics(self) -> Option<ScrollbarMetrics> {
+        (self.viewport_lines > 0 && self.content_lines > self.viewport_lines).then_some(
+            ScrollbarMetrics {
+                content_lines: self.content_lines,
+                viewport_lines: self.viewport_lines,
+                position: self.offset,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    fn follows_tail(self) -> bool {
+        self.follow_tail
+    }
 }
 
 enum UiAction {
@@ -423,8 +482,9 @@ struct TuiState {
     focus: Focus,
     running: bool,
     detail_expanded: bool,
-    conversation_scroll: u16,
-    detail_scroll: u16,
+    conversation_scroll: ScrollViewport,
+    detail_scroll: ScrollViewport,
+    regions: TuiRegions,
     status: String,
     sessions: Option<SessionPopup>,
     managed_commands: bool,
@@ -455,8 +515,9 @@ impl TuiState {
             focus: Focus::Input,
             running: false,
             detail_expanded: false,
-            conversation_scroll: 0,
-            detail_scroll: 0,
+            conversation_scroll: ScrollViewport::new_following_tail(),
+            detail_scroll: ScrollViewport::new_following_tail(),
+            regions: TuiRegions::default(),
             status: metadata
                 .initial_status
                 .unwrap_or_else(|| "ready".to_owned()),
@@ -493,11 +554,37 @@ impl TuiState {
         }
         if key.code == KeyCode::Tab {
             self.focus = match self.focus {
-                Focus::Input => Focus::Conversation,
-                Focus::Conversation => Focus::Timeline,
+                Focus::Input => Focus::Timeline,
                 Focus::Timeline => Focus::Input,
             };
             return UiAction::Continue;
+        }
+
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Home => {
+                    self.conversation_scroll.jump_to_start();
+                    return UiAction::Continue;
+                }
+                KeyCode::End => {
+                    self.conversation_scroll.jump_to_end();
+                    return UiAction::Continue;
+                }
+                _ => {}
+            }
+        }
+        if self.focus == Focus::Input {
+            match key.code {
+                KeyCode::PageUp => {
+                    self.conversation_scroll.page_up();
+                    return UiAction::Continue;
+                }
+                KeyCode::PageDown => {
+                    self.conversation_scroll.page_down();
+                    return UiAction::Continue;
+                }
+                _ => {}
+            }
         }
 
         match self.focus {
@@ -575,40 +662,74 @@ impl TuiState {
                 }
                 _ => UiAction::Continue,
             },
-            Focus::Conversation => {
-                match key.code {
-                    KeyCode::Up => {
-                        self.conversation_scroll = self.conversation_scroll.saturating_sub(1)
-                    }
-                    KeyCode::Down => {
-                        self.conversation_scroll = self.conversation_scroll.saturating_add(1)
-                    }
-                    KeyCode::PageUp => {
-                        self.conversation_scroll = self.conversation_scroll.saturating_sub(10)
-                    }
-                    KeyCode::PageDown => {
-                        self.conversation_scroll = self.conversation_scroll.saturating_add(10)
-                    }
-                    _ => {}
-                }
-                UiAction::Continue
-            }
             Focus::Timeline => {
                 match key.code {
                     KeyCode::Up => self.select_previous_timeline(),
                     KeyCode::Down => self.select_next_timeline(),
                     KeyCode::Enter => {
                         self.detail_expanded = !self.detail_expanded;
-                        self.detail_scroll = 0;
+                        self.detail_scroll.jump_to_start();
                     }
-                    KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(10),
-                    KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(10),
+                    KeyCode::PageUp => self.detail_scroll.page_up(),
+                    KeyCode::PageDown => self.detail_scroll.page_down(),
                     _ => {}
                 }
                 UiAction::Continue
             }
             Focus::Input => UiAction::Continue,
         }
+    }
+
+    fn handle_event(&mut self, event: Event) -> UiAction {
+        match event {
+            Event::Key(key) => self.handle_key(key),
+            Event::Mouse(mouse) => {
+                self.handle_mouse(mouse);
+                UiAction::Continue
+            }
+            _ => UiAction::Continue,
+        }
+    }
+
+    fn handle_mouse(&mut self, mouse: MouseEvent) {
+        let direction = match mouse.kind {
+            MouseEventKind::ScrollUp => -1,
+            MouseEventKind::ScrollDown => 1,
+            _ => return,
+        };
+        if self.sessions.is_some() {
+            self.move_session_selection(direction);
+        } else if contains(self.regions.conversation, mouse.column, mouse.row) {
+            if direction < 0 {
+                self.conversation_scroll.scroll_up(3);
+            } else {
+                self.conversation_scroll.scroll_down(3);
+            }
+        } else if contains(self.regions.timeline, mouse.column, mouse.row) {
+            if direction < 0 {
+                self.select_previous_timeline();
+            } else {
+                self.select_next_timeline();
+            }
+        } else if contains(self.regions.detail, mouse.column, mouse.row) {
+            if direction < 0 {
+                self.detail_scroll.scroll_up(3);
+            } else {
+                self.detail_scroll.scroll_down(3);
+            }
+        }
+    }
+
+    fn move_session_selection(&mut self, direction: i8) {
+        let Some(popup) = self.sessions.as_mut() else {
+            return;
+        };
+        if direction < 0 {
+            popup.selected = popup.selected.saturating_sub(1);
+        } else if !popup.items.is_empty() {
+            popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
+        }
+        popup.delete_armed = false;
     }
 
     fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
@@ -763,7 +884,7 @@ impl TuiState {
             .selected_timeline
             .map(|selected| selected.saturating_sub(1));
         self.detail_expanded = false;
-        self.detail_scroll = 0;
+        self.detail_scroll.jump_to_start();
     }
 
     fn select_next_timeline(&mut self) {
@@ -776,7 +897,7 @@ impl TuiState {
                 .unwrap_or(0),
         );
         self.detail_expanded = false;
-        self.detail_scroll = 0;
+        self.detail_scroll.jump_to_start();
     }
 
     fn selected_detail(&self) -> Option<&ToolDetail> {
@@ -895,6 +1016,13 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
     .split(vertical[1])[1]
 }
 
+fn contains(area: Rect, column: u16, row: u16) -> bool {
+    column >= area.x
+        && column < area.x.saturating_add(area.width)
+        && row >= area.y
+        && row < area.y.saturating_add(area.height)
+}
+
 fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let title = format!(
         " CodebaseAgent | {} | {} ",
@@ -914,23 +1042,22 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
         .split(area);
-    let conversation_style = focused_border(state.focus == Focus::Conversation);
     let conversation = state.conversation.join("\n\n");
     let wrapped_conversation = wrap_conversation(&conversation, columns[0].width.saturating_sub(2));
-    let scrollbar_metrics =
-        conversation_scrollbar_metrics(&conversation, columns[0], state.conversation_scroll);
-    state.conversation_scroll = scrollbar_metrics
-        .map(|metrics| metrics.position as u16)
-        .unwrap_or(0);
+    state.conversation_scroll.set_dimensions(
+        wrapped_conversation.len(),
+        usize::from(columns[0].height.saturating_sub(2)),
+    );
+    let scrollbar_metrics = state.conversation_scroll.scrollbar_metrics();
     frame.render_widget(
         Paragraph::new(wrapped_conversation.join("\n"))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_style(conversation_style)
+                    .border_style(focused_border(false))
                     .title(" Conversation "),
             )
-            .scroll((state.conversation_scroll, 0)),
+            .scroll((state.conversation_scroll.render_offset(), 0)),
         columns[0],
     );
     if let Some(metrics) = scrollbar_metrics {
@@ -953,6 +1080,11 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         .direction(Direction::Vertical)
         .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
         .split(columns[1]);
+    state.regions = TuiRegions {
+        conversation: columns[0],
+        timeline: right[0],
+        detail: right[1],
+    };
     let items = state
         .timeline
         .iter()
@@ -986,48 +1118,28 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     } else {
         "The selected event has no tool body.".to_owned()
     };
+    let wrapped_details = wrap_conversation(&details, right[1].width.saturating_sub(2));
+    state.detail_scroll.set_dimensions(
+        wrapped_details.len(),
+        usize::from(right[1].height.saturating_sub(2)),
+    );
     frame.render_widget(
-        Paragraph::new(details)
+        Paragraph::new(wrapped_details.join("\n"))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
                     .title(" Local detail "),
             )
-            .scroll((state.detail_scroll, 0))
-            .wrap(Wrap { trim: false }),
+            .scroll((state.detail_scroll.render_offset(), 0)),
         right[1],
     );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ConversationScrollbarMetrics {
+struct ScrollbarMetrics {
     content_lines: usize,
     viewport_lines: usize,
-    max_scroll: usize,
     position: usize,
-}
-
-fn conversation_scrollbar_metrics(
-    content: &str,
-    area: Rect,
-    requested_position: u16,
-) -> Option<ConversationScrollbarMetrics> {
-    let content_width = area.width.saturating_sub(2);
-    let viewport_lines = area.height.saturating_sub(2) as usize;
-    if content_width == 0 || viewport_lines == 0 {
-        return None;
-    }
-    let content_lines = wrap_conversation(content, content_width).len();
-    if content_lines <= viewport_lines {
-        return None;
-    }
-    let max_scroll = content_lines - viewport_lines;
-    Some(ConversationScrollbarMetrics {
-        content_lines,
-        viewport_lines,
-        max_scroll,
-        position: usize::from(requested_position).min(max_scroll),
-    })
 }
 
 fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
@@ -1085,8 +1197,7 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         "Up/Down commands · Enter fill · Esc close"
     } else {
         match state.focus {
-            Focus::Input => "type · Enter submit · Esc clear",
-            Focus::Conversation => "Up/Down/Page scroll conversation",
+            Focus::Input => "type · Enter submit · Page conversation · Ctrl+Home/End jump",
             Focus::Timeline => "Up/Down select · Enter details · Page scroll details",
         }
     };
@@ -1220,14 +1331,14 @@ fn user_error(error: &TurnError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::layout::Rect;
+    use ratatui::layout::{Constraint, Layout, Rect};
 
     use super::{
-        Focus, SessionListItem, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction,
-        conversation_scrollbar_metrics, draw, draw_body,
+        Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail, TuiMetadata, TuiRegions,
+        TuiState, UiAction, draw, draw_body, wrap_conversation,
     };
 
     fn state() -> TuiState {
@@ -1268,6 +1379,124 @@ mod tests {
     }
 
     #[test]
+    fn conversation_scroll_is_available_without_leaving_input() {
+        let mut state = state();
+        state.conversation_scroll.set_dimensions(40, 10);
+        state.conversation_scroll.jump_to_end();
+
+        state.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.conversation_scroll.offset(), 22);
+        assert!(!state.conversation_scroll.follows_tail());
+    }
+
+    #[test]
+    fn tab_only_switches_between_input_and_timeline() {
+        let mut state = state();
+
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Timeline);
+
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Input);
+    }
+
+    #[test]
+    fn conversation_navigation_remains_available_while_a_turn_runs() {
+        let mut state = state();
+        state.conversation_scroll.set_dimensions(40, 10);
+        state.conversation_scroll.jump_to_end();
+        state.running = true;
+
+        state.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        assert_eq!(state.conversation_scroll.offset(), 22);
+
+        state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+        assert_eq!(state.conversation_scroll.offset(), 30);
+        assert!(state.conversation_scroll.follows_tail());
+    }
+
+    #[test]
+    fn conversation_scroll_follows_new_content_until_the_user_scrolls_up() {
+        let mut viewport = ScrollViewport::new_following_tail();
+        viewport.set_dimensions(20, 8);
+        assert_eq!(viewport.offset(), 12);
+
+        viewport.set_dimensions(25, 8);
+        assert_eq!(viewport.offset(), 17);
+
+        viewport.scroll_up(1);
+        viewport.set_dimensions(30, 8);
+        assert_eq!(viewport.offset(), 16);
+        assert!(!viewport.follows_tail());
+
+        viewport.jump_to_end();
+        viewport.set_dimensions(35, 8);
+        assert_eq!(viewport.offset(), 27);
+        assert!(viewport.follows_tail());
+    }
+
+    #[test]
+    fn scrolling_an_empty_view_does_not_disable_future_tail_following() {
+        let mut viewport = ScrollViewport::new_following_tail();
+        viewport.set_dimensions(1, 8);
+
+        viewport.scroll_up(3);
+        viewport.set_dimensions(20, 8);
+
+        assert_eq!(viewport.offset(), 12);
+        assert!(viewport.follows_tail());
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_the_region_under_the_pointer() {
+        let mut state = state();
+        state.regions = TuiRegions {
+            conversation: Rect::new(0, 0, 40, 20),
+            timeline: Rect::new(40, 0, 40, 10),
+            detail: Rect::new(40, 10, 40, 10),
+        };
+        state.conversation_scroll.set_dimensions(40, 10);
+        state.conversation_scroll.jump_to_end();
+        state.detail_scroll.set_dimensions(30, 8);
+        state.detail_scroll.jump_to_end();
+        state.timeline = (0..8)
+            .map(|index| TimelineItem {
+                label: format!("event {index}"),
+                call_id: None,
+            })
+            .collect();
+        state.selected_timeline = Some(4);
+
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.conversation_scroll.offset(), 27);
+
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 50,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.selected_timeline, Some(3));
+
+        state.detail_scroll.set_dimensions(30, 8);
+        state.detail_scroll.jump_to_end();
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 50,
+            row: 15,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.detail_scroll.offset(), 19);
+    }
+
+    #[test]
     fn tool_body_stays_collapsed_until_the_selected_trace_is_expanded() {
         let mut state = state();
         let call_id = 7;
@@ -1297,6 +1526,55 @@ mod tests {
     }
 
     #[test]
+    fn long_detail_uses_prewrapped_dimensions_and_opens_at_top() {
+        let mut state = state();
+        let output = (0..30)
+            .map(|line| format!("output words that wrap across the detail pane {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        state.details.insert(
+            7,
+            ToolDetail {
+                tool_name: "read_file".to_owned(),
+                arguments: Some("path with several spaced arguments".to_owned()),
+                output: Some(output),
+                is_error: false,
+            },
+        );
+        state.timeline.push(TimelineItem {
+            label: "tool finished".to_owned(),
+            call_id: Some(7),
+        });
+        state.selected_timeline = Some(0);
+        state.focus = Focus::Timeline;
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        let area = Rect::new(0, 0, 80, 20);
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal
+            .draw(|frame| draw_body(frame, area, &mut state))
+            .unwrap();
+
+        let detail = state.selected_detail().unwrap();
+        let text = format!(
+            "tool: {}\narguments:\n{}\n\noutput:\n{}",
+            detail.tool_name,
+            detail.arguments.as_deref().unwrap(),
+            detail.output.as_deref().unwrap()
+        );
+        let columns = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area);
+        let right = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)])
+            .split(columns[1]);
+        let expected_lines = wrap_conversation(&text, right[1].width.saturating_sub(2)).len();
+
+        assert_eq!(state.detail_scroll.content_lines, expected_lines);
+        assert!(state.detail_scroll.max_offset > 0);
+        assert_eq!(state.detail_scroll.offset(), 0);
+        assert!(!state.detail_scroll.follows_tail());
+    }
+
+    #[test]
     fn recovery_events_are_visible_before_new_turn_events() {
         let state = TuiState::new(TuiMetadata {
             thread_id: "thread".to_owned(),
@@ -1320,18 +1598,31 @@ mod tests {
     #[test]
     fn conversation_scrollbar_appears_only_when_wrapped_content_overflows() {
         let area = Rect::new(0, 0, 30, 8);
+        let viewport_lines = usize::from(area.height.saturating_sub(2));
+        let content_width = area.width.saturating_sub(2);
+        let mut viewport = ScrollViewport::new_following_tail();
 
-        assert!(conversation_scrollbar_metrics("short", area, 0).is_none());
+        viewport.set_dimensions(
+            wrap_conversation("short", content_width).len(),
+            viewport_lines,
+        );
+        assert!(viewport.scrollbar_metrics().is_none());
 
         let long_conversation = (0..20)
             .map(|line| format!("conversation line {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let metrics = conversation_scrollbar_metrics(&long_conversation, area, 999)
+        viewport.set_dimensions(
+            wrap_conversation(&long_conversation, content_width).len(),
+            viewport_lines,
+        );
+        viewport.jump_to_end();
+        let metrics = viewport
+            .scrollbar_metrics()
             .expect("overflowing conversation should display a scrollbar");
         assert_eq!(metrics.viewport_lines, 6);
         assert!(metrics.content_lines > metrics.viewport_lines);
-        assert_eq!(metrics.position, metrics.max_scroll);
+        assert_eq!(metrics.position, viewport.max_offset);
     }
 
     #[test]

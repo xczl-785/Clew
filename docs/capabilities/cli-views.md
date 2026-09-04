@@ -105,11 +105,11 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 ### CV-009: TUI is a sequential Session projection
 
-一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
+一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
 
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
-- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
+- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
 
 ### CV-010: Managed conversations remain outside the workspace
 
