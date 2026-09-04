@@ -15,21 +15,11 @@
   - `durable-thread-recovery`
   - `cli-views`
 - **check_on_change**:
-  - Call 必须先于工具执行，Output 必须配回原 Call。
-  - 工具失败仍可继续，History/Model/预算失败必须明确结束 Turn。
-  - 生命周期 ID 表达归属，EventSequence 表达顺序。
+  - `AR-001`、`AR-002`、`AR-008`：循环、工具调用排序或 Call/Output 因果变化。
+  - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、预算或批次边界变化。
+  - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
+  - `AR-006`：模型等待阈值或请求期限变化。
 - **last_verified**: 2026-09-04
-
-## Capability Summary
-
-Agent 是循环和终止条件的唯一控制主体，Model 只返回最终文本或有序工具意图批次。
-Agent 分配内部 CallId，History 校验 Call/Output 因果，工具不接触身份生成。
-每个 Turn 使用显式模型请求预算和工具调用预算；TraceRecord 独立记录生命周期归属和事件顺序。
-`tests/support/` 中的确定性 Model 替身为这些行为提供离线验证基线；它不属于产品库 API 或 CLI Provider。
-可选 ModelRequestTiming 为真实 Provider 请求增加等待观察阈值和总期限，不把等待时间误称为 Provider 活性证明。
-Model 失败只把稳定大类和可选低基数原因码带入 Trace，原始诊断仍留在错误边界内。
-Agent 在每个 Step 将稳定 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；instructions 不进入 History。完整请求超过显式规范字节上限时，在 Model 调用前以稳定失败结束 Turn。
-配置持久 Thread store 后，Agent 按副作用边界先追加领域事实，再请求 Model、执行工具或向调用者确认成功。
 
 ## Entries
 
@@ -133,25 +123,23 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 ## Impact Surface
 
-| Area | What to check | Evidence |
-| --- | --- | --- |
-| Model 契约 | 成功、工具意图和失败仍映射为既定 Turn 结果 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs` — 全部命名测试 |
-| ModelRequest 上下文 | instructions 在每个 Step 保持稳定且与 History、ToolSpec 分离 | `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`; `src/model/deepseek.rs` — `maps_history_provider_call_ids_and_tool_specs_without_internal_call_ids` |
-| 上下文容量 | 完整请求在 Model 前计量，超限值、终态和 Trace 保持稳定 | `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal` |
-| History | Call/Output 顺序、唯一性和失败关闭行为不变 | `src/history/mod.rs` — `InMemoryHistory` 及其单元测试; `src/agent/mod.rs` — `history_rejection_fails_closed_before_the_tool_runs` |
-| 工具批次 | 批次原子记录、串行顺序、失败继续和总预算准入 | `tests/multiple_tool_calls.rs` — 全部命名测试 |
-| 终止 | 最后一次允许请求可完成；下一请求被拒绝 | `tests/model_request_budget.rs` — 全部命名测试 |
-| 生命周期 Trace | 连续 Turn 的计数重置范围和事件序号保持正确 | `tests/lifecycle_trace.rs` — 全部命名测试 |
-| Model 失败观测 | 安全原因码可见，原始诊断不进入 Trace | `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`; `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
-| 真实仓库闭环 | 搜索、读取、回答仍由同一 Agent 循环驱动 | `tests/m1_3_real_repository.rs` — `r1_searches_then_reads_real_fixture_evidence_before_answering` |
+| Change area | Recheck |
+| --- | --- |
+| Agent 循环与模型输出 | `AR-001`, `AR-003` |
+| ModelRequest 上下文与 History | `AR-002`, `AR-010` |
+| 上下文容量 | `AR-011` |
+| 工具批次与调用预算 | `AR-004`, `AR-008`, `AR-009` |
+| 请求期限与终止 | `AR-004`, `AR-006` |
+| Trace 生命周期与转换 | `AR-005`, `AR-007` |
+| 真实仓库运行闭环 | `AR-001`, `AR-003`；仓库边界另见 `bounded-repository-access` |
 
 ## Shared Rules Dependency
 
-| Shared rule | Dependency | Shared owner confirmed |
-| --- | --- | --- |
-| Repository Binding 只读边界 | Agent 只能通过 ToolExecutor 使用已经绑定的仓库能力 | yes，`bounded-repository-access` |
-| 用户/操作者视图隔离 | Agent 只提供结果与 TraceRecord，不负责混合渲染 | yes，`cli-views` |
-| 持久事实提交顺序 | Agent 决定事实何时先行写入，store 负责耐久追加与恢复投影 | yes，`durable-thread-recovery` |
+| Shared boundary | Canonical rules |
+| --- | --- |
+| Repository Binding 只读边界 | [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-005` |
+| 用户/操作者视图隔离 | [`cli-views`](cli-views.md): `CV-001`–`CV-005` |
+| 持久事实提交与恢复 | [`durable-thread-recovery`](durable-thread-recovery.md): `DTR-002`, `DTR-003` |
 
 ## Uncertainties
 
@@ -162,9 +150,3 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
 | CLI composition root | 组装 Model、ToolRegistry、预算和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
-| 集成测试 | 验证正常、失败、预算和生命周期路径 | `tests/m1_1_minimal_loop.rs`, `tests/m1_2_tool_loop.rs`, `tests/model_request_budget.rs`, `tests/lifecycle_trace.rs` |
-| M3.3 walkthrough | 展示容量失败 Trace 与 checkpoint 后的实际 ModelRequest History | `examples/m3_3_context_compaction_walkthrough.rs` |
-
-## Archive Pointer
-
-- 当前阶段、参数校准和后续能力触发条件见 `docs/STATUS.md`。

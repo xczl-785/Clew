@@ -18,21 +18,11 @@
   - `bounded-repository-access`
   - `cli-views`
 - **check_on_change**:
-  - User、Call、Output 和成功终态必须在相应副作用之前耐久写入。
-  - 恢复只重建事实投影，不复活旧 Session 或运行对象。
-  - 仓库失效、身份错位、schema/顺序/引用损坏必须在 Model 或工具运行前失败。
-  - Thread 状态文件不得位于绑定仓库内。
-  - 恢复修复必须幂等，OutcomeUnknown 不得触发工具重执行。
-  - 同一时刻只有一个 store 可以取得 Thread 写权。
+  - `DTR-002`：User、Call、Output 或成功终态的持久化顺序变化。
+  - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
+  - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
+  - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
 - **last_verified**: 2026-09-04
-
-## Capability Summary
-
-JSONL 日志是跨进程恢复的事实来源，`InMemoryHistory` 是新 Session 的运行态投影。
-每条记录具有 Thread 范围单调序号，并携带产生事实的 Session/Turn/Step 作用域。
-Agent 决定写入时机；store 负责追加、同步、校验、崩溃修复和 History 投影。
-恢复重新建立 Repository Binding，不恢复旧 Session、模型连接、文件句柄或工具执行现场。Thread 状态文件必须位于绑定仓库之外，避免持久化机制反向修改只读目标。
-显式 checkpoint 保留此前全量事实，只改变新 Session 的模型可见 History 投影；摘要由调用者提供，store 不自动生成。
 
 ## Entries
 
@@ -131,31 +121,24 @@ checkpoint 只能在无活跃 Turn 时以 Thread scope 追加，摘要不得为�
 
 ## Impact Surface
 
-| Area | What to check | Evidence |
-| --- | --- | --- |
-| Agent 顺序 | 写入失败关闭 Turn，Call 先于工具，Output 先于后续 Model | `src/agent/mod.rs` — `Agent::run_turn`; `durable_facts_precede_model_tool_and_success_boundaries` |
-| History 投影 | 完整 Turn 的消息和 Call/Output 顺序保持一致 | `completed_thread_facts_are_rebuilt_for_a_fresh_session` |
-| Repository Binding | 恢复路径与工具绑定不能失效或错位 | `recovery_revalidates_the_persisted_repository_binding`, `attaching_a_store_rejects_a_different_tool_repository` |
-| 只读目标 | Thread 状态不能写入绑定仓库 | `thread_state_cannot_be_created_inside_the_bound_repository` |
-| CLI lifecycle | create/show/resume 建立正确 Thread/Session 边界 | `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding` |
-| 日志兼容 | schema、序号、身份和引用继续严格校验 | `src/thread_store.rs` — `parse_records`, `restore_history` |
-| 崩溃修复 | Interrupted/OutcomeUnknown 只追加一次，真实 Output 保留，未提交 Assistant 不投影 | `tests/m3_2_crash_recovery.rs` |
-| 并发恢复 | 第二个 writer 在 Model/工具运行前被拒绝，释放后可恢复 | `a_second_writer_is_rejected_until_the_first_store_is_dropped` |
-| 只读查看 | show/inspect 不持锁也不写入恢复事实 | `read_only_inspection_neither_locks_nor_repairs_the_thread` |
-| 恢复可观察性 | 报告来自本次实际修复，不复制内容或驱动恢复 | `JsonlThreadStore::recovery_events`, `trace_projects_recovery_events_before_the_run_status` |
-| checkpoint | 旧日志保留，最近有效摘要替代此前模型投影，伪造边界失败关闭 | `tests/m3_3_context_compaction.rs` |
+| Change area | Recheck |
+| --- | --- |
+| Agent 提交顺序 | `DTR-002` |
+| History 与终态投影 | `DTR-001`, `DTR-003` |
+| Repository Binding 与状态文件位置 | `DTR-004`; [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-003` |
+| 日志校验与崩溃修复 | `DTR-005`, `DTR-006` |
+| 独占写权与只读查看 | `DTR-007`, `DTR-008` |
+| 恢复报告 | `DTR-009` |
+| checkpoint 与投影替换 | `DTR-010` |
+| CLI lifecycle | [`cli-views`](cli-views.md): `CV-007`, `CV-008` |
 
 ## Shared Rules Dependency
 
-| Shared rule | Dependency | Shared owner confirmed |
-| --- | --- | --- |
-| Turn 与副作用顺序 | Agent 决定事实提交点，store 不反向驱动循环 | yes，`agent-runtime` |
-| Repository Binding | store 只调用统一绑定能力，不复制路径安全规则 | yes，`bounded-repository-access` |
-| CLI 生命周期 | CLI 创建新 Session 并装配 store，不自行解释日志 | yes，`cli-views` |
-
-## Uncertainties
-
-- 无。自动摘要生成明确不属于当前能力。
+| Shared boundary | Canonical rules |
+| --- | --- |
+| Turn 与副作用顺序 | [`agent-runtime`](agent-runtime.md): `AR-001`, `AR-002`；本能力持久化规则为 `DTR-002` |
+| Repository Binding | [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-003` |
+| CLI 生命周期与投影 | [`cli-views`](cli-views.md): `CV-002`, `CV-007`, `CV-008` |
 
 ## Known Consumers
 
@@ -163,11 +146,3 @@ checkpoint 只能在无活跃 Turn 时以 Thread scope 追加，摘要不得为�
 | --- | --- | --- |
 | Agent runtime | 在控制面边界提交持久事实并取得恢复 History | `src/agent/mod.rs` — `Agent::with_thread_store`, `persist_event` |
 | CLI composition root | 创建、查看和恢复 JSONL Thread | `src/main.rs` — `run`, `run_thread_command` |
-| M3.2 recovery walkthrough | 逐节点展示崩溃尾部、恢复追加和新 Session History 投影 | `examples/m3_2_recovery_walkthrough.rs` |
-| M3.3 context walkthrough | 逐节点展示超限终态、checkpoint 追加、旧日志保留和新投影 | `examples/m3_3_context_compaction_walkthrough.rs` |
-| M3.1 integration tests | 验证正常/失败恢复、写入顺序、身份与仓库边界 | `tests/m3_1_thread_recovery.rs` |
-| M3.2 integration tests | 验证中断投影、OutcomeUnknown、残缺末行、幂等修复和独占写入 | `tests/m3_2_crash_recovery.rs` |
-
-## Archive Pointer
-
-- M3 当前切片与后续恢复修复门禁见 `docs/STATUS.md`。

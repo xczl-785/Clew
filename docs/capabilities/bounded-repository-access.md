@@ -12,18 +12,12 @@
   - `ToolRegistry::execute`
 - **shared_with**:
   - `agent-runtime`
+  - `durable-thread-recovery`
 - **check_on_change**:
-  - 绝对路径、父目录和仓库外符号链接仍被拒绝。
-  - 敏感文件不被读取或批量枚举泄露。
-  - 文件、行数、匹配数和总输出上限仍生效。
+  - `RR-001`、`RR-002`、`RR-003`：仓库绑定、canonicalization 或 escaping 判定变化。
+  - `RR-004`、`RR-005`：工具输入、输出限制或失败分类变化。
+  - `RR-006`：只读边界或安全契约变化。
 - **last_verified**: 2026-09-03
-
-## Capability Summary
-
-RepositoryBinding 是允许访问根目录及路径规则的唯一事实来源。
-ToolRegistry 提供 `list_files`、`search_text` 和 `read_file`，所有操作都复用绑定边界。
-工具输出具有稳定错误分类、确定排序和硬上限。
-运行时绑定的目标仓库始终只读。
 
 ## Entries
 
@@ -57,7 +51,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::is_excluded`; `src/tools/mod.rs` — `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
-- tests: `tests/repository_binding.rs` — `allows_ordinary_directory_aliases_but_rejects_sensitive_targets`; `tests/read_file_tool.rs` — `rejects_sensitive_and_parent_traversal_paths_with_stable_errors`, `bounds_large_line_ranges_and_rejects_binary_files`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`, `tools_reject_aliases_to_sensitive_targets_after_canonicalization`
+- tests: `tests/repository_binding.rs` — `allows_ordinary_directory_aliases_but_rejects_sensitive_targets`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`, `tools_reject_aliases_to_sensitive_targets_after_canonicalization`
 
 ### RR-004: Tool outputs are deterministic and limited
 
@@ -85,22 +79,20 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 ## Impact Surface
 
-| Area | What to check | Evidence |
-| --- | --- | --- |
-| 路径解析 | 根规范化、相对路径和符号链接复验 | `tests/repository_binding.rs` — 全部命名测试 |
-| 工具契约 | 参数缺省、上限、排序、截断和错误分类 | `tests/repository_tools.rs`, `tests/read_file_tool.rs` — 全部命名测试 |
-| Agent 恢复路径 | 工具失败形成 Output 后仍能继续模型循环 | `tests/m1_2_tool_loop.rs` — `recoverable_tool_failure_is_recorded_and_shown_to_the_model` |
-| 真实证据闭环 | fixture 搜索和读取结果能支持带行号回答 | `tests/m1_3_real_repository.rs` — `r1_searches_then_reads_real_fixture_evidence_before_answering` |
+| Change area | Recheck |
+| --- | --- |
+| 仓库根绑定与路径解析 | `RR-001`, `RR-002`, `RR-003` |
+| 工具注册、输出限制和失败分类 | `RR-004`, `RR-005` |
+| 只读安全边界 | `RR-006` |
+| Agent 中的工具失败处理 | [`agent-runtime`](agent-runtime.md): `AR-002`, `AR-003` |
+| Thread 恢复时的仓库复验 | [`durable-thread-recovery`](durable-thread-recovery.md): `DTR-004` |
 
 ## Shared Rules Dependency
 
-| Shared rule | Dependency | Shared owner confirmed |
-| --- | --- | --- |
-| Call/Output 因果关系 | ToolRegistry 只返回 ToolResult，不生成 CallId 或写 History | yes，`agent-runtime` |
-
-## Uncertainties
-
-- 无。TOCTOU 已作为 RR-006 的明确安全边界记录。
+| Shared boundary | Canonical rules |
+| --- | --- |
+| Call/Output 因果与工具失败回传 | [`agent-runtime`](agent-runtime.md): `AR-002`, `AR-003` |
+| Thread 恢复后的绑定复验 | [`durable-thread-recovery`](durable-thread-recovery.md): `DTR-004`（依赖本能力的 `RR-001`–`RR-003`） |
 
 ## Known Consumers
 
@@ -108,7 +100,4 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 | --- | --- | --- |
 | Agent runtime | 通过 ToolExecutor 调度仓库工具 | `src/agent/mod.rs` — `Agent::run_turn` |
 | CLI composition root | 根据 `--repo` 创建 RepositoryBinding 和 ToolRegistry | `src/main.rs` — `run`, `CliArguments::parse` |
-
-## Archive Pointer
-
-- 详细稳定安全契约见 `docs/BEHAVIOR_CONTRACT.md` 的 Repository safety rules。
+| Durable thread store | 打开已有 Thread 时复用绑定并复验持久化 RepositoryRoot | `src/thread_store.rs` — `JsonlThreadStore::open` |

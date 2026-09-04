@@ -14,18 +14,11 @@
   - `agent-runtime`
   - `cli-views`
 - **check_on_change**:
-  - 内部 CallId 不得作为 Provider 身份发出。
-  - thinking 保持显式关闭；工具批次必须完整保序，身份无歧义且参数为合法 JSON。
-  - 凭据不得写入、回显或进入 Trace。
+  - `DP-001`、`DP-005`：History、CallId 或 system instructions 映射变化。
+  - `DP-002`：流式聚合、工具批次或协议错误分类变化。
+  - `DP-003`：传输超时或 Harness 请求期限变化。
+  - `DP-004`：凭据或 thinking 配置变化。
 - **last_verified**: 2026-09-03
-
-## Capability Summary
-
-DeepSeekModel 是通用 Model trait 的真实网络实现，`genai` 只负责 Provider 协议和 HTTP。
-适配器将 ModelRequest.instructions 映射为独立 system prompt，不把它伪装成对话 History。
-适配器重建 Provider 可见 History，并使用既有 ProviderCallId 配对工具结果。
-流式内容在 Model 边界聚合为最终文本或保持 Provider 顺序的工具意图批次；协议异常成为稳定错误。
-Agent 仍然拥有工具循环、History 写入和总请求期限。
 
 ## Entries
 
@@ -79,22 +72,21 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 
 ## Impact Surface
 
-| Area | What to check | Evidence |
-| --- | --- | --- |
-| History 映射 | 一个 FunctionCallBatch 重建为一条含多个 ToolCall 的助手消息；Output 使用 ProviderCallId 且不泄露内部 CallId | `src/model/deepseek.rs` — `maps_history_provider_call_ids_and_tool_specs_without_internal_call_ids` |
-| 工具协议 | 三个 ToolSpec 在每个 Step 保持一致 | `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step` |
-| System instructions | 独立映射为 Provider system prompt，History 消息顺序保持不变 | `src/model/deepseek.rs` — `maps_history_provider_call_ids_and_tool_specs_without_internal_call_ids` |
-| 错误边界 | 认证、限流、请求拒绝、不可用、期限和协议错误保持可区分 | `src/model/deepseek.rs` — `classifies_provider_status_without_exposing_it_as_a_normal_response` 及协议映射测试 |
-| 协议错误观测 | 重复调用身份、畸形参数等安全原因码进入 Trace，原始诊断不进入 | `src/model/deepseek.rs` — 协议映射测试; `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic` |
-| Harness 终止 | 等待阈值不终止，期限终止且保留 Trace | `tests/model_request_timing.rs` — 全部命名测试 |
-| CLI 隔离 | `ask` 与 `trace` 继续保持内容隔离 | `tests/cli_views.rs` — 全部命名测试 |
+| Change area | Recheck |
+| --- | --- |
+| History 与 Provider 身份映射 | `DP-001` |
+| 流式聚合、工具协议和错误分类 | `DP-002` |
+| 传输超时与 Harness 期限 | `DP-003`; [`agent-runtime`](agent-runtime.md): `AR-006` |
+| 凭据与 thinking | `DP-004` |
+| System instructions | `DP-005` |
+| CLI 内容隔离 | [`cli-views`](cli-views.md): `CV-001`, `CV-002`, `CV-005` |
 
 ## Shared Rules Dependency
 
-| Shared rule | Dependency | Shared owner confirmed |
-| --- | --- | --- |
-| Model 请求总期限 | DeepSeek adapter 返回的 Future 由 Agent 限定总等待时间 | yes，`agent-runtime` |
-| 用户/操作者视图隔离 | Provider 原始诊断只进入 TurnError；Trace 只接收稳定大类和低基数安全原因码 | yes，`cli-views` |
+| Shared boundary | Canonical rules |
+| --- | --- |
+| Model 请求总期限与上下文组装 | [`agent-runtime`](agent-runtime.md): `AR-006`, `AR-010` |
+| 用户/操作者视图隔离 | [`cli-views`](cli-views.md): `CV-001`, `CV-002`, `CV-005` |
 
 ## Uncertainties
 
@@ -106,7 +98,3 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 | --- | --- | --- |
 | CLI composition root | 选择 DeepSeek、配置期限并绑定仓库工具 | `src/main.rs` |
 | Agent runtime | 通过通用 Model trait 采样，不依赖 genai 类型 | `src/agent/mod.rs` |
-
-## Archive Pointer
-
-- 当前参数校准与后续升级触发条件见 `docs/STATUS.md`。
