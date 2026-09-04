@@ -26,7 +26,7 @@ Question：需要通过代码证据回答的问题
 - `ask` 命令接收 RepositoryRoot 和 Question，只输出最终回答或面向用户的稳定错误；不得混入 TraceEvent、底层诊断或工具正文。
 - `trace` 命令使用相同的执行契约，只输出操作者可见的结构化恢复事件、Agent TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
 - 两种视图都只能消费 store 已报告的实际恢复动作、Agent 已产生的结果和 Trace，不得自行推断修复动作或实现另一套生命周期与工具循环。
-- 当前没有持久化 trace，两个命令分别启动一次独立的真实 Provider 运行；查看同一次历史运行属于 M3 持久化之后的能力。
+- 当前不持久化 Trace；两个命令分别启动一次独立的真实 Provider 运行。Thread 领域事实可以跨进程恢复，`trace --resume` 会先展示本次 `open` 实际执行的恢复动作，再展示新 Session 的 Agent Trace，但不会重放旧 Session 的 Trace。
 - 正常 `ask` 和 `trace` 运行只组装真实 Provider；当前唯一 CLI Provider 是 DeepSeek，未指定 `--provider` 时也选择 DeepSeek。确定性 Model 替身只用于测试，不是可选产品 Provider。
 
 ## Core entities
@@ -85,11 +85,11 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 14. 每个 Turn 必须由 Agent 配置正数的 `max_model_requests_per_turn` 和 `max_tool_calls_per_turn`；一次 `Model::sample` 计为一次模型请求，模型返回的每个 FunctionCall 计为一次工具调用。批次会让工具总数超限时，整个批次在分配 CallId 和执行工具前被拒绝。
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
-M2 的上下文组装只建立 instructions、History 和 ToolSpec 的分离边界。当前单 Turn CLI 将完整 History 交给每个后续 Step，尚不实现整体 Token 预算、裁剪、自动摘要或通用 ContextManager；多 Turn 后的模型可见投影与超限处理在 M3 决定。
+M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、规范字节容量失败和显式 compaction checkpoint。当前仍不实现 Provider 精确 Token 预算、自动摘要生成、摘要质量判断或通用 ContextManager。
 
 ## M3 persistence and recovery contract
 
-以下语义已经接受，但在对应 M3 切片完成前不代表当前实现能力：
+以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](capabilities/README.md) 路由，不能用能力文档反向改写本契约：
 
 - 持久 Thread 日志是恢复的事实来源；Session 中的 History 是从持久事实重建的模型可见运行态，ModelRequest 仍是每个 Step 的请求投影。三者不得合并为同一个所有者。
 - 恢复已有 Thread 必须创建新的 Session。若旧 Session 仍持有该 Thread 的独占写锁，恢复返回 `ThreadAlreadyActive`；连接仍在运行的 Session 不属于当前范围。

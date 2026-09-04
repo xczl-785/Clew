@@ -1,6 +1,6 @@
 # Practice Plan
 
-本计划描述未来实施顺序和每阶段需要掌握的内容。完成情况以 [STATUS.md](STATUS.md) 为准。
+本计划描述实施顺序和每阶段需要掌握的内容。当前阶段与完成情况以 [STATUS.md](STATUS.md) 为准；已经结束的 M1-M3 验收回顾见只用于追溯的 [M1-M3 Recap](M1-M3_RECAP.md)。
 
 ## Working method
 
@@ -79,7 +79,7 @@ M1 自己定义并验证 Harness 的 TraceEvent、生命周期归属和事件顺
 
 真实模型接入前必须单独决定 API key 管理、网络错误、超时和重试语义。
 
-M2 只建立明确的上下文组装点，不实现自动压缩或通用 ContextManager。History 是已经发生的事实；ModelRequest 中的上下文是某个 Step 实际看到的投影。当前单 Turn CLI 可以发送完整 History，多 Turn 后的选择和容量策略在 M3 决定。
+M2 只建立明确的上下文组装点，不实现自动压缩或通用 ContextManager。History 是已经发生的事实；ModelRequest 中的上下文是某个 Step 实际看到的投影。M2 阶段的单 Turn CLI 发送完整 History，多 Turn 后的选择和容量策略留给后续 M3。
 
 ## Milestone 3：历史与恢复
 
