@@ -44,6 +44,7 @@ Question：需要通过代码证据回答的问题
 - 无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
 - 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
 - `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。这些本地命令不进入模型 History。
+- 托管 TUI 输入以 `/` 开头时展示按前缀筛选的本地命令候选；方向键只改变候选选择，确认候选只填入命令，完整命令的提交才执行，补全操作本身不创建 Turn。
 - 新空白态只在首个普通问题提交前校验 Provider 并创建持久 Thread。会话切换只在 idle 时发生：先结束旧 TUI 并释放旧 store 锁，再恢复目标 Thread，且必须生成新的 SessionId。
 - 会话删除需要二次确认；当前活跃 Thread 和其他进程实际持锁的 Thread 必须拒绝删除。损坏日志作为不可恢复条目隔离显示，但可在取得独占协调锁后确认删除。
 

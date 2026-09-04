@@ -113,11 +113,11 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 ### CV-010: Managed conversations remain outside the workspace
 
-无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表命令和新建命令只在本地处理。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
+无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表命令和新建命令只在本地处理；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `TuiState::handle_session_key`
-- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`; `src/tui.rs` — `session_and_new_slash_commands_are_local_actions`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
+- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`; `src/tui.rs` — `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
 
 ## Impact Surface
 

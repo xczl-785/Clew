@@ -62,6 +62,43 @@ pub struct ManagedTuiContext {
     pub current_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SlashCommand {
+    name: &'static str,
+    description: &'static str,
+}
+
+const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/sessions",
+        description: "open conversations",
+    },
+    SlashCommand {
+        name: "/session",
+        description: "open conversations",
+    },
+    SlashCommand {
+        name: "/list",
+        description: "open conversations",
+    },
+    SlashCommand {
+        name: "/resume",
+        description: "open conversations",
+    },
+    SlashCommand {
+        name: "/continue",
+        description: "open conversations",
+    },
+    SlashCommand {
+        name: "/new",
+        description: "start a blank conversation",
+    },
+    SlashCommand {
+        name: "/clear",
+        description: "start a blank conversation",
+    },
+];
+
 pub async fn run<M, T>(
     mut agent: Agent<M, T>,
     mut observations: UnboundedReceiver<RunObservation>,
@@ -391,6 +428,8 @@ struct TuiState {
     status: String,
     sessions: Option<SessionPopup>,
     managed_commands: bool,
+    slash_selection: usize,
+    slash_completion_hidden: bool,
 }
 
 impl TuiState {
@@ -423,6 +462,8 @@ impl TuiState {
                 .unwrap_or_else(|| "ready".to_owned()),
             sessions: None,
             managed_commands: false,
+            slash_selection: 0,
+            slash_completion_hidden: false,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -462,11 +503,27 @@ impl TuiState {
         match self.focus {
             Focus::Input if !self.running => match key.code {
                 KeyCode::Enter => {
+                    let is_exact_command = self.managed_commands
+                        && SLASH_COMMANDS
+                            .iter()
+                            .any(|command| command.name == self.input);
+                    if !self.slash_completion_hidden && !is_exact_command {
+                        let suggestions = self.slash_suggestions();
+                        if let Some(command) = suggestions.get(self.slash_selection)
+                            && command.name != self.input
+                        {
+                            self.input = command.name.to_owned();
+                            self.slash_completion_hidden = true;
+                            return UiAction::Continue;
+                        }
+                    }
                     let question = self.input.trim().to_owned();
                     if question.is_empty() {
                         UiAction::Continue
                     } else {
                         self.input.clear();
+                        self.slash_selection = 0;
+                        self.slash_completion_hidden = false;
                         match question.as_str() {
                             "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
                                 if self.managed_commands {
@@ -486,10 +543,25 @@ impl TuiState {
                 }
                 KeyCode::Backspace => {
                     self.input.pop();
+                    self.reset_slash_completion();
                     UiAction::Continue
                 }
                 KeyCode::Esc => {
-                    self.input.clear();
+                    if !self.slash_suggestions().is_empty() && !self.slash_completion_hidden {
+                        self.slash_completion_hidden = true;
+                    } else {
+                        self.input.clear();
+                        self.reset_slash_completion();
+                    }
+                    UiAction::Continue
+                }
+                KeyCode::Up if !self.slash_suggestions().is_empty() => {
+                    self.slash_selection = self.slash_selection.saturating_sub(1);
+                    UiAction::Continue
+                }
+                KeyCode::Down if !self.slash_suggestions().is_empty() => {
+                    self.slash_selection = (self.slash_selection + 1)
+                        .min(self.slash_suggestions().len().saturating_sub(1));
                     UiAction::Continue
                 }
                 KeyCode::Char(character)
@@ -498,6 +570,7 @@ impl TuiState {
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
                     self.input.push(character);
+                    self.reset_slash_completion();
                     UiAction::Continue
                 }
                 _ => UiAction::Continue,
@@ -536,6 +609,29 @@ impl TuiState {
             }
             Focus::Input => UiAction::Continue,
         }
+    }
+
+    fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
+        if !self.managed_commands
+            || self.running
+            || self.focus != Focus::Input
+            || self.slash_completion_hidden
+            || !self.input.starts_with('/')
+            || self.input.contains(char::is_whitespace)
+        {
+            return Vec::new();
+        }
+        let mut suggestions = SLASH_COMMANDS
+            .iter()
+            .filter(|command| command.name.starts_with(&self.input))
+            .collect::<Vec<_>>();
+        suggestions.sort_by_key(|command| command.name != self.input);
+        suggestions
+    }
+
+    fn reset_slash_completion(&mut self) {
+        self.slash_selection = 0;
+        self.slash_completion_hidden = false;
     }
 
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
@@ -708,7 +804,45 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     draw_help(frame, sections[3], state);
     if state.sessions.is_some() {
         draw_sessions(frame, state);
+    } else {
+        draw_slash_suggestions(frame, sections[2], state);
     }
+}
+
+fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, state: &TuiState) {
+    let suggestions = state.slash_suggestions();
+    if suggestions.is_empty() {
+        return;
+    }
+    let height = (suggestions.len() as u16 + 2).min(9).min(input_area.y);
+    if height < 3 {
+        return;
+    }
+    let width = input_area.width.min(52);
+    let area = Rect::new(
+        input_area.x,
+        input_area.y.saturating_sub(height),
+        width,
+        height,
+    );
+    let items = suggestions
+        .iter()
+        .map(|command| ListItem::new(format!("{:<12} {}", command.name, command.description)))
+        .collect::<Vec<_>>();
+    let mut list_state = ListState::default().with_selected(Some(
+        state
+            .slash_selection
+            .min(suggestions.len().saturating_sub(1)),
+    ));
+    frame.render_widget(Clear, area);
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(Block::default().borders(Borders::ALL).title(" Commands "))
+            .highlight_symbol("> ")
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+        area,
+        &mut list_state,
+    );
 }
 
 fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
@@ -947,10 +1081,14 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
 }
 
 fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let mode = match state.focus {
-        Focus::Input => "type · Enter submit · Esc clear",
-        Focus::Conversation => "Up/Down/Page scroll conversation",
-        Focus::Timeline => "Up/Down select · Enter details · Page scroll details",
+    let mode = if !state.slash_suggestions().is_empty() {
+        "Up/Down commands · Enter fill · Esc close"
+    } else {
+        match state.focus {
+            Focus::Input => "type · Enter submit · Esc clear",
+            Focus::Conversation => "Up/Down/Page scroll conversation",
+            Focus::Timeline => "Up/Down select · Enter details · Page scroll details",
+        }
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
@@ -1089,7 +1227,7 @@ mod tests {
 
     use super::{
         Focus, SessionListItem, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction,
-        conversation_scrollbar_metrics, draw_body,
+        conversation_scrollbar_metrics, draw, draw_body,
     };
 
     fn state() -> TuiState {
@@ -1258,6 +1396,66 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::Submit(question) if question == "/new"
         ));
+    }
+
+    #[test]
+    fn slash_completion_filters_navigates_and_fills_before_execution() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/s".to_owned();
+
+        assert_eq!(
+            state
+                .slash_suggestions()
+                .iter()
+                .map(|command| command.name)
+                .collect::<Vec<_>>(),
+            vec!["/sessions", "/session"]
+        );
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.input, "/session");
+
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::OpenSessions
+        ));
+    }
+
+    #[test]
+    fn slash_completion_is_drawn_above_the_input() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/n".to_owned();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Commands"));
+        assert!(rendered.contains("/new"));
+        assert!(!rendered.contains("/sessions"));
+    }
+
+    #[test]
+    fn exact_slash_command_is_the_selected_candidate() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/session".to_owned();
+
+        assert_eq!(state.slash_suggestions()[0].name, "/session");
     }
 
     #[test]

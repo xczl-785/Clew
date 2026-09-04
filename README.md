@@ -108,7 +108,7 @@ codebase-agent
 
 也可以从任意目录显式指定托管 workspace：`codebase-agent --repo <repository-root>`。不指定时使用启动进程的当前目录。
 
-输入 `/sessions`（也支持 `/session`、`/list`、`/resume`、`/continue`）打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。`/new` 与 `/clear` 进入新空白会话，直到首个普通问题提交前都不会创建 Thread。
+输入 `/` 时，输入框上方显示按前缀筛选的本地命令候选；方向键选择，`Enter` 填入候选，完整命令再次按 `Enter` 执行；若已经完整输入命令则直接执行。`/sessions`（也支持 `/session`、`/list`、`/resume`、`/continue`）打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。`/new` 与 `/clear` 进入新空白会话，直到首个普通问题提交前都不会创建 Thread。
 
 TUI 默认在问题框输入并以 `Enter` 提交；`Tab` 在问题、对话和时间线间切换。时间线使用方向键选择，`Enter` 按需展开本地工具参数和有界 Output，`PageUp`/`PageDown` 滚动当前正文；Conversation 内容超过可视区域时显示垂直滚动条。Turn 运行时不能提交下一问题；完成后仍使用同一 Session 继续交互。`Ctrl+Q` 只在空闲时正常退出。
 
