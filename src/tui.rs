@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 
 use codebase_agent::{
-    Agent, Model, ObservationDeliveryError, RunObservation, RunObserver, ThreadRecoveryEvent,
-    ToolExecutor, TraceEvent, TurnError,
+    Agent, ConversationCatalog, Model, ObservationDeliveryError, RunObservation, RunObserver,
+    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
 };
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -18,7 +19,7 @@ use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
+    Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
     ScrollbarState, Wrap,
 };
 use unicode_width::UnicodeWidthChar;
@@ -44,13 +45,29 @@ pub struct TuiMetadata {
     pub repository_root: String,
     pub restored_history_entries: Option<usize>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
+    pub initial_question: Option<String>,
+    pub initial_status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TuiOutcome {
+    Exit,
+    NewConversation,
+    StartConversation(String),
+    SwitchConversation(PathBuf),
+}
+
+pub struct ManagedTuiContext {
+    pub catalog: ConversationCatalog,
+    pub current_path: Option<PathBuf>,
 }
 
 pub async fn run<M, T>(
     mut agent: Agent<M, T>,
     mut observations: UnboundedReceiver<RunObservation>,
     metadata: TuiMetadata,
-) -> Result<(), String>
+    managed: Option<ManagedTuiContext>,
+) -> Result<TuiOutcome, String>
 where
     M: Model,
     T: ToolExecutor,
@@ -72,46 +89,90 @@ where
         }
     };
 
-    let result = run_loop(&mut terminal, &mut agent, &mut observations, metadata).await;
+    let result = run_loop(
+        &mut terminal,
+        &mut agent,
+        &mut observations,
+        metadata,
+        managed.as_ref(),
+    )
+    .await;
     let raw_mode_result = disable_raw_mode();
     let screen_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
     let cursor_result = terminal.show_cursor();
     result
-        .and_then(|()| {
-            raw_mode_result.map_err(|error| format!("failed to restore terminal: {error}"))
+        .and_then(|outcome| {
+            raw_mode_result
+                .map_err(|error| format!("failed to restore terminal: {error}"))
+                .map(|()| outcome)
         })
-        .and_then(|()| screen_result.map_err(|error| format!("failed to leave screen: {error}")))
-        .and_then(|()| cursor_result.map_err(|error| format!("failed to show cursor: {error}")))
+        .and_then(|outcome| {
+            screen_result
+                .map_err(|error| format!("failed to leave screen: {error}"))
+                .map(|()| outcome)
+        })
+        .and_then(|outcome| {
+            cursor_result
+                .map_err(|error| format!("failed to show cursor: {error}"))
+                .map(|()| outcome)
+        })
 }
 
 async fn run_loop<M, T>(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     agent: &mut Agent<M, T>,
     observations: &mut UnboundedReceiver<RunObservation>,
-    metadata: TuiMetadata,
-) -> Result<(), String>
+    mut metadata: TuiMetadata,
+    managed: Option<&ManagedTuiContext>,
+) -> Result<TuiOutcome, String>
 where
     M: Model,
     T: ToolExecutor,
 {
+    let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::new(metadata);
+    state.managed_commands = managed.is_some();
     let mut events = EventStream::new();
 
     loop {
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
-        let event = events
-            .next()
-            .await
-            .ok_or_else(|| "terminal event stream closed".to_owned())?
-            .map_err(|error| format!("terminal input failed: {error}"))?;
-        let Event::Key(key) = event else {
-            continue;
+        let action = if let Some(question) = initial_question.take() {
+            UiAction::Submit(question)
+        } else {
+            let event = events
+                .next()
+                .await
+                .ok_or_else(|| "terminal event stream closed".to_owned())?
+                .map_err(|error| format!("terminal input failed: {error}"))?;
+            let Event::Key(key) = event else {
+                continue;
+            };
+            state.handle_key(key)
         };
-        match state.handle_key(key) {
+        match action {
             UiAction::Continue => {}
-            UiAction::Exit => return Ok(()),
+            UiAction::Exit => return Ok(TuiOutcome::Exit),
+            UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
+            UiAction::SwitchConversation(path) => {
+                return Ok(TuiOutcome::SwitchConversation(path));
+            }
+            UiAction::OpenSessions => refresh_sessions(&mut state, managed),
+            UiAction::DeleteConversation(path) => {
+                if let Some(managed) = managed {
+                    match managed
+                        .catalog
+                        .delete(&path, managed.current_path.as_deref())
+                    {
+                        Ok(()) => {
+                            state.status = "conversation deleted".to_owned();
+                            refresh_sessions(&mut state, Some(managed));
+                        }
+                        Err(error) => state.status = format!("delete failed: {error:?}"),
+                    }
+                }
+            }
             UiAction::Submit(question) => {
                 state.begin_turn(question.clone());
                 let mut turn = Box::pin(agent.run_turn(question));
@@ -147,6 +208,128 @@ where
     }
 }
 
+pub async fn run_blank(
+    metadata: TuiMetadata,
+    managed: ManagedTuiContext,
+) -> Result<TuiOutcome, String> {
+    enable_raw_mode().map_err(|error| format!("failed to enable terminal raw mode: {error}"))?;
+    let mut stdout = io::stdout();
+    if let Err(error) = execute!(stdout, EnterAlternateScreen) {
+        let _ = disable_raw_mode();
+        return Err(format!("failed to enter alternate screen: {error}"));
+    }
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = match Terminal::new(backend) {
+        Ok(terminal) => terminal,
+        Err(error) => {
+            let _ = disable_raw_mode();
+            let mut stdout = io::stdout();
+            let _ = execute!(stdout, LeaveAlternateScreen);
+            return Err(format!("failed to initialize terminal: {error}"));
+        }
+    };
+    let result = run_blank_loop(&mut terminal, metadata, &managed).await;
+    let raw_mode_result = disable_raw_mode();
+    let screen_result = execute!(terminal.backend_mut(), LeaveAlternateScreen);
+    let cursor_result = terminal.show_cursor();
+    result
+        .and_then(|outcome| {
+            raw_mode_result
+                .map_err(|error| format!("failed to restore terminal: {error}"))
+                .map(|()| outcome)
+        })
+        .and_then(|outcome| {
+            screen_result
+                .map_err(|error| format!("failed to leave screen: {error}"))
+                .map(|()| outcome)
+        })
+        .and_then(|outcome| {
+            cursor_result
+                .map_err(|error| format!("failed to show cursor: {error}"))
+                .map(|()| outcome)
+        })
+}
+
+async fn run_blank_loop(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    metadata: TuiMetadata,
+    managed: &ManagedTuiContext,
+) -> Result<TuiOutcome, String> {
+    let mut state = TuiState::new(metadata);
+    state.managed_commands = true;
+    let mut events = EventStream::new();
+    loop {
+        terminal
+            .draw(|frame| draw(frame, &mut state))
+            .map_err(|error| format!("terminal draw failed: {error}"))?;
+        let event = events
+            .next()
+            .await
+            .ok_or_else(|| "terminal event stream closed".to_owned())?
+            .map_err(|error| format!("terminal input failed: {error}"))?;
+        let Event::Key(key) = event else {
+            continue;
+        };
+        match state.handle_key(key) {
+            UiAction::Continue | UiAction::NewConversation => {}
+            UiAction::Exit => return Ok(TuiOutcome::Exit),
+            UiAction::Submit(question) => return Ok(TuiOutcome::StartConversation(question)),
+            UiAction::SwitchConversation(path) => {
+                return Ok(TuiOutcome::SwitchConversation(path));
+            }
+            UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
+            UiAction::DeleteConversation(path) => match managed.catalog.delete(&path, None) {
+                Ok(()) => {
+                    state.status = "conversation deleted".to_owned();
+                    refresh_sessions(&mut state, Some(managed));
+                }
+                Err(error) => state.status = format!("delete failed: {error:?}"),
+            },
+        }
+    }
+}
+
+fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
+    let Some(managed) = managed else {
+        state.status = "conversation list is available in managed TUI mode".to_owned();
+        return;
+    };
+    match managed.catalog.list() {
+        Ok(entries) => {
+            let items = entries
+                .into_iter()
+                .map(|entry| {
+                    let current = managed.current_path.as_deref() == Some(entry.path());
+                    let available = entry.thread_id().is_some();
+                    let label = entry.thread_id().map(str::to_owned).unwrap_or_else(|| {
+                        entry
+                            .path()
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    });
+                    SessionListItem {
+                        path: entry.path().to_path_buf(),
+                        label: format!(
+                            "{} · {} history entries",
+                            label,
+                            entry
+                                .history_len()
+                                .map(|value| value.to_string())
+                                .unwrap_or_else(|| "unknown".to_owned())
+                        ),
+                        available,
+                        current,
+                    }
+                })
+                .collect();
+            state.open_sessions(items);
+        }
+        Err(error) => state.status = format!("conversation list failed: {error:?}"),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Input,
@@ -157,7 +340,25 @@ enum Focus {
 enum UiAction {
     Continue,
     Submit(String),
+    OpenSessions,
+    NewConversation,
+    SwitchConversation(PathBuf),
+    DeleteConversation(PathBuf),
     Exit,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionListItem {
+    pub path: PathBuf,
+    pub label: String,
+    pub available: bool,
+    pub current: bool,
+}
+
+struct SessionPopup {
+    items: Vec<SessionListItem>,
+    selected: usize,
+    delete_armed: bool,
 }
 
 #[derive(Default)]
@@ -188,6 +389,8 @@ struct TuiState {
     conversation_scroll: u16,
     detail_scroll: u16,
     status: String,
+    sessions: Option<SessionPopup>,
+    managed_commands: bool,
 }
 
 impl TuiState {
@@ -215,7 +418,11 @@ impl TuiState {
             detail_expanded: false,
             conversation_scroll: 0,
             detail_scroll: 0,
-            status: "ready".to_owned(),
+            status: metadata
+                .initial_status
+                .unwrap_or_else(|| "ready".to_owned()),
+            sessions: None,
+            managed_commands: false,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -232,6 +439,9 @@ impl TuiState {
     fn handle_key(&mut self, key: KeyEvent) -> UiAction {
         if key.kind != KeyEventKind::Press {
             return UiAction::Continue;
+        }
+        if self.sessions.is_some() {
+            return self.handle_session_key(key);
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             if self.running {
@@ -257,7 +467,21 @@ impl TuiState {
                         UiAction::Continue
                     } else {
                         self.input.clear();
-                        UiAction::Submit(question)
+                        match question.as_str() {
+                            "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
+                                if self.managed_commands {
+                                    UiAction::OpenSessions
+                                } else {
+                                    UiAction::Submit(question)
+                                }
+                            }
+                            "/new" | "/clear" if self.managed_commands => UiAction::NewConversation,
+                            command if self.managed_commands && command.starts_with('/') => {
+                                self.status = format!("unknown local command: {command}");
+                                UiAction::Continue
+                            }
+                            _ => UiAction::Submit(question),
+                        }
                     }
                 }
                 KeyCode::Backspace => {
@@ -311,6 +535,74 @@ impl TuiState {
                 UiAction::Continue
             }
             Focus::Input => UiAction::Continue,
+        }
+    }
+
+    fn open_sessions(&mut self, items: Vec<SessionListItem>) {
+        self.sessions = Some(SessionPopup {
+            items,
+            selected: 0,
+            delete_armed: false,
+        });
+    }
+
+    fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
+        let popup = self.sessions.as_mut().expect("session popup is open");
+        match key.code {
+            KeyCode::Esc if popup.delete_armed => {
+                popup.delete_armed = false;
+                self.status = "delete cancelled".to_owned();
+                UiAction::Continue
+            }
+            KeyCode::Esc => {
+                self.sessions = None;
+                UiAction::Continue
+            }
+            KeyCode::Up => {
+                popup.selected = popup.selected.saturating_sub(1);
+                popup.delete_armed = false;
+                UiAction::Continue
+            }
+            KeyCode::Down => {
+                if !popup.items.is_empty() {
+                    popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
+                }
+                popup.delete_armed = false;
+                UiAction::Continue
+            }
+            KeyCode::Enter => {
+                let Some(item) = popup.items.get(popup.selected) else {
+                    return UiAction::Continue;
+                };
+                if item.current {
+                    self.status = "that conversation is already active".to_owned();
+                    self.sessions = None;
+                    UiAction::Continue
+                } else if !item.available {
+                    self.status =
+                        "that conversation cannot be resumed; it may still be deleted".to_owned();
+                    UiAction::Continue
+                } else {
+                    UiAction::SwitchConversation(item.path.clone())
+                }
+            }
+            KeyCode::Char('d') => {
+                let Some(item) = popup.items.get(popup.selected) else {
+                    return UiAction::Continue;
+                };
+                if item.current {
+                    self.status = "cannot delete the active conversation".to_owned();
+                    popup.delete_armed = false;
+                    UiAction::Continue
+                } else if popup.delete_armed {
+                    UiAction::DeleteConversation(item.path.clone())
+                } else {
+                    popup.delete_armed = true;
+                    self.status = "press d again to confirm deletion; Esc cancels".to_owned();
+                    UiAction::Continue
+                }
+            }
+            _ => UiAction::Continue,
         }
     }
 
@@ -414,6 +706,59 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     draw_body(frame, sections[1], state);
     draw_input(frame, sections[2], state);
     draw_help(frame, sections[3], state);
+    if state.sessions.is_some() {
+        draw_sessions(frame, state);
+    }
+}
+
+fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
+    let popup = state.sessions.as_ref().expect("session popup is open");
+    let area = centered_rect(70, 70, frame.area());
+    let items = popup
+        .items
+        .iter()
+        .map(|item| {
+            let suffix = if item.current {
+                " (active)"
+            } else if !item.available {
+                " (unavailable)"
+            } else {
+                ""
+            };
+            ListItem::new(format!("{}{}", item.label, suffix))
+        })
+        .collect::<Vec<_>>();
+    let title = if popup.delete_armed {
+        " Conversations · press d again to delete "
+    } else {
+        " Conversations · Up/Down · Enter switch · d delete · Esc close "
+    };
+    let mut list_state =
+        ListState::default().with_selected((!popup.items.is_empty()).then_some(popup.selected));
+    frame.render_widget(Clear, area);
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(Block::default().borders(Borders::ALL).title(title))
+            .highlight_symbol("> ")
+            .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+        area,
+        &mut list_state,
+    );
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
+    let vertical = Layout::vertical([
+        Constraint::Percentage((100 - percent_y) / 2),
+        Constraint::Percentage(percent_y),
+        Constraint::Percentage((100 - percent_y) / 2),
+    ])
+    .split(area);
+    Layout::horizontal([
+        Constraint::Percentage((100 - percent_x) / 2),
+        Constraint::Percentage(percent_x),
+        Constraint::Percentage((100 - percent_x) / 2),
+    ])
+    .split(vertical[1])[1]
 }
 
 fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
@@ -743,7 +1088,7 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::{
-        Focus, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction,
+        Focus, SessionListItem, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction,
         conversation_scrollbar_metrics, draw_body,
     };
 
@@ -754,6 +1099,8 @@ mod tests {
             repository_root: "repo".to_owned(),
             restored_history_entries: None,
             recovery_events: Vec::new(),
+            initial_question: None,
+            initial_status: None,
         })
     }
 
@@ -822,6 +1169,8 @@ mod tests {
                 interrupted_session_id: "old-session".to_owned(),
                 interrupted_turn_id: 3,
             }],
+            initial_question: None,
+            initial_status: None,
         });
 
         assert!(state.timeline[0].label.contains("recovery"));
@@ -874,5 +1223,87 @@ mod tests {
                 .join("\n"),
         );
         assert!(has_thumb(&mut long));
+    }
+
+    #[test]
+    fn session_and_new_slash_commands_are_local_actions() {
+        for command in ["/sessions", "/session", "/list", "/resume", "/continue"] {
+            let mut state = state();
+            state.managed_commands = true;
+            state.input = command.to_owned();
+            assert!(matches!(
+                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                UiAction::OpenSessions
+            ));
+            assert!(state.conversation.is_empty());
+        }
+        for command in ["/new", "/clear"] {
+            let mut state = state();
+            state.managed_commands = true;
+            state.input = command.to_owned();
+            assert!(matches!(
+                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                UiAction::NewConversation
+            ));
+            assert!(state.conversation.is_empty());
+        }
+    }
+
+    #[test]
+    fn explicit_tui_preserves_slash_prefixed_questions() {
+        let mut state = state();
+        state.input = "/new".to_owned();
+
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Submit(question) if question == "/new"
+        ));
+    }
+
+    #[test]
+    fn session_popup_switches_and_requires_two_delete_keys() {
+        let mut state = state();
+        state.open_sessions(vec![SessionListItem {
+            path: "other.jsonl".into(),
+            label: "other".to_owned(),
+            available: true,
+            current: false,
+        }]);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::SwitchConversation(path) if path.ends_with("other.jsonl")
+        ));
+
+        state.open_sessions(vec![SessionListItem {
+            path: "other.jsonl".into(),
+            label: "other".to_owned(),
+            available: true,
+            current: false,
+        }]);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            UiAction::DeleteConversation(path) if path.ends_with("other.jsonl")
+        ));
+    }
+
+    #[test]
+    fn session_popup_refuses_to_delete_the_current_thread() {
+        let mut state = state();
+        state.open_sessions(vec![SessionListItem {
+            path: "current.jsonl".into(),
+            label: "current".to_owned(),
+            available: true,
+            current: true,
+        }]);
+
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.status.contains("cannot delete the active"));
     }
 }

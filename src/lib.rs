@@ -1,6 +1,7 @@
 //! Deterministic harness for learning and validating code-understanding agent behavior.
 
 mod agent;
+mod conversation_catalog;
 mod history;
 mod model;
 mod repository;
@@ -12,6 +13,9 @@ pub use agent::{
     ModelRequestTiming, ModelRequestTimingError, ObservationDeliveryError, RunObservation,
     RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome,
     TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
+};
+pub use conversation_catalog::{
+    ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,
 };
 pub use history::{
     CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,

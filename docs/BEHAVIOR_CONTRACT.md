@@ -39,6 +39,14 @@ Question：需要通过代码证据回答的问题
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 正常退出只在没有运行中 Turn 时提供。Provider token 流、取消、多 Session 管理、历史浏览器、编辑器、Shell 和自动压缩不属于 M4.0。
 
+### Managed TUI conversation shell
+
+- 无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
+- 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
+- `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。这些本地命令不进入模型 History。
+- 新空白态只在首个普通问题提交前校验 Provider 并创建持久 Thread。会话切换只在 idle 时发生：先结束旧 TUI 并释放旧 store 锁，再恢复目标 Thread，且必须生成新的 SessionId。
+- 会话删除需要二次确认；当前活跃 Thread 和其他进程实际持锁的 Thread 必须拒绝删除。损坏日志作为不可恢复条目隔离显示，但可在取得独占协调锁后确认删除。
+
 ## Core entities
 
 - **Thread**：一次可持续、后续可恢复的代码库研究身份。

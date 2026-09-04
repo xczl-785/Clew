@@ -1,14 +1,14 @@
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, DeepSeekModel, DeepSeekModelConfig, FinalAnswer, JsonlThreadStore,
-    ModelRequestTiming, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent, ToolRegistry,
-    TraceEvent, TraceRecord, TurnError,
+    Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
+    JsonlThreadStore, ModelRequestTiming, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
+    ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -37,6 +37,9 @@ async fn run() -> Result<(), String> {
         return run_thread_command(&raw_arguments[1..]);
     }
     let arguments = CliArguments::parse(raw_arguments)?;
+    if arguments.managed_tui {
+        return run_managed_tui(arguments).await;
+    }
 
     let (repository, thread_store, thread_id, recovery_events, restored_history_entries) =
         if let Some(path) = &arguments.resume_path {
@@ -115,9 +118,13 @@ async fn run() -> Result<(), String> {
                 repository_root,
                 restored_history_entries,
                 recovery_events,
+                initial_question: None,
+                initial_status: None,
             },
+            None,
         )
-        .await;
+        .await
+        .map(|_| ());
     }
 
     let result = agent
@@ -143,6 +150,154 @@ async fn run() -> Result<(), String> {
         _ => unreachable!(),
     }
     Ok(())
+}
+
+async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
+    let repository = RepositoryBinding::new(
+        arguments
+            .repository_root
+            .as_deref()
+            .expect("managed TUI always binds a workspace"),
+    )
+    .map_err(|error| format!("repository binding failed: {error:?}"))?;
+    let repository_root = repository.root().display().to_string();
+    let catalog = ConversationCatalog::for_repository(repository.clone())
+        .map_err(|error| format!("conversation catalog failed: {error:?}"))?;
+    let mut active: Option<(JsonlThreadStore, PathBuf)> = None;
+    let mut initial_question = None;
+    let mut initial_status = None;
+
+    loop {
+        let outcome = if let Some((store, path)) = active.take() {
+            let thread_id = store.thread_id().to_owned();
+            let recovery_events = store.recovery_events().to_vec();
+            let restored_history_entries =
+                initial_question.is_none().then_some(store.history_len());
+            let session_id = new_runtime_id("session");
+            let config = managed_deepseek_config(arguments.model_name.as_deref(), false)?;
+            let model = DeepSeekModel::new(config);
+            let tools = ToolRegistry::new(repository.clone());
+            let limits = AgentLimits::new(8, 16, 1, 256 * 1024)
+                .expect("the CLI execution limits must be valid");
+            let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
+                .expect("fixed DeepSeek timing must be valid");
+            let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
+                .expect("managed lifecycle identity must be valid");
+            let (observer, receiver) = tui::observation_channel();
+            let agent = Agent::with_tool_executor(model, tools, limits, identity)
+                .with_model_request_timing(timing)
+                .with_thread_store(store)
+                .map_err(|error| format!("thread recovery failed: {error:?}"))?
+                .with_run_observer(observer);
+            let outcome = tui::run(
+                agent,
+                receiver,
+                tui::TuiMetadata {
+                    thread_id,
+                    session_id,
+                    repository_root: repository_root.clone(),
+                    restored_history_entries,
+                    recovery_events,
+                    initial_question: initial_question.take(),
+                    initial_status: initial_status.take(),
+                },
+                Some(tui::ManagedTuiContext {
+                    catalog: catalog.clone(),
+                    current_path: Some(path.clone()),
+                }),
+            )
+            .await?;
+            (outcome, Some(path))
+        } else {
+            let outcome = tui::run_blank(
+                tui::TuiMetadata {
+                    thread_id: "new".to_owned(),
+                    session_id: "not-started".to_owned(),
+                    repository_root: repository_root.clone(),
+                    restored_history_entries: None,
+                    recovery_events: Vec::new(),
+                    initial_question: None,
+                    initial_status: initial_status.take(),
+                },
+                tui::ManagedTuiContext {
+                    catalog: catalog.clone(),
+                    current_path: None,
+                },
+            )
+            .await?;
+            (outcome, None)
+        };
+
+        let (outcome, previous_path) = outcome;
+        match outcome {
+            tui::TuiOutcome::Exit => return Ok(()),
+            tui::TuiOutcome::NewConversation => {
+                active = None;
+            }
+            tui::TuiOutcome::StartConversation(question) => {
+                managed_deepseek_config(arguments.model_name.as_deref(), true)?;
+                let thread_id = new_runtime_id("thread");
+                let store = catalog
+                    .create(&thread_id)
+                    .map_err(|error| format!("thread creation failed: {error:?}"))?;
+                let path = store.path().to_path_buf();
+                active = Some((store, path));
+                initial_question = Some(question);
+            }
+            tui::TuiOutcome::SwitchConversation(path) => match JsonlThreadStore::open(&path) {
+                Ok(store) if store.repository().root() == repository.root() => {
+                    active = Some((store, path))
+                }
+                Ok(_) => {
+                    initial_status =
+                        Some("conversation switch failed: repository binding changed".to_owned());
+                    if let Some(previous_path) = previous_path {
+                        active = Some((
+                            JsonlThreadStore::open(&previous_path).map_err(|reopen_error| {
+                                format!(
+                                    "conversation switch failed (repository binding changed) and the previous conversation could not be reopened ({reopen_error:?})"
+                                )
+                            })?,
+                            previous_path,
+                        ));
+                    }
+                }
+                Err(error) => {
+                    initial_status = Some(format!("conversation switch failed: {error:?}"));
+                    if let Some(previous_path) = previous_path {
+                        active = Some((
+                            JsonlThreadStore::open(&previous_path).map_err(|reopen_error| {
+                                format!(
+                                    "conversation switch failed ({error:?}) and the previous conversation could not be reopened ({reopen_error:?})"
+                                )
+                            })?,
+                            previous_path,
+                        ));
+                    }
+                }
+            },
+        }
+    }
+}
+
+fn managed_deepseek_config(
+    model_name: Option<&str>,
+    require_api_key: bool,
+) -> Result<DeepSeekModelConfig, String> {
+    load_local_environment()?;
+    if require_api_key
+        && env::var("DEEPSEEK_API_KEY")
+            .ok()
+            .is_none_or(|key| key.trim().is_empty())
+    {
+        return Err("DEEPSEEK_API_KEY is required to start a conversation".to_owned());
+    }
+    DeepSeekModelConfig::new(
+        model_name.unwrap_or(DEFAULT_DEEPSEEK_MODEL),
+        DEEPSEEK_CONNECT_TIMEOUT,
+        DEEPSEEK_READ_TIMEOUT,
+    )
+    .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))
 }
 
 fn run_thread_command(arguments: &[String]) -> Result<(), String> {
@@ -306,13 +461,41 @@ struct CliArguments {
     repository_root: Option<String>,
     resume_path: Option<String>,
     question: Option<String>,
+    managed_tui: bool,
 }
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
         let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model>] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
+        if arguments
+            .first()
+            .is_some_and(|argument| argument.starts_with("--"))
+        {
+            if arguments.iter().any(|argument| argument == "--resume") {
+                return Err(
+                    "managed TUI does not accept --resume; use --repo and select the conversation with /sessions"
+                        .to_owned(),
+                );
+            }
+            let has_repository = arguments.iter().any(|argument| argument == "--repo");
+            let mut explicit_tui = vec!["tui".to_owned()];
+            explicit_tui.extend(arguments);
+            if !has_repository {
+                explicit_tui.extend(["--repo".to_owned(), ".".to_owned()]);
+            }
+            let mut parsed = Self::parse(explicit_tui)?;
+            parsed.managed_tui = true;
+            return Ok(parsed);
+        }
         let Some(view) = arguments.first().cloned() else {
-            return Err(usage.to_owned());
+            return Ok(Self {
+                view: "tui".to_owned(),
+                model_name: None,
+                repository_root: Some(".".to_owned()),
+                resume_path: None,
+                question: None,
+                managed_tui: true,
+            });
         };
         if !matches!(view.as_str(), "ask" | "trace" | "tui") {
             return Err("command must be ask, trace, or tui".to_owned());
@@ -392,6 +575,7 @@ impl CliArguments {
             repository_root,
             resume_path,
             question,
+            managed_tui: false,
         })
     }
 }
@@ -615,6 +799,35 @@ mod tests {
 
         assert_eq!(arguments.view, "tui");
         assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
+        assert_eq!(arguments.question, None);
+    }
+
+    #[test]
+    fn no_arguments_selects_managed_tui_for_the_current_directory() {
+        let arguments = CliArguments::parse(Vec::new()).unwrap();
+
+        assert_eq!(arguments.view, "tui");
+        assert_eq!(arguments.repository_root.as_deref(), Some("."));
+        assert!(arguments.managed_tui);
+        assert_eq!(arguments.resume_path, None);
+        assert_eq!(arguments.question, None);
+    }
+
+    #[test]
+    fn repository_option_without_a_subcommand_selects_managed_tui() {
+        let arguments = CliArguments::parse(vec![
+            "--repo".to_owned(),
+            "D:\\target-repository".to_owned(),
+        ])
+        .unwrap();
+
+        assert_eq!(arguments.view, "tui");
+        assert_eq!(
+            arguments.repository_root.as_deref(),
+            Some("D:\\target-repository")
+        );
+        assert!(arguments.managed_tui);
+        assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question, None);
     }
 

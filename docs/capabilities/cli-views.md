@@ -4,7 +4,7 @@
 
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
-- **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与同 Session 多 Turn 的本地实时观测，并提供持久 Thread 的创建、查看、恢复和显式压缩入口。
+- **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与实时观测；无参数 TUI 还提供按 workspace 管理的持久会话外壳。
 - **scope**: 包含两种非交互运行输出、受限本地观测 TUI、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器、取消或自动摘要生成。
 - **entry_points**:
   - `codebase-agent ask`
@@ -30,6 +30,7 @@
 | `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
 | `trace` | 操作者需要恢复与执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 恢复事件与每个 TraceRecord 各输出一行 JSON |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `run` 的 `tui` 分支；`src/tui.rs` — `run` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
+| 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
 | `thread create` | 为绑定仓库创建空的持久 Thread | `src/main.rs` — `run_thread_command` | 使用 `create_new`，不覆盖现有日志 |
 | `thread show` | 查看持久 Thread 身份、绑定、History 条目数和是否需要恢复 | `src/main.rs` — `run_thread_command` | 通过 `JsonlThreadStore::inspect` 只读投影，不创建 Session/Turn 或修复事实 |
@@ -109,6 +110,14 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
 - tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
+
+### CV-010: Managed conversations remain outside the workspace
+
+无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表命令和新建命令只在本地处理。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
+
+**Evidence**:
+- implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `TuiState::handle_session_key`
+- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`; `src/tui.rs` — `session_and_new_slash_commands_are_local_actions`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
 
 ## Impact Surface
 

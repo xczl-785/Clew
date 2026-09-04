@@ -454,21 +454,26 @@ fn validate_thread_header(
     Ok((first.thread_id.clone(), repository))
 }
 
-fn acquire_thread_lock(path: &Path) -> Result<File, ThreadStoreError> {
-    let mut lock_path = path.as_os_str().to_os_string();
-    lock_path.push(".lock");
+pub(crate) fn acquire_thread_lock(path: &Path) -> Result<File, ThreadStoreError> {
+    let lock_path = thread_lock_path(path);
     let file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(PathBuf::from(lock_path))
+        .open(lock_path)
         .map_err(|error| ThreadStoreError::Io(error.kind()))?;
     file.try_lock().map_err(|error| match error {
         TryLockError::WouldBlock => ThreadStoreError::ThreadAlreadyActive,
         TryLockError::Error(error) => ThreadStoreError::Io(error.kind()),
     })?;
     Ok(file)
+}
+
+pub(crate) fn thread_lock_path(path: &Path) -> PathBuf {
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    PathBuf::from(lock_path)
 }
 
 fn ensure_state_outside_repository(
