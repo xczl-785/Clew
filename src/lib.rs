@@ -9,8 +9,9 @@ mod tools;
 
 pub use agent::{
     Agent, AgentLimits, AgentLimitsError, EventSequence, FinalAnswer, HistoryOperation,
-    ModelRequestTiming, ModelRequestTimingError, SessionId, SessionIdentity, SessionIdentityError,
-    StepId, ThreadId, ToolOutcome, TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
+    ModelRequestTiming, ModelRequestTimingError, ObservationDeliveryError, RunObservation,
+    RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome,
+    TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
 };
 pub use history::{
     CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,

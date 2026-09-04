@@ -4,12 +4,13 @@
 
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
-- **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算和可审计 Trace。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、模型/工具预算及可选模型请求期限；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
+- **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算、可审计 Trace 和进程内实时观察投影。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、模型/工具预算、可选模型请求期限及非控制型运行观察者；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
   - `Agent::trace_records`
+  - `Agent::with_run_observer`
 - **shared_with**:
   - `bounded-repository-access`
   - `durable-thread-recovery`
@@ -18,7 +19,7 @@
   - `AR-001`、`AR-002`、`AR-008`：循环、工具调用排序或 Call/Output 因果变化。
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、预算或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
-  - `AR-006`：模型等待阈值或请求期限变化。
+  - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
 - **last_verified**: 2026-09-04
 
 ## Entries
@@ -28,6 +29,7 @@
 | `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
 | `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品实现为 DeepSeek adapter；确定性替身仅在 `tests/support/` |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
+| `Agent::with_run_observer` | Interface 需要在 Turn 返回前消费运行投影 | `src/agent/mod.rs` — `RunObserver`, `RunObservation`, `Agent::with_run_observer` | 观察者不控制 Turn；本地工具详情不进入核心 Trace |
 | `Agent::with_thread_store` | 新 Session 绑定已有或新建的持久 Thread | `src/agent/mod.rs` — `Agent::with_thread_store` | 注入重建 History，并校验 Thread 与 Repository Binding |
 
 ## Current Rules
@@ -74,19 +76,19 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 ### AR-006: Model waiting and request deadline have different meanings
 
-达到等待阈值只记录 `ModelWaitThresholdReached`；模型仍可继续运行。达到总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限。
+达到等待阈值时立即记录并投递 `ModelWaitThresholdReached`；模型仍可继续运行，该事件先于同一请求后续结果。达到总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `ModelRequestTiming`, `sample_model`
-- tests: `tests/model_request_timing.rs` — 全部命名测试
+- tests: `tests/model_request_timing.rs` — 全部命名测试；`tests/m4_0_live_observation.rs` — `wait_threshold_is_observed_while_the_model_request_is_still_running`
 
 ### AR-007: Core Trace records transitions, not activity volume
 
-核心 Trace 为生命周期和控制面状态转换各记录一次事件，不记录 token、SSE chunk、文件行或逐扫描项。Model 失败可附带供应商无关的低基数原因码，但不复制原始诊断或 Provider 正文。
+核心 Trace 为生命周期和控制面状态转换各记录一次事件，不记录 token、SSE chunk、文件行、逐扫描项、工具参数或工具 Output。Model 失败可附带供应商无关的低基数原因码，但不复制原始诊断或 Provider 正文。工具参数和有界 Output 只可作为本地运行详情投影。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `TraceEvent`, `TraceRecord`; `src/model/mod.rs` — `ModelErrorReason`
-- tests: `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`
+- tests: `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`; `tests/m4_0_live_observation.rs` — `local_tool_details_are_observed_without_entering_the_core_trace`
 
 ### AR-008: A model tool response remains one ordered history batch
 
@@ -121,6 +123,14 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 - implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
 - test: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`
 
+### AR-012: Live observation cannot control the Turn
+
+Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录交给可选 RunObserver。观察投递错误被隔离，不能改变 Turn 结果、History、持久 Thread 或事件序号；工具详情使用同一生命周期与 CallId 关联，但不是新的事实来源。
+
+**Evidence**:
+- implementation: `src/agent/mod.rs` — `RunObserver`, `RunObservation`, `record_trace_into`, `Agent::observe_run`
+- tests: `tests/m4_0_live_observation.rs` — `observer_delivery_failure_does_not_change_the_turn_result_or_memory_trace`, `local_tool_details_are_observed_without_entering_the_core_trace`
+
 ## Impact Surface
 
 | Change area | Recheck |
@@ -130,7 +140,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 | 上下文容量 | `AR-011` |
 | 工具批次与调用预算 | `AR-004`, `AR-008`, `AR-009` |
 | 请求期限与终止 | `AR-004`, `AR-006` |
-| Trace 生命周期与转换 | `AR-005`, `AR-007` |
+| Trace 生命周期、实时观察与转换 | `AR-005`, `AR-006`, `AR-007`, `AR-012` |
 | 真实仓库运行闭环 | `AR-001`, `AR-003`；仓库边界另见 `bounded-repository-access` |
 
 ## Shared Rules Dependency
@@ -150,3 +160,4 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
 | CLI composition root | 组装 Model、ToolRegistry、预算和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
+| 本地观测 TUI | 实时消费低敏感 Trace 和按需工具详情，不反向控制 Turn | `src/tui.rs` — `ChannelObserver`, `run_loop`, `TuiState::observe` |

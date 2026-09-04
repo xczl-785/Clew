@@ -44,7 +44,7 @@ CodebaseAgent/
 │  ├─ tools/          ToolSpec、Registry 和通用只读工具
 │  ├─ history/        Session 运行态对话事实与 Call/Output
 │  ├─ thread_store.rs 持久 Thread JSONL 与恢复投影
-│  └─ interface/      CLI，后续可扩展 TUI 或 Server
+│  └─ tui.rs          M4 本地观测交互面
 └─ tests/
    ├─ support/        测试专用确定性 Model 替身
    └─ fixtures/repositories/
@@ -69,7 +69,7 @@ Agent 应当：
 4. 在证据不足时明确说明未知；
 5. 最终回答引用仓库相对路径和行号。
 
-第一版不包含文件修改、Shell、编译执行、TUI、Desktop、Server、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
+第一版不包含文件修改、Shell、编译执行、产品化 TUI、Desktop、Server、自动压缩、并行工具和 Subagent。M4 只增加了用于真实仓库走查的受限本地观测交互面。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
 
 ## 离线确定性验证
 
@@ -93,5 +93,15 @@ DEEPSEEK_API_KEY=你的本地密钥
 cargo run -- ask --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
 cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
 ```
+
+需要连续提问并实时观察执行过程时：
+
+```powershell
+cargo run -- tui --provider deepseek --repo tests\fixtures\repositories\rust-sample
+```
+
+TUI 默认在问题框输入并以 `Enter` 提交；`Tab` 在问题、对话和时间线间切换。时间线使用方向键选择，`Enter` 按需展开本地工具参数和有界 Output，`PageUp`/`PageDown` 滚动当前正文。Turn 运行时不能提交下一问题；完成后仍使用同一 Session 继续交互。`Ctrl+Q` 只在空闲时正常退出。
+
+需要观察持久 Thread 的恢复时，先执行 `thread create`，再以 `tui --resume <thread.jsonl>` 打开；界面会显示恢复后的模型可见 History 条目数和新 SessionId，并先展示本次实际恢复动作，再展示新 Session 的事件。旧对话正文不会被复制成当前 Session 对话。
 
 Thread 创建与恢复、显式 compaction、确定性 walkthrough、当前限制和其他验证入口统一从 [Capability Index](docs/capabilities/README.md) 查找；稳定行为语义以 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md) 为准。任何 Thread 状态文件都必须放在绑定仓库之外，避免恢复机制修改只读目标代码库。

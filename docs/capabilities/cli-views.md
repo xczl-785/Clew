@@ -4,11 +4,12 @@
 
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
-- **summary**: 通过 `ask` 和 `trace` 分别展示最终回答与结构化执行过程，并提供持久 Thread 的创建、查看、恢复和显式压缩入口。
-- **scope**: 包含当前非交互 CLI 的两种运行输出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、TUI、Server、历史内容浏览器或自动摘要生成。
+- **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与同 Session 多 Turn 的本地实时观测，并提供持久 Thread 的创建、查看、恢复和显式压缩入口。
+- **scope**: 包含两种非交互运行输出、受限本地观测 TUI、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器、取消或自动摘要生成。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
+  - `codebase-agent tui`
   - `codebase-agent thread create`
   - `codebase-agent thread show`
   - `codebase-agent thread compact`
@@ -17,7 +18,7 @@
   - `durable-thread-recovery`
 - **check_on_change**:
   - `CV-001`、`CV-002`、`CV-005`：用户与操作者输出隔离变化。
-  - `CV-003`、`CV-006`：Trace 生命周期字段或交付时机变化。
+  - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
 - **last_verified**: 2026-09-04
@@ -28,11 +29,12 @@
 | --- | --- | --- | --- |
 | `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
 | `trace` | 操作者需要恢复与执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 恢复事件与每个 TraceRecord 各输出一行 JSON |
+| `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `run` 的 `tui` 分支；`src/tui.rs` — `run` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
 | `thread create` | 为绑定仓库创建空的持久 Thread | `src/main.rs` — `run_thread_command` | 使用 `create_new`，不覆盖现有日志 |
 | `thread show` | 查看持久 Thread 身份、绑定、History 条目数和是否需要恢复 | `src/main.rs` — `run_thread_command` | 通过 `JsonlThreadStore::inspect` 只读投影，不创建 Session/Turn 或修复事实 |
 | `thread compact` | 为 Thread 显式写入完整摘要 checkpoint | `src/main.rs` — `run_thread_command` | 需要 `--summary-file`，输出 checkpoint receipt |
-| `ask/trace --resume` | 在旧 Thread 上提出新问题 | `src/main.rs` — `run` | 使用日志绑定的仓库并生成新 SessionId |
+| `ask/trace/tui --resume` | 在旧 Thread 上提出新问题 | `src/main.rs` — `run` | 使用日志绑定的仓库并生成新 SessionId |
 
 ## Current Rules
 
@@ -62,7 +64,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ### CV-004: CLI exposes only the real provider
 
-正常 `ask` 和 `trace` 只使用 DeepSeek；`--provider deepseek` 可显式声明，省略时也默认 DeepSeek。`scripted` 不是可选 Provider，确定性 Model 替身只存在于测试支持代码。
+正常 `ask`、`trace` 和 `tui` 只使用 DeepSeek；`--provider deepseek` 可显式声明，省略时也默认 DeepSeek。`scripted` 不是可选 Provider，确定性 Model 替身只存在于测试支持代码。
 
 **Evidence**:
 - implementation: `src/main.rs` — `CliArguments::parse`, `run`
@@ -76,21 +78,21 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 - implementation: `src/main.rs` — `trace_json`
 - tests: `src/main.rs` — `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`; `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`
 
-### CV-006: Trace is a completed-run projection, not live delivery
+### CV-006: Completed and live views consume the same Trace semantics
 
-当前 CLI 在 `Agent::run_turn` 返回后读取内存 TraceRecord 并输出 JSONL；等待阈值事件可供事后检查，但不能在同一次运行尚未返回时充当实时进度通知。
+`trace` 在 `Agent::run_turn` 返回后读取内存 TraceRecord 并输出 JSONL；`tui` 通过 RunObserver 在 Turn 返回前消费同一 TraceRecord 语义。等待阈值在模型仍运行时进入 TUI；两种投影都不重新生成生命周期事实。
 
 **Evidence**:
-- implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`; `src/agent/mod.rs` — `Agent::trace_records`
-- test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`
+- implementation: `src/main.rs` — `run` 的 `trace` 与 `tui` 分支, `project_trace`; `src/agent/mod.rs` — `Agent::trace_records`, `RunObserver`
+- tests: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`; `tests/m4_0_live_observation.rs` — `wait_threshold_is_observed_while_the_model_request_is_still_running`
 
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 
-`thread create` 显式绑定仓库并创建 Thread；`thread show` 不产生运行事实；`ask/trace --resume` 取得独占写权，修复不完整旧 Turn，复验日志中的仓库绑定并创建新 Session。`--repo` 与 `--resume` 互斥，恢复不会接受另一个仓库静默改绑。
+`thread create` 显式绑定仓库并创建 Thread；`thread show` 不产生运行事实；`ask/trace/tui --resume` 取得独占写权，修复不完整旧 Turn，复验日志中的仓库绑定并创建新 Session。`--repo` 与 `--resume` 互斥，恢复不会接受另一个仓库静默改绑。TUI 在新 Turn Trace 前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际恢复动作，但不复制旧对话正文。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run`, `run_thread_command`, `CliArguments::parse`
-- test: `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding`
+- tests: `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding`; `src/tui.rs` — `recovery_events_are_visible_before_new_turn_events`
 
 ### CV-008: Compaction is an explicit operator action
 
@@ -100,14 +102,22 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 - implementation: `src/main.rs` — `run_thread_command`
 - test: `tests/cli_views.rs` — `thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary`
 
+### CV-009: TUI is a sequential Session projection
+
+一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误，时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
+
+**Evidence**:
+- implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
+- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `recovery_events_are_visible_before_new_turn_events`
+
 ## Impact Surface
 
 | Change area | Recheck |
 | --- | --- |
-| 参数解析与 Provider 选择 | `CV-004`, `CV-007`, `CV-008` |
+| 参数解析与 Provider 选择 | `CV-004`, `CV-007`, `CV-008`, `CV-009` |
 | 用户输出 | `CV-001` |
 | 操作者输出与安全错误原因 | `CV-002`, `CV-005` |
-| 生命周期字段与 Trace 时机 | `CV-003`, `CV-006` |
+| 生命周期字段、Trace 时机与 TUI 输入状态 | `CV-003`, `CV-006`, `CV-009` |
 | Thread create/show/resume | `CV-007` |
 | 显式 checkpoint | `CV-008` |
 
@@ -122,4 +132,4 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| 命令行使用者与操作者 | 分别通过 `ask` 获取回答、通过 `trace` 检查控制面事件 | `README.md` — `当前可验证的 DeepSeek 场景` |
+| 命令行使用者与操作者 | 通过 `ask` 获取单次回答、通过 `trace` 检查事后控制面事件、通过 `tui` 连续交互并实时走查 | `README.md` — `最小真实模型 quick start` |

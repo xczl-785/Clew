@@ -32,6 +32,8 @@
 - 生成最小结构化 TraceEvent；Trace 是执行投影，不是 Model 可见 History。
 - 将 TraceEvent 包装为带完整生命周期作用域和独立事件序号的 TraceRecord。
 - 在内存中保留当前 Turn 的 TraceRecord，供测试和 Interface 投影；外部观测库不拥有 Harness 的事件语义或生命周期 ID。
+- 在记录 TraceRecord 后把同一记录交给可选的进程内运行观察者；观察投递不返回领域失败，也不控制 Turn。
+- 向同一个运行观察者提供与 CallId、TurnId 和 StepId 关联的本地工具详情投影；该投影不改变低敏感 Trace 边界，也不是 History 或持久 Thread 的替代事实源。
 
 不拥有具体文件读取、模型 HTTP 或 CLI 渲染。
 
@@ -116,8 +118,9 @@ M3 将历史相关责任分成两个层次：
 - 用户路径和问题转换为应用输入；
 - 最终回答和错误的展示。
 - `ask` 用户视图和 `trace` 操作者视图的分离；两者消费同一 Agent 结果，`trace --resume` 还投影 store 报告的实际恢复动作，不复制执行或恢复逻辑。
+- M4.0 `tui` 的输入状态、当前 Session 对话投影、实时 Trace/恢复时间线和本地工具详情展开；界面只在前一 Turn 终止后提交下一问题。
 
-CLI 不直接操作 History 或 Tool Handler，不保存重复领域状态。
+CLI/TUI 不直接操作 History 或 Tool Handler，不保存不可重建的重复领域状态。TUI 的屏幕模型只是当前进程中的展示投影，观察通道关闭或渲染失败不反向改变 Agent 结果。
 
 ## Dependency direction
 
@@ -172,13 +175,14 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 单次模型请求总期限与等待观察阈值 | agent；由 composition root 显式配置 |
 | Call/Output 历史关系 | history |
 | 执行事件的产生顺序 | agent |
+| 进程内观察投影的接收、缓存与渲染 | interface；agent 只按已发生顺序发布，不等待其确认 |
 | ThreadId/SessionId 的提供 | 创建或恢复相应生命周期的 composition root 或后续生命周期管理器；不是用户、Model 或远程 Provider，Agent 只校验并持有 |
 | TurnId/StepId/EventSequence 的生成 | agent；分别按 Session、Turn、Session 作用域递增 |
 | CLI 表现 | interface |
 
 重复状态只允许是可重建投影，不得形成两个可独立修改的事实来源。
 
-核心 Trace 的密度按控制面状态转换约束，而不是按底层活动量增长：Model 请求/结果、Call、工具执行和 History 写入形成事件；token、SSE chunk、文件行与扫描项不形成核心事件。高频遥测以后由独立 metrics 或采样诊断承担，避免改变审计轨迹的语义与容量模型。
+核心 Trace 的密度按控制面状态转换约束，而不是按底层活动量增长：Model 请求/结果、Call、工具执行和 History 写入形成事件；token、SSE chunk、文件行与扫描项不形成核心事件。M4.0 的工具详情是本地、显式展开的运行投影，不扩大核心 Trace；高频遥测以后由独立 metrics 或采样诊断承担，避免改变审计轨迹的语义与容量模型。
 
 ## Why an independent project
 
@@ -195,9 +199,9 @@ CodebaseAgent 不加入 Codex workspace：
 
 - 真实模型供应商；
 - SQLite 或其他 Thread store 实现；当前只有 JSONL 消费者，不先抽象通用存储接口；
-- `tracing`、OpenTelemetry 或其他外部 Trace 输出适配器；
+- `tracing`、OpenTelemetry 或其他外部遥测后端；M4.0 仅增加进程内实时观察边界；
 - Git、CodeGraph、LSP、AST 和编译数据库；
-- TUI、Desktop、IDE 或 Server；
+- 产品化 TUI、Desktop、IDE 或 Server；M4.0 的受限本地观测交互面不扩展为通用客户端平台；
 - 大于 1 的并行工具调度、取消和 Subagent。
 - 自动摘要生成、摘要质量判断和更复杂的上下文选择策略。
 

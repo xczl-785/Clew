@@ -12,6 +12,8 @@ use codebase_agent::{
 };
 use serde_json::{Value, json};
 
+mod tui;
+
 const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
 const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
@@ -36,14 +38,21 @@ async fn run() -> Result<(), String> {
     }
     let arguments = CliArguments::parse(raw_arguments)?;
 
-    let (repository, thread_store, thread_id, recovery_events) =
+    let (repository, thread_store, thread_id, recovery_events, restored_history_entries) =
         if let Some(path) = &arguments.resume_path {
             let store = JsonlThreadStore::open(path)
                 .map_err(|error| format!("thread recovery failed: {error:?}"))?;
             let repository = store.repository().clone();
             let thread_id = store.thread_id().to_owned();
             let recovery_events = store.recovery_events().to_vec();
-            (repository, Some(store), thread_id, recovery_events)
+            let history_entries = store.history_len();
+            (
+                repository,
+                Some(store),
+                thread_id,
+                recovery_events,
+                Some(history_entries),
+            )
         } else {
             let repository = RepositoryBinding::new(
                 arguments
@@ -57,8 +66,10 @@ async fn run() -> Result<(), String> {
                 None,
                 new_runtime_id("ephemeral-thread"),
                 Vec::new(),
+                None,
             )
         };
+    let repository_root = repository.root().display().to_string();
     load_local_environment()?;
     if env::var("DEEPSEEK_API_KEY")
         .ok()
@@ -81,7 +92,8 @@ async fn run() -> Result<(), String> {
     let tools = ToolRegistry::new(repository);
     let limits =
         AgentLimits::new(8, 16, 1, 256 * 1024).expect("the CLI execution limits must be valid");
-    let identity = SessionIdentity::new(thread_id.clone(), new_runtime_id("session"))
+    let session_id = new_runtime_id("session");
+    let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
     let mut agent =
         Agent::with_tool_executor(model, tools, limits, identity).with_model_request_timing(timing);
@@ -90,7 +102,31 @@ async fn run() -> Result<(), String> {
             .with_thread_store(store)
             .map_err(|error| format!("thread recovery failed: {error:?}"))?;
     }
-    let result = agent.run_turn(arguments.question).await;
+
+    if arguments.view == "tui" {
+        let (observer, receiver) = tui::observation_channel();
+        agent = agent.with_run_observer(observer);
+        return tui::run(
+            agent,
+            receiver,
+            tui::TuiMetadata {
+                thread_id,
+                session_id,
+                repository_root,
+                restored_history_entries,
+                recovery_events,
+            },
+        )
+        .await;
+    }
+
+    let result = agent
+        .run_turn(
+            arguments
+                .question
+                .expect("ask and trace require a question"),
+        )
+        .await;
 
     match arguments.view.as_str() {
         "ask" => println!("{}", project_ask(result)?),
@@ -269,17 +305,17 @@ struct CliArguments {
     model_name: Option<String>,
     repository_root: Option<String>,
     resume_path: Option<String>,
-    question: String,
+    question: Option<String>,
 }
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace> [--provider deepseek] [--model <model>] (--repo <repository-root> | --resume <thread.jsonl>) <question>";
+        let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model>] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
         let Some(view) = arguments.first().cloned() else {
             return Err(usage.to_owned());
         };
-        if !matches!(view.as_str(), "ask" | "trace") {
-            return Err("command must be ask or trace".to_owned());
+        if !matches!(view.as_str(), "ask" | "trace" | "tui") {
+            return Err("command must be ask, trace, or tui".to_owned());
         }
 
         let mut model_name = None;
@@ -338,9 +374,18 @@ impl CliArguments {
             return Err(usage.to_owned());
         }
         let question = arguments[index..].join(" ");
-        if question.trim().is_empty() {
+        let question = if view == "tui" {
+            if !question.trim().is_empty() {
+                return Err(
+                    "tui accepts questions interactively; remove the trailing question".to_owned(),
+                );
+            }
+            None
+        } else if question.trim().is_empty() {
             return Err(usage.to_owned());
-        }
+        } else {
+            Some(question)
+        };
         Ok(Self {
             view,
             model_name,
@@ -540,7 +585,7 @@ mod tests {
         );
         assert_eq!(arguments.repository_root.as_deref(), Some("D:\\code"));
         assert_eq!(arguments.resume_path, None);
-        assert_eq!(arguments.question, "where is main?");
+        assert_eq!(arguments.question.as_deref(), Some("where is main?"));
     }
 
     #[test]
@@ -556,7 +601,21 @@ mod tests {
         assert_eq!(arguments.model_name, None);
         assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
         assert_eq!(arguments.resume_path, None);
-        assert_eq!(arguments.question, "question");
+        assert_eq!(arguments.question.as_deref(), Some("question"));
+    }
+
+    #[test]
+    fn tui_accepts_a_repository_without_an_initial_question() {
+        let arguments = CliArguments::parse(vec![
+            "tui".to_owned(),
+            "--repo".to_owned(),
+            "fixture".to_owned(),
+        ])
+        .unwrap();
+
+        assert_eq!(arguments.view, "tui");
+        assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
+        assert_eq!(arguments.question, None);
     }
 
     #[test]

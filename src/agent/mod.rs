@@ -337,6 +337,32 @@ pub struct TraceRecord {
     event: TraceEvent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservationDeliveryError;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunObservation {
+    Trace(TraceRecord),
+    ToolInvocation {
+        turn_id: TurnId,
+        step_id: StepId,
+        call_id: CallId,
+        tool_name: String,
+        arguments: String,
+    },
+    ToolOutput {
+        turn_id: TurnId,
+        step_id: StepId,
+        call_id: CallId,
+        content: String,
+        is_error: bool,
+    },
+}
+
+pub trait RunObserver: Send {
+    fn observe(&mut self, observation: &RunObservation) -> Result<(), ObservationDeliveryError>;
+}
+
 impl TraceRecord {
     pub fn event_sequence(&self) -> EventSequence {
         self.event_sequence
@@ -386,6 +412,7 @@ pub struct Agent<M, T = NoTools> {
     next_turn_id: u64,
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
+    run_observer: Option<Box<dyn RunObserver>>,
     model_request_timing: Option<ModelRequestTiming>,
     thread_store: Option<JsonlThreadStore>,
 }
@@ -405,6 +432,7 @@ where
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            run_observer: None,
             model_request_timing: None,
             thread_store: None,
         }
@@ -432,6 +460,7 @@ where
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            run_observer: None,
             model_request_timing: None,
             thread_store: None,
         }
@@ -439,6 +468,11 @@ where
 
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
         self.model_request_timing = Some(timing);
+        self
+    }
+
+    pub fn with_run_observer(mut self, observer: impl RunObserver + 'static) -> Self {
+        self.run_observer = Some(Box::new(observer));
         self
     }
 
@@ -546,22 +580,30 @@ where
                 },
             );
 
-            let (wait_threshold_reached, model_result) =
-                sample_model(&mut self.model, request, self.model_request_timing).await;
-            if wait_threshold_reached {
-                let threshold_millis = self
-                    .model_request_timing
+            let timing = self.model_request_timing;
+            let model = &mut self.model;
+            let identity = &self.identity;
+            let next_event_sequence = &mut self.next_event_sequence;
+            let trace_records = &mut self.trace_records;
+            let run_observer = &mut self.run_observer;
+            let model_result = sample_model(model, request, timing, || {
+                let threshold_millis = timing
                     .expect("a reached wait threshold requires timing configuration")
                     .wait_notice_after()
                     .as_millis()
                     .try_into()
                     .unwrap_or(u64::MAX);
-                self.record_trace(
+                record_trace_into(
+                    identity,
+                    next_event_sequence,
+                    trace_records,
+                    run_observer,
                     turn_id,
                     Some(step_id),
                     TraceEvent::ModelWaitThresholdReached { threshold_millis },
                 );
-            }
+            })
+            .await;
 
             let response = match model_result {
                 Ok(response) => response,
@@ -683,6 +725,13 @@ where
                     for group in calls.chunks(self.limits.max_parallel_tool_calls()) {
                         for call in group {
                             let call_id = call.id();
+                            self.observe_run(RunObservation::ToolInvocation {
+                                turn_id,
+                                step_id,
+                                call_id,
+                                tool_name: call.tool_name().to_owned(),
+                                arguments: call.arguments().to_owned(),
+                            });
                             self.record_trace(
                                 turn_id,
                                 Some(step_id),
@@ -704,6 +753,13 @@ where
                                 Some(step_id),
                                 TraceEvent::ToolFinished { call_id, outcome },
                             );
+                            self.observe_run(RunObservation::ToolOutput {
+                                turn_id,
+                                step_id,
+                                call_id,
+                                content: result.content().to_owned(),
+                                is_error: result.is_error(),
+                            });
                             let output = if result.is_error() {
                                 FunctionCallOutput::failure(call_id, result.content())
                             } else {
@@ -764,16 +820,21 @@ where
     }
 
     fn record_trace(&mut self, turn_id: TurnId, step_id: Option<StepId>, event: TraceEvent) {
-        let event_sequence = EventSequence(self.next_event_sequence);
-        self.next_event_sequence += 1;
-        self.trace_records.push(TraceRecord {
-            event_sequence,
-            thread_id: self.identity.thread_id.clone(),
-            session_id: self.identity.session_id.clone(),
+        record_trace_into(
+            &self.identity,
+            &mut self.next_event_sequence,
+            &mut self.trace_records,
+            &mut self.run_observer,
             turn_id,
             step_id,
             event,
-        });
+        );
+    }
+
+    fn observe_run(&mut self, observation: RunObservation) {
+        if let Some(observer) = self.run_observer.as_mut() {
+            let _ = observer.observe(&observation);
+        }
     }
 
     fn persist_event(
@@ -835,13 +896,38 @@ where
     }
 }
 
+fn record_trace_into(
+    identity: &SessionIdentity,
+    next_event_sequence: &mut u64,
+    trace_records: &mut Vec<TraceRecord>,
+    run_observer: &mut Option<Box<dyn RunObserver>>,
+    turn_id: TurnId,
+    step_id: Option<StepId>,
+    event: TraceEvent,
+) {
+    let record = TraceRecord {
+        event_sequence: EventSequence(*next_event_sequence),
+        thread_id: identity.thread_id.clone(),
+        session_id: identity.session_id.clone(),
+        turn_id,
+        step_id,
+        event,
+    };
+    *next_event_sequence += 1;
+    trace_records.push(record.clone());
+    if let Some(observer) = run_observer.as_mut() {
+        let _ = observer.observe(&RunObservation::Trace(record));
+    }
+}
+
 async fn sample_model<M: Model>(
     model: &mut M,
     request: ModelRequest,
     timing: Option<ModelRequestTiming>,
-) -> (bool, Result<ModelResponse, ModelError>) {
+    on_wait_threshold: impl FnOnce(),
+) -> Result<ModelResponse, ModelError> {
     let Some(timing) = timing else {
-        return (false, model.sample(request).await);
+        return model.sample(request).await;
     };
 
     let sample = model.sample(request);
@@ -850,20 +936,18 @@ async fn sample_model<M: Model>(
     tokio::pin!(notice);
 
     tokio::select! {
-        result = &mut sample => (false, result),
+        result = &mut sample => result,
         () = &mut notice => {
+            on_wait_threshold();
             let remaining = timing.deadline() - timing.wait_notice_after();
             match tokio::time::timeout(remaining, &mut sample).await {
-                Ok(result) => (true, result),
+                Ok(result) => result,
                 Err(_) => {
                     let deadline_millis = timing.deadline().as_millis();
-                    (
-                        true,
-                        Err(ModelError::new(
-                            ModelErrorKind::DeadlineExceeded,
-                            format!("model request exceeded the {deadline_millis} ms harness deadline"),
-                        )),
-                    )
+                    Err(ModelError::new(
+                        ModelErrorKind::DeadlineExceeded,
+                        format!("model request exceeded the {deadline_millis} ms harness deadline"),
+                    ))
                 }
             }
         }
@@ -917,6 +1001,7 @@ mod tests {
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
+            run_observer: None,
             model_request_timing: None,
             thread_store: None,
         };
