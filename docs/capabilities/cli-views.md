@@ -104,11 +104,11 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 ### CV-009: TUI is a sequential Session projection
 
-一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误，时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
+一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
 
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
-- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `recovery_events_are_visible_before_new_turn_events`
+- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
 
 ## Impact Surface
 
@@ -117,7 +117,7 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 | 参数解析与 Provider 选择 | `CV-004`, `CV-007`, `CV-008`, `CV-009` |
 | 用户输出 | `CV-001` |
 | 操作者输出与安全错误原因 | `CV-002`, `CV-005` |
-| 生命周期字段、Trace 时机与 TUI 输入状态 | `CV-003`, `CV-006`, `CV-009` |
+| 生命周期字段、Trace 时机与 TUI 输入、滚动状态 | `CV-003`, `CV-006`, `CV-009` |
 | Thread create/show/resume | `CV-007` |
 | 显式 checkpoint | `CV-008` |
 

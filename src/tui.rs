@@ -14,10 +14,14 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, Borders, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
+    ScrollbarState, Wrap,
+};
+use unicode_width::UnicodeWidthChar;
 
 pub struct ChannelObserver(UnboundedSender<RunObservation>);
 
@@ -432,18 +436,39 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
         .split(area);
     let conversation_style = focused_border(state.focus == Focus::Conversation);
+    let conversation = state.conversation.join("\n\n");
+    let wrapped_conversation = wrap_conversation(&conversation, columns[0].width.saturating_sub(2));
+    let scrollbar_metrics =
+        conversation_scrollbar_metrics(&conversation, columns[0], state.conversation_scroll);
+    state.conversation_scroll = scrollbar_metrics
+        .map(|metrics| metrics.position as u16)
+        .unwrap_or(0);
     frame.render_widget(
-        Paragraph::new(state.conversation.join("\n\n"))
+        Paragraph::new(wrapped_conversation.join("\n"))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(conversation_style)
                     .title(" Conversation "),
             )
-            .scroll((state.conversation_scroll, 0))
-            .wrap(Wrap { trim: false }),
+            .scroll((state.conversation_scroll, 0)),
         columns[0],
     );
+    if let Some(metrics) = scrollbar_metrics {
+        let mut scrollbar_state = ScrollbarState::new(metrics.content_lines)
+            .position(metrics.position)
+            .viewport_content_length(metrics.viewport_lines);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None),
+            columns[0].inner(Margin {
+                vertical: 1,
+                horizontal: 0,
+            }),
+            &mut scrollbar_state,
+        );
+    }
 
     let right = Layout::default()
         .direction(Direction::Vertical)
@@ -493,6 +518,65 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             .wrap(Wrap { trim: false }),
         right[1],
     );
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConversationScrollbarMetrics {
+    content_lines: usize,
+    viewport_lines: usize,
+    max_scroll: usize,
+    position: usize,
+}
+
+fn conversation_scrollbar_metrics(
+    content: &str,
+    area: Rect,
+    requested_position: u16,
+) -> Option<ConversationScrollbarMetrics> {
+    let content_width = area.width.saturating_sub(2);
+    let viewport_lines = area.height.saturating_sub(2) as usize;
+    if content_width == 0 || viewport_lines == 0 {
+        return None;
+    }
+    let content_lines = wrap_conversation(content, content_width).len();
+    if content_lines <= viewport_lines {
+        return None;
+    }
+    let max_scroll = content_lines - viewport_lines;
+    Some(ConversationScrollbarMetrics {
+        content_lines,
+        viewport_lines,
+        max_scroll,
+        position: usize::from(requested_position).min(max_scroll),
+    })
+}
+
+fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let width = usize::from(width);
+    let mut wrapped = Vec::new();
+    for logical_line in content.split('\n') {
+        if logical_line.is_empty() {
+            wrapped.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        let mut line_width = 0usize;
+        for character in logical_line.chars() {
+            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+            if !line.is_empty() && line_width.saturating_add(character_width) > width {
+                wrapped.push(line);
+                line = String::new();
+                line_width = 0;
+            }
+            line.push(character);
+            line_width = line_width.saturating_add(character_width);
+        }
+        wrapped.push(line);
+    }
+    wrapped
 }
 
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
@@ -654,8 +738,14 @@ fn user_error(error: &TurnError) -> String {
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::layout::Rect;
 
-    use super::{Focus, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction};
+    use super::{
+        Focus, TimelineItem, ToolDetail, TuiMetadata, TuiState, UiAction,
+        conversation_scrollbar_metrics, draw_body,
+    };
 
     fn state() -> TuiState {
         TuiState::new(TuiMetadata {
@@ -738,5 +828,51 @@ mod tests {
         assert!(state.timeline[0].label.contains("turn 3"));
         assert!(state.conversation[0].contains("6 model-visible history entries"));
         assert!(state.conversation[0].contains("new-session"));
+    }
+
+    #[test]
+    fn conversation_scrollbar_appears_only_when_wrapped_content_overflows() {
+        let area = Rect::new(0, 0, 30, 8);
+
+        assert!(conversation_scrollbar_metrics("short", area, 0).is_none());
+
+        let long_conversation = (0..20)
+            .map(|line| format!("conversation line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let metrics = conversation_scrollbar_metrics(&long_conversation, area, 999)
+            .expect("overflowing conversation should display a scrollbar");
+        assert_eq!(metrics.viewport_lines, 6);
+        assert!(metrics.content_lines > metrics.viewport_lines);
+        assert_eq!(metrics.position, metrics.max_scroll);
+    }
+
+    #[test]
+    fn conversation_draws_a_scrollbar_thumb_only_for_overflowing_content() {
+        fn has_thumb(state: &mut TuiState) -> bool {
+            let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+            terminal
+                .draw(|frame| draw_body(frame, frame.area(), state))
+                .unwrap();
+            terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .any(|cell| cell.symbol() == "█")
+        }
+
+        let mut short = state();
+        short.conversation.push("short".to_owned());
+        assert!(!has_thumb(&mut short));
+
+        let mut long = state();
+        long.conversation.push(
+            (0..30)
+                .map(|line| format!("conversation line {line}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        assert!(has_thumb(&mut long));
     }
 }

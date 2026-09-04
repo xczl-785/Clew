@@ -100,7 +100,7 @@ cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-s
 cargo run -- tui --provider deepseek --repo tests\fixtures\repositories\rust-sample
 ```
 
-TUI 默认在问题框输入并以 `Enter` 提交；`Tab` 在问题、对话和时间线间切换。时间线使用方向键选择，`Enter` 按需展开本地工具参数和有界 Output，`PageUp`/`PageDown` 滚动当前正文。Turn 运行时不能提交下一问题；完成后仍使用同一 Session 继续交互。`Ctrl+Q` 只在空闲时正常退出。
+TUI 默认在问题框输入并以 `Enter` 提交；`Tab` 在问题、对话和时间线间切换。时间线使用方向键选择，`Enter` 按需展开本地工具参数和有界 Output，`PageUp`/`PageDown` 滚动当前正文；Conversation 内容超过可视区域时显示垂直滚动条。Turn 运行时不能提交下一问题；完成后仍使用同一 Session 继续交互。`Ctrl+Q` 只在空闲时正常退出。
 
 需要观察持久 Thread 的恢复时，先执行 `thread create`，再以 `tui --resume <thread.jsonl>` 打开；界面会显示恢复后的模型可见 History 条目数和新 SessionId，并先展示本次实际恢复动作，再展示新 Session 的事件。旧对话正文不会被复制成当前 Session 对话。
 
