@@ -55,23 +55,11 @@ CodebaseAgent/
 
 这些目录表达责任边界，不代表必须立即为每个目录创建复杂抽象或独立 crate。
 
-## 第一版用户场景
+## 当前使用方式
 
-```text
-codebase-agent ask --repo <repository-root> "这个项目的启动入口在哪里？"
-```
+当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。`ask`、`trace`、显式 `tui` 与底层 `thread` 子命令不是日常启动流程；需要机器可读 Trace、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
-Agent 应当：
-
-1. 只在显式仓库根目录内读取；
-2. 使用 `list_files`、`search_text`、`read_file` 收集证据；
-3. 记录 FunctionCall 与 FunctionCallOutput；
-4. 在证据不足时明确说明未知；
-5. 最终回答引用仓库相对路径和行号。
-
-第一版不包含文件修改、Shell、编译执行、产品化 TUI、Desktop、Server、自动压缩、并行工具和 Subagent。M4 只增加了用于真实仓库走查的受限本地观测交互面。完整范围见 [Mission](docs/MISSION.md)，具体行为见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
-
-## 离线确定性验证
+### 离线确定性验证
 
 Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 中的确定性 Model 替身和 fixture repository。该替身不从产品库导出，也不是 CLI Provider：
 
@@ -79,7 +67,7 @@ Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 
 cargo test
 ```
 
-## 最小真实模型 quick start
+### 托管 TUI
 
 先在进程环境中设置 `DEEPSEEK_API_KEY`，或在项目根目录创建已被 Git 忽略的 `.env.local`：
 
@@ -87,31 +75,44 @@ cargo test
 DEEPSEEK_API_KEY=你的本地密钥
 ```
 
-显式选择 DeepSeek 并绑定一个只读目标仓库：
+当前真实 Provider 固定为 DeepSeek，因此日常启动不需要再写 `--provider deepseek`。
+
+从本工程运行时，用 `--repo` 指定只读目标仓库：
 
 ```powershell
-cargo run -- ask --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
-cargo run -- trace --provider deepseek --repo tests\fixtures\repositories\rust-sample "这个程序的可执行入口在哪里，它直接调用哪个函数？"
+cargo run -- --repo D:\path\to\repository
 ```
 
-需要连续提问并实时观察执行过程时：
+也可以绑定随项目提供的微型 fixture 做一次可重复的 TUI 走查：
 
 ```powershell
-cargo run -- tui --provider deepseek --repo tests\fixtures\repositories\rust-sample
+cargo run -- --repo tests\fixtures\repositories\rust-sample
 ```
 
-日常使用可在目标仓库目录直接无参数启动；它会进入空白页，并把持久会话保存在平台应用数据目录而不是目标仓库：
+安装后的可执行程序可以在目标仓库目录直接启动；不指定 `--repo` 时绑定进程当前目录：
 
 ```powershell
 codebase-agent
+codebase-agent --repo D:\path\to\repository
 ```
 
-也可以从任意目录显式指定托管 workspace：`codebase-agent --repo <repository-root>`。不指定时使用启动进程的当前目录。
+启动后先显示空白页；首个普通问题提交前不会创建 Thread。持久会话保存在平台应用数据目录而不是目标仓库，并按规范化 workspace 隔离。
 
-输入 `/` 时，输入框上方显示按前缀筛选的本地命令候选；方向键选择，`Enter` 填入候选，完整命令再次按 `Enter` 执行；若已经完整输入命令则直接执行。`/sessions`（也支持 `/session`、`/list`、`/resume`、`/continue`）打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。`/new` 与 `/clear` 进入新空白会话，直到首个普通问题提交前都不会创建 Thread。
+输入 `/` 会显示按前缀筛选的本地命令候选；方向键选择，`Enter` 先填入候选，完整命令再次按 `Enter` 执行。日常只需记住：
 
-TUI 默认在问题框输入并以 `Enter` 提交；`Tab` 在问题、对话和时间线间切换。时间线使用方向键选择，`Enter` 按需展开本地工具参数和有界 Output，`PageUp`/`PageDown` 滚动当前正文；Conversation 内容超过可视区域时显示垂直滚动条。Turn 运行时不能提交下一问题；完成后仍使用同一 Session 继续交互。`Ctrl+Q` 只在空闲时正常退出。
+- `/sessions`：打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。
+- `/new`：进入新的空白会话。
 
-需要观察持久 Thread 的恢复时，先执行 `thread create`，再以 `tui --resume <thread.jsonl>` 打开；界面会显示恢复后的模型可见 History 条目数和新 SessionId，并先展示本次实际恢复动作，再展示新 Session 的事件。旧对话正文不会被复制成当前 Session 对话。
+TUI 操作：
 
-Thread 创建与恢复、显式 compaction、确定性 walkthrough、当前限制和其他验证入口统一从 [Capability Index](docs/capabilities/README.md) 查找；稳定行为语义以 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md) 为准。任何 Thread 状态文件都必须放在绑定仓库之外，避免恢复机制修改只读目标代码库。
+- 问题框中使用 `Enter` 提交；Turn 运行期间不能提交下一问题，完成后继续使用同一 Session。
+- 问题框保持焦点时，`PageUp`/`PageDown` 翻阅 Conversation，`Ctrl+Home`/`Ctrl+End` 跳到首尾。
+- `Tab` 只在问题框和 Timeline 之间切换；Timeline 中使用方向键选择事件，`Enter` 展开本地工具详情，`PageUp`/`PageDown` 滚动详情。
+- 鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域操作。
+- `Ctrl+Q` 只在没有运行中 Turn 时正常退出。
+
+从 `/sessions` 恢复旧会话时，旧 History 会进入模型上下文；界面只显示模型可见 History 条目数、新 SessionId 和本次恢复动作，不把旧对话正文复制进当前 Conversation。
+
+## 边界与进一步阅读
+
+Agent 只通过 `list_files`、`search_text` 和 `read_file` 在绑定仓库内收集证据，不修改目标仓库、不执行 Shell 或编译测试。当前也不包含产品化客户端、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)，当前已实现能力和高级验证入口见 [Capability Index](docs/capabilities/README.md)。

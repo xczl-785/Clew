@@ -141,4 +141,5 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| 命令行使用者与操作者 | 通过 `ask` 获取单次回答、通过 `trace` 检查事后控制面事件、通过 `tui` 连续交互并实时走查 | `README.md` — `最小真实模型 quick start` |
+| 日常使用者 | 通过无参数启动或 `--repo` 进入托管 TUI，在 workspace 范围内连续交互和管理会话 | `README.md` — `托管 TUI` |
+| 测试与诊断操作者 | 通过 `cargo test` 离线验证 Harness；需要机器可读 Trace、Thread 检查或显式 checkpoint 时直接查阅本能力的相应入口 | `README.md` — `当前使用方式`、`离线确定性验证` |
