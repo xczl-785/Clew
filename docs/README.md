@@ -14,12 +14,24 @@
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 未来里程碑、学习重点和完成标准 | 安排实施顺序时 | 计划调整时 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |
-| [M1-M3_RECAP.md](M1-M3_RECAP.md) | 已结束 M1-M3 的紧凑回顾与验收追溯 | 复盘过去的设计取舍或验收证据时 | 已关闭；只修复错误，不记录当前状态 |
 | [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
 
 能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 仍拥有要求达到的稳定语义，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作和未确认决定。
+
+## 文档分类与阅读路径
+
+| 分类 | 资产 | 生命周期与使用方式 |
+| --- | --- | --- |
+| 稳定规则（global-asset） | MISSION、WORKFLOW、BEHAVIOR_CONTRACT、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
+| 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
+| 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；阶段结束后把历史移出，不持续累积流水 |
+| 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
+| 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |
+| 历史材料（ended-lifecycle-asset） | archive/ 下的旧计划、recap、快照、阶段总结 | closed / traceback-only；按 archive 索引查询，不从中获取当前指令 |
+
+通常从 STATUS 确认是否开工，再按本索引或 AGENTS 进入单一事实来源；只有追溯时进入 archive。稳定文档按职责归类即可，不为目录整齐额外迁移并制造重定向文件。
 
 ## 当前不创建的文档
 

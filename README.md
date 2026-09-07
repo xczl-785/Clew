@@ -6,7 +6,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 
 ## 当前状态
 
-项目已经进入增量实现阶段，当前切片及其走查门禁见 [Current Status](docs/STATUS.md)。
+当前阶段、是否存在活动切片及重新进入实践的条件见 [Current Status](docs/STATUS.md)。
 
 ## 从哪里开始
 
@@ -15,7 +15,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
-- 回顾已经结束的 M1-M3 里程碑：[M1-M3 Recap](docs/M1-M3_RECAP.md)。
+- 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
@@ -34,7 +34,8 @@ CodebaseAgent/
 │  ├─ BEHAVIOR_CONTRACT.md
 │  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
-│  ├─ M1-M3_RECAP.md
+│  ├─ capabilities/         # 已实现能力及回归证据
+│  ├─ archive/              # 阶段总结、旧计划与验证快照
 │  └─ CODEX_RELATIONSHIP.md
 ├─ src/
 │  ├─ lib.rs
@@ -44,6 +45,8 @@ CodebaseAgent/
 │  ├─ tools/          ToolSpec、Registry 和通用只读工具
 │  ├─ history/        Session 运行态对话事实与 Call/Output
 │  ├─ thread_store.rs 持久 Thread JSONL 与恢复投影
+│  ├─ conversation_catalog.rs 托管会话目录
+│  ├─ main.rs         组合入口、CLI 参数与命令投影
 │  └─ tui.rs          M4 本地观测交互面
 └─ tests/
    ├─ support/        测试专用确定性 Model 替身

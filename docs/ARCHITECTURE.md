@@ -18,7 +18,7 @@
 
 - Thread、Session、Turn 和 Step 的生命周期；
 - `run_turn` 主循环；
-- StepContext 捕获；
+- 每个 Step 的 ModelRequest 快照组装；
 - 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
 - 继续、完成、失败和以后取消的判断；
 - 每个 Step 的完整 ModelRequest 容量准入；`src/agent/context_limit.rs` 封装临时规范字节门禁，composition root 显式配置上限；不设置模型请求数或工具调用总次数门禁；
@@ -110,7 +110,7 @@ M3 将历史相关责任分成两个层次：
 
 该模块在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影。显式 checkpoint 摘要由调用者提供并接受，store 不负责生成或判断摘要质量。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
-### `src/interface/`
+### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 
 拥有：
 
@@ -132,15 +132,15 @@ interface
 agent ─────→ model contract
   │ ├──────→ history contract
   │ ├──────→ thread store
-  │ └──────→ tools registry
-  │                ↓
+  │ └──────→ ToolExecutor contract ← ToolRegistry / replaceable tools
+  │                                      ↓
   └────────→ repository binding/read capabilities
 
 model adapters、history implementations、tool handlers
 由 composition root 组装，不反向拥有 agent。
 ```
 
-`main` 只作为 composition root：创建配置和具体实现，然后交给 interface/agent。它不承载业务规则。
+`main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。
 
 ## Lifecycle model
 

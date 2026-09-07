@@ -11,7 +11,7 @@
 | Exit condition | M3.3 经交互与 Trace 走查后被学习者接受 |
 | Post-exit disposition | 保留为追溯材料；不得据此判断当前阶段或下一动作 |
 
-当前阶段、门禁和唯一推荐动作只看 [STATUS.md](STATUS.md)。本文件不会随日常推进更新，也不与稳定事实文档竞争权威。
+当前阶段、门禁和唯一推荐动作只看 [STATUS.md](../STATUS.md)。本文件不会随日常推进更新，也不与稳定事实文档竞争权威。
 
 ## M0：fixture 与行为剧本
 

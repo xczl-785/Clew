@@ -22,7 +22,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
 | 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
-| 追溯 M1-M3 已结束里程碑的设计取舍与验收 | [docs/M1-M3_RECAP.md](docs/M1-M3_RECAP.md)；不得用它判断当前状态 |
+| 追溯阶段结果、旧计划或验收来源 | [docs/archive/README.md](docs/archive/README.md)，再按索引读取记录；不得用归档判断当前状态 |
 | 设计或检查测试代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
 | 与 Codex 对照或判断两个工程的关系 | [docs/CODEX_RELATIONSHIP.md](docs/CODEX_RELATIONSHIP.md) |
 

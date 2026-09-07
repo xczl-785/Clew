@@ -68,7 +68,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 ```text
 接收问题并创建 Turn
   ↓
-捕获 StepContext
+组装当前 Step 的 ModelRequest 快照
   ↓
 组装 Agent instructions、历史和工具说明
   ↓
