@@ -1,121 +1,46 @@
-# CodebaseAgent
+# AgentLab
 
-CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent 实践工程。
+用于学习和验证 Agent 相关机制的实验工程集合。各工程并列组织，独立维护目标、代码、依赖、文档和运行配置；单次工作默认只选择并启动一个工程。
 
-它接收一个代码库根目录和一个源码问题，通过有界、可审计的工具调用收集证据，最终输出带相对路径和行号的解释。Codex 是后续的重要对照样本，但不是本项目的运行依赖或硬编码服务对象。
+## 工程索引
 
-## 当前状态
+| 工程 | 用途 | 工作入口 |
+| --- | --- | --- |
+| [CodebaseAgent](CodebaseAgent/README.md) | 学习和验证 Agent Harness 核心机制，实现可绑定本地代码库的只读代码理解 Agent | [Agent 规则](CodebaseAgent/AGENTS.md) |
 
-当前阶段、是否存在活动切片及重新进入实践的条件见 [Current Status](docs/STATUS.md)。
+各工程的当前阶段和下一步由其工作入口指向的状态文档维护。
 
-## 从哪里开始
+## 开始工作
 
-- 第一次了解项目：继续阅读 [Mission](docs/MISSION.md)，再查看 [Current Status](docs/STATUS.md)。
-- Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
-- 查找某份文档的职责：[Documentation Guide](docs/README.md)。
-- 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
-- 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
-- 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
+日常开发以选定的子工程目录作为工作目录。让 Agent 从顶层开始工作时，明确指定工程名称；工作范围规则见 [AGENTS.md](AGENTS.md)。切换实验时，建议在对应工程目录开启新会话。
 
-README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
-
-## 目录职责
-
-```text
-CodebaseAgent/
-├─ AGENTS.md
-├─ README.md
-├─ Cargo.toml
-├─ docs/
-│  ├─ README.md
-│  ├─ MISSION.md
-│  ├─ STATUS.md
-│  ├─ WORKFLOW.md
-│  ├─ BEHAVIOR_CONTRACT.md
-│  ├─ ARCHITECTURE.md
-│  ├─ PRACTICE_PLAN.md
-│  ├─ capabilities/         # 已实现能力及回归证据
-│  ├─ archive/              # 阶段总结、旧计划与验证快照
-│  └─ CODEX_RELATIONSHIP.md
-├─ src/
-│  ├─ lib.rs
-│  ├─ agent/          Turn、Step 和模型—工具循环
-│  ├─ repository/     Repository Binding、路径与只读访问
-│  ├─ model/          Model 契约与真实模型适配
-│  ├─ tools/          ToolSpec、Registry 和通用只读工具
-│  ├─ history/        Session 运行态对话事实与 Call/Output
-│  ├─ thread_store.rs 持久 Thread JSONL 与恢复投影
-│  ├─ conversation_catalog.rs 托管会话目录
-│  ├─ main.rs         组合入口、CLI 参数与命令投影
-│  └─ tui.rs          M4 本地观测交互面
-└─ tests/
-   ├─ support/        测试专用确定性 Model 替身
-   └─ fixtures/repositories/
-      ├─ README.md
-      ├─ rust-sample/
-      └─ cpp-sample/
-```
-
-这些目录表达责任边界，不代表必须立即为每个目录创建复杂抽象或独立 crate。
-
-## 当前使用方式
-
-当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。`ask`、`trace`、显式 `tui` 与底层 `thread` 子命令不是日常启动流程；需要机器可读 Trace、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
-
-### 离线确定性验证
-
-Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 中的确定性 Model 替身和 fixture repository。该替身不从产品库导出，也不是 CLI Provider：
+例如，从 AgentLab 目录启动 CodebaseAgent：
 
 ```powershell
-cargo test
-```
-
-### 托管 TUI
-
-先在进程环境中设置 `DEEPSEEK_API_KEY`，或在项目根目录创建已被 Git 忽略的 `.env.local`：
-
-```text
-DEEPSEEK_API_KEY=你的本地密钥
-```
-
-当前真实 Provider 固定为 DeepSeek，因此日常启动不需要再写 `--provider deepseek`。
-
-从本工程运行时，用 `--repo` 指定只读目标仓库：
-
-```powershell
+cd .\CodebaseAgent
 cargo run -- --repo D:\path\to\repository
 ```
 
-也可以绑定随项目提供的微型 fixture 做一次可重复的 TUI 走查：
+Provider 配置、验证命令和交互方式见 [CodebaseAgent 使用说明](CodebaseAgent/README.md)。其中 `--repo` 指定程序要分析的目标代码库；实验工程的工作目录和被分析的目标目录分别选择。
 
-```powershell
-cargo run -- --repo tests\fixtures\repositories\rust-sample
+## 目录组织
+
+```text
+AgentLab/
+├─ .git/                 # 工作区统一版本管理
+├─ .gitignore            # 跨工程通用忽略规则
+├─ AGENTS.md             # 工程选择与工作范围
+├─ README.md             # 工程用途与入口索引
+└─ CodebaseAgent/        # 独立实验工程
+   ├─ AGENTS.md
+   ├─ README.md
+   ├─ .gitignore         # 工程专用忽略规则
+   ├─ Cargo.toml
+   ├─ docs/
+   ├─ src/
+   └─ tests/
 ```
 
-安装后的可执行程序可以在目标仓库目录直接启动；不指定 `--repo` 时绑定进程当前目录：
+新增实验时，在顶层创建与 CodebaseAgent 并列的目录，提供工程说明、Agent 工作入口和实际需要的构建配置，再更新上面的索引。工程专用的约束、状态和学习流程留在各自目录内。
 
-```powershell
-codebase-agent
-codebase-agent --repo D:\path\to\repository
-```
-
-启动后先显示空白页；首个普通问题提交前不会创建 Thread。持久会话保存在平台应用数据目录而不是目标仓库，并按规范化 workspace 隔离。
-
-输入 `/` 会显示按前缀筛选的本地命令候选；方向键选择，`Enter` 先填入候选，完整命令再次按 `Enter` 执行。日常只需记住：
-
-- `/sessions`：打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。
-- `/new`：进入新的空白会话。
-
-TUI 操作：
-
-- 问题框中使用 `Enter` 提交；Turn 运行期间不能提交下一问题，完成后继续使用同一 Session。
-- 问题框保持焦点时，`PageUp`/`PageDown` 翻阅 Conversation，`Ctrl+Home`/`Ctrl+End` 跳到首尾。
-- `Tab` 只在问题框和 Timeline 之间切换；Timeline 中使用方向键选择事件，`Enter` 展开本地工具详情，`PageUp`/`PageDown` 滚动详情。
-- 鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域操作。
-- `Ctrl+Q` 只在没有运行中 Turn 时正常退出。
-
-从 `/sessions` 恢复旧会话时，旧 History 会进入模型上下文；界面只显示模型可见 History 条目数、新 SessionId 和本次恢复动作，不把旧对话正文复制进当前 Conversation。
-
-## 边界与进一步阅读
-
-Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。列表与文件发现支持有界分页。工具始终限于绑定仓库，不修改目标仓库、不执行 Shell 或编译测试。当前也不包含产品化客户端、自动压缩、并行工具和 Subagent。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)，当前已实现能力和高级验证入口见 [Capability Index](docs/capabilities/README.md)。
+当前保留顶层 Git 仓库，各工程独立构建和启动。只有出现明确的跨工程需求时，再评估统一工具或共享代码。

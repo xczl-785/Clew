@@ -1,10 +1,16 @@
-/target/
-/.codegraph/
-/.idea/
-/.vscode/
-/.env
-/.env.*
-!/.env.example
+# Local credentials and configuration at any project depth.
+.env
+.env.*
+!.env.example
+
+# Local tooling and generated files; project-specific rules live in each project.
+.codegraph/
+.idea/
+.vscode/
+target/
+node_modules/
+.venv/
+__pycache__/
 *.log
 *.tmp
 /tmp/

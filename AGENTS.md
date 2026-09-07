@@ -1,58 +1,26 @@
-# CodebaseAgent Agent Instructions
+# AgentLab 工作区规则
 
-## 项目定位
+AgentLab 收纳并列的独立实验工程。工程用途和入口见 [README.md](README.md)；各工程分别维护自己的规则、状态、依赖和启动方式。
 
-本项目是一个学习和验证 Agent Harness 核心机制的独立 Rust 实践工程。目标是实现可绑定任意本地代码库的只读代码理解 Agent，而不是复制 Codex，也不是尽快堆叠完整产品功能。
+## 选择当前工程
 
-Codex 只作为架构参考和后期大型测试目标。本项目不得成为 Codex workspace 成员、Git submodule 或源码路径依赖，也不得把 Codex 的目录、类型或 Prompt 硬编码进通用实现。
+- 用户明确指定工程时，以该工程为当前工作范围。
+- 从子工程目录开始会话时，默认处理该工程。
+- 从 AgentLab 顶层开始时，根据用户任务和顶层索引确定工程；无法确定时，先询问工程名称，再读取工程内容。
+- 处理顶层目录组织或工程索引时，只读取所需的工程入口，不默认展开所有工程。
 
-## 开始工作
+## 阅读与操作范围
 
-没有继承上下文的 Agent：
+- 进入当前工程后，先读取该工程的 `AGENTS.md`，再按其指引读取状态和任务相关文件。
+- 搜索、修改和验证默认限定在当前工程目录；仅在用户要求或任务有明确依赖时按需读取其他工程，并说明原因。
+- 子工程的规则和状态只适用于该工程，不自动扩展到兄弟工程。
+- 单次工作默认只启动当前工程；运行和验证命令在该工程目录执行，遵循其配置与验证要求。
+- 这些规则管理协作范围，不构成文件系统权限隔离。
 
-1. 必须先读 [docs/STATUS.md](docs/STATUS.md)，确认当前阶段、唯一推荐动作和门禁状态。
-2. 参与设计、实现或接替工作时，再读 [docs/WORKFLOW.md](docs/WORKFLOW.md)，遵守分工、对抗性审查和迭代闭环。
-3. 再按任务读取下面的唯一事实来源，不要默认全文读取所有文档。
+## 维护边界
 
-| 当前任务 | 需要读取 |
-| --- | --- |
-| 初次了解项目用途 | [README.md](README.md) |
-| 判断目标、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md) |
-| 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
-| 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
-| 追溯阶段结果、旧计划或验收来源 | [docs/archive/README.md](docs/archive/README.md)，再按索引读取记录；不得用归档判断当前状态 |
-| 设计或检查测试代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
-| 与 Codex 对照或判断两个工程的关系 | [docs/CODEX_RELATIONSHIP.md](docs/CODEX_RELATIONSHIP.md) |
-
-[docs/README.md](docs/README.md) 只提供文档职责索引，不是另一条强制阅读链。
-
-## 不可越过的边界
-
-- 运行时绑定的目标代码库只读；不得通过本项目修改目标仓库。
-- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 为准，不能用实现便利弱化。
-- 当前允许做什么、哪些决定尚未确认、何时可以进入代码里程碑，只以 `STATUS.md` 为准。
-- 门禁解除前，只做状态文档允许的工作，不批量生成实现骨架，不引入模型 SDK 或高层 Agent 编排框架。
-- 不为“看起来完整”而提前增加 CI、发布、Docker、TUI、插件或服务端结构。
-- 不提交 API key、token、`.env` 或机器相关的绝对路径配置。
-
-## 工作与验证方式
-
-- 先固定一个具体场景、预期事件序列和失败结果，再定义最小接口和实现。
-- 关键控制面可以借助 AI 编写，但生命周期、状态所有权、路径安全、Call/Output 顺序、循环终止和测试含义必须能由学习者解释和确认。
-- Cargo 工程建立后，行为修改应先运行相关最小测试，并执行 `cargo fmt`；真实模型调用不能作为核心行为的唯一证据。
-- 纯文档和 fixture 内容变更只做静态检查，不为此额外运行 Cargo；行为代码变更按上一条执行相关测试和格式化。
-
-## 文档维护
-
-- 稳定目标写入 `MISSION.md`，可测试语义写入 `BEHAVIOR_CONTRACT.md`，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
-- 当前已实现、可从入口验证的能力及其影响面写入 `docs/capabilities/`；能力文档不取代行为契约、架构或当前状态。
-- 当前阶段、当前动作、门禁和开放决定只写入 `STATUS.md`。
-- 不在 `AGENTS.md`、README 和稳定文档中复制当前状态；使用链接指向唯一事实来源。
-- 只有出现多个需要长期追踪的已接受决定时才建立 ADR 目录。
-
-## 外部仓库
-
-- Codex 或其他仓库只可作为只读学习或测试目标。
-- 不复制大段外部实现来代替行为设计；确需复制第三方代码或资产时，先核对许可证、NOTICE 和来源标注。
+- 顶层 README 只维护工程用途和入口，不复制各工程的当前阶段、待办或门禁。
+- 工程自己的目标、行为约束、设计和进度保留在工程内部；新工程按实际需要建立文档，不强制复制已有工程的完整文档体系。
+- 新增工程时同步更新顶层索引，并提供工程 README、Agent 工作入口及所需的本地配置忽略规则。
+- 当前沿用 AgentLab 顶层 Git 仓库。各工程独立维护构建入口和依赖，不因目录并列自动引入统一构建、共享运行时或跨工程源码依赖。
+- 不提交密钥、token 或含真实凭据的本地配置；可提交不含凭据的配置示例。
