@@ -4,8 +4,8 @@
 
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
-- **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、终止预算、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、模型/工具预算、可选模型请求期限及非控制型运行观察者；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
+- **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -17,10 +17,10 @@
   - `cli-views`
 - **check_on_change**:
   - `AR-001`、`AR-002`、`AR-008`：循环、工具调用排序或 Call/Output 因果变化。
-  - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、预算或批次边界变化。
+  - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
-- **last_verified**: 2026-09-04
+- **last_verified**: 2026-09-07
 
 ## Entries
 
@@ -52,19 +52,19 @@ Agent 在执行工具前生成并记录内部 CallId；History 拒绝重复 Call
 
 ### AR-003: Tool failure is recoverable
 
-工具失败形成 FunctionCallOutput 并进入下一次模型请求，不直接产生 TurnFailed；History 拒绝、Model 失败和预算耗尽属于 Turn 失败。
+工具失败形成 FunctionCallOutput 并进入下一次模型请求，不直接产生 TurnFailed；History 拒绝、Model 失败和上下文超限属于 Turn 失败。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`
 - tests: `tests/m1_2_tool_loop.rs` — `recoverable_tool_failure_is_recorded_and_shown_to_the_model`; `tests/m1_1_minimal_loop.rs` — `agent_classifies_model_failure_and_preserves_diagnostics`
 
-### AR-004: Every Turn has a model request budget
+### AR-004: Turn continuation is not bounded by call counts
 
-每个 Agent 必须获得正数 `max_model_requests_per_turn`；达到上限后，在下一次 Model 请求前失败，不伪造回答，也不撤销此前真实 Call/Output。
+Turn 不设置模型请求次数或工具调用总次数门禁。模型继续提出工具调用时，完成批次并回传结果；模型只返回最终回答时完成。临时上下文门禁在下一次请求前执行，超限不撤销此前真实 Call/Output。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `AgentLimits`, `Agent::run_turn`
-- test: `tests/model_request_budget.rs` — `exceeding_the_budget_fails_before_another_model_request`
+- tests: `tests/turn_continuation.rs` — `continues_past_former_request_and_tool_limits_until_the_model_finishes`, `a_large_batch_is_not_rejected_by_the_former_tool_limit`
 
 ### AR-005: Trace order and lifecycle scope are separate
 
@@ -98,13 +98,13 @@ Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录�
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`; `src/history/mod.rs` — `FunctionCallBatch`, `InMemoryHistory::append_call_batch`
 - tests: `tests/multiple_tool_calls.rs` — `records_one_model_batch_then_executes_every_call_serially_in_model_order`, `a_recoverable_failure_does_not_cancel_later_calls_in_the_batch`
 
-### AR-009: Tool fan-out and concurrency are explicit limits
+### AR-009: Tool batches retain serial execution
 
-Agent 在批次准入前检查 `max_tool_calls_per_turn`，超限批次零执行。`max_parallel_tool_calls` 当前必须为 1，并通过调度分组壳表达未来并发边界；大于 1 会在配置创建时被拒绝。
+Agent 不因工具累计次数拒绝批次。`max_parallel_tool_calls` 当前必须为 1，并通过调度分组壳表达未来并发边界；大于 1 会在配置创建时被拒绝。批次原子记录及完整 Call/Output 因果关系不变。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `AgentLimits`, `Agent::run_turn`
-- tests: `tests/multiple_tool_calls.rs` — `rejects_an_entire_batch_before_execution_when_the_turn_tool_budget_is_exceeded`, `validates_tool_and_parallel_limits_explicitly`
+- tests: `tests/multiple_tool_calls.rs` — `records_one_model_batch_then_executes_every_call_serially_in_model_order`, `validates_context_and_parallel_limits_explicitly`
 
 ### AR-010: Model context is assembled separately from History
 
@@ -117,11 +117,11 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 ### AR-011: Context capacity fails before Model sampling
 
-`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；超限记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。该数值是确定性工程门槛，不是 Provider token 估算。
+`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；超限记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。容量策略封装在 `src/agent/context_limit.rs`，CLI 当前临时值为 256 KiB；不是 Provider token 估算或输出预留。
 
 **Evidence**:
 - implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
-- test: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`
+- tests: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`; `tests/turn_continuation.rs` — `growing_context_stops_before_resampling_and_preserves_the_completed_batch`
 
 ### AR-012: Live observation cannot control the Turn
 
@@ -138,7 +138,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 | Agent 循环与模型输出 | `AR-001`, `AR-003` |
 | ModelRequest 上下文与 History | `AR-002`, `AR-010` |
 | 上下文容量 | `AR-011` |
-| 工具批次与调用预算 | `AR-004`, `AR-008`, `AR-009` |
+| 工具批次与持续执行 | `AR-004`, `AR-008`, `AR-009` |
 | 请求期限与终止 | `AR-004`, `AR-006` |
 | Trace 生命周期、实时观察与转换 | `AR-005`, `AR-006`, `AR-007`, `AR-012` |
 | 真实仓库运行闭环 | `AR-001`, `AR-003`；仓库边界另见 `bounded-repository-access` |
@@ -153,11 +153,11 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ## Uncertainties
 
-- CLI 使用的每 Turn 工具调用上限 16 尚未经过代表性仓库负载校准。
+- 临时规范请求字节门禁尚未按 Provider tokenizer、实际输入窗口和输出预留校准；不保证在所有 Provider 上先于服务端上下文限制触发。精确计量、真实窗口配置与自动压缩见 STATUS 延迟项。
 
 ## Known Consumers
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| CLI composition root | 组装 Model、ToolRegistry、预算和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
+| CLI composition root | 组装 Model、ToolRegistry、上下文门禁和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
 | 本地观测 TUI | 实时消费低敏感 Trace 和按需工具详情，不反向控制 Turn | `src/tui.rs` — `ChannelObserver`, `run_loop`, `TuiState::observe` |

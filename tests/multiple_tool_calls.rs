@@ -1,7 +1,6 @@
 use codebase_agent::{
     Agent, AgentLimits, AgentLimitsError, HistoryEntry, ModelResponse, ProviderCallId,
-    ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError,
-    TurnFailureKind,
+    ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent,
 };
 
 mod support;
@@ -29,7 +28,7 @@ async fn records_one_model_batch_then_executes_every_call_serially_in_model_orde
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2, 4, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     );
 
@@ -101,7 +100,7 @@ async fn a_recoverable_failure_does_not_cancel_later_calls_in_the_batch() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2, 4, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     );
 
@@ -110,94 +109,18 @@ async fn a_recoverable_failure_does_not_cancel_later_calls_in_the_batch() {
     assert_eq!(agent.into_parts().1.received_invocations().len(), 2);
 }
 
-#[tokio::test]
-async fn rejects_an_entire_batch_before_execution_when_the_turn_tool_budget_is_exceeded() {
-    let model = ScriptedModel::from_responses([ModelResponse::tool_calls([
-        intent("provider-call-a", "first_tool"),
-        intent("provider-call-b", "second_tool"),
-    ])
-    .unwrap()]);
-    let tool = ScriptedTool::from_results([
-        ToolResult::success("must not run"),
-        ToolResult::success("must not run"),
-    ]);
-    let identity = SessionIdentity::new("test-thread", "budget-session").unwrap();
-    let mut agent = Agent::with_tool_executor(
-        model,
-        tool,
-        AgentLimits::new(2, 1, 1, 1024 * 1024).unwrap(),
-        identity,
-    );
-
-    let error = agent.run_turn("too many").await.unwrap_err();
-    assert_eq!(
-        error,
-        TurnError::ToolCallLimitExceeded {
-            limit: 1,
-            used: 0,
-            requested: 2,
-        }
-    );
-    assert!(matches!(
-        agent.trace_records()[3].event(),
-        TraceEvent::ToolCallLimitReached {
-            limit: 1,
-            used: 0,
-            requested: 2,
-        }
-    ));
-    assert!(matches!(
-        agent.trace_records().last().unwrap().event(),
-        TraceEvent::TurnFailed {
-            kind: TurnFailureKind::ToolCallLimit,
-        }
-    ));
-    assert!(agent.into_parts().1.received_invocations().is_empty());
-}
-
-#[tokio::test]
-async fn tool_call_budget_accumulates_across_model_steps() {
-    let model = ScriptedModel::from_responses([
-        ModelResponse::tool_call(intent("provider-call-a", "first_tool")),
-        ModelResponse::tool_call(intent("provider-call-b", "second_tool")),
-    ]);
-    let tool = ScriptedTool::respond_with(ToolResult::success("first output"));
-    let identity = SessionIdentity::new("test-thread", "cumulative-budget-session").unwrap();
-    let mut agent = Agent::with_tool_executor(
-        model,
-        tool,
-        AgentLimits::new(3, 1, 1, 1024 * 1024).unwrap(),
-        identity,
-    );
-
-    let error = agent.run_turn("two steps").await.unwrap_err();
-    assert_eq!(
-        error,
-        TurnError::ToolCallLimitExceeded {
-            limit: 1,
-            used: 1,
-            requested: 1,
-        }
-    );
-    assert_eq!(agent.into_parts().1.received_invocations().len(), 1);
-}
-
 #[test]
-fn validates_tool_and_parallel_limits_explicitly() {
+fn validates_context_and_parallel_limits_explicitly() {
     assert_eq!(
-        AgentLimits::new(1, 0, 1, 1024 * 1024),
-        Err(AgentLimitsError::ZeroToolCallLimit)
-    );
-    assert_eq!(
-        AgentLimits::new(1, 1, 0, 1024 * 1024),
+        AgentLimits::new(0, 1024 * 1024),
         Err(AgentLimitsError::ZeroParallelToolCallLimit)
     );
     assert_eq!(
-        AgentLimits::new(1, 1, 2, 1024 * 1024),
+        AgentLimits::new(2, 1024 * 1024),
         Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 })
     );
     assert_eq!(
-        AgentLimits::new(1, 1, 1, 0),
+        AgentLimits::new(1, 0),
         Err(AgentLimitsError::ZeroModelRequestByteLimit)
     );
 }

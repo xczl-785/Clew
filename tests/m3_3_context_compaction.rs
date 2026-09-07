@@ -65,7 +65,7 @@ async fn oversized_request_fails_before_model_sampling_and_persists_a_terminal()
     let case = TemporaryCase::new("overflow");
     let store = create_thread(&case);
     let model = ScriptedModel::respond_with("must not be sampled");
-    let limits = AgentLimits::new(1, 16, 1, 1).unwrap();
+    let limits = AgentLimits::new(1, 1).unwrap();
     let mut agent = Agent::new(model, limits, identity("session-one"))
         .with_thread_store(store)
         .unwrap();
@@ -115,7 +115,7 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
     let store = create_thread(&case);
     let mut old_agent = Agent::new(
         ScriptedModel::respond_with("old answer"),
-        AgentLimits::new(1, 16, 1, LARGE_REQUEST_LIMIT).unwrap(),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
         identity("old-session"),
     )
     .with_thread_store(store)
@@ -138,7 +138,7 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
     assert_eq!(recovered.history_len(), 1);
     let mut new_agent = Agent::new(
         ScriptedModel::respond_with("new answer"),
-        AgentLimits::new(1, 16, 1, LARGE_REQUEST_LIMIT).unwrap(),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
         identity("new-session"),
     )
     .with_thread_store(recovered)
@@ -158,6 +158,46 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
     ));
     assert!(!format!("{history:?}").contains("old question"));
     assert!(!format!("{history:?}").contains("old answer"));
+}
+
+#[tokio::test]
+async fn legacy_count_limit_failures_remain_recoverable_terminal_facts() {
+    for kind in ["model_request_limit", "tool_call_limit"] {
+        let case = TemporaryCase::new(kind);
+        let mut agent = Agent::new(
+            ScriptedModel::respond_with("must not sample"),
+            AgentLimits::new(1, 1).unwrap(),
+            identity("old-session"),
+        )
+        .with_thread_store(create_thread(&case))
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("old question").await,
+            Err(TurnError::ContextLimitExceeded { .. })
+        ));
+        drop(agent);
+
+        // Model an existing schema-v1 log written by the former count gate.
+        let log = fs::read_to_string(case.thread_log()).unwrap();
+        assert!(log.contains(r#""kind":"context_limit""#));
+        let legacy = log.replace(r#""kind":"context_limit""#, &format!(r#""kind":"{kind}""#));
+        fs::write(case.thread_log(), &legacy).unwrap();
+
+        let store = JsonlThreadStore::open(case.thread_log()).unwrap();
+        assert_eq!(store.history_len(), 1);
+        assert_eq!(fs::read_to_string(case.thread_log()).unwrap(), legacy);
+        let mut resumed = Agent::new(
+            ScriptedModel::respond_with("new answer"),
+            AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+            identity("new-session"),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(
+            resumed.run_turn("continue").await.unwrap().content(),
+            "new answer"
+        );
+    }
 }
 
 #[test]

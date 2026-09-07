@@ -102,7 +102,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
 12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
-14. 每个 Turn 必须由 Agent 配置正数的 `max_model_requests_per_turn` 和 `max_tool_calls_per_turn`；一次 `Model::sample` 计为一次模型请求，模型返回的每个 FunctionCall 计为一次工具调用。批次会让工具总数超限时，整个批次在分配 CallId 和执行工具前被拒绝。
+14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，模型只返回最终回答时完成；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
 M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、规范字节容量失败和显式 compaction checkpoint。当前仍不实现 Provider 精确 Token 预算、自动摘要生成、摘要质量判断或通用 ContextManager。
@@ -143,7 +143,17 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 
 ### `list_files`
 
-列出某个相对目录下的有限文件集合，不递归。`path` 缺省为 `.`；`limit` 缺省为 200，允许模型指定 `1..=500`，超出范围返回 `InvalidArguments` 而不是静默修正。结果包含目录、实际返回数、limit、`truncated` 和按路径稳定排序的条目，并同时受 32 KiB 总输出上限约束。M1 不提供分页；截断后模型应缩小目录范围。
+列出某个相对目录下的有限文件集合，不递归。`path` 缺省为 `.`；`limit` 缺省为 200，允许模型指定 `1..=500`，超出范围返回 `InvalidArguments` 而不是静默修正。结果包含目录、实际返回数、limit、`truncated` 和按路径稳定排序的条目，并同时受 32 KiB 总输出上限约束。`offset` 是排除敏感条目后的零起始偏移，缺省为 0；截断时通过 `next_offset` 继续读取，未截断时为 null。下一偏移按实际返回数计算，包含因字节上限裁剪的情况。偏移超过结果范围返回空页。
+
+### `find_files`
+
+在 `path` 指定的相对目录内递归查找普通文件，不读取内容。`path` 缺省为 `.`；`query` 缺省为空，按仓库相对路径（使用 `/` 分隔）执行区分大小写的字面子串匹配，不是 glob 或正则；`extensions` 缺省为空，非空时再按扩展名过滤，规则与 `search_text` 一致。空条件用于列举指定范围内的文件。
+
+按每层目录路径排序、深度优先遍历，结果不是全局路径排序。遍历中遇到的符号链接与特殊条目跳过，敏感目录不进入；显式起始目录仍由 RepositoryBinding 解析并复验。`skipped_entries` 只计本次已访问范围内的跳过项，不代表全仓库总数。工具不应用 `.gitignore` 或默认构建目录过滤。
+
+`limit` 缺省为 200、范围为 `1..=500`；`offset` 缺省为 0，表示符合过滤条件的文件偏移。返回文件路径、实际数量、`truncated` 和 `next_offset`，最终 JSON 最多 32 KiB；路径按整项裁剪。达到一页数量后再发现一个匹配即可停止遍历，不为获取总数扫描余下仓库。该边界不限制无匹配扫描或单目录枚举的工作量。
+
+两个发现工具的分页均无服务端快照：继续时保持相同目录及过滤条件，仓库不变时保证按顺序续读；仓库变化可能导致遗漏或重复，应从头查询。分页会重新枚举，深偏移不保证常数时间。截断后模型可缩小查询范围，也可用 `next_offset` 继续。
 
 ### `search_text`
 
@@ -153,7 +163,7 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 
 读取一个相对文件路径的 1-based 闭区间，保留原始行号。`start_line` 和 `end_line` 必须显式提供且顺序合法；单次最多返回 200 行和 32 KiB，受上限截断时返回成功并标记 `truncated`。起始行超过文件末尾返回 `LineRangeOutOfBounds`；二进制、超过 1 MiB 或敏感文件分别返回稳定失败。
 
-三个工具使用统一的稳定错误分类：`InvalidArguments`、`NotFound`、`NotAFile`、`NotADirectory`、`PathEscapesRepository`、`AccessDenied`、`BinaryFile`、`FileTooLarge`、`LineRangeOutOfBounds`、`Io` 和 `UnknownTool`。工具失败是可恢复 Output，不直接终止 Turn。
+四个工具使用统一的稳定错误分类：`InvalidArguments`、`NotFound`、`NotAFile`、`NotADirectory`、`PathEscapesRepository`、`AccessDenied`、`BinaryFile`、`FileTooLarge`、`LineRangeOutOfBounds`、`Io` 和 `UnknownTool`。工具失败是可恢复 Output，不直接终止 Turn。
 
 ## Repository safety rules
 
@@ -181,11 +191,11 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 
 ### Turn failure
 
-历史不一致、Output 找不到对应 Call、模型协议无法解析、模型请求预算耗尽、不可恢复内部错误或明确取消。Turn 结束并保留可诊断状态。
+历史不一致、Output 找不到对应 Call、模型协议无法解析、上下文容量超限或不可恢复内部错误会结束 Turn 并保留可诊断状态。运行中取消仍属于后续能力。
 
-Agent 在每次 `Model::sample` 前检查预算。最后一个允许的模型请求可以正常完成，也可以产生工具调用；若产生调用，仍完整记录 Call、执行工具并记录 Output。只有下一次模型请求被拒绝，并以 `ModelRequestLimitExceeded { limit, used }` 结束 Turn，不产生伪造回答。该限制只提供确定终止的硬保证，不声称限制工具数、墙钟时间、Token、费用或识别重复循环。
+Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；容量或模型失败不伪装成任务完成。当前不会自动压缩，因此在下一次完整 ModelRequest 超过临时容量门禁时，以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
 
-Agent 在接受一个工具调用批次前检查 Turn 工具调用总预算。超限时产生 `ToolCallLimitExceeded { limit, used, requested }`，整个批次不分配内部 CallId、不写入 History、也不执行。当前 CLI 显式配置的 `16` 只是 M2 验证期初值，不是稳定产品默认值，其校准属于 STATUS 中登记的延迟项。
+临时容量策略由 `ContextLimit` 封装，CLI 显式使用 256 KiB 的规范请求 JSON 字节上限。该计量精确描述内部请求大小，但不等于 Provider token 数、线协议字节数或模型真实上下文窗口；不提供输出 token 预留或累计费用保证。完整批次仍先原子记录、再串行执行全部调用并记录真实 Output；批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
@@ -207,8 +217,8 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 - Thread recovery event 描述 `open` 在新 Agent 建立前实际执行的修复；它与带 Session/Turn 作用域的 Agent TraceRecord 分开建模，但可以由 `trace --resume` 投影到同一操作者 JSONL 流。
 - Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。
 - Turn 开始、完成和 Turn 级失败不冒充某个 Step；模型请求/结果、Call、工具和 History 操作携带产生它们的 StepId。StepId 在每个 Turn 内从 1 重新开始。
-- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果及返回的工具批次数量、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录、预算拒绝和 History 拒绝。
-- 模型请求预算耗尽时，Trace 记录 `ModelRequestLimitReached { limit, used }`，随后记录预算类型的 `TurnFailed`；History 只保留此前真实发生的消息、Call 和 Output。
+- 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果及返回的工具批次数量、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录、上下文容量拒绝和 History 拒绝。
+- 上下文容量超限时，Trace 记录 `ContextLimitReached { limit_bytes, actual_bytes }`，随后记录 `TurnFailed(ContextLimit)`；History 只保留此前真实发生的消息、Call 和 Output。
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
 - `ModelFailed` 记录稳定错误分类，并在 Model 提供安全原因码时附带该原因；不得复制供应商原始响应或诊断正文。
 - 核心 Trace 只在 Harness 生命周期和控制面状态发生变化时产生事件；不得为流式 token、SSE chunk、逐文件扫描或工具正文逐项产生审计事件。高频性能数据应由后续 metrics、采样日志或专用诊断通道承载。

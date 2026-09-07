@@ -59,7 +59,7 @@ async fn wait_threshold_is_observed_while_the_model_request_is_still_running() {
     };
     let mut agent = Agent::new(
         model,
-        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
     )
     .with_model_request_timing(
@@ -102,7 +102,7 @@ async fn observer_delivery_failure_does_not_change_the_turn_result_or_memory_tra
     let model = DeterministicModel(VecDeque::from([ModelResponse::final_text("done")]));
     let mut agent = Agent::new(
         model,
-        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
     )
     .with_run_observer(RejectingObserver);
@@ -133,7 +133,7 @@ async fn local_tool_details_are_observed_without_entering_the_core_trace() {
     let mut agent = Agent::with_tool_executor(
         model,
         ScriptedTool::respond_with(ToolResult::success(private_output)),
-        AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
     )
     .with_run_observer(observer);

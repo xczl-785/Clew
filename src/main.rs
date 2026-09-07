@@ -19,6 +19,9 @@ const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
 const MODEL_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(30);
 const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
+// Temporary canonical-request byte gate, not a provider token window.
+// Provider-aware accounting and automatic compaction are deferred in STATUS.md.
+const TEMPORARY_CONTEXT_LIMIT_BYTES: usize = 256 * 1024;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -93,8 +96,8 @@ async fn run() -> Result<(), String> {
         .expect("fixed DeepSeek timing must be valid");
     let model = DeepSeekModel::new(config);
     let tools = ToolRegistry::new(repository);
-    let limits =
-        AgentLimits::new(8, 16, 1, 256 * 1024).expect("the CLI execution limits must be valid");
+    let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
+        .expect("the CLI execution limits must be valid");
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -177,7 +180,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
             let config = managed_deepseek_config(arguments.model_name.as_deref(), false)?;
             let model = DeepSeekModel::new(config);
             let tools = ToolRegistry::new(repository.clone());
-            let limits = AgentLimits::new(8, 16, 1, 256 * 1024)
+            let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
                 .expect("the CLI execution limits must be valid");
             let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
                 .expect("fixed DeepSeek timing must be valid");
@@ -592,12 +595,6 @@ fn user_error(error: TurnError) -> String {
     match error {
         TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
-        TurnError::ModelRequestLimitExceeded { limit, .. } => {
-            format!("model request limit exceeded: {limit}")
-        }
-        TurnError::ToolCallLimitExceeded { limit, .. } => {
-            format!("tool call limit exceeded: {limit}")
-        }
         TurnError::ContextLimitExceeded {
             limit_bytes,
             actual_bytes,
@@ -637,11 +634,6 @@ fn trace_json(record: &TraceRecord) -> Value {
             }
             value
         }
-        TraceEvent::ModelRequestLimitReached { limit, used } => json!({
-            "event": "model_request_limit_reached",
-            "limit": limit,
-            "used": used
-        }),
         TraceEvent::ContextLimitReached {
             limit_bytes,
             actual_bytes,
@@ -649,16 +641,6 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "context_limit_reached",
             "limit_bytes": limit_bytes,
             "actual_bytes": actual_bytes
-        }),
-        TraceEvent::ToolCallLimitReached {
-            limit,
-            used,
-            requested,
-        } => json!({
-            "event": "tool_call_limit_reached",
-            "limit": limit,
-            "used": used,
-            "requested": requested
         }),
         TraceEvent::CallIdAllocated {
             call_id,
@@ -855,11 +837,7 @@ mod tests {
         let model =
             DeterministicModel::from_responses([ModelResponse::final_text(expected_answer)]);
         let identity = SessionIdentity::new("ask-thread", "ask-session").unwrap();
-        let mut agent = Agent::new(
-            model,
-            AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
-            identity,
-        );
+        let mut agent = Agent::new(model, AgentLimits::new(1, 1024 * 1024).unwrap(), identity);
 
         let output = project_ask(agent.run_turn("private question").await).unwrap();
 
@@ -887,7 +865,7 @@ mod tests {
         let mut agent = Agent::with_tool_executor(
             model,
             tool,
-            AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
             identity,
         );
 
@@ -923,11 +901,7 @@ mod tests {
             "provider returned 2 calls with private payload details",
         ));
         let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent = Agent::new(
-            model,
-            AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
-            identity,
-        );
+        let mut agent = Agent::new(model, AgentLimits::new(1, 1024 * 1024).unwrap(), identity);
 
         let _ = agent.run_turn("private question").await;
         let model_failure = agent

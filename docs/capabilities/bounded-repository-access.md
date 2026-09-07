@@ -5,7 +5,7 @@
 - **id**: `bounded-repository-access`
 - **name**: 有界只读仓库访问
 - **summary**: 将代码证据获取限制在一个规范化仓库根目录内，并控制每次工具输出规模。
-- **scope**: 包含 Repository Binding、路径复验、敏感路径拒绝以及 list/search/read；不包含写入、Shell、Git、LSP、AST 或对抗性 TOCTOU 防护。
+- **scope**: 包含 Repository Binding、路径复验、敏感路径拒绝以及 list/find/search/read；不包含写入、Shell、Git、LSP、AST 或对抗性 TOCTOU 防护。
 - **entry_points**:
   - `RepositoryBinding::new`
   - `RepositoryBinding::resolve`
@@ -17,7 +17,7 @@
   - `RR-001`、`RR-002`、`RR-003`：仓库绑定、canonicalization 或 escaping 判定变化。
   - `RR-004`、`RR-005`：工具输入、输出限制或失败分类变化。
   - `RR-006`：只读边界或安全契约变化。
-- **last_verified**: 2026-09-03
+- **last_verified**: 2026-09-07
 
 ## Entries
 
@@ -25,7 +25,7 @@
 | --- | --- | --- | --- |
 | `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
 | `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界和真实目标的敏感路径规则 |
-| `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute` | 只分发三个已注册只读工具 |
+| `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute` | 分发四个已注册只读工具 |
 
 ## Current Rules
 
@@ -57,6 +57,8 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和包含元数据在内的最终序列化输出均有硬上限。
 
+`find_files` 按路径字面子串及扩展名递归过滤，目录内排序、深度优先，不读取文件内容；跳过发现的符号链接、特殊条目和敏感路径。列表与发现通过 `offset` / `next_offset` 分页，偏移依据实际返回条目数，含字节截断。分页依赖仓库不变且过滤条件相同，不建立快照。发现工具在取得一页加一个匹配后停止，不保证全仓库扫描时间上限。
+
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize_bounded`
 - tests: `tests/repository_tools.rs` — `searches_literal_text_recursively_with_stable_evidence`, `search_output_limit_includes_ascii_utf8_and_json_escaped_queries`, `lists_only_one_directory_level_in_stable_order`, `list_limit_is_agent_controlled_but_strictly_bounded`; `tests/read_file_tool.rs` — `reads_an_explicit_inclusive_line_range_with_original_line_numbers`, `escaped_json_content_still_obeys_the_total_output_limit`
@@ -78,6 +80,12 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 - contract: `docs/BEHAVIOR_CONTRACT.md` — `Repository safety rules`
 
 ## Impact Surface
+
+文件发现与分页的补充证据：
+
+- implementation: `src/tools/find_files.rs` — `ToolRegistry::find_files`；`src/tools/mod.rs` — `ToolRegistry::list_files`
+- tests: `tests/repository_tools.rs` — `finds_files_recursively_with_path_and_extension_filters`, `file_discovery_pages_past_the_old_list_ceiling`, `find_files_preserves_repository_safety_and_skips_links`, `discovery_byte_truncation_can_resume_without_losing_paths`
+- harness boundary: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`, `replacing_all_repository_tools_does_not_change_the_agent_loop`
 
 | Change area | Recheck |
 | --- | --- |

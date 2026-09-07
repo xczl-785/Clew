@@ -53,7 +53,7 @@ async fn main() -> Result<(), String> {
         .map_err(debug_error)?;
     let identity =
         SessionIdentity::new("walkthrough-thread", "overflow-session").map_err(debug_error)?;
-    let limits = AgentLimits::new(1, 16, 1, 1).map_err(debug_error)?;
+    let limits = AgentLimits::new(1, 1).map_err(debug_error)?;
     let mut agent = Agent::new(MustNotRunModel, limits, identity)
         .with_thread_store(store)
         .map_err(debug_error)?;
@@ -100,7 +100,7 @@ async fn main() -> Result<(), String> {
     let recovered = JsonlThreadStore::open(&case.thread_log).map_err(debug_error)?;
     let identity =
         SessionIdentity::new("walkthrough-thread", "new-session").map_err(debug_error)?;
-    let limits = AgentLimits::new(1, 16, 1, 1024 * 1024).map_err(debug_error)?;
+    let limits = AgentLimits::new(1, 1024 * 1024).map_err(debug_error)?;
     let mut agent = Agent::new(ObservingModel, limits, identity)
         .with_thread_store(recovered)
         .map_err(debug_error)?;

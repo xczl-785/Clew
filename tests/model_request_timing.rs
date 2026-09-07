@@ -28,7 +28,7 @@ async fn request_deadline_fails_the_turn_after_recording_the_wait_threshold() {
     let identity = SessionIdentity::new("timing-thread", "timing-session").unwrap();
     let mut agent = Agent::new(
         PendingModel,
-        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_model_request_timing(timing);
@@ -75,7 +75,7 @@ async fn response_before_the_threshold_does_not_record_a_wait_event() {
     let identity = SessionIdentity::new("timing-thread", "fast-session").unwrap();
     let mut agent = Agent::new(
         ScriptedModel::respond_with("done"),
-        AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_model_request_timing(timing);

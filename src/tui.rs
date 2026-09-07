@@ -1256,16 +1256,6 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
                     .unwrap_or_default()
             )
         }
-        TraceEvent::ModelRequestLimitReached { limit, used } => {
-            format!("model request limit · {used}/{limit}")
-        }
-        TraceEvent::ToolCallLimitReached {
-            limit,
-            used,
-            requested,
-        } => {
-            format!("tool limit · used {used}/{limit}, requested {requested}")
-        }
         TraceEvent::ContextLimitReached {
             limit_bytes,
             actual_bytes,
@@ -1315,12 +1305,6 @@ fn user_error(error: &TurnError) -> String {
     match error {
         TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
-        TurnError::ModelRequestLimitExceeded { limit, .. } => {
-            format!("model request limit exceeded: {limit}")
-        }
-        TurnError::ToolCallLimitExceeded { limit, .. } => {
-            format!("tool call limit exceeded: {limit}")
-        }
         TurnError::ContextLimitExceeded {
             limit_bytes,
             actual_bytes,

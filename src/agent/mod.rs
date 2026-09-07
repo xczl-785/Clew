@@ -9,6 +9,9 @@ use crate::thread_store::{JsonlThreadStore, PersistedCall, ThreadEvent, ThreadSt
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
 
+mod context_limit;
+use context_limit::ContextLimit;
+
 const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,25 +27,15 @@ impl FinalAnswer {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentLimits {
-    max_model_requests_per_turn: usize,
-    max_tool_calls_per_turn: usize,
     max_parallel_tool_calls: usize,
-    max_model_request_bytes: usize,
+    context_limit: ContextLimit,
 }
 
 impl AgentLimits {
     pub fn new(
-        max_model_requests_per_turn: usize,
-        max_tool_calls_per_turn: usize,
         max_parallel_tool_calls: usize,
         max_model_request_bytes: usize,
     ) -> Result<Self, AgentLimitsError> {
-        if max_model_requests_per_turn == 0 {
-            return Err(AgentLimitsError::ZeroModelRequestLimit);
-        }
-        if max_tool_calls_per_turn == 0 {
-            return Err(AgentLimitsError::ZeroToolCallLimit);
-        }
         if max_parallel_tool_calls == 0 {
             return Err(AgentLimitsError::ZeroParallelToolCallLimit);
         }
@@ -53,19 +46,9 @@ impl AgentLimits {
             return Err(AgentLimitsError::ZeroModelRequestByteLimit);
         }
         Ok(Self {
-            max_model_requests_per_turn,
-            max_tool_calls_per_turn,
             max_parallel_tool_calls,
-            max_model_request_bytes,
+            context_limit: ContextLimit::new(max_model_request_bytes),
         })
-    }
-
-    pub fn max_model_requests_per_turn(self) -> usize {
-        self.max_model_requests_per_turn
-    }
-
-    pub fn max_tool_calls_per_turn(self) -> usize {
-        self.max_tool_calls_per_turn
     }
 
     pub fn max_parallel_tool_calls(self) -> usize {
@@ -73,14 +56,12 @@ impl AgentLimits {
     }
 
     pub fn max_model_request_bytes(self) -> usize {
-        self.max_model_request_bytes
+        self.context_limit.limit_bytes()
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentLimitsError {
-    ZeroModelRequestLimit,
-    ZeroToolCallLimit,
     ZeroParallelToolCallLimit,
     ZeroModelRequestByteLimit,
     UnsupportedParallelToolCallLimit { maximum: usize },
@@ -220,15 +201,6 @@ pub enum TurnError {
         diagnostic: String,
     },
     History(HistoryError),
-    ModelRequestLimitExceeded {
-        limit: usize,
-        used: usize,
-    },
-    ToolCallLimitExceeded {
-        limit: usize,
-        used: usize,
-        requested: usize,
-    },
     ContextLimitExceeded {
         limit_bytes: usize,
         actual_bytes: usize,
@@ -252,8 +224,6 @@ pub enum HistoryOperation {
 pub enum TurnFailureKind {
     Model,
     History,
-    ModelRequestLimit,
-    ToolCallLimit,
     ContextLimit,
 }
 
@@ -262,8 +232,6 @@ impl TurnFailureKind {
         match self {
             Self::Model => "model",
             Self::History => "history",
-            Self::ModelRequestLimit => "model_request_limit",
-            Self::ToolCallLimit => "tool_call_limit",
             Self::ContextLimit => "context_limit",
         }
     }
@@ -285,15 +253,6 @@ pub enum TraceEvent {
     ModelFailed {
         kind: ModelErrorKind,
         reason: Option<ModelErrorReason>,
-    },
-    ModelRequestLimitReached {
-        limit: usize,
-        used: usize,
-    },
-    ToolCallLimitReached {
-        limit: usize,
-        used: usize,
-        requested: usize,
     },
     ContextLimitReached {
         limit_bytes: usize,
@@ -513,42 +472,17 @@ where
             },
         )?;
         self.history.append_user_message(question);
-        let mut model_requests_used = 0usize;
-        let mut tool_calls_used = 0usize;
+        let mut step_sequence = 0u64;
 
         loop {
-            let model_request_limit = self.limits.max_model_requests_per_turn();
-            if model_requests_used == model_request_limit {
-                self.record_trace(
-                    turn_id,
-                    None,
-                    TraceEvent::ModelRequestLimitReached {
-                        limit: model_request_limit,
-                        used: model_requests_used,
-                    },
-                );
-                self.persist_turn_failed(turn_id, TurnFailureKind::ModelRequestLimit)?;
-                self.record_trace(
-                    turn_id,
-                    None,
-                    TraceEvent::TurnFailed {
-                        kind: TurnFailureKind::ModelRequestLimit,
-                    },
-                );
-                return Err(TurnError::ModelRequestLimitExceeded {
-                    limit: model_request_limit,
-                    used: model_requests_used,
-                });
-            }
-
             let request = ModelRequest::new(
                 CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
                 self.history.entries().to_vec(),
                 self.tool_executor.specifications(),
             );
-            let actual_bytes = request.encoded_size_bytes();
-            let limit_bytes = self.limits.max_model_request_bytes();
-            if actual_bytes > limit_bytes {
+            if let Some(usage) = self.limits.context_limit.exceeded_by(&request) {
+                let limit_bytes = usage.limit_bytes;
+                let actual_bytes = usage.actual_bytes;
                 self.record_trace(
                     turn_id,
                     None,
@@ -570,8 +504,8 @@ where
                     actual_bytes,
                 });
             }
-            model_requests_used += 1;
-            let step_id = StepId(model_requests_used as u64);
+            step_sequence += 1;
+            let step_id = StepId(step_sequence);
             self.record_trace(
                 turn_id,
                 Some(step_id),
@@ -649,32 +583,6 @@ where
                         TraceEvent::ModelReturnedToolCalls { count: requested },
                     );
 
-                    let tool_call_limit = self.limits.max_tool_calls_per_turn();
-                    if tool_calls_used.saturating_add(requested) > tool_call_limit {
-                        self.record_trace(
-                            turn_id,
-                            Some(step_id),
-                            TraceEvent::ToolCallLimitReached {
-                                limit: tool_call_limit,
-                                used: tool_calls_used,
-                                requested,
-                            },
-                        );
-                        self.persist_turn_failed(turn_id, TurnFailureKind::ToolCallLimit)?;
-                        self.record_trace(
-                            turn_id,
-                            None,
-                            TraceEvent::TurnFailed {
-                                kind: TurnFailureKind::ToolCallLimit,
-                            },
-                        );
-                        return Err(TurnError::ToolCallLimitExceeded {
-                            limit: tool_call_limit,
-                            used: tool_calls_used,
-                            requested,
-                        });
-                    }
-
                     let mut calls = Vec::with_capacity(requested);
                     for intent in batch.into_intents() {
                         let (provider_call_id, tool_name, arguments) = intent.into_parts();
@@ -720,7 +628,6 @@ where
                             TraceEvent::CallRecorded { call_id: call.id() },
                         );
                     }
-                    tool_calls_used += requested;
 
                     for group in calls.chunks(self.limits.max_parallel_tool_calls()) {
                         for call in group {
@@ -995,7 +902,7 @@ mod tests {
             model,
             tool_executor: tool,
             history,
-            limits: AgentLimits::new(1, 16, 1, 1024 * 1024).unwrap(),
+            limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             next_turn_id: 1,

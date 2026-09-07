@@ -33,7 +33,7 @@ async fn r1_searches_then_reads_real_fixture_evidence_before_answering() {
     let mut agent = Agent::with_tool_executor(
         model,
         tools,
-        AgentLimits::new(3, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     );
 

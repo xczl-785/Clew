@@ -21,9 +21,7 @@
 - StepContext 捕获；
 - 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
 - 继续、完成、失败和以后取消的判断；
-- 每个 Turn 的模型请求预算，以及请求模型前的硬终止检查；
-- 每个 Step 的完整 ModelRequest 规范字节容量判断；容量上限由 composition root 显式配置；
-- 每个 Turn 的工具调用总预算，以及批次进入前的原子准入检查；
+- 每个 Step 的完整 ModelRequest 容量准入；`src/agent/context_limit.rs` 封装临时规范字节门禁，composition root 显式配置上限；不设置模型请求数或工具调用总次数门禁；
 - 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
 - 单次模型请求总期限和等待观察阈值；阈值事件不负责判断 Provider 传输是否存活；
 - 接受工具意图后生成内部 CallId；
@@ -55,10 +53,12 @@
 - ToolSpec 和参数 Schema；
 - ToolRegistry；
 - 参数解析和 Handler 分发；
-- `list_files`、`search_text`、`read_file` 的行为适配；
+- `list_files`、`find_files`、`search_text`、`read_file` 的行为适配；
 - 把成功或失败转换成模型可见 Tool Output。
 
 文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。
+
+递归查找、过滤、分页顺序与单次输出裁剪属于工具层；`src/tools/find_files.rs` 实现文件发现。Harness 通过 `ToolExecutor::specifications` 获取当次模型可见定义，通过 `execute(name, arguments)` 调用并原样记录 ToolResult；不识别具体工具名、分页字段或文件查询语义。工具使用建议保存在 ToolSpec 中，不写进通用循环。替换整套工具时，在组合入口注入新的 ToolExecutor，并保持仓库绑定及安全契约；无需修改 Turn/Step 与 Call/Output 流程。回归证据见 `tests/model_tool_specs.rs` 的替换工具测试。
 
 ### `src/model/`
 
@@ -160,9 +160,8 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | --- | --- |
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
-| Turn 的模型请求预算和已使用次数 | agent |
-| ModelRequest 的规范字节计量 | model contract；agent 执行容量准入，composition root 提供上限 |
-| Turn 的工具调用预算、已使用次数和并行上限 | agent |
+| ModelRequest 的规范字节计量 | model contract；agent 的 ContextLimit 执行临时容量准入，composition root 提供上限；不冒充真实 token 窗口 |
+| 工具批次执行与并行上限 | agent |
 | 内部 CallId 的生成 | agent |
 | ProviderCallId 的捕获与协议回传 | model |
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |

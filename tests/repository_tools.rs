@@ -101,6 +101,131 @@ fn list_limit_is_agent_controlled_but_strictly_bounded() {
     }
 }
 
+#[test]
+fn finds_files_recursively_with_path_and_extension_filters() {
+    let repository = TempRepository::new();
+    fs::create_dir_all(repository.root.join("src/nested")).unwrap();
+    for path in [
+        "src/main.rs",
+        "src/nested/main.rs",
+        "src/nested/main.txt",
+        "other.rs",
+    ] {
+        fs::write(repository.root.join(path), "").unwrap();
+    }
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let (error, result) = execute(
+        &mut registry,
+        "find_files",
+        r#"{"path":"src","query":"main","extensions":["rs"]}"#,
+    );
+    assert!(!error, "{result}");
+    assert_eq!(
+        result["files"],
+        serde_json::json!(["src/main.rs", "src/nested/main.rs"])
+    );
+    assert_eq!(result["truncated"], false);
+    assert!(result["next_offset"].is_null());
+    let (error, result) = execute(&mut registry, "find_files", r#"{"query":"MAIN"}"#);
+    assert!(!error);
+    assert_eq!(result["returned"], 0);
+}
+
+#[test]
+fn file_discovery_pages_past_the_old_list_ceiling() {
+    let repository = TempRepository::new();
+    for index in 0..505 {
+        fs::write(repository.root.join(format!("file-{index:03}.rs")), "").unwrap();
+    }
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    for tool in ["list_files", "find_files"] {
+        let (error, first) = execute(&mut registry, tool, r#"{"limit":500}"#);
+        assert!(!error, "{first}");
+        assert_eq!(first["returned"], 500);
+        assert_eq!(first["next_offset"], 500);
+        assert_eq!(first["truncated"], true);
+        let (error, last) = execute(&mut registry, tool, r#"{"limit":500,"offset":500}"#);
+        assert!(!error);
+        assert_eq!(last["returned"], 5);
+        assert_eq!(last["truncated"], false);
+        assert!(last["next_offset"].is_null());
+    }
+}
+
+#[test]
+fn find_files_preserves_repository_safety_and_skips_links() {
+    let repository = TempRepository::new();
+    fs::create_dir(repository.root.join("src")).unwrap();
+    fs::write(repository.root.join("src/visible.rs"), "").unwrap();
+    fs::write(repository.root.join(".env"), "secret").unwrap();
+    create_directory_link(&repository.root.join("src"), &repository.root.join("alias"));
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let (error, result) = execute(&mut registry, "find_files", "{}");
+    assert!(!error);
+    assert_eq!(result["files"], serde_json::json!(["src/visible.rs"]));
+    assert_eq!(result["skipped_entries"], 2);
+    for (arguments, code) in [
+        (r#"{"path":".."}"#, "PathEscapesRepository"),
+        (r#"{"path":".env"}"#, "AccessDenied"),
+        (r#"{"path":"missing"}"#, "NotFound"),
+        (r#"{"limit":501}"#, "InvalidArguments"),
+        (r#"{"offset":-1}"#, "InvalidArguments"),
+    ] {
+        let (error, result) = execute(&mut registry, "find_files", arguments);
+        assert!(error);
+        assert_eq!(result["error"]["code"], code);
+    }
+}
+
+#[test]
+fn discovery_byte_truncation_can_resume_without_losing_paths() {
+    let repository = TempRepository::new();
+    for index in 0..200 {
+        fs::write(
+            repository
+                .root
+                .join(format!("{index:03}-{}.rs", "x".repeat(180))),
+            "",
+        )
+        .unwrap();
+    }
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    for tool in ["list_files", "find_files"] {
+        let mut offset = 0;
+        let mut paths = std::collections::BTreeSet::new();
+        loop {
+            let result = registry.execute(
+                tool,
+                &serde_json::json!({"offset":offset,"limit":500}).to_string(),
+            );
+            assert!(!result.is_error());
+            assert!(result.content().len() <= 32 * 1024);
+            let result: Value = serde_json::from_str(result.content()).unwrap();
+            let entries = result[if tool == "list_files" {
+                "entries"
+            } else {
+                "files"
+            }]
+            .as_array()
+            .unwrap();
+            for entry in entries {
+                let path = if tool == "list_files" {
+                    &entry["path"]
+                } else {
+                    entry
+                };
+                assert!(paths.insert(path.as_str().unwrap().to_owned()));
+            }
+            let Some(next) = result["next_offset"].as_u64() else {
+                break;
+            };
+            assert!(next > offset);
+            offset = next;
+        }
+        assert_eq!(paths.len(), 200);
+    }
+}
+
 struct TempRepository {
     root: PathBuf,
 }

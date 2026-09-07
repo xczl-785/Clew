@@ -28,7 +28,7 @@ async fn agent_records_call_before_output_and_samples_again() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity("successful-loop"),
     );
 
@@ -132,7 +132,7 @@ async fn recoverable_tool_failure_is_recorded_and_shown_to_the_model() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(2, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity("recoverable-failure"),
     );
 
@@ -188,7 +188,7 @@ async fn repeated_provider_call_id_does_not_reuse_the_agent_owned_call_id() {
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(3, 16, 1, 1024 * 1024).unwrap(),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity("repeated-provider-id"),
     );
 

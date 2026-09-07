@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
+mod find_files;
+
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
 const MAXIMUM_READ_LINES: usize = 200;
 const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
@@ -276,12 +278,18 @@ impl ToolRegistry {
             .collect();
         let mut response = ListFilesResponse {
             path: display_scope(&arguments.path),
-            returned: eligible.len().min(arguments.limit),
+            returned: eligible
+                .len()
+                .saturating_sub(arguments.offset)
+                .min(arguments.limit),
             limit: arguments.limit,
-            truncated: eligible.len() > arguments.limit,
+            offset: arguments.offset,
+            next_offset: None,
+            truncated: eligible.len().saturating_sub(arguments.offset) > arguments.limit,
             skipped_entries,
             entries: eligible
                 .into_iter()
+                .skip(arguments.offset)
                 .take(arguments.limit)
                 .map(|entry| ListedEntry {
                     path: slash_path(entry.relative_path()),
@@ -289,10 +297,14 @@ impl ToolRegistry {
                 })
                 .collect(),
         };
+        response.next_offset = response
+            .truncated
+            .then(|| response.offset + response.returned);
         let content = serialize_bounded(&mut response, |response| {
             response.truncated = true;
             if response.entries.pop().is_some() {
                 response.returned = response.entries.len();
+                response.next_offset = Some(response.offset + response.returned);
                 return true;
             }
             shrink_string(&mut response.path)
@@ -311,6 +323,7 @@ impl ToolExecutor for ToolRegistry {
             "read_file" => self.read_file(arguments),
             "search_text" => self.search_text(arguments),
             "list_files" => self.list_files(arguments),
+            "find_files" => self.find_files(arguments),
             _ => failure("UnknownTool", "tool is not registered"),
         }
     }
@@ -324,11 +337,12 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "list_files",
-            "List a bounded, non-recursive directory within the bound repository.",
+            "List direct children of a repository directory. For recursive filename discovery use find_files. If truncated, repeat with next_offset and the same parameters; offsets assume unchanged directory contents.",
             json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "default": "." },
+                    "offset": { "type": "integer", "minimum": 0, "default": 0 },
                     "limit": {
                         "type": "integer",
                         "minimum": 1,
@@ -339,6 +353,7 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
                 "additionalProperties": false
             }),
         ),
+        find_files::specification(),
         ToolSpec::new(
             "search_text",
             "Search for case-sensitive literal text within the bound repository.",
@@ -399,6 +414,8 @@ struct ListFilesArguments {
     path: String,
     #[serde(default = "default_list_limit")]
     limit: usize,
+    #[serde(default)]
+    offset: usize,
 }
 
 #[derive(Serialize)]
@@ -438,6 +455,8 @@ struct ListFilesResponse {
     path: String,
     returned: usize,
     limit: usize,
+    offset: usize,
+    next_offset: Option<usize>,
     truncated: bool,
     skipped_entries: usize,
     entries: Vec<ListedEntry>,
