@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定 | 每次开始工作时 | 工作流状态或决定变化后 |
-| [WORKFLOW.md](WORKFLOW.md) | 学习者与 Agent 的分工、对抗性审查和迭代闭环 | 参与设计、实现或接替工作时 | 长期协作方式变化时 |
+| [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 可验证的输入、输出、不变量和失败语义 | 实现或评审行为时 | 行为契约经确认后变化时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 未来里程碑、学习重点和完成标准 | 安排实施顺序时 | 计划调整时 |

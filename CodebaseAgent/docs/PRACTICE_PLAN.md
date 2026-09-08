@@ -1,6 +1,6 @@
 # Practice Plan
 
-本文件只保存回到工程后的实践组织方式和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [WORKFLOW](WORKFLOW.md) 为准。
+本文件只保存回到工程后的实践组织方式和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
 ## 从学习进入实践
 

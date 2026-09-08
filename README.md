@@ -7,12 +7,15 @@
 | 工程 | 用途 | 工作入口 |
 | --- | --- | --- |
 | [CodebaseAgent](CodebaseAgent/README.md) | 学习和验证 Agent Harness 核心机制，实现可绑定本地代码库的只读代码理解 Agent | [Agent 规则](CodebaseAgent/AGENTS.md) |
+| [PermissionSandboxLab](PermissionSandboxLab/README.md) | 通过确定性模拟和受控真实观察，学习权限、审批、沙箱与失败恢复 | [Agent 规则](PermissionSandboxLab/AGENTS.md) |
 
 各工程的当前阶段和下一步由其工作入口指向的状态文档维护。
 
 ## 开始工作
 
 日常开发以选定的子工程目录作为工作目录。让 Agent 从顶层开始工作时，明确指定工程名称；工作范围规则见 [AGENTS.md](AGENTS.md)。切换实验时，建议在对应工程目录开启新会话。
+
+学习者与 Agent 的分工、设计审查、实现验证和接手闭环统一见 [WORKFLOW.md](WORKFLOW.md)。当前切片仍由各工程状态文档指定。
 
 例如，从 AgentLab 目录启动 CodebaseAgent：
 
@@ -31,6 +34,8 @@ AgentLab/
 ├─ .gitignore            # 跨工程通用忽略规则
 ├─ AGENTS.md             # 工程选择与工作范围
 ├─ README.md             # 工程用途与入口索引
+├─ WORKFLOW.md           # 各工程共用的学习与实现流程
+├─ PermissionSandboxLab/ # 权限与沙箱独立实验工程
 └─ CodebaseAgent/        # 独立实验工程
    ├─ AGENTS.md
    ├─ README.md
