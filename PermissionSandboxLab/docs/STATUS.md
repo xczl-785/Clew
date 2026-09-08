@@ -4,13 +4,16 @@
 
 ## 当前阶段与唯一下一动作
 
-当前位于 M2：持久操作规则已实现并验证，尚未提交（此前命令 Session 缓存也尚未提交）。学习者认可逐操作匹配、未命中走默认策略、组合取严格结果。下一动作：运行 `cargo run --offline -- persistent-reload`，观察 A 允许、A+B 的 B 未匹配后审批拒绝且整条请求未执行。首次保存证据已记录，`.lab/operation.rules` 已生成；重复 save 将直接复用。复核后接续执行方式选择与内部重试，再进入 M3。
+当前位于 M2，按学习者要求暂停功能推进。命令 Session 缓存与持久操作规则已提交于 `a4f98b6`；本轮完成文档整理、测试原理复盘和自定义场景示例，没有修改权限核心。下一动作：阅读 [自定义场景与测试原理](CUSTOM_SCENARIOS.md) 和 [本轮复盘](REVIEW.md)，按需运行 `cargo run --offline --example custom_scenario`。等待学习者明确恢复功能推进，不自动进入下一切片。
+
+学习者认可逐操作匹配、未命中走默认策略、组合取严格结果；持久规则保存/重载已通过自动验证，尚不将本轮接手或提交视为学习者运行复核。恢复推进后先完成必要复核，再接续执行方式选择与工具内部重试，M3 真实观察仍未开始。
 
 已完成背景答疑：Session 缓存与持久规则不同，保存规则不保存临时授权；组合命令不能继承前段的 Allow。前面五层、Session 生命周期、C3 严格缓存、局部恢复等理解证据继续有效，不重复索要表达。持久规则源码及尚未模拟的差异见 CODEX_PERSISTENT_RULES.md。
 
 ## 已实现
 
 - SessionContext 持有跨轮资源授权，TurnContext 保留轮内授权与命令批准。ApproveSessionResources 不延长命令批准；有效权限合成默认、Session 和 Turn 资源。恢复核验与新调用使用同一合成逻辑。
+- 命令批准支持独立 Turn/Session 时效，匹配完整 Command 与规范化显式资源申请；持久操作规则支持保存与新 Session 重载，保存成功才更新运行态，不持久化临时资源授权。
 - 新 run 不继承旧授权；文件可以通过 initial 显式传递。SessionStarted/Ended、SessionResourcesStored 与 ResourceAuthority 已进入 trace；T0 表示 Session 级事件。
 
 - 独立 Rust crate，无第三方依赖；CLI 与测试共用 ScenarioRunner。
@@ -26,6 +29,7 @@
 
 - `cargo test --offline`：45 个集成测试通过（15 个基础 + 11 个恢复 + 6 个资源 Session + 6 个命令 Session + 7 个持久规则）。Session 首条测试在仍按 Turn 存储时因 T2 返回 SandboxDenied 而失败，实现跨轮存储后通过；事件顺序断言同步增加 Session 与权限来源事件。
 - `cargo clippy --offline --all-targets -- -D warnings`：通过；已执行 cargo fmt。
+- 本轮重新运行全部 45 个集成测试和 Clippy，均通过；自定义 Copy 示例六组断言通过，覆盖成功、资源拒绝、批准、缺少答复、Never 和 Forbidden。六组示例不计入 45 个集成测试。
 - 九个 CLI 场景实际运行，证据在 [EXPERIMENTS.md](EXPERIMENTS.md) 及其 evidence 链接；旧 trace 随新事件同步更新。新 Session 的失效通过保留 final_files、复用同一 Runner 实例的自动测试验证。
 - 真实沙箱观察：未开始。当前证据全部是模拟事件与内存文件。
 
@@ -35,10 +39,10 @@
 
 ## 后续范围与已知限制
 
-- 学习者新增方向：希望先整理 Codex 相关实际实现，再逐项纳入实践，让实验覆盖更完善；明确包含自动重试。此方向仍有效，当前调用方局部恢复不等于已复刻 Codex 工具内部重试。详细意图见 DESIGN.md 的后续扩展方向；不要将首版简化当作永久非目标。
+- 学习者新增方向：希望先整理 Codex 相关实际实现，再逐项纳入实践，让实验覆盖更完善；明确包含自动重试。此方向在暂停期间保留，当前调用方局部恢复不等于已复刻 Codex 工具内部重试；不要将首版简化当作永久非目标。
 - 环境修复、执行方式选择与内部重试留待后续切片；资源/命令批准 Session 存储、持久操作规则均已实现。
 - trace 可读性待补充：ArtifactChecked 当前只展示路径和比较状态，没有展示期望与实际内容。bad-artifact 的实际源文件仍是 complete，差异来自独立期望值，不能描述为该场景写入过程失败。
-- 无真实 shell、配置文件解析、图形界面、跨轮存活进程、操作系统路径语义或安全隔离。
+- 无真实 shell、场景 JSON/TOML 配置入口、图形界面、跨轮存活进程、操作系统路径语义或安全隔离；已有专用持久规则文件解析。
 - 虚拟命令是操作序列，不是 Codex shell 命令的原样协议；脚本答复按结构相等匹配。
 - 当前资源拒绝发生在该操作修改前，因此可按结构化下标从失败步骤继续；普通执行失败可能留下部分目标，不走此分支。真实 shell 的任意命令不能直接套用这个恢复算法。
 - Codex 的正常、审批、沙箱拒绝三条完整源码/测试对照仍待完成，不能用实验通过替代。

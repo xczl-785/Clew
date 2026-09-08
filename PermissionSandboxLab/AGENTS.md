@@ -12,7 +12,7 @@
 
 - 独立 Rust 实验工程，与 CodebaseAgent 并列，不引入跨工程源码依赖。
 - 首版固定请求 + ScriptedReviewer + FakeExecutor；内存文件表逐操作检查有效权限。
-- 用户已将原实验契约的 Once 改为 Turn；首版验证轮内复用与跨轮失效，后续才扩展 Session/PersistentRule。具体生命周期和场景/trace 设计见 DESIGN.md，不按外部文档恢复 Once。
+- 用户已将原实验契约的 Once 改为 Turn；当前已扩展资源与命令批准的 Session 时效、持久操作规则。具体生命周期见 DESIGN.md，推进状态只看 STATUS.md，不按外部文档恢复 Once。
 - 产品定位为可组合的权限与执行模拟场：组合条件和动作，由机制运行产生 trace 和状态变化。不得将报告案例固化为唯一流程，也不得由场景名直接返回预设结果。
 - Fake 不是操作系统安全沙箱，不运行任意 Shell，不实现安全级平台隔离或完整 Shell 解析。
 - 不接真实模型、API Key、网络、TUI 或 Agent 框架；不自行扩大真实执行范围。

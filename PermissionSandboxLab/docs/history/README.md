@@ -1,0 +1,15 @@
+# 历史与追溯入口
+
+本目录为 ended-lifecycle-asset / process-closed：只保留追溯材料，不指导当前工作。当前运行模型见 [DESIGN](../DESIGN.md)，工作状态见 [STATUS](../STATUS.md)，测试证据见 [EXPERIMENTS](../EXPERIMENTS.md)。
+
+`pre-governance-a4f98b6` 保存文档治理前、提交 a4f98b6 对应的原始字节快照。采用 `.md.txt`，原文中的旧链接、待办和“当前”字样不构成有效路由；不作为活动 Markdown 解析。原有设计表达、答疑、TDD 历史与阶段计数均保留，当前说明已按源码和既有用户决定整理到相应文档。
+
+| 原文件 | 原始快照 |
+| --- | --- |
+| README | [原入口](pre-governance-a4f98b6/README.md.txt) |
+| DESIGN | [设计与过程记录](pre-governance-a4f98b6/DESIGN.md.txt) |
+| EXPERIMENTS | [阶段验证记录](pre-governance-a4f98b6/EXPERIMENTS.md.txt) |
+| CODEX_AUTHORIZATION | [授权对照及已结束提案](pre-governance-a4f98b6/CODEX_AUTHORIZATION.md.txt) |
+| CODEX_PERSISTENT_RULES | [持久规则对照及已结束提案](pre-governance-a4f98b6/CODEX_PERSISTENT_RULES.md.txt) |
+
+退出条件已经发生：提案内容已实现或其未实现差异已移入当前边界说明。后续仅用于追溯；除发现快照损坏外，不追加运行状态。原始 trace 仍由 EXPERIMENTS 索引，没有因本次治理删除或改写。
