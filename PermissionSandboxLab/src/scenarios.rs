@@ -39,3 +39,48 @@ pub fn partial_failure() -> Scenario {
         ..Scenario::default()
     }
 }
+
+pub fn verified_recovery() -> Scenario {
+    let mut scenario = partial_failure();
+    scenario.name = "recovery".into();
+    let command = scenario.turns[0][0].command.clone();
+    let requested = Profile::writable("/outside");
+    scenario.recovery.push(RecoveryRule {
+        command: command.clone(),
+        checks: vec![ArtifactCheck {
+            path: "/workspace/data".into(),
+            expected: Some(b"complete".to_vec()),
+        }],
+        requested: requested.clone(),
+        reason: "source bytes verified; request permission for unfinished copy".into(),
+        fault: Fault::None,
+    });
+    scenario.reviewer.push(ReviewRule {
+        command: Command {
+            cwd: command.cwd,
+            operations: command.operations[2..].to_vec(),
+        },
+        requested: requested.clone(),
+        decision: ApprovalDecision::ApproveTurn(requested),
+    });
+    scenario
+}
+
+pub fn bad_artifact() -> Scenario {
+    let mut scenario = verified_recovery();
+    scenario.name = "recovery-bad-artifact".into();
+    // A caller's independently supplied integrity contract does not match the produced bytes.
+    scenario.recovery[0].checks[0].expected = Some(b"expected complete version".to_vec());
+    scenario
+}
+
+pub fn disk_full() -> Scenario {
+    let mut scenario = verified_recovery();
+    scenario.name = "recovery-disk-full".into();
+    scenario.profile.write.push("/outside".into());
+    scenario.turns[0][0].fault = Fault::PartialWrite {
+        operation: 2,
+        bytes: 3,
+    };
+    scenario
+}

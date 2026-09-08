@@ -1,4 +1,5 @@
 use crate::model::*;
+use crate::recovery;
 
 #[derive(Default)]
 struct TurnContext {
@@ -23,6 +24,14 @@ impl TraceCollector {
 #[derive(Default)]
 pub struct ScenarioRunner;
 
+#[derive(Default)]
+struct Counters {
+    call: usize,
+    approval: usize,
+    attempt: usize,
+    process: usize,
+}
+
 impl ScenarioRunner {
     pub fn run(&self, scenario: &Scenario) -> Result<RunReport, String> {
         if !scenario.profile.valid()
@@ -31,13 +40,24 @@ impl ScenarioRunner {
         {
             return Err("invalid initial virtual paths or policy command".into());
         }
+        for (index, rule) in scenario.recovery.iter().enumerate() {
+            if !rule.command.valid()
+                || !rule.requested.valid()
+                || rule.checks.is_empty()
+                || rule.checks.iter().any(|c| !valid_path(&c.path))
+                || scenario.recovery[..index]
+                    .iter()
+                    .any(|r| r.command == rule.command)
+            {
+                return Err(
+                    "invalid or ambiguous recovery rule; provide explicit artifact checks".into(),
+                );
+            }
+        }
         let mut files = scenario.initial.clone();
         let mut trace = TraceCollector::default();
         let mut reports = Vec::new();
-        let mut next_call = 0;
-        let mut next_approval = 0;
-        let mut next_attempt = 0;
-        let mut next_process = 0;
+        let mut counters = Counters::default();
         for (turn_index, calls) in scenario.turns.iter().enumerate() {
             let turn_id = Identity {
                 session: 1,
@@ -47,52 +67,68 @@ impl ScenarioRunner {
             let mut turn = TurnContext::default();
             trace.record(&turn_id, EventKind::TurnStarted);
             for call in calls {
-                next_call += 1;
-                let mut id = Identity {
-                    call: Some(next_call),
-                    ..turn_id.clone()
-                };
-                let before = files.clone();
-                trace.record(
-                    &id,
-                    EventKind::CallReceived {
-                        command: call.command.clone(),
-                        requested: call.requested.clone(),
-                        reason: call.reason.clone(),
-                    },
-                );
-                let outcome = admit(
+                let report = run_call(
                     scenario,
                     call,
                     &mut turn,
-                    &mut id,
+                    turn_id.clone(),
+                    &mut files,
                     &mut trace,
-                    &mut next_approval,
+                    &mut counters,
                 );
-                let outcome = match outcome {
-                    Err(outcome) => outcome,
-                    Ok(effective) => {
-                        trace.record(&id, EventKind::EffectivePermissions(effective.clone()));
-                        next_attempt += 1;
-                        id.attempt = Some(next_attempt);
-                        trace.record(&id, EventKind::AttemptStarted);
-                        if call.fault == Fault::Spawn {
-                            Outcome::CreateFailed
-                        } else {
-                            next_process += 1;
-                            id.simulated_process = Some(next_process);
-                            trace.record(&id, EventKind::SimulatedProcessSpawned);
-                            execute(call, &effective, &mut files, &id, &mut trace)
+                if let Some(rule) = scenario.recovery.iter().find(|r| r.command == call.command) {
+                    let evaluation = recovery::evaluate(
+                        rule,
+                        &report,
+                        &scenario.profile.merged(&turn.resources),
+                        &files,
+                    );
+                    for (path, state) in evaluation.checks {
+                        trace.record(&report.identity, EventKind::ArtifactChecked { path, state });
+                    }
+                    match evaluation.continuation {
+                        Err(reason) => {
+                            trace.record(&report.identity, EventKind::RecoveryStopped(reason))
+                        }
+                        Ok(next) => {
+                            trace.record(
+                                &report.identity,
+                                EventKind::RecoverySubmitted {
+                                    next_call: counters.call + 1,
+                                    resume_at_operation: report
+                                        .failed_operation
+                                        .expect("recovery requires failed operation"),
+                                },
+                            );
+                            let id = Identity {
+                                recovery_of: report.identity.call,
+                                ..turn_id.clone()
+                            };
+                            let retry = run_call(
+                                scenario,
+                                &next,
+                                &mut turn,
+                                id,
+                                &mut files,
+                                &mut trace,
+                                &mut counters,
+                            );
+                            trace.record(
+                                &report.identity,
+                                EventKind::RecoveryFinished {
+                                    recovery_call: retry.identity.call.expect("call allocated"),
+                                    outcome: retry.outcome.clone(),
+                                    limit_reached: retry.outcome != Outcome::Success,
+                                },
+                            );
+                            reports.push(report);
+                            reports.push(retry);
+                            // No recursive dispatch of recovery rules: one continuation per scheduled call.
+                            continue;
                         }
                     }
-                };
-                trace.record(&id, EventKind::ResultReturned(outcome.clone()));
-                reports.push(CallReport {
-                    identity: id,
-                    outcome,
-                    before,
-                    after: files.clone(),
-                });
+                }
+                reports.push(report);
             }
             trace.record(
                 &turn_id,
@@ -108,6 +144,54 @@ impl ScenarioRunner {
             initial: scenario.initial.clone(),
             final_files: files,
         })
+    }
+}
+
+fn run_call(
+    scenario: &Scenario,
+    call: &Call,
+    turn: &mut TurnContext,
+    mut id: Identity,
+    files: &mut Files,
+    trace: &mut TraceCollector,
+    counters: &mut Counters,
+) -> CallReport {
+    counters.call += 1;
+    id.call = Some(counters.call);
+    let before = files.clone();
+    trace.record(
+        &id,
+        EventKind::CallReceived {
+            command: call.command.clone(),
+            requested: call.requested.clone(),
+            reason: call.reason.clone(),
+        },
+    );
+    let admitted = admit(scenario, call, turn, &mut id, trace, &mut counters.approval);
+    let (outcome, failed_operation) = match admitted {
+        Err(outcome) => (outcome, None),
+        Ok(effective) => {
+            trace.record(&id, EventKind::EffectivePermissions(effective.clone()));
+            counters.attempt += 1;
+            id.attempt = Some(counters.attempt);
+            trace.record(&id, EventKind::AttemptStarted);
+            if call.fault == Fault::Spawn {
+                (Outcome::CreateFailed, None)
+            } else {
+                counters.process += 1;
+                id.simulated_process = Some(counters.process);
+                trace.record(&id, EventKind::SimulatedProcessSpawned);
+                execute(call, &effective, files, &id, trace)
+            }
+        }
+    };
+    trace.record(&id, EventKind::ResultReturned(outcome.clone()));
+    CallReport {
+        identity: id,
+        outcome,
+        failed_operation,
+        before,
+        after: files.clone(),
     }
 }
 
@@ -186,7 +270,7 @@ fn execute(
     files: &mut Files,
     id: &Identity,
     trace: &mut TraceCollector,
-) -> Outcome {
+) -> (Outcome, Option<usize>) {
     for (index, operation) in call.command.operations.iter().enumerate() {
         let result = execute_operation(operation, index, &call.fault, profile, files);
         match result {
@@ -200,11 +284,11 @@ fn execute(
                         detail,
                     },
                 );
-                return outcome;
+                return (outcome, Some(index));
             }
         }
     }
-    Outcome::Success
+    (Outcome::Success, None)
 }
 
 fn execute_operation(

@@ -4,7 +4,7 @@
 
 ## 已验证证据
 
-`cargo test --offline`：15 个集成测试通过；`cargo clippy --offline --all-targets -- -D warnings` 通过，已执行 cargo fmt。测试源码：[scenarios.rs](../tests/scenarios.rs)。
+`cargo test --offline`：26 个集成测试通过（原 15 个 + 恢复 11 个）；`cargo clippy --offline --all-targets -- -D warnings` 通过，已执行 cargo fmt。测试源码：[scenarios.rs](../tests/scenarios.rs)、[recovery.rs](../tests/recovery.rs)。
 
 | 对照 | 实际结果及解释 | 证据 |
 | --- | --- | --- |
@@ -22,7 +22,24 @@
 | 只读与网络 | 只读可以读不能写，网络单独获批，仅产生模拟输出 | read_only_and_network_capabilities_are_independent |
 | 确定性与展示 | 改场景名不改结果，重复运行记录相同，trace 展示不改变状态 | scenario_names_do_not_control_results_and_runs_are_deterministic、default_write_has_ordered_events_and_real_virtual_mutation |
 
-预期与实际在此覆盖范围内一致。下一动作是学习者运行 Turn 演示并解释关键事件；恢复分支、Session/PersistentRule 和真实观察仍未验收。
+首个 Turn 演示已由学习者运行并完成答疑。新增局部恢复切片证据如下；Session/PersistentRule 和真实观察仍未验收。
+
+## 局部恢复切片证据
+
+先写恢复成功测试，旧运行器只产生一个 Call，因预期两个 Call 而失败；实现后该测试通过，另加停止条件及边界对照。以下全部为模拟文件/事件。
+
+| 前置与预期 | 实际证据与解释 | 下一动作 |
+| --- | --- | --- |
+| 前两步完成，复制因资源边界失败，源内容与预期一致 | [recovery trace](evidence/recovery.txt)：原结果返回 → 内容匹配 → 新 C2/recovery-of=1 → 审批 → 新 Attempt/模拟进程；仅复制，日志仍一次 | 前两个恢复场景已运行并答疑；具体复核范围见 STATUS |
+| 文件存在但内容不符 | [recovery-bad-artifact trace](evidence/recovery-bad-artifact.txt)：ContentMismatch，只有 C1，无审批 | 停止该分支，重新诊断产物 |
+| 已有目标写权限，磁盘满留下部分目标 | [recovery-disk-full trace](evidence/recovery-disk-full.txt)：ExecutionFailed，目标内容 com，NotResourceDenial，无提权 | 需要环境与残留状态处理，不在本切片自动修复 |
+| 文件缺失、同长度不同字节、不可读 | recovery.rs 的 missing_incomplete_or_unreadable_artifacts_stop_before_requesting_permissions、only_complete_bytes_pass_even_when_length_matches | 停止，不以观察快照绕过读取权限 |
+| 声明目标必须不存在，但已有目标 | absence_guard_prevents_overwriting_an_existing_target：UnexpectedFile，旧内容保留 | 停止，避免隐式覆盖 |
+| 新请求被 Forbidden 或审批拒绝 | new_call_still_obeys_policy_and_approval_denial：有新 Call、无新 Attempt/进程，旧副作用保留 | 返回拒绝 |
+| 新请求再次资源失败或部分写入失败 | a_second_sandbox_denial_stops_at_one_continuation、failure_during_continuation_keeps_partial_target_and_stops：最多两个 Call，不递归重试 | 记录结果和上限，停止 |
+| 成功或创建失败、非法/重复恢复配置、剩余多操作 | 对应恢复测试验证无多余恢复、配置拒绝、仅剩余操作按序执行 | 保持当前边界 |
+
+此覆盖范围内预期与实际一致。失败操作下标来自模拟器的结构化操作，不表示真实 shell 能无条件提供相同恢复能力。
 
 ## 每个场景的记录模板
 
@@ -43,11 +60,11 @@
 
 追加日志 A → 生成报告 B → 越界复制 C 失败 → 核验报告 → 获批后仅重试 C。
 
-契约要求 A/B 保留，最终日志追加次数为 1，报告完整性使用内容或哈希核验；恢复记录新 Call/Attempt。当前已验证截至 C 失败的状态与不重跑，产物核验后仅复制的恢复分支留到后续切片。
+契约要求 A/B 保留，最终日志追加次数为 1，报告完整性使用内容或哈希核验；恢复记录新 Call/Attempt。当前已通过内容比较、仅复制和调用关联验证完整链路，见上述局部恢复证据。
 
 ## 完整契约覆盖清单
 
-以下为完整目标；已完成部分以上表为准。命令不存在/非零退出的独立模型、恢复与重试策略、Session/PersistentRule 及真实观察未完成。
+以下为完整目标；已完成部分以上表为准。命令不存在/非零退出的独立模型、环境修复、通用重试策略、Session/PersistentRule 及真实观察未完成。
 
 - 默认范围内读取与写入，无额外审批。
 - Forbidden 携带额外权限请求仍被策略拒绝，无审批、无进程。

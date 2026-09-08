@@ -192,6 +192,8 @@ pub struct Scenario {
     pub policy: ExecPolicy,
     pub approval_policy: ApprovalPolicy,
     pub reviewer: Vec<ReviewRule>,
+    /// Caller-owned continuation rules, considered once after each scheduled call.
+    pub recovery: Vec<RecoveryRule>,
     /// One run is one simulated Session. Each inner vector is one explicit Turn.
     pub turns: Vec<Vec<Call>>,
 }
@@ -205,9 +207,44 @@ impl Default for Scenario {
             policy: ExecPolicy::default(),
             approval_policy: ApprovalPolicy::OnRequest,
             reviewer: Vec::new(),
+            recovery: Vec::new(),
             turns: Vec::new(),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactCheck {
+    pub path: String,
+    /// Exact bytes prove integrity; None requires the path to be absent.
+    pub expected: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RecoveryRule {
+    pub command: Command,
+    pub checks: Vec<ArtifactCheck>,
+    pub requested: Profile,
+    pub reason: String,
+    /// Failure injection for the new call, not the original call.
+    pub fault: Fault,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactState {
+    Matched,
+    Missing,
+    UnexpectedFile,
+    ContentMismatch,
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecoveryStop {
+    OriginalSucceeded,
+    NotResourceDenial,
+    NoFailedOperation,
+    ArtifactCheckFailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -253,6 +290,21 @@ pub enum EventKind {
         detail: String,
     },
     ResultReturned(Outcome),
+    ArtifactChecked {
+        path: String,
+        state: ArtifactState,
+    },
+    RecoveryStopped(RecoveryStop),
+    RecoverySubmitted {
+        next_call: usize,
+        resume_at_operation: usize,
+    },
+    /// Exactly one continuation is allowed, regardless of the returned failure kind.
+    RecoveryFinished {
+        recovery_call: usize,
+        outcome: Outcome,
+        limit_reached: bool,
+    },
     TurnEnded {
         expired_resources: Profile,
         expired_commands: usize,
@@ -264,6 +316,7 @@ pub struct Identity {
     pub session: usize,
     pub turn: usize,
     pub call: Option<usize>,
+    pub recovery_of: Option<usize>,
     pub approval: Option<usize>,
     pub attempt: Option<usize>,
     pub simulated_process: Option<usize>,
@@ -280,6 +333,8 @@ pub struct Event {
 pub struct CallReport {
     pub identity: Identity,
     pub outcome: Outcome,
+    /// Index into this call's virtual operation list; None means it did not fail in an operation.
+    pub failed_operation: Option<usize>,
     pub before: Files,
     pub after: Files,
 }
@@ -301,11 +356,12 @@ impl RunReport {
             let optional =
                 |value: Option<usize>| value.map_or_else(|| "-".into(), |n| n.to_string());
             text.push_str(&format!(
-                "{:03} S{} T{} C{} approval={} attempt={} sim-process={} {:?}\n",
+                "{:03} S{} T{} C{} recovery-of={} approval={} attempt={} sim-process={} {:?}\n",
                 event.sequence,
                 id.session,
                 id.turn,
                 optional(id.call),
+                optional(id.recovery_of),
                 optional(id.approval),
                 optional(id.attempt),
                 optional(id.simulated_process),

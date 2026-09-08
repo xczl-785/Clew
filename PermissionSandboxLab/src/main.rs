@@ -12,14 +12,19 @@ fn show_files(files: &Files) {
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.len() > 1 {
-        eprintln!("usage: permission-sandbox-lab [turn-grants|partial-failure]");
+        eprintln!("usage: permission-sandbox-lab [scenario]; use --help to list scenarios");
         std::process::exit(2);
     }
     let scenario = match args.first().map(String::as_str).unwrap_or("turn-grants") {
         "turn-grants" => scenarios::turn_grants(),
         "partial-failure" => scenarios::partial_failure(),
+        "recovery" => scenarios::verified_recovery(),
+        "recovery-bad-artifact" => scenarios::bad_artifact(),
+        "recovery-disk-full" => scenarios::disk_full(),
         "--help" | "-h" => {
-            println!("cargo run --offline -- [turn-grants|partial-failure]");
+            println!(
+                "cargo run --offline -- [turn-grants|partial-failure|recovery|recovery-bad-artifact|recovery-disk-full]"
+            );
             return;
         }
         name => {
@@ -32,8 +37,8 @@ fn main() {
             println!("Scenario: {}\n{}", scenario.name, report.trace());
             for call in &report.calls {
                 println!(
-                    "Call {:?}: {:?}\n  before:",
-                    call.identity.call, call.outcome
+                    "Call {:?}: {:?}, failed operation: {:?}\n  before:",
+                    call.identity.call, call.outcome, call.failed_operation
                 );
                 show_files(&call.before);
                 println!("  after:");

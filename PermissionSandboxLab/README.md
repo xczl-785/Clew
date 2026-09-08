@@ -22,12 +22,19 @@
 cd D:\Program\AgentLab\PermissionSandboxLab
 cargo run --offline -- turn-grants
 cargo run --offline -- partial-failure
+cargo run --offline -- recovery
+cargo run --offline -- recovery-bad-artifact
+cargo run --offline -- recovery-disk-full
 cargo test --offline
 ```
 
 `turn-grants` 展示同轮批准与复用、下一轮失效；`partial-failure` 展示两个操作成功后越界复制失败。场景中的预期拒绝也是正常实验结果，CLI 成功运行返回 0；未知场景或无效场景配置返回 2。自动验证以 `cargo test` 的断言为准。
 
+三个恢复对照使用同一调用方恢复机制：`recovery` 校验源内容后申请权限，仅继续未完成操作；`recovery-bad-artifact` 因文件内容不符合预期而停止；`recovery-disk-full` 已有权限但目标只写入部分字节，归类为普通执行失败，不再申请权限。
+
 输出先列有序 trace，再列每个调用的前后文件快照。`S/T/C` 分别是模拟 Session、Turn、Call；`approval/attempt/sim-process` 是审批、尝试与模拟进程身份，`-` 表示该身份尚不存在。文件快照展示文本，内部和测试保存完整字节。
+
+`recovery-of` 指向引发新请求的原 Call；`failed operation` 是该调用内部从 0 开始的操作下标。ArtifactChecked 和 RecoverySubmitted 在原 ResultReturned 之后发生：这是调用方检查结果并提出新请求，不是旧进程原地续跑。
 
 首版采用固定请求、预设审批答复和内存文件模拟，不需要模型、密钥或网络。FakeExecutor 不提供操作系统安全隔离。
 
@@ -40,6 +47,10 @@ cargo test --offline
 修改 [src/scenarios.rs](src/scenarios.rs) 可组合内置场景；新增自动对照可参考 [tests/scenarios.rs](tests/scenarios.rs)。`Scenario.turns` 的每个内层列表是一轮，列表内多个 `Call` 共享该轮授权。修改规则、申请范围或操作后，再运行观察差异。
 
 核心职责：`model.rs` 定义输入、权限与事件；`runtime.rs` 中 ScenarioRunner 驱动轮次，admit 编排策略与审批，execute/execute_operation 执行受限内存操作；trace 收集器只记录事件。此切片按职责分函数，尚不需要为每层引入 trait 或独立 crate。
+
+恢复条件放在 `Scenario.recovery`：按原命令匹配 RecoveryRule，指定产物期望、申请范围和原因。[src/recovery.rs](src/recovery.rs) 根据错误类型、失败位置、可读性和字节比较提出后续 Call。`expected: Some(bytes)` 校验完整内容，`None` 要求路径不存在；两者都先检查调用方的读取权限。没有恢复规则的场景行为保持不变。
+
+当前只支持资源拒绝后的局部继续，每个显式调用最多生成一个恢复调用，且必须经过完整准入；拒绝、内容不符、无法核验、普通故障或恢复再次失败均停止该恢复分支。场景中其他显式安排的调用仍按原顺序执行。真实 shell 没有本实验这样的结构化操作下标，不能直接套用这个“截取未执行操作”的算法。
 
 虚拟路径统一使用区分大小写的绝对 `/path`，拒绝 `..`、`.`、重复分隔符和 Windows 路径；无符号链接及操作系统 ACL。可写范围在本实验中同时可读。命令就是强类型操作序列，不接收真实 shell 字符串。Network 操作只产生模拟输出。
 
