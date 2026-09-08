@@ -1,36 +1,41 @@
-﻿Scenario: turn-grants
+Scenario: turn-grants
 SIMULATION: no host operations; process IDs below are simulated.
-001 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
-002 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/a", [102, 105, 114, 115, 116])] }, requested: Profile { read: [], write: ["/archive"], network: false }, reason: "write archive for this turn" }
-003 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
-004 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: false }
-005 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- ApprovalRequested
-006 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- ApprovalDecided(ApproveTurn(Profile { read: [], write: ["/archive"], network: false }))
-007 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- GrantStored(Profile { read: [], write: ["/archive"], network: false })
-008 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/archive", "/workspace"], network: false })
-009 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=- AttemptStarted
-010 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 SimulatedProcessSpawned
-011 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
-012 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 ResultReturned(Success)
-013 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/b", [115, 101, 99, 111, 110, 100])] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
-014 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
-015 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
-016 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/archive", "/workspace"], network: false })
-017 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=- AttemptStarted
-018 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 SimulatedProcessSpawned
-019 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 OperationCompleted { index: 0, output: None }
-020 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 ResultReturned(Success)
-021 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: ["/archive"], network: false }, expired_commands: 0 }
-022 S1 T2 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
-023 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/b", [115, 101, 99, 111, 110, 100])] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
-024 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
-025 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
-026 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/workspace"], network: false })
-027 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=- AttemptStarted
-028 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 SimulatedProcessSpawned
-029 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 OperationFailed { index: 0, outcome: SandboxDenied, detail: "resource boundary rejected Write(\"/archive/b\", [115, 101, 99, 111, 110, 100])" }
-030 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 ResultReturned(SandboxDenied)
-031 S1 T2 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
+001 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionStarted
+002 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
+003 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/a", [102, 105, 114, 115, 116])] }, requested: Profile { read: [], write: ["/archive"], network: false }, reason: "write archive for this turn" }
+004 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
+005 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- ResourceAuthority { default: Profile { read: [], write: ["/workspace"], network: false }, session: Profile { read: [], write: [], network: false }, turn: Profile { read: [], write: [], network: false } }
+006 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: false }
+007 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- ApprovalRequested
+008 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- ApprovalDecided(ApproveTurn(Profile { read: [], write: ["/archive"], network: false }))
+009 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- GrantStored(Profile { read: [], write: ["/archive"], network: false })
+010 S1 T1 C1 recovery-of=- approval=1 attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/archive", "/workspace"], network: false })
+011 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=- AttemptStarted
+012 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 SimulatedProcessSpawned
+013 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
+014 S1 T1 C1 recovery-of=- approval=1 attempt=1 sim-process=1 ResultReturned(Success)
+015 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/b", [115, 101, 99, 111, 110, 100])] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
+016 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
+017 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- ResourceAuthority { default: Profile { read: [], write: ["/workspace"], network: false }, session: Profile { read: [], write: [], network: false }, turn: Profile { read: [], write: ["/archive"], network: false } }
+018 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
+019 S1 T1 C2 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/archive", "/workspace"], network: false })
+020 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=- AttemptStarted
+021 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 SimulatedProcessSpawned
+022 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 OperationCompleted { index: 0, output: None }
+023 S1 T1 C2 recovery-of=- approval=- attempt=2 sim-process=2 ResultReturned(Success)
+024 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: ["/archive"], network: false }, expired_commands: 0 }
+025 S1 T2 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
+026 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Write("/archive/b", [115, 101, 99, 111, 110, 100])] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
+027 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
+028 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- ResourceAuthority { default: Profile { read: [], write: ["/workspace"], network: false }, session: Profile { read: [], write: [], network: false }, turn: Profile { read: [], write: [], network: false } }
+029 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
+030 S1 T2 C3 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/workspace"], network: false })
+031 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=- AttemptStarted
+032 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 SimulatedProcessSpawned
+033 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 OperationFailed { index: 0, outcome: SandboxDenied, detail: "resource boundary rejected Write(\"/archive/b\", [115, 101, 99, 111, 110, 100])" }
+034 S1 T2 C3 recovery-of=- approval=- attempt=3 sim-process=3 ResultReturned(SandboxDenied)
+035 S1 T2 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
+036 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionEnded { expired_resources: Profile { read: [], write: [], network: false } }
 
 Call Some(1): Success, failed operation: None
   before:

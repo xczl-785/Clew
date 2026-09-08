@@ -7,6 +7,18 @@ struct TurnContext {
     commands: Vec<Command>,
 }
 
+#[derive(Default)]
+struct SessionContext {
+    resources: Profile,
+    turn: TurnContext,
+}
+
+impl SessionContext {
+    fn effective(&self, base: &Profile) -> Profile {
+        base.merged(&self.resources).merged(&self.turn.resources)
+    }
+}
+
 /// A passive event sink. All decisions remain in the runtime and executor.
 #[derive(Default)]
 struct TraceCollector(Vec<Event>);
@@ -58,19 +70,25 @@ impl ScenarioRunner {
         let mut trace = TraceCollector::default();
         let mut reports = Vec::new();
         let mut counters = Counters::default();
+        let mut session = SessionContext::default();
+        let session_id = Identity {
+            session: 1,
+            ..Identity::default()
+        };
+        trace.record(&session_id, EventKind::SessionStarted);
         for (turn_index, calls) in scenario.turns.iter().enumerate() {
             let turn_id = Identity {
                 session: 1,
                 turn: turn_index + 1,
                 ..Identity::default()
             };
-            let mut turn = TurnContext::default();
+            session.turn = TurnContext::default();
             trace.record(&turn_id, EventKind::TurnStarted);
             for call in calls {
                 let report = run_call(
                     scenario,
                     call,
-                    &mut turn,
+                    &mut session,
                     turn_id.clone(),
                     &mut files,
                     &mut trace,
@@ -80,7 +98,7 @@ impl ScenarioRunner {
                     let evaluation = recovery::evaluate(
                         rule,
                         &report,
-                        &scenario.profile.merged(&turn.resources),
+                        &session.effective(&scenario.profile),
                         &files,
                     );
                     for (path, state) in evaluation.checks {
@@ -107,7 +125,7 @@ impl ScenarioRunner {
                             let retry = run_call(
                                 scenario,
                                 &next,
-                                &mut turn,
+                                &mut session,
                                 id,
                                 &mut files,
                                 &mut trace,
@@ -133,11 +151,17 @@ impl ScenarioRunner {
             trace.record(
                 &turn_id,
                 EventKind::TurnEnded {
-                    expired_resources: turn.resources,
-                    expired_commands: turn.commands.len(),
+                    expired_resources: session.turn.resources.clone(),
+                    expired_commands: session.turn.commands.len(),
                 },
             );
         }
+        trace.record(
+            &session_id,
+            EventKind::SessionEnded {
+                expired_resources: session.resources,
+            },
+        );
         Ok(RunReport {
             events: trace.0,
             calls: reports,
@@ -150,7 +174,7 @@ impl ScenarioRunner {
 fn run_call(
     scenario: &Scenario,
     call: &Call,
-    turn: &mut TurnContext,
+    turn: &mut SessionContext,
     mut id: Identity,
     files: &mut Files,
     trace: &mut TraceCollector,
@@ -209,7 +233,7 @@ fn valid_fault(call: &Call) -> bool {
 fn admit(
     scenario: &Scenario,
     call: &Call,
-    turn: &mut TurnContext,
+    turn: &mut SessionContext,
     id: &mut Identity,
     trace: &mut TraceCollector,
     next_approval: &mut usize,
@@ -222,8 +246,17 @@ fn admit(
     if policy == PolicyDecision::Forbidden {
         return Err(Outcome::PolicyDenied);
     }
-    let effective = scenario.profile.merged(&turn.resources);
-    let command_covered = policy == PolicyDecision::Allow || turn.commands.contains(&call.command);
+    let effective = turn.effective(&scenario.profile);
+    trace.record(
+        id,
+        EventKind::ResourceAuthority {
+            default: scenario.profile.clone(),
+            session: turn.resources.clone(),
+            turn: turn.turn.resources.clone(),
+        },
+    );
+    let command_covered =
+        policy == PolicyDecision::Allow || turn.turn.commands.contains(&call.command);
     let resources_covered = effective.covers(&call.requested);
     trace.record(
         id,
@@ -249,17 +282,22 @@ fn admit(
     trace.record(id, EventKind::ApprovalDecided(reply.decision.clone()));
     match &reply.decision {
         ApprovalDecision::Deny => Err(Outcome::ApprovalDenied),
-        ApprovalDecision::ApproveTurn(grant) => {
+        ApprovalDecision::ApproveTurn(grant) | ApprovalDecision::ApproveSessionResources(grant) => {
             if !grant.valid() || !call.requested.covers(grant) {
                 return Err(Outcome::InvalidGrant);
             }
-            turn.resources = turn.resources.merged(grant);
-            if policy == PolicyDecision::Prompt && !turn.commands.contains(&call.command) {
-                turn.commands.push(call.command.clone());
+            if matches!(reply.decision, ApprovalDecision::ApproveSessionResources(_)) {
+                turn.resources = turn.resources.merged(grant);
+                trace.record(id, EventKind::SessionResourcesStored(grant.clone()));
+            } else {
+                turn.turn.resources = turn.turn.resources.merged(grant);
+                trace.record(id, EventKind::GrantStored(grant.clone()));
             }
-            trace.record(id, EventKind::GrantStored(grant.clone()));
+            if policy == PolicyDecision::Prompt && !turn.turn.commands.contains(&call.command) {
+                turn.turn.commands.push(call.command.clone());
+            }
             // A reviewer may grant a subset. Execution still enforces that subset.
-            Ok(scenario.profile.merged(&turn.resources))
+            Ok(turn.effective(&scenario.profile))
         }
     }
 }

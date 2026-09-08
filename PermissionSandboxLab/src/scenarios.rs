@@ -1,5 +1,36 @@
 use crate::model::*;
 
+pub fn session_grants() -> Scenario {
+    let mut first = Call::new(Command::new(vec![Operation::Write(
+        "/data/a".into(),
+        b"first".to_vec(),
+    )]));
+    first.requested = Profile::writable("/data");
+    first.reason = "allow data writes for this runtime session".into();
+    Scenario {
+        name: "session-grants".into(),
+        reviewer: vec![ReviewRule {
+            command: first.command.clone(),
+            requested: first.requested.clone(),
+            decision: ApprovalDecision::ApproveSessionResources(first.requested.clone()),
+        }],
+        turns: vec![
+            vec![first],
+            vec![
+                Call::new(Command::new(vec![Operation::Write(
+                    "/data/b".into(),
+                    b"second".to_vec(),
+                )])),
+                Call::new(Command::new(vec![Operation::Write(
+                    "/other/c".into(),
+                    b"outside".to_vec(),
+                )])),
+            ],
+        ],
+        ..Scenario::default()
+    }
+}
+
 pub fn turn_grants() -> Scenario {
     let command = Command::new(vec![Operation::Write(
         "/archive/a".into(),

@@ -12,6 +12,7 @@
 - [工作区推进流程](../WORKFLOW.md)
 - [当前状态与下一动作](docs/STATUS.md)
 - [设计准备](docs/DESIGN.md)
+- [Codex 授权复用源码与测试对照](docs/CODEX_AUTHORIZATION.md)
 - [场景与证据](docs/EXPERIMENTS.md)
 
 ## 开始方式
@@ -21,6 +22,7 @@
 ```powershell
 cd D:\Program\AgentLab\PermissionSandboxLab
 cargo run --offline -- turn-grants
+cargo run --offline -- session-grants
 cargo run --offline -- partial-failure
 cargo run --offline -- recovery
 cargo run --offline -- recovery-bad-artifact
@@ -39,6 +41,10 @@ cargo test --offline
 首版采用固定请求、预设审批答复和内存文件模拟，不需要模型、密钥或网络。FakeExecutor 不提供操作系统安全隔离。
 
 ## 组合与观察
+
+`session-grants` 展示 T1 批准 `/data` 的 Session 资源权限，T2 换命令写 `/data/b` 成功、写 `/other/c` 被拒绝。`ApproveSessionResources` 只延长资源授权，Prompt 命令批准仍限本 Turn。`ResourceAuthority` 分别展示默认、Session、Turn 三份资源权限；SessionStarted/Ended 的 T0 表示事件属于 Session，没有所属 Turn。
+
+每次 `ScenarioRunner.run` 是新的运行态 Session，授权不继承；可用上一份报告的 final_files 初始化新场景来保留文件。运行 `cargo test --offline --test session` 验证新 Session 无旧权限、混合授权分别失效、命令独立准入及恢复调用复用资源。每份报告的 S1 是局部编号，不表示多个 run 共用同一个 Session。实验未实现持久 Thread 或恢复对话。
 
 场景负责提供条件和动作，不预先编写整条 trace。运行核心不识别“报告案例”等业务场景名，而是按规则处理请求，逐操作检查资源权限并更新内存文件状态。同一组动作可替换权限、审批答复或故障条件进行对照。
 

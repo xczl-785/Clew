@@ -1,5 +1,15 @@
 # 场景与证据
 
+## Session 资源授权切片（2026-09-08）
+
+当前总计 32 个测试通过，fmt 与 Clippy 通过；六个 CLI 场景已运行，旧证据同步增加 Session 和权限来源事件。
+
+[session-grants trace](evidence/session-grants.txt)：T1 批准 `/data`；T2 不再申请即可写 `/data/b`；写 `/other/c` 被沙箱拒绝；SessionEnded 记录 `/data` 授权到期。T0 是 Session 级事件，无所属 Turn。
+
+[tests/session.rs](../tests/session.rs) 的六项测试覆盖跨轮复用与范围限制、新 Session 保留文件但不继承权限、命令批准仍轮内有效与 Forbidden、混合 Turn/Session 授权、非法授权与新申请、恢复核验及续跑使用 Session 权限。TDD 首次运行在仍按 Turn 存储资源时得到 SandboxDenied，而预期 Success；实现 Session 存储后通过。后续全量检查中，完整事件顺序断言随新增事件同步更新后通过。
+
+以下旧切片记录保留其阶段语境；Session 资源授权现已实现，动作批准的 Session 缓存与持久规则尚未实现。学习者运行复核范围以 STATUS 为准。
+
 2026-09-08 首个 Turn 模拟切片已运行。以下区分已验证证据与后续契约，不将模拟结果当作操作系统隔离证据。
 
 ## 已验证证据

@@ -17,13 +17,14 @@ fn main() {
     }
     let scenario = match args.first().map(String::as_str).unwrap_or("turn-grants") {
         "turn-grants" => scenarios::turn_grants(),
+        "session-grants" => scenarios::session_grants(),
         "partial-failure" => scenarios::partial_failure(),
         "recovery" => scenarios::verified_recovery(),
         "recovery-bad-artifact" => scenarios::bad_artifact(),
         "recovery-disk-full" => scenarios::disk_full(),
         "--help" | "-h" => {
             println!(
-                "cargo run --offline -- [turn-grants|partial-failure|recovery|recovery-bad-artifact|recovery-disk-full]"
+                "cargo run --offline -- [turn-grants|session-grants|partial-failure|recovery|recovery-bad-artifact|recovery-disk-full]"
             );
             return;
         }

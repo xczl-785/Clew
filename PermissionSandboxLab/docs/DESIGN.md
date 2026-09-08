@@ -76,6 +76,8 @@ TraceCollector 只按顺序收集事实，不能批准、执行或触发重试�
 
 ## 必须保持的约束
 
+Session 资源扩展已实现：SessionContext 在一次 run 内持有资源，内部 TurnContext 每轮重建。`effective` 统一合成默认 Profile、Session 资源和 Turn 资源，准入与恢复核验共用。ApproveTurn 维持旧语义；ApproveSessionResources 将资源存入 Session，但 Prompt 命令仍只批准本 Turn。Session 不是持久 Thread，新的 run 不恢复旧授权；文件通过 initial 单独传递。上述实现更新此前首版仅支持 Turn 的描述，具体来源与后续差异见 CODEX_AUTHORIZATION.md。
+
 - 资源 PermissionProfile、命令 ExecPolicy、审批制度 ApprovalPolicy 与具体审批决定分别建模。
 - Allow 仅通过命令规则；Never 不代表无限权限；Forbidden 在审批前拦截。
 - 有效权限只合成默认范围和具体获批范围；Turn 不永久修改源 Profile。

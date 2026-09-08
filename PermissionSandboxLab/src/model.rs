@@ -143,6 +143,8 @@ pub enum ApprovalPolicy {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApprovalDecision {
     ApproveTurn(Profile),
+    /// Resource authority lasts for the Session; Prompt command approval remains Turn-scoped.
+    ApproveSessionResources(Profile),
     Deny,
 }
 
@@ -263,6 +265,10 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
+    SessionStarted,
+    SessionEnded {
+        expired_resources: Profile,
+    },
     TurnStarted,
     CallReceived {
         command: Command,
@@ -277,6 +283,12 @@ pub enum EventKind {
     ApprovalRequested,
     ApprovalDecided(ApprovalDecision),
     GrantStored(Profile),
+    SessionResourcesStored(Profile),
+    ResourceAuthority {
+        default: Profile,
+        session: Profile,
+        turn: Profile,
+    },
     EffectivePermissions(Profile),
     AttemptStarted,
     SimulatedProcessSpawned,

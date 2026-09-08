@@ -36,16 +36,19 @@ fn default_write_has_ordered_events_and_real_virtual_mutation() {
     assert!(matches!(
         kinds.as_slice(),
         [
+            EventKind::SessionStarted,
             EventKind::TurnStarted,
             EventKind::CallReceived { .. },
             EventKind::PolicyEvaluated(PolicyDecision::Allow),
+            EventKind::ResourceAuthority { .. },
             EventKind::AuthorizationChecked { .. },
             EventKind::EffectivePermissions(_),
             EventKind::AttemptStarted,
             EventKind::SimulatedProcessSpawned,
             EventKind::OperationCompleted { .. },
             EventKind::ResultReturned(Outcome::Success),
-            EventKind::TurnEnded { .. }
+            EventKind::TurnEnded { .. },
+            EventKind::SessionEnded { .. }
         ]
     ));
     for (index, event) in report.events.iter().enumerate() {

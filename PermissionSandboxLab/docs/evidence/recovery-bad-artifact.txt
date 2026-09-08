@@ -1,19 +1,22 @@
-﻿Scenario: recovery-bad-artifact
+Scenario: recovery-bad-artifact
 SIMULATION: no host operations; process IDs below are simulated.
-001 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
-002 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Append("/workspace/log", [101, 110, 116, 114, 121, 10]), Write("/workspace/data", [99, 111, 109, 112, 108, 101, 116, 101]), Copy { from: "/workspace/data", to: "/outside/data" }] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
-003 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
-004 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
-005 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/workspace"], network: false })
-006 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=- AttemptStarted
-007 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 SimulatedProcessSpawned
-008 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
-009 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 1, output: None }
-010 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationFailed { index: 2, outcome: SandboxDenied, detail: "resource boundary rejected Copy { from: \"/workspace/data\", to: \"/outside/data\" }" }
-011 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ResultReturned(SandboxDenied)
-012 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ArtifactChecked { path: "/workspace/data", state: ContentMismatch }
-013 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 RecoveryStopped(ArtifactCheckFailed)
-014 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
+001 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionStarted
+002 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
+003 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Append("/workspace/log", [101, 110, 116, 114, 121, 10]), Write("/workspace/data", [99, 111, 109, 112, 108, 101, 116, 101]), Copy { from: "/workspace/data", to: "/outside/data" }] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
+004 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
+005 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- ResourceAuthority { default: Profile { read: [], write: ["/workspace"], network: false }, session: Profile { read: [], write: [], network: false }, turn: Profile { read: [], write: [], network: false } }
+006 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
+007 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/workspace"], network: false })
+008 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=- AttemptStarted
+009 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 SimulatedProcessSpawned
+010 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
+011 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 1, output: None }
+012 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationFailed { index: 2, outcome: SandboxDenied, detail: "resource boundary rejected Copy { from: \"/workspace/data\", to: \"/outside/data\" }" }
+013 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ResultReturned(SandboxDenied)
+014 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ArtifactChecked { path: "/workspace/data", state: ContentMismatch }
+015 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 RecoveryStopped(ArtifactCheckFailed)
+016 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
+017 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionEnded { expired_resources: Profile { read: [], write: [], network: false } }
 
 Call Some(1): SandboxDenied, failed operation: Some(2)
   before:
