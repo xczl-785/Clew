@@ -4,15 +4,9 @@
 
 ## 当前阶段与唯一下一动作
 
-当前位于 M2：Session 资源授权已实现并验证，学习者完成 C3 答疑后反馈理解并要求提交。学习者已表达换命令可复用 `/data` 资源权限、`/other` 不覆盖、新运行态 Session 不继承；不重复索要生命周期设计。下一动作：基于 [CODEX_AUTHORIZATION.md](CODEX_AUTHORIZATION.md) 的源码证据，整理命令批准 Session 缓存的匹配条件与场景，再按工作流推进实现。PersistentRule、工具内部重试随后分别推进，Fake 验收后进入 M3 真实沙箱观察。
+当前位于 M2：持久操作规则已实现并验证，尚未提交（此前命令 Session 缓存也尚未提交）。学习者认可逐操作匹配、未命中走默认策略、组合取严格结果。下一动作：运行 `cargo run --offline -- persistent-reload`，观察 A 允许、A+B 的 B 未匹配后审批拒绝且整条请求未执行。首次保存证据已记录，`.lab/operation.rules` 已生成；重复 save 将直接复用。复核后接续执行方式选择与内部重试，再进入 M3。
 
-Session 场景答疑：C3 写 `/other/c` 时没有主动申请，是场景显式设置为空申请且未配置恢复规则；机制执行时才返回 SandboxDenied。已说明它与提前申请、失败后配置恢复两种路径的区别，学习者反馈“了解了”。不将此场景选择解释为实际 Agent 不能主动申请。
-
-本轮复核：学习者已表达结合错误类别、操作进行程度和产物存在性/可读性/完整性决定恢复，权限问题可申请权限，环境故障不能靠提权解决。已解释 Matched 与 ContentMismatch 的具体比较条件，以及 ArtifactCheckFailed 是停止恢复的概括原因。第三个 recovery-disk-full 场景尚未由学习者亲自运行，已有 Agent 运行及自动测试证据；不宣称学习者已运行全部场景，也不重复索要已表达的判断逻辑。
-
-用户已表达五层职责、指定 Turn 代替 Once，并认可场景输入/trace 方案后要求继续；不要重复索要这些设计表达。测试通过不代表学习者理解复核已完成。
-
-理解复核证据：学习者正确判断 Forbidden 不产生 Attempt/模拟 Process；后续疑问已讲解并得到“了解了”的反馈。已完成运行与答疑，不再次要求同一个 Forbidden 判断题，也不宣称其已独立复述全部未测主题。
+已完成背景答疑：Session 缓存与持久规则不同，保存规则不保存临时授权；组合命令不能继承前段的 Allow。前面五层、Session 生命周期、C3 严格缓存、局部恢复等理解证据继续有效，不重复索要表达。持久规则源码及尚未模拟的差异见 CODEX_PERSISTENT_RULES.md。
 
 ## 已实现
 
@@ -30,9 +24,9 @@ Session 场景答疑：C3 写 `/other/c` 时没有主动申请，是场景显式
 
 ## 验证证据
 
-- `cargo test --offline`：32 个集成测试通过（15 个基础 + 11 个恢复 + 6 个 Session）。Session 首条测试在仍按 Turn 存储时因 T2 返回 SandboxDenied 而失败，实现跨轮存储后通过；事件顺序断言同步增加 Session 与权限来源事件。
+- `cargo test --offline`：45 个集成测试通过（15 个基础 + 11 个恢复 + 6 个资源 Session + 6 个命令 Session + 7 个持久规则）。Session 首条测试在仍按 Turn 存储时因 T2 返回 SandboxDenied 而失败，实现跨轮存储后通过；事件顺序断言同步增加 Session 与权限来源事件。
 - `cargo clippy --offline --all-targets -- -D warnings`：通过；已执行 cargo fmt。
-- 六个 CLI 场景实际运行，证据在 [EXPERIMENTS.md](EXPERIMENTS.md) 及其 evidence 链接；旧 trace 随新事件同步更新。新 Session 的失效通过保留 final_files、复用同一 Runner 实例的自动测试验证。
+- 九个 CLI 场景实际运行，证据在 [EXPERIMENTS.md](EXPERIMENTS.md) 及其 evidence 链接；旧 trace 随新事件同步更新。新 Session 的失效通过保留 final_files、复用同一 Runner 实例的自动测试验证。
 - 真实沙箱观察：未开始。当前证据全部是模拟事件与内存文件。
 
 ## 实现阅读入口
@@ -42,7 +36,7 @@ Session 场景答疑：C3 写 `/other/c` 时没有主动申请，是场景显式
 ## 后续范围与已知限制
 
 - 学习者新增方向：希望先整理 Codex 相关实际实现，再逐项纳入实践，让实验覆盖更完善；明确包含自动重试。此方向仍有效，当前调用方局部恢复不等于已复刻 Codex 工具内部重试。详细意图见 DESIGN.md 的后续扩展方向；不要将首版简化当作永久非目标。
-- 环境修复、通用有界重试、命令批准 Session 缓存与 PersistentRule 留待后续切片；Session 资源授权已实现。
+- 环境修复、执行方式选择与内部重试留待后续切片；资源/命令批准 Session 存储、持久操作规则均已实现。
 - trace 可读性待补充：ArtifactChecked 当前只展示路径和比较状态，没有展示期望与实际内容。bad-artifact 的实际源文件仍是 complete，差异来自独立期望值，不能描述为该场景写入过程失败。
 - 无真实 shell、配置文件解析、图形界面、跨轮存活进程、操作系统路径语义或安全隔离。
 - 虚拟命令是操作序列，不是 Codex shell 命令的原样协议；脚本答复按结构相等匹配。

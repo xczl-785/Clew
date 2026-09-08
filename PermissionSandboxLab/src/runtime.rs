@@ -4,16 +4,18 @@ use crate::recovery;
 #[derive(Default)]
 struct TurnContext {
     resources: Profile,
-    commands: Vec<Command>,
+    commands: Vec<CommandApprovalKey>,
 }
 
-#[derive(Default)]
-struct SessionContext {
+struct SessionContext<'a> {
     resources: Profile,
+    commands: Vec<CommandApprovalKey>,
     turn: TurnContext,
+    rules: Vec<OperationRule>,
+    store: &'a mut dyn crate::rule_store::RuleStore,
 }
 
-impl SessionContext {
+impl SessionContext<'_> {
     fn effective(&self, base: &Profile) -> Profile {
         base.merged(&self.resources).merged(&self.turn.resources)
     }
@@ -46,6 +48,18 @@ struct Counters {
 
 impl ScenarioRunner {
     pub fn run(&self, scenario: &Scenario) -> Result<RunReport, String> {
+        self.run_with_rule_store(scenario, &mut crate::rule_store::MemoryRuleStore::default())
+    }
+
+    pub fn run_with_rule_store(
+        &self,
+        scenario: &Scenario,
+        store: &mut dyn crate::rule_store::RuleStore,
+    ) -> Result<RunReport, String> {
+        let rules = store.load()?;
+        if rules.iter().any(|r| !r.valid()) {
+            return Err("invalid stored operation rule".into());
+        }
         if !scenario.profile.valid()
             || scenario.initial.keys().any(|p| !valid_path(p))
             || scenario.policy.rules.iter().any(|(c, _)| !c.valid())
@@ -70,12 +84,24 @@ impl ScenarioRunner {
         let mut trace = TraceCollector::default();
         let mut reports = Vec::new();
         let mut counters = Counters::default();
-        let mut session = SessionContext::default();
+        let mut session = SessionContext {
+            resources: Profile::default(),
+            commands: vec![],
+            turn: TurnContext::default(),
+            rules,
+            store,
+        };
         let session_id = Identity {
             session: 1,
             ..Identity::default()
         };
         trace.record(&session_id, EventKind::SessionStarted);
+        if !session.rules.is_empty() {
+            trace.record(
+                &session_id,
+                EventKind::PersistentRulesLoaded(session.rules.clone()),
+            );
+        }
         for (turn_index, calls) in scenario.turns.iter().enumerate() {
             let turn_id = Identity {
                 session: 1,
@@ -160,6 +186,7 @@ impl ScenarioRunner {
             &session_id,
             EventKind::SessionEnded {
                 expired_resources: session.resources,
+                expired_commands: session.commands.len(),
             },
         );
         Ok(RunReport {
@@ -241,7 +268,42 @@ fn admit(
     if !call.command.valid() || !call.requested.valid() || !valid_fault(call) {
         return Err(Outcome::InvalidInput);
     }
-    let policy = scenario.policy.evaluate(&call.command);
+    let policy = if turn.rules.is_empty() {
+        scenario.policy.evaluate(&call.command)
+    } else {
+        let explicit = scenario
+            .policy
+            .rules
+            .iter()
+            .filter(|(command, _)| command == &call.command)
+            .map(|(_, decision)| *decision)
+            .max();
+        let mut combined = PolicyDecision::Allow;
+        for (index, operation) in call.command.operations.iter().enumerate() {
+            let matched: Vec<_> = turn
+                .rules
+                .iter()
+                .filter(|r| r.cwd == call.command.cwd && r.operation == *operation)
+                .cloned()
+                .collect();
+            let rule_decision = matched.iter().map(|r| r.decision).max();
+            let decision = match (explicit, rule_decision) {
+                (Some(a), Some(b)) => a.max(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => scenario.policy.default,
+            };
+            trace.record(
+                id,
+                EventKind::OperationPolicyChecked {
+                    index,
+                    matched,
+                    decision,
+                },
+            );
+            combined = combined.max(decision);
+        }
+        combined
+    };
     trace.record(id, EventKind::PolicyEvaluated(policy));
     if policy == PolicyDecision::Forbidden {
         return Err(Outcome::PolicyDenied);
@@ -255,8 +317,24 @@ fn admit(
             turn: turn.turn.resources.clone(),
         },
     );
-    let command_covered =
-        policy == PolicyDecision::Allow || turn.turn.commands.contains(&call.command);
+    let key = CommandApprovalKey::for_call(call);
+    let source = if policy == PolicyDecision::Allow {
+        CommandApprovalSource::Policy
+    } else if turn.turn.commands.contains(&key) {
+        CommandApprovalSource::Turn
+    } else if turn.commands.contains(&key) {
+        CommandApprovalSource::Session
+    } else {
+        CommandApprovalSource::Missing
+    };
+    let command_covered = source != CommandApprovalSource::Missing;
+    trace.record(
+        id,
+        EventKind::CommandAuthorizationChecked {
+            key: key.clone(),
+            source,
+        },
+    );
     let resources_covered = effective.covers(&call.requested);
     trace.record(
         id,
@@ -277,24 +355,63 @@ fn admit(
     let reply = scenario
         .reviewer
         .iter()
-        .find(|r| r.command == call.command && r.requested == call.requested)
+        .find(|r| {
+            r.command == call.command && Profile::default().merged(&r.requested) == key.requested
+        })
         .ok_or(Outcome::ReviewerMissing)?;
     trace.record(id, EventKind::ApprovalDecided(reply.decision.clone()));
-    match &reply.decision {
-        ApprovalDecision::Deny => Err(Outcome::ApprovalDenied),
-        ApprovalDecision::ApproveTurn(grant) | ApprovalDecision::ApproveSessionResources(grant) => {
+    match reply.decision.grant() {
+        None => Err(Outcome::ApprovalDenied),
+        Some((grant, resource_scope, command_scope)) => {
             if !grant.valid() || !call.requested.covers(grant) {
                 return Err(Outcome::InvalidGrant);
             }
-            if matches!(reply.decision, ApprovalDecision::ApproveSessionResources(_)) {
+            if let ApprovalDecision::ApprovePersistent { rules, .. } = &reply.decision {
+                if rules.is_empty()
+                    || rules.iter().any(|rule| {
+                        !rule.valid()
+                            || rule.decision != PolicyDecision::Allow
+                            || rule.cwd != call.command.cwd
+                            || !call.command.operations.contains(&rule.operation)
+                    })
+                {
+                    return Err(Outcome::InvalidGrant);
+                }
+                let mut updated = turn.rules.clone();
+                for rule in rules {
+                    if !updated.contains(rule) {
+                        updated.push(rule.clone());
+                    }
+                }
+                if let Err(detail) = turn.store.save(&updated) {
+                    trace.record(id, EventKind::PersistentRuleSaveFailed(detail));
+                    return Err(Outcome::RuleSaveFailed);
+                }
+                turn.rules = updated;
+                trace.record(id, EventKind::PersistentRulesSaved(rules.clone()));
+            }
+            if resource_scope == GrantScope::Session {
                 turn.resources = turn.resources.merged(grant);
                 trace.record(id, EventKind::SessionResourcesStored(grant.clone()));
             } else {
                 turn.turn.resources = turn.turn.resources.merged(grant);
                 trace.record(id, EventKind::GrantStored(grant.clone()));
             }
-            if policy == PolicyDecision::Prompt && !turn.turn.commands.contains(&call.command) {
-                turn.turn.commands.push(call.command.clone());
+            if policy == PolicyDecision::Prompt {
+                let commands = match command_scope {
+                    GrantScope::Turn => &mut turn.turn.commands,
+                    GrantScope::Session => &mut turn.commands,
+                };
+                if !commands.contains(&key) {
+                    commands.push(key.clone());
+                    trace.record(
+                        id,
+                        EventKind::CommandApprovalStored {
+                            key,
+                            scope: command_scope,
+                        },
+                    );
+                }
             }
             // A reviewer may grant a subset. Execution still enforces that subset.
             Ok(turn.effective(&scenario.profile))

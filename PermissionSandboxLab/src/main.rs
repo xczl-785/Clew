@@ -18,13 +18,16 @@ fn main() {
     let scenario = match args.first().map(String::as_str).unwrap_or("turn-grants") {
         "turn-grants" => scenarios::turn_grants(),
         "session-grants" => scenarios::session_grants(),
+        "command-session" => scenarios::command_session(),
+        "persistent-save" => scenarios::persistent_save(),
+        "persistent-reload" => scenarios::persistent_reload(),
         "partial-failure" => scenarios::partial_failure(),
         "recovery" => scenarios::verified_recovery(),
         "recovery-bad-artifact" => scenarios::bad_artifact(),
         "recovery-disk-full" => scenarios::disk_full(),
         "--help" | "-h" => {
             println!(
-                "cargo run --offline -- [turn-grants|session-grants|partial-failure|recovery|recovery-bad-artifact|recovery-disk-full]"
+                "cargo run --offline -- [turn-grants|session-grants|command-session|persistent-save|persistent-reload|partial-failure|recovery|recovery-bad-artifact|recovery-disk-full]"
             );
             return;
         }
@@ -33,7 +36,20 @@ fn main() {
             std::process::exit(2);
         }
     };
-    match ScenarioRunner.run(&scenario) {
+    let result = if matches!(
+        args.first().map(String::as_str),
+        Some("persistent-save" | "persistent-reload")
+    ) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".lab/operation.rules");
+        println!("Lab rule file: {}", path.display());
+        ScenarioRunner.run_with_rule_store(
+            &scenario,
+            &mut permission_sandbox_lab::rule_store::FileRuleStore(path),
+        )
+    } else {
+        ScenarioRunner.run(&scenario)
+    };
+    match result {
         Ok(report) => {
             println!("Scenario: {}\n{}", scenario.name, report.trace());
             for call in &report.calls {

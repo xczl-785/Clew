@@ -93,11 +93,29 @@ impl Command {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PolicyDecision {
     Allow,
     Prompt,
     Forbidden,
+}
+
+/// An exact rule for one structured operation in a working directory, not a shell prefix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperationRule {
+    pub cwd: String,
+    pub operation: Operation,
+    pub decision: PolicyDecision,
+}
+
+impl OperationRule {
+    pub fn valid(&self) -> bool {
+        Command {
+            cwd: self.cwd.clone(),
+            operations: vec![self.operation.clone()],
+        }
+        .valid()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -142,10 +160,71 @@ pub enum ApprovalPolicy {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApprovalDecision {
+    ApprovePersistent {
+        rules: Vec<OperationRule>,
+        resources: Profile,
+        resource_scope: GrantScope,
+    },
+    Approve {
+        resources: Profile,
+        resource_scope: GrantScope,
+        command_scope: GrantScope,
+    },
     ApproveTurn(Profile),
     /// Resource authority lasts for the Session; Prompt command approval remains Turn-scoped.
     ApproveSessionResources(Profile),
     Deny,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrantScope {
+    Turn,
+    Session,
+}
+
+impl ApprovalDecision {
+    pub(crate) fn grant(&self) -> Option<(&Profile, GrantScope, GrantScope)> {
+        match self {
+            Self::ApprovePersistent {
+                resources,
+                resource_scope,
+                ..
+            } => Some((resources, *resource_scope, GrantScope::Turn)),
+            Self::Deny => None,
+            Self::ApproveTurn(resources) => Some((resources, GrantScope::Turn, GrantScope::Turn)),
+            Self::ApproveSessionResources(resources) => {
+                Some((resources, GrantScope::Session, GrantScope::Turn))
+            }
+            Self::Approve {
+                resources,
+                resource_scope,
+                command_scope,
+            } => Some((resources, *resource_scope, *command_scope)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandApprovalKey {
+    pub command: Command,
+    pub requested: Profile,
+}
+
+impl CommandApprovalKey {
+    pub fn for_call(call: &Call) -> Self {
+        Self {
+            command: call.command.clone(),
+            requested: Profile::default().merged(&call.requested),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandApprovalSource {
+    Policy,
+    Turn,
+    Session,
+    Missing,
 }
 
 #[derive(Clone, Debug)]
@@ -251,6 +330,7 @@ pub enum RecoveryStop {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    RuleSaveFailed,
     Success,
     InvalidInput,
     PolicyDenied,
@@ -265,9 +345,18 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
+    PersistentRulesLoaded(Vec<OperationRule>),
+    PersistentRulesSaved(Vec<OperationRule>),
+    PersistentRuleSaveFailed(String),
+    OperationPolicyChecked {
+        index: usize,
+        matched: Vec<OperationRule>,
+        decision: PolicyDecision,
+    },
     SessionStarted,
     SessionEnded {
         expired_resources: Profile,
+        expired_commands: usize,
     },
     TurnStarted,
     CallReceived {
@@ -281,6 +370,14 @@ pub enum EventKind {
         resources_covered: bool,
     },
     ApprovalRequested,
+    CommandAuthorizationChecked {
+        key: CommandApprovalKey,
+        source: CommandApprovalSource,
+    },
+    CommandApprovalStored {
+        key: CommandApprovalKey,
+        scope: GrantScope,
+    },
     ApprovalDecided(ApprovalDecision),
     GrantStored(Profile),
     SessionResourcesStored(Profile),
@@ -361,8 +458,9 @@ pub struct RunReport {
 
 impl RunReport {
     pub fn trace(&self) -> String {
-        let mut text =
-            String::from("SIMULATION: no host operations; process IDs below are simulated.\n");
+        let mut text = String::from(
+            "SIMULATION: command operations and process IDs are simulated; explicit rule-store I/O is separate.\n",
+        );
         for event in &self.events {
             let id = &event.identity;
             let optional =

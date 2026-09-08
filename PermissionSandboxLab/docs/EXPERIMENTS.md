@@ -1,5 +1,25 @@
 # 场景与证据
 
+## 持久规则切片（2026-09-08）
+
+当前 45 个测试通过（新增 [persistent.rs](../tests/persistent.rs) 七项），fmt、Clippy 通过，九个 CLI 场景已运行。第一条重载测试在尚未保存规则时返回 ReviewerMissing，而预期 Success；实现保存/加载后通过。
+
+- [首次保存](evidence/persistent-save.txt)：审批 → PersistentRulesSaved → 执行成功。
+- [新进程重载](evidence/persistent-reload.txt)：PersistentRulesLoaded → A 命中 Allow，无审批；A+B 的 B 未匹配、默认 Prompt，预设拒绝，整条请求无 Attempt。
+- 测试覆盖单项匹配与组合最严格结果、cwd/内容变化、Forbidden、保存失败不生效、拒绝无关/空规则、真实文件重载但资源授权不继承、五类操作及任意字节往返、文件替换和损坏格式拒绝。
+
+宿主 I/O 只用于规则文件和测试独立临时文件；实际命令仍完全模拟，不作为真实沙箱证据。`.lab/operation.rules` 已生成并被 Git 忽略，重复运行 save 会命中现有规则而非重新询问。
+
+## 命令批准 Session 切片（2026-09-08）
+
+当前 38 个测试通过（新增 [command_session.rs](../tests/command_session.rs) 的六项测试），fmt、Clippy 与差异检查通过，七个 CLI 场景已运行并同步 trace。
+
+[command-session trace](evidence/command-session.txt)：C1 Missing 后获批；跨轮 C2 Session 命中、无审批；C3 仅扩大显式资源申请后 Missing，预设审批拒绝，无 Attempt。SessionEnded 记录资源与命令批准失效。
+
+测试覆盖同键跨轮、cwd/操作/申请变化（含空申请）、资源顺序去重与原因/故障无关、两种混合时效、部分资源批准、新 Session/Never 和 Forbidden。扩大申请但资源已由默认 Profile 覆盖时，仍验证命令重新审批。首次测试在尚无 Session 命令存储时因第二次出现 approval=2 而失败，实现后通过。
+
+以下记录保留各切片阶段语境；命令 Session 缓存现已实现，持久规则与内部重试尚未实现。
+
 ## Session 资源授权切片（2026-09-08）
 
 当前总计 32 个测试通过，fmt 与 Clippy 通过；六个 CLI 场景已运行，旧证据同步增加 Session 和权限来源事件。

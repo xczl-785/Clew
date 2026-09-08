@@ -1,5 +1,86 @@
 use crate::model::*;
 
+pub fn persistent_save() -> Scenario {
+    let operation = Operation::Write("/workspace/a".into(), b"saved".to_vec());
+    let call = Call::new(Command::new(vec![operation.clone()]));
+    Scenario {
+        name: "persistent-save".into(),
+        policy: ExecPolicy {
+            default: PolicyDecision::Prompt,
+            rules: vec![],
+        },
+        reviewer: vec![ReviewRule {
+            command: call.command.clone(),
+            requested: Profile::default(),
+            decision: ApprovalDecision::ApprovePersistent {
+                rules: vec![OperationRule {
+                    cwd: call.command.cwd.clone(),
+                    operation,
+                    decision: PolicyDecision::Allow,
+                }],
+                resources: Profile::default(),
+                resource_scope: GrantScope::Turn,
+            },
+        }],
+        turns: vec![vec![call]],
+        ..Scenario::default()
+    }
+}
+
+pub fn persistent_reload() -> Scenario {
+    let mut scenario = persistent_save();
+    scenario.name = "persistent-reload".into();
+    let mut combined = scenario.turns[0][0].clone();
+    combined
+        .command
+        .operations
+        .push(Operation::Write("/workspace/b".into(), b"new".to_vec()));
+    scenario.reviewer = vec![ReviewRule {
+        command: combined.command.clone(),
+        requested: Profile::default(),
+        decision: ApprovalDecision::Deny,
+    }];
+    scenario.turns[0].push(combined);
+    scenario
+}
+
+pub fn command_session() -> Scenario {
+    let mut call = Call::new(Command::new(vec![Operation::Write(
+        "/data/a".into(),
+        b"saved".to_vec(),
+    )]));
+    call.requested = Profile::writable("/data");
+    call.reason = "approve this command and resources for the session".into();
+    let mut changed = call.clone();
+    changed.requested.write.push("/other".into());
+    changed.reason = "same command with a broader explicit request".into();
+    Scenario {
+        name: "command-session".into(),
+        policy: ExecPolicy {
+            default: PolicyDecision::Prompt,
+            rules: vec![],
+        },
+        reviewer: vec![
+            ReviewRule {
+                command: call.command.clone(),
+                requested: call.requested.clone(),
+                decision: ApprovalDecision::Approve {
+                    resources: call.requested.clone(),
+                    resource_scope: GrantScope::Session,
+                    command_scope: GrantScope::Session,
+                },
+            },
+            ReviewRule {
+                command: changed.command.clone(),
+                requested: changed.requested.clone(),
+                decision: ApprovalDecision::Deny,
+            },
+        ],
+        turns: vec![vec![call.clone()], vec![call, changed]],
+        ..Scenario::default()
+    }
+}
+
 pub fn session_grants() -> Scenario {
     let mut first = Call::new(Command::new(vec![Operation::Write(
         "/data/a".into(),

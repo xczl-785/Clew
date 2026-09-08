@@ -76,6 +76,12 @@ TraceCollector 只按顺序收集事实，不能批准、执行或触发重试�
 
 ## 必须保持的约束
 
+持久规则已实现：OperationRule 为 cwd + 单个完整 Operation + decision，按操作逐项匹配，未匹配使用 ExecPolicy.default，汇总取 Forbidden > Prompt > Allow。既有完整 Command 显式规则仍有效：它代替该请求的默认策略，并与匹配到的操作规则取严格结果。操作逐项检查发生在准入阶段，不是先执行 A 再决定 B。
+
+ApprovePersistent 只可保存本次命令中实际出现、cwd 一致的非空 Allow 操作规则；它同时批准当前完整请求的 Turn 命令键，资源另选 Turn/Session 范围。RuleStore.save 成功后才更新运行态规则与授权；失败返回 RuleSaveFailed，无 Attempt。已有规则中的 Prompt/Forbidden 可加载并参与聚合，不能被追加 Allow 覆盖。FileRuleStore 只序列化规则，不保存资源或缓存，加载损坏文件返回配置错误。其内容格式是实验格式，不是 Codex prefix_rule 语法。真实 Codex 的沙箱选择差异见 CODEX_PERSISTENT_RULES.md，尚未实现。
+
+命令 Session 扩展已实现：两级命令缓存均保存 CommandApprovalKey（完整 Command + 排序去重后的显式 requested）；资源申请变化，包括变为空申请，均形成不同键。ScriptedReviewer 的资源列表也按排序去重后匹配。`Approve` 分别指定 resource_scope/command_scope，`grant()` 将旧答复转换为同一内部处理形式。两类批准分别存储，有效资源权限仍只由 Profile 与资源授权合成。该定义更新此前仅按 cwd/操作匹配命令、剧本受资源列表顺序影响的首版描述。
+
 Session 资源扩展已实现：SessionContext 在一次 run 内持有资源，内部 TurnContext 每轮重建。`effective` 统一合成默认 Profile、Session 资源和 Turn 资源，准入与恢复核验共用。ApproveTurn 维持旧语义；ApproveSessionResources 将资源存入 Session，但 Prompt 命令仍只批准本 Turn。Session 不是持久 Thread，新的 run 不恢复旧授权；文件通过 initial 单独传递。上述实现更新此前首版仅支持 Turn 的描述，具体来源与后续差异见 CODEX_AUTHORIZATION.md。
 
 - 资源 PermissionProfile、命令 ExecPolicy、审批制度 ApprovalPolicy 与具体审批决定分别建模。

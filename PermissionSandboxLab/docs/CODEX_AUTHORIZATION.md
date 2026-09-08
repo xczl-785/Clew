@@ -8,8 +8,8 @@
 
 | 对象 | Codex 保存与匹配方式 | 实验现状 |
 | --- | --- | --- |
-| 资源授权 | request_permissions 的答复带 permissions 与 Turn/Session scope，按 environment_id 写入对应状态 | 只有 Turn；单一虚拟环境，正向读写范围与网络开关 |
-| 工具动作批准 | SessionServices.tool_approvals 保存工具生成的缓存键；全部键命中 ApprovedForSession 才跳过询问 | Prompt 命令按 cwd 和完整操作列表在 Turn 内复用 |
+| 资源授权 | request_permissions 的答复带 permissions 与 Turn/Session scope，按 environment_id 写入对应状态 | 已支持 Turn/Session；单一虚拟环境，正向读写范围与网络开关 |
+| 工具动作批准 | SessionServices.tool_approvals 保存工具生成的缓存键；全部键命中 ApprovedForSession 才跳过询问 | Prompt 命令按完整 Command 与规范化显式资源申请在 Turn/Session 内复用 |
 
 资源授权跨 Turn 有效，不意味着任何命令都免审批；工具动作批准命中也不等于修改默认 Profile。
 
@@ -66,3 +66,21 @@
 验收对照：跨 Turn 使用同一资源；换命令仍可使用资源但 Prompt 独立审批；扩大目录范围不能复用；Turn 与 Session 混合授权在换轮后分别失效/保留；新 Session 保留文件却无旧授权；已有资源授权时 Forbidden 仍无 Attempt。
 
 源码对照产生的后续实践项：动作批准 Session 缓存及匹配字段、持久规则保存与重载、环境隔离、异步迟到答复、拒绝路径与权限求交集、内部 Attempt 重试。它们分别建立切片，不将未模拟的能力描述为已支持。
+
+## 命令批准 Session 缓存：已实现语义
+
+用户要求加快动作并继续遵循 WORKFLOW。复用已确认的资源/命令独立判定、运行态生命周期和 Forbidden 优先级；不重复复核这些设计。
+
+建议教学匹配键为完整 Command（cwd 与全部操作）加规范化后的显式 requested Profile。命令批准和资源授权分别选择 Turn/Session 时效。CallId、原因文字与故障注入不属于命令权限键；单一虚拟环境中不添加尚未模拟的环境、TTY 或执行方式字段。资源列表排序去重后比较，避免纯顺序差异导致重批。Turn 与 Session 命令缓存采用同一匹配定义，避免轮内规则比跨轮规则更宽松。
+
+这里有一项需要学习者表达的新增控制语义：命令与 cwd 不变，但显式资源申请改变（包括从有申请改为空申请），即使资源已经覆盖，是否仍视为不同的动作审批请求？建议视为不同；Codex ExecCommand 的缓存键包含 additional_permissions，本实验拟保持这种保守的上下文匹配边界。具体协议与资源合成顺序仍不宣称是 Codex 原样实现。
+
+轻量审查与准备的验收矩阵：
+
+- 正常：T1 批准 Session 命令，T2 同键跳过命令审批；资源权限照常单独检查。
+- 失败：缓存未命中时仍走 ApprovalPolicy/Reviewer；拒绝或 Never 不产生 Attempt。
+- 边界：cwd、操作内容、申请范围变化应依确定的匹配语义重新检查；新 Session 不复用；Forbidden 始终先拒绝。
+- 两种混合时效：Session 命令加 Turn 资源，在 T2 仍可能因资源不足失败/申请；Turn 命令加 Session 资源，在 T2 仍需命令审批。
+- trace 显示命令命中来源（策略、Turn、Session、未命中）、缓存键与失效范围。
+
+学习者已表达申请变化需再申请，并在确认批准后命令/资源分别存储、执行时合成后要求实现。上述方案已落实，38 项测试与七个场景证据见 EXPERIMENTS。先前待表达的说明保留为设计依据；当前无待确认的匹配语义。新 `Approve` 答复分开指定两类时效，旧答复保留兼容语义；资源申请排序去重同时用于缓存及剧本匹配。

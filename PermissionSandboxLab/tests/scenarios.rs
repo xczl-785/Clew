@@ -41,6 +41,7 @@ fn default_write_has_ordered_events_and_real_virtual_mutation() {
             EventKind::CallReceived { .. },
             EventKind::PolicyEvaluated(PolicyDecision::Allow),
             EventKind::ResourceAuthority { .. },
+            EventKind::CommandAuthorizationChecked { .. },
             EventKind::AuthorizationChecked { .. },
             EventKind::EffectivePermissions(_),
             EventKind::AttemptStarted,

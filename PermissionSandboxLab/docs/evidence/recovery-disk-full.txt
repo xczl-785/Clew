@@ -1,21 +1,22 @@
 Scenario: recovery-disk-full
-SIMULATION: no host operations; process IDs below are simulated.
+SIMULATION: command operations and process IDs are simulated; explicit rule-store I/O is separate.
 001 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionStarted
 002 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnStarted
 003 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CallReceived { command: Command { cwd: "/workspace", operations: [Append("/workspace/log", [101, 110, 116, 114, 121, 10]), Write("/workspace/data", [99, 111, 109, 112, 108, 101, 116, 101]), Copy { from: "/workspace/data", to: "/outside/data" }] }, requested: Profile { read: [], write: [], network: false }, reason: "" }
 004 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- PolicyEvaluated(Allow)
 005 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- ResourceAuthority { default: Profile { read: [], write: ["/workspace", "/outside"], network: false }, session: Profile { read: [], write: [], network: false }, turn: Profile { read: [], write: [], network: false } }
-006 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
-007 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/outside", "/workspace"], network: false })
-008 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=- AttemptStarted
-009 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 SimulatedProcessSpawned
-010 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
-011 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 1, output: None }
-012 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationFailed { index: 2, outcome: ExecutionFailed, detail: "injected disk-full; target may be partial" }
-013 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ResultReturned(ExecutionFailed)
-014 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 RecoveryStopped(NotResourceDenial)
-015 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
-016 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionEnded { expired_resources: Profile { read: [], write: [], network: false } }
+006 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- CommandAuthorizationChecked { key: CommandApprovalKey { command: Command { cwd: "/workspace", operations: [Append("/workspace/log", [101, 110, 116, 114, 121, 10]), Write("/workspace/data", [99, 111, 109, 112, 108, 101, 116, 101]), Copy { from: "/workspace/data", to: "/outside/data" }] }, requested: Profile { read: [], write: [], network: false } }, source: Policy }
+007 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- AuthorizationChecked { command_covered: true, resources_covered: true }
+008 S1 T1 C1 recovery-of=- approval=- attempt=- sim-process=- EffectivePermissions(Profile { read: [], write: ["/outside", "/workspace"], network: false })
+009 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=- AttemptStarted
+010 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 SimulatedProcessSpawned
+011 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 0, output: None }
+012 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationCompleted { index: 1, output: None }
+013 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 OperationFailed { index: 2, outcome: ExecutionFailed, detail: "injected disk-full; target may be partial" }
+014 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 ResultReturned(ExecutionFailed)
+015 S1 T1 C1 recovery-of=- approval=- attempt=1 sim-process=1 RecoveryStopped(NotResourceDenial)
+016 S1 T1 C- recovery-of=- approval=- attempt=- sim-process=- TurnEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
+017 S1 T0 C- recovery-of=- approval=- attempt=- sim-process=- SessionEnded { expired_resources: Profile { read: [], write: [], network: false }, expired_commands: 0 }
 
 Call Some(1): ExecutionFailed, failed operation: Some(2)
   before:

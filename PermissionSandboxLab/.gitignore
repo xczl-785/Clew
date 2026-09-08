@@ -1,4 +1,5 @@
 /target/
+/.lab/
 /.env
 /.env.*
 !/.env.example
