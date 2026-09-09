@@ -2,9 +2,13 @@
 
 本文件索引当前实现的测试与已有模拟 trace，不安排下一切片；推进状态只看 [STATUS](STATUS.md)。历史阶段计数、TDD 首次失败与验收准备保留在 [历史入口](history/README.md)。
 
-## 本轮验证（2026-09-08）
+## 当前验证（2026-09-09）
 
-`cargo test --offline`：45 个集成测试全部通过。`cargo run --offline --example custom_scenario`：六组对照断言通过，不计入集成测试数。已执行 cargo fmt，格式检查与 `cargo clippy --offline --all-targets -- -D warnings` 通过。
+`cargo test --offline`：52 个集成测试全部通过，fmt 与全目标 Clippy 通过。配置入口的首条测试在旧 CLI 上因 unknown scenario（传入配置路径）失败，接入加载后通过。
+
+新增 [configuration.rs](../tests/configuration.rs) 五项测试与 [config_cli.rs](../tests/config_cli.rs) 一项：覆盖九个场景迁移对照、全操作/任意字节、错误配置、规则与审批键、初始化不覆盖、真实 CLI 改配置改变结果。迁移对照仅将旧批准简写展开为等价的显式时效，再逐一比较完整报告。
+
+原六组 Copy 示例移入 [custom_scenario.rs](../tests/custom_scenario.rs)，作为一项循环对照测试。普通运行不执行断言。其余 45 项覆盖保持如下：
 
 | 测试文件 | 数量 | 主要断言 |
 | --- | --- | --- |
@@ -14,7 +18,7 @@
 | [command_session.rs](../tests/command_session.rs) | 6 | 完整审批键跨轮复用、cwd/操作/申请变化、顺序去重、混合时效、部分资源批准、新 Session 与 Forbidden |
 | [persistent.rs](../tests/persistent.rs) | 7 | 新 Session 重载、组合逐项准入、严格匹配、保存失败不生效、无关/空规则拒绝、文件重载不继承资源、格式往返与损坏拒绝 |
 
-测试按结构化结果、事件、身份与文件字节断言；不是重放证据文本。更多解释见 [CUSTOM_SCENARIOS](CUSTOM_SCENARIOS.md)。自定义示例以新路径执行 Copy，分别得到 Success、SandboxDenied、Success、ReviewerMissing、ApprovalDisabled、PolicyDenied；后三项没有 Attempt。
+测试按结构化结果、事件、身份与文件字节断言；不是重放证据文本。更多解释见 [CUSTOM_SCENARIOS](CUSTOM_SCENARIOS.md)。自定义回归测试以新路径执行 Copy，分别得到 Success、SandboxDenied、Success、ReviewerMissing、ApprovalDisabled、PolicyDenied；后三项没有 Attempt。
 
 ## 已有 CLI trace
 
@@ -32,7 +36,7 @@
 | [persistent-save](evidence/persistent-save.txt) | 首次审批、保存成功、执行 |
 | [persistent-reload](evidence/persistent-reload.txt) | 新进程重载；A 允许，A+B 中 B 默认 Prompt，被拒绝后整条无 Attempt |
 
-持久演示从本工程运行 save 再运行 reload，写入已忽略的 `.lab/operation.rules`。已有规则时 save 会命中而不重复审批，因此不能把重复运行当作首次保存证据。测试使用独立临时文件验证存储。
+持久演示从本工程运行 configs/persistent-save.toml 再运行 configs/persistent-reload.toml，写入已忽略的 `.lab/operation.rules`。已有规则时 save 会命中而不重复审批，因此不能把重复运行当作首次保存证据。测试使用独立临时文件验证存储。
 
 ## 证据边界
 

@@ -1,0 +1,36 @@
+# 可直接修改输入；运行时不包含结果断言。详见 docs/CONFIGURATION.md。
+version = 1
+name = "command-session"
+approval_policy = "on_request"
+
+[profile]
+write = ["/workspace"]
+
+[policy]
+default = "prompt"
+
+[commands.save]
+operations = [
+  { op = "write", path = "/data/a", content = "saved" },
+]
+
+[[turns]]
+calls = [
+  { command = "save", requested = { write = ["/data"] }, reason = "approve this command and resources for the session" },
+]
+
+[[turns]]
+calls = [
+  { command = "save", requested = { write = ["/data"] }, reason = "approve this command and resources for the session" },
+  { command = "save", requested = { write = ["/data", "/other"] }, reason = "same command with a broader explicit request" },
+]
+
+[[reviewers]]
+command = "save"
+requested = { write = ["/data"] }
+answer = { decision = "approve", resources = { write = ["/data"] }, resource_scope = "session", command_scope = "session" }
+
+[[reviewers]]
+command = "save"
+requested = { write = ["/data", "/other"] }
+answer = { decision = "deny" }

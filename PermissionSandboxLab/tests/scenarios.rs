@@ -1,3 +1,5 @@
+#[path = "support/scenarios.rs"]
+mod scenarios;
 use permission_sandbox_lab::*;
 
 fn write(path: &str) -> Command {

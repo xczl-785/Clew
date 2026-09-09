@@ -16,7 +16,8 @@ fn within(path: &str, root: &str) -> bool {
     path == root || root == "/" || path.strip_prefix(root).is_some_and(|s| s.starts_with('/'))
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Profile {
     pub read: Vec<String>,
     pub write: Vec<String>,
@@ -93,7 +94,8 @@ impl Command {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PolicyDecision {
     Allow,
     Prompt,
@@ -152,7 +154,8 @@ impl ExecPolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ApprovalPolicy {
     OnRequest,
     Never,
@@ -176,7 +179,8 @@ pub enum ApprovalDecision {
     Deny,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GrantScope {
     Turn,
     Session,

@@ -1,0 +1,22 @@
+# 可直接修改输入；运行时不包含结果断言。详见 docs/CONFIGURATION.md。
+version = 1
+name = "partial-failure"
+approval_policy = "on_request"
+
+[profile]
+write = ["/workspace"]
+
+[policy]
+default = "allow"
+
+[commands.report]
+operations = [
+  { op = "append", path = "/workspace/log", content = "entry\n" },
+  { op = "write", path = "/workspace/data", content = "complete" },
+  { op = "copy", from = "/workspace/data", to = "/outside/data" },
+]
+
+[[turns]]
+calls = [
+  { command = "report" },
+]

@@ -1,0 +1,38 @@
+# 可直接修改输入；运行时不包含结果断言。详见 docs/CONFIGURATION.md。
+version = 1
+name = "recovery-disk-full"
+approval_policy = "on_request"
+
+[profile]
+write = ["/workspace", "/outside"]
+
+[policy]
+default = "allow"
+
+[commands.report]
+operations = [
+  { op = "append", path = "/workspace/log", content = "entry\n" },
+  { op = "write", path = "/workspace/data", content = "complete" },
+  { op = "copy", from = "/workspace/data", to = "/outside/data" },
+]
+
+[commands.continue_copy]
+operations = [
+  { op = "copy", from = "/workspace/data", to = "/outside/data" },
+]
+
+[[turns]]
+calls = [
+  { command = "report", fault = { kind = "partial_write", operation = 3, bytes = 3 } },
+]
+
+[[reviewers]]
+command = "continue_copy"
+requested = { write = ["/outside"] }
+answer = { decision = "approve", resources = { write = ["/outside"] }, resource_scope = "turn", command_scope = "turn" }
+
+[[recovery]]
+command = "report"
+checks = [{ path = "/workspace/data", content = "complete" }]
+requested = { write = ["/outside"] }
+reason = "source bytes verified; request permission for unfinished copy"

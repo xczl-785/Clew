@@ -1,7 +1,8 @@
-//! Executable documentation: new inputs, the existing unmodified runtime.
+//! Regression coverage for independent inputs and policy variations.
 use permission_sandbox_lab::*;
 
-fn main() {
+#[test]
+fn custom_copy_configuration_matrix() {
     let source = "/custom-input/message";
     let target = "/custom-output/copied";
     let bytes = b"custom payload".to_vec();

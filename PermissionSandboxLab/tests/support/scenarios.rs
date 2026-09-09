@@ -1,4 +1,6 @@
-use crate::model::*;
+// Historical input fixtures used only to verify configuration migration.
+#![allow(dead_code)]
+use permission_sandbox_lab::*;
 
 pub fn persistent_save() -> Scenario {
     let operation = Operation::Write("/workspace/a".into(), b"saved".to_vec());

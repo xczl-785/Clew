@@ -2,6 +2,12 @@
 
 本文依据已确认的实验语义和当前源码说明实际行为，不记录下一切片。工作状态见 [STATUS](STATUS.md)，证据见 [EXPERIMENTS](EXPERIMENTS.md)。早期设计、提案与答疑保留在 [历史入口](history/README.md)，不作为当前运行说明。
 
+## 配置入口
+
+CLI 读取 UTF-8 TOML，加载层检查字段、路径、引用和范围，将命名命令展开成已有 Scenario。默认 Profile、ExecPolicy.default 与 ApprovalPolicy 必须显式配置；未知字段不静默忽略。--init 只创建新配置，--check 只校验，不启动运行器或规则存储。配置语法见 [CONFIGURATION](CONFIGURATION.md)。固定演示位于 configs，历史测试构造函数位于 tests/support，不再从运行库导出。
+
+配置中的故障/规则步骤从 1 开始，转换后沿用核心的 0 起始下标。配置层拒绝重复审批键和越权答复等配置错误；直接调用运行库的测试仍可构造非法答复以验证核心防御。恢复故障指向未来剩余序列，其最终适用性由运行器校验。
+
 ## 场景、运行器和观察
 
 ```mermaid
@@ -26,7 +32,7 @@ flowchart TD
 | ScenarioRunner | [runtime.rs](../src/runtime.rs)：轮次、准入、审批、逐操作执行、结果 |
 | 调用方恢复 | [recovery.rs](../src/recovery.rs)：结果返回后核验，再生成新 Call |
 | RuleStore | [rule_store.rs](../src/rule_store.rs)：只加载/保存持久操作规则 |
-| CLI / 测试 / 自定义示例 | 都调用同一个 ScenarioRunner；不各自实现另一套权限判定 |
+| CLI / 测试 | 都调用同一个 ScenarioRunner；不各自实现另一套权限判定 |
 
 运行器不读取 scenario.name 来决定权限结果。输入不包含“整条请求预期成功”等结果字段。审批答复和故障是模拟外部输入，测试期望在运行后的断言中。
 
@@ -99,12 +105,12 @@ ApprovePersistent 只能保存本次命令中确实出现、cwd 相同的非空 
 
 普通 run 使用临时 MemoryRuleStore；跨 run 持久复用需显式传入存储。FileRuleStore 只序列化规则，格式为版本头加十六进制字段；不是 Codex `.rules` 语法。文件不存在按空规则处理，损坏内容明确报错。保存采用同目录临时文件写完后替换，按单写入者使用，不提供并发更新锁。
 
-CLI 仅在 persistent-save/reload 使用本工程 `.lab/operation.rules`。存储宿主 I/O 与内存命令操作分开。
+CLI 根据 rule_store 使用本工程 `.lab/` 下的指定 .rules 文件；缺省使用内存存储，允许配置本次初始操作规则。磁盘存储与非空初始规则互斥，避免来源歧义。存储宿主 I/O 与内存命令操作分开。
 
 ## 范围和 Codex 差异
 
 支持 Read、Write、Append、Copy、Network 的结构化组合。虚拟路径是区分大小写的规范绝对路径，无符号链接、ACL、否定子路径、Windows 路径语义。Network 只返回模拟文本。
 
-没有任意 shell/程序执行、场景 JSON/TOML 输入、动态分析命令并自动申请、跨轮进程或真实安全隔离。持久规则文件已有解析器，不应笼统称为“完全没有配置解析”。
+已支持 TOML 场景输入与专用持久规则格式；没有任意 shell/程序执行、动态分析命令并自动申请、跨轮进程或真实安全隔离。
 
 实验中的 Allow 不改变模拟资源边界；当前 Codex 某些显式规则会影响执行方式，详见 [持久规则对照](CODEX_PERSISTENT_RULES.md)。本实验有调用方局部恢复，没有工具内部自动重试。完整 Codex 协议、环境隔离与源码测试覆盖并未复制。

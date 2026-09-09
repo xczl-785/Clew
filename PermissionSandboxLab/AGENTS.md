@@ -23,6 +23,8 @@
 
 ## 验证
 
-持久规则切片允许显式 FileRuleStore 使用宿主文件 I/O；CLI 固定写本工程 `.lab/operation.rules`（已忽略），测试只用独立临时文件。禁止把实验规则写入真实 Codex 配置。命令操作仍由内存文件表模拟；这不属于 M3 真实沙箱执行。
+配置切片允许读取用户指定的 UTF-8 TOML，并由 --init 创建新配置（不覆盖已有文件）。显式 FileRuleStore 使用宿主文件 I/O；CLI 按配置中的简单 .rules 文件名固定写本工程 `.lab/`（已忽略），不接受任意规则路径；测试只用独立临时文件。禁止把实验规则写入真实 Codex 配置。命令操作仍由内存文件表模拟；这不属于 M3 真实沙箱执行。
+
+日常输入放 configs 或已忽略的 config.local.toml；纯测试场景构造与断言放 tests，不重新加入主运行入口。配置字段见 docs/CONFIGURATION.md。
 
 行为修改使用 `cargo test --offline`，执行 `cargo fmt` 与 `cargo clippy --offline --all-targets -- -D warnings`。纯文档变更仅静态检查。启动和组合场景方法见 README；当前验证范围和下一动作只看 STATUS。所有命令在本工程目录执行。
