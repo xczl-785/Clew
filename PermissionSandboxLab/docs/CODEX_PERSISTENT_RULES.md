@@ -29,7 +29,7 @@ Session 缓存记录某次批准的匹配键，属于运行态。持久命令批
 - [sandboxing.rs:238](../../../codex/codex-rs/core/src/tools/sandboxing.rs) 的 `sandbox_override_for_first_attempt` 在存在拒绝读取限制时不覆盖沙箱；否则上述标记可选择首个 Attempt 绕过沙箱。
 - [orchestrator.rs:231](../../../codex/codex-rs/core/src/tools/orchestrator.rs) 还检查 owner network policy，并在编排时选择实际执行模式。
 
-后续应为“持久规则影响执行方式”建立单独的模拟切片，与拒绝读取及网络约束一起核对。当前阶段不擅自放宽实验资源边界，不将此差异永久排除，也不把普通资源 Profile 永久修改作为替代实现。
+“持久规则影响执行方式”保留为未模拟差异，不是 M3 前置任务。仅在用户另行选择该切片时再与拒绝读取及网络约束一起核对；不放宽当前实验资源边界，也不把普通资源 Profile 永久修改作为替代实现。
 
 ## 已阅读的测试断言
 
@@ -43,7 +43,7 @@ Session 缓存记录某次批准的匹配键，属于运行态。持久命令批
 
 ## 实验实现与已知差异
 
-学习者认可逐操作评估、未匹配走默认策略、组合取严格结果后，已实现规则保存/重载。OperationRule 精确匹配 cwd 与完整单个操作；这不是参数 token 前缀。ApprovePersistent 保存前验证规则属于当前命令，保存成功才更新运行态；文件格式带版本头，各字段十六进制编码，避免路径分隔符与任意字节歧义。FileRuleStore 采用同目录临时文件写完后替换，不实现并发写入者协调。45 项测试和九个运行场景见 EXPERIMENTS。
+学习者认可逐操作评估、未匹配走默认策略、组合取严格结果后，已实现规则保存/重载。OperationRule 精确匹配 cwd 与完整单个操作；这不是参数 token 前缀。ApprovePersistent 保存前验证规则属于当前命令，保存成功才更新运行态；文件格式带版本头，各字段十六进制编码，避免路径分隔符与任意字节歧义。FileRuleStore 采用同目录临时文件写完后替换，不实现并发写入者协调。当前测试数量与运行证据只由 EXPERIMENTS 维护。
 
 资源授权及 Session 缓存不会写入规则文件；没有复刻 Codex 的 Starlark、配置分层、shell 拆解或执行模式切换。
 
