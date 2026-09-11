@@ -55,4 +55,4 @@
 
 资源授权、命令批准均已支持独立 Turn/Session 时效；申请变化即改变命令审批键，即使已有资源足够也不复用旧键。Session 结束清除临时授权；持久规则另走文件保存与重载。实现语义见 [DESIGN](DESIGN.md)，验证见 [EXPERIMENTS](EXPERIMENTS.md)。
 
-环境隔离、异步迟到答复、拒绝子路径、权限求交集及工具内部 Attempt 重试仍未模拟；持久规则差异见 [CODEX_PERSISTENT_RULES](CODEX_PERSISTENT_RULES.md)。它们不是当前活动提案，恢复推进后由 STATUS 指定切片。已结束的设计表达与验收准备保留在 [历史入口](history/README.md)。
+环境隔离、异步迟到答复及权限求交集仍未模拟。当前已增加独立硬性资源禁令与自有契约的内部 Attempt 重试，但不等于完整复刻 Codex 的拒绝路径或重试策略；见 [M2 收尾](M2_CLOSEOUT.md)。持久规则差异见 [CODEX_PERSISTENT_RULES](CODEX_PERSISTENT_RULES.md)。已结束的设计表达与验收准备保留在 [历史入口](history/README.md)。

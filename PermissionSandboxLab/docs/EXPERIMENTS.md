@@ -4,6 +4,8 @@
 
 ## 当前验证（2026-09-11）
 
+M2 收尾重新运行完整归档配置，实际证据见 [m2-closeout-recovery.txt](evidence/m2-closeout-recovery.txt)，前置、预期、事件与文件结果对照见 [阶段验收](M2_CLOSEOUT.md)。原调用失败后新 Call 只复制，日志保持一条，源/目标均为 complete。M3 仅核对 CLI 版本与帮助入口，未执行真实沙箱观察。
+
 最新全套为 **66 项集成测试**，fmt 与全目标 Clippy 通过。execution_retry 共 14 项：在下述 10 项基础上新增首次部分写入（含零字节截断）、网络副作用但文件不变、只读前缀可重试、lost_result 返回 ExecutionUnknown 且不重放/不自动恢复。结果未知测试先因配置不支持故障而失败，实现后通过；观察者看到日志一次，控制层未收到操作完成事件，后续文件未生成。
 
 以下 62 项与 CLI trace 为前次验证记录，不代表最新总数。
