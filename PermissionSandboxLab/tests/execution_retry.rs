@@ -1,6 +1,63 @@
 use permission_sandbox_lab::{ScenarioRunner, config};
 
 #[test]
+fn lost_result_preserves_effects_and_returns_unknown_without_replay() {
+    let text = r#"
+version = 1
+approval_policy = "on_request"
+[profile]
+write = ["/workspace"]
+[policy]
+default = "allow"
+[commands.work]
+operations = [{op="append",path="/workspace/log",content="once"},{op="write",path="/workspace/later",content="later"}]
+[[turns]]
+calls = [{command="work",fault={kind="lost_result",operation=1},internal_retry={requested={write=["/archive"]},reason="retry"}}]
+"#;
+    let scenario = config::parse(text)
+        .expect("lost result fault must be configurable")
+        .scenario;
+    let r = ScenarioRunner.run(&scenario).unwrap();
+    assert_eq!(format!("{:?}", r.calls[0].outcome), "ExecutionUnknown");
+    assert_eq!(r.calls.len(), 1);
+    assert_eq!(r.calls[0].attempts.len(), 1);
+    assert_eq!(r.final_files["/workspace/log"], b"once");
+    assert!(!r.final_files.contains_key("/workspace/later"));
+    assert!(!r.trace().contains("ApprovalRequested"));
+    assert!(!r.trace().contains("InternalRetryRequested"));
+    assert!(
+        !r.events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::OperationCompleted { index: 0, .. }))
+    );
+    assert!(config::parse(&text.replace("operation=1", "operation=0")).is_err());
+    assert!(config::parse(&text.replace("operation=1", "operation=3")).is_err());
+    let mut denied = config::parse(text).unwrap().scenario;
+    denied.profile = Profile::default();
+    denied.turns[0][0].internal_retry = None;
+    let denied_report = ScenarioRunner.run(&denied).unwrap();
+    assert_eq!(denied_report.calls[0].outcome, Outcome::SandboxDenied);
+    assert!(denied_report.final_files.is_empty());
+
+    let mut unknown = config::parse(text).unwrap().scenario;
+    unknown.turns[0][0].internal_retry = None;
+    unknown.recovery.push(RecoveryRule {
+        command: unknown.turns[0][0].command.clone(),
+        checks: vec![ArtifactCheck {
+            path: "/workspace/log".into(),
+            expected: Some(b"once".to_vec()),
+        }],
+        requested: Profile::writable("/archive"),
+        reason: "must not continue unknown result automatically".into(),
+        fault: Fault::None,
+    });
+    let unknown_report = ScenarioRunner.run(&unknown).unwrap();
+    assert_eq!(unknown_report.calls[0].outcome, Outcome::ExecutionUnknown);
+    assert_eq!(unknown_report.calls.len(), 1);
+    assert!(!unknown_report.trace().contains("RecoverySubmitted"));
+}
+
+#[test]
 fn hard_denial_is_checked_before_approval_and_mutation() {
     let text = r#"
 version = 1
@@ -183,6 +240,62 @@ fn completed_append_prevents_whole_command_replay_even_if_bytes_would_match() {
     assert_eq!(r.final_files["/workspace/log"], b"once");
     assert!(r.trace().contains("completed side-effecting operations"));
     assert!(!r.trace().contains("ApprovalRequested"));
+}
+
+#[test]
+fn first_attempt_partial_write_returns_changed_target_without_retry() {
+    for bytes in [0, 3] {
+        let mut s = fixture();
+        s.profile = Profile::writable("/");
+        s.initial
+            .insert("/archive/report".into(), b"old report".to_vec());
+        s.turns[0][0].fault = Fault::PartialWrite {
+            operation: 0,
+            bytes,
+        };
+        let r = run(&s);
+        let call = &r.calls[0];
+        assert_eq!(call.outcome, Outcome::ExecutionFailed);
+        assert_eq!(call.failed_operation, Some(0));
+        assert_eq!(call.attempts.len(), 1);
+        assert_eq!(r.final_files["/archive/report"], b"complete"[..bytes]);
+        assert_eq!(call.attempts[0].after, r.final_files);
+        assert!(!r.trace().contains("ApprovalRequested"));
+        assert!(!r.trace().contains("InternalRetryRequested"));
+        assert!(!r.trace().contains("RecoverySubmitted"));
+    }
+}
+
+#[test]
+fn completed_network_blocks_retry_even_without_file_changes() {
+    let mut s = fixture();
+    s.profile.network = true;
+    s.turns[0][0]
+        .command
+        .operations
+        .insert(0, Operation::Network("example.invalid".into()));
+    let r = run(&s);
+    assert_eq!(r.calls[0].outcome, Outcome::SandboxDenied);
+    assert_eq!(r.calls[0].failed_operation, Some(1));
+    assert_eq!(r.calls[0].attempts.len(), 1);
+    assert_eq!(r.initial, r.final_files);
+    assert!(r.trace().contains("completed side-effecting operations"));
+    assert!(!r.trace().contains("ApprovalRequested"));
+}
+
+#[test]
+fn completed_read_allows_retry_when_no_side_effects_occurred() {
+    let mut s = fixture();
+    s.turns[0][0]
+        .command
+        .operations
+        .insert(0, Operation::Read("/workspace/report".into()));
+    s.reviewer[0].command = s.turns[0][0].command.clone();
+    let r = run(&s);
+    assert_eq!(r.calls[0].outcome, Outcome::Success);
+    assert_eq!(r.calls[0].attempts.len(), 2);
+    assert_eq!(r.calls[0].attempts[0].before, r.calls[0].attempts[0].after);
+    assert_eq!(r.final_files["/archive/report"], b"complete");
 }
 
 #[test]

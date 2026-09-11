@@ -40,6 +40,7 @@ fn explanation(outcome: &Outcome) -> &'static str {
         Outcome::ReviewerMissing => "需要审批，但没有匹配命令和申请的模拟答复",
         Outcome::SandboxDenied => "执行到该步骤时资源权限不足，前序副作用保留",
         Outcome::ExecutionFailed => "普通执行失败；检查文件、故障注入与残留内容",
+        Outcome::ExecutionUnknown => "操作结果未知；可能已有副作用，交还调用者核验，不自动重试",
         Outcome::CreateFailed => "模拟进程创建失败",
         Outcome::InvalidGrant => "批准范围或持久规则不符合本次申请",
         Outcome::InvalidInput => "调用输入无效，检查恢复步骤和故障配置",

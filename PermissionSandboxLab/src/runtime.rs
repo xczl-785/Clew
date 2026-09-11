@@ -324,7 +324,7 @@ fn run_call(
 fn valid_fault(call: &Call) -> bool {
     match call.fault {
         Fault::None | Fault::Spawn => true,
-        Fault::BeforeOperation(i) => i < call.command.operations.len(),
+        Fault::BeforeOperation(i) | Fault::LostResult(i) => i < call.command.operations.len(),
         Fault::PartialWrite { operation, .. } => matches!(
             call.command.operations.get(operation),
             Some(Operation::Write(..) | Operation::Append(..) | Operation::Copy { .. })
@@ -524,6 +524,15 @@ fn execute(
 ) -> (Outcome, Option<usize>) {
     for (index, operation) in call.command.operations.iter().enumerate() {
         let result = execute_operation(operation, index, &call.fault, profile, files);
+        // The observer retains actual state, but execution control receives no success proof.
+        let result = if result.is_ok() && call.fault == Fault::LostResult(index) {
+            Err((
+                Outcome::ExecutionUnknown,
+                "operation result unavailable; effects must not be assumed absent".into(),
+            ))
+        } else {
+            result
+        };
         match result {
             Ok(output) => trace.record(id, EventKind::OperationCompleted { index, output }),
             Err((outcome, detail)) => {

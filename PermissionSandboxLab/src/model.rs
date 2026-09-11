@@ -294,6 +294,7 @@ pub enum Fault {
     None,
     Spawn,
     BeforeOperation(usize),
+    LostResult(usize),
     PartialWrite {
         operation: usize,
         bytes: usize,
@@ -400,6 +401,7 @@ pub enum Outcome {
     CreateFailed,
     SandboxDenied,
     ExecutionFailed,
+    ExecutionUnknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

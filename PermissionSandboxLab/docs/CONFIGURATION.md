@@ -123,6 +123,8 @@ calls = [{ command = "report", fault = { kind = "partial_write", operation = 3, 
 
 支持 spawn、before_operation（指定 operation）、partial_write（指定 operation 和 bytes）。配置中的 operation 从 1 开始；partial_write 只用于 Write/Append/Copy。trace 保持原先从 0 开始的下标，CLI 结果摘要另显示从 1 开始的失败步骤。
 
+另支持 `fault = { kind = "lost_result", operation = 1 }`：指定操作实际成功执行后，模拟结果丢失，返回 ExecutionUnknown，不发布该操作的 OperationCompleted，也不执行后续操作。已有修改保留；内部重试与自动局部恢复均不接手。操作本身先被拒绝或失败时，保留原错误，不覆盖为未知。观察者文件快照可展示实际状态，但不作为恢复决策的成功凭据。此故障也可用于 internal_retry 的 fault；它不模拟仍在后台运行的进程。
+
 ```toml
 [[recovery]]
 command = "report"

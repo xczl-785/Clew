@@ -4,6 +4,10 @@
 
 ## 当前验证（2026-09-11）
 
+最新全套为 **66 项集成测试**，fmt 与全目标 Clippy 通过。execution_retry 共 14 项：在下述 10 项基础上新增首次部分写入（含零字节截断）、网络副作用但文件不变、只读前缀可重试、lost_result 返回 ExecutionUnknown 且不重放/不自动恢复。结果未知测试先因配置不支持故障而失败，实现后通过；观察者看到日志一次，控制层未收到操作完成事件，后续文件未生成。
+
+以下 62 项与 CLI trace 为前次验证记录，不代表最新总数。
+
 `cargo test --offline`：62 个集成测试全部通过；已执行 cargo fmt，全目标 Clippy 通过。新增 [execution_retry.rs](../tests/execution_retry.rs) 10 项，覆盖硬性资源禁令、路径边界与网络、恢复核验禁读、同 Call 的两次 Attempt、审批拒绝/缺失、Never、普通失败、部分批准后的第二次拒绝、第二次部分写入故障、已有副作用不重跑及配置校验。
 
 实际运行 `cargo run --offline -- configs/internal-retry.toml`，记录在 [internal-retry.txt](evidence/internal-retry.txt)：初始 report=complete，预期首次资源拒绝、审批后同一 C1 的 A2 成功；实际事件与预期一致，A1/A2 使用不同模拟进程，只有一次最终 ResultReturned，目标得到 complete。实际权限从 /workspace 增加到 /workspace+/archive，均为受限模拟执行。下一动作为关键分支理解复核，见 STATUS。

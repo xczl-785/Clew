@@ -2,6 +2,8 @@
 
 本文依据已确认的实验语义和当前源码说明实际行为，不记录下一切片。工作状态见 [STATUS](STATUS.md)，证据见 [EXPERIMENTS](EXPERIMENTS.md)。早期设计、提案与答疑保留在 [历史入口](history/README.md)，不作为当前运行说明。
 
+结果未知：Fault::LostResult 在指定操作实际成功后隐藏完成结果，返回 ExecutionUnknown，保留已发生的状态并停止后续操作。它不触发内部权限重试或自动局部续跑；调用者需要自行核验后决定。失败操作下标在此表示结果丢失的位置，不证明该操作没有执行。观察快照与执行控制证据分离；当前模拟不含后台进程继续运行。
+
 ## 配置入口
 
 CLI 读取 UTF-8 TOML，加载层检查字段、路径、引用和范围，将命名命令展开成已有 Scenario。默认 Profile、ExecPolicy.default 与 ApprovalPolicy 必须显式配置；未知字段不静默忽略。--init 只创建新配置，--check 只校验，不启动运行器或规则存储。配置语法见 [CONFIGURATION](CONFIGURATION.md)。固定演示位于 configs，历史测试构造函数位于 tests/support，不再从运行库导出。

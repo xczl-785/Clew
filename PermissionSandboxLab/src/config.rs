@@ -131,6 +131,7 @@ struct RetryInput {
 enum FaultInput {
     Spawn,
     BeforeOperation { operation: usize },
+    LostResult { operation: usize },
     PartialWrite { operation: usize, bytes: usize },
 }
 fn fault(
@@ -138,10 +139,12 @@ fn fault(
     command: &Command,
     validate_kind: bool,
 ) -> Result<Fault, String> {
+    let lost_result = matches!(&input, Some(FaultInput::LostResult { .. }));
     let (step, bytes) = match input {
         None => return Ok(Fault::None),
         Some(FaultInput::Spawn) => return Ok(Fault::Spawn),
         Some(FaultInput::BeforeOperation { operation }) => (operation, None),
+        Some(FaultInput::LostResult { operation }) => (operation, None),
         Some(FaultInput::PartialWrite { operation, bytes }) => (operation, Some(bytes)),
     };
     let index = step
@@ -166,6 +169,8 @@ fn fault(
             operation: index,
             bytes,
         })
+    } else if lost_result {
+        Ok(Fault::LostResult(index))
     } else {
         Ok(Fault::BeforeOperation(index))
     }
