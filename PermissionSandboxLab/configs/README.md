@@ -5,6 +5,7 @@
 | 文件 | 观察内容 |
 | --- | --- |
 | [playground](playground.toml) | 带中文注释的复制、读取实验，适合日常修改 |
+| [internal-retry](internal-retry.toml) | 资源禁令与同 Call 下的一次内部资源审批重试 |
 | [turn-grants](turn-grants.toml) | 轮内资源复用与跨轮失效 |
 | [session-grants](session-grants.toml) | Session 资源复用与范围限制 |
 | [command-session](command-session.toml) | 完整命令审批键、申请变化和跨轮复用 |

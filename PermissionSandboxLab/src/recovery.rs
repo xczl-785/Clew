@@ -11,6 +11,7 @@ pub(crate) fn evaluate(
     result: &CallReport,
     permissions: &Profile,
     files: &Files,
+    denied: &ResourceDenials,
 ) -> RecoveryEvaluation {
     let stop = if result.outcome == Outcome::Success {
         Some(RecoveryStop::OriginalSucceeded)
@@ -31,7 +32,7 @@ pub(crate) fn evaluate(
         .checks
         .iter()
         .map(|check| {
-            let state = if !permissions.can_read(&check.path) {
+            let state = if denied.blocks_read(&check.path) || !permissions.can_read(&check.path) {
                 // The observer's snapshots must not grant the simulated caller access.
                 ArtifactState::Unreadable
             } else {

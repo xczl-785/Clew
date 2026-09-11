@@ -22,6 +22,8 @@ struct Config {
     #[serde(default = "default_cwd")]
     cwd: String,
     profile: Profile,
+    #[serde(default)]
+    denied: ResourceDenials,
     policy: Policy,
     approval_policy: ApprovalPolicy,
     #[serde(default)]
@@ -109,10 +111,18 @@ struct Turn {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CallInput {
+    internal_retry: Option<RetryInput>,
     command: String,
     #[serde(default)]
     requested: Profile,
     #[serde(default)]
+    reason: String,
+    fault: Option<FaultInput>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetryInput {
+    requested: Profile,
     reason: String,
     fault: Option<FaultInput>,
 }
@@ -269,6 +279,9 @@ pub fn parse(text: &str) -> Result<Experiment, String> {
         return Err(format!("version: expected 1, found {}", input.version));
     }
     profile(&input.profile, "profile")?;
+    if !input.denied.valid() {
+        return Err("denied: invalid virtual path".into());
+    }
     if !valid_path(&input.cwd) {
         return Err("cwd: invalid virtual path".into());
     }
@@ -305,7 +318,25 @@ pub fn parse(text: &str) -> Result<Experiment, String> {
             let cmd = command(&commands, &call.command)?;
             profile(&call.requested, "call.requested")?;
             let injected = fault(call.fault, &cmd, true)?;
+            let internal_retry = call
+                .internal_retry
+                .map(|retry| -> Result<InternalRetry, String> {
+                    profile(&retry.requested, "internal_retry.requested")?;
+                    if retry.reason.trim().is_empty() || retry.requested == Profile::default() {
+                        return Err(
+                            "internal_retry requires nonempty requested permissions and reason"
+                                .into(),
+                        );
+                    }
+                    Ok(InternalRetry {
+                        requested: retry.requested,
+                        reason: retry.reason,
+                        fault: fault(retry.fault, &cmd, true)?,
+                    })
+                })
+                .transpose()?;
             calls.push(Call {
+                internal_retry,
                 command: cmd,
                 requested: call.requested,
                 reason: call.reason,
@@ -435,6 +466,7 @@ pub fn parse(text: &str) -> Result<Experiment, String> {
     }
     Ok(Experiment {
         scenario: Scenario {
+            denied: input.denied,
             name: input.name,
             initial,
             profile: input.profile,

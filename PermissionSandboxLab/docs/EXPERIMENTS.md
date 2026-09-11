@@ -2,7 +2,13 @@
 
 本文件索引当前实现的测试与已有模拟 trace，不安排下一切片；推进状态只看 [STATUS](STATUS.md)。历史阶段计数、TDD 首次失败与验收准备保留在 [历史入口](history/README.md)。
 
-## 当前验证（2026-09-09）
+## 当前验证（2026-09-11）
+
+`cargo test --offline`：62 个集成测试全部通过；已执行 cargo fmt，全目标 Clippy 通过。新增 [execution_retry.rs](../tests/execution_retry.rs) 10 项，覆盖硬性资源禁令、路径边界与网络、恢复核验禁读、同 Call 的两次 Attempt、审批拒绝/缺失、Never、普通失败、部分批准后的第二次拒绝、第二次部分写入故障、已有副作用不重跑及配置校验。
+
+实际运行 `cargo run --offline -- configs/internal-retry.toml`，记录在 [internal-retry.txt](evidence/internal-retry.txt)：初始 report=complete，预期首次资源拒绝、审批后同一 C1 的 A2 成功；实际事件与预期一致，A1/A2 使用不同模拟进程，只有一次最终 ResultReturned，目标得到 complete。实际权限从 /workspace 增加到 /workspace+/archive，均为受限模拟执行。下一动作为关键分支理解复核，见 STATUS。
+
+## 配置切片验证（2026-09-09）
 
 `cargo test --offline`：52 个集成测试全部通过，fmt 与全目标 Clippy 通过。配置入口的首条测试在旧 CLI 上因 unknown scenario（传入配置路径）失败，接入加载后通过。
 
@@ -40,6 +46,6 @@
 
 ## 证据边界
 
-已验证范围包括五类结构化操作、Turn/Session 生命周期、持久操作规则与有界调用方恢复。没有任意 shell 命令不存在/非零退出的完整分类、环境修复、工具内部自动重试或真实沙箱观察；Codex 文档引用的测试仅经过先前静态阅读，没有在此运行。
+已验证范围包括五类结构化操作、Turn/Session 生命周期、持久操作规则、有界调用方恢复与显式配置的内部资源审批重试。没有任意 shell 命令不存在/非零退出的完整分类、环境修复、无沙箱模式或真实沙箱观察；Codex 文档引用的测试仅经过先前静态阅读，没有在此运行。
 
 新增场景仍需明确前置条件、预期事件与禁止事件，运行后比较结果、批准范围、有效权限、文件字节与副作用次数；不能把模拟通过解释为 OS 安全隔离已验收。学习者理解复核与恢复推进条件见 STATUS。

@@ -58,6 +58,56 @@ impl Profile {
     }
 }
 
+/// Hard resource constraints, never merged with positive grants.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ResourceDenials {
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub network: bool,
+}
+impl ResourceDenials {
+    pub fn valid(&self) -> bool {
+        self.read.iter().chain(&self.write).all(|p| valid_path(p))
+    }
+    pub fn blocks_read(&self, path: &str) -> bool {
+        self.read.iter().any(|root| within(path, root))
+    }
+    pub fn blocks(&self, op: &Operation) -> bool {
+        let write = |path: &str| self.write.iter().any(|root| within(path, root));
+        match op {
+            Operation::Read(p) => self.blocks_read(p),
+            Operation::Write(p, _) | Operation::Append(p, _) => write(p),
+            Operation::Copy { from, to } => self.blocks_read(from) || write(to),
+            Operation::Network(_) => self.network,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct InternalRetry {
+    pub requested: Profile,
+    pub reason: String,
+    pub fault: Fault,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExecutionMode {
+    DefaultRestricted,
+    GrantedRestricted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttemptReport {
+    pub identity: Identity,
+    pub mode: ExecutionMode,
+    pub effective: Profile,
+    pub outcome: Outcome,
+    pub failed_operation: Option<usize>,
+    pub before: Files,
+    pub after: Files,
+}
+
 /// The command IS the operation list: no misleading shell label with hidden actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
@@ -252,6 +302,7 @@ pub enum Fault {
 
 #[derive(Clone, Debug)]
 pub struct Call {
+    pub internal_retry: Option<InternalRetry>,
     pub command: Command,
     pub requested: Profile,
     pub reason: String,
@@ -262,6 +313,7 @@ impl Call {
     pub fn new(command: Command) -> Self {
         Self {
             command,
+            internal_retry: None,
             requested: Profile::default(),
             reason: String::new(),
             fault: Fault::None,
@@ -271,6 +323,7 @@ impl Call {
 
 #[derive(Clone, Debug)]
 pub struct Scenario {
+    pub denied: ResourceDenials,
     pub name: String,
     pub initial: Files,
     pub profile: Profile,
@@ -286,6 +339,7 @@ pub struct Scenario {
 impl Default for Scenario {
     fn default() -> Self {
         Self {
+            denied: ResourceDenials::default(),
             name: "experiment".into(),
             initial: Files::new(),
             profile: Profile::writable("/workspace"),
@@ -334,6 +388,7 @@ pub enum RecoveryStop {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
+    ResourceForbidden,
     RuleSaveFailed,
     Success,
     InvalidInput,
@@ -349,6 +404,14 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EventKind {
+    ResourceForbidden {
+        index: usize,
+    },
+    InternalRetryRequested {
+        requested: Profile,
+        reason: String,
+    },
+    InternalRetryStopped(String),
     PersistentRulesLoaded(Vec<OperationRule>),
     PersistentRulesSaved(Vec<OperationRule>),
     PersistentRuleSaveFailed(String),
@@ -444,6 +507,7 @@ pub struct Event {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallReport {
+    pub attempts: Vec<AttemptReport>,
     pub identity: Identity,
     pub outcome: Outcome,
     /// Index into this call's virtual operation list; None means it did not fail in an operation.

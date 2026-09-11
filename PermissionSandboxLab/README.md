@@ -35,6 +35,7 @@ cargo run --offline -- --check config.local.toml
 | 自定义范围、自动测试原理 | [CUSTOM_SCENARIOS](docs/CUSTOM_SCENARIOS.md) |
 | 当前验证覆盖与历史 trace | [EXPERIMENTS](docs/EXPERIMENTS.md) |
 | Codex 源码对照及差异 | [授权复用](docs/CODEX_AUTHORIZATION.md)、[持久规则](docs/CODEX_PERSISTENT_RULES.md) |
+| 执行方式选择与工具内部重试 | [源码对照](docs/CODEX_EXECUTION_RETRY.md) |
 | 前次文档治理复盘 | [REVIEW](docs/REVIEW.md) |
 
 运行入口只加载配置和展示结果，不含测试断言。自动回归运行 `cargo test --offline`；纯测试样板和断言位于 tests，原固定场景已移出 src。CLI 退出码 0 表示实验完成，可包含模拟拒绝；参数、配置或存储错误返回 2。

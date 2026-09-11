@@ -32,6 +32,7 @@ fn show_operation(operation: &Operation) -> String {
 
 fn explanation(outcome: &Outcome) -> &'static str {
     match outcome {
+        Outcome::ResourceForbidden => "不可覆盖的资源禁令阻止本次命令，未开始执行",
         Outcome::Success => "执行成功",
         Outcome::PolicyDenied => "命令被策略禁止，未开始执行",
         Outcome::ApprovalDisabled => "需要批准，但审批制度为 never",
@@ -90,6 +91,7 @@ fn run() -> Result<(), String> {
         "配置：{path}\n实验：{}\n默认 Profile：{:?}\nExecPolicy：{:?}\n审批制度：{:?}",
         scenario.name, scenario.profile, scenario.policy, scenario.approval_policy
     );
+    println!("不可覆盖资源禁令：{:?}", scenario.denied);
     println!("初始虚拟文件：");
     show_files(&scenario.initial);
     for (turn, calls) in scenario.turns.iter().enumerate() {
@@ -126,6 +128,16 @@ fn run() -> Result<(), String> {
     );
     for call in &report.calls {
         println!("\n结果解释：{}", explanation(&call.outcome));
+        for attempt in &call.attempts {
+            println!(
+                "  Attempt {:?}: {:?}; 模式 {:?}; 实际权限 {:?}",
+                attempt.identity.attempt, attempt.outcome, attempt.mode, attempt.effective
+            );
+            println!("    尝试前：");
+            show_files(&attempt.before);
+            println!("    尝试后：");
+            show_files(&attempt.after);
+        }
         println!(
             "Call {:?}: {:?}; 失败步骤（从 1 开始）：{:?}\n  执行前：",
             call.identity.call,

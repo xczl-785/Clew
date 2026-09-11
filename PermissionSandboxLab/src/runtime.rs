@@ -80,6 +80,9 @@ impl ScenarioRunner {
                 );
             }
         }
+        if !scenario.denied.valid() {
+            return Err("invalid resource denial path".into());
+        }
         let mut files = scenario.initial.clone();
         let mut trace = TraceCollector::default();
         let mut reports = Vec::new();
@@ -120,12 +123,17 @@ impl ScenarioRunner {
                     &mut trace,
                     &mut counters,
                 );
-                if let Some(rule) = scenario.recovery.iter().find(|r| r.command == call.command) {
+                if let Some(rule) = scenario
+                    .recovery
+                    .iter()
+                    .find(|r| r.command == call.command && call.internal_retry.is_none())
+                {
                     let evaluation = recovery::evaluate(
                         rule,
                         &report,
                         &session.effective(&scenario.profile),
                         &files,
+                        &scenario.denied,
                     );
                     for (path, state) in evaluation.checks {
                         trace.record(&report.identity, EventKind::ArtifactChecked { path, state });
@@ -218,26 +226,93 @@ fn run_call(
             reason: call.reason.clone(),
         },
     );
-    let admitted = admit(scenario, call, turn, &mut id, trace, &mut counters.approval);
-    let (outcome, failed_operation) = match admitted {
-        Err(outcome) => (outcome, None),
-        Ok(effective) => {
-            trace.record(&id, EventKind::EffectivePermissions(effective.clone()));
-            counters.attempt += 1;
-            id.attempt = Some(counters.attempt);
-            trace.record(&id, EventKind::AttemptStarted);
-            if call.fault == Fault::Spawn {
-                (Outcome::CreateFailed, None)
+    let mut current = call.clone();
+    let mut attempts = Vec::new();
+    let mut retrying = false;
+    let (outcome, failed_operation) = loop {
+        let admitted = admit(
+            scenario,
+            &current,
+            turn,
+            &mut id,
+            trace,
+            &mut counters.approval,
+            retrying,
+        );
+        let effective = match admitted {
+            Err(outcome) => break (outcome, None),
+            Ok(effective) => effective,
+        };
+        trace.record(&id, EventKind::EffectivePermissions(effective.clone()));
+        counters.attempt += 1;
+        id.attempt = Some(counters.attempt);
+        trace.record(&id, EventKind::AttemptStarted);
+        let attempt_before = files.clone();
+        let (outcome, failed_operation) = if current.fault == Fault::Spawn {
+            (Outcome::CreateFailed, None)
+        } else {
+            counters.process += 1;
+            id.simulated_process = Some(counters.process);
+            trace.record(&id, EventKind::SimulatedProcessSpawned);
+            execute(&current, &effective, files, &id, trace)
+        };
+        attempts.push(AttemptReport {
+            identity: id.clone(),
+            mode: if scenario.profile.covers(&effective) {
+                ExecutionMode::DefaultRestricted
             } else {
-                counters.process += 1;
-                id.simulated_process = Some(counters.process);
-                trace.record(&id, EventKind::SimulatedProcessSpawned);
-                execute(call, &effective, files, &id, trace)
+                ExecutionMode::GrantedRestricted
+            },
+            effective,
+            outcome: outcome.clone(),
+            failed_operation,
+            before: attempt_before,
+            after: files.clone(),
+        });
+        let Some(retry) = &call.internal_retry else {
+            break (outcome, failed_operation);
+        };
+        let stop = if retrying {
+            Some("internal retry limit reached")
+        } else if outcome != Outcome::SandboxDenied {
+            Some("only resource denial can trigger internal retry")
+        } else if call.command.operations
+            [..failed_operation.expect("resource denial has operation")]
+            .iter()
+            .any(|op| !matches!(op, Operation::Read(_)))
+        {
+            Some("completed side-effecting operations prevent whole-command replay")
+        } else if scenario.approval_policy == ApprovalPolicy::Never {
+            Some("approval policy forbids internal retry approval")
+        } else {
+            None
+        };
+        if let Some(reason) = stop {
+            if outcome != Outcome::Success {
+                trace.record(&id, EventKind::InternalRetryStopped(reason.into()));
             }
+            break (outcome, failed_operation);
         }
+        // End the old attempt before asking for authority for a new one.
+        id.attempt = None;
+        id.simulated_process = None;
+        id.approval = None;
+        current.requested = retry.requested.clone();
+        current.reason = retry.reason.clone();
+        current.fault = retry.fault.clone();
+        current.internal_retry = None;
+        trace.record(
+            &id,
+            EventKind::InternalRetryRequested {
+                requested: current.requested.clone(),
+                reason: current.reason.clone(),
+            },
+        );
+        retrying = true;
     };
     trace.record(&id, EventKind::ResultReturned(outcome.clone()));
     CallReport {
+        attempts,
         identity: id,
         outcome,
         failed_operation,
@@ -264,9 +339,21 @@ fn admit(
     id: &mut Identity,
     trace: &mut TraceCollector,
     next_approval: &mut usize,
+    force_approval: bool,
 ) -> Result<Profile, Outcome> {
     if !call.command.valid() || !call.requested.valid() || !valid_fault(call) {
         return Err(Outcome::InvalidInput);
+    }
+    if let Some(retry) = &call.internal_retry {
+        let mut proposed = Call::new(call.command.clone());
+        proposed.fault = retry.fault.clone();
+        if !retry.requested.valid()
+            || retry.requested == Profile::default()
+            || retry.reason.trim().is_empty()
+            || !valid_fault(&proposed)
+        {
+            return Err(Outcome::InvalidInput);
+        }
     }
     let policy = if turn.rules.is_empty() {
         scenario.policy.evaluate(&call.command)
@@ -308,6 +395,15 @@ fn admit(
     if policy == PolicyDecision::Forbidden {
         return Err(Outcome::PolicyDenied);
     }
+    if let Some(index) = call
+        .command
+        .operations
+        .iter()
+        .position(|op| scenario.denied.blocks(op))
+    {
+        trace.record(id, EventKind::ResourceForbidden { index });
+        return Err(Outcome::ResourceForbidden);
+    }
     let effective = turn.effective(&scenario.profile);
     trace.record(
         id,
@@ -343,7 +439,7 @@ fn admit(
             resources_covered,
         },
     );
-    if command_covered && resources_covered {
+    if command_covered && resources_covered && !force_approval {
         return Ok(effective);
     }
     if scenario.approval_policy == ApprovalPolicy::Never {

@@ -135,6 +135,26 @@ reason = "完整性通过后继续复制"
 
 恢复规则也可带 fault，其步骤相对于未来的剩余操作序列；剩余序列只在实际失败后确定，最终适用性由运行器校验，不适用时返回 InvalidInput。恢复仍最多一次。日常实验可完全省略故障和恢复部分。
 
-## 自动测试在哪里
+## 可选：不可覆盖禁令与内部重试
+
+完整可运行例子见 [internal-retry.toml](../configs/internal-retry.toml)。
+
+```toml
+[denied]
+read = ["/secrets"]
+write = ["/system"]
+network = true
+
+[[turns]]
+calls = [{ command = "archive", internal_retry = { requested = { write = ["/archive"] }, reason = "归档报告" } }]
+```
+
+denied 缺省为空；路径按目录边界匹配，read/write 独立。任何命令包含被禁止的操作都会在审批前返回 ResourceForbidden，已有授权和 Allow 不能覆盖。使用虚拟目录，不填写真实 Windows 系统路径。
+
+internal_retry 缺省关闭；requested 必须非空，reason 不能空白，可选 fault 使用与普通调用相同的格式，步骤针对完整命令。审批答复仍在 reviewers 中按原命令和重试 requested 配置。仅首次资源拒绝且没有已完成的写入/追加/复制/网络操作时申请，Never 不询问。批准后仍受限执行，最多新增一次 Attempt；部分批准可导致再次拒绝，普通失败可留下部分文件。
+
+配置内部重试的调用不会再自动执行 recovery；选择其一观察，避免隐含多层重试。CLI 展示各 Attempt 的模式、实际权限与前后文件。实验报告是观察视图，不授予模拟调用方读取被禁止内容的能力。
+
+## 自动测试位置
 
 运行器在 src；参考输入在 configs；自动断言、原场景构造样板在 tests 与 tests/support。`cargo test --offline` 执行回归验证，普通 `cargo run` 不运行这些断言。已有证据文本保持历史原样，最新验证范围看 [EXPERIMENTS](EXPERIMENTS.md)。
