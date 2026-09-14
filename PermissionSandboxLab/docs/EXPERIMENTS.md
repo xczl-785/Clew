@@ -2,7 +2,21 @@
 
 本文件索引当前实现的测试与已有模拟 trace，不安排下一切片；推进状态只看 [STATUS](STATUS.md)。历史阶段计数、TDD 首次失败与验收准备保留在 [历史入口](history/README.md)。
 
-## 当前验证（2026-09-11）
+## 当前验证（2026-09-14）
+
+M3 三项真实文件观察已通过并完成 Agent 回核：运行 `20260914T061701Z-8d15c646`，管理员启动、unelevated 后端、CLI 0.153.4；允许写入字节正确，两项越界写入均为 UnauthorizedAccessException / 0x80070005，拒绝前标记保留，outside 为空。原始输出、请求、前后字节、脚本、配置和沙箱日志共 27 份归档并核验 SHA-256，见 [真实观察报告](evidence/m3-observation-20260914/README.md)。无重跑。本轮仅回核与文档归档，静态检查；不重复运行 Rust 或沙箱。以下准备记录中的“尚未运行”是当时状态，当前以本段和 STATUS 为准。
+
+管理员启动条件变更：用户回传只读诊断 restricted=false、admin=true、sandbox_launched=false；本机只读检查 EnableLUA=0，Admin 为管理员组成员。该次被观察驱动的启动前门禁阻止，不属于沙箱拒绝。用户明确要求跳过非管理员对照，直接在现有管理员终端观察。驱动已允许 admin=true 并在 summary 中记录实际权限及用户决定；不改变沙箱配置、不提权重试。此前 readiness 未采集 admin，下文旧“普通非管理员终端”表述不构成非管理员证据。三项实际结果仍待运行。本次修改后 4 项 Python 判读测试、66 项 Rust 集成测试、fmt 和 Clippy 通过。
+
+M3 文件观察准备完成：[驱动脚本](../scripts/m3_observe.py) 固定串行观察允许写入、越界拒绝和拒绝前副作用保留，使用真实子进程事件及外层字节核验，异常即停，不重试。轻量对抗审查重点：启动失败不能算拒绝，普通 I/O 错误不能算权限拒绝，前序产物丢失不能算副作用保留通过。4 项 Python 判读测试先在空实现下产生 3 项预期失败，实现后全部通过；测试没有启动真实沙箱。`--prepare-only` 生成 `.lab/m3/20260914T055149Z-e23a6243/`，三份 PowerShell 脚本经 Parser::ParseFile 语法检查通过，没有执行脚本。66 项 Rust 集成测试、`cargo fmt --check`、全目标离线 Clippy 通过。以上属于工程准备验证，与下方真实启动证据及 Fake 证据分开；三项真实文件观察仍待学习者运行，入口和证据格式见 [说明](../scripts/README.md)。
+
+M3 普通终端启动对照成功：学习者运行 readiness，新目录 `.lab/m3/20260911T092845Z-28e439e0/`；Agent 已回读原始文件。外层令牌 restricted=false，子 CLI 退出 0，stdout 含 M3_CHILD_STARTED，stderr 为空，input 不变。见 [成功证据](evidence/m3-readiness-success-20260911/README.md)。这验证了该终端条件下的启动可用性；三项文件观察、实际写入边界与网络限制的运行验收仍未完成。
+
+M3 readiness 实测：运行 [启动探针](../scripts/m3_readiness.py)，新建 `.lab/m3/20260911T091407Z-eb1dddf5/`，使用隔离 Codex home、显式 m3 Profile 和 unelevated 后端。CLI 返回 1，报 CreateRestrictedToken 87，无子进程启动标记；input 字节不变、outside 为空。原始字节、配置、命令与结果保存在 [readiness 证据目录](evidence/m3-readiness-20260911/README.md)。当前工具进程受限令牌只读检查为 true，原因尚未证实。有效权限未验证，三项文件观察未执行；这不是 Fake trace，也不是越界拒绝通过。脚本后增令牌状态字段，仅验证语法和只读函数，没有重跑探针。
+
+M3 提案准备时发生一次入口误探测，见 [原始报错摘录与解释](evidence/m3-entry-probe-20260911.txt)：`codex sandbox windows --help` 被当作沙箱命令启动，返回 `CreateRestrictedToken failed: 87`。随后 `codex sandbox --help` 确认本机为扁平语法 `codex sandbox [OPTIONS] [COMMAND]...`。此证据只证明该次启动失败，不能算作访问拒绝；错误原因及外层执行环境影响尚未确认，未提权重试，未执行三项文件观察。
+
+接手源码补核（静态证据）：Codex HEAD `2c9ab84edb3c551b8ae300832631ec7004189efd`，正常执行、审批请求/答复、早期与后期沙箱拒绝返回链及对应测试已核对，见 [主链补核与测试矩阵](CODEX_EXECUTION_RETRY.md#2026-09-11-主链补核正常执行审批与沙箱拒绝)。这不是 Fake 运行或真实沙箱运行；本轮没有编译或运行 Codex 上游测试，66 项工程测试计数不变且未重跑。已核对的测试包括平台跳过条件、mock 模型响应及 Fake runtime 等限制，不能合并为“本机真实验证通过”。
 
 M2 收尾重新运行完整归档配置，实际证据见 [m2-closeout-recovery.txt](evidence/m2-closeout-recovery.txt)，前置、预期、事件与文件结果对照见 [阶段验收](M2_CLOSEOUT.md)。原调用失败后新 Call 只复制，日志保持一条，源/目标均为 complete。M3 仅核对 CLI 版本与帮助入口，未执行真实沙箱观察。
 

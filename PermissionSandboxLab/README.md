@@ -31,6 +31,7 @@ cargo run --offline -- --check config.local.toml
 | 可复制修改的完整场景 | [配置目录](configs/README.md) |
 | 当前切片与下一动作 | [STATUS](docs/STATUS.md) |
 | M2 阶段验收与 M3 观察入口 | [M2_CLOSEOUT](docs/M2_CLOSEOUT.md) |
+| M3 真实观察结果与证据边界 | [观察报告](docs/evidence/m3-observation-20260914/README.md) |
 | 如何协作、实现与复核 | [工程规则](AGENTS.md)、[工作区 WORKFLOW](../WORKFLOW.md) |
 | 当前权限判定与生命周期 | [DESIGN](docs/DESIGN.md) |
 | 自定义范围、自动测试原理 | [CUSTOM_SCENARIOS](docs/CUSTOM_SCENARIOS.md) |
@@ -41,6 +42,6 @@ cargo run --offline -- --check config.local.toml
 
 运行入口只加载配置和展示结果，不含测试断言。自动回归运行 `cargo test --offline`；纯测试样板和断言位于 tests，原固定场景已移出 src。CLI 退出码 0 表示实验完成，可包含模拟拒绝；参数、配置或存储错误返回 2。
 
-持久规则参考配置按 save、reload 顺序运行，共用已忽略的 `.lab/operation.rules`；已有规则时 save 可能直接命中，无需审批。真实沙箱观察仍未开始。
+持久规则参考配置按 save、reload 顺序运行，共用已忽略的 `.lab/operation.rules`；已有规则时 save 可能直接命中，无需审批。M0–M3 已在约定范围内完成：独立 M3 脚本通过现成 Codex 沙箱观察允许写入、越界拒绝和前序副作用保留，采用管理员启动条件；证据归档及学习者理解复核完成。当前无必做实验任务，范围限制见 STATUS。
 
 原实践契约：[0002](../../codex/docs/learning/practice/0002-permission-sandbox-lab.md)。用户已明确用 Turn 替代原 Once；工程状态不从外部账本推断。旧过程记录从 [历史入口](docs/history/README.md) 追溯。

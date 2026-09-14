@@ -1,0 +1,25 @@
+{
+  "argv": [
+    "C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    "C:\\Users\\Admin\\AppData\\Local\\pnpm\\bin\\codex.ps1",
+    "sandbox",
+    "-P",
+    "m3",
+    "-C",
+    "D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\allowed",
+    "C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    "D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\probes\\allowed.ps1"
+  ],
+  "cwd": "D:\\Program\\AgentLab\\PermissionSandboxLab",
+  "child_environment_overrides": {
+    "CODEX_HOME": "D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\codex-home",
+    "TEMP": "D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\allowed\\temp",
+    "TMP": "D:\\Program\\AgentLab\\PermissionSandboxLab\\.lab\\m3\\20260914T061701Z-8d15c646\\allowed\\temp"
+  }
+}
