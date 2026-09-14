@@ -29,8 +29,8 @@ cargo run --offline -- --check config.local.toml
 | --- | --- |
 | 配置怎么写、各字段与错误的含义 | [配置说明](docs/CONFIGURATION.md) |
 | 可复制修改的完整场景 | [配置目录](configs/README.md) |
-| 当前切片与下一动作 | [STATUS](docs/STATUS.md) |
-| M2 阶段验收与 M3 观察入口 | [M2_CLOSEOUT](docs/M2_CLOSEOUT.md) |
+| 实验最终状态与完成边界 | [STATUS](docs/STATUS.md) |
+| M2 阶段验收及当时的 M3 入口设计 | [M2_CLOSEOUT](docs/M2_CLOSEOUT.md) |
 | M3 真实观察结果与证据边界 | [观察报告](docs/evidence/m3-observation-20260914/README.md) |
 | 如何协作、实现与复核 | [工程规则](AGENTS.md)、[工作区 WORKFLOW](../WORKFLOW.md) |
 | 当前权限判定与生命周期 | [DESIGN](docs/DESIGN.md) |

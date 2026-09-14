@@ -1,42 +1,39 @@
-# 文档治理闭环（2026-09-11）
+# 实验完成后的文档治理（2026-09-14）
 
-角色：本轮治理结果；状态 closed，ended-lifecycle-asset / process-closed。依据为用户指令、工程 AGENTS/README、工作区 WORKFLOW、已接受行为和 6857f1d 的 M2 收尾。消费者为接手者；入口与生命周期标注落地并静态检查后退出，本文保留追溯，不作为新任务源。
+状态 closed。本轮依据用户明确的完成结论、docs-governance / document-purpose、项目规则及已归档证据，整理最终阅读路径；不改变行为契约，不发起新实验。消费者为使用者和接手者，入口、职责和证据完整性核验完成后保留为治理追溯。此前治理台账原字节见 [2026-09-11 快照](history/governance-completed-3903ad0.md.txt)。
 
-## 扫描边界与权威
+## 扫描边界与阅读职责
 
-覆盖工程根 README/AGENTS、configs 入口、docs 全部活动 Markdown；枚举 evidence 的 11 份输出以及 history 的旧快照子树。history/README 已声明追溯边界，未把原文中的旧链接作为活动路由。生成物 target、.lab、个人配置不承载文档权威，不读取其运行数据；src/tests 仅为已核对的行为依据，不重跑未变化的代码测试。
+覆盖根 README/AGENTS、docs 全部 Markdown、configs/README、scripts/README；递归枚举 evidence 三个 M3 包及根部 Fake trace，读取各包说明、核对清单。history 全部子树由其 README 明确为原文追溯，不解释快照中的旧待办。target、.lab 和个人配置是生成物，不是文档权威；本轮不重新运行实验。外部只检查已引用本地目标的存在，不展开或写入兄弟工程/ Codex 学习账本，也不重新验证在线来源。
 
-工程范围没有 .codegraph，未建立索引。外部仅核验当前引用目标的存在，不展开兄弟工程或更改 Codex 文档。归属依现有规则：AGENTS/WORKFLOW 管协作，STATUS 管当前推进，DESIGN 管当前机制，EXPERIMENTS 管证据；研究和阶段报告不覆盖这些职责。
+阅读顺序为工程 AGENTS/README → STATUS → 任务相关所有者：DESIGN 管机制，CONFIGURATION/CUSTOM_SCENARIOS 管使用，EXPERIMENTS 管证据。M2_CLOSEOUT、研究和源码参考不决定活动任务。docs/README 仅路由；configs/scripts 保留为可复用工具，不因可运行而成为待办。
 
 ## 主题闭环
 
-| 主题 | Bucket | 状态 | 处理与条件 |
+| 主题 | Bucket | 状态 | 处理 |
 | --- | --- | --- | --- |
-| STATUS 混有旧控制面记录和能力/测试清单 | auto-fix | fixed-now | 原字节保存为 history/status-m2-closeout-6857f1d.md.txt；活动状态只留阶段、下一动作和边界，指向机制/证据所有者 |
-| 源码参考中的旧“下一切片”可能重开重试支线 | safe-isolation | safe-isolated | 执行重试旧建议标 closed，保留原文；持久规则模式差异明确仅在用户另选切片时处理 |
-| 研究报告已吸收但仍有暂停和提问 | safe-isolation | safe-isolated | 标记已结束，接受行为回指 DESIGN，阶段回指 STATUS；新研究需新问题，不复活旧提案 |
-| M2_CLOSEOUT 同时承载已完成证据与未执行 M3 输入 | auto-fix | fixed-now | 保留活动入口，补来源、消费者、退出条件；M3 结果写回后才结束入口准备角色 |
-| DESIGN 仍称无否定子路径，流程图漏内部重试 | auto-fix | fixed-now | 按已实现 denied 与有界重试补齐说明和图，不改变行为契约 |
-| CUSTOM_SCENARIOS 称否定规则尚未支持 | auto-fix | fixed-now | 修正为已支持独立 denied；真实执行仍不由 Fake 承担 |
-| EXPERIMENTS 旧复核动作及参考文档旧测试总数 | auto-fix | fixed-now | 旧证据不再发起任务；当前数量统一由 EXPERIMENTS 提供 |
-| 根导航直接暴露旧治理复盘 | safe-isolation | safe-isolated | 根导航改为文档/历史入口，旧 REVIEW 保留日期与 closed 角色，不改写旧结论 |
-| docs 根部多种角色无统一导航 | auto-fix | fixed-now | 新增 docs/README 分类全部文档与子树，阅读顺序独立于 M3 工作主题 |
-| 外部契约/学习账本与本地阶段不同步 | safe-isolation | deferred-with-condition | 现有 AGENTS 已指定本地状态优先；本轮不改外部仓库。需跨仓同步时由用户明确授权并核对外部入口后处理 |
-| 历史原始输出与状态快照需保真 | auto-fix | fixed-now | 原 11 份 trace 不改写；新状态快照与 6857f1d 字节比较，旧快照保持既有追溯边界 |
+| STATUS 完成结论夹杂接手日志、旧下一动作 | auto-fix | fixed-now | 按已接受完成事实整理为最终状态、理解复核和边界；原内容保存快照 |
+| EXPERIMENTS 混合 52/62/66 项历史计数和未运行叙述 | auto-fix | fixed-now | 最终索引分真实观察、66 项 Fake 测试、源码静态证据；历史原文保留 |
+| docs 导航仍将 M2 输入及状态列为活动流程 | auto-fix | fixed-now | 退出条件已发生，改为完成资产；可复用配置/脚本单独路由 |
+| readiness 成功说明误称非管理员，失败包仍要求运行 | auto-fix | fixed-now | 按实际缺失的 admin 字段纠正，关闭交接并指向最终观察；原始数据不改 |
+| M2/研究/旧治理含旧计划但有追溯价值 | safe-isolation | safe-isolated | 保留正文与明确的结束角色；旧治理转为快照，新台账记录完成后职责 |
+| 归档日志被通用忽略规则排除，换行转换会破坏哈希 | auto-fix | fixed-now | 仅纳入三份明确归档日志；evidence 使用 -text 保持原字节，核对 Git blob 与 27 项清单 |
+| 源码参考、配置说明、机制说明可能被当作未完任务 | safe-isolation | safe-isolated | 已有职责与研究关闭声明保留，导航明确按需参考，不扩展研究 |
+| 外部学习账本未同步 | safe-isolation | deferred-with-condition | 本地 STATUS 权威已由项目规则确定；仅在用户另行授权跨仓同步并核对外部入口后处理，不阻塞完成 |
+| 生成物、旧快照和原始证据的扫描深度 | safe-isolation | safe-isolated | 生成物排除当前入口；历史逐子树声明追溯边界，原始证据按包/清单核验，不重写或删除 |
 
-没有新增需要用户裁决的权威冲突；未删除研究、阶段输入或历史证据。safe-isolated 项保留的生命周期说明是明确的处置记录，不等待无期限清理；只在相应文档重新获得明确活动职责时更新角色。
+没有待裁决的文档权威冲突；不删除独有用户表达、研究或原始证据。safe-isolated 是已落地处置，仅在用户为资产指定新用途时重新评估。
 
-## 过程契约
+## 完成后的过程职责
 
-| 资产 | 状态 / 来源 | 消费者与退出条件 | 退出后 |
-| --- | --- | --- | --- |
-| STATUS | working；用户取舍、DESIGN、EXPERIMENTS | 当前执行者；每个切片完成即替换唯一下一动作，整个实验交付后关闭 | 保留最终状态，旧过程进入追溯 |
-| EXPERIMENTS/evidence | working 的索引、已完成运行证据；测试及原始输出 | 验收和 M3 执行者；本实验验证交付完成 | 保留证据，不将旧运行当作新验证 |
-| M2_CLOSEOUT | working；M2 实现/验证及已确认取舍 | M3 执行者；真实结果和边界写回 STATUS/EXPERIMENTS | 阶段参考证据 |
-| RETRY_ARCHITECTURE_RESEARCH | closed；源码/官方资料和学习者决定 | DESIGN/EXPERIMENTS 已吸收本轮选定行为与证据 | 研究追溯，未选建议不构成待办 |
-| REVIEW / GOVERNANCE | closed；各次治理及核验 | 入口与文档所有者，治理修复已落地 | 治理追溯 |
-| history/ | closed；对应提交原文 | 仅追溯，无活动门槛 | 保留原字节 |
+| 资产 | 来源与状态 | 消费者、退出条件及保留方式 |
+| --- | --- | --- |
+| STATUS | 用户决定、机制与证据；closed | 接手者确认完成边界；工程验证、观察和理解复核均完成，保留最终状态 |
+| EXPERIMENTS/evidence | 测试和原始运行；closed | 读者复核结论；观察归档结束后保留分类索引和原始字节 |
+| M2_CLOSEOUT | M2 验证和当时 M3 计划；closed | M3 接手已结束且结果写回，保留阶段参考 |
+| RETRY_ARCHITECTURE_RESEARCH | 原研究与已接受取舍；closed | DESIGN/EXPERIMENTS 已吸收选定内容，未选建议不成为待办 |
+| REVIEW、GOVERNANCE、history | 对应治理、阶段原文；closed | 仅追溯，不作为新的行为契约或执行门槛 |
 
-验证范围：活动 Markdown 本地相对链接、标题片段、Git 空白检查、快照字节与证据未改写检查。在线来源仅保留已有引用，本轮不宣称重新核实其时效。
+验证：本地 Markdown 链接及标题片段、Git 空白检查、归档 SHA-256、快照原字节和提交中的证据覆盖。纯文档治理不重新运行 Rust 或真实沙箱；结果以本次实际检查为准。
 
-实际结果：17 份 Markdown、144 个本地链接/标题片段检查，0 错误；状态快照与 6857f1d 提交字节完全一致；原 evidence 与旧历史快照无差异；git diff --check 通过。纯文档治理未改动运行逻辑，未重复运行代码测试。
+实际检查：21 份 Markdown、184 个本地链接及标题片段，0 错误；27 项归档 SHA-256 全部匹配。三个新快照保留治理前工作区字节，与 3903ad0 内容一致（Git 换行规范化差异单独区分）。
