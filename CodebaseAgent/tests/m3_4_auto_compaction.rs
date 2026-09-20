@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, ModelCompactor,
-    ModelRequest, ModelResponse, ProviderCallId, RepositoryBinding, ScriptedTool, SessionIdentity,
-    ToolCallIntent, ToolResult, TurnError,
+    Agent, AgentLimits, CompactionError, CompactionFailureReason, Compactor, HistoryEntry,
+    JsonlThreadStore, ModelCompactor, ModelRequest, ModelResponse, ProviderCallId,
+    RepositoryBinding, ScriptedTool, SessionIdentity, ToolCallIntent, ToolResult, TraceEvent,
+    TurnError,
 };
 
 mod support;
@@ -168,6 +169,32 @@ async fn tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn() {
     let mut agent = agent_with_compactor(&case, compactor, 1024 * 1024);
 
     assert_eq!(agent.run_turn("question").await.unwrap().content(), "done");
+    let events = agent
+        .trace_records()
+        .iter()
+        .map(|record| record.event())
+        .collect::<Vec<_>>();
+    let started = events
+        .iter()
+        .position(|event| matches!(event, TraceEvent::CompactionStarted { .. }))
+        .unwrap();
+    let succeeded = events
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                TraceEvent::CompactionSucceeded {
+                    checkpoint_sequence: 6,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let continued = events
+        .iter()
+        .rposition(|event| matches!(event, TraceEvent::ModelRequested { .. }))
+        .unwrap();
+    assert!(started < succeeded && succeeded < continued);
     let (model, tool, _, compactor) = agent.into_components();
     assert_eq!(tool.received_invocations().len(), 1);
     assert_eq!(compactor.request_sizes.len(), 1);
@@ -200,6 +227,15 @@ async fn compactor_failure_ends_the_turn_without_installing_a_checkpoint() {
         agent.run_turn("question").await,
         Err(TurnError::CompactionFailed { .. })
     ));
+    assert!(agent.trace_records().iter().any(|record| matches!(
+        record.event(),
+        TraceEvent::CompactionFailed {
+            reason: CompactionFailureReason::RequestFailed,
+            after_tokens: None,
+            after_bytes: None,
+            ..
+        }
+    )));
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert!(log.contains(r#""event":"function_call_output""#));
     assert!(!log.contains(r#""event":"compaction_checkpoint""#));

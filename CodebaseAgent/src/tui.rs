@@ -1277,6 +1277,32 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         } => {
             format!("context limit · {actual_tokens}/{limit_tokens} tokens")
         }
+        TraceEvent::CompactionStarted {
+            history_entries,
+            before_tokens,
+            ..
+        } => format!(
+            "compaction started · history {history_entries} · {}",
+            before_tokens.map_or_else(
+                || "tokens unavailable".to_owned(),
+                |value| format!("{value} tokens")
+            )
+        ),
+        TraceEvent::CompactionSucceeded {
+            history_entries_before,
+            history_entries_after,
+            before_tokens,
+            after_tokens,
+            checkpoint_sequence,
+            ..
+        } => format!(
+            "compaction succeeded · history {history_entries_before}→{history_entries_after} · tokens {}→{} · checkpoint #{checkpoint_sequence}",
+            before_tokens.map_or_else(|| "?".to_owned(), |value| value.to_string()),
+            after_tokens.map_or_else(|| "?".to_owned(), |value| value.to_string())
+        ),
+        TraceEvent::CompactionFailed { reason, .. } => {
+            format!("compaction failed · {reason:?}")
+        }
         TraceEvent::CallIdAllocated { call_id, .. } => {
             format!("call {} allocated", call_id.value())
         }

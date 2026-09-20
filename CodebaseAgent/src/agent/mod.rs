@@ -343,6 +343,27 @@ pub enum TraceEvent {
         limit_tokens: u64,
         actual_tokens: u64,
     },
+    CompactionStarted {
+        history_entries: usize,
+        before_tokens: Option<u64>,
+        before_bytes: usize,
+    },
+    CompactionSucceeded {
+        history_entries_before: usize,
+        history_entries_after: usize,
+        before_tokens: Option<u64>,
+        after_tokens: Option<u64>,
+        before_bytes: usize,
+        after_bytes: usize,
+        checkpoint_sequence: u64,
+    },
+    CompactionFailed {
+        reason: CompactionFailureReason,
+        before_tokens: Option<u64>,
+        after_tokens: Option<u64>,
+        before_bytes: usize,
+        after_bytes: Option<usize>,
+    },
     CallIdAllocated {
         call_id: CallId,
         provider_call_id: ProviderCallId,
@@ -375,6 +396,16 @@ pub enum TraceEvent {
 pub enum ContextTokenSource {
     Estimated,
     Hybrid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionFailureReason {
+    RequestFailed,
+    EmptyReplacement,
+    IneffectiveReplacement,
+    StillOverLimit,
+    StoreUnavailable,
+    CheckpointPersistenceFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,9 +685,26 @@ where
                         .is_some_and(|threshold| request_bytes >= threshold),
                 };
             if should_auto_compact {
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::CompactionStarted {
+                        history_entries: request.history().len(),
+                        before_tokens: request_tokens,
+                        before_bytes: request_bytes,
+                    },
+                );
                 let summary = match self.compactor.compact(&request).await {
                     Ok(summary) if !summary.trim().is_empty() => summary,
                     Ok(_) => {
+                        self.record_compaction_failed(
+                            turn_id,
+                            CompactionFailureReason::EmptyReplacement,
+                            request_tokens,
+                            None,
+                            request_bytes,
+                            None,
+                        );
                         return Err(self.fail_compaction(
                             turn_id,
                             TurnFailureKind::Compaction,
@@ -666,6 +714,14 @@ where
                         ));
                     }
                     Err(error) => {
+                        self.record_compaction_failed(
+                            turn_id,
+                            CompactionFailureReason::RequestFailed,
+                            request_tokens,
+                            None,
+                            request_bytes,
+                            None,
+                        );
                         return Err(self.fail_compaction(
                             turn_id,
                             TurnFailureKind::Compaction,
@@ -686,6 +742,14 @@ where
                     (request_tokens, compacted_tokens)
                     && after_tokens >= before_tokens
                 {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::IneffectiveReplacement,
+                        request_tokens,
+                        compacted_tokens,
+                        request_bytes,
+                        Some(compacted_bytes),
+                    );
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::IneffectiveCompaction,
@@ -696,6 +760,14 @@ where
                     ));
                 }
                 if self.limits.token_context.is_none() && compacted_bytes >= request_bytes {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::IneffectiveReplacement,
+                        request_tokens,
+                        compacted_tokens,
+                        request_bytes,
+                        Some(compacted_bytes),
+                    );
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::IneffectiveCompaction,
@@ -706,6 +778,14 @@ where
                     ));
                 }
                 if let Some(usage) = self.limits.context_limit.exceeded_by(&compacted_request) {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::StillOverLimit,
+                        request_tokens,
+                        compacted_tokens,
+                        request_bytes,
+                        Some(compacted_bytes),
+                    );
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::ContextLimitAfterCompaction,
@@ -719,6 +799,14 @@ where
                     (self.limits.token_context, compacted_tokens)
                     && actual_tokens > policy.input_capacity()
                 {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::StillOverLimit,
+                        request_tokens,
+                        compacted_tokens,
+                        request_bytes,
+                        Some(compacted_bytes),
+                    );
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::ContextLimitAfterCompaction,
@@ -729,6 +817,14 @@ where
                     ));
                 }
                 let Some(thread_store) = self.thread_store.as_mut() else {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::StoreUnavailable,
+                        request_tokens,
+                        compacted_tokens,
+                        request_bytes,
+                        Some(compacted_bytes),
+                    );
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::Compaction,
@@ -739,11 +835,35 @@ where
                         },
                     ));
                 };
-                thread_store
-                    .compact(summary.clone())
-                    .map_err(TurnError::ThreadStore)?;
+                let receipt = match thread_store.compact(summary.clone()) {
+                    Ok(receipt) => receipt,
+                    Err(error) => {
+                        self.record_compaction_failed(
+                            turn_id,
+                            CompactionFailureReason::CheckpointPersistenceFailed,
+                            request_tokens,
+                            compacted_tokens,
+                            request_bytes,
+                            Some(compacted_bytes),
+                        );
+                        return Err(TurnError::ThreadStore(error));
+                    }
+                };
                 self.history.replace_with_compaction_summary(summary);
                 self.token_anchor = None;
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::CompactionSucceeded {
+                        history_entries_before: request.history().len(),
+                        history_entries_after: compacted_request.history().len(),
+                        before_tokens: request_tokens,
+                        after_tokens: compacted_tokens,
+                        before_bytes: request_bytes,
+                        after_bytes: compacted_bytes,
+                        checkpoint_sequence: receipt.checkpoint_sequence(),
+                    },
+                );
                 use_compacted_request_once = true;
                 continue;
             }
@@ -1115,6 +1235,28 @@ where
         }
         self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
         error
+    }
+
+    fn record_compaction_failed(
+        &mut self,
+        turn_id: TurnId,
+        reason: CompactionFailureReason,
+        before_tokens: Option<u64>,
+        after_tokens: Option<u64>,
+        before_bytes: usize,
+        after_bytes: Option<usize>,
+    ) {
+        self.record_trace(
+            turn_id,
+            None,
+            TraceEvent::CompactionFailed {
+                reason,
+                before_tokens,
+                after_tokens,
+                before_bytes,
+                after_bytes,
+            },
+        );
     }
 }
 

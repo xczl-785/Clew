@@ -30,6 +30,7 @@
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
 - 生成最小结构化 TraceEvent；Trace 是执行投影，不是 Model 可见 History。
+- 为自动压缩发布开始、成功或稳定失败原因；成功投影携带压缩前后 token/字节/History 计数和已持久化 checkpoint sequence，事件不包含摘要正文并且不参与压缩决策。
 - 将 TraceEvent 包装为带完整生命周期作用域和独立事件序号的 TraceRecord。
 - 在内存中保留当前 Turn 的 TraceRecord，供测试和 Interface 投影；外部观测库不拥有 Harness 的事件语义或生命周期 ID。
 - 在记录 TraceRecord 后把同一记录交给可选的进程内运行观察者；观察投递不返回领域失败，也不控制 Turn。

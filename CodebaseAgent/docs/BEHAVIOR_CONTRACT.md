@@ -224,6 +224,7 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 - 工具失败先记录为失败 Output，再继续请求 Model；Trace 中的 `ToolFinished(Failure)` 不等于 `TurnFailed`。
 - `ModelFailed` 记录稳定错误分类，并在 Model 提供安全原因码时附带该原因；不得复制供应商原始响应或诊断正文。
 - 核心 Trace 只在 Harness 生命周期和控制面状态发生变化时产生事件；不得为流式 token、SSE chunk、逐文件扫描或工具正文逐项产生审计事件。高频性能数据应由后续 metrics、采样日志或专用诊断通道承载。
+- 自动压缩进入候选生成前记录 `CompactionStarted`；请求失败、空 replacement、无有效缩减、仍然超限、缺少 store 或 checkpoint 持久化失败记录带稳定低基数原因的 `CompactionFailed`。只有 checkpoint 已持久化且运行态 History 已替换后才记录 `CompactionSucceeded`，随后下一次 `ModelRequested` 表达同 Turn 继续采样。事件只包含计数、大小、原因和 checkpoint sequence，不包含摘要或 History 正文。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。M1 以内存 TraceRecord 作为当前运行事实，并通过 CLI 投影为 JSONL；时间戳、外部日志后端和持久化属于后续基础设施，不是 Harness 执行语义的事实来源。
 
 ## Acceptance scenarios

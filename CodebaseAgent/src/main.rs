@@ -697,6 +697,48 @@ fn trace_json(record: &TraceRecord) -> Value {
             "limit_tokens": limit_tokens,
             "actual_tokens": actual_tokens
         }),
+        TraceEvent::CompactionStarted {
+            history_entries,
+            before_tokens,
+            before_bytes,
+        } => json!({
+            "event": "compaction_started",
+            "history_entries": history_entries,
+            "before_tokens": before_tokens,
+            "before_bytes": before_bytes
+        }),
+        TraceEvent::CompactionSucceeded {
+            history_entries_before,
+            history_entries_after,
+            before_tokens,
+            after_tokens,
+            before_bytes,
+            after_bytes,
+            checkpoint_sequence,
+        } => json!({
+            "event": "compaction_succeeded",
+            "history_entries_before": history_entries_before,
+            "history_entries_after": history_entries_after,
+            "before_tokens": before_tokens,
+            "after_tokens": after_tokens,
+            "before_bytes": before_bytes,
+            "after_bytes": after_bytes,
+            "checkpoint_sequence": checkpoint_sequence
+        }),
+        TraceEvent::CompactionFailed {
+            reason,
+            before_tokens,
+            after_tokens,
+            before_bytes,
+            after_bytes,
+        } => json!({
+            "event": "compaction_failed",
+            "reason": format!("{reason:?}").to_lowercase(),
+            "before_tokens": before_tokens,
+            "after_tokens": after_tokens,
+            "before_bytes": before_bytes,
+            "after_bytes": after_bytes
+        }),
         TraceEvent::CallIdAllocated {
             call_id,
             provider_call_id,

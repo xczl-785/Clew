@@ -128,9 +128,11 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多调用 Compactor 一次；候选摘要必须非空、确实缩减请求并通过硬上限。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。压缩请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。
 
+低敏感 Trace 记录压缩开始、成功或稳定失败原因。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
+
 **Evidence**:
 - implementation: `src/compaction.rs`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `Agent::run_turn`; `src/thread_store.rs` — checkpoint validation and replay
-- tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
+- tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试，包括压缩开始、成功、继续采样顺序和失败原因；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
 
 ### AR-012: Live observation cannot control the Turn
 
