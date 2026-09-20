@@ -13,11 +13,15 @@
 
 ## Current action
 
+### 0003 extension 2 recovery projection (completed)
+
+恢复已有 Thread 时，Agent 现在从实际恢复后的 model-visible History 生成只读界面投影，并用当前 provider adapter 对完整请求重新估算上下文。TUI 在首个新 Turn 前即可显示恢复消息、checkpoint 替代旧上下文的边界、当前 Session 边界以及 Estimated 容量仪表。界面不读取 JSONL、不解析 checkpoint，也不把 checkpoint 前原文误称为当前上下文。完整的 checkpoint 前事实审计仍属于后续阶段 3。
+
 ### 0003 后续小清单
 
 - [x] 阶段 1：补齐压缩开始、成功、失败、checkpoint 安装和继续采样的低敏感 Trace/TUI 投影，并展示压缩前后 token/History 计数。
 - [x] 阶段 1B：在 TUI 顶部常驻展示当前 token、输入容量、自动压缩阈值、容量百分比、`estimated/hybrid` 来源以及接近阈值/压缩状态。
-- [ ] 阶段 2：展示当前 checkpoint 基线和恢复时使用压缩历史的提示。
+- [x] 阶段 2：展示当前 checkpoint 基线和恢复时使用压缩历史的提示。
 - [ ] 阶段 3：提供旧 Session 历史与 checkpoint 前事实的只读审计视图，明确未知 Call 未自动重试。
 - [ ] 阶段 4：用真实长上下文校准 hybrid 估算和真实模型压缩闭环。
 - [ ] 阶段 5：依据校准结果决定是否在 DeepSeek adapter 内接入精确 tokenizer。

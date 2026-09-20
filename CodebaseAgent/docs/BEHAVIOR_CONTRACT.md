@@ -1,5 +1,7 @@
 # Behavior Contract
 
+恢复已有 Thread 时，Agent 可以在新 Turn 开始前提供当前 model-visible History 的只读界面投影，并使用当前 Model adapter 对完整请求重新估算上下文。投影必须显式区分 checkpoint 替代的旧上下文和当前 Session；界面不得自行解析持久化日志、暴露 checkpoint 摘要正文或把 checkpoint 前原文表示为当前模型可见内容。
+
 这份文档描述第一版 CodebaseAgent 必须满足的可观察行为。实现类型和第三方库可以变化，但不应在没有明确决定和测试更新的情况下改变这些语义。
 
 ## System boundary

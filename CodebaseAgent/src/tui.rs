@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
-    RunObservation, RunObserver, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
+    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
+    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
 };
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
@@ -46,7 +47,7 @@ pub struct TuiMetadata {
     pub thread_id: String,
     pub session_id: String,
     pub repository_root: String,
-    pub restored_history_entries: Option<usize>,
+    pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
     pub initial_question: Option<String>,
     pub initial_status: Option<String>,
@@ -490,6 +491,16 @@ struct ContextGauge {
     phase: ContextGaugePhase,
 }
 
+fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
+    if tokens >= threshold_tokens {
+        ContextGaugePhase::AtThreshold
+    } else if tokens >= threshold_tokens.saturating_mul(3) / 4 {
+        ContextGaugePhase::Approaching
+    } else {
+        ContextGaugePhase::Normal
+    }
+}
+
 struct TuiState {
     thread_id: String,
     session_id: String,
@@ -515,15 +526,32 @@ struct TuiState {
 
 impl TuiState {
     fn new(metadata: TuiMetadata) -> Self {
-        let conversation = metadata
-            .restored_history_entries
-            .map(|entries| {
-                vec![format!(
-                    "System\nResumed the Thread with {entries} model-visible history entries. This process created the new Session {}.",
-                    metadata.session_id
-                )]
+        let mut conversation = Vec::new();
+        if let Some(restored) = &metadata.restored_session {
+            conversation.push(format!(
+                "System\nRecovered {} model-visible history entries into a new Session. Historical tool details remain in the persisted Thread log.",
+                restored.history_entries
+            ));
+            for entry in &restored.conversation {
+                conversation.push(match entry {
+                    RestoredConversationEntry::CompactionBoundary => "System\nEarlier conversation is represented to the model by a compaction checkpoint; its original messages are not in the active context.".to_owned(),
+                    RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
+                    RestoredConversationEntry::AssistantMessage(content) => format!("Agent (recovered)\n{content}"),
+                    RestoredConversationEntry::ToolCalls { count } => format!("System\nRecovered tool activity: {count} call(s)."),
+                    RestoredConversationEntry::ToolOutput { is_error } => format!("System\nRecovered tool output: {}.", if *is_error { "error or outcome unknown" } else { "completed" }),
+                });
+            }
+            conversation.push(format!("System\nCurrent Session: {}", metadata.session_id));
+        }
+        let context_gauge = metadata.restored_session.as_ref().and_then(|restored| {
+            restored.context.map(|context| ContextGauge {
+                tokens: context.tokens,
+                input_capacity_tokens: context.input_capacity_tokens,
+                threshold_tokens: context.threshold_tokens,
+                source: context.source,
+                phase: context_phase(context.tokens, context.threshold_tokens),
             })
-            .unwrap_or_default();
+        });
         let mut state = Self {
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
@@ -546,7 +574,7 @@ impl TuiState {
             managed_commands: false,
             slash_selection: 0,
             slash_completion_hidden: false,
-            context_gauge: None,
+            context_gauge,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -910,14 +938,7 @@ impl TuiState {
                 threshold_tokens,
                 source,
             } => {
-                let approaching_at = threshold_tokens.saturating_mul(3) / 4;
-                let phase = if tokens >= threshold_tokens {
-                    ContextGaugePhase::AtThreshold
-                } else if tokens >= &approaching_at {
-                    ContextGaugePhase::Approaching
-                } else {
-                    ContextGaugePhase::Normal
-                };
+                let phase = context_phase(*tokens, *threshold_tokens);
                 self.context_gauge = Some(ContextGauge {
                     tokens: *tokens,
                     input_capacity_tokens: *input_capacity_tokens,
@@ -1489,6 +1510,9 @@ fn user_error(error: &TurnError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use codebase_agent::{
+        ContextTokenSource, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
+    };
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -1505,7 +1529,7 @@ mod tests {
             thread_id: "thread".to_owned(),
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
-            restored_history_entries: None,
+            restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
             initial_status: None,
@@ -1828,7 +1852,20 @@ mod tests {
             thread_id: "thread".to_owned(),
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
-            restored_history_entries: Some(6),
+            restored_session: Some(RestoredSessionView {
+                history_entries: 3,
+                conversation: vec![
+                    RestoredConversationEntry::CompactionBoundary,
+                    RestoredConversationEntry::UserMessage("follow-up".to_owned()),
+                    RestoredConversationEntry::AssistantMessage("answer".to_owned()),
+                ],
+                context: Some(RestoredContextState {
+                    tokens: 420,
+                    input_capacity_tokens: 900,
+                    threshold_tokens: 800,
+                    source: ContextTokenSource::Estimated,
+                }),
+            }),
             recovery_events: vec![codebase_agent::ThreadRecoveryEvent::InterruptedRecorded {
                 interrupted_session_id: "old-session".to_owned(),
                 interrupted_turn_id: 3,
@@ -1839,8 +1876,12 @@ mod tests {
 
         assert!(state.timeline[0].label.contains("recovery"));
         assert!(state.timeline[0].label.contains("turn 3"));
-        assert!(state.conversation[0].contains("6 model-visible history entries"));
-        assert!(state.conversation[0].contains("new-session"));
+        assert!(state.conversation[0].contains("3 model-visible history entries"));
+        assert!(state.conversation[1].contains("compaction checkpoint"));
+        assert_eq!(state.conversation[2], "You (recovered)\nfollow-up");
+        assert_eq!(state.conversation[3], "Agent (recovered)\nanswer");
+        assert!(state.conversation[4].contains("new-session"));
+        assert_eq!(state.context_gauge.unwrap().tokens, 420);
     }
 
     #[test]

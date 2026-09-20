@@ -1,5 +1,7 @@
 # cli-views
 
+恢复已有 Thread 时，Agent 在首次新 Turn 前投影当前 model-visible History，并通过当前 Model adapter 对同一完整请求结构重新估算 token。TUI 显示恢复的用户/助手消息、低敏感工具活动提示、checkpoint 替代旧上下文的边界和新的 Session 边界，同时立即恢复 Estimated 上下文仪表；TUI 不解析持久化 JSONL，也不展示 checkpoint 摘要正文或工具正文。checkpoint 前完整事实仍只保留在持久化 Thread 日志中，尚未提供审计浏览界面。
+
 ## Quick Read
 
 - **id**: `cli-views`

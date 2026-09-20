@@ -126,6 +126,9 @@ async fn run() -> Result<(), String> {
             .with_thread_store(store)
             .map_err(|error| format!("thread recovery failed: {error:?}"))?;
     }
+    let restored_session = restored_history_entries
+        .is_some()
+        .then(|| agent.restored_session_view());
 
     if arguments.view == "tui" {
         let (observer, receiver) = tui::observation_channel();
@@ -137,7 +140,7 @@ async fn run() -> Result<(), String> {
                 thread_id,
                 session_id,
                 repository_root,
-                restored_history_entries,
+                restored_session,
                 recovery_events,
                 initial_question: None,
                 initial_status: None,
@@ -192,8 +195,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
         let outcome = if let Some((store, path)) = active.take() {
             let thread_id = store.thread_id().to_owned();
             let recovery_events = store.recovery_events().to_vec();
-            let restored_history_entries =
-                initial_question.is_none().then_some(store.history_len());
+            let is_restored_session = initial_question.is_none();
             let session_id = new_runtime_id("session");
             let config = managed_deepseek_config(arguments.model_name.as_deref(), false)?;
             let model = DeepSeekModel::new(config.clone());
@@ -212,6 +214,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                 .with_thread_store(store)
                 .map_err(|error| format!("thread recovery failed: {error:?}"))?
                 .with_run_observer(observer);
+            let restored_session = is_restored_session.then(|| agent.restored_session_view());
             let outcome = tui::run(
                 agent,
                 receiver,
@@ -219,7 +222,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                     thread_id,
                     session_id,
                     repository_root: repository_root.clone(),
-                    restored_history_entries,
+                    restored_session,
                     recovery_events,
                     initial_question: initial_question.take(),
                     initial_status: initial_status.take(),
@@ -237,7 +240,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                     thread_id: "new".to_owned(),
                     session_id: "not-started".to_owned(),
                     repository_root: repository_root.clone(),
-                    restored_history_entries: None,
+                    restored_session: None,
                     recovery_events: Vec::new(),
                     initial_question: None,
                     initial_status: initial_status.take(),

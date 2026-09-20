@@ -1,7 +1,7 @@
 use crate::compaction::{CompactionError, Compactor, NoCompactor};
 use crate::history::{
-    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
-    ProviderCallId,
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,
+    InMemoryHistory, ProviderCallId,
 };
 use crate::model::{
     Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
@@ -19,6 +19,30 @@ const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalAnswer {
     content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoredConversationEntry {
+    CompactionBoundary,
+    UserMessage(String),
+    AssistantMessage(String),
+    ToolCalls { count: usize },
+    ToolOutput { is_error: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredSessionView {
+    pub history_entries: usize,
+    pub conversation: Vec<RestoredConversationEntry>,
+    pub context: Option<RestoredContextState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoredContextState {
+    pub tokens: u64,
+    pub input_capacity_tokens: u64,
+    pub threshold_tokens: u64,
+    pub source: ContextTokenSource,
 }
 
 impl FinalAnswer {
@@ -620,6 +644,49 @@ where
         self.next_call_id = thread_store.next_call_id();
         self.thread_store = Some(thread_store);
         Ok(self)
+    }
+
+    pub fn restored_session_view(&self) -> RestoredSessionView {
+        let conversation = self
+            .history
+            .entries()
+            .iter()
+            .map(|entry| match entry {
+                HistoryEntry::CompactionSummary(_) => RestoredConversationEntry::CompactionBoundary,
+                HistoryEntry::UserMessage(content) => {
+                    RestoredConversationEntry::UserMessage(content.clone())
+                }
+                HistoryEntry::AssistantMessage(content) => {
+                    RestoredConversationEntry::AssistantMessage(content.clone())
+                }
+                HistoryEntry::FunctionCallBatch(batch) => RestoredConversationEntry::ToolCalls {
+                    count: batch.calls().len(),
+                },
+                HistoryEntry::FunctionCallOutput(output) => RestoredConversationEntry::ToolOutput {
+                    is_error: output.is_error(),
+                },
+            })
+            .collect();
+        let request = ModelRequest::new(
+            CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
+            self.history.entries().to_vec(),
+            self.tool_executor.specifications(),
+        );
+        let context = self.limits.token_context.and_then(|policy| {
+            self.model
+                .estimate_request_tokens(&request)
+                .map(|tokens| RestoredContextState {
+                    tokens,
+                    input_capacity_tokens: policy.input_capacity(),
+                    threshold_tokens: policy.auto_compact_threshold_tokens,
+                    source: ContextTokenSource::Estimated,
+                })
+        });
+        RestoredSessionView {
+            history_entries: self.history.entries().len(),
+            conversation,
+            context,
+        }
     }
 
     pub async fn run_turn(
@@ -1323,7 +1390,8 @@ async fn sample_model<M: Model + Send>(
 #[cfg(test)]
 mod tests {
     use super::{
-        Agent, AgentLimits, HistoryOperation, SessionIdentity, TraceEvent, TurnError,
+        Agent, AgentLimits, ContextTokenSource, HistoryOperation, RestoredContextState,
+        RestoredConversationEntry, SessionIdentity, TokenContextPolicy, TraceEvent, TurnError,
         TurnFailureKind,
     };
     use crate::compaction::NoCompactor;
@@ -1339,6 +1407,65 @@ mod tests {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
             Ok(self.0.take().expect("the test model is sampled once"))
         }
+    }
+
+    struct EstimatingModel;
+
+    impl Model for EstimatingModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            panic!("the recovery projection must not sample the model")
+        }
+
+        fn estimate_request_tokens(&self, _request: &ModelRequest) -> Option<u64> {
+            Some(420)
+        }
+    }
+
+    #[test]
+    fn restored_session_view_projects_history_and_reestimates_context() {
+        let mut history = InMemoryHistory::new();
+        history.replace_with_compaction_summary("private summary");
+        history.append_user_message("follow-up");
+        history.append_assistant_message("answer");
+        let limits = AgentLimits::new(1, 1024 * 1024)
+            .unwrap()
+            .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
+        let agent = Agent {
+            model: EstimatingModel,
+            tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
+            history,
+            limits,
+            next_call_id: 1,
+            identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
+            next_turn_id: 1,
+            next_event_sequence: 1,
+            trace_records: Vec::new(),
+            run_observer: None,
+            model_request_timing: None,
+            thread_store: None,
+            compactor: NoCompactor,
+            token_anchor: None,
+        };
+
+        let view = agent.restored_session_view();
+
+        assert_eq!(
+            view.conversation,
+            vec![
+                RestoredConversationEntry::CompactionBoundary,
+                RestoredConversationEntry::UserMessage("follow-up".to_owned()),
+                RestoredConversationEntry::AssistantMessage("answer".to_owned()),
+            ]
+        );
+        assert_eq!(
+            view.context,
+            Some(RestoredContextState {
+                tokens: 420,
+                input_capacity_tokens: 900,
+                threshold_tokens: 800,
+                source: ContextTokenSource::Estimated,
+            })
+        );
     }
 
     #[tokio::test]
