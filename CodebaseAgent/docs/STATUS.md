@@ -5,13 +5,19 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前阶段、唯一推荐动作和重新进入实践条件的唯一入口 |
-| State | `active / practice-0003-b-inline-auto-compaction` |
+| State | `completed / provider-neutral-token-context-accounting` |
 | Truth sources | 实践 0003-A；当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与后续负责持久恢复、checkpoint 和同 Turn 自动压缩实验的 Agent |
-| Current exit condition | 同 Turn 自动压缩的成功、请求失败、无有效缩减、缩减后仍超限及崩溃恢复均有确定性证据；生产组合根接入真实模型摘要；学习者能复述控制流和状态责任 |
-| Post-exit disposition | 核心复核通过后收口实践 0003；历史重展示等未激活体验优化继续作为候选，不混入当前核心 |
+| Current exit condition | 已满足：同 Turn 自动压缩的成功、请求失败、无有效缩减、缩减后仍超限及崩溃恢复均有确定性证据；生产组合根已接入真实模型摘要；学习者已复述控制流和状态责任 |
+| Post-exit disposition | 实践 0003 核心已收口；已按学习者选择激活供应商无关 token 上下文计量与低敏感压缩可观测性，不并入完整历史浏览或手动压缩 |
 
 ## Current action
+
+当前扩展切片已实现第一轮：公共 `Model` 契约通过 `ModelSample`/`TokenUsage` 显式携带可选 Provider usage，并把完整请求估算留给具体 adapter；Agent 使用“最近一次实测 input tokens + 后续请求估算增量”的 hybrid 逻辑，在下一 Step 前判断 token 阈值。DeepSeek adapter 映射 `genai` 已捕获的 usage，并局部实现与官方字符/token 比例一致的保守估算；这不是精确 tokenizer，且没有进入 Agent 公共逻辑。
+
+生产 profile 当前为 1M context window、64 Ki token 输出预留、800K 自动压缩阈值；16 MiB 规范请求字节限制只作为异常体积硬保护。Trace/TUI 只展示 token 数、阈值及 `estimated`/`hybrid` 来源，不包含 prompt、History、摘要或 Provider 原始诊断。确定性测试证明首个请求使用完整估算，Provider 返回 70 input tokens 后，下一请求以 70 加估算增量得到 110 hybrid tokens。
+
+当前验证：全套测试除 Windows 缺少符号链接权限的既知用例外全部通过；token 计量、0003 自动压缩、持久恢复与界面投影相关测试通过。学习者已完成复核：能够说明 Provider adapter 产生原始 usage、Agent/Harness 拥有 usage 锚点及其生命周期；checkpoint 替换旧请求结构后必须清除旧锚点并重新估算；更换 Provider 主要替换 adapter，并由 composition root 换入对应模型 profile，而不修改公共 Agent 控制流。该扩展切片已收口；精确 DeepSeek tokenizer 保留为后续独立候选。
 
 已按学习者指令激活实践 0003-A“持久事实、检查点与恢复边界”。静态核对确认已有追加式 Thread 日志、显式 checkpoint、新 Session 恢复、`Interrupted` 与 `CallOutcomeUnknown` 修复符合本阶段目标；未发现需要修改产品实现的缺口。三项高区分度证据已补强：
 
@@ -23,7 +29,7 @@
 
 0003-A 已完成。0003-B 的控制面和确定性第一轮已经完成；学习者随后把真实模型压缩提升为当前核心，历史重展示等 TUI/CLI 候选仍保持未激活。阶段结论与既有测试覆盖仍可追溯至[阶段总结](archive/2026-09-07-stage-closure.md)。
 
-### 0003-B 已确认的控制面草案
+### 0003-B 已确认的控制面草案（历史第一轮）
 
 - 容量依据：对下一次完整 `ModelRequest` 使用确定性的规范大小计量；达到或超过明确阈值才触发，低于阈值不因“接近”而提前压缩。Provider token 校准不纳入第一轮。
 - 成功顺序：确定性 Compactor 生成 replacement history，验证有效缩减且可以容纳，持久化 checkpoint，替换 Session History，原 Turn 继续下一 Step。
@@ -37,14 +43,17 @@
 
 第一轮实现与确定性证据已完成：Agent 在工具结果导致的后续 Step 前执行至多一次 Compactor，拒绝空摘要、无有效缩减和缩减后仍超限，先持久化 checkpoint 再替换运行态 History；Thread store 可以从活跃 Turn checkpoint 后的崩溃中恢复。
 
-真实摘要核心已接入：`ModelCompactor` 保留当前 instructions 与完整 History，追加 Codex 原版压缩 prompt，以空工具列表调用独立 Model，只接受最终文本；CLI、显式 TUI 与托管 TUI 均组装独立 DeepSeek 压缩实例，达到 256 KiB 规范字节硬上限的 80% 时触发。Provider tokenizer 校准和摘要质量评价仍不在当前切片内。
+真实摘要核心已接入：`ModelCompactor` 保留当前 instructions 与完整 History，追加 Codex 原版压缩 prompt，以空工具列表调用独立 Model，只接受最终文本；CLI、显式 TUI 与托管 TUI 均组装独立 DeepSeek 压缩实例。该核心完成时使用 256 KiB 规范字节阈值；当前扩展切片已由 token profile 取代该压缩触发依据。
 
-验证证据：`tests/m3_4_auto_compaction.rs` 的 6 个用例覆盖确定性成功、压缩请求失败、无有效缩减、缩减后仍超限，以及真实 Model Compactor 的无工具 prompt 请求和异常 ToolCalls 拒绝；`tests/m3_2_crash_recovery.rs` 覆盖活跃 Turn checkpoint 后崩溃。排除当前 Windows 无符号链接权限用例后的全套测试全部通过，`cargo fmt --check` 与 `git diff --check` 通过。当前唯一推荐动作是由学习者复述 0003-B 的事件序列、状态所有权和失败边界；真实 Provider 线上调用不作为确定性核心证据。
+验证证据：`tests/m3_4_auto_compaction.rs` 的 6 个用例覆盖确定性成功、压缩请求失败、无有效缩减、缩减后仍超限，以及真实 Model Compactor 的无工具 prompt 请求和异常 ToolCalls 拒绝；`tests/m3_2_crash_recovery.rs` 覆盖活跃 Turn checkpoint 后崩溃。排除当前 Windows 无符号链接权限用例后的全套测试全部通过，`cargo fmt --check` 与 `git diff --check` 通过；真实 Provider 线上调用不作为确定性核心证据。
+
+学习者已完成核心复核：能够区分工具 `FunctionCall/FunctionCallOutput`、压缩模型请求、checkpoint 与运行态 History；能够解释下一 Step 的判断、持久化先于运行态替换、失败分类、活跃 Turn 崩溃恢复，以及同一容量检查点不连续重试而后续 Step 仍可再次压缩的有界语义。实践 0003 于此收口。
 
 ## Active slice boundary
 
-- 0003-A 已完成；0003-B 已激活，当前按测试先行推进确定性 Compactor 与活跃 Turn checkpoint。
-- 0003-B 已在确定性压缩替身之外接入真实 DeepSeek 摘要；当前不评价摘要质量，也不把 Provider token 校准或历史展示扩入核心。
+- 0003-A 与 0003-B 均已完成并通过学习者复核。
+- 0003-B 已在确定性压缩替身之外接入真实 DeepSeek 摘要；当前扩展已接入 Provider usage 锚点与 adapter 估算，但仍不评价摘要质量，也不把历史展示算作已完成核心。
+- 下一候选切片尚未激活；推荐先设计压缩可观测性，让 TUI/trace 消费 runtime 已决定的开始、成功、失败、前后字节数与 checkpoint 基线，不让 UI 自行决定压缩。
 - 学习权限或沙盒不自动授权本工程执行 Shell、写目标仓库或扩大安全声明；如需改变边界，先修改对应契约并固定测试场景。
 
 ## Deferred items
@@ -53,7 +62,7 @@
 
 | 项目 | 保留边界 | 重新评估条件 |
 | --- | --- | --- |
-| Provider 精确计量与摘要质量 | 已有规范请求字节准入和真实 DeepSeek 摘要；尚无 Provider token 校准、输出预留与摘要质量判断 | 真实长上下文运行暴露阈值偏差，或学习者主动选择摘要质量专题 |
+| Provider 精确 tokenizer 与摘要质量 | 已有 usage 锚点、adapter 估算、输出预留和真实 DeepSeek 摘要；尚未让估算与 Provider chat template 精确同构，也未评价摘要质量 | 真实长上下文运行暴露估算偏差，或学习者主动选择精确 tokenizer/摘要质量专题 |
 | Provider 扩展、活性与重试 | 当前仅 DeepSeek；期限明确但未按代表性延迟样本校准，无自动重试 | 主动接入新 Provider 或开展取消、活性、重试专题 |
 | 真正并行工具 | 当前只接受并行上限 1 | 明确选择并行实践，先固定取消与结果配对语义 |
 | TUI 历史浏览与高级交互 | 当前只恢复模型 History，不展示旧对话正文 | 新实践被交互缺口实际阻塞，或主动选择该主题 |

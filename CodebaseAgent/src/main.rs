@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
     JsonlThreadStore, ModelCompactor, ModelRequestTiming, RepositoryBinding, SessionIdentity,
-    ThreadRecoveryEvent, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -19,10 +19,25 @@ const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
 const MODEL_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(30);
 const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
-// Temporary canonical-request byte gate, not a provider token window.
-// Provider-aware accounting remains deferred; auto-compaction uses this same canonical byte scale.
-const TEMPORARY_CONTEXT_LIMIT_BYTES: usize = 256 * 1024;
-const AUTO_COMPACT_THRESHOLD_BYTES: usize = TEMPORARY_CONTEXT_LIMIT_BYTES * 80 / 100;
+// Independent serialization/memory safety gate. Context compaction uses the
+// token profile below rather than this canonical JSON byte scale.
+const REQUEST_SIZE_SAFETY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+const AUTO_COMPACT_THRESHOLD_BYTES: usize = REQUEST_SIZE_SAFETY_LIMIT_BYTES * 80 / 100;
+const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 1_000_000;
+const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 64 * 1024;
+const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = MODEL_CONTEXT_WINDOW_TOKENS * 80 / 100;
+
+fn production_limits() -> AgentLimits {
+    let token_policy = TokenContextPolicy::new(
+        MODEL_CONTEXT_WINDOW_TOKENS,
+        MODEL_OUTPUT_RESERVE_TOKENS,
+        AUTO_COMPACT_THRESHOLD_TOKENS,
+    )
+    .expect("the configured token context policy must be valid");
+    AgentLimits::new(1, REQUEST_SIZE_SAFETY_LIMIT_BYTES)
+        .expect("the CLI execution limits must be valid")
+        .with_token_context(token_policy)
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -98,8 +113,7 @@ async fn run() -> Result<(), String> {
     let model = DeepSeekModel::new(config.clone());
     let compactor = ModelCompactor::new(DeepSeekModel::new(config));
     let tools = ToolRegistry::new(repository);
-    let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
-        .expect("the CLI execution limits must be valid");
+    let limits = production_limits();
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -185,8 +199,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
             let model = DeepSeekModel::new(config.clone());
             let compactor = ModelCompactor::new(DeepSeekModel::new(config));
             let tools = ToolRegistry::new(repository.clone());
-            let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
-                .expect("the CLI execution limits must be valid");
+            let limits = production_limits();
             let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
                 .expect("fixed DeepSeek timing must be valid");
             let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
@@ -608,12 +621,22 @@ fn user_error(error: TurnError) -> String {
         } => format!(
             "model request context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"
         ),
+        TurnError::ContextTokenLimitExceeded {
+            limit_tokens,
+            actual_tokens,
+        } => format!(
+            "model request context limit exceeded: {actual_tokens} tokens exceeds {limit_tokens}"
+        ),
         TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
         TurnError::IneffectiveCompaction { .. } => {
             "automatic context compaction did not reduce the request".to_owned()
         }
         TurnError::ContextLimitExceededAfterCompaction { .. } => {
             "model request still exceeds the context limit after automatic compaction".to_owned()
+        }
+        TurnError::ContextTokenLimitExceededAfterCompaction { .. } => {
+            "model request still exceeds the token context limit after automatic compaction"
+                .to_owned()
         }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }
@@ -648,6 +671,16 @@ fn trace_json(record: &TraceRecord) -> Value {
             }
             value
         }
+        TraceEvent::ContextTokensMeasured {
+            tokens,
+            threshold_tokens,
+            source,
+        } => json!({
+            "event": "context_tokens_measured",
+            "tokens": tokens,
+            "threshold_tokens": threshold_tokens,
+            "source": format!("{source:?}").to_lowercase()
+        }),
         TraceEvent::ContextLimitReached {
             limit_bytes,
             actual_bytes,
@@ -655,6 +688,14 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "context_limit_reached",
             "limit_bytes": limit_bytes,
             "actual_bytes": actual_bytes
+        }),
+        TraceEvent::ContextTokenLimitReached {
+            limit_tokens,
+            actual_tokens,
+        } => json!({
+            "event": "context_token_limit_reached",
+            "limit_tokens": limit_tokens,
+            "actual_tokens": actual_tokens
         }),
         TraceEvent::CallIdAllocated {
             call_id,

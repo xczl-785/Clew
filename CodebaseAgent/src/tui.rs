@@ -109,7 +109,7 @@ pub async fn run<M, T, C>(
     managed: Option<ManagedTuiContext>,
 ) -> Result<TuiOutcome, String>
 where
-    M: Model,
+    M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
 {
@@ -134,7 +134,7 @@ async fn run_loop<M, T, C>(
     managed: Option<&ManagedTuiContext>,
 ) -> Result<TuiOutcome, String>
 where
-    M: Model,
+    M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
 {
@@ -1264,6 +1264,19 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         } => {
             format!("context limit · {actual_bytes}/{limit_bytes} bytes")
         }
+        TraceEvent::ContextTokensMeasured {
+            tokens,
+            threshold_tokens,
+            source,
+        } => {
+            format!("context · {tokens}/{threshold_tokens} tokens · {source:?}")
+        }
+        TraceEvent::ContextTokenLimitReached {
+            limit_tokens,
+            actual_tokens,
+        } => {
+            format!("context limit · {actual_tokens}/{limit_tokens} tokens")
+        }
         TraceEvent::CallIdAllocated { call_id, .. } => {
             format!("call {} allocated", call_id.value())
         }
@@ -1311,12 +1324,21 @@ fn user_error(error: &TurnError) -> String {
             limit_bytes,
             actual_bytes,
         } => format!("context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"),
+        TurnError::ContextTokenLimitExceeded {
+            limit_tokens,
+            actual_tokens,
+        } => {
+            format!("context limit exceeded: {actual_tokens} tokens exceeds {limit_tokens}")
+        }
         TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
         TurnError::IneffectiveCompaction { .. } => {
             "automatic context compaction did not reduce the request".to_owned()
         }
         TurnError::ContextLimitExceededAfterCompaction { .. } => {
             "context limit still exceeded after automatic compaction".to_owned()
+        }
+        TurnError::ContextTokenLimitExceededAfterCompaction { .. } => {
+            "token context limit still exceeded after automatic compaction".to_owned()
         }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }

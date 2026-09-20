@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、同 Turn 真实模型自动压缩、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含 Provider 精确 token 计量、摘要质量判定、真正的并发执行、取消或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含摘要质量判定、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
@@ -118,7 +118,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 ### AR-011: Context capacity is admitted before Model sampling
 
-`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；首个 Step 或未配置 Compactor 时，超限仍记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。需要后续 Step 且达到自动压缩阈值时，Agent 可以先执行 AR-013，再对 replacement request 应用同一硬门禁。容量策略封装在 `src/agent/context_limit.rs`，CLI 当前临时值为 256 KiB；不是 Provider token 估算或输出预留。
+`AgentLimits` 必须提供正数字节安全上限，并可配置供应商无关的 `TokenContextPolicy`。Agent 在每次 Model sampling 前取得 adapter 对完整请求的 token 估算：首个请求或 checkpoint 后使用完整估算；收到 Provider usage 后，以该 input token 数加后续请求估算差值形成 hybrid 数值。达到 token 阈值时可以先执行 AR-013；超过 window 减输出预留后的输入容量时记录 `ContextTokenLimitReached`、持久化 `TurnFailed(context_limit)`，且不调用 Model。规范 JSON 字节门禁独立保留，只防止异常序列化体积。
 
 **Evidence**:
 - implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
@@ -162,7 +162,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ## Uncertainties
 
-- 规范请求字节门禁尚未按 Provider tokenizer、实际输入窗口和输出预留校准；不保证在所有 Provider 上先于服务端上下文限制触发。生产 composition root 使用独立 DeepSeek Model 生成摘要，阈值为 256 KiB 规范请求硬上限的 80%；确定性 Compactor 继续用于离线控制流回归。
+- DeepSeek adapter 当前请求估算使用 Provider 局部的字符/token 保守比例与结构开销，还不是与 chat template 完全一致的精确 tokenizer；因此 Trace 必须标记 `estimated` 或 `hybrid`，不得展示为实测值。未来替换 Provider 或接入精确 tokenizer 只修改 adapter/profile，不改变 Agent 的预算与 checkpoint 控制流。
 
 ## Known Consumers
 

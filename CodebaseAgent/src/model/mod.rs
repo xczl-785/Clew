@@ -239,6 +239,48 @@ pub enum ModelResponse {
     ToolCalls(ToolCallBatch),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenUsage {
+    input_tokens: u64,
+    output_tokens: u64,
+}
+
+impl TokenUsage {
+    pub fn new(input_tokens: u64, output_tokens: u64) -> Self {
+        Self {
+            input_tokens,
+            output_tokens,
+        }
+    }
+
+    pub fn input_tokens(self) -> u64 {
+        self.input_tokens
+    }
+    pub fn output_tokens(self) -> u64 {
+        self.output_tokens
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelSample {
+    response: ModelResponse,
+    usage: Option<TokenUsage>,
+}
+
+impl ModelSample {
+    pub fn new(response: ModelResponse, usage: Option<TokenUsage>) -> Self {
+        Self { response, usage }
+    }
+
+    pub fn without_usage(response: ModelResponse) -> Self {
+        Self::new(response, None)
+    }
+
+    pub fn into_parts(self) -> (ModelResponse, Option<TokenUsage>) {
+        (self.response, self.usage)
+    }
+}
+
 impl ModelResponse {
     pub fn final_text(content: impl Into<String>) -> Self {
         Self::FinalText(content.into())
@@ -262,6 +304,19 @@ pub trait Model {
         &mut self,
         request: ModelRequest,
     ) -> impl Future<Output = Result<ModelResponse, ModelError>> + Send;
+    fn sample_with_usage(
+        &mut self,
+        request: ModelRequest,
+    ) -> impl Future<Output = Result<ModelSample, ModelError>> + Send
+    where
+        Self: Send,
+    {
+        async move { self.sample(request).await.map(ModelSample::without_usage) }
+    }
+
+    fn estimate_request_tokens(&self, _request: &ModelRequest) -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,8 @@ use crate::history::{
     ProviderCallId,
 };
 use crate::model::{
-    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
+    TokenUsage,
 };
 use crate::thread_store::{JsonlThreadStore, PersistedCall, ThreadEvent, ThreadStoreError};
 use crate::tools::{NoTools, ToolExecutor};
@@ -31,6 +32,42 @@ pub struct AgentLimits {
     max_parallel_tool_calls: usize,
     context_limit: ContextLimit,
     auto_compact_threshold_bytes: Option<usize>,
+    token_context: Option<TokenContextPolicy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenContextPolicy {
+    context_window_tokens: u64,
+    output_reserve_tokens: u64,
+    auto_compact_threshold_tokens: u64,
+}
+
+impl TokenContextPolicy {
+    pub fn new(
+        context_window_tokens: u64,
+        output_reserve_tokens: u64,
+        auto_compact_threshold_tokens: u64,
+    ) -> Result<Self, AgentLimitsError> {
+        if context_window_tokens == 0 {
+            return Err(AgentLimitsError::ZeroTokenContextWindow);
+        }
+        if output_reserve_tokens >= context_window_tokens {
+            return Err(AgentLimitsError::OutputReserveExhaustsContextWindow);
+        }
+        let input_capacity = context_window_tokens - output_reserve_tokens;
+        if auto_compact_threshold_tokens == 0 || auto_compact_threshold_tokens > input_capacity {
+            return Err(AgentLimitsError::InvalidTokenAutoCompactThreshold);
+        }
+        Ok(Self {
+            context_window_tokens,
+            output_reserve_tokens,
+            auto_compact_threshold_tokens,
+        })
+    }
+
+    fn input_capacity(self) -> u64 {
+        self.context_window_tokens - self.output_reserve_tokens
+    }
 }
 
 impl AgentLimits {
@@ -51,6 +88,7 @@ impl AgentLimits {
             max_parallel_tool_calls,
             context_limit: ContextLimit::new(max_model_request_bytes),
             auto_compact_threshold_bytes: None,
+            token_context: None,
         })
     }
 
@@ -61,6 +99,11 @@ impl AgentLimits {
     pub fn max_model_request_bytes(self) -> usize {
         self.context_limit.limit_bytes()
     }
+
+    pub fn with_token_context(mut self, policy: TokenContextPolicy) -> Self {
+        self.token_context = Some(policy);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +113,9 @@ pub enum AgentLimitsError {
     UnsupportedParallelToolCallLimit { maximum: usize },
     ZeroAutoCompactThreshold,
     AutoCompactThresholdExceedsRequestLimit,
+    ZeroTokenContextWindow,
+    OutputReserveExhaustsContextWindow,
+    InvalidTokenAutoCompactThreshold,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +256,10 @@ pub enum TurnError {
         limit_bytes: usize,
         actual_bytes: usize,
     },
+    ContextTokenLimitExceeded {
+        limit_tokens: u64,
+        actual_tokens: u64,
+    },
     CompactionFailed {
         error: CompactionError,
     },
@@ -220,6 +270,10 @@ pub enum TurnError {
     ContextLimitExceededAfterCompaction {
         limit_bytes: usize,
         actual_bytes: usize,
+    },
+    ContextTokenLimitExceededAfterCompaction {
+        limit_tokens: u64,
+        actual_tokens: u64,
     },
     ThreadStore(ThreadStoreError),
 }
@@ -276,9 +330,18 @@ pub enum TraceEvent {
         kind: ModelErrorKind,
         reason: Option<ModelErrorReason>,
     },
+    ContextTokensMeasured {
+        tokens: u64,
+        threshold_tokens: u64,
+        source: ContextTokenSource,
+    },
     ContextLimitReached {
         limit_bytes: usize,
         actual_bytes: usize,
+    },
+    ContextTokenLimitReached {
+        limit_tokens: u64,
+        actual_tokens: u64,
     },
     CallIdAllocated {
         call_id: CallId,
@@ -306,6 +369,12 @@ pub enum TraceEvent {
     TurnFailed {
         kind: TurnFailureKind,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextTokenSource {
+    Estimated,
+    Hybrid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,11 +466,12 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     model_request_timing: Option<ModelRequestTiming>,
     thread_store: Option<JsonlThreadStore>,
     compactor: C,
+    token_anchor: Option<(TokenUsage, u64)>,
 }
 
 impl<M> Agent<M, NoTools, NoCompactor>
 where
-    M: Model,
+    M: Model + Send,
 {
     pub fn new(model: M, limits: AgentLimits, identity: SessionIdentity) -> Self {
         Self {
@@ -418,13 +488,14 @@ where
             model_request_timing: None,
             thread_store: None,
             compactor: NoCompactor,
+            token_anchor: None,
         }
     }
 }
 
 impl<M, T> Agent<M, T, NoCompactor>
 where
-    M: Model,
+    M: Model + Send,
     T: ToolExecutor,
 {
     pub fn with_tool_executor(
@@ -447,13 +518,14 @@ where
             model_request_timing: None,
             thread_store: None,
             compactor: NoCompactor,
+            token_anchor: None,
         }
     }
 }
 
 impl<M, T, C> Agent<M, T, C>
 where
-    M: Model,
+    M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
 {
@@ -484,6 +556,7 @@ where
             model_request_timing: self.model_request_timing,
             thread_store: self.thread_store,
             compactor,
+            token_anchor: self.token_anchor,
         })
     }
 
@@ -544,12 +617,42 @@ where
                 self.tool_executor.specifications(),
             );
             let request_bytes = request.encoded_size_bytes();
+            let request_tokens = self
+                .model
+                .estimate_request_tokens(&request)
+                .map(|estimate| {
+                    self.token_anchor
+                        .map_or(estimate, |(observed, baseline_estimate)| {
+                            observed
+                                .input_tokens()
+                                .saturating_add(estimate.saturating_sub(baseline_estimate))
+                        })
+                });
+            if let (Some(policy), Some(tokens)) = (self.limits.token_context, request_tokens) {
+                let source = if self.token_anchor.is_some() {
+                    ContextTokenSource::Hybrid
+                } else {
+                    ContextTokenSource::Estimated
+                };
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::ContextTokensMeasured {
+                        tokens,
+                        threshold_tokens: policy.auto_compact_threshold_tokens,
+                        source,
+                    },
+                );
+            }
             let should_auto_compact = step_sequence > 0
                 && !use_compacted_request_once
-                && self
-                    .limits
-                    .auto_compact_threshold_bytes
-                    .is_some_and(|threshold| request_bytes >= threshold);
+                && match (self.limits.token_context, request_tokens) {
+                    (Some(policy), Some(tokens)) => tokens >= policy.auto_compact_threshold_tokens,
+                    _ => self
+                        .limits
+                        .auto_compact_threshold_bytes
+                        .is_some_and(|threshold| request_bytes >= threshold),
+                };
             if should_auto_compact {
                 let summary = match self.compactor.compact(&request).await {
                     Ok(summary) if !summary.trim().is_empty() => summary,
@@ -578,7 +681,21 @@ where
                     self.tool_executor.specifications(),
                 );
                 let compacted_bytes = compacted_request.encoded_size_bytes();
-                if compacted_bytes >= request_bytes {
+                let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
+                if let (Some(before_tokens), Some(after_tokens)) =
+                    (request_tokens, compacted_tokens)
+                    && after_tokens >= before_tokens
+                {
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::IneffectiveCompaction,
+                        TurnError::IneffectiveCompaction {
+                            before_bytes: request_bytes,
+                            after_bytes: compacted_bytes,
+                        },
+                    ));
+                }
+                if self.limits.token_context.is_none() && compacted_bytes >= request_bytes {
                     return Err(self.fail_compaction(
                         turn_id,
                         TurnFailureKind::IneffectiveCompaction,
@@ -598,6 +715,19 @@ where
                         },
                     ));
                 }
+                if let (Some(policy), Some(actual_tokens)) =
+                    (self.limits.token_context, compacted_tokens)
+                    && actual_tokens > policy.input_capacity()
+                {
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::ContextLimitAfterCompaction,
+                        TurnError::ContextTokenLimitExceededAfterCompaction {
+                            limit_tokens: policy.input_capacity(),
+                            actual_tokens,
+                        },
+                    ));
+                }
                 let Some(thread_store) = self.thread_store.as_mut() else {
                     return Err(self.fail_compaction(
                         turn_id,
@@ -613,10 +743,36 @@ where
                     .compact(summary.clone())
                     .map_err(TurnError::ThreadStore)?;
                 self.history.replace_with_compaction_summary(summary);
+                self.token_anchor = None;
                 use_compacted_request_once = true;
                 continue;
             }
             use_compacted_request_once = false;
+            if let (Some(policy), Some(actual_tokens)) = (self.limits.token_context, request_tokens)
+                && actual_tokens > policy.input_capacity()
+            {
+                let limit_tokens = policy.input_capacity();
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::ContextTokenLimitReached {
+                        limit_tokens,
+                        actual_tokens,
+                    },
+                );
+                self.persist_turn_failed(turn_id, TurnFailureKind::ContextLimit)?;
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::TurnFailed {
+                        kind: TurnFailureKind::ContextLimit,
+                    },
+                );
+                return Err(TurnError::ContextTokenLimitExceeded {
+                    limit_tokens,
+                    actual_tokens,
+                });
+            }
             if let Some(usage) = self.limits.context_limit.exceeded_by(&request) {
                 let limit_bytes = usage.limit_bytes;
                 let actual_bytes = usage.actual_bytes;
@@ -676,8 +832,8 @@ where
             })
             .await;
 
-            let response = match model_result {
-                Ok(response) => response,
+            let sample = match model_result {
+                Ok(sample) => sample,
                 Err(error) => {
                     let (kind, reason, diagnostic) = error.into_parts();
                     self.record_trace(
@@ -696,6 +852,11 @@ where
                     return Err(TurnError::Model { kind, diagnostic });
                 }
             };
+
+            let (response, usage) = sample.into_parts();
+            if let (Some(usage), Some(estimate)) = (usage, request_tokens) {
+                self.token_anchor = Some((usage, estimate));
+            }
 
             match response {
                 ModelResponse::FinalText(content) => {
@@ -981,17 +1142,17 @@ fn record_trace_into(
     }
 }
 
-async fn sample_model<M: Model>(
+async fn sample_model<M: Model + Send>(
     model: &mut M,
     request: ModelRequest,
     timing: Option<ModelRequestTiming>,
     on_wait_threshold: impl FnOnce(),
-) -> Result<ModelResponse, ModelError> {
+) -> Result<ModelSample, ModelError> {
     let Some(timing) = timing else {
-        return model.sample(request).await;
+        return model.sample_with_usage(request).await;
     };
 
-    let sample = model.sample(request);
+    let sample = model.sample_with_usage(request);
     tokio::pin!(sample);
     let notice = tokio::time::sleep(timing.wait_notice_after());
     tokio::pin!(notice);
@@ -1067,6 +1228,7 @@ mod tests {
             model_request_timing: None,
             thread_store: None,
             compactor: NoCompactor,
+            token_anchor: None,
         };
 
         let error = agent

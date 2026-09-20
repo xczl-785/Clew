@@ -21,7 +21,7 @@
 - 每个 Step 的 ModelRequest 快照组装；
 - 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
 - 继续、完成、失败和以后取消的判断；
-- 每个 Step 的完整 ModelRequest 容量准入；`src/agent/context_limit.rs` 封装规范字节硬门禁，Agent 在需要后续 Step 且达到自动压缩阈值时编排一次有界压缩；composition root 显式配置阈值和上限；不设置模型请求数或工具调用总次数门禁；
+- 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
 - `compaction` 提供 Compactor 契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本。Agent 仍独占 replacement 校验、checkpoint 持久化和运行态 History 替换顺序；
 - `src/compaction.rs` 只定义 replacement history 生成契约；容量判断、有效缩减校验、失败终态与是否继续原 Turn 仍由 Agent 拥有，不引入第二套 History 或通用 ContextManager；
 - 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
@@ -67,8 +67,9 @@
 拥有：
 
 - 模型请求和响应的内部契约；
+- 供应商无关的 `TokenUsage`/`ModelSample` 契约，以及由具体 adapter 实现的可选请求 token 估算；Agent 不包含 tokenizer、chat template、模型名或 Provider usage 字段映射；
 - 将供应商无关 instructions 保持为 ModelRequest 的独立字段；
-- 定义完整 ModelRequest 的供应商无关规范 JSON 字节计量；该计量不声称等于任一 Provider tokenizer；
+- 定义完整 ModelRequest 的供应商无关规范 JSON 字节计量，作为异常体积硬保护；该计量不声称等于任一 Provider tokenizer；
 - 真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
 - 供应商调用身份的捕获、基本合法性检查和协议回传；供应商身份不替代内部 CallId。
@@ -162,7 +163,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | --- | --- |
 | 允许读取的根目录和路径规则 | repository |
 | Turn/Step 生命周期 | agent |
-| ModelRequest 的规范字节计量与自动压缩决策 | model contract 提供规范计量；compaction 通过独立 Model 生成候选摘要；agent 执行阈值判断、一次压缩、replacement 校验、checkpoint 和硬上限准入；composition root 提供模型、阈值与上限；不冒充真实 token 窗口 |
+| ModelRequest 的上下文计量与自动压缩决策 | model adapter 回传 Provider usage 并可实现本 Provider 的请求 token 估算；agent 只消费统一 token 契约，以 observed usage 锚点加估算增量判断阈值，并执行一次压缩、replacement 校验、checkpoint 与 token/字节双门禁；composition root 提供模型 profile；通用层不依赖 DeepSeek |
 | replacement history 生成 | compactor；只返回候选摘要，不拥有 History、持久化或 Turn 终态 |
 | 工具批次执行与并行上限 | agent |
 | 内部 CallId 的生成 | agent |

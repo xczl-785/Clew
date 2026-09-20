@@ -11,8 +11,8 @@ use genai::{Client, WebConfig};
 use serde_json::{Value, json};
 
 use super::{
-    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse,
-    ToolCallBatchError, ToolCallIntent,
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
+    TokenUsage, ToolCallBatchError, ToolCallIntent,
 };
 use crate::history::{CallId, HistoryEntry, ProviderCallId};
 
@@ -91,6 +91,15 @@ impl DeepSeekModel {
 
 impl Model for DeepSeekModel {
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.sample_with_usage(request)
+            .await
+            .map(|sample| sample.into_parts().0)
+    }
+
+    async fn sample_with_usage(
+        &mut self,
+        request: ModelRequest,
+    ) -> Result<ModelSample, ModelError> {
         let chat_request = to_genai_request(&request)?;
         let mut response = self
             .client
@@ -101,6 +110,15 @@ impl Model for DeepSeekModel {
         while let Some(event) = response.stream.next().await {
             match event.map_err(map_genai_error)? {
                 ChatStreamEvent::End(end) => {
+                    let usage = end.captured_usage.and_then(|usage| {
+                        Some(TokenUsage::new(
+                            u64::try_from(usage.prompt_tokens?).ok()?,
+                            usage
+                                .completion_tokens
+                                .and_then(|value| u64::try_from(value).ok())
+                                .unwrap_or(0),
+                        ))
+                    });
                     let mut text = String::new();
                     let mut tool_calls = Vec::new();
                     if let Some(content) = end.captured_content {
@@ -112,7 +130,8 @@ impl Model for DeepSeekModel {
                             }
                         }
                     }
-                    return map_provider_turn(ProviderTurn { text, tool_calls });
+                    return map_provider_turn(ProviderTurn { text, tool_calls })
+                        .map(|response| ModelSample::new(response, usage));
                 }
                 ChatStreamEvent::Start
                 | ChatStreamEvent::Chunk(_)
@@ -128,6 +147,47 @@ impl Model for DeepSeekModel {
             "DeepSeek stream ended without a terminal event",
         ))
     }
+
+    fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        Some(estimate_deepseek_request_tokens(request))
+    }
+}
+
+fn estimate_deepseek_request_tokens(request: &ModelRequest) -> u64 {
+    let mut tokens = estimate_text_tokens(request.instructions()) + 8;
+    for entry in request.history() {
+        tokens += 6;
+        tokens += match entry {
+            HistoryEntry::CompactionSummary(content)
+            | HistoryEntry::UserMessage(content)
+            | HistoryEntry::AssistantMessage(content) => estimate_text_tokens(content),
+            HistoryEntry::FunctionCallBatch(batch) => batch
+                .calls()
+                .iter()
+                .map(|call| {
+                    12 + estimate_text_tokens(call.provider_call_id().as_str())
+                        + estimate_text_tokens(call.tool_name())
+                        + estimate_text_tokens(call.arguments())
+                })
+                .sum(),
+            HistoryEntry::FunctionCallOutput(output) => 8 + estimate_text_tokens(output.content()),
+        };
+    }
+    for tool in request.tools() {
+        tokens += 12
+            + estimate_text_tokens(tool.name())
+            + estimate_text_tokens(tool.description())
+            + estimate_text_tokens(&tool.parameters().to_string());
+    }
+    tokens
+}
+
+fn estimate_text_tokens(text: &str) -> u64 {
+    let tenths = text
+        .chars()
+        .map(|character| if character.is_ascii() { 3u64 } else { 6u64 })
+        .sum::<u64>();
+    tenths.div_ceil(10)
 }
 
 fn deepseek_chat_options() -> ChatOptions {

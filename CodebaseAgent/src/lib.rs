@@ -10,10 +10,11 @@ mod thread_store;
 mod tools;
 
 pub use agent::{
-    Agent, AgentLimits, AgentLimitsError, EventSequence, FinalAnswer, HistoryOperation,
-    ModelRequestTiming, ModelRequestTimingError, ObservationDeliveryError, RunObservation,
-    RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome,
-    TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
+    Agent, AgentLimits, AgentLimitsError, ContextTokenSource, EventSequence, FinalAnswer,
+    HistoryOperation, ModelRequestTiming, ModelRequestTimingError, ObservationDeliveryError,
+    RunObservation, RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId,
+    ThreadId, TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnError, TurnFailureKind,
+    TurnId,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
@@ -27,8 +28,8 @@ pub use history::{
 };
 pub use model::{
     DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelError,
-    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ToolCallBatch,
-    ToolCallBatchError, ToolCallIntent,
+    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample, TokenUsage,
+    ToolCallBatch, ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,
