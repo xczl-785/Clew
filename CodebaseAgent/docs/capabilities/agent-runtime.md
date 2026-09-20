@@ -5,12 +5,13 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含自动摘要生成、真正的并发执行、取消或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、规范字节容量准入、同 Turn 真实模型自动压缩、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含 Provider 精确 token 计量、摘要质量判定、真正的并发执行、取消或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Model::sample`
   - `Agent::trace_records`
   - `Agent::with_run_observer`
+  - `Agent::with_auto_compactor`
 - **shared_with**:
   - `bounded-repository-access`
   - `durable-thread-recovery`
@@ -20,7 +21,7 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
-- **last_verified**: 2026-09-07
+- **last_verified**: 2026-09-20
 
 ## Entries
 
@@ -115,13 +116,21 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 - contract: `src/model/mod.rs` — `ModelRequest`
 - test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
 
-### AR-011: Context capacity fails before Model sampling
+### AR-011: Context capacity is admitted before Model sampling
 
-`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；超限记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。容量策略封装在 `src/agent/context_limit.rs`，CLI 当前临时值为 256 KiB；不是 Provider token 估算或输出预留。
+`AgentLimits` 必须提供正数 `max_model_request_bytes`。Agent 对完整供应商无关 ModelRequest 的规范 JSON UTF-8 字节数执行准入；首个 Step 或未配置 Compactor 时，超限仍记录 `ContextLimitReached` 并持久化 `TurnFailed(context_limit)`，不产生 `ModelRequested`，也不调用 Model。需要后续 Step 且达到自动压缩阈值时，Agent 可以先执行 AR-013，再对 replacement request 应用同一硬门禁。容量策略封装在 `src/agent/context_limit.rs`，CLI 当前临时值为 256 KiB；不是 Provider token 估算或输出预留。
 
 **Evidence**:
 - implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
 - tests: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`; `tests/turn_continuation.rs` — `growing_context_stops_before_resampling_and_preserves_the_completed_batch`
+
+### AR-013: Inline automatic compaction is bounded and durable
+
+模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多调用 Compactor 一次；候选摘要必须非空、确实缩减请求并通过硬上限。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。压缩请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。
+
+**Evidence**:
+- implementation: `src/compaction.rs`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `Agent::run_turn`; `src/thread_store.rs` — checkpoint validation and replay
+- tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
 
 ### AR-012: Live observation cannot control the Turn
 
@@ -137,7 +146,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 | --- | --- |
 | Agent 循环与模型输出 | `AR-001`, `AR-003` |
 | ModelRequest 上下文与 History | `AR-002`, `AR-010` |
-| 上下文容量 | `AR-011` |
+| 上下文容量与自动压缩 | `AR-011`, `AR-013` |
 | 工具批次与持续执行 | `AR-004`, `AR-008`, `AR-009` |
 | 请求期限与终止 | `AR-004`, `AR-006` |
 | Trace 生命周期、实时观察与转换 | `AR-005`, `AR-006`, `AR-007`, `AR-012` |
@@ -153,7 +162,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ## Uncertainties
 
-- 临时规范请求字节门禁尚未按 Provider tokenizer、实际输入窗口和输出预留校准；不保证在所有 Provider 上先于服务端上下文限制触发。精确计量、真实窗口配置与自动压缩见 STATUS 延迟项。
+- 规范请求字节门禁尚未按 Provider tokenizer、实际输入窗口和输出预留校准；不保证在所有 Provider 上先于服务端上下文限制触发。生产 composition root 使用独立 DeepSeek Model 生成摘要，阈值为 256 KiB 规范请求硬上限的 80%；确定性 Compactor 继续用于离线控制流回归。
 
 ## Known Consumers
 

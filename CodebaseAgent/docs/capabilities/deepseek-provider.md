@@ -25,6 +25,7 @@
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `DeepSeekModel::new` | composition root 选择 DeepSeek | `src/model/deepseek.rs` | 配置模型名及连接/读取空闲超时 |
+| `ModelCompactor::new(DeepSeekModel::new(...))` | composition root 配置真实摘要压缩 | `src/main.rs`, `src/compaction.rs` | 使用独立客户端、当前上下文和无工具压缩请求 |
 | `DeepSeekModel::sample` | Agent 发起一个 ModelRequest | `src/model/deepseek.rs` | 使用流式 API，返回聚合结果 |
 | `--provider deepseek` | 用户显式选择真实 Provider | `src/main.rs` | 从环境或 `.env.local` 读取 key |
 
@@ -96,5 +97,5 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
-| CLI composition root | 选择 DeepSeek、配置期限并绑定仓库工具 | `src/main.rs` |
+| CLI composition root | 选择 DeepSeek、配置期限、真实模型压缩和仓库工具 | `src/main.rs` |
 | Agent runtime | 通过通用 Model trait 采样，不依赖 genai 类型 | `src/agent/mod.rs` |

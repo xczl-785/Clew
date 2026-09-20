@@ -604,12 +604,8 @@ fn find_incomplete_turn(
                 if repair_started {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
-                ensure_valid_checkpoint(
-                    record,
-                    active_turn.as_ref(),
-                    *compacted_through_sequence,
-                    summary,
-                )?;
+                ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                pending.clear();
             }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
@@ -794,13 +790,9 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
                 compacted_through_sequence,
                 summary,
             } => {
-                ensure_valid_checkpoint(
-                    record,
-                    active_turn.as_ref(),
-                    *compacted_through_sequence,
-                    summary,
-                )?;
+                ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
                 history.replace_with_compaction_summary(summary.clone());
+                pending.clear();
                 call_ids.clear();
                 next_call_id = 1;
             }
@@ -837,12 +829,10 @@ fn ensure_recovery_scope(
 
 fn ensure_valid_checkpoint(
     record: &ThreadRecord,
-    active_turn: Option<&(String, u64)>,
     compacted_through_sequence: u64,
     summary: &str,
 ) -> Result<(), ThreadStoreError> {
-    if active_turn.is_some()
-        || record.session_id.is_some()
+    if record.session_id.is_some()
         || record.turn_id.is_some()
         || record.step_id.is_some()
         || summary.trim().is_empty()

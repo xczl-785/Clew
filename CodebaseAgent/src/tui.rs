@@ -3,8 +3,8 @@ use std::io;
 use std::path::PathBuf;
 
 use codebase_agent::{
-    Agent, ConversationCatalog, Model, ObservationDeliveryError, RunObservation, RunObserver,
-    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
+    Agent, Compactor, ConversationCatalog, Model, ObservationDeliveryError, RunObservation,
+    RunObserver, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
 };
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
@@ -102,8 +102,8 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
 ];
 
-pub async fn run<M, T>(
-    mut agent: Agent<M, T>,
+pub async fn run<M, T, C>(
+    mut agent: Agent<M, T, C>,
     mut observations: UnboundedReceiver<RunObservation>,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
@@ -111,6 +111,7 @@ pub async fn run<M, T>(
 where
     M: Model,
     T: ToolExecutor,
+    C: Compactor,
 {
     let mut terminal = initialize_terminal()?;
 
@@ -125,9 +126,9 @@ where
     restore_terminal(&mut terminal, result)
 }
 
-async fn run_loop<M, T>(
+async fn run_loop<M, T, C>(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    agent: &mut Agent<M, T>,
+    agent: &mut Agent<M, T, C>,
     observations: &mut UnboundedReceiver<RunObservation>,
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
@@ -135,6 +136,7 @@ async fn run_loop<M, T>(
 where
     M: Model,
     T: ToolExecutor,
+    C: Compactor,
 {
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::new(metadata);
@@ -1309,6 +1311,13 @@ fn user_error(error: &TurnError) -> String {
             limit_bytes,
             actual_bytes,
         } => format!("context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"),
+        TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
+        TurnError::IneffectiveCompaction { .. } => {
+            "automatic context compaction did not reduce the request".to_owned()
+        }
+        TurnError::ContextLimitExceededAfterCompaction { .. } => {
+            "context limit still exceeded after automatic compaction".to_owned()
+        }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }
 }

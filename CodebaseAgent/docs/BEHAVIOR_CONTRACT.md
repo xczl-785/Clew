@@ -105,7 +105,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，模型只返回最终回答时完成；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
-M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、规范字节容量失败和显式 compaction checkpoint。当前仍不实现 Provider 精确 Token 预算、自动摘要生成、摘要质量判断或通用 ContextManager。
+M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、规范字节容量失败、显式 compaction checkpoint 和同 Turn 自动压缩。当前仍不实现 Provider 精确 Token 预算、摘要质量判断或通用 ContextManager。
 
 ## M3 persistence and recovery contract
 
@@ -122,7 +122,9 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 - 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
 - 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
 - Thread 日志永久保留全量事实。每个 Step 在调用 Provider 前，以完整供应商无关 `ModelRequest`（instructions、History 投影和 ToolSpec）的规范 JSON UTF-8 字节数做容量判断；限制由 composition root 通过 `AgentLimits` 显式提供，不冒充供应商 tokenizer 或精确 token window。超限时 UserMessage 已作为事实持久化，但不得记录 `ModelRequested` 或调用 Model；Agent 记录 `ContextLimitReached`，持久化 `TurnFailed(context_limit)`，并返回带限制值和实际值的稳定失败。
-- 显式 compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份调用者已接受、可独立替代此前模型上下文的完整摘要。checkpoint 只能在没有活跃 Turn 时追加，摘要不得为空，覆盖序号必须紧邻 checkpoint；恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage，本阶段不自动生成摘要。
+- compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份可独立替代此前模型上下文的完整摘要，摘要不得为空，覆盖序号必须紧邻 checkpoint。显式 checkpoint 在 Turn 外追加；自动 checkpoint 可以在工具 Output 已持久化、下一 Step 尚未采样时追加。恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History；若进程在活跃 Turn checkpoint 后崩溃，只修复 checkpoint 后的悬空事实，不重新执行已被 replacement history 覆盖的工具。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage。
+- 自动压缩只在当前 Turn 已完成至少一个 Step、模型返回工具调用而需要下一 Step，且下一次完整 ModelRequest 达到配置阈值时运行。Compactor 使用当前 instructions 和完整 History，追加内置压缩 prompt，并以空 ToolSpec 请求独立的真实 Model 实例；只接受最终文本作为 replacement。Agent 验证摘要非空、请求确实缩减且不超过硬上限，然后先持久化 checkpoint、再替换运行态 History，并在原 Turn 中采样下一 Step。生产 composition root 当前使用 DeepSeek 作为正常采样和压缩模型，压缩阈值为 256 KiB 规范字节硬上限的 80%。
+- 压缩请求失败、没有有效缩减、缩减后仍超过硬上限分别以稳定失败结束当前 Turn；既有 UserMessage、Call 和 Output 保留，不安装无效 checkpoint。第一轮每个容量检查点最多执行一次自动压缩，不进入无限压缩循环。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
 
@@ -193,7 +195,7 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 
 历史不一致、Output 找不到对应 Call、模型协议无法解析、上下文容量超限或不可恢复内部错误会结束 Turn 并保留可诊断状态。运行中取消仍属于后续能力。
 
-Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；容量或模型失败不伪装成任务完成。当前不会自动压缩，因此在下一次完整 ModelRequest 超过临时容量门禁时，以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
+Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；容量或模型失败不伪装成任务完成。未配置自动 Compactor、首个 Step 已超限或自动压缩未被触发时，下一次完整 ModelRequest 超过硬门禁仍以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
 
 临时容量策略由 `ContextLimit` 封装，CLI 显式使用 256 KiB 的规范请求 JSON 字节上限。该计量精确描述内部请求大小，但不等于 Provider token 数、线协议字节数或模型真实上下文窗口；不提供输出 token 预留或累计费用保证。完整批次仍先原子记录、再串行执行全部调用并记录真实 Output；批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
 

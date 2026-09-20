@@ -1,6 +1,7 @@
 //! Deterministic harness for learning and validating code-understanding agent behavior.
 
 mod agent;
+mod compaction;
 mod conversation_catalog;
 mod history;
 mod model;
@@ -13,6 +14,9 @@ pub use agent::{
     ModelRequestTiming, ModelRequestTimingError, ObservationDeliveryError, RunObservation,
     RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId, ToolOutcome,
     TraceEvent, TraceRecord, TurnError, TurnFailureKind, TurnId,
+};
+pub use compaction::{
+    CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
 };
 pub use conversation_catalog::{
     ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,

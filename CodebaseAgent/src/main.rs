@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
-    JsonlThreadStore, ModelRequestTiming, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
-    ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    JsonlThreadStore, ModelCompactor, ModelRequestTiming, RepositoryBinding, SessionIdentity,
+    ThreadRecoveryEvent, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -20,8 +20,9 @@ const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
 const MODEL_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(30);
 const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 // Temporary canonical-request byte gate, not a provider token window.
-// Provider-aware accounting and automatic compaction are deferred in STATUS.md.
+// Provider-aware accounting remains deferred; auto-compaction uses this same canonical byte scale.
 const TEMPORARY_CONTEXT_LIMIT_BYTES: usize = 256 * 1024;
+const AUTO_COMPACT_THRESHOLD_BYTES: usize = TEMPORARY_CONTEXT_LIMIT_BYTES * 80 / 100;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -94,15 +95,18 @@ async fn run() -> Result<(), String> {
     .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))?;
     let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
         .expect("fixed DeepSeek timing must be valid");
-    let model = DeepSeekModel::new(config);
+    let model = DeepSeekModel::new(config.clone());
+    let compactor = ModelCompactor::new(DeepSeekModel::new(config));
     let tools = ToolRegistry::new(repository);
     let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
         .expect("the CLI execution limits must be valid");
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
-    let mut agent =
-        Agent::with_tool_executor(model, tools, limits, identity).with_model_request_timing(timing);
+    let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
+        .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
+        .expect("the fixed auto-compaction threshold must be valid")
+        .with_model_request_timing(timing);
     if let Some(store) = thread_store {
         agent = agent
             .with_thread_store(store)
@@ -178,7 +182,8 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                 initial_question.is_none().then_some(store.history_len());
             let session_id = new_runtime_id("session");
             let config = managed_deepseek_config(arguments.model_name.as_deref(), false)?;
-            let model = DeepSeekModel::new(config);
+            let model = DeepSeekModel::new(config.clone());
+            let compactor = ModelCompactor::new(DeepSeekModel::new(config));
             let tools = ToolRegistry::new(repository.clone());
             let limits = AgentLimits::new(1, TEMPORARY_CONTEXT_LIMIT_BYTES)
                 .expect("the CLI execution limits must be valid");
@@ -188,6 +193,8 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                 .expect("managed lifecycle identity must be valid");
             let (observer, receiver) = tui::observation_channel();
             let agent = Agent::with_tool_executor(model, tools, limits, identity)
+                .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
+                .expect("the fixed auto-compaction threshold must be valid")
                 .with_model_request_timing(timing)
                 .with_thread_store(store)
                 .map_err(|error| format!("thread recovery failed: {error:?}"))?
@@ -601,6 +608,13 @@ fn user_error(error: TurnError) -> String {
         } => format!(
             "model request context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"
         ),
+        TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
+        TurnError::IneffectiveCompaction { .. } => {
+            "automatic context compaction did not reduce the request".to_owned()
+        }
+        TurnError::ContextLimitExceededAfterCompaction { .. } => {
+            "model request still exceeds the context limit after automatic compaction".to_owned()
+        }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
     }
 }

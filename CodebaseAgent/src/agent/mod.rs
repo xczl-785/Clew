@@ -1,3 +1,4 @@
+use crate::compaction::{CompactionError, Compactor, NoCompactor};
 use crate::history::{
     CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
     ProviderCallId,
@@ -29,6 +30,7 @@ impl FinalAnswer {
 pub struct AgentLimits {
     max_parallel_tool_calls: usize,
     context_limit: ContextLimit,
+    auto_compact_threshold_bytes: Option<usize>,
 }
 
 impl AgentLimits {
@@ -48,6 +50,7 @@ impl AgentLimits {
         Ok(Self {
             max_parallel_tool_calls,
             context_limit: ContextLimit::new(max_model_request_bytes),
+            auto_compact_threshold_bytes: None,
         })
     }
 
@@ -65,6 +68,8 @@ pub enum AgentLimitsError {
     ZeroParallelToolCallLimit,
     ZeroModelRequestByteLimit,
     UnsupportedParallelToolCallLimit { maximum: usize },
+    ZeroAutoCompactThreshold,
+    AutoCompactThresholdExceedsRequestLimit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +210,17 @@ pub enum TurnError {
         limit_bytes: usize,
         actual_bytes: usize,
     },
+    CompactionFailed {
+        error: CompactionError,
+    },
+    IneffectiveCompaction {
+        before_bytes: usize,
+        after_bytes: usize,
+    },
+    ContextLimitExceededAfterCompaction {
+        limit_bytes: usize,
+        actual_bytes: usize,
+    },
     ThreadStore(ThreadStoreError),
 }
 
@@ -225,6 +241,9 @@ pub enum TurnFailureKind {
     Model,
     History,
     ContextLimit,
+    Compaction,
+    IneffectiveCompaction,
+    ContextLimitAfterCompaction,
 }
 
 impl TurnFailureKind {
@@ -233,6 +252,9 @@ impl TurnFailureKind {
             Self::Model => "model",
             Self::History => "history",
             Self::ContextLimit => "context_limit",
+            Self::Compaction => "compaction",
+            Self::IneffectiveCompaction => "ineffective_compaction",
+            Self::ContextLimitAfterCompaction => "context_limit_after_compaction",
         }
     }
 }
@@ -361,7 +383,7 @@ impl From<HistoryError> for TurnError {
     }
 }
 
-pub struct Agent<M, T = NoTools> {
+pub struct Agent<M, T = NoTools, C = NoCompactor> {
     model: M,
     tool_executor: T,
     history: InMemoryHistory,
@@ -374,9 +396,10 @@ pub struct Agent<M, T = NoTools> {
     run_observer: Option<Box<dyn RunObserver>>,
     model_request_timing: Option<ModelRequestTiming>,
     thread_store: Option<JsonlThreadStore>,
+    compactor: C,
 }
 
-impl<M> Agent<M, NoTools>
+impl<M> Agent<M, NoTools, NoCompactor>
 where
     M: Model,
 {
@@ -394,11 +417,12 @@ where
             run_observer: None,
             model_request_timing: None,
             thread_store: None,
+            compactor: NoCompactor,
         }
     }
 }
 
-impl<M, T> Agent<M, T>
+impl<M, T> Agent<M, T, NoCompactor>
 where
     M: Model,
     T: ToolExecutor,
@@ -422,7 +446,45 @@ where
             run_observer: None,
             model_request_timing: None,
             thread_store: None,
+            compactor: NoCompactor,
         }
+    }
+}
+
+impl<M, T, C> Agent<M, T, C>
+where
+    M: Model,
+    T: ToolExecutor,
+    C: Compactor,
+{
+    pub fn with_auto_compactor<C2: Compactor>(
+        self,
+        compactor: C2,
+        threshold_bytes: usize,
+    ) -> Result<Agent<M, T, C2>, AgentLimitsError> {
+        if threshold_bytes == 0 {
+            return Err(AgentLimitsError::ZeroAutoCompactThreshold);
+        }
+        if threshold_bytes > self.limits.max_model_request_bytes() {
+            return Err(AgentLimitsError::AutoCompactThresholdExceedsRequestLimit);
+        }
+        let mut limits = self.limits;
+        limits.auto_compact_threshold_bytes = Some(threshold_bytes);
+        Ok(Agent {
+            model: self.model,
+            tool_executor: self.tool_executor,
+            history: self.history,
+            limits,
+            next_call_id: self.next_call_id,
+            identity: self.identity,
+            next_turn_id: self.next_turn_id,
+            next_event_sequence: self.next_event_sequence,
+            trace_records: self.trace_records,
+            run_observer: self.run_observer,
+            model_request_timing: self.model_request_timing,
+            thread_store: self.thread_store,
+            compactor,
+        })
     }
 
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
@@ -473,6 +535,7 @@ where
         )?;
         self.history.append_user_message(question);
         let mut step_sequence = 0u64;
+        let mut use_compacted_request_once = false;
 
         loop {
             let request = ModelRequest::new(
@@ -480,6 +543,80 @@ where
                 self.history.entries().to_vec(),
                 self.tool_executor.specifications(),
             );
+            let request_bytes = request.encoded_size_bytes();
+            let should_auto_compact = step_sequence > 0
+                && !use_compacted_request_once
+                && self
+                    .limits
+                    .auto_compact_threshold_bytes
+                    .is_some_and(|threshold| request_bytes >= threshold);
+            if should_auto_compact {
+                let summary = match self.compactor.compact(&request).await {
+                    Ok(summary) if !summary.trim().is_empty() => summary,
+                    Ok(_) => {
+                        return Err(self.fail_compaction(
+                            turn_id,
+                            TurnFailureKind::Compaction,
+                            TurnError::CompactionFailed {
+                                error: CompactionError::EmptyReplacement,
+                            },
+                        ));
+                    }
+                    Err(error) => {
+                        return Err(self.fail_compaction(
+                            turn_id,
+                            TurnFailureKind::Compaction,
+                            TurnError::CompactionFailed { error },
+                        ));
+                    }
+                };
+                let compacted_request = ModelRequest::new(
+                    CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
+                    vec![crate::history::HistoryEntry::CompactionSummary(
+                        summary.clone(),
+                    )],
+                    self.tool_executor.specifications(),
+                );
+                let compacted_bytes = compacted_request.encoded_size_bytes();
+                if compacted_bytes >= request_bytes {
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::IneffectiveCompaction,
+                        TurnError::IneffectiveCompaction {
+                            before_bytes: request_bytes,
+                            after_bytes: compacted_bytes,
+                        },
+                    ));
+                }
+                if let Some(usage) = self.limits.context_limit.exceeded_by(&compacted_request) {
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::ContextLimitAfterCompaction,
+                        TurnError::ContextLimitExceededAfterCompaction {
+                            limit_bytes: usage.limit_bytes,
+                            actual_bytes: usage.actual_bytes,
+                        },
+                    ));
+                }
+                let Some(thread_store) = self.thread_store.as_mut() else {
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::Compaction,
+                        TurnError::CompactionFailed {
+                            error: CompactionError::Failed(
+                                "automatic compaction requires a thread store".to_owned(),
+                            ),
+                        },
+                    ));
+                };
+                thread_store
+                    .compact(summary.clone())
+                    .map_err(TurnError::ThreadStore)?;
+                self.history.replace_with_compaction_summary(summary);
+                use_compacted_request_once = true;
+                continue;
+            }
+            use_compacted_request_once = false;
             if let Some(usage) = self.limits.context_limit.exceeded_by(&request) {
                 let limit_bytes = usage.limit_bytes;
                 let actual_bytes = usage.actual_bytes;
@@ -714,6 +851,10 @@ where
         (self.model, self.tool_executor, self.history)
     }
 
+    pub fn into_components(self) -> (M, T, InMemoryHistory, C) {
+        (self.model, self.tool_executor, self.history, self.compactor)
+    }
+
     fn allocate_call_id(&mut self) -> CallId {
         let call_id = CallId::new(self.next_call_id);
         self.next_call_id += 1;
@@ -801,6 +942,19 @@ where
         );
         TurnError::History(error)
     }
+
+    fn fail_compaction(
+        &mut self,
+        turn_id: TurnId,
+        kind: TurnFailureKind,
+        error: TurnError,
+    ) -> TurnError {
+        if let Err(store_error) = self.persist_turn_failed(turn_id, kind) {
+            return store_error;
+        }
+        self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
+        error
+    }
 }
 
 fn record_trace_into(
@@ -867,6 +1021,7 @@ mod tests {
         Agent, AgentLimits, HistoryOperation, SessionIdentity, TraceEvent, TurnError,
         TurnFailureKind,
     };
+    use crate::compaction::NoCompactor;
     use crate::history::{
         CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
     };
@@ -911,6 +1066,7 @@ mod tests {
             run_observer: None,
             model_request_timing: None,
             thread_store: None,
+            compactor: NoCompactor,
         };
 
         let error = agent
@@ -929,7 +1085,7 @@ mod tests {
                 TraceEvent::HistoryRejected {
                     operation: HistoryOperation::RecordCall,
                     error: HistoryError::DuplicateCall(call_id),
-                } if *call_id == CallId::new(1)
+                } if call_id.value() == 1
             )
         }));
         assert!(matches!(

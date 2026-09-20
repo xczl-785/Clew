@@ -161,6 +161,151 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
 }
 
 #[tokio::test]
+async fn recovery_uses_the_latest_checkpoint_and_replays_only_later_facts() {
+    let case = TemporaryCase::new("latest-checkpoint");
+    let store = create_thread(&case);
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("answer A"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("session-a"),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("question A").await.unwrap();
+    drop(agent);
+
+    let mut store = JsonlThreadStore::open(case.thread_log()).unwrap();
+    store.compact("summary H1").unwrap();
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("answer B"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("session-b"),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("question B").await.unwrap();
+    drop(agent);
+
+    let mut store = JsonlThreadStore::open(case.thread_log()).unwrap();
+    store.compact("summary H2").unwrap();
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("answer C"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("session-c"),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("question C").await.unwrap();
+    drop(agent);
+
+    let durable_log = fs::read_to_string(case.thread_log()).unwrap();
+    for fact in [
+        "question A",
+        "answer A",
+        "summary H1",
+        "question B",
+        "answer B",
+        "summary H2",
+        "question C",
+        "answer C",
+    ] {
+        assert!(durable_log.contains(fact), "missing durable fact: {fact}");
+    }
+
+    let recovered = JsonlThreadStore::open(case.thread_log()).unwrap();
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("answer D"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("session-d"),
+    )
+    .with_thread_store(recovered)
+    .unwrap();
+    agent.run_turn("question D").await.unwrap();
+
+    let model = agent.into_model();
+    let history = model.received_requests()[0].history();
+    assert_eq!(history.len(), 4);
+    assert!(matches!(
+        &history[0],
+        HistoryEntry::CompactionSummary(content) if content == "summary H2"
+    ));
+    assert!(matches!(
+        &history[1],
+        HistoryEntry::UserMessage(content) if content == "question C"
+    ));
+    assert!(matches!(
+        &history[2],
+        HistoryEntry::AssistantMessage(content) if content == "answer C"
+    ));
+    assert!(matches!(
+        &history[3],
+        HistoryEntry::UserMessage(content) if content == "question D"
+    ));
+    let projected = format!("{history:?}");
+    for hidden in [
+        "question A",
+        "answer A",
+        "summary H1",
+        "question B",
+        "answer B",
+    ] {
+        assert!(
+            !projected.contains(hidden),
+            "obsolete fact leaked: {hidden}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn completed_turn_after_checkpoint_survives_a_second_recovery() {
+    let case = TemporaryCase::new("post-checkpoint-turn");
+    let mut store = create_thread(&case);
+    store.compact("recovery baseline").unwrap();
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("persisted answer"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("post-checkpoint-session"),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("persisted question").await.unwrap();
+    drop(agent);
+
+    // Opening and dropping once models one successful process recovery before
+    // the later session consumes the reconstructed model projection.
+    drop(JsonlThreadStore::open(case.thread_log()).unwrap());
+    let recovered_again = JsonlThreadStore::open(case.thread_log()).unwrap();
+    let mut agent = Agent::new(
+        ScriptedModel::respond_with("continued answer"),
+        AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
+        identity("continued-session"),
+    )
+    .with_thread_store(recovered_again)
+    .unwrap();
+    agent.run_turn("continued question").await.unwrap();
+
+    let model = agent.into_model();
+    let history = model.received_requests()[0].history();
+    assert_eq!(history.len(), 4);
+    assert!(matches!(
+        &history[0],
+        HistoryEntry::CompactionSummary(content) if content == "recovery baseline"
+    ));
+    assert!(matches!(
+        &history[1],
+        HistoryEntry::UserMessage(content) if content == "persisted question"
+    ));
+    assert!(matches!(
+        &history[2],
+        HistoryEntry::AssistantMessage(content) if content == "persisted answer"
+    ));
+    assert!(matches!(
+        &history[3],
+        HistoryEntry::UserMessage(content) if content == "continued question"
+    ));
+}
+
+#[tokio::test]
 async fn legacy_count_limit_failures_remain_recoverable_terminal_facts() {
     for kind in ["model_request_limit", "tool_call_limit"] {
         let case = TemporaryCase::new(kind);

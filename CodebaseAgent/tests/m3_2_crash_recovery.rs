@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding, SessionIdentity,
-    ThreadRecoveryEvent, ThreadStoreError,
+    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding, ScriptedTool,
+    SessionIdentity, ThreadRecoveryEvent, ThreadStoreError, ToolResult,
 };
 use serde_json::{Value, json};
 
@@ -142,15 +142,18 @@ async fn dangling_call_is_repaired_once_and_projected_as_unknown_output() {
 
     let second_recovery = JsonlThreadStore::open(case.thread_log()).unwrap();
     let identity = SessionIdentity::new("thread-alpha", "session-two").unwrap();
-    let mut agent = Agent::new(
+    let tool = ScriptedTool::respond_with(ToolResult::success("must not execute"));
+    let mut agent = Agent::with_tool_executor(
         ScriptedModel::respond_with("recovered"),
+        tool,
         AgentLimits::new(1, 1024 * 1024).unwrap(),
         identity,
     )
     .with_thread_store(second_recovery)
     .unwrap();
     agent.run_turn("new question").await.unwrap();
-    let model = agent.into_model();
+    let (model, tool, _) = agent.into_parts();
+    assert_eq!(tool.received_invocations().len(), 0);
     let history = model.received_requests()[0].history();
     assert!(matches!(
         &history[0],
@@ -339,6 +342,67 @@ fn recovery_continues_after_only_outcome_unknown_was_persisted() {
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert_eq!(event_count(&log, "call_outcome_unknown"), 1);
     assert_eq!(event_count(&log, "interrupted"), 1);
+}
+
+#[test]
+fn inline_checkpoint_survives_a_crash_before_the_turn_terminal() {
+    let case = TemporaryCase::new("inline-checkpoint-crash");
+    create_thread(&case);
+    append_records(
+        &case.thread_log(),
+        [
+            scoped_record(2, json!({"event": "turn_started"})),
+            scoped_record(
+                3,
+                json!({"event": "user_message", "content": "old question"}),
+            ),
+            scoped_record(
+                4,
+                json!({
+                    "event": "function_call_batch",
+                    "calls": [{
+                        "call_id": 1,
+                        "provider_call_id": "provider-call-1",
+                        "tool_name": "read_file",
+                        "arguments": "{}"
+                    }]
+                }),
+            ),
+            scoped_record(
+                5,
+                json!({
+                    "event": "function_call_output",
+                    "call_id": 1,
+                    "content": "real output",
+                    "is_error": false
+                }),
+            ),
+            json!({
+                "schema_version": 1,
+                "sequence": 6,
+                "thread_id": "thread-alpha",
+                "event": "compaction_checkpoint",
+                "compacted_through_sequence": 5,
+                "summary": "replacement history"
+            }),
+        ],
+    );
+
+    let recovered = JsonlThreadStore::open(case.thread_log()).unwrap();
+    assert_eq!(
+        recovered.recovery_events(),
+        &[ThreadRecoveryEvent::InterruptedRecorded {
+            interrupted_session_id: "session-one".to_owned(),
+            interrupted_turn_id: 1,
+        }]
+    );
+    assert_eq!(recovered.history_len(), 1);
+    drop(recovered);
+
+    let log = fs::read_to_string(case.thread_log()).unwrap();
+    assert_eq!(event_count(&log, "call_outcome_unknown"), 0);
+    assert_eq!(event_count(&log, "interrupted"), 1);
+    assert!(log.contains("replacement history"));
 }
 
 #[test]
