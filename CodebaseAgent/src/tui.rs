@@ -1271,10 +1271,13 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
 }
 
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let text = if state.running {
-        "Turn is running; input will reopen at its terminal event."
+    let (text, cursor_offset) = if state.running {
+        (
+            "Turn is running; input will reopen at its terminal event.",
+            0,
+        )
     } else {
-        state.input.as_str()
+        visible_input_suffix(&state.input, area.width.saturating_sub(3))
     };
     frame.render_widget(
         Paragraph::new(text).block(
@@ -1286,10 +1289,23 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         area,
     );
     if !state.running && state.focus == Focus::Input {
-        let width = area.width.saturating_sub(2);
-        let cursor_offset = state.input.chars().count().min(width as usize) as u16;
         frame.set_cursor_position((area.x + 1 + cursor_offset, area.y + 1));
     }
+}
+
+fn visible_input_suffix(input: &str, max_columns: u16) -> (&str, u16) {
+    let mut columns = 0usize;
+    let max_columns = usize::from(max_columns);
+    let mut start = input.len();
+    for (index, character) in input.char_indices().rev() {
+        let width = UnicodeWidthChar::width(character).unwrap_or(0);
+        if columns.saturating_add(width) > max_columns {
+            break;
+        }
+        columns += width;
+        start = index;
+    }
+    (&input[start..], columns as u16)
 }
 
 fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
@@ -1480,7 +1496,8 @@ mod tests {
 
     use super::{
         ContextGaugePhase, Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail,
-        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, wrap_conversation,
+        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, visible_input_suffix,
+        wrap_conversation,
     };
 
     fn state() -> TuiState {
@@ -1518,6 +1535,18 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
             UiAction::Exit
         ));
+    }
+
+    #[test]
+    fn input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix() {
+        let input = "可以，你深入看看";
+        let (visible, cursor) = visible_input_suffix(input, 30);
+        assert_eq!(visible, input);
+        assert_eq!(cursor, 16);
+
+        let (visible, cursor) = visible_input_suffix("ab中文cd", 6);
+        assert_eq!(visible, "中文cd");
+        assert_eq!(cursor, 6);
     }
 
     #[test]

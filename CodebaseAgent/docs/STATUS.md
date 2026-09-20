@@ -27,6 +27,8 @@
 
 阶段 1B 已完成：TUI header 在首次容量测量前显示等待状态，随后常驻显示类似 `Context 650.0K / 936.0K input · 69.4% · compact at 800.0K · Hybrid · Approaching`。状态由 runtime 的计量和压缩事件驱动，TUI 不读取 History 或自行决定是否压缩；`/new` 创建的新 TUI 状态不继承旧仪表。确定性测试覆盖普通、接近阈值、压缩中、压缩成功后的数值重置以及完整 header 渲染。
 
+交互复验发现中文输入光标曾按 Unicode 字符数量定位，而终端渲染按显示列定位，导致宽字符越多偏差越大。现已统一按终端显示列计算，并在输入超过可用宽度时保留完整字符组成的可见末尾；光标不会落到右边框或宽字符中间。原复现文本 `可以，你深入看看` 的确定性断言从旧错误偏移 8 固定为正确的 16 列。
+
 当前扩展切片已实现第一轮：公共 `Model` 契约通过 `ModelSample`/`TokenUsage` 显式携带可选 Provider usage，并把完整请求估算留给具体 adapter；Agent 使用“最近一次实测 input tokens + 后续请求估算增量”的 hybrid 逻辑，在下一 Step 前判断 token 阈值。DeepSeek adapter 映射 `genai` 已捕获的 usage，并局部实现与官方字符/token 比例一致的保守估算；这不是精确 tokenizer，且没有进入 Agent 公共逻辑。
 
 生产 profile 当前为 1M context window、64 Ki token 输出预留、800K 自动压缩阈值；16 MiB 规范请求字节限制只作为异常体积硬保护。Trace/TUI 只展示 token 数、阈值及 `estimated`/`hybrid` 来源，不包含 prompt、History、摘要或 Provider 原始诊断。确定性测试证明首个请求使用完整估算，Provider 返回 70 input tokens 后，下一请求以 70 加估算增量得到 110 hybrid tokens。

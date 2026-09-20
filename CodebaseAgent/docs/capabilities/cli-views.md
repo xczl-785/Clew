@@ -53,6 +53,8 @@
 
 TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；TUI 不访问 History 重新计量，也不拥有压缩决策。
 
+问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
+
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`, `recovery_trace_json`, `trace_json`
 - test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`, `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`, `trace_projects_recovery_events_before_the_run_status`
