@@ -51,6 +51,8 @@
 
 `trace` 输出结构化恢复事件、Agent 事件和结束状态，但不回显用户问题、工具正文、最终回答或底层模型诊断。`trace --resume` 先输出 store 报告的本次实际修复动作，再输出新 Session 的 Agent TraceRecord；Interface 不通过日志差异自行猜测动作。
 
+TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；TUI 不访问 History 重新计量，也不拥有压缩决策。
+
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`, `recovery_trace_json`, `trace_json`
 - test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`, `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`, `trace_projects_recovery_events_before_the_run_status`

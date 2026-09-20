@@ -673,11 +673,13 @@ fn trace_json(record: &TraceRecord) -> Value {
         }
         TraceEvent::ContextTokensMeasured {
             tokens,
+            input_capacity_tokens,
             threshold_tokens,
             source,
         } => json!({
             "event": "context_tokens_measured",
             "tokens": tokens,
+            "input_capacity_tokens": input_capacity_tokens,
             "threshold_tokens": threshold_tokens,
             "source": format!("{source:?}").to_lowercase()
         }),

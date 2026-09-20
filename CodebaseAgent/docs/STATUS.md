@@ -5,7 +5,7 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前阶段、唯一推荐动作和重新进入实践条件的唯一入口 |
-| State | `completed / 0003-extension-1-compaction-observability` |
+| State | `completed / 0003-extension-1b-context-gauge` |
 | Truth sources | 实践 0003-A；当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与后续负责持久恢复、checkpoint 和同 Turn 自动压缩实验的 Agent |
 | Current exit condition | 已满足：同 Turn 自动压缩的成功、请求失败、无有效缩减、缩减后仍超限及崩溃恢复均有确定性证据；生产组合根已接入真实模型摘要；学习者已复述控制流和状态责任 |
@@ -16,6 +16,7 @@
 ### 0003 后续小清单
 
 - [x] 阶段 1：补齐压缩开始、成功、失败、checkpoint 安装和继续采样的低敏感 Trace/TUI 投影，并展示压缩前后 token/History 计数。
+- [x] 阶段 1B：在 TUI 顶部常驻展示当前 token、输入容量、自动压缩阈值、容量百分比、`estimated/hybrid` 来源以及接近阈值/压缩状态。
 - [ ] 阶段 2：展示当前 checkpoint 基线和恢复时使用压缩历史的提示。
 - [ ] 阶段 3：提供旧 Session 历史与 checkpoint 前事实的只读审计视图，明确未知 Call 未自动重试。
 - [ ] 阶段 4：用真实长上下文校准 hybrid 估算和真实模型压缩闭环。
@@ -23,6 +24,8 @@
 - [ ] 阶段 6：单独评价摘要是否保留目标、决策、证据、未完成事项和不确定性。
 
 阶段 1 已完成：runtime 现在依次发布 `CompactionStarted`、`CompactionSucceeded` 或带稳定原因的 `CompactionFailed`；成功事件包含压缩前后 History 条目数、token/字节计数与 checkpoint sequence，后续 `ModelRequested` 自然表达继续采样。Trace/TUI 只投影这些元数据，不包含 prompt、History、摘要或 Provider 原始诊断。其余项目按顺序保留为候选，下一推荐动作是阶段 2；不把取消、并行工具、Fork/Revert 或向量记忆并入实践 0003。
+
+阶段 1B 已完成：TUI header 在首次容量测量前显示等待状态，随后常驻显示类似 `Context 650.0K / 936.0K input · 69.4% · compact at 800.0K · Hybrid · Approaching`。状态由 runtime 的计量和压缩事件驱动，TUI 不读取 History 或自行决定是否压缩；`/new` 创建的新 TUI 状态不继承旧仪表。确定性测试覆盖普通、接近阈值、压缩中、压缩成功后的数值重置以及完整 header 渲染。
 
 当前扩展切片已实现第一轮：公共 `Model` 契约通过 `ModelSample`/`TokenUsage` 显式携带可选 Provider usage，并把完整请求估算留给具体 adapter；Agent 使用“最近一次实测 input tokens + 后续请求估算增量”的 hybrid 逻辑，在下一 Step 前判断 token 阈值。DeepSeek adapter 映射 `genai` 已捕获的 usage，并局部实现与官方字符/token 比例一致的保守估算；这不是精确 tokenizer，且没有进入 Agent 公共逻辑。
 

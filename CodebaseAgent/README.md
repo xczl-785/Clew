@@ -116,6 +116,8 @@ TUI 操作：
 - 鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域操作。
 - `Ctrl+Q` 只在没有运行中 Turn 时正常退出。
 
+顶部状态区在首次模型请求前显示等待容量测量；之后常驻显示当前 token、可用输入容量、自动压缩阈值、容量百分比、`Estimated/Hybrid` 来源及接近阈值或压缩状态。该区域只显示计数和状态，不展示模型上下文正文。
+
 从 `/sessions` 恢复旧会话时，旧 History 会进入模型上下文；界面只显示模型可见 History 条目数、新 SessionId 和本次恢复动作，不把旧对话正文复制进当前 Conversation。
 
 ## 边界与进一步阅读

@@ -332,6 +332,7 @@ pub enum TraceEvent {
     },
     ContextTokensMeasured {
         tokens: u64,
+        input_capacity_tokens: u64,
         threshold_tokens: u64,
         source: ContextTokenSource,
     },
@@ -670,6 +671,7 @@ where
                     None,
                     TraceEvent::ContextTokensMeasured {
                         tokens,
+                        input_capacity_tokens: policy.input_capacity(),
                         threshold_tokens: policy.auto_compact_threshold_tokens,
                         source,
                     },

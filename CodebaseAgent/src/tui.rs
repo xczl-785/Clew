@@ -3,8 +3,8 @@ use std::io;
 use std::path::PathBuf;
 
 use codebase_agent::{
-    Agent, Compactor, ConversationCatalog, Model, ObservationDeliveryError, RunObservation,
-    RunObserver, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
+    Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
+    RunObservation, RunObserver, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
 };
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
@@ -472,6 +472,24 @@ struct TimelineItem {
     call_id: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContextGaugePhase {
+    Normal,
+    Approaching,
+    AtThreshold,
+    Compacting,
+    CompactionFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ContextGauge {
+    tokens: u64,
+    input_capacity_tokens: u64,
+    threshold_tokens: u64,
+    source: ContextTokenSource,
+    phase: ContextGaugePhase,
+}
+
 struct TuiState {
     thread_id: String,
     session_id: String,
@@ -492,6 +510,7 @@ struct TuiState {
     managed_commands: bool,
     slash_selection: usize,
     slash_completion_hidden: bool,
+    context_gauge: Option<ContextGauge>,
 }
 
 impl TuiState {
@@ -527,6 +546,7 @@ impl TuiState {
             managed_commands: false,
             slash_selection: 0,
             slash_completion_hidden: false,
+            context_gauge: None,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -851,6 +871,7 @@ impl TuiState {
     fn observe(&mut self, observation: RunObservation) {
         match observation {
             RunObservation::Trace(record) => {
+                self.observe_context(record.event());
                 let call_id = trace_call_id(record.event());
                 self.timeline.push(TimelineItem {
                     label: format_trace(&record),
@@ -878,6 +899,53 @@ impl TuiState {
                 detail.output = Some(content);
                 detail.is_error = is_error;
             }
+        }
+    }
+
+    fn observe_context(&mut self, event: &TraceEvent) {
+        match event {
+            TraceEvent::ContextTokensMeasured {
+                tokens,
+                input_capacity_tokens,
+                threshold_tokens,
+                source,
+            } => {
+                let approaching_at = threshold_tokens.saturating_mul(3) / 4;
+                let phase = if tokens >= threshold_tokens {
+                    ContextGaugePhase::AtThreshold
+                } else if tokens >= &approaching_at {
+                    ContextGaugePhase::Approaching
+                } else {
+                    ContextGaugePhase::Normal
+                };
+                self.context_gauge = Some(ContextGauge {
+                    tokens: *tokens,
+                    input_capacity_tokens: *input_capacity_tokens,
+                    threshold_tokens: *threshold_tokens,
+                    source: *source,
+                    phase,
+                });
+            }
+            TraceEvent::CompactionStarted { .. } => {
+                if let Some(gauge) = self.context_gauge.as_mut() {
+                    gauge.phase = ContextGaugePhase::Compacting;
+                }
+            }
+            TraceEvent::CompactionSucceeded { after_tokens, .. } => {
+                if let Some(gauge) = self.context_gauge.as_mut() {
+                    if let Some(tokens) = after_tokens {
+                        gauge.tokens = *tokens;
+                    }
+                    gauge.source = ContextTokenSource::Estimated;
+                    gauge.phase = ContextGaugePhase::Normal;
+                }
+            }
+            TraceEvent::CompactionFailed { .. } => {
+                if let Some(gauge) = self.context_gauge.as_mut() {
+                    gauge.phase = ContextGaugePhase::CompactionFailed;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -915,7 +983,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(12),
             Constraint::Length(3),
             Constraint::Length(1),
@@ -1031,12 +1099,42 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         state.status, state.repository_root
     );
     let identity = format!("thread={}  session={}", state.thread_id, state.session_id);
+    let context = state.context_gauge.map_or_else(
+        || "Context waiting for first measurement".to_owned(),
+        format_context_gauge,
+    );
     frame.render_widget(
-        Paragraph::new(identity)
+        Paragraph::new(format!("{identity}\n{context}"))
             .block(Block::default().borders(Borders::ALL).title(title))
             .style(Style::default().fg(Color::Cyan)),
         area,
     );
+}
+
+fn format_context_gauge(gauge: ContextGauge) -> String {
+    let percentage = if gauge.input_capacity_tokens == 0 {
+        0.0
+    } else {
+        gauge.tokens as f64 * 100.0 / gauge.input_capacity_tokens as f64
+    };
+    format!(
+        "Context {} / {} input · {percentage:.1}% · compact at {} · {:?} · {:?}",
+        format_tokens(gauge.tokens),
+        format_tokens(gauge.input_capacity_tokens),
+        format_tokens(gauge.threshold_tokens),
+        gauge.source,
+        gauge.phase,
+    )
+}
+
+fn format_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.2}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
 }
 
 fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
@@ -1266,10 +1364,13 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         }
         TraceEvent::ContextTokensMeasured {
             tokens,
+            input_capacity_tokens,
             threshold_tokens,
             source,
         } => {
-            format!("context · {tokens}/{threshold_tokens} tokens · {source:?}")
+            format!(
+                "context · {tokens}/{input_capacity_tokens} tokens · compact at {threshold_tokens} · {source:?}"
+            )
         }
         TraceEvent::ContextTokenLimitReached {
             limit_tokens,
@@ -1378,8 +1479,8 @@ mod tests {
     use ratatui::layout::{Constraint, Layout, Rect};
 
     use super::{
-        Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail, TuiMetadata, TuiRegions,
-        TuiState, UiAction, draw, draw_body, wrap_conversation,
+        ContextGaugePhase, Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail,
+        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, wrap_conversation,
     };
 
     fn state() -> TuiState {
@@ -1417,6 +1518,83 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
             UiAction::Exit
         ));
+    }
+
+    #[test]
+    fn context_gauge_tracks_measurement_warning_and_compaction_states() {
+        let mut state = state();
+        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            tokens: 100_000,
+            input_capacity_tokens: 936_000,
+            threshold_tokens: 800_000,
+            source: codebase_agent::ContextTokenSource::Estimated,
+        });
+        assert_eq!(
+            state.context_gauge.unwrap().phase,
+            ContextGaugePhase::Normal
+        );
+
+        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            tokens: 650_000,
+            input_capacity_tokens: 936_000,
+            threshold_tokens: 800_000,
+            source: codebase_agent::ContextTokenSource::Hybrid,
+        });
+        assert_eq!(
+            state.context_gauge.unwrap().phase,
+            ContextGaugePhase::Approaching
+        );
+
+        state.observe_context(&codebase_agent::TraceEvent::CompactionStarted {
+            history_entries: 12,
+            before_tokens: Some(810_000),
+            before_bytes: 2_000_000,
+        });
+        assert_eq!(
+            state.context_gauge.unwrap().phase,
+            ContextGaugePhase::Compacting
+        );
+
+        state.observe_context(&codebase_agent::TraceEvent::CompactionSucceeded {
+            history_entries_before: 12,
+            history_entries_after: 1,
+            before_tokens: Some(810_000),
+            after_tokens: Some(42_000),
+            before_bytes: 2_000_000,
+            after_bytes: 100_000,
+            checkpoint_sequence: 30,
+        });
+        let gauge = state.context_gauge.unwrap();
+        assert_eq!(gauge.tokens, 42_000);
+        assert_eq!(gauge.phase, ContextGaugePhase::Normal);
+        assert_eq!(gauge.source, codebase_agent::ContextTokenSource::Estimated);
+    }
+
+    #[test]
+    fn header_renders_context_capacity_threshold_percentage_and_source() {
+        let mut state = state();
+        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            tokens: 650_000,
+            input_capacity_tokens: 936_000,
+            threshold_tokens: 800_000,
+            source: codebase_agent::ContextTokenSource::Hybrid,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Context 650.0K / 936.0K input"));
+        assert!(rendered.contains("69.4%"));
+        assert!(rendered.contains("compact at 800.0K"));
+        assert!(rendered.contains("Hybrid"));
+        assert!(rendered.contains("Approaching"));
     }
 
     #[test]
