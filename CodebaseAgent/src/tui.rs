@@ -9,7 +9,7 @@ use codebase_agent::{
 };
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseEvent, MouseEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -411,6 +411,18 @@ impl ScrollViewport {
         self.follow_tail = true;
     }
 
+    fn move_to_track_row(&mut self, row: u16, track_top: u16, track_height: u16) {
+        if track_height <= 1 || self.max_offset == 0 {
+            return;
+        }
+        let relative = row
+            .saturating_sub(track_top)
+            .min(track_height.saturating_sub(1));
+        self.offset =
+            usize::from(relative).saturating_mul(self.max_offset) / usize::from(track_height - 1);
+        self.follow_tail = self.offset == self.max_offset;
+    }
+
     #[cfg(test)]
     fn offset(self) -> usize {
         self.offset
@@ -474,6 +486,11 @@ struct TimelineItem {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrollDrag {
+    Conversation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ContextGaugePhase {
     Normal,
     Approaching,
@@ -531,6 +548,7 @@ struct TuiState {
     slash_selection: usize,
     slash_completion_hidden: bool,
     context_gauge: Option<ContextGauge>,
+    scroll_drag: Option<ScrollDrag>,
 }
 
 impl TuiState {
@@ -589,6 +607,7 @@ impl TuiState {
             slash_selection: 0,
             slash_completion_hidden: false,
             context_gauge,
+            scroll_drag: None,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -756,6 +775,32 @@ impl TuiState {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
+            self.scroll_drag = None;
+            return;
+        }
+        if self.scroll_drag == Some(ScrollDrag::Conversation)
+            && matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left))
+        {
+            move_scrollbar_to_row(
+                &mut self.conversation_scroll,
+                self.regions.conversation,
+                mouse.row,
+            );
+            return;
+        }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && is_scrollbar_position(self.regions.conversation, mouse.column, mouse.row)
+            && self.conversation_scroll.scrollbar_metrics().is_some()
+        {
+            self.scroll_drag = Some(ScrollDrag::Conversation);
+            move_scrollbar_to_row(
+                &mut self.conversation_scroll,
+                self.regions.conversation,
+                mouse.row,
+            );
+            return;
+        }
         let direction = match mouse.kind {
             MouseEventKind::ScrollUp => -1,
             MouseEventKind::ScrollDown => 1,
@@ -1133,6 +1178,18 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
         && column < area.x.saturating_add(area.width)
         && row >= area.y
         && row < area.y.saturating_add(area.height)
+}
+
+fn is_scrollbar_position(area: Rect, column: u16, row: u16) -> bool {
+    area.width > 0
+        && area.height > 2
+        && column == area.x.saturating_add(area.width - 1)
+        && row >= area.y.saturating_add(1)
+        && row < area.y.saturating_add(area.height - 1)
+}
+
+fn move_scrollbar_to_row(viewport: &mut ScrollViewport, area: Rect, row: u16) {
+    viewport.move_to_track_row(row, area.y.saturating_add(1), area.height.saturating_sub(2));
 }
 
 fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
@@ -1545,7 +1602,9 @@ mod tests {
     use codebase_agent::{
         ContextTokenSource, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
     };
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::{Constraint, Layout, Rect};
@@ -1798,6 +1857,40 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(state.detail_scroll.offset(), 19);
+    }
+
+    #[test]
+    fn conversation_scrollbar_can_be_clicked_and_dragged() {
+        let mut state = state();
+        state.regions.conversation = Rect::new(0, 2, 40, 12);
+        state.conversation_scroll.set_dimensions(100, 10);
+        state.conversation_scroll.jump_to_start();
+
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 39,
+            row: 7,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.scroll_drag, Some(super::ScrollDrag::Conversation));
+        assert_eq!(state.conversation_scroll.offset(), 40);
+
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 38,
+            row: 13,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.conversation_scroll.offset(), 90);
+        assert!(state.conversation_scroll.follows_tail());
+
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: 38,
+            row: 13,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.scroll_drag, None);
     }
 
     #[test]

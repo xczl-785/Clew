@@ -4,6 +4,8 @@
 
 Conversation 的恢复展示使用 Thread store 生成的完整持久时间线，而不是当前 Model History：默认定位到末尾，用户可用滚轮、PageUp/PageDown 或 Home/End 连续浏览旧 Session；checkpoint 在原始位置显示为“历史已压缩”分割线。未交付助手消息、中断、失败和未知工具结果有显式标记。为避免长历史滚动时每帧重新排版，TUI 按内容数量与可用宽度缓存换行布局；工具参数、输出正文和 checkpoint 摘要正文仍不进入主会话区。
 
+Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动直到鼠标左键松开才结束，滚轮和键盘导航继续可用。
+
 ## Quick Read
 
 - **id**: `cli-views`

@@ -23,9 +23,10 @@ const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 // token profile below rather than this canonical JSON byte scale.
 const REQUEST_SIZE_SAFETY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 const AUTO_COMPACT_THRESHOLD_BYTES: usize = REQUEST_SIZE_SAFETY_LIMIT_BYTES * 80 / 100;
-const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 1_000_000;
-const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 64 * 1024;
-const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = MODEL_CONTEXT_WINDOW_TOKENS * 80 / 100;
+// Temporary compact profile for interactive compaction acceptance testing.
+const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
+const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
+const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
 
 fn production_limits() -> AgentLimits {
     let token_policy = TokenContextPolicy::new(

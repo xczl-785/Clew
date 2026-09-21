@@ -21,6 +21,8 @@
 
 恢复后的 Conversation 现在是一条由 Thread store 提供的连续持久时间线：默认停在末尾，向上滚动可直接查看旧 Session 与 checkpoint 前的用户/助手消息；checkpoint 以“历史已压缩”长分割线留在原始事件位置。未交付助手消息、失败 Turn、Interrupted 与 `CallOutcomeUnknown` 使用明确状态展示，未知工具结果不会被表示为成功或自动重试。模型可见 History 仍只从最新 checkpoint 重建，与完整显示时间线保持职责分离。TUI 缓存当前宽度下的换行结果，只有内容数量或窗口宽度变化时重新布局。
 
+交互验收修正：Conversation 滚动条支持鼠标左键点击轨道定位、按住拖动以及松开结束拖动；拖动中横向离开轨道仍保持捕获。为便于人工触发真实自动压缩，当前 CLI profile 临时调整为 64K context window、4K output reserve、50K 自动压缩阈值；完成验收后应恢复正式模型 profile。
+
 ### 0003 后续小清单
 
 - [x] 阶段 1：补齐压缩开始、成功、失败、checkpoint 安装和继续采样的低敏感 Trace/TUI 投影，并展示压缩前后 token/History 计数。
