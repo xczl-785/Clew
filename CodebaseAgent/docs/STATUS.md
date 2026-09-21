@@ -15,6 +15,8 @@
 
 日常启动入口已简化为 `cargo cba <repository-path>`。该项目内 Cargo alias 等价于 `cargo run -- --repo <repository-path>`，保留原始命令并且不修改全局 `PATH`。
 
+64K 小容量验收配置已收回到显式 `--debug-compact` 开关；默认恢复 1M/64K/800K 正常 profile，调试时使用 64K/4K/50K，并且不跨进程保留状态。
+
 ### 0003 extension 2 recovery projection (completed)
 
 恢复已有 Thread 时，Agent 现在从实际恢复后的 model-visible History 生成只读界面投影，并用当前 provider adapter 对完整请求重新估算上下文。TUI 在首个新 Turn 前即可显示恢复消息、checkpoint 替代旧上下文的边界、当前 Session 边界以及 Estimated 容量仪表。界面不读取 JSONL、不解析 checkpoint，也不把 checkpoint 前原文误称为当前上下文。完整的 checkpoint 前事实审计仍属于后续阶段 3。
@@ -23,7 +25,7 @@
 
 恢复后的 Conversation 现在是一条由 Thread store 提供的连续持久时间线：默认停在末尾，向上滚动可直接查看旧 Session 与 checkpoint 前的用户/助手消息；checkpoint 以“历史已压缩”长分割线留在原始事件位置。未交付助手消息、失败 Turn、Interrupted 与 `CallOutcomeUnknown` 使用明确状态展示，未知工具结果不会被表示为成功或自动重试。模型可见 History 仍只从最新 checkpoint 重建，与完整显示时间线保持职责分离。TUI 缓存当前宽度下的换行结果，只有内容数量或窗口宽度变化时重新布局。
 
-交互验收修正：Conversation 滚动条支持鼠标左键点击轨道定位、按住拖动以及松开结束拖动；拖动中横向离开轨道仍保持捕获。为便于人工触发真实自动压缩，当前 CLI profile 临时调整为 64K context window、4K output reserve、50K 自动压缩阈值；完成验收后应恢复正式模型 profile。
+交互验收修正：Conversation 滚动条支持鼠标左键点击轨道定位、按住拖动以及松开结束拖动；拖动中横向离开轨道仍保持捕获。小容量验收 profile 现由显式 `--debug-compact` 控制，不再替换默认生产配置。
 
 ### 0003 后续小清单
 

@@ -23,21 +23,36 @@ const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 // token profile below rather than this canonical JSON byte scale.
 const REQUEST_SIZE_SAFETY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 const AUTO_COMPACT_THRESHOLD_BYTES: usize = REQUEST_SIZE_SAFETY_LIMIT_BYTES * 80 / 100;
-// Temporary compact profile for interactive compaction acceptance testing.
-const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
-const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
-const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
+const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 1_000_000;
+const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 64 * 1024;
+const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 800_000;
+const DEBUG_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
+const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
+const DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
 
-fn production_limits() -> AgentLimits {
-    let token_policy = TokenContextPolicy::new(
-        MODEL_CONTEXT_WINDOW_TOKENS,
-        MODEL_OUTPUT_RESERVE_TOKENS,
-        AUTO_COMPACT_THRESHOLD_TOKENS,
-    )
-    .expect("the configured token context policy must be valid");
+fn execution_limits(debug_compact: bool) -> AgentLimits {
+    let (context_window, output_reserve, compact_threshold) = token_profile(debug_compact);
+    let token_policy = TokenContextPolicy::new(context_window, output_reserve, compact_threshold)
+        .expect("the configured token context policy must be valid");
     AgentLimits::new(1, REQUEST_SIZE_SAFETY_LIMIT_BYTES)
         .expect("the CLI execution limits must be valid")
         .with_token_context(token_policy)
+}
+
+fn token_profile(debug_compact: bool) -> (u64, u64, u64) {
+    if debug_compact {
+        (
+            DEBUG_CONTEXT_WINDOW_TOKENS,
+            DEBUG_OUTPUT_RESERVE_TOKENS,
+            DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS,
+        )
+    } else {
+        (
+            MODEL_CONTEXT_WINDOW_TOKENS,
+            MODEL_OUTPUT_RESERVE_TOKENS,
+            AUTO_COMPACT_THRESHOLD_TOKENS,
+        )
+    }
 }
 
 #[tokio::main]
@@ -114,7 +129,7 @@ async fn run() -> Result<(), String> {
     let model = DeepSeekModel::new(config.clone());
     let compactor = ModelCompactor::new(DeepSeekModel::new(config));
     let tools = ToolRegistry::new(repository);
-    let limits = production_limits();
+    let limits = execution_limits(arguments.debug_compact);
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -202,7 +217,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
             let model = DeepSeekModel::new(config.clone());
             let compactor = ModelCompactor::new(DeepSeekModel::new(config));
             let tools = ToolRegistry::new(repository.clone());
-            let limits = production_limits();
+            let limits = execution_limits(arguments.debug_compact);
             let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
                 .expect("fixed DeepSeek timing must be valid");
             let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
@@ -489,11 +504,12 @@ struct CliArguments {
     resume_path: Option<String>,
     question: Option<String>,
     managed_tui: bool,
+    debug_compact: bool,
 }
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model>] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
+        let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model>] [--debug-compact] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
         if arguments
             .first()
             .is_some_and(|argument| argument.starts_with("--"))
@@ -522,6 +538,7 @@ impl CliArguments {
                 resume_path: None,
                 question: None,
                 managed_tui: true,
+                debug_compact: false,
             });
         };
         if !matches!(view.as_str(), "ask" | "trace" | "tui") {
@@ -531,6 +548,7 @@ impl CliArguments {
         let mut model_name = None;
         let mut repository_root = None;
         let mut resume_path = None;
+        let mut debug_compact = false;
         let mut index = 1;
         while index < arguments.len() {
             match arguments[index].as_str() {
@@ -573,6 +591,10 @@ impl CliArguments {
                     );
                     index += 1;
                 }
+                "--debug-compact" => {
+                    debug_compact = true;
+                    index += 1;
+                }
                 value if value.starts_with("--") => {
                     return Err(format!("unknown option: {value}"));
                 }
@@ -603,6 +625,7 @@ impl CliArguments {
             resume_path,
             question,
             managed_tui: false,
+            debug_compact,
         })
     }
 }
@@ -810,7 +833,9 @@ mod tests {
     };
     use serde_json::Value;
 
-    use super::{CliArguments, DEFAULT_DEEPSEEK_MODEL, project_ask, project_trace, trace_json};
+    use super::{
+        CliArguments, DEFAULT_DEEPSEEK_MODEL, project_ask, project_trace, token_profile, trace_json,
+    };
 
     struct DeterministicModel(VecDeque<Result<ModelResponse, ModelError>>);
 
@@ -871,6 +896,7 @@ mod tests {
         assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
         assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question.as_deref(), Some("question"));
+        assert!(!arguments.debug_compact);
     }
 
     #[test]
@@ -914,6 +940,26 @@ mod tests {
         assert!(arguments.managed_tui);
         assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question, None);
+        assert!(!arguments.debug_compact);
+    }
+
+    #[test]
+    fn debug_compaction_profile_is_explicit_and_works_with_managed_tui() {
+        let arguments = CliArguments::parse(vec![
+            "--repo".to_owned(),
+            "D:\\target-repository".to_owned(),
+            "--debug-compact".to_owned(),
+        ])
+        .unwrap();
+
+        assert!(arguments.managed_tui);
+        assert!(arguments.debug_compact);
+        assert_eq!(
+            arguments.repository_root.as_deref(),
+            Some("D:\\target-repository")
+        );
+        assert_eq!(token_profile(true), (64 * 1024, 4 * 1024, 50 * 1024));
+        assert_eq!(token_profile(false), (1_000_000, 64 * 1024, 800_000));
     }
 
     #[test]

@@ -90,6 +90,14 @@ cargo cba D:\path\to\repository
 
 `cargo cba <path>` 是本工程提供的本地 Cargo 别名，等价于 `cargo run -- --repo <path>`；不修改系统 `PATH`，也不需要全局安装。原始命令仍然可用。
 
+默认使用正常模型容量配置：1M context window、64K 输出预留、800K 自动压缩阈值。需要快速验收自动压缩时，显式打开调试 profile：
+
+```powershell
+cargo cba D:\path\to\repository --debug-compact
+```
+
+调试 profile 使用 64K context window、4K 输出预留、50K 自动压缩阈值；开关只影响本次进程，省略后立即恢复正常 profile。
+
 也可以绑定随项目提供的微型 fixture 做一次可重复的 TUI 走查：
 
 ```powershell
