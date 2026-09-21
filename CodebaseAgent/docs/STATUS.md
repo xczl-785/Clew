@@ -5,11 +5,11 @@
 | 字段 | 当前值 |
 | --- | --- |
 | Role | 当前阶段、唯一推荐动作和重新进入实践条件的唯一入口 |
-| State | `completed / 0003-extension-1b-context-gauge` |
+| State | `completed / practice-0003 / no active slice` |
 | Truth sources | 实践 0003-A；当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与后续负责持久恢复、checkpoint 和同 Turn 自动压缩实验的 Agent |
 | Current exit condition | 已满足：同 Turn 自动压缩的成功、请求失败、无有效缩减、缩减后仍超限及崩溃恢复均有确定性证据；生产组合根已接入真实模型摘要；学习者已复述控制流和状态责任 |
-| Post-exit disposition | 实践 0003 核心已收口；已按学习者选择激活供应商无关 token 上下文计量与低敏感压缩可观测性，不并入完整历史浏览或手动压缩 |
+| Post-exit disposition | 实践 0003 核心与已激活扩展均已收口；未完成候选集中列在本文“0003 接手入口”，只有被明确选中或满足启动条件时才重新激活 |
 
 ## Current action
 
@@ -38,7 +38,7 @@
 - [x] 阶段 6：用无工程数据的真实模型探针评价摘要保留目标、决策、证据、未完成事项、不确定性和失败信息。
 - [x] 阶段 7：用 500 Turn、5 Session、5 checkpoint 的确定性压力测试验证完整展示时间线与压缩后模型 History 分离。
 
-阶段 1 已完成：runtime 现在依次发布 `CompactionStarted`、`CompactionSucceeded` 或带稳定原因的 `CompactionFailed`；成功事件包含压缩前后 History 条目数、token/字节计数与 checkpoint sequence，后续 `ModelRequested` 自然表达继续采样。Trace/TUI 只投影这些元数据，不包含 prompt、History、摘要或 Provider 原始诊断。其余项目按顺序保留为候选，下一推荐动作是阶段 2；不把取消、并行工具、Fork/Revert 或向量记忆并入实践 0003。
+阶段 1 已完成：runtime 现在依次发布 `CompactionStarted`、`CompactionSucceeded` 或带稳定原因的 `CompactionFailed`；成功事件包含压缩前后 History 条目数、token/字节计数与 checkpoint sequence，后续 `ModelRequested` 自然表达继续采样。Trace/TUI 只投影这些元数据，不包含 prompt、History、摘要或 Provider 原始诊断。后续阶段 2–7 也已完成，当前开放项只看本文末尾的“0003 接手入口”。
 
 阶段 1B 已完成：TUI header 在首次容量测量前显示等待状态，随后常驻显示类似 `Context 650.0K / 936.0K input · 69.4% · compact at 800.0K · Hybrid · Approaching`。状态由 runtime 的计量和压缩事件驱动，TUI 不读取 History 或自行决定是否压缩；`/new` 创建的新 TUI 状态不继承旧仪表。确定性测试覆盖普通、接近阈值、压缩中、压缩成功后的数值重置以及完整 header 渲染。
 
@@ -48,7 +48,7 @@
 
 生产 profile 当前为 1M context window、64 Ki token 输出预留、800K 自动压缩阈值；16 MiB 规范请求字节限制只作为异常体积硬保护。Trace/TUI 只展示 token 数、阈值及 `estimated`/`hybrid` 来源，不包含 prompt、History、摘要或 Provider 原始诊断。确定性测试证明首个请求使用完整估算，Provider 返回 70 input tokens 后，下一请求以 70 加估算增量得到 110 hybrid tokens。
 
-当前验证：全套测试除 Windows 缺少符号链接权限的既知用例外全部通过；token 计量、0003 自动压缩、持久恢复与界面投影相关测试通过。学习者已完成复核：能够说明 Provider adapter 产生原始 usage、Agent/Harness 拥有 usage 锚点及其生命周期；checkpoint 替换旧请求结构后必须清除旧锚点并重新估算；更换 Provider 主要替换 adapter，并由 composition root 换入对应模型 profile，而不修改公共 Agent 控制流。该扩展切片已收口；精确 DeepSeek tokenizer 保留为后续独立候选。
+当前验证：全套测试除 Windows 缺少符号链接权限的既知用例外全部通过；token 计量、0003 自动压缩、持久恢复与界面投影相关测试通过。学习者已完成复核：能够说明 Provider adapter 产生原始 usage、Agent/Harness 拥有 usage 锚点及其生命周期；checkpoint 替换旧请求结构后必须清除旧锚点并重新估算；更换 Provider 主要替换 adapter，并由 composition root 换入对应模型 profile，而不修改公共 Agent 控制流。该扩展切片已收口；精确 DeepSeek tokenizer 的后续条件见“0003 接手入口”。
 
 已按学习者指令激活实践 0003-A“持久事实、检查点与恢复边界”。静态核对确认已有追加式 Thread 日志、显式 checkpoint、新 Session 恢复、`Interrupted` 与 `CallOutcomeUnknown` 修复符合本阶段目标；未发现需要修改产品实现的缺口。三项高区分度证据已补强：
 
@@ -58,7 +58,7 @@
 
 相关验证：`cargo test --test m3_3_context_compaction --test m3_2_crash_recovery`，15 个测试通过；`cargo fmt --check` 与 `git diff --check` 通过。学习者已正确复述持久日志、最新 checkpoint 投影、新 Session 恢复和悬空 Call 不自动重试的原因，0003-A 已收口。
 
-0003-A 已完成。0003-B 的控制面和确定性第一轮已经完成；学习者随后把真实模型压缩提升为当前核心，历史重展示等 TUI/CLI 候选仍保持未激活。阶段结论与既有测试覆盖仍可追溯至[阶段总结](archive/2026-09-07-stage-closure.md)。
+0003-A 已完成。0003-B 的控制面、确定性第一轮和真实模型压缩均已完成；历史重展示等 TUI/CLI 扩展也已在后续切片落地。阶段结论与既有测试覆盖仍可追溯至[阶段总结](archive/2026-09-07-stage-closure.md)。
 
 ### 0003-B 已确认的控制面草案（历史第一轮）
 
@@ -70,7 +70,7 @@
 - 有界性：第一轮每个容量检查点最多尝试一次自动压缩，不复制 Codex 当前同一 Task 可多次自动压缩的产品策略。
 - 持久化原则：CodebaseAgent 延续显式 checkpoint 的“持久事实先于运行投影”；checkpoint 写入失败时不得替换运行态 History。
 
-学习者已确认该草案，并确认“需要下一 Step”由模型返回工具调用后继续 loop 表达；当前简化模型没有额外持久标志位。对抗性审查发现活跃 Turn 内 checkpoint 必须同时调整 Thread store 的校验与重放规则，避免只修改运行循环却生成无法恢复的日志。0003-B 现已激活。
+学习者已确认该草案，并确认“需要下一 Step”由模型返回工具调用后继续 loop 表达；当前简化模型没有额外持久标志位。对抗性审查发现活跃 Turn 内 checkpoint 必须同时调整 Thread store 的校验与重放规则，避免只修改运行循环却生成无法恢复的日志。该切片随后完成并收口。
 
 第一轮实现与确定性证据已完成：Agent 在工具结果导致的后续 Step 前执行至多一次 Compactor，拒绝空摘要、无有效缩减和缩减后仍超限，先持久化 checkpoint 再替换运行态 History；Thread store 可以从活跃 Turn checkpoint 后的崩溃中恢复。
 
@@ -80,21 +80,32 @@
 
 学习者已完成核心复核：能够区分工具 `FunctionCall/FunctionCallOutput`、压缩模型请求、checkpoint 与运行态 History；能够解释下一 Step 的判断、持久化先于运行态替换、失败分类、活跃 Turn 崩溃恢复，以及同一容量检查点不连续重试而后续 Step 仍可再次压缩的有界语义。实践 0003 于此收口。
 
-## Active slice boundary
+## 0003 接手入口
 
-- 0003-A 与 0003-B 均已完成并通过学习者复核。
-- 0003-B 已在确定性压缩替身之外接入真实 DeepSeek 摘要；当前扩展已接入 Provider usage 锚点与 adapter 估算，但仍不评价摘要质量，也不把历史展示算作已完成核心。
-- 下一候选切片尚未激活；推荐先设计压缩可观测性，让 TUI/trace 消费 runtime 已决定的开始、成功、失败、前后字节数与 checkpoint 基线，不让 UI 自行决定压缩。
-- 学习权限或沙盒不自动授权本工程执行 Shell、写目标仓库或扩大安全声明；如需改变边界，先修改对应契约并固定测试场景。
+### 当前结论
 
-## Deferred items
+- 0003-A 与 0003-B 的核心均已完成并通过学习者复核；当前没有活动切片。
+- 已完成的关联扩展包括：真实 `ModelCompactor`、Provider usage/hybrid token 计量、压缩 Trace 与上下文仪表、checkpoint 基线提示、连续持久历史浏览、中文输入光标与鼠标滚动条修正、显式 `--debug-compact` 验收 profile、真实 token 校准、单样本摘要质量探针，以及 500 Turn/5 Session/5 checkpoint 恢复测试。
+- 当前 DeepSeek 请求估算是有意保守的 adapter 局部近似，不是精确 tokenizer；真实 usage 才是后续 hybrid 计量锚点。校准数据和判断依据见 [上下文计量、摘要质量与历史规模验证快照](archive/2026-09-21-context-calibration.md)。
+- 下表项目均不阻塞 0003 完成，也不是自动排期。后续 Agent 只有在用户明确选择，或表中启动条件实际出现时，才将一项改为 active slice。
 
-以下只是已知边界，不是排期或待办清单；仅在学习者主动选择，或新切片明确依赖时重新评估。
+### 尚未完成的 0003 候选
 
-| 项目 | 保留边界 | 重新评估条件 |
-| --- | --- | --- |
-| Provider 精确 tokenizer 与摘要质量 | 已有 usage 锚点、adapter 估算、输出预留和真实 DeepSeek 摘要；尚未让估算与 Provider chat template 精确同构，也未评价摘要质量 | 真实长上下文运行暴露估算偏差，或学习者主动选择精确 tokenizer/摘要质量专题 |
-| Provider 扩展、活性与重试 | 当前仅 DeepSeek；期限明确但未按代表性延迟样本校准，无自动重试 | 主动接入新 Provider 或开展取消、活性、重试专题 |
-| 真正并行工具 | 当前只接受并行上限 1 | 明确选择并行实践，先固定取消与结果配对语义 |
-| TUI 历史浏览与高级交互 | 当前只恢复模型 History，不展示旧对话正文 | 新实践被交互缺口实际阻塞，或主动选择该主题 |
-| 扩大真实仓库评测 | 当前证据不声称完整覆盖旧 M4.1–M4.3 标准场景 | 新能力需要对应规模的回归，或学习者主动恢复评测 |
+| 候选 | 当前已有证据 | 尚缺内容 | 启动条件 |
+| --- | --- | --- | --- |
+| 真实 Provider 自动压缩端到端探针 | 确定性测试覆盖完整控制流；真实 compactor 已调用成功；`--debug-compact` 已人工验收 | 一个可重复运行的线上场景，自动完成“真实模型工具调用 → 越过阈值 → 真实摘要 → checkpoint → 同 Turn 最终回答”，并输出不含正文的判定结果 | 更换模型/profile、真实交互出现闭环疑问，或用户要求强化线上证据 |
+| 系统化摘要质量评测 | 虚构样本已检查目标、决策、证据、待办、不确定性和失败信息，结果 6/6 | 中文/英文/代码/工具混合样本、冲突或撤销决策、噪声历史、连续多次摘要的信息退化，以及稳定评分方法 | 修改压缩 prompt、模型或 replacement 结构，或真实恢复暴露遗漏 |
+| 超大历史 TUI 性能与虚拟化 | 500 Turn、5 Session、5 checkpoint 的存储恢复与投影正确性已验证 | 数千至数万消息的启动耗时、内存、连续滚动延迟基准；只有测得瓶颈后才决定分页或虚拟化 | 实际大 Thread 出现可感知卡顿，或用户主动选择性能专题 |
+| 精确 DeepSeek tokenizer | 三个真实样本已证明当前近似偏保守；Provider usage 锚点已工作 | 与当前服务端模型版本及 chat template 可证明同构的官方 tokenizer/encoding；接入位置必须保持在 DeepSeek adapter | 获得可验证匹配的官方资产，或保守估算产生不可接受的提前压缩 |
+| 恢复修复详情展示 | 时间线已显示 `Interrupted`、`CallOutcomeUnknown`、失败 Turn 和未交付消息 | 面向用户汇总本次恢复实际执行的尾部截断、补写和损坏诊断 | 用户需要诊断损坏 Thread，且现有状态标记不足以定位原因 |
+| Session 列表诊断信息 | 已能创建、切换和删除 Session，恢复历史可连续查看 | 创建时间、最近活动时间、消息数量和损坏状态 | Session 数量增长后，选择或排查 Thread 变得困难 |
+| 显式手动压缩 | 已有自动压缩、显式持久 checkpoint 和上下文仪表 | 用户主动触发摘要压缩的命令、确认反馈、失败语义及与自动压缩的并发边界 | 用户确有提前压缩需求；不得由 UI 私自改写 History |
+| 超限前主动新建会话提示 | 已有 approaching 状态和 `/new` | 将接近阈值提示与新建会话操作连接，同时明确新会话不会继承未持久运行态 | 自动压缩不适合当前任务，或用户希望主动隔离主题 |
+
+### 明确不属于 0003
+
+- Provider 通用重试与取消传播属于实践 0004。
+- 真正并行工具调度属于实践 0005。
+- Fork/Revert 完整语义、向量记忆、history search、数据库迁移和分布式一致性不因技术相关而并入 0003。
+
+重新激活 0003 时，先从上表选择单一候选，更新 `State` 和退出条件，再固定代表性场景。不得把历史快照当作当前指令，也不得让 TUI 成为容量、恢复或压缩事实的第二来源。
