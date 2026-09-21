@@ -72,6 +72,8 @@ Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 
 cargo test
 ```
 
+上下文扩展项另提供两个显式线上诊断入口：`cargo run --example deepseek_token_calibration` 比较 adapter 估算与 Provider usage，`cargo run --example deepseek_compaction_quality` 用纯虚构数据检查摘要事实保留。两者都会调用外部 DeepSeek，默认测试和日常启动不会运行它们；规模恢复回归可离线运行 `cargo test --test history_display_scale`。
+
 ### 托管 TUI
 
 先在进程环境中设置 `DEEPSEEK_API_KEY`，或在项目根目录创建已被 Git 忽略的 `.env.local`：

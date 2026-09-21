@@ -33,9 +33,10 @@
 - [x] 阶段 1B：在 TUI 顶部常驻展示当前 token、输入容量、自动压缩阈值、容量百分比、`estimated/hybrid` 来源以及接近阈值/压缩状态。
 - [x] 阶段 2：展示当前 checkpoint 基线和恢复时使用压缩历史的提示。
 - [x] 阶段 3：在同一条连续滚动时间线中提供旧 Session 历史与 checkpoint 前事实，明确未知 Call 未自动重试。
-- [ ] 阶段 4：用真实长上下文校准 hybrid 估算和真实模型压缩闭环。
-- [ ] 阶段 5：依据校准结果决定是否在 DeepSeek adapter 内接入精确 tokenizer。
-- [ ] 阶段 6：单独评价摘要是否保留目标、决策、证据、未完成事项和不确定性。
+- [x] 阶段 4A：用真实 Provider usage 校准 DeepSeek adapter 的初始请求估算；完整自动压缩闭环仍由 `--debug-compact` 交互验收与确定性测试共同覆盖。
+- [x] 阶段 5：依据校准结果完成 tokenizer 决策：不接入无法证明与当前模型及 chat template 同构的 tokenizer，Provider usage 继续作为权威锚点，adapter 估算继续作为保守门禁。
+- [x] 阶段 6：用无工程数据的真实模型探针评价摘要保留目标、决策、证据、未完成事项、不确定性和失败信息。
+- [x] 阶段 7：用 500 Turn、5 Session、5 checkpoint 的确定性压力测试验证完整展示时间线与压缩后模型 History 分离。
 
 阶段 1 已完成：runtime 现在依次发布 `CompactionStarted`、`CompactionSucceeded` 或带稳定原因的 `CompactionFailed`；成功事件包含压缩前后 History 条目数、token/字节计数与 checkpoint sequence，后续 `ModelRequested` 自然表达继续采样。Trace/TUI 只投影这些元数据，不包含 prompt、History、摘要或 Provider 原始诊断。其余项目按顺序保留为候选，下一推荐动作是阶段 2；不把取消、并行工具、Fork/Revert 或向量记忆并入实践 0003。
 

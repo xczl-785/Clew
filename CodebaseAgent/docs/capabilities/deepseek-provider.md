@@ -27,6 +27,8 @@
 | `DeepSeekModel::new` | composition root 选择 DeepSeek | `src/model/deepseek.rs` | 配置模型名及连接/读取空闲超时 |
 | `ModelCompactor::new(DeepSeekModel::new(...))` | composition root 配置真实摘要压缩 | `src/main.rs`, `src/compaction.rs` | 使用独立客户端、当前上下文和无工具压缩请求 |
 | `DeepSeekModel::sample` | Agent 发起一个 ModelRequest | `src/model/deepseek.rs` | 使用流式 API，返回聚合结果 |
+| `deepseek_token_calibration` | 校准 adapter 估算与 Provider usage | `examples/deepseek_token_calibration.rs` | 真实调用；只输出计数和误差，不输出凭据 |
+| `deepseek_compaction_quality` | 评价真实摘要保真 | `examples/deepseek_compaction_quality.rs` | 仅使用虚构任务数据和稳定事实标记 |
 | `--provider deepseek` | 用户显式选择真实 Provider | `src/main.rs` | 从环境或 `.env.local` 读取 key |
 
 ## Current Rules
@@ -92,6 +94,7 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 ## Uncertainties
 
 - 真实延迟分布尚未形成代表性样本，当前连接超时、读取空闲超时、等待阈值和 Harness 总期限均为明确但待校准的初值。
+- 当前 adapter 估算经三个真实样本确认是保守近似而非精确 tokenizer；在无法证明本地 tokenizer 与当前服务端模型及 chat template 同构前，不把它接入生产路径。Provider 返回的 usage 是 hybrid 计量的权威锚点。详见 [2026-09-21 校准快照](../archive/2026-09-21-context-calibration.md)。
 
 ## Known Consumers
 

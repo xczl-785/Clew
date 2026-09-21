@@ -157,11 +157,7 @@ pub struct ModelRequest {
 }
 
 impl ModelRequest {
-    pub(crate) fn new(
-        instructions: String,
-        history: Vec<HistoryEntry>,
-        tools: Vec<ToolSpec>,
-    ) -> Self {
+    pub fn new(instructions: String, history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
         Self {
             instructions,
             history,
