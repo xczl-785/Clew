@@ -37,7 +37,8 @@ pub use repository::{
     RepositoryPath,
 };
 pub use thread_store::{
-    CompactionReceipt, JsonlThreadStore, ThreadInspection, ThreadRecoveryEvent, ThreadStoreError,
+    CompactionReceipt, JsonlThreadStore, ThreadDisplayEntry, ThreadInspection, ThreadRecoveryEvent,
+    ThreadStoreError,
 };
 pub use tools::{
     NoTools, ScriptedTool, ToolExecutor, ToolInvocation, ToolRegistry, ToolResult, ToolSpec,

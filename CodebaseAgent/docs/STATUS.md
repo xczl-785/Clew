@@ -17,12 +17,16 @@
 
 恢复已有 Thread 时，Agent 现在从实际恢复后的 model-visible History 生成只读界面投影，并用当前 provider adapter 对完整请求重新估算上下文。TUI 在首个新 Turn 前即可显示恢复消息、checkpoint 替代旧上下文的边界、当前 Session 边界以及 Estimated 容量仪表。界面不读取 JSONL、不解析 checkpoint，也不把 checkpoint 前原文误称为当前上下文。完整的 checkpoint 前事实审计仍属于后续阶段 3。
 
+### 0003 extension 3 continuous durable timeline (completed)
+
+恢复后的 Conversation 现在是一条由 Thread store 提供的连续持久时间线：默认停在末尾，向上滚动可直接查看旧 Session 与 checkpoint 前的用户/助手消息；checkpoint 以“历史已压缩”长分割线留在原始事件位置。未交付助手消息、失败 Turn、Interrupted 与 `CallOutcomeUnknown` 使用明确状态展示，未知工具结果不会被表示为成功或自动重试。模型可见 History 仍只从最新 checkpoint 重建，与完整显示时间线保持职责分离。TUI 缓存当前宽度下的换行结果，只有内容数量或窗口宽度变化时重新布局。
+
 ### 0003 后续小清单
 
 - [x] 阶段 1：补齐压缩开始、成功、失败、checkpoint 安装和继续采样的低敏感 Trace/TUI 投影，并展示压缩前后 token/History 计数。
 - [x] 阶段 1B：在 TUI 顶部常驻展示当前 token、输入容量、自动压缩阈值、容量百分比、`estimated/hybrid` 来源以及接近阈值/压缩状态。
 - [x] 阶段 2：展示当前 checkpoint 基线和恢复时使用压缩历史的提示。
-- [ ] 阶段 3：提供旧 Session 历史与 checkpoint 前事实的只读审计视图，明确未知 Call 未自动重试。
+- [x] 阶段 3：在同一条连续滚动时间线中提供旧 Session 历史与 checkpoint 前事实，明确未知 Call 未自动重试。
 - [ ] 阶段 4：用真实长上下文校准 hybrid 估算和真实模型压缩闭环。
 - [ ] 阶段 5：依据校准结果决定是否在 DeepSeek adapter 内接入精确 tokenizer。
 - [ ] 阶段 6：单独评价摘要是否保留目标、决策、证据、未完成事项和不确定性。

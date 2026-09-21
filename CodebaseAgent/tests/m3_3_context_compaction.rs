@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding, SessionIdentity,
-    ThreadStoreError, TraceEvent, TurnError, TurnFailureKind,
+    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding,
+    RestoredConversationEntry, SessionIdentity, ThreadDisplayEntry, ThreadStoreError, TraceEvent,
+    TurnError, TurnFailureKind,
 };
 
 mod support;
@@ -136,6 +137,21 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
 
     let recovered = JsonlThreadStore::open(case.thread_log()).unwrap();
     assert_eq!(recovered.history_len(), 1);
+    assert!(recovered.display_history().iter().any(
+        |entry| matches!(entry, ThreadDisplayEntry::UserMessage(content) if content == "old question")
+    ));
+    assert!(recovered.display_history().iter().any(|entry| matches!(
+        entry,
+        ThreadDisplayEntry::AssistantMessage {
+            content,
+            delivered: true
+        } if content == "old answer"
+    )));
+    assert!(recovered.display_history().iter().any(|entry| matches!(
+        entry,
+        ThreadDisplayEntry::CompactionCheckpoint { sequence }
+            if *sequence == receipt.checkpoint_sequence()
+    )));
     let mut new_agent = Agent::new(
         ScriptedModel::respond_with("new answer"),
         AgentLimits::new(1, LARGE_REQUEST_LIMIT).unwrap(),
@@ -143,6 +159,15 @@ async fn checkpoint_replaces_prior_model_history_without_deleting_durable_facts(
     )
     .with_thread_store(recovered)
     .unwrap();
+    let restored_view = new_agent.restored_session_view();
+    assert!(restored_view.conversation.iter().any(
+        |entry| matches!(entry, RestoredConversationEntry::UserMessage(content) if content == "old question")
+    ));
+    assert!(restored_view.conversation.iter().any(|entry| matches!(
+        entry,
+        RestoredConversationEntry::CompactionBoundary { sequence: Some(sequence) }
+            if *sequence == receipt.checkpoint_sequence()
+    )));
     new_agent.run_turn("new question").await.unwrap();
 
     let model = new_agent.into_model();

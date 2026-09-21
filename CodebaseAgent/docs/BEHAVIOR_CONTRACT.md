@@ -2,6 +2,8 @@
 
 恢复已有 Thread 时，Agent 可以在新 Turn 开始前提供当前 model-visible History 的只读界面投影，并使用当前 Model adapter 对完整请求重新估算上下文。投影必须显式区分 checkpoint 替代的旧上下文和当前 Session；界面不得自行解析持久化日志、暴露 checkpoint 摘要正文或把 checkpoint 前原文表示为当前模型可见内容。
 
+恢复界面的 Conversation 可以把 Thread 的完整持久事实投影成一条连续、可向上滚动的时间线，但该时间线不是 Model History。checkpoint 必须在原始事件顺序中显示为明确分割线；其前消息仍可供人查看，但不得重新进入模型上下文。未完成的 AssistantMessage、TurnFailed、Interrupted 与 `CallOutcomeUnknown` 必须带状态显示，不能伪装成已交付回答、成功工具结果或自动重试。
+
 这份文档描述第一版 CodebaseAgent 必须满足的可观察行为。实现类型和第三方库可以变化，但不应在没有明确决定和测试更新的情况下改变这些语义。
 
 ## System boundary

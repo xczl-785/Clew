@@ -7,7 +7,9 @@ use crate::model::{
     Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
     TokenUsage,
 };
-use crate::thread_store::{JsonlThreadStore, PersistedCall, ThreadEvent, ThreadStoreError};
+use crate::thread_store::{
+    JsonlThreadStore, PersistedCall, ThreadDisplayEntry, ThreadEvent, ThreadStoreError,
+};
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
 
@@ -23,11 +25,15 @@ pub struct FinalAnswer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredConversationEntry {
-    CompactionBoundary,
+    SessionBoundary(String),
+    CompactionBoundary { sequence: Option<u64> },
     UserMessage(String),
-    AssistantMessage(String),
+    AssistantMessage { content: String, delivered: bool },
     ToolCalls { count: usize },
     ToolOutput { is_error: bool },
+    CallOutcomeUnknown,
+    TurnFailed(String),
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -647,26 +653,78 @@ where
     }
 
     pub fn restored_session_view(&self) -> RestoredSessionView {
-        let conversation = self
-            .history
-            .entries()
-            .iter()
-            .map(|entry| match entry {
-                HistoryEntry::CompactionSummary(_) => RestoredConversationEntry::CompactionBoundary,
-                HistoryEntry::UserMessage(content) => {
-                    RestoredConversationEntry::UserMessage(content.clone())
-                }
-                HistoryEntry::AssistantMessage(content) => {
-                    RestoredConversationEntry::AssistantMessage(content.clone())
-                }
-                HistoryEntry::FunctionCallBatch(batch) => RestoredConversationEntry::ToolCalls {
-                    count: batch.calls().len(),
-                },
-                HistoryEntry::FunctionCallOutput(output) => RestoredConversationEntry::ToolOutput {
-                    is_error: output.is_error(),
-                },
-            })
-            .collect();
+        let conversation = self.thread_store.as_ref().map_or_else(
+            || {
+                self.history
+                    .entries()
+                    .iter()
+                    .map(|entry| match entry {
+                        HistoryEntry::CompactionSummary(_) => {
+                            RestoredConversationEntry::CompactionBoundary { sequence: None }
+                        }
+                        HistoryEntry::UserMessage(content) => {
+                            RestoredConversationEntry::UserMessage(content.clone())
+                        }
+                        HistoryEntry::AssistantMessage(content) => {
+                            RestoredConversationEntry::AssistantMessage {
+                                content: content.clone(),
+                                delivered: true,
+                            }
+                        }
+                        HistoryEntry::FunctionCallBatch(batch) => {
+                            RestoredConversationEntry::ToolCalls {
+                                count: batch.calls().len(),
+                            }
+                        }
+                        HistoryEntry::FunctionCallOutput(output) => {
+                            RestoredConversationEntry::ToolOutput {
+                                is_error: output.is_error(),
+                            }
+                        }
+                    })
+                    .collect()
+            },
+            |store| {
+                store
+                    .display_history()
+                    .iter()
+                    .map(|entry| match entry {
+                        ThreadDisplayEntry::SessionBoundary { session_id } => {
+                            RestoredConversationEntry::SessionBoundary(session_id.clone())
+                        }
+                        ThreadDisplayEntry::UserMessage(content) => {
+                            RestoredConversationEntry::UserMessage(content.clone())
+                        }
+                        ThreadDisplayEntry::AssistantMessage { content, delivered } => {
+                            RestoredConversationEntry::AssistantMessage {
+                                content: content.clone(),
+                                delivered: *delivered,
+                            }
+                        }
+                        ThreadDisplayEntry::ToolCalls { count } => {
+                            RestoredConversationEntry::ToolCalls { count: *count }
+                        }
+                        ThreadDisplayEntry::ToolOutput { is_error } => {
+                            RestoredConversationEntry::ToolOutput {
+                                is_error: *is_error,
+                            }
+                        }
+                        ThreadDisplayEntry::CallOutcomeUnknown => {
+                            RestoredConversationEntry::CallOutcomeUnknown
+                        }
+                        ThreadDisplayEntry::TurnFailed { kind } => {
+                            RestoredConversationEntry::TurnFailed(kind.clone())
+                        }
+                        ThreadDisplayEntry::Interrupted => RestoredConversationEntry::Interrupted,
+                        ThreadDisplayEntry::CompactionCheckpoint { sequence } => {
+                            RestoredConversationEntry::CompactionBoundary {
+                                sequence: Some(*sequence),
+                            }
+                        }
+                    })
+                    .collect()
+            },
+        );
         let request = ModelRequest::new(
             CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
             self.history.entries().to_vec(),
@@ -1452,9 +1510,12 @@ mod tests {
         assert_eq!(
             view.conversation,
             vec![
-                RestoredConversationEntry::CompactionBoundary,
+                RestoredConversationEntry::CompactionBoundary { sequence: None },
                 RestoredConversationEntry::UserMessage("follow-up".to_owned()),
-                RestoredConversationEntry::AssistantMessage("answer".to_owned()),
+                RestoredConversationEntry::AssistantMessage {
+                    content: "answer".to_owned(),
+                    delivered: true,
+                },
             ]
         );
         assert_eq!(

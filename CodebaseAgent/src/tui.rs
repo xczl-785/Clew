@@ -491,6 +491,14 @@ struct ContextGauge {
     phase: ContextGaugePhase,
 }
 
+#[derive(Default)]
+struct ConversationLayoutCache {
+    entry_count: usize,
+    width: u16,
+    rendered: String,
+    line_count: usize,
+}
+
 fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
     if tokens >= threshold_tokens {
         ContextGaugePhase::AtThreshold
@@ -507,6 +515,7 @@ struct TuiState {
     repository_root: String,
     input: String,
     conversation: Vec<String>,
+    conversation_layout: ConversationLayoutCache,
     timeline: Vec<TimelineItem>,
     details: BTreeMap<u64, ToolDetail>,
     selected_timeline: Option<usize>,
@@ -534,11 +543,15 @@ impl TuiState {
             ));
             for entry in &restored.conversation {
                 conversation.push(match entry {
-                    RestoredConversationEntry::CompactionBoundary => "System\nEarlier conversation is represented to the model by a compaction checkpoint; its original messages are not in the active context.".to_owned(),
+                    RestoredConversationEntry::SessionBoundary(session_id) => format!("---------------- Session {session_id} ----------------"),
+                    RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
-                    RestoredConversationEntry::AssistantMessage(content) => format!("Agent (recovered)\n{content}"),
+                    RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
                     RestoredConversationEntry::ToolCalls { count } => format!("System\nRecovered tool activity: {count} call(s)."),
                     RestoredConversationEntry::ToolOutput { is_error } => format!("System\nRecovered tool output: {}.", if *is_error { "error or outcome unknown" } else { "completed" }),
+                    RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
+                    RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
+                    RestoredConversationEntry::Interrupted => "System\nSession interrupted; persisted facts above were retained.".to_owned(),
                 });
             }
             conversation.push(format!("System\nCurrent Session: {}", metadata.session_id));
@@ -558,6 +571,7 @@ impl TuiState {
             repository_root: metadata.repository_root,
             input: String::new(),
             conversation,
+            conversation_layout: ConversationLayoutCache::default(),
             timeline: Vec::new(),
             details: BTreeMap::new(),
             selected_timeline: None,
@@ -952,7 +966,14 @@ impl TuiState {
                     gauge.phase = ContextGaugePhase::Compacting;
                 }
             }
-            TraceEvent::CompactionSucceeded { after_tokens, .. } => {
+            TraceEvent::CompactionSucceeded {
+                after_tokens,
+                checkpoint_sequence,
+                ..
+            } => {
+                self.conversation.push(format!(
+                    "---------------- 历史已压缩 · checkpoint #{checkpoint_sequence} ----------------"
+                ));
                 if let Some(gauge) = self.context_gauge.as_mut() {
                     if let Some(tokens) = after_tokens {
                         gauge.tokens = *tokens;
@@ -1163,15 +1184,26 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         .direction(Direction::Horizontal)
         .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
         .split(area);
-    let conversation = state.conversation.join("\n\n");
-    let wrapped_conversation = wrap_conversation(&conversation, columns[0].width.saturating_sub(2));
+    let content_width = columns[0].width.saturating_sub(2);
+    if state.conversation_layout.entry_count != state.conversation.len()
+        || state.conversation_layout.width != content_width
+    {
+        let conversation = state.conversation.join("\n\n");
+        let wrapped = wrap_conversation(&conversation, content_width);
+        state.conversation_layout = ConversationLayoutCache {
+            entry_count: state.conversation.len(),
+            width: content_width,
+            line_count: wrapped.len(),
+            rendered: wrapped.join("\n"),
+        };
+    }
     state.conversation_scroll.set_dimensions(
-        wrapped_conversation.len(),
+        state.conversation_layout.line_count,
         usize::from(columns[0].height.saturating_sub(2)),
     );
     let scrollbar_metrics = state.conversation_scroll.scrollbar_metrics();
     frame.render_widget(
-        Paragraph::new(wrapped_conversation.join("\n"))
+        Paragraph::new(state.conversation_layout.rendered.as_str())
             .block(
                 Block::default()
                     .borders(Borders::ALL)
@@ -1855,9 +1887,12 @@ mod tests {
             restored_session: Some(RestoredSessionView {
                 history_entries: 3,
                 conversation: vec![
-                    RestoredConversationEntry::CompactionBoundary,
+                    RestoredConversationEntry::CompactionBoundary { sequence: Some(12) },
                     RestoredConversationEntry::UserMessage("follow-up".to_owned()),
-                    RestoredConversationEntry::AssistantMessage("answer".to_owned()),
+                    RestoredConversationEntry::AssistantMessage {
+                        content: "answer".to_owned(),
+                        delivered: true,
+                    },
                 ],
                 context: Some(RestoredContextState {
                     tokens: 420,
@@ -1877,7 +1912,8 @@ mod tests {
         assert!(state.timeline[0].label.contains("recovery"));
         assert!(state.timeline[0].label.contains("turn 3"));
         assert!(state.conversation[0].contains("3 model-visible history entries"));
-        assert!(state.conversation[1].contains("compaction checkpoint"));
+        assert!(state.conversation[1].contains("历史已压缩"));
+        assert!(state.conversation[1].contains("checkpoint #12"));
         assert_eq!(state.conversation[2], "You (recovered)\nfollow-up");
         assert_eq!(state.conversation[3], "Agent (recovered)\nanswer");
         assert!(state.conversation[4].contains("new-session"));

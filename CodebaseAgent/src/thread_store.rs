@@ -42,9 +42,23 @@ pub struct JsonlThreadStore {
     thread_id: String,
     repository: RepositoryBinding,
     restored_history: InMemoryHistory,
+    display_history: Vec<ThreadDisplayEntry>,
     recovery_events: Vec<ThreadRecoveryEvent>,
     next_sequence: u64,
     next_call_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThreadDisplayEntry {
+    SessionBoundary { session_id: String },
+    UserMessage(String),
+    AssistantMessage { content: String, delivered: bool },
+    ToolCalls { count: usize },
+    ToolOutput { is_error: bool },
+    CallOutcomeUnknown,
+    TurnFailed { kind: String },
+    Interrupted,
+    CompactionCheckpoint { sequence: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +232,7 @@ impl JsonlThreadStore {
             thread_id,
             repository: repository.clone(),
             restored_history: InMemoryHistory::new(),
+            display_history: Vec::new(),
             recovery_events: Vec::new(),
             next_sequence: 1,
             next_call_id: 1,
@@ -269,6 +284,7 @@ impl JsonlThreadStore {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
         let (restored_history, next_call_id) = restore_history(&virtual_records[1..])?;
+        let display_history = project_display_history(&virtual_records[1..]);
         let mut store = Self {
             path,
             _lock: lock,
@@ -276,6 +292,7 @@ impl JsonlThreadStore {
             thread_id,
             repository,
             restored_history,
+            display_history,
             recovery_events,
             next_sequence: records.len() as u64 + 1,
             next_call_id,
@@ -351,6 +368,10 @@ impl JsonlThreadStore {
 
     pub fn recovery_events(&self) -> &[ThreadRecoveryEvent] {
         &self.recovery_events
+    }
+
+    pub fn display_history(&self) -> &[ThreadDisplayEntry] {
+        &self.display_history
     }
 
     pub fn compact(
@@ -807,6 +828,72 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
         return Err(ThreadStoreError::IncompleteTurn);
     }
     Ok((history, next_call_id))
+}
+
+fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
+    let completed_turns = records
+        .iter()
+        .filter_map(|record| {
+            matches!(record.event, ThreadEvent::TurnCompleted).then(|| {
+                (
+                    record.session_id.clone().unwrap_or_default(),
+                    record.turn_id.unwrap_or_default(),
+                )
+            })
+        })
+        .collect::<HashSet<_>>();
+    let mut entries = Vec::new();
+    let mut displayed_session = None::<&str>;
+    for record in records {
+        if let Some(session_id) = record.session_id.as_deref()
+            && displayed_session != Some(session_id)
+        {
+            entries.push(ThreadDisplayEntry::SessionBoundary {
+                session_id: session_id.to_owned(),
+            });
+            displayed_session = Some(session_id);
+        }
+        match &record.event {
+            ThreadEvent::UserMessage { content } => {
+                entries.push(ThreadDisplayEntry::UserMessage(content.clone()));
+            }
+            ThreadEvent::AssistantMessage { content } => {
+                let delivered = record.session_id.as_ref().zip(record.turn_id).is_some_and(
+                    |(session_id, turn_id)| {
+                        completed_turns.contains(&(session_id.clone(), turn_id))
+                    },
+                );
+                entries.push(ThreadDisplayEntry::AssistantMessage {
+                    content: content.clone(),
+                    delivered,
+                });
+            }
+            ThreadEvent::FunctionCallBatch { calls } => {
+                entries.push(ThreadDisplayEntry::ToolCalls { count: calls.len() });
+            }
+            ThreadEvent::FunctionCallOutput { is_error, .. } => {
+                entries.push(ThreadDisplayEntry::ToolOutput {
+                    is_error: *is_error,
+                });
+            }
+            ThreadEvent::CallOutcomeUnknown { .. } => {
+                entries.push(ThreadDisplayEntry::CallOutcomeUnknown);
+            }
+            ThreadEvent::TurnFailed { kind } => {
+                entries.push(ThreadDisplayEntry::TurnFailed { kind: kind.clone() })
+            }
+            ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
+            ThreadEvent::CompactionCheckpoint { .. } => {
+                entries.push(ThreadDisplayEntry::CompactionCheckpoint {
+                    sequence: record.sequence,
+                });
+            }
+            ThreadEvent::ThreadCreated { .. }
+            | ThreadEvent::TurnStarted
+            | ThreadEvent::TurnCompleted => {}
+        }
+    }
+    entries
 }
 
 fn ensure_recovery_scope(

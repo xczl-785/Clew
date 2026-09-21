@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, RepositoryBinding, ScriptedTool,
-    SessionIdentity, ThreadRecoveryEvent, ThreadStoreError, ToolResult,
+    SessionIdentity, ThreadDisplayEntry, ThreadRecoveryEvent, ThreadStoreError, ToolResult,
 };
 use serde_json::{Value, json};
 
@@ -128,6 +128,18 @@ async fn dangling_call_is_repaired_once_and_projected_as_unknown_output() {
             },
         ]
     );
+    assert!(
+        first_recovery
+            .display_history()
+            .iter()
+            .any(|entry| matches!(entry, ThreadDisplayEntry::CallOutcomeUnknown))
+    );
+    assert!(
+        first_recovery
+            .display_history()
+            .iter()
+            .any(|entry| matches!(entry, ThreadDisplayEntry::Interrupted))
+    );
     drop(first_recovery);
     let first_log = fs::read_to_string(case.thread_log()).unwrap();
     assert_eq!(event_count(&first_log, "call_outcome_unknown"), 1);
@@ -246,6 +258,13 @@ async fn uncommitted_assistant_message_remains_auditable_but_is_not_projected() 
     );
 
     let recovered = JsonlThreadStore::open(case.thread_log()).unwrap();
+    assert!(recovered.display_history().iter().any(|entry| matches!(
+        entry,
+        ThreadDisplayEntry::AssistantMessage {
+            content,
+            delivered: false
+        } if content == "not delivered"
+    )));
     drop(recovered);
     let log = fs::read_to_string(case.thread_log()).unwrap();
     assert!(log.contains("not delivered"));
