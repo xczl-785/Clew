@@ -85,13 +85,15 @@ DEEPSEEK_API_KEY=你的本地密钥
 从本工程运行时，用 `--repo` 指定只读目标仓库：
 
 ```powershell
-cargo run -- --repo D:\path\to\repository
+cargo cba D:\path\to\repository
 ```
+
+`cargo cba <path>` 是本工程提供的本地 Cargo 别名，等价于 `cargo run -- --repo <path>`；不修改系统 `PATH`，也不需要全局安装。原始命令仍然可用。
 
 也可以绑定随项目提供的微型 fixture 做一次可重复的 TUI 走查：
 
 ```powershell
-cargo run -- --repo tests\fixtures\repositories\rust-sample
+cargo cba tests\fixtures\repositories\rust-sample
 ```
 
 安装后的可执行程序可以在目标仓库目录直接启动；不指定 `--repo` 时绑定进程当前目录：

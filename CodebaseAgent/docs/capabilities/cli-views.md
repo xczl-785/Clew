@@ -1,5 +1,7 @@
 # cli-views
 
+在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
+
 恢复已有 Thread 时，Agent 在首次新 Turn 前投影当前 model-visible History，并通过当前 Model adapter 对同一完整请求结构重新估算 token。TUI 显示恢复的用户/助手消息、低敏感工具活动提示、checkpoint 替代旧上下文的边界和新的 Session 边界，同时立即恢复 Estimated 上下文仪表；TUI 不解析持久化 JSONL，也不展示 checkpoint 摘要正文或工具正文。checkpoint 前完整事实仍只保留在持久化 Thread 日志中，尚未提供审计浏览界面。
 
 Conversation 的恢复展示使用 Thread store 生成的完整持久时间线，而不是当前 Model History：默认定位到末尾，用户可用滚轮、PageUp/PageDown 或 Home/End 连续浏览旧 Session；checkpoint 在原始位置显示为“历史已压缩”分割线。未交付助手消息、中断、失败和未知工具结果有显式标记。为避免长历史滚动时每帧重新排版，TUI 按内容数量与可用宽度缓存换行布局；工具参数、输出正文和 checkpoint 摘要正文仍不进入主会话区。

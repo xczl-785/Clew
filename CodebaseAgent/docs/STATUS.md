@@ -13,6 +13,8 @@
 
 ## Current action
 
+日常启动入口已简化为 `cargo cba <repository-path>`。该项目内 Cargo alias 等价于 `cargo run -- --repo <repository-path>`，保留原始命令并且不修改全局 `PATH`。
+
 ### 0003 extension 2 recovery projection (completed)
 
 恢复已有 Thread 时，Agent 现在从实际恢复后的 model-visible History 生成只读界面投影，并用当前 provider adapter 对完整请求重新估算上下文。TUI 在首个新 Turn 前即可显示恢复消息、checkpoint 替代旧上下文的边界、当前 Session 边界以及 Estimated 容量仪表。界面不读取 JSONL、不解析 checkpoint，也不把 checkpoint 前原文误称为当前上下文。完整的 checkpoint 前事实审计仍属于后续阶段 3。

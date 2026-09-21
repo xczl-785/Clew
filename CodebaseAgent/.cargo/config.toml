@@ -1,0 +1,2 @@
+[alias]
+cba = "run -- --repo"
