@@ -1629,6 +1629,9 @@ fn user_error(error: &TurnError) -> String {
             "token context limit still exceeded after automatic compaction".to_owned()
         }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
+        TurnError::SessionUnavailableAfterPersistenceFailure => {
+            "session unavailable after thread persistence failure".to_owned()
+        }
     }
 }
 

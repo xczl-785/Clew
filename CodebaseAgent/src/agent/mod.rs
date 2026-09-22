@@ -306,6 +306,7 @@ pub enum TurnError {
         actual_tokens: u64,
     },
     ThreadStore(ThreadStoreError),
+    SessionUnavailableAfterPersistenceFailure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,6 +530,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     thread_store: Option<JsonlThreadStore>,
     compactor: C,
     token_anchor: Option<(TokenUsage, u64)>,
+    persistence_failed: bool,
 }
 
 impl<M> Agent<M, NoTools, NoCompactor>
@@ -551,6 +553,7 @@ where
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
+            persistence_failed: false,
         }
     }
 }
@@ -581,6 +584,7 @@ where
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
+            persistence_failed: false,
         }
     }
 }
@@ -619,6 +623,7 @@ where
             thread_store: self.thread_store,
             compactor,
             token_anchor: self.token_anchor,
+            persistence_failed: self.persistence_failed,
         })
     }
 
@@ -751,6 +756,9 @@ where
         &mut self,
         question: impl Into<String>,
     ) -> Result<FinalAnswer, TurnError> {
+        if self.persistence_failed {
+            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
+        }
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
@@ -965,6 +973,7 @@ where
                 let receipt = match thread_store.compact(summary.clone()) {
                     Ok(receipt) => receipt,
                     Err(error) => {
+                        self.persistence_failed = true;
                         self.record_compaction_failed(
                             turn_id,
                             CompactionFailureReason::CheckpointPersistenceFailed,
@@ -1148,9 +1157,9 @@ where
                         ));
                     }
 
-                    if let Err(error) = self
-                        .history
-                        .append_call_batch(FunctionCallBatch::new(calls.clone()))
+                    let mut updated_history = self.history.clone();
+                    if let Err(error) =
+                        updated_history.append_call_batch(FunctionCallBatch::new(calls.clone()))
                     {
                         return Err(self.fail_for_history(
                             turn_id,
@@ -1166,6 +1175,7 @@ where
                             calls: calls.iter().map(PersistedCall::from_call).collect(),
                         },
                     )?;
+                    self.history = updated_history;
                     for call in &calls {
                         self.record_trace(
                             turn_id,
@@ -1218,7 +1228,8 @@ where
                                 FunctionCallOutput::success(call_id, result.content())
                             };
 
-                            if let Err(error) = self.history.append_output(output.clone()) {
+                            let mut updated_history = self.history.clone();
+                            if let Err(error) = updated_history.append_output(output.clone()) {
                                 return Err(self.fail_for_history(
                                     turn_id,
                                     step_id,
@@ -1235,6 +1246,7 @@ where
                                     is_error: output.is_error(),
                                 },
                             )?;
+                            self.history = updated_history;
                             self.record_trace(
                                 turn_id,
                                 Some(step_id),
@@ -1302,14 +1314,17 @@ where
         let Some(thread_store) = self.thread_store.as_mut() else {
             return Ok(());
         };
-        thread_store
-            .append(
-                self.identity.session_id.as_str(),
-                turn_id.value(),
-                step_id.map(StepId::value),
-                event,
-            )
-            .map_err(TurnError::ThreadStore)
+        let result = thread_store.append(
+            self.identity.session_id.as_str(),
+            turn_id.value(),
+            step_id.map(StepId::value),
+            event,
+        );
+        if let Err(error) = result {
+            self.persistence_failed = true;
+            return Err(TurnError::ThreadStore(error));
+        }
+        Ok(())
     }
 
     fn persist_turn_failed(
@@ -1447,6 +1462,10 @@ async fn sample_model<M: Model + Send>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::{
         Agent, AgentLimits, ContextTokenSource, HistoryOperation, RestoredContextState,
         RestoredConversationEntry, SessionIdentity, TokenContextPolicy, TraceEvent, TurnError,
@@ -1457,9 +1476,19 @@ mod tests {
         CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
     };
     use crate::model::{Model, ModelError, ModelRequest, ModelResponse, ToolCallIntent};
+    use crate::repository::RepositoryBinding;
+    use crate::thread_store::JsonlThreadStore;
     use crate::tools::{ScriptedTool, ToolResult};
 
     struct OneResponseModel(Option<ModelResponse>);
+
+    struct SequenceModel(VecDeque<ModelResponse>);
+
+    impl Model for SequenceModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(self.0.pop_front().expect("the test model has a response"))
+        }
+    }
 
     impl Model for OneResponseModel {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
@@ -1468,6 +1497,26 @@ mod tests {
     }
 
     struct EstimatingModel;
+
+    fn failing_thread_store(successful_appends: usize) -> JsonlThreadStore {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "codebase-agent-persistence-failure-{}-{unique}",
+            std::process::id()
+        ));
+        let repository_root = root.join("repository");
+        fs::create_dir_all(&repository_root).unwrap();
+        fs::write(repository_root.join("main.rs"), "fn main() {}\n").unwrap();
+        let repository = RepositoryBinding::new(repository_root).unwrap();
+        let mut store =
+            JsonlThreadStore::create(root.join("thread.jsonl"), "test-thread", &repository)
+                .unwrap();
+        store.fail_after_successful_appends(successful_appends);
+        store
+    }
 
     impl Model for EstimatingModel {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
@@ -1503,6 +1552,7 @@ mod tests {
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
+            persistence_failed: false,
         };
 
         let view = agent.restored_session_view();
@@ -1561,6 +1611,7 @@ mod tests {
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
+            persistence_failed: false,
         };
 
         let error = agent
@@ -1588,5 +1639,67 @@ mod tests {
                 kind: TurnFailureKind::History,
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn failed_call_batch_persistence_does_not_advance_runtime_history() {
+        let model = OneResponseModel(Some(ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("provider-call-1"),
+            "read_file",
+            r#"{"path":"main.rs"}"#,
+        ))));
+        let mut agent = Agent::with_tool_executor(
+            model,
+            ScriptedTool::respond_with(ToolResult::success("must not be used")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "test-session").unwrap(),
+        )
+        .with_thread_store(failing_thread_store(2))
+        .unwrap();
+
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert_eq!(agent.history.entries().len(), 1);
+        assert!(matches!(
+            agent.history.entries().first(),
+            Some(crate::history::HistoryEntry::UserMessage(content)) if content == "question"
+        ));
+        assert!(agent.tool_executor.received_invocations().is_empty());
+        assert_eq!(
+            agent.run_turn("must not continue").await,
+            Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_output_persistence_does_not_advance_runtime_history() {
+        let model = SequenceModel(VecDeque::from([ModelResponse::tool_call(
+            ToolCallIntent::new(
+                ProviderCallId::new("provider-call-1"),
+                "read_file",
+                r#"{"path":"main.rs"}"#,
+            ),
+        )]));
+        let mut agent = Agent::with_tool_executor(
+            model,
+            ScriptedTool::respond_with(ToolResult::success("tool output")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "test-session").unwrap(),
+        )
+        .with_thread_store(failing_thread_store(3))
+        .unwrap();
+
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert_eq!(agent.history.entries().len(), 2);
+        assert!(matches!(
+            agent.history.entries().last(),
+            Some(crate::history::HistoryEntry::FunctionCallBatch(_))
+        ));
+        assert_eq!(agent.tool_executor.received_invocations().len(), 1);
     }
 }

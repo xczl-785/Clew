@@ -27,7 +27,7 @@
 | --- | --- |
 | State | `closed / architecture-health-review / no active slice` |
 | Active | 无；架构健康审核及低成本整改已结束 |
-| Recommended action | 由学习者决定是否依次启动“Turn 事实一致性加固”“Agent 内部阶段化”“Thread store 内部分层”；三者均不以 0004 为成立前提 |
+| Recommended action | 推进“Agent 内部阶段化”；Turn 事实一致性加固已经完成，Thread store 内部分层随后独立处理 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与下一位接手 Agent |
 | Exit condition | 已满足：审核问题已完成分类，低成本修复已关闭，其余主题均有明确启动条件 |
@@ -56,7 +56,6 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| Turn 事实一致性加固 | Call batch 与 Output 存在“先更新进程内 History、后持久化”的失败窗口，是现有能力的正确性风险 | 学习者确认启动；先定义持久化失败后的 Session 状态，再实现提交边界及失败注入测试 |
 | Agent 内部阶段化 | `run_turn` 的单一所有者合理，但内部混合多个失败边界，使既有不变量难以局部验证 | AH-01 完成并固化提交不变量后，由学习者确认启动行为保持不变的私有阶段提取 |
 | Thread store 内部分层 | 存储、校验、恢复和多个消费者投影集中在一个模块；这是职责混合问题，不是按文件长度拆分 | 前两项稳定后由学习者确认启动；公共 API、JSONL schema 与恢复语义必须保持不变 |
 
@@ -88,6 +87,10 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### AH-01：Turn 事实一致性加固
+
+Call batch 与 Output 现在先在候选 History 中校验，再持久化，最后应用到运行态；任一 Thread 写入或同步失败都会使当前 Session 拒绝后续 Turn，必须重新打开 Thread 恢复。失败注入测试覆盖 Call batch 与 Output 不领先 durable facts，既有成功事件顺序保持不变。
 
 ### Practice 0003：持久恢复与同 Turn 自动压缩
 

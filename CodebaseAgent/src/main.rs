@@ -666,6 +666,9 @@ fn user_error(error: TurnError) -> String {
                 .to_owned()
         }
         TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
+        TurnError::SessionUnavailableAfterPersistenceFailure => {
+            "session unavailable after thread persistence failure".to_owned()
+        }
     }
 }
 

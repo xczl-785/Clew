@@ -48,11 +48,11 @@ Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 
 
 ### DTR-002: Persistence precedes externally meaningful progress
 
-TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执行工具前写入；FunctionCallOutput 在下一次 Model 请求前写入；AssistantMessage 与 TurnCompleted 在成功返回前依次写入。每条 JSONL 追加都会 flush 并同步数据。
+TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History；AssistantMessage 与 TurnCompleted 在成功返回前依次写入。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
-- test: `tests/m3_1_thread_recovery.rs` — `durable_facts_precede_model_tool_and_success_boundaries`
+- tests: `tests/m3_1_thread_recovery.rs` — `durable_facts_precede_model_tool_and_success_boundaries`; `src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`, `failed_output_persistence_does_not_advance_runtime_history`
 
 ### DTR-003: Completed, failed, and interrupted Turns have distinct projections
 

@@ -46,6 +46,8 @@ pub struct JsonlThreadStore {
     recovery_events: Vec<ThreadRecoveryEvent>,
     next_sequence: u64,
     next_call_id: u64,
+    #[cfg(test)]
+    successful_appends_before_failure: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +238,8 @@ impl JsonlThreadStore {
             recovery_events: Vec::new(),
             next_sequence: 1,
             next_call_id: 1,
+            #[cfg(test)]
+            successful_appends_before_failure: None,
         };
         store.append_scoped(
             None,
@@ -296,6 +300,8 @@ impl JsonlThreadStore {
             recovery_events,
             next_sequence: records.len() as u64 + 1,
             next_call_id,
+            #[cfg(test)]
+            successful_appends_before_failure: None,
         };
         if let Some(repair) = repair {
             for call_id in repair.unresolved_call_ids {
@@ -416,6 +422,11 @@ impl JsonlThreadStore {
         self.append_scoped(Some(session_id.to_owned()), Some(turn_id), step_id, event)
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_after_successful_appends(&mut self, count: usize) {
+        self.successful_appends_before_failure = Some(count);
+    }
+
     fn append_recovery(&mut self, event: ThreadEvent) -> Result<(), ThreadStoreError> {
         self.append_scoped(None, None, None, event)
     }
@@ -427,6 +438,13 @@ impl JsonlThreadStore {
         step_id: Option<u64>,
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
+        #[cfg(test)]
+        if let Some(remaining) = self.successful_appends_before_failure.as_mut() {
+            if *remaining == 0 {
+                return Err(ThreadStoreError::Io(ErrorKind::Other));
+            }
+            *remaining -= 1;
+        }
         let record = ThreadRecord {
             schema_version: THREAD_SCHEMA_VERSION,
             sequence: self.next_sequence,
