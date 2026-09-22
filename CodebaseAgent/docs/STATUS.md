@@ -27,7 +27,7 @@
 | --- | --- |
 | State | `closed / architecture-health-review / no active slice` |
 | Active | 无；架构健康审核及低成本整改已结束 |
-| Recommended action | 推进“Thread store 内部分层”；事实一致性和 Agent 内部阶段化已经完成 |
+| Recommended action | 三项现有架构治理均已完成；等待轻量复核后进入实践 0004 的设计决策 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与下一位接手 Agent |
 | Exit condition | 已满足：审核问题已完成分类，低成本修复已关闭，其余主题均有明确启动条件 |
@@ -56,7 +56,6 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| Thread store 内部分层 | 存储、校验、恢复和多个消费者投影集中在一个模块；这是职责混合问题，不是按文件长度拆分 | 前两项稳定后由学习者确认启动；公共 API、JSONL schema 与恢复语义必须保持不变 |
 
 ### 后续功能触发
 
@@ -86,6 +85,10 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### AH-03：Thread store 内部分层
+
+`JsonlThreadStore` 继续独占文件、锁、append 与恢复写入；History 重建、恢复作用域校验和 display history 投影已迁入内部 `thread_store::projection` 模块。公共 API、JSONL schema、恢复与展示语义保持不变。
 
 ### AH-02：Agent 内部阶段化
 

@@ -114,6 +114,8 @@ M3 将历史相关责任分成两个层次：
 - 暴露本次 `open` 实际执行的低敏感恢复事件，供 composition root 投影；这些事件不作为下次恢复输入。
 - 在独占写权下追加 Turn 外显式或活跃 Turn 内自动 compaction checkpoint，校验覆盖边界并从最近 checkpoint 加后续事实重建模型投影；旧日志保持完整。自动路径坚持先持久化 checkpoint、再替换 Agent 运行态 History。
 
+`JsonlThreadStore` 是文件、锁、append 和恢复写入的唯一所有者；内部 `thread_store::projection` 只做无 I/O 的 History 重建、恢复作用域校验和展示投影。投影模块不能取得文件句柄或决定修复写入策略。
+
 该模块在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影。显式 checkpoint 摘要由调用者提供并接受，store 不负责生成或判断摘要质量。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
 ### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`

@@ -1,0 +1,308 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::history::{
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, InMemoryHistory, ProviderCallId,
+};
+
+use super::{
+    OUTCOME_UNKNOWN_CONTENT, ThreadDisplayEntry, ThreadEvent, ThreadRecord, ThreadStoreError,
+};
+
+pub(super) fn restore_history(
+    records: &[ThreadRecord],
+) -> Result<(InMemoryHistory, u64), ThreadStoreError> {
+    let mut history = InMemoryHistory::new();
+    let mut pending = Vec::new();
+    let mut active_turn: Option<(String, u64)> = None;
+    let mut call_ids = HashMap::<(String, u64), CallId>::new();
+    let mut next_call_id = 1;
+
+    for record in records {
+        match &record.event {
+            ThreadEvent::TurnStarted => {
+                if active_turn.is_some() {
+                    return Err(ThreadStoreError::IncompleteTurn);
+                }
+                let session_id = record
+                    .session_id
+                    .clone()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let turn_id = record.turn_id.ok_or(ThreadStoreError::InvalidRecord)?;
+                active_turn = Some((session_id, turn_id));
+                pending.clear();
+            }
+            ThreadEvent::TurnCompleted | ThreadEvent::TurnFailed { .. } => {
+                ensure_active_scope(record, active_turn.as_ref())?;
+                replay_turn(
+                    &mut history,
+                    &pending,
+                    &mut call_ids,
+                    &mut next_call_id,
+                    true,
+                )?;
+                if history.has_pending_calls() {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                active_turn = None;
+                pending.clear();
+            }
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                interrupted_turn_id,
+                ..
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                pending.push(record.clone());
+            }
+            ThreadEvent::Interrupted {
+                interrupted_session_id,
+                interrupted_turn_id,
+            } => {
+                ensure_recovery_scope(
+                    record,
+                    active_turn.as_ref(),
+                    interrupted_session_id,
+                    *interrupted_turn_id,
+                )?;
+                replay_turn(
+                    &mut history,
+                    &pending,
+                    &mut call_ids,
+                    &mut next_call_id,
+                    false,
+                )?;
+                if history.has_pending_calls() {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                active_turn = None;
+                pending.clear();
+            }
+            ThreadEvent::CompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+            } => {
+                ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                history.replace_with_compaction_summary(summary.clone());
+                pending.clear();
+                call_ids.clear();
+                next_call_id = 1;
+            }
+            ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
+            _ => {
+                ensure_active_scope(record, active_turn.as_ref())?;
+                pending.push(record.clone());
+            }
+        }
+    }
+    if active_turn.is_some() {
+        return Err(ThreadStoreError::IncompleteTurn);
+    }
+    Ok((history, next_call_id))
+}
+
+pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
+    let completed_turns = records
+        .iter()
+        .filter(|record| matches!(record.event, ThreadEvent::TurnCompleted))
+        .map(|record| {
+            (
+                record.session_id.clone().unwrap_or_default(),
+                record.turn_id.unwrap_or_default(),
+            )
+        })
+        .collect::<HashSet<_>>();
+    let mut entries = Vec::new();
+    let mut displayed_session = None::<&str>;
+    for record in records {
+        if let Some(session_id) = record.session_id.as_deref()
+            && displayed_session != Some(session_id)
+        {
+            entries.push(ThreadDisplayEntry::SessionBoundary {
+                session_id: session_id.to_owned(),
+            });
+            displayed_session = Some(session_id);
+        }
+        match &record.event {
+            ThreadEvent::UserMessage { content } => {
+                entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
+            }
+            ThreadEvent::AssistantMessage { content } => {
+                let delivered = record.session_id.as_ref().zip(record.turn_id).is_some_and(
+                    |(session_id, turn_id)| {
+                        completed_turns.contains(&(session_id.clone(), turn_id))
+                    },
+                );
+                entries.push(ThreadDisplayEntry::AssistantMessage {
+                    content: content.clone(),
+                    delivered,
+                });
+            }
+            ThreadEvent::FunctionCallBatch { calls } => {
+                entries.push(ThreadDisplayEntry::ToolCalls { count: calls.len() })
+            }
+            ThreadEvent::FunctionCallOutput { is_error, .. } => {
+                entries.push(ThreadDisplayEntry::ToolOutput {
+                    is_error: *is_error,
+                })
+            }
+            ThreadEvent::CallOutcomeUnknown { .. } => {
+                entries.push(ThreadDisplayEntry::CallOutcomeUnknown)
+            }
+            ThreadEvent::TurnFailed { kind } => {
+                entries.push(ThreadDisplayEntry::TurnFailed { kind: kind.clone() })
+            }
+            ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
+            ThreadEvent::CompactionCheckpoint { .. } => {
+                entries.push(ThreadDisplayEntry::CompactionCheckpoint {
+                    sequence: record.sequence,
+                })
+            }
+            ThreadEvent::ThreadCreated { .. }
+            | ThreadEvent::TurnStarted
+            | ThreadEvent::TurnCompleted => {}
+        }
+    }
+    entries
+}
+
+pub(super) fn ensure_recovery_scope(
+    record: &ThreadRecord,
+    active_turn: Option<&(String, u64)>,
+    interrupted_session_id: &str,
+    interrupted_turn_id: u64,
+) -> Result<(), ThreadStoreError> {
+    if record.session_id.is_some() || record.turn_id.is_some() || record.step_id.is_some() {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    let Some((session_id, turn_id)) = active_turn else {
+        return Err(ThreadStoreError::InvalidRecord);
+    };
+    if session_id != interrupted_session_id || *turn_id != interrupted_turn_id {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_valid_checkpoint(
+    record: &ThreadRecord,
+    compacted_through_sequence: u64,
+    summary: &str,
+) -> Result<(), ThreadStoreError> {
+    if record.session_id.is_some()
+        || record.turn_id.is_some()
+        || record.step_id.is_some()
+        || summary.trim().is_empty()
+        || compacted_through_sequence.checked_add(1) != Some(record.sequence)
+    {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_active_scope(
+    record: &ThreadRecord,
+    active_turn: Option<&(String, u64)>,
+) -> Result<(), ThreadStoreError> {
+    let Some((session_id, turn_id)) = active_turn else {
+        return Err(ThreadStoreError::InvalidRecord);
+    };
+    if record.session_id.as_deref() != Some(session_id.as_str()) || record.turn_id != Some(*turn_id)
+    {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
+}
+
+fn replay_turn(
+    history: &mut InMemoryHistory,
+    records: &[ThreadRecord],
+    call_ids: &mut HashMap<(String, u64), CallId>,
+    next_call_id: &mut u64,
+    include_assistant: bool,
+) -> Result<(), ThreadStoreError> {
+    for record in records {
+        match &record.event {
+            ThreadEvent::UserMessage { content } => history.append_user_message(content.clone()),
+            ThreadEvent::FunctionCallBatch { calls } => {
+                let session_id = record
+                    .session_id
+                    .as_ref()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let mut restored_calls = Vec::with_capacity(calls.len());
+                for call in calls {
+                    let runtime_id = CallId::new(*next_call_id);
+                    *next_call_id += 1;
+                    if call_ids
+                        .insert((session_id.clone(), call.call_id), runtime_id)
+                        .is_some()
+                    {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    restored_calls.push(FunctionCall::new(
+                        runtime_id,
+                        ProviderCallId::new(call.provider_call_id.clone()),
+                        call.tool_name.clone(),
+                        call.arguments.clone(),
+                    ));
+                }
+                history
+                    .append_call_batch(FunctionCallBatch::new(restored_calls))
+                    .map_err(ThreadStoreError::InvalidHistory)?;
+            }
+            ThreadEvent::FunctionCallOutput {
+                call_id,
+                content,
+                is_error,
+            } => {
+                let session_id = record
+                    .session_id
+                    .as_ref()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let runtime_id = call_ids
+                    .get(&(session_id.clone(), *call_id))
+                    .copied()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let output = if *is_error {
+                    FunctionCallOutput::failure(runtime_id, content.clone())
+                } else {
+                    FunctionCallOutput::success(runtime_id, content.clone())
+                };
+                history
+                    .append_output(output)
+                    .map_err(ThreadStoreError::InvalidHistory)?;
+            }
+            ThreadEvent::AssistantMessage { content } if include_assistant => {
+                history.append_assistant_message(content.clone())
+            }
+            ThreadEvent::AssistantMessage { .. } => {}
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                call_id,
+                ..
+            } => {
+                let runtime_id = call_ids
+                    .get(&(interrupted_session_id.clone(), *call_id))
+                    .copied()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                history
+                    .append_output(FunctionCallOutput::failure(
+                        runtime_id,
+                        OUTCOME_UNKNOWN_CONTENT,
+                    ))
+                    .map_err(ThreadStoreError::InvalidHistory)?;
+            }
+            ThreadEvent::TurnStarted
+            | ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::CompactionCheckpoint { .. }
+            | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
+        }
+    }
+    Ok(())
+}

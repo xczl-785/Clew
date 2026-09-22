@@ -1512,6 +1512,7 @@ async fn sample_model<M: Model + Send>(
 mod tests {
     use std::collections::VecDeque;
     use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
@@ -1547,13 +1548,15 @@ mod tests {
     struct EstimatingModel;
 
     fn failing_thread_store(successful_appends: usize) -> JsonlThreadStore {
+        static NEXT_CASE_ID: AtomicU64 = AtomicU64::new(1);
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-persistence-failure-{}-{unique}",
-            std::process::id()
+            "codebase-agent-persistence-failure-{}-{unique}-{}",
+            std::process::id(),
+            NEXT_CASE_ID.fetch_add(1, Ordering::Relaxed)
         ));
         let repository_root = root.join("repository");
         fs::create_dir_all(&repository_root).unwrap();
