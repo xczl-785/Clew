@@ -7,7 +7,7 @@
 | 文档 | 唯一职责 | 何时读取 | 何时更新 |
 | --- | --- | --- | --- |
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
-| [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定 | 每次开始工作时 | 工作流状态或决定变化后 |
+| [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定；按 Active / Deferred / Closed 管理主题 | 每次开始工作时 | 工作流状态、主题生命周期或开放决定变化后 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 可验证的输入、输出、不变量和失败语义 | 实现或评审行为时 | 行为契约经确认后变化时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
@@ -26,7 +26,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | --- | --- | --- |
 | 稳定规则（global-asset） | MISSION、WORKFLOW、BEHAVIOR_CONTRACT、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
 | 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
-| 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；阶段结束后把历史移出，不持续累积流水 |
+| 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；Active 只容纳单一当前切片，Deferred 必须有启动条件，Closed 只保留结论与证据入口，不持续累积流水 |
 | 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
 | 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |
 | 历史材料（ended-lifecycle-asset） | archive/ 下的旧计划、recap、快照、阶段总结 | closed / traceback-only；按 archive 索引查询，不从中获取当前指令 |
