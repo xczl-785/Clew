@@ -833,13 +833,12 @@ fn restore_history(records: &[ThreadRecord]) -> Result<(InMemoryHistory, u64), T
 fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
     let completed_turns = records
         .iter()
-        .filter_map(|record| {
-            matches!(record.event, ThreadEvent::TurnCompleted).then(|| {
-                (
-                    record.session_id.clone().unwrap_or_default(),
-                    record.turn_id.unwrap_or_default(),
-                )
-            })
+        .filter(|record| matches!(record.event, ThreadEvent::TurnCompleted))
+        .map(|record| {
+            (
+                record.session_id.clone().unwrap_or_default(),
+                record.turn_id.unwrap_or_default(),
+            )
         })
         .collect::<HashSet<_>>();
     let mut entries = Vec::new();

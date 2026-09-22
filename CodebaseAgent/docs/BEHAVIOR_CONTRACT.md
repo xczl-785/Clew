@@ -42,7 +42,7 @@ Question：需要通过代码证据回答的问题
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
-- 正常退出只在没有运行中 Turn 时提供。Provider token 流、取消、多 Session 管理、历史浏览器、编辑器、Shell 和自动压缩不属于 M4.0。
+- 正常退出只在没有运行中 Turn 时提供。M4.0 交互面本身不新增 Provider token 流、取消、多 Session 管理、历史浏览器、编辑器或 Shell；自动压缩遵循 M3 上下文契约，TUI 只投影 Agent 已发布的容量与压缩状态。
 
 ### Managed TUI conversation shell
 

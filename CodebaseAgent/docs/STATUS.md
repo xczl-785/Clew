@@ -25,13 +25,13 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `closed / practice-0003 / no active slice` |
-| Active | 无 |
-| Recommended action | 等待学习者明确选择下一实践或满足某个 Deferred 主题的启动条件；不得自动开工 |
+| State | `closed / architecture-health-review / no active slice` |
+| Active | 无；架构健康审核及低成本整改已结束 |
+| Recommended action | 由学习者决定是否先启动“Turn 事实一致性加固”；若不启动，则进入实践 0004 的取消与重试设计 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 学习者与下一位接手 Agent |
-| Exit condition | 已满足：实践 0003 核心与已激活扩展完成，确定性证据和学习者复核均已形成 |
-| Post-exit disposition | 0003 保持关闭；详细过程与验证只从归档和能力索引追溯 |
+| Exit condition | 已满足：审核问题已完成分类，低成本修复已关闭，其余主题均有明确启动条件 |
+| Post-exit disposition | 完整清单保留为 traceback-only 归档；STATUS 只保留仍可能启动的主题 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
@@ -51,6 +51,14 @@
 ## Deferred
 
 Deferred 不是待办清单。每个主题都必须说明当前为何不做，以及什么事实会使它重新进入 Active。没有启动条件的想法不在本文长期保留。
+
+### 架构健康与 0004 前置
+
+| 主题 | 当前结论 | 启动条件 |
+| --- | --- | --- |
+| Turn 事实一致性加固 | 审核发现 Call batch 与 Output 存在“先更新进程内 History、后持久化”的失败窗口；这是唯一建议在 0004 前独立处理的逻辑风险 | 学习者确认启动；先定义持久化失败后的 Session fail-stop 语义，再实现 persist-before-apply 或等价边界及失败注入测试 |
+| Agent phase 提取 | `run_turn` 职责集中，但当前仍有单一所有者和测试覆盖；为拆分而拆分的收益不足 | AH-01 或 0004 需要同时修改三个以上阶段，或某个失败边界已无法被隔离测试 |
+| 0004 取消边界与组合根收敛 | 同步工具执行不能承诺 in-flight 取消；正常与 managed TUI 的装配可能随策略参数增加而漂移 | 正式启动 0004；先定义模型、压缩、工具的取消保证，若出现第二处共享策略参数则同时收敛组合根 |
 
 ### 0003 证据增强
 
@@ -95,6 +103,10 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 - [上下文计量、摘要质量与历史规模验证快照](archive/2026-09-21-context-calibration.md)；
 - [归档索引](archive/README.md)；
 - [当前能力索引](capabilities/README.md)。
+
+### 2026-09-22 架构健康审核
+
+审核未发现需要全局非功能性重构的依据。3 项低成本问题已修复；其余观察被合并为带启动条件的主题，只有 Turn 事实一致性建议在 0004 前优先处理。完整证据与排除项见 [架构健康审核与整改清单](archive/2026-09-22-architecture-health-review.md)。
 
 ## 后续实践边界
 

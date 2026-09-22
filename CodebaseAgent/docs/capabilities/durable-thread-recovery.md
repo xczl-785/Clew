@@ -4,8 +4,8 @@
 
 - **id**: `durable-thread-recovery`
 - **name**: 持久 Thread 与崩溃恢复
-- **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、写入显式 checkpoint、为新 Session 重建 History 和 Repository Binding。
-- **scope**: 包含 Thread 创建、成功/失败 Turn 提交、崩溃尾部修复、显式 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试或自动摘要生成。
+- **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、写入显式或活跃 Turn 内自动 checkpoint、为新 Session 重建 History 和 Repository Binding。
+- **scope**: 包含 Thread 创建、成功/失败 Turn 提交、崩溃尾部修复、显式及活跃 Turn 内自动 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试，自动摘要候选生成由 Agent 与 Compactor 负责，本能力只持久化调用者已接受的完整摘要。
 - **entry_points**:
   - `JsonlThreadStore::create`
   - `JsonlThreadStore::open`
@@ -22,7 +22,7 @@
   - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
-- **last_verified**: 2026-09-04
+- **last_verified**: 2026-09-22
 
 ## Entries
 
@@ -32,7 +32,7 @@
 | `JsonlThreadStore::open` | 退出后恢复已有 Thread | `src/thread_store.rs` — `JsonlThreadStore::open` | 校验日志并重建 History 投影 |
 | `JsonlThreadStore::inspect` | 不改变 Thread 地查看恢复投影 | `src/thread_store.rs` — `JsonlThreadStore::inspect` | 不取写锁、不截断、不追加修复事实 |
 | `JsonlThreadStore::recovery_events` | 查看本次 open 实际执行的修复动作 | `src/thread_store.rs` — `JsonlThreadStore::recovery_events` | 运行态报告，不是持久事实源或恢复输入 |
-| `JsonlThreadStore::compact` | 调用者显式提交已接受的完整摘要 | `src/thread_store.rs` — `JsonlThreadStore::compact` | 追加 checkpoint，不删除旧记录 |
+| `JsonlThreadStore::compact` | 调用者提交已接受的完整摘要 | `src/thread_store.rs` — `JsonlThreadStore::compact` | 可用于 Turn 外显式或活跃 Turn 内自动 checkpoint；不删除旧记录 |
 | `Agent::with_thread_store` | 新 Session 接管持久事实继续运行 | `src/agent/mod.rs` — `Agent::with_thread_store` | 校验 ThreadId 与工具仓库绑定 |
 
 ## Current Rules
@@ -113,11 +113,11 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 在执
 
 ### DTR-010: Compaction changes projection without deleting facts
 
-checkpoint 只能在无活跃 Turn 时以 Thread scope 追加，摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History；此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
+checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Output 已持久化、下一 Step 尚未采样时自动追加。摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。自动路径先持久化 checkpoint、再替换 Agent 运行态 History；恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History。此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`, `ensure_valid_checkpoint`, `restore_history`
-- tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`
+- tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`; `tests/m3_4_auto_compaction.rs` — `tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn`
 
 ## Impact Surface
 
