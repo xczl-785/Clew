@@ -36,6 +36,8 @@
 - 在记录 TraceRecord 后把同一记录交给可选的进程内运行观察者；观察投递不返回领域失败，也不控制 Turn。
 - 向同一个运行观察者提供与 CallId、TurnId 和 StepId 关联的本地工具详情投影；该投影不改变低敏感 Trace 边界，也不是 History 或持久 Thread 的替代事实源。
 
+`Agent` 是 Turn 生命周期的单一所有者，`run_turn` 只编排内部阶段。模型请求准备、成功终态提交、Call batch 提交和工具 Output 提交由私有阶段函数表达，不为这些阶段建立可独立漂移的 service 所有者。提交阶段保持“候选 History 校验、持久化、运行态应用”的顺序。
+
 不拥有具体文件读取、模型 HTTP 或 CLI 渲染。
 
 ### `src/repository/`

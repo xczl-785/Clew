@@ -533,6 +533,12 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     persistence_failed: bool,
 }
 
+struct PreparedModelRequest {
+    request: ModelRequest,
+    encoded_bytes: usize,
+    estimated_tokens: Option<u64>,
+}
+
 impl<M> Agent<M, NoTools, NoCompactor>
 where
     M: Model + Send,
@@ -776,40 +782,10 @@ where
         let mut use_compacted_request_once = false;
 
         loop {
-            let request = ModelRequest::new(
-                CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
-                self.history.entries().to_vec(),
-                self.tool_executor.specifications(),
-            );
-            let request_bytes = request.encoded_size_bytes();
-            let request_tokens = self
-                .model
-                .estimate_request_tokens(&request)
-                .map(|estimate| {
-                    self.token_anchor
-                        .map_or(estimate, |(observed, baseline_estimate)| {
-                            observed
-                                .input_tokens()
-                                .saturating_add(estimate.saturating_sub(baseline_estimate))
-                        })
-                });
-            if let (Some(policy), Some(tokens)) = (self.limits.token_context, request_tokens) {
-                let source = if self.token_anchor.is_some() {
-                    ContextTokenSource::Hybrid
-                } else {
-                    ContextTokenSource::Estimated
-                };
-                self.record_trace(
-                    turn_id,
-                    None,
-                    TraceEvent::ContextTokensMeasured {
-                        tokens,
-                        input_capacity_tokens: policy.input_capacity(),
-                        threshold_tokens: policy.auto_compact_threshold_tokens,
-                        source,
-                    },
-                );
-            }
+            let prepared = self.prepare_model_request(turn_id);
+            let request = prepared.request;
+            let request_bytes = prepared.encoded_bytes;
+            let request_tokens = prepared.estimated_tokens;
             let should_auto_compact = step_sequence > 0
                 && !use_compacted_request_once
                 && match (self.limits.token_context, request_tokens) {
@@ -1116,18 +1092,7 @@ where
 
             match response {
                 ModelResponse::FinalText(content) => {
-                    self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
-                    self.persist_event(
-                        turn_id,
-                        Some(step_id),
-                        ThreadEvent::AssistantMessage {
-                            content: content.clone(),
-                        },
-                    )?;
-                    self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
-                    self.history.append_assistant_message(content.clone());
-                    self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
-                    return Ok(FinalAnswer { content });
+                    return self.complete_turn(turn_id, step_id, content);
                 }
                 ModelResponse::ToolCalls(batch) => {
                     let requested = batch.len();
@@ -1157,32 +1122,7 @@ where
                         ));
                     }
 
-                    let mut updated_history = self.history.clone();
-                    if let Err(error) =
-                        updated_history.append_call_batch(FunctionCallBatch::new(calls.clone()))
-                    {
-                        return Err(self.fail_for_history(
-                            turn_id,
-                            step_id,
-                            HistoryOperation::RecordCall,
-                            error,
-                        ));
-                    }
-                    self.persist_event(
-                        turn_id,
-                        Some(step_id),
-                        ThreadEvent::FunctionCallBatch {
-                            calls: calls.iter().map(PersistedCall::from_call).collect(),
-                        },
-                    )?;
-                    self.history = updated_history;
-                    for call in &calls {
-                        self.record_trace(
-                            turn_id,
-                            Some(step_id),
-                            TraceEvent::CallRecorded { call_id: call.id() },
-                        );
-                    }
+                    self.commit_call_batch(turn_id, step_id, &calls)?;
 
                     for group in calls.chunks(self.limits.max_parallel_tool_calls()) {
                         for call in group {
@@ -1228,30 +1168,7 @@ where
                                 FunctionCallOutput::success(call_id, result.content())
                             };
 
-                            let mut updated_history = self.history.clone();
-                            if let Err(error) = updated_history.append_output(output.clone()) {
-                                return Err(self.fail_for_history(
-                                    turn_id,
-                                    step_id,
-                                    HistoryOperation::RecordOutput,
-                                    error,
-                                ));
-                            }
-                            self.persist_event(
-                                turn_id,
-                                Some(step_id),
-                                ThreadEvent::FunctionCallOutput {
-                                    call_id: output.call_id().value(),
-                                    content: output.content().to_owned(),
-                                    is_error: output.is_error(),
-                                },
-                            )?;
-                            self.history = updated_history;
-                            self.record_trace(
-                                turn_id,
-                                Some(step_id),
-                                TraceEvent::OutputRecorded { call_id },
-                            );
+                            self.commit_tool_output(turn_id, step_id, output)?;
                         }
                     }
                 }
@@ -1273,6 +1190,137 @@ where
 
     pub fn into_components(self) -> (M, T, InMemoryHistory, C) {
         (self.model, self.tool_executor, self.history, self.compactor)
+    }
+
+    fn prepare_model_request(&mut self, turn_id: TurnId) -> PreparedModelRequest {
+        let request = ModelRequest::new(
+            CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
+            self.history.entries().to_vec(),
+            self.tool_executor.specifications(),
+        );
+        let encoded_bytes = request.encoded_size_bytes();
+        let estimated_tokens = self
+            .model
+            .estimate_request_tokens(&request)
+            .map(|estimate| {
+                self.token_anchor
+                    .map_or(estimate, |(observed, baseline_estimate)| {
+                        observed
+                            .input_tokens()
+                            .saturating_add(estimate.saturating_sub(baseline_estimate))
+                    })
+            });
+        if let (Some(policy), Some(tokens)) = (self.limits.token_context, estimated_tokens) {
+            let source = if self.token_anchor.is_some() {
+                ContextTokenSource::Hybrid
+            } else {
+                ContextTokenSource::Estimated
+            };
+            self.record_trace(
+                turn_id,
+                None,
+                TraceEvent::ContextTokensMeasured {
+                    tokens,
+                    input_capacity_tokens: policy.input_capacity(),
+                    threshold_tokens: policy.auto_compact_threshold_tokens,
+                    source,
+                },
+            );
+        }
+        PreparedModelRequest {
+            request,
+            encoded_bytes,
+            estimated_tokens,
+        }
+    }
+
+    fn complete_turn(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        content: String,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
+        self.persist_event(
+            turn_id,
+            Some(step_id),
+            ThreadEvent::AssistantMessage {
+                content: content.clone(),
+            },
+        )?;
+        self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
+        self.history.append_assistant_message(content.clone());
+        self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
+        Ok(FinalAnswer { content })
+    }
+
+    fn commit_call_batch(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        calls: &[FunctionCall],
+    ) -> Result<(), TurnError> {
+        let mut updated_history = self.history.clone();
+        if let Err(error) =
+            updated_history.append_call_batch(FunctionCallBatch::new(calls.to_vec()))
+        {
+            return Err(self.fail_for_history(
+                turn_id,
+                step_id,
+                HistoryOperation::RecordCall,
+                error,
+            ));
+        }
+        self.persist_event(
+            turn_id,
+            Some(step_id),
+            ThreadEvent::FunctionCallBatch {
+                calls: calls.iter().map(PersistedCall::from_call).collect(),
+            },
+        )?;
+        self.history = updated_history;
+        for call in calls {
+            self.record_trace(
+                turn_id,
+                Some(step_id),
+                TraceEvent::CallRecorded { call_id: call.id() },
+            );
+        }
+        Ok(())
+    }
+
+    fn commit_tool_output(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        output: FunctionCallOutput,
+    ) -> Result<(), TurnError> {
+        let call_id = output.call_id();
+        let mut updated_history = self.history.clone();
+        if let Err(error) = updated_history.append_output(output.clone()) {
+            return Err(self.fail_for_history(
+                turn_id,
+                step_id,
+                HistoryOperation::RecordOutput,
+                error,
+            ));
+        }
+        self.persist_event(
+            turn_id,
+            Some(step_id),
+            ThreadEvent::FunctionCallOutput {
+                call_id: call_id.value(),
+                content: output.content().to_owned(),
+                is_error: output.is_error(),
+            },
+        )?;
+        self.history = updated_history;
+        self.record_trace(
+            turn_id,
+            Some(step_id),
+            TraceEvent::OutputRecorded { call_id },
+        );
+        Ok(())
     }
 
     fn allocate_call_id(&mut self) -> CallId {
