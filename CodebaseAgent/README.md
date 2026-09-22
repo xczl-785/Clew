@@ -117,7 +117,7 @@ codebase-agent --repo D:\path\to\repository
 
 输入 `/` 会显示按前缀筛选的本地命令候选；方向键选择，`Enter` 先填入候选，完整命令再次按 `Enter` 执行。日常只需记住：
 
-- `/sessions`：打开当前 workspace 的会话列表；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。
+- `/sessions`：打开当前 workspace 的会话列表，查看 History 数量和最近活动时间；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。
 - `/new`：进入新的空白会话。
 
 TUI 操作：
@@ -128,7 +128,7 @@ TUI 操作：
 - 鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域操作。
 - `Ctrl+Q` 只在没有运行中 Turn 时正常退出。
 
-顶部状态区在首次模型请求前显示等待容量测量；之后常驻显示当前 token、可用输入容量、自动压缩阈值、容量百分比、`Estimated/Hybrid` 来源及接近阈值或压缩状态。该区域只显示计数和状态，不展示模型上下文正文。
+顶部状态区在首次模型请求前显示等待容量测量；之后常驻显示当前 token、可用输入容量、自动压缩阈值、容量百分比、`Estimated/Hybrid` 来源及接近阈值或压缩状态。接近阈值时会说明自动压缩将在阈值执行，并明确 `/new` 会创建空白会话。该区域只显示计数和状态，不展示模型上下文正文。
 
 从 `/sessions` 恢复旧会话时，旧 History 会进入模型上下文；界面只显示模型可见 History 条目数、新 SessionId 和本次恢复动作，不把旧对话正文复制进当前 Conversation。
 

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
@@ -299,6 +300,7 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     };
     match managed.catalog.list() {
         Ok(entries) => {
+            let now = SystemTime::now();
             let items = entries
                 .into_iter()
                 .map(|entry| {
@@ -315,12 +317,13 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                     SessionListItem {
                         path: entry.path().to_path_buf(),
                         label: format!(
-                            "{} · {} history entries",
+                            "{} · {} history entries · {}",
                             label,
                             entry
                                 .history_len()
                                 .map(|value| value.to_string())
-                                .unwrap_or_else(|| "unknown".to_owned())
+                                .unwrap_or_else(|| "unknown".to_owned()),
+                            format_session_activity(entry.modified(), now)
                         ),
                         available,
                         current,
@@ -330,6 +333,22 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
             state.open_sessions(items);
         }
         Err(error) => state.status = format!("conversation list failed: {error:?}"),
+    }
+}
+
+fn format_session_activity(modified: Option<SystemTime>, now: SystemTime) -> String {
+    let Some(elapsed) = modified.and_then(|value| now.duration_since(value).ok()) else {
+        return "activity unknown".to_owned();
+    };
+    match elapsed {
+        value if value < Duration::from_secs(60) => "just now".to_owned(),
+        value if value < Duration::from_secs(60 * 60) => {
+            format!("{}m ago", value.as_secs() / 60)
+        }
+        value if value < Duration::from_secs(24 * 60 * 60) => {
+            format!("{}h ago", value.as_secs() / (60 * 60))
+        }
+        value => format!("{}d ago", value.as_secs() / (24 * 60 * 60)),
     }
 }
 
@@ -1067,10 +1086,15 @@ impl TuiState {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    let header_height = if context_guidance(state.context_gauge).is_some() {
+        5
+    } else {
+        4
+    };
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(4),
+            Constraint::Length(header_height),
             Constraint::Min(12),
             Constraint::Length(3),
             Constraint::Length(1),
@@ -1202,12 +1226,23 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         || "Context waiting for first measurement".to_owned(),
         format_context_gauge,
     );
+    let guidance = context_guidance(state.context_gauge)
+        .map(|message| format!("\n{message}"))
+        .unwrap_or_default();
     frame.render_widget(
-        Paragraph::new(format!("{identity}\n{context}"))
+        Paragraph::new(format!("{identity}\n{context}{guidance}"))
             .block(Block::default().borders(Borders::ALL).title(title))
             .style(Style::default().fg(Color::Cyan)),
         area,
     );
+}
+
+fn context_guidance(gauge: Option<ContextGauge>) -> Option<&'static str> {
+    matches!(
+        gauge.map(|value| value.phase),
+        Some(ContextGaugePhase::Approaching | ContextGaugePhase::AtThreshold)
+    )
+    .then_some("auto-compaction will run at threshold; /new starts empty")
 }
 
 fn format_context_gauge(gauge: ContextGauge) -> String {
@@ -1599,6 +1634,8 @@ fn user_error(error: &TurnError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use codebase_agent::{
         ContextTokenSource, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
     };
@@ -1611,8 +1648,8 @@ mod tests {
 
     use super::{
         ContextGaugePhase, Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail,
-        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, visible_input_suffix,
-        wrap_conversation,
+        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, format_session_activity,
+        visible_input_suffix, wrap_conversation,
     };
 
     fn state() -> TuiState {
@@ -1739,6 +1776,19 @@ mod tests {
         assert!(rendered.contains("compact at 800.0K"));
         assert!(rendered.contains("Hybrid"));
         assert!(rendered.contains("Approaching"));
+        assert!(rendered.contains("auto-compaction will run at threshold"));
+        assert!(rendered.contains("/new starts empty"));
+    }
+
+    #[test]
+    fn session_activity_is_rendered_relatively_and_degrades_when_unknown() {
+        let now = UNIX_EPOCH + Duration::from_secs(10_000);
+
+        assert_eq!(
+            format_session_activity(Some(now - Duration::from_secs(125)), now),
+            "2m ago"
+        );
+        assert_eq!(format_session_activity(None, now), "activity unknown");
     }
 
     #[test]

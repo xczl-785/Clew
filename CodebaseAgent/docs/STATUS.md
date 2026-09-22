@@ -65,14 +65,12 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 | --- | --- | --- |
 | 超大历史 TUI 性能与虚拟化 | 500 Turn、5 Session、5 checkpoint 已验证正确性；没有证据表明当前需要分页或虚拟化 | 实际大 Thread 出现可感知卡顿，或学习者明确选择性能基准专题 |
 | 恢复修复详情展示 | 时间线已区分 `Interrupted`、`CallOutcomeUnknown`、失败 Turn 和未交付消息；目前没有诊断不足证据 | 真实损坏 Thread 无法凭现有状态定位恢复动作 |
-| Session 列表时间信息 | 当前列表已展示 History 数量，并以不可恢复状态标识损坏项；catalog 也已读取文件最近修改时间，但 UI 尚未展示创建或最近活动时间 | Session 数量增长后，仅凭 Thread 标识和 History 数量难以选择目标会话 |
 
 ### 0003 交互与适配器增强
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
 | 显式手动压缩 | 自动压缩和持久 checkpoint 已满足当前需求；手动入口还需定义反馈、失败语义及与活动 Turn 的互斥边界 | 学习者确认存在主动提前压缩的真实工作流 |
-| 接近上限时主动新建会话提示 | 已有容量状态和 `/new`；二者尚未形成操作引导 | 自动压缩不适合当前任务，或学习者希望主动隔离主题 |
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
@@ -86,6 +84,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 - 真实 `ModelCompactor`、Provider usage/hybrid token 计量与 adapter 局部保守估算；
 - 压缩 Trace、上下文仪表、checkpoint 基线、连续持久时间线及恢复状态投影；
 - 中文输入光标、Conversation 鼠标滚动条和显式 `--debug-compact` 验收 profile；
+- 接近容量阈值时解释自动压缩与 `/new` 空白会话语义；Session 列表展示最近活动时间；
 - 真实 token 校准、单样本摘要质量探针，以及 500 Turn/5 Session/5 checkpoint 恢复测试。
 
 当前已知限制不影响关闭结论：Windows 缺少符号链接权限的既知用例未被宣称通过；DeepSeek 请求估算不是精确 tokenizer；真实 Provider 的完整自动压缩闭环尚未形成独立可重复探针。
