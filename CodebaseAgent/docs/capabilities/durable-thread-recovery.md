@@ -42,7 +42,7 @@
 Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 Session 从已提交事实重建自己的 `InMemoryHistory`。日志不序列化 `ModelRequest`、TraceRecord、Session 对象或运行资源。
 
 **Evidence**:
-- implementation: `src/thread_store.rs` — `ThreadRecord`, `ThreadEvent`, `restore_history`
+- implementation: `src/thread_store.rs` — `ThreadRecord`, `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`
 - test: `tests/m3_1_thread_recovery.rs` — `completed_thread_facts_are_rebuilt_for_a_fresh_session`
 - test: `tests/m3_1_thread_recovery.rs` — `session_scoped_call_ids_can_repeat_without_cross_pairing`
 
@@ -59,7 +59,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 `TurnCompleted` 与 `TurnFailed` 都提交该 Turn 之前已持久化的 History 事实。没有终态的旧 Turn 会追加 `Interrupted`；其中真实 User、Call 和 Output 继续进入 History，未提交 AssistantMessage 只保留在审计日志中。恢复不会把受控失败误判为中断。
 
 **Evidence**:
-- implementation: `src/thread_store.rs` — `restore_history`
+- implementation: `src/thread_store/projection.rs` — `restore_history`
 - tests: `tests/m3_1_thread_recovery.rs` — `completed_thread_facts_are_rebuilt_for_a_fresh_session`, `a_failed_turn_is_terminal_and_recoverable`
 - tests: `tests/m3_2_crash_recovery.rs` — `persisted_output_survives_interruption_without_tool_reexecution`, `uncommitted_assistant_message_remains_auditable_but_is_not_projected`
 
@@ -76,7 +76,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 没有换行终止的最后一段字节不构成持久事实，恢复在独占写权下将其修剪。已形成完整行的坏记录、未知 schema、顺序断裂、身份混杂、孤立事件或非法引用稳定失败，不从损坏位置继续恢复。
 
 **Evidence**:
-- implementation: `src/thread_store.rs` — `parse_records`, `restore_history`, `ensure_active_scope`, `replay_turn`
+- implementation: `src/thread_store.rs` — `parse_records`; `src/thread_store/projection.rs` — `restore_history`, `ensure_active_scope`, `replay_turn`
 - tests: `tests/m3_1_thread_recovery.rs` — `invalid_sequence_fails_closed`; `tests/m3_2_crash_recovery.rs` — `an_unterminated_final_json_fragment_is_discarded_before_recovery_appends`, `a_complete_but_invalid_final_line_is_not_treated_as_a_torn_write`
 
 ### DTR-006: Unknown call outcomes are repaired once and never retried
@@ -116,7 +116,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Output 已持久化、下一 Step 尚未采样时自动追加。摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。自动路径先持久化 checkpoint、再替换 Agent 运行态 History；恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History。此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
 
 **Evidence**:
-- implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`, `ensure_valid_checkpoint`, `restore_history`
+- implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`; `src/thread_store/projection.rs` — `ensure_valid_checkpoint`, `restore_history`
 - tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`; `tests/m3_4_auto_compaction.rs` — `tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn`
 
 ## Impact Surface
