@@ -25,13 +25,13 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `closed / architecture-health-review / no active slice` |
-| Active | 无；架构健康审核及低成本整改已结束 |
-| Recommended action | 三项现有架构治理均已完成；等待轻量复核后进入实践 0004 的设计决策 |
+| State | `closed / architecture-health-remediation / ready-for-0004-handoff` |
+| Active | 无；架构审核、三项治理切片及轻量复核均已结束 |
+| Recommended action | 在新对话中启动实践 0004，先完成取消与重试控制面的场景和边界设计；本对话不继续开工 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 学习者与下一位接手 Agent |
-| Exit condition | 已满足：审核问题已完成分类，低成本修复已关闭，其余主题均有明确启动条件 |
-| Post-exit disposition | 完整清单保留为 traceback-only 归档；STATUS 只保留仍可能启动的主题 |
+| Downstream target | 实践 0004 的新对话与接手 Agent |
+| Exit condition | 已满足：低成本修复和 AH-01～AH-03 均已完成、验证、复核并推送；非阻塞增强已进入 Deferred |
+| Post-exit disposition | 完整审核清单保留为 traceback-only 归档；本轮不再追加实现，004 在新对话重新激活 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
@@ -52,10 +52,12 @@
 
 Deferred 不是待办清单。每个主题都必须说明当前为何不做，以及什么事实会使它重新进入 Active。没有启动条件的想法不在本文长期保留。
 
-### 现有架构治理
+### 架构治理证据增强
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
+| 自动 checkpoint 持久化失败注入 | 自动 checkpoint 的实现已显式设置 Session fail-stop，现有成功、崩溃恢复和通用持久化失败路径已覆盖；尚无针对该特例的直接失败注入测试 | 修改 checkpoint 提交顺序或 compactor/store 边界，出现相关回归，或学习者明确选择强化 durability 证据 |
+| 部分 I/O 推进失败验证 | 当前测试替身在 append 写入前失败；恢复测试已覆盖无换行尾部和完整坏记录，但未直接模拟 write/flush/sync 中途失败 | 更换 writer、同步策略或存储介质，真实运行出现写入损坏，或准备把 durability 作为独立质量门禁 |
 
 ### 后续功能触发
 
@@ -121,7 +123,7 @@ Call batch 与 Output 现在先在候选 History 中校验，再持久化，最�
 
 ### 2026-09-22 架构健康审核
 
-审核未发现需要全局非功能性重构的依据。3 项低成本问题已修复；进一步复核确认 3 项不依赖 0004 的现有结构债务，应按事实一致性、Agent 内部阶段化、Thread store 内部分层的顺序独立决策。完整证据、工作量和排除项见 [架构健康审核与整改清单](archive/2026-09-22-architecture-health-review.md)。
+审核未发现需要全局非功能性重构的依据。3 项低成本问题和 3 项不依赖 0004 的结构治理均已完成；轻量复核未发现阻塞问题，两个非阻塞证据增强已按启动条件进入 Deferred。完整证据、实施顺序和关闭结果见 [架构健康审核与整改清单](archive/2026-09-22-architecture-health-review.md)。
 
 ## 后续实践边界
 
