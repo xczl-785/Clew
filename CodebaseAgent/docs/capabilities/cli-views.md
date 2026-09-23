@@ -15,7 +15,7 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与实时观测；无参数 TUI 还提供按 workspace 管理的持久会话外壳。
-- **scope**: 包含两种非交互运行输出、受限本地观测 TUI、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器、取消或自动摘要生成。
+- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Ctrl+C` 协作式取消、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器或自动摘要生成。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -31,7 +31,7 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-09-04
+- **last_verified**: 2026-09-23
 
 ## Entries
 
@@ -40,12 +40,16 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
 | `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
 | `trace` | 操作者需要恢复与执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 恢复事件与每个 TraceRecord 各输出一行 JSON |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `run` 的 `tui` 分支；`src/tui.rs` — `run` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
+| `tui` 运行中 `Ctrl+C` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于同步工具调用；Agent 决定停止点与终态 |
+
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
 | `thread create` | 为绑定仓库创建空的持久 Thread | `src/main.rs` — `run_thread_command` | 使用 `create_new`，不覆盖现有日志 |
 | `thread show` | 查看持久 Thread 身份、绑定、History 条目数和是否需要恢复 | `src/main.rs` — `run_thread_command` | 通过 `JsonlThreadStore::inspect` 只读投影，不创建 Session/Turn 或修复事实 |
 | `thread compact` | 为 Thread 显式写入完整摘要 checkpoint | `src/main.rs` — `run_thread_command` | 需要 `--summary-file`，输出 checkpoint receipt |
 | `ask/trace/tui --resume` | 在旧 Thread 上提出新问题 | `src/main.rs` — `run` | 使用日志绑定的仓库并生成新 SessionId |
+
+`EventReader` 的合成输入测试验证了 UI 主循环尚未消费事件时，取消信号已经送达；真实终端按键和 Provider 远端停止没有被这项测试宣称覆盖。
 
 ## Current Rules
 

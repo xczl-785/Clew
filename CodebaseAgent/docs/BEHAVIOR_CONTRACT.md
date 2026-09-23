@@ -36,13 +36,13 @@ Question：需要通过代码证据回答的问题
 ### M4.0 local observability interaction surface
 
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
-- 一个 `tui` 进程只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；当前切片不把进程强制终止包装成安全取消。
+- 一个 `tui` 进程只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；实践 0004-A 提供显式协作式取消，进程强制终止仍按崩溃恢复处理。
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
-- 正常退出只在没有运行中 Turn 时提供。M4.0 交互面本身不新增 Provider token 流、取消、多 Session 管理、历史浏览器、编辑器或 Shell；自动压缩遵循 M3 上下文契约，TUI 只投影 Agent 已发布的容量与压缩状态。
+- 正常退出只在没有运行中 Turn 时提供。M4.0 原始交互面不含 Provider token 流、多 Session 管理、历史浏览器、编辑器或 Shell；实践 0004-A 的取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
 
 ### Managed TUI conversation shell
 
@@ -110,6 +110,24 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
 M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、显式 compaction checkpoint 和同 Turn 自动压缩。生产组合现在以 Provider 返回的 input usage 为锚点、以 adapter 请求估算补齐后续增量；估算来源必须可观察且不得冒充精确 tokenizer 结果。当前仍不评价摘要质量，也不引入通用 ContextManager。
+
+## Practice 0004 cancellation target
+
+- 取消属于当前 Turn 的控制请求，由 Agent 决定停止点和终态。取消不是模型失败、请求期限超时或进程崩溃；TUI 用 `Ctrl+C` 请求取消，即使工具正在执行也须能送达。请求取消后不启动新的模型、压缩或工具尝试，退避等待也须响应取消。
+- 在模型或压缩请求等待期间，Agent 停止本地等待并丢弃尚未接受的响应；不承诺远端 Provider 已停止工作。若压缩 checkpoint 已成功持久化，它继续作为事实保留；未提交的候选摘要不得进入 History。
+- 执行中的工具调用须能响应取消，不得因为底层操作迟迟不返回而无限期占住当前 Turn。若已取得真实结果，则按原 CallId 持久化真实成功或失败 Output；若调用已中止、但底层执行或结果无法确认，则提交明确的“调用中止、执行结果未确认”错误 Output，不得宣称底层工具已终止，也不得以后到结果覆盖它。中止后仍可能运行的只读工作必须被隔离和持续管理，占用有限的执行容量，不得继续修改该 Turn 的事实。
+- 一个批次中尚未启动的 Call 各自得到明确的“因取消而跳过”错误 Output；它不同于已启动调用的中止结果，也不同于崩溃恢复的 `CallOutcomeUnknown`。每个 Call 只提交一个最终 Output，之后提交独立的 `TurnCancelled` 终态，不再发起下一 Step。
+- 已经持久化的 User、Call、Output 和 checkpoint 不回滚；取消不生成助手最终回答。已取消 Turn 的事实继续进入后续 Session 的模型 History，界面明确显示取消终态。
+- 取消与模型响应、工具完成或提交同时发生时，以 Agent 接受并持久化事实的边界为准：边界之前观察到取消则不接受新模型响应或启动新动作；若已取得工具真实结果则不得改称未执行；已经提交的事实不能撤销。持久化任一步失败时，现有 Session fail-stop 规则优先，恢复按持久日志判断 `Interrupted` 与结果未知，不伪造 `TurnCancelled`。
+- 在取消终态成功提交后，同一 Session 可以接收新的 Turn，不等待被隔离的遗留只读工作退出。遗留工作仍占用受限容量；容量耗尽时，新的工具调用须及时产生与该 Call 配对的稳定错误 Output，不得无限等待、越过上限启动执行或把容量不足伪装成工具结果未知。强制终止进程仍按 M3 中断恢复处理，不是协作式取消。
+
+### 0004-A acceptance scenarios
+
+1. 模型等待或压缩等待中请求取消：Turn 以 `TurnCancelled` 结束，没有新 Call、最终回答或无效 checkpoint；取消与请求期限失败可区分。
+2. 两个 Call 已成批持久化，第一个工具运行中请求取消：若第一个已完成，保留真实 Output；若其调用被中止且底层结果无法确认，记录明确的中止/未确认 Output，晚到结果不得改写；第二个仅有“因取消跳过”错误 Output，随后是 `TurnCancelled`。第二个工具未执行、模型未再次采样；取消不因第一个工具无限等待。
+3. 取消终态或跳过 Output 持久化失败：Session 拒绝新 Turn；新 Session 恢复仅据已持久事实修复缺失结果，不把未提交的取消当成已完成。
+4. 已取消 Thread 重新打开：恢复保留取消终态和全部已提交事实，不重复执行工具或追加 `CallOutcomeUnknown`；仍在旧进程中的遗留执行不作为可恢复运行对象。
+5. 第一个 Turn 取消后，其已中止的只读工具仍未退出：第二个 Turn 可以开始；遗留工作不得向旧 Turn 追加晚到 Output。达到执行容量上限时，新工具调用明确失败，不排队无限等待，也不自动重试旧 Call。
 
 ## M3 persistence and recovery contract
 
@@ -198,11 +216,11 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 
 ### Turn failure
 
-历史不一致、Output 找不到对应 Call、模型协议无法解析、上下文容量超限或不可恢复内部错误会结束 Turn 并保留可诊断状态。运行中取消仍属于后续能力。
+历史不一致、Output 找不到对应 Call、模型协议无法解析、上下文容量超限或不可恢复内部错误会结束 Turn 并保留可诊断状态。用户取消按实践 0004 的独立终态处理，不归类为普通失败。
 
 Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；容量或模型失败不伪装成任务完成。未配置自动 Compactor、首个 Step 已超限或自动压缩未被触发时，下一次完整 ModelRequest 超过硬门禁仍以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
 
-上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录、再串行执行全部调用并记录真实 Output；批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
+上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按顺序执行；未取消时记录各调用真实 Output，取消时按实践 0004 的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 

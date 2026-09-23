@@ -63,6 +63,7 @@ pub enum ThreadDisplayEntry {
     ToolOutput { is_error: bool },
     CallOutcomeUnknown,
     TurnFailed { kind: String },
+    TurnCancelled,
     Interrupted,
     CompactionCheckpoint { sequence: u64 },
 }
@@ -175,6 +176,7 @@ pub(crate) enum ThreadEvent {
     TurnFailed {
         kind: String,
     },
+    TurnCancelled,
     CallOutcomeUnknown {
         interrupted_session_id: String,
         interrupted_turn_id: u64,
@@ -604,7 +606,9 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
-            ThreadEvent::TurnCompleted | ThreadEvent::TurnFailed { .. } => {
+            ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled => {
                 if repair_started {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -712,6 +716,7 @@ fn unresolved_call_ids(
             ThreadEvent::TurnStarted
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),

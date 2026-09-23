@@ -5,9 +5,10 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、可选模型请求期限及非控制型运行观察者；不包含摘要质量判定、真正的并发执行、取消或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、协作式取消、可选模型请求期限及非控制型运行观察者；不包含摘要质量判定、真正的并发执行或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
+  - `Agent::run_turn_with_cancellation`
   - `Model::sample`
   - `Agent::trace_records`
   - `Agent::with_run_observer`
@@ -21,7 +22,7 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
-- **last_verified**: 2026-09-20
+- **last_verified**: 2026-09-23
 
 ## Entries
 
@@ -141,6 +142,14 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `RunObserver`, `RunObservation`, `record_trace_into`, `Agent::observe_run`
 - tests: `tests/m4_0_live_observation.rs` — `observer_delivery_failure_does_not_change_the_turn_result_or_memory_trace`, `local_tool_details_are_observed_without_entering_the_core_trace`
+
+### AR-014: Cooperative cancellation stops at fact boundaries
+
+每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果；同步工具完成后先提交真实 Output，未启动的同批 Call 提交明确的跳过错误 Output，然后提交 `TurnCancelled`。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
+
+**Evidence**:
+- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`
+- tests: `tests/turn_cancellation.rs` — 全部命名测试；`src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 ## Impact Surface
 

@@ -20,7 +20,8 @@
 - `run_turn` 主循环；
 - 每个 Step 的 ModelRequest 快照组装；
 - 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
-- 继续、完成、失败和以后取消的判断；
+- 继续、完成、失败和取消的判断；
+- 实践 0004 的取消与尝试策略：界面只发出请求，Agent 决定模型、压缩、工具调用和持久事实的停止与提交边界；将调用中止、底层执行结果未确认、未启动跳过与崩溃恢复区分开，不复用非控制型 RunObserver 作为取消入口；
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
 - `compaction` 提供 Compactor 契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本。Agent 仍独占 replacement 校验、checkpoint 持久化和运行态 History 替换顺序；
 - `src/compaction.rs` 只定义 replacement history 生成契约；容量判断、有效缩减校验、失败终态与是否继续原 Turn 仍由 Agent 拥有，不引入第二套 History 或通用 ContextManager；
@@ -61,7 +62,7 @@
 - `list_files`、`find_files`、`search_text`、`read_file` 的行为适配；
 - 把成功或失败转换成模型可见 Tool Output。
 
-文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。
+文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。实践 0004 的执行边界须能向 Agent 报告真实完成或调用中止；若中止后底层只读工作仍可能运行，执行层负责保持该工作的隔离、生命周期归属和有限执行容量，不得让晚到结果改写 Agent 已提交的 Output。新 Turn 不因遗留工作未退出而被拒绝；容量耗尽时新工具调用须及时报告稳定失败。具体中断手段按工具能力选择，不把一种底层机制伪装为所有工具的终止保证。
 
 递归查找、过滤、分页顺序与单次输出裁剪属于工具层；`src/tools/find_files.rs` 实现文件发现。Harness 通过 `ToolExecutor::specifications` 获取当次模型可见定义，通过 `execute(name, arguments)` 调用并原样记录 ToolResult；不识别具体工具名、分页字段或文件查询语义。工具使用建议保存在 ToolSpec 中，不写进通用循环。替换整套工具时，在组合入口注入新的 ToolExecutor，并保持仓库绑定及安全契约；无需修改 Turn/Step 与 Call/Output 流程。回归证据见 `tests/model_tool_specs.rs` 的替换工具测试。
 
@@ -127,6 +128,7 @@ M3 将历史相关责任分成两个层次：
 - 最终回答和错误的展示。
 - `ask` 用户视图和 `trace` 操作者视图的分离；两者消费同一 Agent 结果，`trace --resume` 还投影 store 报告的实际恢复动作，不复制执行或恢复逻辑。
 - M4.0 `tui` 的输入状态、当前 Session 对话投影、实时 Trace/恢复时间线和本地工具详情展开；界面只在前一 Turn 终止后提交下一问题。
+- 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Ctrl+C` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
 
@@ -171,6 +173,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | ModelRequest 的上下文计量与自动压缩决策 | model adapter 回传 Provider usage 并可实现本 Provider 的请求 token 估算；agent 只消费统一 token 契约，以 observed usage 锚点加估算增量判断阈值，并执行一次压缩、replacement 校验、checkpoint 与 token/字节双门禁；composition root 提供模型 profile；通用层不依赖 DeepSeek |
 | replacement history 生成 | compactor；只返回候选摘要，不拥有 History、持久化或 Turn 终态 |
 | 工具批次执行与并行上限 | agent |
+| 已中止工具的遗留执行、清理和容量占用 | 工具执行层；agent 决定新 Call 是否开始及其 Output/Turn 终态 |
 | 内部 CallId 的生成 | agent |
 | ProviderCallId 的捕获与协议回传 | model |
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
@@ -212,7 +215,7 @@ CodebaseAgent 不加入 Codex workspace：
 - `tracing`、OpenTelemetry 或其他外部遥测后端；M4.0 仅增加进程内实时观察边界；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - 产品化 TUI、Desktop、IDE 或 Server；M4.0 的受限本地观测交互面不扩展为通用客户端平台；
-- 大于 1 的并行工具调度、取消和 Subagent。
+- 大于 1 的并行工具调度和 Subagent；实践 0004 的单调用取消不以并行工具调度为前提。
 - 系统化摘要质量判断和更复杂的上下文选择策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

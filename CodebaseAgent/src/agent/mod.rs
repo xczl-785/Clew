@@ -12,11 +12,48 @@ use crate::thread_store::{
 };
 use crate::tools::{NoTools, ToolExecutor};
 use std::time::Duration;
+use tokio::sync::watch;
 
 mod context_limit;
 use context_limit::ContextLimit;
 
 const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
+const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
+
+#[derive(Debug, Clone)]
+pub struct TurnCancellation {
+    sender: watch::Sender<bool>,
+}
+
+impl Default for TurnCancellation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TurnCancellation {
+    pub fn new() -> Self {
+        let (sender, _) = watch::channel(false);
+        Self { sender }
+    }
+
+    pub fn cancel(&self) {
+        self.sender.send_replace(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.sender.borrow()
+    }
+
+    async fn cancelled(&self) {
+        let mut receiver = self.sender.subscribe();
+        while !*receiver.borrow_and_update() {
+            if receiver.changed().await.is_err() {
+                break;
+            }
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalAnswer {
@@ -33,6 +70,7 @@ pub enum RestoredConversationEntry {
     ToolOutput { is_error: bool },
     CallOutcomeUnknown,
     TurnFailed(String),
+    TurnCancelled,
     Interrupted,
 }
 
@@ -277,6 +315,7 @@ impl EventSequence {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnError {
+    Cancelled,
     Model {
         kind: ModelErrorKind,
         diagnostic: String,
@@ -411,6 +450,9 @@ pub enum TraceEvent {
         call_id: CallId,
         outcome: ToolOutcome,
     },
+    ToolSkipped {
+        call_id: CallId,
+    },
     OutputRecorded {
         call_id: CallId,
     },
@@ -419,6 +461,7 @@ pub enum TraceEvent {
         error: HistoryError,
     },
     TurnCompleted,
+    TurnCancelled,
     TurnFailed {
         kind: TurnFailureKind,
     },
@@ -726,6 +769,9 @@ where
                         ThreadDisplayEntry::TurnFailed { kind } => {
                             RestoredConversationEntry::TurnFailed(kind.clone())
                         }
+                        ThreadDisplayEntry::TurnCancelled => {
+                            RestoredConversationEntry::TurnCancelled
+                        }
                         ThreadDisplayEntry::Interrupted => RestoredConversationEntry::Interrupted,
                         ThreadDisplayEntry::CompactionCheckpoint { sequence } => {
                             RestoredConversationEntry::CompactionBoundary {
@@ -762,8 +808,20 @@ where
         &mut self,
         question: impl Into<String>,
     ) -> Result<FinalAnswer, TurnError> {
+        self.run_turn_with_cancellation(question, &TurnCancellation::new())
+            .await
+    }
+
+    pub async fn run_turn_with_cancellation(
+        &mut self,
+        question: impl Into<String>,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
         if self.persistence_failed {
             return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
+        }
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
         }
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
@@ -782,6 +840,9 @@ where
         let mut use_compacted_request_once = false;
 
         loop {
+            if cancellation.is_cancelled() {
+                return self.cancel_turn(turn_id);
+            }
             let prepared = self.prepare_model_request(turn_id);
             let request = prepared.request;
             let request_bytes = prepared.encoded_bytes;
@@ -805,7 +866,15 @@ where
                         before_bytes: request_bytes,
                     },
                 );
-                let summary = match self.compactor.compact(&request).await {
+                let summary_result = tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => return self.cancel_turn(turn_id),
+                    result = self.compactor.compact(&request) => result,
+                };
+                if cancellation.is_cancelled() {
+                    return self.cancel_turn(turn_id);
+                }
+                let summary = match summary_result {
                     Ok(summary) if !summary.trim().is_empty() => summary,
                     Ok(_) => {
                         self.record_compaction_failed(
@@ -1045,7 +1114,7 @@ where
             let next_event_sequence = &mut self.next_event_sequence;
             let trace_records = &mut self.trace_records;
             let run_observer = &mut self.run_observer;
-            let model_result = sample_model(model, request, timing, || {
+            let model_request = sample_model(model, request, timing, || {
                 let threshold_millis = timing
                     .expect("a reached wait threshold requires timing configuration")
                     .wait_notice_after()
@@ -1061,8 +1130,15 @@ where
                     Some(step_id),
                     TraceEvent::ModelWaitThresholdReached { threshold_millis },
                 );
-            })
-            .await;
+            });
+            let model_result = tokio::select! {
+                biased;
+                () = cancellation.cancelled() => return self.cancel_turn(turn_id),
+                result = model_request => result,
+            };
+            if cancellation.is_cancelled() {
+                return self.cancel_turn(turn_id);
+            }
 
             let sample = match model_result {
                 Ok(sample) => sample,
@@ -1124,52 +1200,70 @@ where
 
                     self.commit_call_batch(turn_id, step_id, &calls)?;
 
-                    for group in calls.chunks(self.limits.max_parallel_tool_calls()) {
-                        for call in group {
-                            let call_id = call.id();
-                            self.observe_run(RunObservation::ToolInvocation {
-                                turn_id,
-                                step_id,
+                    for (index, call) in calls.iter().enumerate() {
+                        if cancellation.is_cancelled() {
+                            for skipped in &calls[index..] {
+                                self.commit_tool_output(
+                                    turn_id,
+                                    step_id,
+                                    FunctionCallOutput::failure(
+                                        skipped.id(),
+                                        CANCELLED_TOOL_OUTPUT,
+                                    ),
+                                )?;
+                                self.record_trace(
+                                    turn_id,
+                                    Some(step_id),
+                                    TraceEvent::ToolSkipped {
+                                        call_id: skipped.id(),
+                                    },
+                                );
+                            }
+                            return self.cancel_turn(turn_id);
+                        }
+                        let call_id = call.id();
+                        self.observe_run(RunObservation::ToolInvocation {
+                            turn_id,
+                            step_id,
+                            call_id,
+                            tool_name: call.tool_name().to_owned(),
+                            arguments: call.arguments().to_owned(),
+                        });
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolStarted {
                                 call_id,
                                 tool_name: call.tool_name().to_owned(),
-                                arguments: call.arguments().to_owned(),
-                            });
-                            self.record_trace(
-                                turn_id,
-                                Some(step_id),
-                                TraceEvent::ToolStarted {
-                                    call_id,
-                                    tool_name: call.tool_name().to_owned(),
-                                },
-                            );
-                            let result = self
-                                .tool_executor
-                                .execute(call.tool_name(), call.arguments());
-                            let outcome = if result.is_error() {
-                                ToolOutcome::Failure
-                            } else {
-                                ToolOutcome::Success
-                            };
-                            self.record_trace(
-                                turn_id,
-                                Some(step_id),
-                                TraceEvent::ToolFinished { call_id, outcome },
-                            );
-                            self.observe_run(RunObservation::ToolOutput {
-                                turn_id,
-                                step_id,
-                                call_id,
-                                content: result.content().to_owned(),
-                                is_error: result.is_error(),
-                            });
-                            let output = if result.is_error() {
-                                FunctionCallOutput::failure(call_id, result.content())
-                            } else {
-                                FunctionCallOutput::success(call_id, result.content())
-                            };
+                            },
+                        );
+                        let result = self
+                            .tool_executor
+                            .execute(call.tool_name(), call.arguments());
+                        let outcome = if result.is_error() {
+                            ToolOutcome::Failure
+                        } else {
+                            ToolOutcome::Success
+                        };
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolFinished { call_id, outcome },
+                        );
+                        self.observe_run(RunObservation::ToolOutput {
+                            turn_id,
+                            step_id,
+                            call_id,
+                            content: result.content().to_owned(),
+                            is_error: result.is_error(),
+                        });
+                        let output = if result.is_error() {
+                            FunctionCallOutput::failure(call_id, result.content())
+                        } else {
+                            FunctionCallOutput::success(call_id, result.content())
+                        };
 
-                            self.commit_tool_output(turn_id, step_id, output)?;
-                        }
+                        self.commit_tool_output(turn_id, step_id, output)?;
                     }
                 }
             }
@@ -1389,6 +1483,12 @@ where
         )
     }
 
+    fn cancel_turn(&mut self, turn_id: TurnId) -> Result<FinalAnswer, TurnError> {
+        self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
+        self.record_trace(turn_id, None, TraceEvent::TurnCancelled);
+        Err(TurnError::Cancelled)
+    }
+
     fn fail_for_history(
         &mut self,
         turn_id: TurnId,
@@ -1517,8 +1617,8 @@ mod tests {
 
     use super::{
         Agent, AgentLimits, ContextTokenSource, HistoryOperation, RestoredContextState,
-        RestoredConversationEntry, SessionIdentity, TokenContextPolicy, TraceEvent, TurnError,
-        TurnFailureKind,
+        RestoredConversationEntry, SessionIdentity, TokenContextPolicy, TraceEvent,
+        TurnCancellation, TurnError, TurnFailureKind,
     };
     use crate::compaction::NoCompactor;
     use crate::history::{
@@ -1546,6 +1646,48 @@ mod tests {
     }
 
     struct EstimatingModel;
+
+    struct CancellingModel(TurnCancellation);
+
+    impl Model for CancellingModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.0.cancel();
+            Ok(ModelResponse::final_text("must not be committed"))
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted() {
+        let cancellation = TurnCancellation::new();
+        let store = failing_thread_store(2);
+        let path = store.path().to_path_buf();
+        let mut agent = Agent::new(
+            CancellingModel(cancellation.clone()),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "cancellation-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+
+        assert!(matches!(
+            agent
+                .run_turn_with_cancellation("question", &cancellation)
+                .await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert_eq!(
+            agent.run_turn("new question").await,
+            Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+        );
+        drop(agent);
+        let recovered = JsonlThreadStore::open(path).unwrap();
+        assert!(
+            recovered
+                .display_history()
+                .iter()
+                .any(|entry| matches!(entry, crate::thread_store::ThreadDisplayEntry::Interrupted))
+        );
+    }
 
     fn failing_thread_store(successful_appends: usize) -> JsonlThreadStore {
         static NEXT_CASE_ID: AtomicU64 = AtomicU64::new(1);

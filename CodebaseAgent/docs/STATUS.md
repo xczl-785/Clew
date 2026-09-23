@@ -25,19 +25,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `closed / architecture-health-remediation / ready-for-0004-handoff` |
-| Active | 无；架构审核、三项治理切片及轻量复核均已结束 |
-| Recommended action | 在新对话中启动实践 0004，先完成取消与重试控制面的场景和边界设计；本对话不继续开工 |
+| State | `active / practice-0004-A / implementation-pending` |
+| Active | 实践 0004 的最终目标已重新确认；0004-A 现有实现覆盖模型、压缩等待和同步工具完成后停止，但不满足执行中工具调用可中止的目标 |
+| Recommended action | 按已确认的取消与新 Turn 准入契约调整 0004-A 工具执行边界及确定性测试；验证遗留工作隔离、有限容量、容量耗尽的稳定失败和晚到结果不改写事实，学习者复核后再激活 0004-B |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 实践 0004 的新对话与接手 Agent |
-| Exit condition | 已满足：低成本修复和 AH-01～AH-03 均已完成、验证、复核并推送；非阻塞增强已进入 Deferred |
-| Post-exit disposition | 完整审核清单保留为 traceback-only 归档；本轮不再追加实现，004 在新对话重新激活 |
+| Downstream target | 实践 0004 的实现切片 |
+| Exit condition | 模型、压缩和执行中工具均满足已确认的取消契约；已完成、中止未确认、未启动跳过及持久恢复有确定性证据，遗留工作受控；学习者能解释关键控制流与失败边界 |
+| Open decision | 0004-A 的执行容量具体上限和清理实现由当前切片设计与测试确定；0004-B 及后续各层的可重试失败分类、次数和总期限逐层确定 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
 ## Active
 
-当前没有活动切片。
+当前活动切片仍是实践 0004-A，但原定“已启动同步工具必须返回后才能取消”的边界已被学习者确认的新目标取代。最终目标及分层顺序见 [PRACTICE_PLAN](PRACTICE_PLAN.md)，可观察语义见 [BEHAVIOR_CONTRACT](BEHAVIOR_CONTRACT.md)：执行中工具调用应可中止；不能确认底层执行结果时如实记录不确定性，已提交事实不回滚。学习者已确认：取消终态提交后可开始新 Turn，仍在运行的只读工作受管理并占用有限容量，容量耗尽时新工具调用明确失败。当前代码尚未实现这一工具中止及遗留执行语义，不能以旧测试通过宣称 0004-A 完成。崩溃后结果未知的旧 Call 仍保持新 Turn 人工重查边界。
+
+现有 0004-A 基线证据：`tests/turn_cancellation.rs` 覆盖模型等待、压缩等待、多 Call 批次、同 Session 继续和恢复不重放；其中工具场景证明的是“第一个同步工具返回后停止”，不是新目标要求的调用中止。`agent::tests::cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted` 覆盖取消终态持久化失败；`tui::tests::input_reader_signals_cancellation_without_waiting_for_the_ui_loop` 覆盖输入读取独立送达。旧实现的 `cargo fmt` 与除 Windows 缺少符号链接权限的既知用例外的 `cargo test --offline` 回归通过；它们不构成新契约的验收。TUI 输入入口已接通 `Ctrl+C`，尚无真实终端人工走查记录。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -63,7 +65,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| 0004 取消边界与组合根收敛 | 同步工具执行不能承诺 in-flight 取消；两条装配路径目前尚未出现已知行为漂移 | 正式启动 0004；先定义模型、压缩、工具的取消保证，若出现第二处共享策略参数再收敛组合根 |
+| 组合根收敛 | 正常与托管 TUI 两条装配路径目前尚未出现已知行为漂移 | 出现第二处必须跨入口保持一致的共享策略参数，或两条路径实际产生差异 |
 
 ### 0003 证据增强
 

@@ -640,6 +640,7 @@ fn load_local_environment() -> Result<(), String> {
 
 fn user_error(error: TurnError) -> String {
     match error {
+        TurnError::Cancelled => "turn cancelled".to_owned(),
         TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
         TurnError::ContextLimitExceeded {
@@ -795,12 +796,16 @@ fn trace_json(record: &TraceRecord) -> Value {
         TraceEvent::OutputRecorded { call_id } => {
             json!({ "event": "output_recorded", "call_id": call_id.value() })
         }
+        TraceEvent::ToolSkipped { call_id } => {
+            json!({ "event": "tool_skipped", "call_id": call_id.value(), "reason": "cancelled" })
+        }
         TraceEvent::HistoryRejected { operation, error } => json!({
             "event": "history_rejected",
             "operation": format!("{operation:?}"),
             "error": format!("{error:?}")
         }),
         TraceEvent::TurnCompleted => json!({ "event": "turn_completed" }),
+        TraceEvent::TurnCancelled => json!({ "event": "turn_cancelled" }),
         TraceEvent::TurnFailed { kind } => {
             json!({ "event": "turn_failed", "kind": format!("{kind:?}") })
         }

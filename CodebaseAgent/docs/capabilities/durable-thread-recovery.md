@@ -5,7 +5,7 @@
 - **id**: `durable-thread-recovery`
 - **name**: 持久 Thread 与崩溃恢复
 - **summary**: 将 Turn 以 JSONL 事实追加到 Thread，并在独占写权下修复中断尾部、写入显式或活跃 Turn 内自动 checkpoint、为新 Session 重建 History 和 Repository Binding。
-- **scope**: 包含 Thread 创建、成功/失败 Turn 提交、崩溃尾部修复、显式及活跃 Turn 内自动 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试，自动摘要候选生成由 Agent 与 Compactor 负责，本能力只持久化调用者已接受的完整摘要。
+- **scope**: 包含 Thread 创建、成功/失败/取消 Turn 提交、崩溃尾部修复、显式及活跃 Turn 内自动 compaction checkpoint、顺序与 schema 校验、独占写入、仓库复验和新 Session 投影；不包含自动重试，自动摘要候选生成由 Agent 与 Compactor 负责，本能力只持久化调用者已接受的完整摘要。
 - **entry_points**:
   - `JsonlThreadStore::create`
   - `JsonlThreadStore::open`
@@ -22,7 +22,7 @@
   - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
-- **last_verified**: 2026-09-22
+- **last_verified**: 2026-09-23
 
 ## Entries
 
@@ -118,6 +118,14 @@ checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Ou
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`; `src/thread_store/projection.rs` — `ensure_valid_checkpoint`, `restore_history`
 - tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`; `tests/m3_4_auto_compaction.rs` — `tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn`
+
+### DTR-011: Cancelled Turns remain terminal and recoverable
+
+`TurnCancelled` 独立于失败和中断。其前已提交的 User、Call、真实及取消跳过 Output 保留并重建；取消终态不会触发 `CallOutcomeUnknown` 或旧 Call 自动重放。终态写入失败则保持现有 Session fail-stop 和中断恢复规则。
+
+**Evidence**:
+- implementation: `src/thread_store.rs`, `src/thread_store/projection.rs`
+- tests: `tests/turn_cancellation.rs` — `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 ## Impact Surface
 

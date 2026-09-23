@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
     RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
-    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnError,
+    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
 };
 use crossterm::event::{
     DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
@@ -17,7 +18,7 @@ use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use futures::{FutureExt, StreamExt};
+use futures::{FutureExt, Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
@@ -42,6 +43,53 @@ impl RunObserver for ChannelObserver {
 pub fn observation_channel() -> (ChannelObserver, UnboundedReceiver<RunObservation>) {
     let (sender, receiver) = unbounded();
     (ChannelObserver(sender), receiver)
+}
+
+struct EventReader {
+    events: UnboundedReceiver<io::Result<Event>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl EventReader {
+    fn new(active_cancellation: Arc<Mutex<Option<TurnCancellation>>>) -> Self {
+        Self::from_stream(EventStream::new(), active_cancellation)
+    }
+
+    fn from_stream<S>(
+        mut source: S,
+        active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
+    ) -> Self
+    where
+        S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
+    {
+        let (sender, events) = unbounded();
+        let task = tokio::spawn(async move {
+            while let Some(event) = source.next().await {
+                if let Ok(Event::Key(key)) = &event
+                    && is_cancel_key(*key)
+                    && let Some(cancellation) = active_cancellation.lock().unwrap().as_ref()
+                {
+                    cancellation.cancel();
+                }
+                if sender.unbounded_send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { events, task }
+    }
+}
+
+impl Drop for EventReader {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn is_cancel_key(key: KeyEvent) -> bool {
+    key.kind == KeyEventKind::Press
+        && key.code == KeyCode::Char('c')
+        && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
 pub struct TuiMetadata {
@@ -143,7 +191,8 @@ where
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::new(metadata);
     state.managed_commands = managed.is_some();
-    let mut events = EventStream::new();
+    let active_cancellation = Arc::new(Mutex::new(None));
+    let mut input = EventReader::new(active_cancellation.clone());
 
     loop {
         terminal
@@ -152,7 +201,8 @@ where
         let action = if let Some(question) = initial_question.take() {
             UiAction::Submit(question)
         } else {
-            let event = events
+            let event = input
+                .events
                 .next()
                 .await
                 .ok_or_else(|| "terminal event stream closed".to_owned())?
@@ -183,7 +233,9 @@ where
             }
             UiAction::Submit(question) => {
                 state.begin_turn(question.clone());
-                let mut turn = Box::pin(agent.run_turn(question));
+                let cancellation = TurnCancellation::new();
+                *active_cancellation.lock().unwrap() = Some(cancellation.clone());
+                let mut turn = Box::pin(agent.run_turn_with_cancellation(question, &cancellation));
                 loop {
                     terminal
                         .draw(|frame| draw(frame, &mut state))
@@ -194,13 +246,17 @@ where
                                 state.observe(observation);
                             }
                         }
-                        event = events.next() => {
+                        event = input.events.next() => {
                             let event = event
                                 .ok_or_else(|| "terminal event stream closed".to_owned())?
                                 .map_err(|error| format!("terminal input failed: {error}"))?;
+                            if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
+                                state.status = "cancellation requested".to_owned();
+                            }
                             let _ = state.handle_event(event);
                         }
                         result = &mut turn => {
+                            *active_cancellation.lock().unwrap() = None;
                             while let Some(Some(observation)) = observations.next().now_or_never() {
                                 state.observe(observation);
                             }
@@ -588,6 +644,7 @@ impl TuiState {
                     RestoredConversationEntry::ToolOutput { is_error } => format!("System\nRecovered tool output: {}.", if *is_error { "error or outcome unknown" } else { "completed" }),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
                     RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
+                    RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
                     RestoredConversationEntry::Interrupted => "System\nSession interrupted; persisted facts above were retained.".to_owned(),
                 });
             }
@@ -1417,10 +1474,7 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
 
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let (text, cursor_offset) = if state.running {
-        (
-            "Turn is running; input will reopen at its terminal event.",
-            0,
-        )
+        ("Turn is running; Ctrl+C requests cancellation.", 0)
     } else {
         visible_input_suffix(&state.input, area.width.saturating_sub(3))
     };
@@ -1487,6 +1541,7 @@ fn trace_call_id(event: &TraceEvent) -> Option<u64> {
         | TraceEvent::CallRecorded { call_id }
         | TraceEvent::ToolStarted { call_id, .. }
         | TraceEvent::ToolFinished { call_id, .. }
+        | TraceEvent::ToolSkipped { call_id }
         | TraceEvent::OutputRecorded { call_id } => Some(call_id.value()),
         _ => None,
     }
@@ -1575,6 +1630,9 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         TraceEvent::ToolFinished { call_id, outcome } => {
             format!("call {} finished · {outcome:?}", call_id.value())
         }
+        TraceEvent::ToolSkipped { call_id } => {
+            format!("call {} skipped · turn cancelled", call_id.value())
+        }
         TraceEvent::OutputRecorded { call_id } => {
             format!("call {} output recorded", call_id.value())
         }
@@ -1582,6 +1640,7 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
             format!("history rejected · {operation:?}/{error:?}")
         }
         TraceEvent::TurnCompleted => "turn completed".to_owned(),
+        TraceEvent::TurnCancelled => "turn cancelled".to_owned(),
         TraceEvent::TurnFailed { kind } => format!("turn failed · {kind:?}"),
     };
     format!("#{:03} {scope} · {event}", record.event_sequence().value())
@@ -1606,6 +1665,7 @@ fn format_recovery_event(event: &ThreadRecoveryEvent) -> String {
 
 fn user_error(error: &TurnError) -> String {
     match error {
+        TurnError::Cancelled => "turn cancelled".to_owned(),
         TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
         TurnError::ContextLimitExceeded {
@@ -1637,22 +1697,26 @@ fn user_error(error: &TurnError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, UNIX_EPOCH};
 
     use codebase_agent::{
         ContextTokenSource, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
+        TurnCancellation,
     };
     use crossterm::event::{
-        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
     };
+    use futures::StreamExt;
+    use futures::channel::mpsc::unbounded;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::layout::{Constraint, Layout, Rect};
 
     use super::{
-        ContextGaugePhase, Focus, ScrollViewport, SessionListItem, TimelineItem, ToolDetail,
-        TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body, format_session_activity,
-        visible_input_suffix, wrap_conversation,
+        ContextGaugePhase, EventReader, Focus, ScrollViewport, SessionListItem, TimelineItem,
+        ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body,
+        format_session_activity, visible_input_suffix, wrap_conversation,
     };
 
     fn state() -> TuiState {
@@ -1665,6 +1729,31 @@ mod tests {
             initial_question: None,
             initial_status: None,
         })
+    }
+
+    #[tokio::test]
+    async fn input_reader_signals_cancellation_without_waiting_for_the_ui_loop() {
+        let cancellation = TurnCancellation::new();
+        let active = Arc::new(Mutex::new(Some(cancellation.clone())));
+        let (sender, source) = unbounded();
+        let mut reader = EventReader::from_stream(source, active);
+        sender
+            .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+            ))))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !cancellation.is_cancelled() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            reader.events.next().await,
+            Some(Ok(Event::Key(_)))
+        ));
     }
 
     #[test]

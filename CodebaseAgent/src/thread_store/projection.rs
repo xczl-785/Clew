@@ -31,7 +31,9 @@ pub(super) fn restore_history(
                 active_turn = Some((session_id, turn_id));
                 pending.clear();
             }
-            ThreadEvent::TurnCompleted | ThreadEvent::TurnFailed { .. } => {
+            ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled => {
                 ensure_active_scope(record, active_turn.as_ref())?;
                 replay_turn(
                     &mut history,
@@ -156,6 +158,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             ThreadEvent::TurnFailed { kind } => {
                 entries.push(ThreadDisplayEntry::TurnFailed { kind: kind.clone() })
             }
+            ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
             ThreadEvent::CompactionCheckpoint { .. } => {
                 entries.push(ThreadDisplayEntry::CompactionCheckpoint {
@@ -299,6 +302,7 @@ fn replay_turn(
             ThreadEvent::TurnStarted
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
