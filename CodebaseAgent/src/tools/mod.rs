@@ -1,5 +1,10 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::oneshot;
+
+use crate::TurnCancellation;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -74,18 +79,84 @@ impl ToolResult {
     }
 }
 
+pub type ToolJob = Box<dyn FnOnce(TurnCancellation) -> ToolResult + Send + 'static>;
+
 pub trait ToolExecutor {
     fn specifications(&self) -> Vec<ToolSpec> {
         Vec::new()
     }
 
-    fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult;
+    fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob;
+
+    fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
+        self.prepare(tool_name, arguments)(TurnCancellation::new())
+    }
 
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
         None
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct ToolRunner {
+    running: Arc<AtomicUsize>,
+}
+
+struct ExecutionPermit(Arc<AtomicUsize>);
+
+impl Drop for ExecutionPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl ToolRunner {
+    pub(crate) const CAPACITY: usize = 2;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            running: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub(crate) fn start<T: ToolExecutor>(
+        &self,
+        executor: &mut T,
+        tool_name: &str,
+        arguments: &str,
+        cancellation: TurnCancellation,
+    ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
+        self.running
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < Self::CAPACITY).then_some(n + 1)
+            })
+            .map_err(|_| {
+                failure(
+                    "ToolExecutionCapacityExceeded",
+                    "tool execution capacity is exhausted",
+                )
+            })?;
+        let permit = ExecutionPermit(self.running.clone());
+        let job = executor.prepare(tool_name, arguments);
+        let (sender, receiver) = oneshot::channel();
+        let spawn = std::thread::Builder::new()
+            .name("codebase-agent-tool".to_owned())
+            .spawn(move || {
+                let result = job(cancellation);
+                drop(permit);
+                let _ = sender.send(result);
+            });
+        if spawn.is_err() {
+            return Err(failure(
+                "ToolWorkerStartFailed",
+                "tool worker could not be started",
+            ));
+        }
+        Ok(receiver)
+    }
+}
+
+#[derive(Clone)]
 pub struct ToolRegistry {
     repository: RepositoryBinding,
 }
@@ -95,7 +166,10 @@ impl ToolRegistry {
         Self { repository }
     }
 
-    fn read_file(&self, arguments: &str) -> ToolResult {
+    fn read_file(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
+        if cancellation.is_cancelled() {
+            return cancelled();
+        }
         let arguments: ReadFileArguments = match parse_arguments(arguments) {
             Ok(arguments) => arguments,
             Err(result) => return result,
@@ -120,6 +194,9 @@ impl ToolRegistry {
             Ok(file) => file,
             Err(error) => return repository_failure(error),
         };
+        if cancellation.is_cancelled() {
+            return cancelled();
+        }
         let all_lines: Vec<&str> = file.text().lines().collect();
         if arguments.start_line > all_lines.len() {
             return failure(
@@ -167,7 +244,7 @@ impl ToolRegistry {
         ToolResult::success(content)
     }
 
-    fn search_text(&self, arguments: &str) -> ToolResult {
+    fn search_text(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
         let arguments: SearchTextArguments = match parse_arguments(arguments) {
             Ok(arguments) => arguments,
             Err(result) => return result,
@@ -184,11 +261,17 @@ impl ToolRegistry {
         let mut candidate_files = Vec::new();
         let mut skipped_files = 0usize;
         while let Some(directory) = pending.pop() {
+            if cancellation.is_cancelled() {
+                return cancelled();
+            }
             let entries = match self.repository.list_directory(&directory) {
                 Ok(entries) => entries,
                 Err(error) => return repository_failure(error),
             };
             for entry in entries {
+                if cancellation.is_cancelled() {
+                    return cancelled();
+                }
                 let path = entry.relative_path();
                 if self.repository.is_excluded(path) {
                     skipped_files += 1;
@@ -211,6 +294,9 @@ impl ToolRegistry {
         let mut matches = Vec::new();
         let mut truncated = false;
         'files: for path in candidate_files {
+            if cancellation.is_cancelled() {
+                return cancelled();
+            }
             let file = match self.repository.read_text(path, MAXIMUM_FILE_BYTES) {
                 Ok(file) => file,
                 Err(RepositoryError::BinaryFile | RepositoryError::FileTooLarge) => {
@@ -220,6 +306,9 @@ impl ToolRegistry {
                 Err(error) => return repository_failure(error),
             };
             for (index, line) in file.text().lines().enumerate() {
+                if cancellation.is_cancelled() {
+                    return cancelled();
+                }
                 if line.contains(&arguments.query) {
                     if matches.len() == MAXIMUM_SEARCH_MATCHES {
                         truncated = true;
@@ -252,7 +341,10 @@ impl ToolRegistry {
         ToolResult::success(content)
     }
 
-    fn list_files(&self, arguments: &str) -> ToolResult {
+    fn list_files(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
+        if cancellation.is_cancelled() {
+            return cancelled();
+        }
         let arguments: ListFilesArguments = match parse_arguments(arguments) {
             Ok(arguments) => arguments,
             Err(result) => return result,
@@ -268,6 +360,9 @@ impl ToolRegistry {
             Ok(entries) => entries,
             Err(error) => return repository_failure(error),
         };
+        if cancellation.is_cancelled() {
+            return cancelled();
+        }
         let skipped_entries = repository_entries
             .iter()
             .filter(|entry| self.repository.is_excluded(entry.relative_path()))
@@ -318,14 +413,17 @@ impl ToolExecutor for ToolRegistry {
         repository_tool_specs()
     }
 
-    fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
-        match tool_name {
-            "read_file" => self.read_file(arguments),
-            "search_text" => self.search_text(arguments),
-            "list_files" => self.list_files(arguments),
-            "find_files" => self.find_files(arguments),
+    fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
+        let registry = self.clone();
+        let name = tool_name.to_owned();
+        let arguments = arguments.to_owned();
+        Box::new(move |cancellation| match name.as_str() {
+            "read_file" => registry.read_file(&arguments, &cancellation),
+            "search_text" => registry.search_text(&arguments, &cancellation),
+            "list_files" => registry.list_files(&arguments, &cancellation),
+            "find_files" => registry.find_files(&arguments, &cancellation),
             _ => failure("UnknownTool", "tool is not registered"),
-        }
+        })
     }
 
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
@@ -490,6 +588,13 @@ fn failure(code: &str, message: &str) -> ToolResult {
     }))
 }
 
+fn cancelled() -> ToolResult {
+    failure(
+        "ToolExecutionCancelled",
+        "tool execution stopped after turn cancellation",
+    )
+}
+
 fn repository_failure(error: RepositoryError) -> ToolResult {
     let code = match error {
         RepositoryError::RootNotFound | RepositoryError::NotFound => "NotFound",
@@ -626,22 +731,43 @@ impl ScriptedTool {
 }
 
 impl ToolExecutor for ScriptedTool {
-    fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
+    fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
         self.received_invocations.push(ToolInvocation {
             tool_name: tool_name.to_owned(),
             arguments: arguments.to_owned(),
         });
 
-        self.results
+        let result = self
+            .results
             .pop_front()
-            .unwrap_or_else(|| ToolResult::failure("scripted tool has no result remaining"))
+            .unwrap_or_else(|| ToolResult::failure("scripted tool has no result remaining"));
+        Box::new(move |_| result)
     }
 }
 
 pub struct NoTools;
 
 impl ToolExecutor for NoTools {
-    fn execute(&mut self, tool_name: &str, _arguments: &str) -> ToolResult {
-        ToolResult::failure(format!("tool is not available: {tool_name}"))
+    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> ToolJob {
+        let result = ToolResult::failure(format!("tool is not available: {tool_name}"));
+        Box::new(move |_| result)
+    }
+}
+
+#[cfg(test)]
+mod runner_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn completed_worker_releases_its_capacity_before_delivering_result() {
+        let runner = ToolRunner::new();
+        let mut tool = ScriptedTool::respond_with(ToolResult::success("done"));
+        let result = runner
+            .start(&mut tool, "scripted", "{}", TurnCancellation::new())
+            .unwrap()
+            .await
+            .unwrap();
+        assert_eq!(result.content(), "done");
+        assert_eq!(runner.running.load(Ordering::Acquire), 0);
     }
 }

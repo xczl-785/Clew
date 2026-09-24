@@ -98,10 +98,10 @@ async fn replacing_all_repository_tools_does_not_change_the_agent_loop() {
             )]
         }
 
-        fn execute(&mut self, name: &str, arguments: &str) -> ToolResult {
+        fn prepare(&mut self, name: &str, arguments: &str) -> codebase_agent::ToolJob {
             assert_eq!(name, "lookup_symbol");
             assert_eq!(arguments, "{}");
-            ToolResult::success("alternative backend evidence")
+            Box::new(|_| ToolResult::success("alternative backend evidence"))
         }
     }
     let model = ScriptedModel::from_responses([

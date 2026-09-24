@@ -27,7 +27,14 @@ struct FindFilesResponse {
 }
 
 impl ToolRegistry {
-    pub(super) fn find_files(&self, arguments: &str) -> ToolResult {
+    pub(super) fn find_files(
+        &self,
+        arguments: &str,
+        cancellation: &TurnCancellation,
+    ) -> ToolResult {
+        if cancellation.is_cancelled() {
+            return cancelled();
+        }
         let arguments: FindFilesArguments = match parse_arguments(arguments) {
             Ok(arguments) => arguments,
             Err(result) => return result,
@@ -57,6 +64,9 @@ impl ToolRegistry {
             files: Vec::new(),
         };
         while let Some(directory) = pending.last_mut() {
+            if cancellation.is_cancelled() {
+                return cancelled();
+            }
             let Some(entry) = directory.next() else {
                 pending.pop();
                 continue;

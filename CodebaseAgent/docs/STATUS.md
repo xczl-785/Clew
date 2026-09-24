@@ -25,21 +25,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `active / practice-0004-A / implementation-pending` |
-| Active | 实践 0004 的最终目标已重新确认；0004-A 现有实现覆盖模型、压缩等待和同步工具完成后停止，但不满足执行中工具调用可中止的目标 |
-| Recommended action | 按已确认的取消与新 Turn 准入契约调整 0004-A 工具执行边界及确定性测试；验证遗留工作隔离、有限容量、容量耗尽的稳定失败和晚到结果不改写事实，学习者复核后再激活 0004-B |
+| State | `active / practice-0004-B / design-pending` |
+| Active | 同一 Step 的模型请求重试：先确定可重试的临时故障、尝试与总期限、取消优先级，以及响应被接受后的不可重发边界 |
+| Recommended action | 对照现有 Model 错误分类与请求期限，固定 0004-B 的场景、事实和 Trace 语义，再进入测试与实现 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 实践 0004 的实现切片 |
-| Exit condition | 模型、压缩和执行中工具均满足已确认的取消契约；已完成、中止未确认、未启动跳过及持久恢复有确定性证据，遗留工作受控；学习者能解释关键控制流与失败边界 |
-| Open decision | 0004-A 的执行容量具体上限和清理实现由当前切片设计与测试确定；0004-B 及后续各层的可重试失败分类、次数和总期限逐层确定 |
+| Exit condition | 模型临时故障有明确且有界的重试，期限覆盖全部尝试与等待；取消阻止新尝试；已接受的完整响应不重发；失败、恢复与持久事实可验证，学习者能解释控制边界 |
+| Open decision | 0004-B 的错误分类、尝试次数、退避与总期限；0004-C 及后续层逐层确定 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
 ## Active
 
-当前活动切片仍是实践 0004-A，但原定“已启动同步工具必须返回后才能取消”的边界已被学习者确认的新目标取代。最终目标及分层顺序见 [PRACTICE_PLAN](PRACTICE_PLAN.md)，可观察语义见 [BEHAVIOR_CONTRACT](BEHAVIOR_CONTRACT.md)：执行中工具调用应可中止；不能确认底层执行结果时如实记录不确定性，已提交事实不回滚。学习者已确认：取消终态提交后可开始新 Turn，仍在运行的只读工作受管理并占用有限容量，容量耗尽时新工具调用明确失败。当前代码尚未实现这一工具中止及遗留执行语义，不能以旧测试通过宣称 0004-A 完成。崩溃后结果未知的旧 Call 仍保持新 Turn 人工重查边界。
-
-现有 0004-A 基线证据：`tests/turn_cancellation.rs` 覆盖模型等待、压缩等待、多 Call 批次、同 Session 继续和恢复不重放；其中工具场景证明的是“第一个同步工具返回后停止”，不是新目标要求的调用中止。`agent::tests::cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted` 覆盖取消终态持久化失败；`tui::tests::input_reader_signals_cancellation_without_waiting_for_the_ui_loop` 覆盖输入读取独立送达。旧实现的 `cargo fmt` 与除 Windows 缺少符号链接权限的既知用例外的 `cargo test --offline` 回归通过；它们不构成新契约的验收。TUI 输入入口已接通 `Ctrl+C`，尚无真实终端人工走查记录。
+当前只激活实践 0004-B。0004-A 的取消事实和工具遗留工作边界已经通过确定性回归与学习者真实 TUI 走查；下一层只处理同一 Step 的模型请求重试，不提前实现压缩或工具重试。先核对现有 Model/Provider 错误分类与期限位置，明确哪些失败可证明完整响应未进入 Agent 提交边界，以及重复发送是否安全。崩溃后的旧 Call 仍由新 Turn 人工决定是否重查。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -89,6 +87,10 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### Practice 0004-A：协作式取消与遗留工具管理
+
+模型、压缩及执行中工具均可响应 Turn 取消；已完成、中止结果未确认和未启动跳过分别形成真实的配对 Output，迟到结果不改写事实。同一 Session 的遗留只读任务受容量上限约束，新 Call 在容量耗尽时明确失败。TUI 用 `Esc` 取消、`Ctrl+C` 退出。确定性证据见 `tests/turn_cancellation.rs`、`src/tui.rs` 的输入测试和 [agent-runtime](capabilities/agent-runtime.md)；跳过 Windows 缺少符号链接权限的既知用例后，`cargo test --offline` 完整回归通过。学习者已认可控制语义并完成真实 TUI 走查。
 
 ### AH-03：Thread store 内部分层
 

@@ -17,7 +17,7 @@
   - `RR-001`、`RR-002`、`RR-003`：仓库绑定、canonicalization 或 escaping 判定变化。
   - `RR-004`、`RR-005`：工具输入、输出限制或失败分类变化。
   - `RR-006`：只读边界或安全契约变化。
-- **last_verified**: 2026-09-07
+- **last_verified**: 2026-09-24
 
 ## Entries
 
@@ -25,7 +25,7 @@
 | --- | --- | --- | --- |
 | `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
 | `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界和真实目标的敏感路径规则 |
-| `ToolRegistry::execute` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute` | 分发四个已注册只读工具 |
+| `ToolRegistry::prepare` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare` | 为四个已注册只读工具准备独立任务；直接调用 `execute` 仍可同步运行 |
 
 ## Current Rules
 
@@ -68,7 +68,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 未知工具、参数错误、路径拒绝、文件类型和大小问题被转换为稳定错误 envelope，由 Agent 作为失败 Output 记录，而不是触发未定义文件操作。
 
 **Evidence**:
-- implementation: `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::execute`, `failure`, `repository_failure`
+- implementation: `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare`, `failure`, `repository_failure`
 - tests: `tests/repository_tools.rs` — `registry_rejects_unknown_tools_without_repository_access`; `tests/read_file_tool.rs` — `rejects_invalid_arguments_and_a_range_starting_after_eof`
 
 ### RR-006: The path boundary does not claim adversarial TOCTOU protection

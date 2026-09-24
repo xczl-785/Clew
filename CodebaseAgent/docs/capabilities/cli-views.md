@@ -15,7 +15,7 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与实时观测；无参数 TUI 还提供按 workspace 管理的持久会话外壳。
-- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Ctrl+C` 协作式取消、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器或自动摘要生成。
+- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Esc` 协作式取消与 `Ctrl+C` 退出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器或自动摘要生成。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -31,7 +31,7 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-09-23
+- **last_verified**: 2026-09-24
 
 ## Entries
 
@@ -40,7 +40,8 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
 | `ask` | 用户需要代码问题的最终答案 | `src/main.rs` — `run` 的 `ask` 分支 | 成功时只写回答正文 |
 | `trace` | 操作者需要恢复与执行事件和结束状态 | `src/main.rs` — `run` 的 `trace` 分支 | 恢复事件与每个 TraceRecord 各输出一行 JSON |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `run` 的 `tui` 分支；`src/tui.rs` — `run` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
-| `tui` 运行中 `Ctrl+C` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于同步工具调用；Agent 决定停止点与终态 |
+| `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
+| `tui` 中 `Ctrl+C` | 用户退出 TUI | `src/tui.rs` — `TuiState::handle_key`, `run_loop` | 运行中的 Turn 不伪造取消终态；持久 Thread 在下次打开时按中断恢复 |
 
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
 | `trace_json` | 将领域 TraceRecord 投影为 CLI JSON | `src/main.rs` — `trace_json` | 不改变事件语义 |
@@ -123,11 +124,11 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 ### CV-009: TUI is a sequential Session projection
 
-一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。`Ctrl+Q` 只在空闲时退出，不把强制终止伪装成取消。
+一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
 
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
-- tests: `src/tui.rs` — `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
+- tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
 
 ### CV-010: Managed conversations remain outside the workspace
 

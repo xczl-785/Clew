@@ -1,8 +1,10 @@
+use std::collections::VecDeque;
 use std::fs;
 use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
@@ -53,10 +55,13 @@ struct CancelDuringFirstTool {
 }
 
 impl ToolExecutor for CancelDuringFirstTool {
-    fn execute(&mut self, tool_name: &str, _arguments: &str) -> ToolResult {
+    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
         self.invocations.push(tool_name.to_owned());
-        self.cancellation.cancel();
-        ToolResult::success("first tool completed")
+        let cancellation = self.cancellation.clone();
+        Box::new(move |_| {
+            cancellation.cancel();
+            ToolResult::success("first tool completed")
+        })
     }
 }
 
@@ -100,6 +105,180 @@ async fn cancellation_finishes_the_active_tool_and_skips_remaining_calls() {
     };
     assert!(skipped.is_error());
     assert!(skipped.content().contains("cancel"));
+}
+
+struct HeldTool {
+    started: mpsc::Sender<()>,
+    release: Option<mpsc::Receiver<()>>,
+}
+
+impl ToolExecutor for HeldTool {
+    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+        let started = self.started.clone();
+        let release = self.release.take().unwrap();
+        Box::new(move |_| {
+            started.send(()).unwrap();
+            release.recv().unwrap();
+            ToolResult::success("late result")
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result() {
+    let cancellation = TurnCancellation::new();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let model = ScriptedModel::from_responses([ModelResponse::tool_calls([
+        ToolCallIntent::new(ProviderCallId::new("first"), "held", "{}"),
+        ToolCallIntent::new(ProviderCallId::new("second"), "second", "{}"),
+    ])
+    .unwrap()]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        HeldTool {
+            started: started_tx,
+            release: Some(release_rx),
+        },
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("cancel-thread", "held-session").unwrap(),
+    );
+    let signal = cancellation.clone();
+    let turn = tokio::spawn(async move {
+        let result = agent.run_turn_with_cancellation("question", &signal).await;
+        (result, agent)
+    });
+    started_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    cancellation.cancel();
+    let early = tokio::time::timeout(std::time::Duration::from_millis(200), turn).await;
+    release_tx.send(()).unwrap();
+    let (result, agent) = early
+        .expect("cancelled Turn waited for a held tool")
+        .unwrap();
+    assert_eq!(result, Err(TurnError::Cancelled));
+    let history = agent.into_parts().2;
+    let entries = history.entries();
+    assert_eq!(entries.len(), 4);
+    let HistoryEntry::FunctionCallOutput(first) = &entries[2] else {
+        panic!("first Output missing")
+    };
+    assert!(first.is_error());
+    assert!(first.content().contains("unconfirmed"));
+    let HistoryEntry::FunctionCallOutput(second) = &entries[3] else {
+        panic!("second Output missing")
+    };
+    assert!(second.content().contains("cancel"));
+}
+
+struct QueuedHeldTools {
+    started: mpsc::Sender<()>,
+    releases: VecDeque<mpsc::Receiver<()>>,
+}
+
+impl ToolExecutor for QueuedHeldTools {
+    fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
+        let started = self.started.clone();
+        let release = self
+            .releases
+            .pop_front()
+            .expect("capacity rejection must not prepare a job");
+        Box::new(move |_| {
+            started.send(()).unwrap();
+            release.recv().unwrap();
+            ToolResult::success("late result")
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly() {
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_one_tx, release_one_rx) = mpsc::channel();
+    let (release_two_tx, release_two_rx) = mpsc::channel();
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("one"),
+            "held",
+            "{}",
+        )),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("two"),
+            "held",
+            "{}",
+        )),
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("three"),
+            "held",
+            "{}",
+        )),
+        ModelResponse::final_text("capacity reported"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        QueuedHeldTools {
+            started: started_tx,
+            releases: VecDeque::from([release_one_rx, release_two_rx]),
+        },
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("cancel-thread", "capacity-session").unwrap(),
+    );
+    for question in ["first", "second"] {
+        let cancellation = TurnCancellation::new();
+        let signal = cancellation.clone();
+        let turn = tokio::spawn(async move {
+            let result = agent.run_turn_with_cancellation(question, &signal).await;
+            (result, agent)
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        cancellation.cancel();
+        let (result, returned_agent) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), turn)
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(result, Err(TurnError::Cancelled));
+        agent = returned_agent;
+    }
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(1), agent.run_turn("third"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.content(), "capacity reported");
+    let rejected = agent
+        .trace_records()
+        .iter()
+        .find_map(|record| match record.event() {
+            codebase_agent::TraceEvent::ToolRejected { call_id } => Some(*call_id),
+            _ => None,
+        })
+        .expect("capacity rejection needs a distinct trace event");
+    assert!(!agent.trace_records().iter().any(|record| matches!(
+        record.event(),
+        codebase_agent::TraceEvent::ToolStarted { call_id, .. } if *call_id == rejected
+    )));
+    let (_, _, history) = agent.into_parts();
+    let outputs: Vec<_> = history
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some(output),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outputs.len(), 3);
+    assert!(outputs[0].content().contains("unconfirmed"));
+    assert!(outputs[1].content().contains("unconfirmed"));
+    assert!(
+        outputs[2]
+            .content()
+            .contains("ToolExecutionCapacityExceeded")
+    );
+    release_one_tx.send(()).unwrap();
+    release_two_tx.send(()).unwrap();
 }
 
 #[tokio::test]
@@ -257,13 +436,13 @@ async fn cancellation_during_compaction_keeps_the_completed_tool_output_without_
         let result = agent.run_turn_with_cancellation("question", &signal).await;
         (result, agent)
     });
-    for _ in 0..100 {
-        if started.load(Ordering::SeqCst) {
-            break;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !started.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
         }
-        tokio::task::yield_now().await;
-    }
-    assert!(started.load(Ordering::SeqCst));
+    })
+    .await
+    .expect("compaction did not start");
     cancellation.cancel();
     let (result, agent) = turn.await.unwrap();
     assert_eq!(result, Err(TurnError::Cancelled));

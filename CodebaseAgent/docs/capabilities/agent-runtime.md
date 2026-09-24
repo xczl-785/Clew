@@ -22,7 +22,7 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
-- **last_verified**: 2026-09-23
+- **last_verified**: 2026-09-24
 
 ## Entries
 
@@ -145,11 +145,11 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-014: Cooperative cancellation stops at fact boundaries
 
-每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果；同步工具完成后先提交真实 Output，未启动的同批 Call 提交明确的跳过错误 Output，然后提交 `TurnCancelled`。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
+每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在独立只读任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行层限制同时运行的工具任务为 2 个，容量耗尽的 Call 立即得到 `ToolExecutionCapacityExceeded` 错误 Output；任务退出后释放容量。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`
-- tests: `tests/turn_cancellation.rs` — 全部命名测试；`src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
+- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
+- tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 ## Impact Surface
 

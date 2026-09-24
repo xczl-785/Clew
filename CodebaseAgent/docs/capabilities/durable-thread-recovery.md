@@ -22,7 +22,7 @@
   - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
-- **last_verified**: 2026-09-23
+- **last_verified**: 2026-09-24
 
 ## Entries
 
@@ -121,7 +121,7 @@ checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Ou
 
 ### DTR-011: Cancelled Turns remain terminal and recoverable
 
-`TurnCancelled` 独立于失败和中断。其前已提交的 User、Call、真实及取消跳过 Output 保留并重建；取消终态不会触发 `CallOutcomeUnknown` 或旧 Call 自动重放。终态写入失败则保持现有 Session fail-stop 和中断恢复规则。
+`TurnCancelled` 独立于失败和中断。其前已提交的 User、Call、真实 Output、执行结果未确认的中止 Output 及未启动跳过 Output 保留并重建；取消终态不会触发 `CallOutcomeUnknown` 或旧 Call 自动重放。迟到工具结果不能改写已提交的中止 Output。终态写入失败则保持现有 Session fail-stop 和中断恢复规则。
 
 **Evidence**:
 - implementation: `src/thread_store.rs`, `src/thread_store/projection.rs`

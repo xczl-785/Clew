@@ -10,7 +10,7 @@ use crate::model::{
 use crate::thread_store::{
     JsonlThreadStore, PersistedCall, ThreadDisplayEntry, ThreadEvent, ThreadStoreError,
 };
-use crate::tools::{NoTools, ToolExecutor};
+use crate::tools::{NoTools, ToolExecutor, ToolRunner};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -19,6 +19,7 @@ use context_limit::ContextLimit;
 
 const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
 const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
+const ABORTED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallAbortedResultUnconfirmed","message":"tool call was aborted; execution result is unconfirmed"}}"#;
 
 #[derive(Debug, Clone)]
 pub struct TurnCancellation {
@@ -453,6 +454,12 @@ pub enum TraceEvent {
     ToolSkipped {
         call_id: CallId,
     },
+    ToolAborted {
+        call_id: CallId,
+    },
+    ToolRejected {
+        call_id: CallId,
+    },
     OutputRecorded {
         call_id: CallId,
     },
@@ -561,6 +568,7 @@ impl From<HistoryError> for TurnError {
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     model: M,
     tool_executor: T,
+    tool_runner: ToolRunner,
     history: InMemoryHistory,
     limits: AgentLimits,
     next_call_id: u64,
@@ -590,6 +598,7 @@ where
         Self {
             model,
             tool_executor: NoTools,
+            tool_runner: ToolRunner::new(),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -621,6 +630,7 @@ where
         Self {
             model,
             tool_executor,
+            tool_runner: ToolRunner::new(),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -660,6 +670,7 @@ where
         Ok(Agent {
             model: self.model,
             tool_executor: self.tool_executor,
+            tool_runner: self.tool_runner,
             history: self.history,
             limits,
             next_call_id: self.next_call_id,
@@ -1222,34 +1233,74 @@ where
                             return self.cancel_turn(turn_id);
                         }
                         let call_id = call.id();
-                        self.observe_run(RunObservation::ToolInvocation {
-                            turn_id,
-                            step_id,
-                            call_id,
-                            tool_name: call.tool_name().to_owned(),
-                            arguments: call.arguments().to_owned(),
-                        });
-                        self.record_trace(
-                            turn_id,
-                            Some(step_id),
-                            TraceEvent::ToolStarted {
-                                call_id,
-                                tool_name: call.tool_name().to_owned(),
-                            },
-                        );
-                        let result = self
-                            .tool_executor
-                            .execute(call.tool_name(), call.arguments());
+                        let mut started = false;
+                        let result = match self.tool_runner.start(
+                            &mut self.tool_executor,
+                            call.tool_name(),
+                            call.arguments(),
+                            cancellation.clone(),
+                        ) {
+                            Ok(mut receiver) => {
+                                started = true;
+                                self.observe_run(RunObservation::ToolInvocation {
+                                    turn_id,
+                                    step_id,
+                                    call_id,
+                                    tool_name: call.tool_name().to_owned(),
+                                    arguments: call.arguments().to_owned(),
+                                });
+                                self.record_trace(
+                                    turn_id,
+                                    Some(step_id),
+                                    TraceEvent::ToolStarted {
+                                        call_id,
+                                        tool_name: call.tool_name().to_owned(),
+                                    },
+                                );
+                                tokio::select! {
+                                    biased;
+                                    completed = &mut receiver => completed.unwrap_or_else(|_| crate::tools::ToolResult::failure("tool worker ended without a result")),
+                                    _ = cancellation.cancelled() => {
+                                        let result = receiver.try_recv().ok();
+                                        if let Some(result) = result {
+                                            result
+                                        } else {
+                                            self.record_trace(turn_id, Some(step_id), TraceEvent::ToolAborted { call_id });
+                                            self.observe_run(RunObservation::ToolOutput {
+                                                turn_id, step_id, call_id,
+                                                content: ABORTED_TOOL_OUTPUT.to_owned(), is_error: true,
+                                            });
+                                            self.commit_tool_output(turn_id, step_id, FunctionCallOutput::failure(call_id, ABORTED_TOOL_OUTPUT))?;
+                                            for skipped in &calls[index + 1..] {
+                                                self.commit_tool_output(turn_id, step_id, FunctionCallOutput::failure(skipped.id(), CANCELLED_TOOL_OUTPUT))?;
+                                                self.record_trace(turn_id, Some(step_id), TraceEvent::ToolSkipped { call_id: skipped.id() });
+                                            }
+                                            return self.cancel_turn(turn_id);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(result) => {
+                                self.record_trace(
+                                    turn_id,
+                                    Some(step_id),
+                                    TraceEvent::ToolRejected { call_id },
+                                );
+                                result
+                            }
+                        };
                         let outcome = if result.is_error() {
                             ToolOutcome::Failure
                         } else {
                             ToolOutcome::Success
                         };
-                        self.record_trace(
-                            turn_id,
-                            Some(step_id),
-                            TraceEvent::ToolFinished { call_id, outcome },
-                        );
+                        if started {
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolFinished { call_id, outcome },
+                            );
+                        }
                         self.observe_run(RunObservation::ToolOutput {
                             turn_id,
                             step_id,
@@ -1627,7 +1678,7 @@ mod tests {
     use crate::model::{Model, ModelError, ModelRequest, ModelResponse, ToolCallIntent};
     use crate::repository::RepositoryBinding;
     use crate::thread_store::JsonlThreadStore;
-    use crate::tools::{ScriptedTool, ToolResult};
+    use crate::tools::{ScriptedTool, ToolResult, ToolRunner};
 
     struct OneResponseModel(Option<ModelResponse>);
 
@@ -1733,6 +1784,7 @@ mod tests {
         let agent = Agent {
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
+            tool_runner: ToolRunner::new(),
             history,
             limits,
             next_call_id: 1,
@@ -1792,6 +1844,7 @@ mod tests {
         let mut agent = Agent {
             model,
             tool_executor: tool,
+            tool_runner: ToolRunner::new(),
             history,
             limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
             next_call_id: 1,

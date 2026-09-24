@@ -87,6 +87,10 @@ impl Drop for EventReader {
 }
 
 fn is_cancel_key(key: KeyEvent) -> bool {
+    key.kind == KeyEventKind::Press && key.code == KeyCode::Esc && key.modifiers.is_empty()
+}
+
+fn is_exit_key(key: KeyEvent) -> bool {
     key.kind == KeyEventKind::Press
         && key.code == KeyCode::Char('c')
         && key.modifiers.contains(KeyModifiers::CONTROL)
@@ -250,6 +254,9 @@ where
                             let event = event
                                 .ok_or_else(|| "terminal event stream closed".to_owned())?
                                 .map_err(|error| format!("terminal input failed: {error}"))?;
+                            if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
+                                return Ok(TuiOutcome::Exit);
+                            }
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
                                 state.status = "cancellation requested".to_owned();
                             }
@@ -700,6 +707,9 @@ impl TuiState {
     fn handle_key(&mut self, key: KeyEvent) -> UiAction {
         if key.kind != KeyEventKind::Press {
             return UiAction::Continue;
+        }
+        if is_exit_key(key) {
+            return UiAction::Exit;
         }
         if self.sessions.is_some() {
             return self.handle_session_key(key);
@@ -1474,7 +1484,7 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
 
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let (text, cursor_offset) = if state.running {
-        ("Turn is running; Ctrl+C requests cancellation.", 0)
+        ("Turn is running; Esc cancels · Ctrl+C exits.", 0)
     } else {
         visible_input_suffix(&state.input, area.width.saturating_sub(3))
     };
@@ -1520,8 +1530,8 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         Paragraph::new(Line::from(vec![
             Span::styled("Tab", Style::default().fg(Color::Yellow)),
             Span::raw(" switch · "),
-            Span::styled("Ctrl+Q", Style::default().fg(Color::Yellow)),
-            Span::raw(format!(" exit when idle · {mode}")),
+            Span::styled("Ctrl+C", Style::default().fg(Color::Yellow)),
+            Span::raw(format!(" exit · {mode}")),
         ])),
         area,
     );
@@ -1542,6 +1552,8 @@ fn trace_call_id(event: &TraceEvent) -> Option<u64> {
         | TraceEvent::ToolStarted { call_id, .. }
         | TraceEvent::ToolFinished { call_id, .. }
         | TraceEvent::ToolSkipped { call_id }
+        | TraceEvent::ToolAborted { call_id }
+        | TraceEvent::ToolRejected { call_id }
         | TraceEvent::OutputRecorded { call_id } => Some(call_id.value()),
         _ => None,
     }
@@ -1632,6 +1644,12 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         }
         TraceEvent::ToolSkipped { call_id } => {
             format!("call {} skipped · turn cancelled", call_id.value())
+        }
+        TraceEvent::ToolAborted { call_id } => {
+            format!("call {} aborted · result unconfirmed", call_id.value())
+        }
+        TraceEvent::ToolRejected { call_id } => {
+            format!("call {} rejected · execution unavailable", call_id.value())
         }
         TraceEvent::OutputRecorded { call_id } => {
             format!("call {} output recorded", call_id.value())
@@ -1732,7 +1750,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn input_reader_signals_cancellation_without_waiting_for_the_ui_loop() {
+    async fn esc_signals_cancellation_without_waiting_for_the_ui_loop() {
         let cancellation = TurnCancellation::new();
         let active = Arc::new(Mutex::new(Some(cancellation.clone())));
         let (sender, source) = unbounded();
@@ -1741,6 +1759,17 @@ mod tests {
             .unbounded_send(Ok(Event::Key(KeyEvent::new(
                 KeyCode::Char('c'),
                 KeyModifiers::CONTROL,
+            ))))
+            .unwrap();
+        assert!(matches!(
+            reader.events.next().await,
+            Some(Ok(Event::Key(_)))
+        ));
+        assert!(!cancellation.is_cancelled());
+        sender
+            .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                KeyCode::Esc,
+                KeyModifiers::NONE,
             ))))
             .unwrap();
         tokio::time::timeout(Duration::from_secs(1), async {
@@ -1777,6 +1806,25 @@ mod tests {
         state.running = false;
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+            UiAction::Exit
+        ));
+    }
+
+    #[test]
+    fn ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not() {
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            UiAction::Exit
+        ));
+        state.running = false;
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             UiAction::Exit
         ));
     }

@@ -799,6 +799,12 @@ fn trace_json(record: &TraceRecord) -> Value {
         TraceEvent::ToolSkipped { call_id } => {
             json!({ "event": "tool_skipped", "call_id": call_id.value(), "reason": "cancelled" })
         }
+        TraceEvent::ToolAborted { call_id } => {
+            json!({ "event": "tool_aborted", "call_id": call_id.value(), "reason": "result_unconfirmed" })
+        }
+        TraceEvent::ToolRejected { call_id } => {
+            json!({ "event": "tool_rejected", "call_id": call_id.value(), "reason": "execution_unavailable" })
+        }
         TraceEvent::HistoryRejected { operation, error } => json!({
             "event": "history_rejected",
             "operation": format!("{operation:?}"),

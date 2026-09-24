@@ -128,7 +128,7 @@ M3 将历史相关责任分成两个层次：
 - 最终回答和错误的展示。
 - `ask` 用户视图和 `trace` 操作者视图的分离；两者消费同一 Agent 结果，`trace --resume` 还投影 store 报告的实际恢复动作，不复制执行或恢复逻辑。
 - M4.0 `tui` 的输入状态、当前 Session 对话投影、实时 Trace/恢复时间线和本地工具详情展开；界面只在前一 Turn 终止后提交下一问题。
-- 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Ctrl+C` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。
+- 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Esc` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。`Ctrl+C` 退出 TUI，不向 Agent 伪造取消请求；持久 Thread 中的未完成 Turn 在下次打开时交由中断恢复。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
 

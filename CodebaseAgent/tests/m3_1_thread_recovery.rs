@@ -99,12 +99,15 @@ impl ToolExecutor for OrderingTool {
         Vec::new()
     }
 
-    fn execute(&mut self, tool_name: &str, _arguments: &str) -> ToolResult {
+    fn prepare(&mut self, tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
         assert_eq!(tool_name, "observe");
-        let log = fs::read_to_string(&self.log).unwrap();
-        assert!(log.contains(r#""event":"function_call_batch""#));
-        assert!(!log.contains(r#""event":"function_call_output""#));
-        ToolResult::success("observed output")
+        let path = self.log.clone();
+        Box::new(move |_| {
+            let log = fs::read_to_string(path).unwrap();
+            assert!(log.contains(r#""event":"function_call_batch""#));
+            assert!(!log.contains(r#""event":"function_call_output""#));
+            ToolResult::success("observed output")
+        })
     }
 }
 
