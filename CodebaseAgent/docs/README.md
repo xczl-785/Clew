@@ -9,7 +9,11 @@
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定；按 Active / Deferred / Closed 管理主题 | 每次开始工作时 | 工作流状态、主题生命周期或开放决定变化后 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
-| [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 可验证的输入、输出、不变量和失败语义；文首按行为领域导航 | 实现或评审行为时，定位相关小节 | 行为契约经确认后变化时 |
+| [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到四份唯一主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
+| [TURN_CONTROL_CONTRACT.md](TURN_CONTROL_CONTRACT.md) | Turn 取消与同一 Step 模型重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
+| [PERSISTENCE_CONTRACT.md](PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
+| [REPOSITORY_CONTRACT.md](REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
+| [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为、错误呈现与 Trace | 修改对外视图或观测时 | 相应行为经确认后变化时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 未来里程碑、学习重点和完成标准 | 安排实施顺序时 | 计划调整时 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
@@ -18,13 +22,13 @@
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
 
-能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 仍拥有要求达到的稳定语义，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作和未确认决定。
+能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 路由到各行为领域的唯一契约，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作和未确认决定。
 
 ## 文档分类与阅读路径
 
 | 分类 | 资产 | 生命周期与使用方式 |
 | --- | --- | --- |
-| 稳定规则（global-asset） | MISSION、WORKFLOW、BEHAVIOR_CONTRACT、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
+| 稳定规则（global-asset） | MISSION、WORKFLOW、行为契约总入口及四份主题契约、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
 | 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
 | 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；Active 只容纳单一当前切片，Deferred 必须有启动条件，Closed 只保留结论与证据入口，不持续累积流水 |
 | 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |

@@ -18,7 +18,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | --- | --- |
 | 初次了解项目用途 | [README.md](README.md) |
 | 判断目标、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md)，按文首主题导航定位相关小节 |
+| 实现、修改或评审可观察行为、工具、安全和测试 | 从 [行为契约总入口](docs/BEHAVIOR_CONTRACT.md)进入对应主题契约；只读任务相关文件 |
 | 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
 | 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
@@ -31,7 +31,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 ## 不可越过的边界
 
 - 运行时绑定的目标代码库只读；不得通过本项目修改目标仓库。
-- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 为准，不能用实现便利弱化。
+- 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 路由的主题契约为准，不能用实现便利弱化。
 - 当前允许做什么、哪些决定尚未确认、何时可以进入代码里程碑，只以 `STATUS.md` 为准。
 - 门禁解除前，只做状态文档允许的工作，不批量生成实现骨架，不引入模型 SDK 或高层 Agent 编排框架。
 - 不为“看起来完整”而提前增加 CI、发布、Docker、TUI、插件或服务端结构。
@@ -46,7 +46,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 
 ## 文档维护
 
-- 稳定目标写入 `MISSION.md`，可测试语义写入 `BEHAVIOR_CONTRACT.md`，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
+- 稳定目标写入 `MISSION.md`，可测试语义按主题写入 `BEHAVIOR_CONTRACT.md` 路由的唯一契约文件，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
 - 当前已实现、可从入口验证的能力及其影响面写入 `docs/capabilities/`；能力文档不取代行为契约、架构或当前状态。
 - 当前阶段、当前动作、门禁和开放决定只写入 `STATUS.md`。
 - 不在 `AGENTS.md`、README 和稳定文档中复制当前状态；使用链接指向唯一事实来源。

@@ -1,0 +1,44 @@
+﻿# Persistence and Recovery Contract
+
+本文规定 Thread 持久事实、新 Session 恢复、checkpoint 与自动压缩的可观察语义；核心生命周期见[行为契约总入口](BEHAVIOR_CONTRACT.md)。
+
+## Persistence and recovery
+
+以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](capabilities/README.md) 路由，不能用能力文档反向改写本契约：
+
+- 持久 Thread 日志是恢复的事实来源；Session 中的 History 是从持久事实重建的模型可见运行态，ModelRequest 仍是每个 Step 的请求投影。三者不得合并为同一个所有者。
+- 恢复已有 Thread 必须创建新的 Session。若旧 Session 仍持有该 Thread 的独占写锁，恢复返回 `ThreadAlreadyActive`；连接仍在运行的 Session 不属于当前范围。
+- `TurnCompleted` 是成功 Turn 的提交标记，`TurnFailed` 是正常失败的终态标记。两者都不存在的旧 Turn 才记为 `Interrupted`；已持久化的未提交 AssistantMessage 留在事实日志和审计视图中，但不进入新的模型 History。
+- 已持久化的 UserMessage、完整 FunctionCall 与真实 FunctionCallOutput 继续作为历史事实使用。只有 Call、没有 Output 时，不自动重新执行工具；恢复者持久化幂等的 `CallOutcomeUnknown`，并在模型投影中生成同一 Call 的错误 Output，明确结果未知且不可作为仓库证据。
+- Thread 日志使用独立、单调递增的记录序号表达跨 Session 顺序。SessionId、TurnId、StepId 保持生命周期归属；持久 Call 引用必须包含 Session 作用域，不能假设 CallId 或 ProviderCallId 跨 Session 唯一。
+- 持久化内容是领域事实和恢复元数据，不是原样复制的 TraceRecord、ModelRequest 或 Provider 请求。恢复使用当前 Session 的 instructions、ToolSpec、Provider 和运行时对象；旧文件句柄、网络请求、异步任务和内存实例一律不恢复。
+- 每个持久事件独占一条 JSONL 记录。恢复只可忽略文件末尾被中断写入的不完整记录；中间损坏、未知 schema、顺序倒退或非法引用必须稳定失败，不得跳过后继续。
+- Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
+- 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
+- 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
+- Thread 日志永久保留全量事实。每个 Step 在调用 Provider 前，以完整供应商无关 `ModelRequest`（instructions、History 投影和 ToolSpec）的规范 JSON UTF-8 字节数做容量判断；限制由 composition root 通过 `AgentLimits` 显式提供，不冒充供应商 tokenizer 或精确 token window。超限时 UserMessage 已作为事实持久化，但不得记录 `ModelRequested` 或调用 Model；Agent 记录 `ContextLimitReached`，持久化 `TurnFailed(context_limit)`，并返回带限制值和实际值的稳定失败。
+- compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份可独立替代此前模型上下文的完整摘要，摘要不得为空，覆盖序号必须紧邻 checkpoint。显式 checkpoint 在 Turn 外追加；自动 checkpoint 可以在工具 Output 已持久化、下一 Step 尚未采样时追加。恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History；若进程在活跃 Turn checkpoint 后崩溃，只修复 checkpoint 后的悬空事实，不重新执行已被 replacement history 覆盖的工具。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage。
+- 自动压缩只在当前 Turn 已完成至少一个 Step、模型返回工具调用而需要下一 Step，且下一次完整 ModelRequest 达到配置 token 阈值时运行。Compactor 使用当前 instructions 和完整 History，追加内置压缩 prompt，并以空 ToolSpec 请求独立的真实 Model 实例；只接受最终文本作为 replacement。Agent 验证摘要非空、请求确实缩减且不超过输入 token 容量及字节安全上限，然后先持久化 checkpoint、再替换运行态 History，并在原 Turn 中采样下一 Step。生产 composition root 当前使用 1M token window、64 Ki token 输出预留和 800K token 自动压缩阈值；这些是可替换模型 profile，不是 Agent 内置 DeepSeek 语义。
+- 压缩请求失败、没有有效缩减、缩减后仍超过硬上限分别以稳定失败结束当前 Turn；既有 UserMessage、Call 和 Output 保留，不安装无效 checkpoint。第一轮每个容量检查点最多执行一次自动压缩，不进入无限压缩循环。
+- 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
+- UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
+
+### Context capacity and continuation
+
+未配置自动 Compactor、首个 Step 已超限或自动压缩未被触发时，下一次完整 ModelRequest 超过硬门禁仍以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
+
+上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按顺序执行；未取消时记录各调用真实 Output，取消时按[Turn 控制契约](TURN_CONTROL_CONTRACT.md#turn-cancellation)的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
+
+### Recovery acceptance scenarios
+
+1. 完整 Turn 在进程退出后由新 Session 恢复，模型可见消息、Call/Output 顺序和仓库绑定保持一致，旧运行对象不复活。
+2. Thread 写锁仍被旧 Session 持有时，第二个恢复者在读取模型或执行工具前收到 `ThreadAlreadyActive`。
+3. 已持久化 Call、缺少 Output 时，首次恢复追加一次 CallOutcomeUnknown 和 Interrupted；再次恢复不重复追加，模型投影得到明确的未知结果错误 Output。
+4. Output 已持久化但 Turn 没有终态时，真实 Output 保留、旧 Turn 标记 Interrupted，工具不重新执行。
+5. AssistantMessage 已持久化但缺少 TurnCompleted 时，该消息可审计但不进入恢复后的模型 History，也不作为已交付回答显示。
+6. TurnFailed 已持久化时，恢复不把它改写为 Interrupted；TurnCompleted 已持久化时，即使回答尚未来得及输出，恢复视图仍能识别成功结果。
+7. 最后一条 JSONL 被截断时，恢复忽略该残缺尾部并按前一条完整事实处理；文件中部损坏、记录顺序倒退或引用不存在的 Call 时稳定失败。
+8. Repository Binding 失效时，恢复在创建模型和工具运行前失败，不产生新的 Turn 事实。
+9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
+10. 当前模型投影超过配置容量时，UserMessage 与 `TurnFailed(context_limit)` 留在 Thread 全量日志中，但 Provider 未被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
+11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。

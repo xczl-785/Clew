@@ -25,19 +25,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `active / practice-0004-C / design-pending` |
-| Active | 压缩模型请求的有界重试：在模型尝试规则可复用的边界内，保持单一有效摘要与最多一次 checkpoint 提交 |
-| Recommended action | 先梳理 Compactor 与 Agent 的现有调用、失败和提交边界，再固定 C 的临时故障、尝试期限、取消竞争及持久化失败场景 |
+| State | `paused / practice-0004-C / user-requested` |
+| Active | 无；学习者要求暂停 CodebaseAgent 实践，转向 Skill 优化 |
+| Recommended action | 学习者明确恢复实践后，再梳理 Compactor 与 Agent 的现有调用、失败和提交边界 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 实践 0004 的实现切片 |
 | Exit condition | 压缩请求只在安全分类的失败上有界重试；取消阻止后续尝试；仅一个有效 replacement 被接受且 checkpoint 最多提交一次；失败与恢复的事实不失真 |
-| Open decision | 0004-C 的可重试错误、次数与总期限、Trace 粒度，以及失败／取消与 checkpoint 提交的竞争边界 |
+| Open decision | 0004-C 的可重试错误、次数与总期限、Trace 粒度，以及失败／取消与 checkpoint 提交的竞争边界；暂停期间不作决定 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
 ## Active
 
-当前只激活实践 0004-C。0004-B 的控制语义与确定性回归已完成；学习者明确免除本轮手动测试并授权治理后继续。C 只处理压缩模型请求的尝试边界，不提前实现工具重试或恢复后自动重放。开始实现前，先确认临时故障分类、总期限、取消优先级，以及候选摘要进入 Agent 后不得因 checkpoint 持久化失败而重发的边界。
+当前没有活动的 CodebaseAgent 实践切片。学习者要求在行为契约拆分并推送后暂停 0004-C，转向 Skill 优化。恢复 0004-C 时，只处理压缩模型请求的尝试边界，不提前实现工具重试或恢复后自动重放；实现前先确认临时故障分类、总期限、取消优先级，以及候选摘要进入 Agent 后不得因 checkpoint 持久化失败而重发的边界。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -90,7 +90,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 ### Practice 0004-B：同一 Step 的模型请求重试
 
-Agent 对同一请求仅在速率限制或明确临时性的服务端／传输故障时重试，生产入口最多尝试 3 次，1 秒起始倍增退避，共享 300 秒总期限；取消阻止后续尝试，完整响应进入提交路径后不再重发。确定性专项测试及离线完整回归通过（跳过已知 Windows 符号链接权限项）。学习者明确免除手动测试并要求在文档治理后继续；当前行为和证据见 [行为契约](BEHAVIOR_CONTRACT.md#model-request-retry)与 [agent-runtime](capabilities/agent-runtime.md#ar-015-model-retry-stays-within-one-step-and-one-deadline)。
+Agent 对同一请求仅在速率限制或明确临时性的服务端／传输故障时重试，生产入口最多尝试 3 次，1 秒起始倍增退避，共享 300 秒总期限；取消阻止后续尝试，完整响应进入提交路径后不再重发。确定性专项测试及离线完整回归通过（跳过已知 Windows 符号链接权限项）。学习者明确免除手动测试；当前行为和证据见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#model-request-retry)与 [agent-runtime](capabilities/agent-runtime.md#ar-015-model-retry-stays-within-one-step-and-one-deadline)。
 
 ### Practice 0004-A：协作式取消与遗留工具管理
 

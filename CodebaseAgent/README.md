@@ -32,6 +32,10 @@ CodebaseAgent/
 │  ├─ STATUS.md
 │  ├─ WORKFLOW.md
 │  ├─ BEHAVIOR_CONTRACT.md
+│  ├─ TURN_CONTROL_CONTRACT.md
+│  ├─ PERSISTENCE_CONTRACT.md
+│  ├─ REPOSITORY_CONTRACT.md
+│  ├─ INTERFACE_CONTRACT.md
 │  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
 │  ├─ capabilities/         # 已实现能力及回归证据
