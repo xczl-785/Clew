@@ -1,10 +1,15 @@
 # Behavior Contract
 
-恢复已有 Thread 时，Agent 可以在新 Turn 开始前提供当前 model-visible History 的只读界面投影，并使用当前 Model adapter 对完整请求重新估算上下文。投影必须显式区分 checkpoint 替代的旧上下文和当前 Session；界面不得自行解析持久化日志、暴露 checkpoint 摘要正文或把 checkpoint 前原文表示为当前模型可见内容。
-
-恢复界面的 Conversation 可以把 Thread 的完整持久事实投影成一条连续、可向上滚动的时间线，但该时间线不是 Model History。checkpoint 必须在原始事件顺序中显示为明确分割线；其前消息仍可供人查看，但不得重新进入模型上下文。未完成的 AssistantMessage、TurnFailed、Interrupted 与 `CallOutcomeUnknown` 必须带状态显示，不能伪装成已交付回答、成功工具结果或自动重试。
-
 这份文档描述第一版 CodebaseAgent 必须满足的可观察行为。实现类型和第三方库可以变化，但不应在没有明确决定和测试更新的情况下改变这些语义。
+
+按要处理的行为阅读，不必把全文当作线性流程：
+
+- Turn 与模型控制：[核心实体](#core-entities)、[正常循环](#normal-turn-loop)、[不变量](#required-invariants)、[取消](#turn-cancellation)、[模型重试](#model-request-retry)。
+- 持久事实与上下文：[恢复和压缩](#persistence-and-recovery)、[完成与失败](#completion-and-failure)。
+- 仓库工具与安全：[工具](#repository-tools)、[仓库安全](#repository-safety-rules)。
+- 对外视图与证据：[输入输出及交互](#system-boundary)、[错误呈现与 Trace](#error-presentation-boundary)、[基础验收场景](#acceptance-scenarios)。
+
+这里规定应保持的行为；[能力索引](capabilities/README.md)描述当前实现和回归证据，[STATUS](STATUS.md)决定正在推进的切片。
 
 ## System boundary
 
@@ -33,16 +38,20 @@ Question：需要通过代码证据回答的问题
 - 当前不持久化 Trace；两个命令分别启动一次独立的真实 Provider 运行。Thread 领域事实可以跨进程恢复，`trace --resume` 会先展示本次 `open` 实际执行的恢复动作，再展示新 Session 的 Agent Trace，但不会重放旧 Session 的 Trace。
 - 正常 `ask` 和 `trace` 运行只组装真实 Provider；当前唯一 CLI Provider 是 DeepSeek，未指定 `--provider` 时也选择 DeepSeek。确定性 Model 替身只用于测试，不是可选产品 Provider。
 
-### M4.0 local observability interaction surface
+### Local observability interaction surface
+
+恢复已有 Thread 时，Agent 可以在新 Turn 开始前提供当前 model-visible History 的只读界面投影，并使用当前 Model adapter 对完整请求重新估算上下文。投影必须显式区分 checkpoint 替代的旧上下文和当前 Session；界面不得自行解析持久化日志、暴露 checkpoint 摘要正文或把 checkpoint 前原文表示为当前模型可见内容。
+
+恢复界面的 Conversation 可以把 Thread 的完整持久事实投影成一条连续、可向上滚动的时间线，但该时间线不是 Model History。checkpoint 必须在原始事件顺序中显示为明确分割线；其前消息仍可供人查看，但不得重新进入模型上下文。未完成的 AssistantMessage、TurnFailed、Interrupted 与 `CallOutcomeUnknown` 必须带状态显示，不能伪装成已交付回答、成功工具结果或自动重试。
 
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
-- 一个 `tui` 进程只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；实践 0004-A 提供显式协作式取消，进程强制终止仍按崩溃恢复处理。
+- 一个 `tui` 进程只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
-- 正常退出只在没有运行中 Turn 时提供。M4.0 原始交互面不含 Provider token 流、多 Session 管理、历史浏览器、编辑器或 Shell；实践 0004-A 的取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
+- 正常退出只在没有运行中 Turn 时提供。TUI 不提供 Provider token 流、编辑器或 Shell；取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
 
 ### Managed TUI conversation shell
 
@@ -109,9 +118,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，模型只返回最终回答时完成；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
 15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
 
-M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基础上增加持久 Thread 事实、新 Session 恢复、显式 compaction checkpoint 和同 Turn 自动压缩。生产组合现在以 Provider 返回的 input usage 为锚点、以 adapter 请求估算补齐后续增量；估算来源必须可观察且不得冒充精确 tokenizer 结果。当前仍不评价摘要质量，也不引入通用 ContextManager。
-
-## Practice 0004 cancellation target
+## Turn cancellation
 
 - 取消属于当前 Turn 的控制请求，由 Agent 决定停止点和终态。取消不是模型失败、请求期限超时或进程崩溃；TUI 用 `Esc` 请求取消，即使工具正在执行也须能送达。运行中 `Ctrl+C` 退出 TUI，不伪造 `TurnCancelled`；持久 Thread 中尚未提交终态的 Turn 在下次打开时按中断恢复规则处理。请求取消后不启动新的模型、压缩或工具尝试，退避等待也须响应取消。
 - 在模型或压缩请求等待期间，Agent 停止本地等待并丢弃尚未接受的响应；不承诺远端 Provider 已停止工作。若压缩 checkpoint 已成功持久化，它继续作为事实保留；未提交的候选摘要不得进入 History。
@@ -119,9 +126,9 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 - 一个批次中尚未启动的 Call 各自得到明确的“因取消而跳过”错误 Output；它不同于已启动调用的中止结果，也不同于崩溃恢复的 `CallOutcomeUnknown`。每个 Call 只提交一个最终 Output，之后提交独立的 `TurnCancelled` 终态，不再发起下一 Step。
 - 已经持久化的 User、Call、Output 和 checkpoint 不回滚；取消不生成助手最终回答。已取消 Turn 的事实继续进入后续 Session 的模型 History，界面明确显示取消终态。
 - 取消与模型响应、工具完成或提交同时发生时，以 Agent 接受并持久化事实的边界为准：边界之前观察到取消则不接受新模型响应或启动新动作；若已取得工具真实结果则不得改称未执行；已经提交的事实不能撤销。持久化任一步失败时，现有 Session fail-stop 规则优先，恢复按持久日志判断 `Interrupted` 与结果未知，不伪造 `TurnCancelled`。
-- 在取消终态成功提交后，同一 Session 可以接收新的 Turn，不等待被隔离的遗留只读工作退出。遗留工作仍占用受限容量；容量耗尽时，新的工具调用须及时产生与该 Call 配对的稳定错误 Output，不得无限等待、越过上限启动执行或把容量不足伪装成工具结果未知。强制终止进程仍按 M3 中断恢复处理，不是协作式取消。
+- 在取消终态成功提交后，同一 Session 可以接收新的 Turn，不等待被隔离的遗留只读工作退出。遗留工作仍占用受限容量；容量耗尽时，新的工具调用须及时产生与该 Call 配对的稳定错误 Output，不得无限等待、越过上限启动执行或把容量不足伪装成工具结果未知。强制终止进程仍按中断恢复语义处理，不是协作式取消。
 
-### 0004-A acceptance scenarios
+### Cancellation acceptance scenarios
 
 1. 模型等待或压缩等待中请求取消：Turn 以 `TurnCancelled` 结束，没有新 Call、最终回答或无效 checkpoint；取消与请求期限失败可区分。
 2. 两个 Call 已成批持久化，第一个工具运行中请求取消：若第一个已完成，保留真实 Output；若其调用被中止且底层结果无法确认，记录明确的中止/未确认 Output，晚到结果不得改写；第二个仅有“因取消跳过”错误 Output，随后是 `TurnCancelled`。第二个工具未执行、模型未再次采样；取消不因第一个工具无限等待。
@@ -129,21 +136,21 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 4. 已取消 Thread 重新打开：恢复保留取消终态和全部已提交事实，不重复执行工具或追加 `CallOutcomeUnknown`；仍在旧进程中的遗留执行不作为可恢复运行对象。
 5. 第一个 Turn 取消后，其已中止的只读工具仍未退出：第二个 Turn 可以开始；遗留工作不得向旧 Turn 追加晚到 Output。达到执行容量上限时，新工具调用明确失败，不排队无限等待，也不自动重试旧 Call。
 
-## Practice 0004-B model request retry target
+## Model request retry
 
 - 重试只覆盖同一 Step 尚未交付完整 `ModelResponse` 的模型请求；Agent 复用同一份 `ModelRequest`，不追加 History、不分配新 Step，也不重放工具 Call。一次 `ModelRequested` 表示该 Step 的采样，尝试与退避仅进入低敏感 Trace，不成为 Thread 的独立持久事实。
 - 仅速率限制、明确标记为临时性的服务端或传输故障可重试；认证、请求拒绝、协议或响应解析错误不重试。Agent 拥有策略，adapter 只分类错误。显式启用重试须同时配置总期限；运行入口每 Step 最多 3 次尝试，前两次失败后分别等待 1 秒、2 秒。未启用策略的 Model 保持单次尝试。
 - 总期限从第一次尝试前开始，覆盖所有尝试和退避；等待观察阈值在整个 Step 内只触发一次。到期以 `DeadlineExceeded` 结束 Turn，不为下一次尝试重置计时。取消优先于尚未接受的结果和后续尝试，退避与正在等待的尝试均可中止本地等待；不保证远端请求已经停止。
 - 完整响应一旦进入 Agent 的提交路径，就不得因随后 History、Thread 或其他本地提交失败而重发。重试可能使 Provider 收到重复请求并产生重复计费，不能解释为远端恰好执行一次。进程崩溃后的未完成 Turn 仍按持久事实恢复，不自动续做旧模型尝试或重放旧 Call。
 
-### 0004-B acceptance scenarios
+### Model retry acceptance scenarios
 
 1. 同一 Step 前两次遇到可重试故障、第三次成功：三次请求内容相同，仅有一次 `ModelRequested` 和一次被接受的响应；Trace 显示失败尝试、等待与新尝试，不产生每次尝试的 Thread 事实。
 2. 非临时错误立即失败；临时错误耗尽三次后以最后一次错误失败；总期限在尝试或退避中到期则以 `DeadlineExceeded` 失败，均不启动额外 Step 或工具。
 3. 退避或后续尝试中请求取消：不再启动新尝试，不接受晚到响应，Turn 以取消终态收尾。
 4. 完整响应已被接受，但 Call 批次持久化失败：Session 按一致性失败停止，不重新发送模型请求，也不执行 Call。
 
-## M3 persistence and recovery contract
+## Persistence and recovery
 
 以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](capabilities/README.md) 路由，不能用能力文档反向改写本契约：
 
@@ -164,7 +171,7 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
 
-### M3 recovery acceptance scenarios
+### Recovery acceptance scenarios
 
 1. 完整 Turn 在进程退出后由新 Session 恢复，模型可见消息、Call/Output 顺序和仓库绑定保持一致，旧运行对象不复活。
 2. Thread 写锁仍被旧 Session 持有时，第二个恢复者在读取模型或执行工具前收到 `ThreadAlreadyActive`。
@@ -178,7 +185,7 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 10. 当前模型投影超过配置容量时，UserMessage 与 `TurnFailed(context_limit)` 留在 Thread 全量日志中，但 Provider 未被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
 11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。
 
-## First-version tools
+## Repository tools
 
 ### `list_files`
 
@@ -238,7 +245,7 @@ Agent 不以固定模型请求数或工具调用数预设任务长度。正常�
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
-Model adapter 不自行重试；Agent 的显式策略按实践 0004-B 在同一 Step 内有界重发请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；该 Step 的模型请求总期限属于 Agent 的执行预算，覆盖重试和退避。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
+Model adapter 不自行重试；Agent 的显式策略按[模型请求重试](#model-request-retry)规则在同一 Step 内有界重发请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；该 Step 的模型请求总期限属于 Agent 的执行预算，覆盖重试和退避。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
 
 DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个或多个工具调用转换为保持 Provider 顺序的 ToolCallBatch。批次中任一空工具身份、畸形 JSON 参数或重复 ProviderCallId，以及空响应或无终止事件，均属于 `InvalidResponse`，整个响应不产生工具动作。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
 
@@ -263,7 +270,7 @@ DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelRespon
 - 核心 Trace 只在 Harness 生命周期和控制面状态发生变化时产生事件；不得为流式 token、SSE chunk、逐文件扫描或工具正文逐项产生审计事件。高频性能数据应由后续 metrics、采样日志或专用诊断通道承载。
 - 自动压缩进入候选生成前记录 `CompactionStarted`；请求失败、空 replacement、无有效缩减、仍然超限、缺少 store 或 checkpoint 持久化失败记录带稳定低基数原因的 `CompactionFailed`。只有 checkpoint 已持久化且运行态 History 已替换后才记录 `CompactionSucceeded`，随后下一次 `ModelRequested` 表达同 Turn 继续采样。事件只包含计数、大小、原因和 checkpoint sequence，不包含摘要或 History 正文。
 - `ContextTokensMeasured` 同时提供当前 token、输入容量、自动压缩阈值和 `estimated/hybrid` 来源，供界面显示容量百分比与接近阈值状态。界面可以保留最近测量并投影压缩中/失败状态，但不得读取 History 重新估算、修改阈值或发起压缩。
-- 最小 Trace 不复制工具参数、工具正文或模型诊断。M1 以内存 TraceRecord 作为当前运行事实，并通过 CLI 投影为 JSONL；时间戳、外部日志后端和持久化属于后续基础设施，不是 Harness 执行语义的事实来源。
+- 最小 Trace 不复制工具参数、工具正文或模型诊断。内存 TraceRecord 是当前运行事实，可由 CLI 投影为 JSONL；时间戳、外部日志后端和 Trace 持久化不属于 Harness 执行语义的事实来源。
 
 ## Acceptance scenarios
 

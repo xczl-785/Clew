@@ -18,7 +18,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | --- | --- |
 | 初次了解项目用途 | [README.md](README.md) |
 | 判断目标、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md) |
+| 实现、修改或评审可观察行为、工具、安全和测试 | [docs/BEHAVIOR_CONTRACT.md](docs/BEHAVIOR_CONTRACT.md)，按文首主题导航定位相关小节 |
 | 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
 | 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
