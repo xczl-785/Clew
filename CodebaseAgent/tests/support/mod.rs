@@ -35,7 +35,9 @@ impl ScriptedModel {
         &self.received_requests
     }
 
-    fn from_results(results: impl IntoIterator<Item = Result<ModelResponse, ModelError>>) -> Self {
+    pub fn from_results(
+        results: impl IntoIterator<Item = Result<ModelResponse, ModelError>>,
+    ) -> Self {
         Self {
             results: results.into_iter().collect(),
             received_questions: Vec::new(),

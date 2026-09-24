@@ -41,6 +41,7 @@ pub struct ModelError {
     kind: ModelErrorKind,
     reason: Option<ModelErrorReason>,
     diagnostic: String,
+    transient: bool,
 }
 
 impl ModelError {
@@ -49,6 +50,7 @@ impl ModelError {
             kind,
             reason: None,
             diagnostic: diagnostic.into(),
+            transient: false,
         }
     }
 
@@ -61,7 +63,30 @@ impl ModelError {
             kind,
             reason: Some(reason),
             diagnostic: diagnostic.into(),
+            transient: false,
         }
+    }
+
+    pub fn transient(kind: ModelErrorKind, diagnostic: impl Into<String>) -> Self {
+        Self {
+            kind,
+            reason: None,
+            diagnostic: diagnostic.into(),
+            transient: true,
+        }
+    }
+
+    pub(crate) fn is_retryable(&self) -> bool {
+        self.kind == ModelErrorKind::RateLimited
+            || (self.transient
+                && matches!(
+                    self.kind,
+                    ModelErrorKind::Unavailable | ModelErrorKind::DeadlineExceeded
+                ))
+    }
+
+    pub(crate) fn kind(&self) -> ModelErrorKind {
+        self.kind
     }
 
     pub(crate) fn into_parts(self) -> (ModelErrorKind, Option<ModelErrorReason>, String) {

@@ -5,7 +5,7 @@
 - **id**: `deepseek-provider`
 - **name**: DeepSeek 模型适配
 - **summary**: 通过 `genai` 把通用 instructions、History 与 ToolSpec 映射到 DeepSeek，并将流式结果规范化为 ModelResponse 或稳定 ModelError。
-- **scope**: 包含 DeepSeek 认证入口、流式聚合、多工具批次协议映射和传输超时；不包含自动重试、thinking 状态续接、真正的并行执行或实时心跳展示。
+- **scope**: 包含 DeepSeek 认证入口、流式聚合、多工具批次协议映射、传输超时及临时故障分类；adapter 自身不执行重试，也不包含 thinking 状态续接、真正的并行执行或实时心跳展示。
 - **entry_points**:
   - `DeepSeekModel::new`
   - `DeepSeekModel::sample`
@@ -16,9 +16,9 @@
 - **check_on_change**:
   - `DP-001`、`DP-005`：History、CallId 或 system instructions 映射变化。
   - `DP-002`：流式聚合、工具批次或协议错误分类变化。
-  - `DP-003`：传输超时或 Harness 请求期限变化。
+  - `DP-003`：传输超时、临时故障分类或 Harness 请求期限变化。
   - `DP-004`：凭据或 thinking 配置变化。
-- **last_verified**: 2026-09-03
+- **last_verified**: 2026-09-24
 
 ## Entries
 
@@ -53,9 +53,11 @@ FunctionCall 使用已经保存的 ProviderCallId 重建助手工具调用，Fun
 
 DeepSeek adapter 配置连接和逐次读取空闲超时；Agent 另行执行整个模型请求期限。底层 keepalive 可以刷新读取计时，但当前不会成为上层 TraceEvent。
 
+adapter 将 HTTP 429 分类为速率限制，将 HTTP 5xx 和明确的请求传输／流式传输错误标记为临时故障；认证、4xx 请求拒绝、响应解析和协议错误不标记为可重试。是否重试、次数、退避和跨尝试总期限由 Agent 决定；adapter 不自行重发。
+
 **Evidence**:
-- implementation: `src/model/deepseek.rs` — `DeepSeekModel::new`; `src/agent/mod.rs` — `ModelRequestTiming`, `sample_model`
-- tests: `tests/model_request_timing.rs` — 全部命名测试
+- implementation: `src/model/deepseek.rs` — `DeepSeekModel::new`, `map_genai_error`; `src/agent/mod.rs` — `ModelRequestTiming`, `sample_model`
+- tests: `tests/model_request_timing.rs` — 全部命名测试；`src/model/deepseek.rs` — `classifies_provider_status_without_exposing_it_as_a_normal_response`
 
 ### DP-004: Credentials and thinking are bounded explicitly
 

@@ -356,6 +356,17 @@ fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, ModelError> {
 }
 
 fn map_genai_error(error: genai::Error) -> ModelError {
+    let transient = match &error {
+        genai::Error::HttpError { status, .. } => status.is_server_error(),
+        genai::Error::WebAdapterCall { webc_error, .. }
+        | genai::Error::WebModelCall { webc_error, .. } => match webc_error {
+            genai::webc::Error::ResponseFailedStatus { status, .. } => status.is_server_error(),
+            genai::webc::Error::Reqwest(_) => true,
+            _ => false,
+        },
+        genai::Error::WebStream { error, .. } => error.downcast_ref::<reqwest::Error>().is_some(),
+        _ => false,
+    };
     let (kind, reason) = match &error {
         genai::Error::RequiresApiKey { .. }
         | genai::Error::NoAuthResolver { .. }
@@ -399,6 +410,7 @@ fn map_genai_error(error: genai::Error) -> ModelError {
     };
     match reason {
         Some(reason) => ModelError::with_reason(kind, reason, error.to_string()),
+        None if transient => ModelError::transient(kind, error.to_string()),
         None => ModelError::new(kind, error.to_string()),
     }
 }
@@ -603,22 +615,37 @@ mod tests {
     #[test]
     fn classifies_provider_status_without_exposing_it_as_a_normal_response() {
         let cases = [
-            (StatusCode::UNAUTHORIZED, ModelErrorKind::Authentication),
-            (StatusCode::TOO_MANY_REQUESTS, ModelErrorKind::RateLimited),
+            (
+                StatusCode::UNAUTHORIZED,
+                ModelErrorKind::Authentication,
+                false,
+            ),
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                ModelErrorKind::RateLimited,
+                true,
+            ),
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ModelErrorKind::RequestRejected,
+                false,
             ),
-            (StatusCode::SERVICE_UNAVAILABLE, ModelErrorKind::Unavailable),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ModelErrorKind::Unavailable,
+                true,
+            ),
         ];
 
-        for (status, expected) in cases {
+        for (status, expected, retryable) in cases {
             let error = genai::Error::HttpError {
                 status,
                 canonical_reason: status.canonical_reason().unwrap_or_default().to_owned(),
                 body: "provider diagnostic".to_owned(),
             };
-            assert_eq!(map_genai_error(error).into_parts().0, expected);
+            let mapped = map_genai_error(error);
+            assert_eq!(mapped.is_retryable(), retryable);
+            assert_eq!(mapped.into_parts().0, expected);
         }
     }
 

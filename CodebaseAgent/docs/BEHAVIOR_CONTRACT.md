@@ -129,6 +129,20 @@ M2 建立了 instructions、History 和 ToolSpec 的分离边界；M3 在此基�
 4. 已取消 Thread 重新打开：恢复保留取消终态和全部已提交事实，不重复执行工具或追加 `CallOutcomeUnknown`；仍在旧进程中的遗留执行不作为可恢复运行对象。
 5. 第一个 Turn 取消后，其已中止的只读工具仍未退出：第二个 Turn 可以开始；遗留工作不得向旧 Turn 追加晚到 Output。达到执行容量上限时，新工具调用明确失败，不排队无限等待，也不自动重试旧 Call。
 
+## Practice 0004-B model request retry target
+
+- 重试只覆盖同一 Step 尚未交付完整 `ModelResponse` 的模型请求；Agent 复用同一份 `ModelRequest`，不追加 History、不分配新 Step，也不重放工具 Call。一次 `ModelRequested` 表示该 Step 的采样，尝试与退避仅进入低敏感 Trace，不成为 Thread 的独立持久事实。
+- 仅速率限制、明确标记为临时性的服务端或传输故障可重试；认证、请求拒绝、协议或响应解析错误不重试。Agent 拥有策略，adapter 只分类错误。显式启用重试须同时配置总期限；运行入口每 Step 最多 3 次尝试，前两次失败后分别等待 1 秒、2 秒。未启用策略的 Model 保持单次尝试。
+- 总期限从第一次尝试前开始，覆盖所有尝试和退避；等待观察阈值在整个 Step 内只触发一次。到期以 `DeadlineExceeded` 结束 Turn，不为下一次尝试重置计时。取消优先于尚未接受的结果和后续尝试，退避与正在等待的尝试均可中止本地等待；不保证远端请求已经停止。
+- 完整响应一旦进入 Agent 的提交路径，就不得因随后 History、Thread 或其他本地提交失败而重发。重试可能使 Provider 收到重复请求并产生重复计费，不能解释为远端恰好执行一次。进程崩溃后的未完成 Turn 仍按持久事实恢复，不自动续做旧模型尝试或重放旧 Call。
+
+### 0004-B acceptance scenarios
+
+1. 同一 Step 前两次遇到可重试故障、第三次成功：三次请求内容相同，仅有一次 `ModelRequested` 和一次被接受的响应；Trace 显示失败尝试、等待与新尝试，不产生每次尝试的 Thread 事实。
+2. 非临时错误立即失败；临时错误耗尽三次后以最后一次错误失败；总期限在尝试或退避中到期则以 `DeadlineExceeded` 失败，均不启动额外 Step 或工具。
+3. 退避或后续尝试中请求取消：不再启动新尝试，不接受晚到响应，Turn 以取消终态收尾。
+4. 完整响应已被接受，但 Call 批次持久化失败：Session 按一致性失败停止，不重新发送模型请求，也不执行 Call。
+
 ## M3 persistence and recovery contract
 
 以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](capabilities/README.md) 路由，不能用能力文档反向改写本契约：
@@ -224,7 +238,7 @@ Agent 不以固定模型请求数或工具调用数预设任务长度。正常�
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 
-第一版真实 Provider 不自动重试；一次 Agent 模型请求只发出一次 Provider 请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；单次模型请求总期限属于 Agent 的执行预算。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
+Model adapter 不自行重试；Agent 的显式策略按实践 0004-B 在同一 Step 内有界重发请求。连接超时和读取空闲超时属于 Model adapter 的传输策略；该 Step 的模型请求总期限属于 Agent 的执行预算，覆盖重试和退避。达到等待观察阈值只产生 TraceEvent，不代表 Provider 已失活；超过总期限以 `DeadlineExceeded` 结束 Turn，不伪装成正常回答。
 
 DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个或多个工具调用转换为保持 Provider 顺序的 ToolCallBatch。批次中任一空工具身份、畸形 JSON 参数或重复 ProviderCallId，以及空响应或无终止事件，均属于 `InvalidResponse`，整个响应不产生工具动作。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
 

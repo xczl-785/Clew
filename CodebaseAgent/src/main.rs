@@ -7,8 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
-    JsonlThreadStore, ModelCompactor, ModelRequestTiming, RepositoryBinding, SessionIdentity,
-    ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    JsonlThreadStore, ModelCompactor, ModelRequestTiming, ModelRetryPolicy, RepositoryBinding,
+    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent,
+    TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -19,6 +20,8 @@ const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
 const MODEL_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(30);
 const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
+const MODEL_RETRY_ATTEMPTS: u8 = 3;
+const MODEL_RETRY_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 // Independent serialization/memory safety gate. Context compaction uses the
 // token profile below rather than this canonical JSON byte scale.
 const REQUEST_SIZE_SAFETY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
@@ -136,7 +139,12 @@ async fn run() -> Result<(), String> {
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
         .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
         .expect("the fixed auto-compaction threshold must be valid")
-        .with_model_request_timing(timing);
+        .with_model_request_timing(timing)
+        .with_model_retry_policy(
+            ModelRetryPolicy::new(MODEL_RETRY_ATTEMPTS, MODEL_RETRY_INITIAL_BACKOFF)
+                .expect("fixed model retry policy must be valid"),
+        )
+        .expect("model retries require configured request timing");
     if let Some(store) = thread_store {
         agent = agent
             .with_thread_store(store)
@@ -227,6 +235,11 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                 .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
                 .expect("the fixed auto-compaction threshold must be valid")
                 .with_model_request_timing(timing)
+                .with_model_retry_policy(
+                    ModelRetryPolicy::new(MODEL_RETRY_ATTEMPTS, MODEL_RETRY_INITIAL_BACKOFF)
+                        .expect("fixed model retry policy must be valid"),
+                )
+                .expect("model retries require configured request timing")
                 .with_thread_store(store)
                 .map_err(|error| format!("thread recovery failed: {error:?}"))?
                 .with_run_observer(observer);
@@ -682,6 +695,20 @@ fn trace_json(record: &TraceRecord) -> Value {
         TraceEvent::ModelWaitThresholdReached { threshold_millis } => json!({
             "event": "model_wait_threshold_reached",
             "threshold_millis": threshold_millis
+        }),
+        TraceEvent::ModelRetryScheduled {
+            failed_attempt,
+            kind,
+            delay_millis,
+        } => json!({
+            "event": "model_retry_scheduled",
+            "failed_attempt": failed_attempt,
+            "kind": format!("{kind:?}"),
+            "delay_millis": delay_millis
+        }),
+        TraceEvent::ModelRetryStarted { attempt } => json!({
+            "event": "model_retry_started",
+            "attempt": attempt
         }),
         TraceEvent::ModelReturnedToolCalls { count } => {
             json!({ "event": "model_returned_tool_calls", "count": count })

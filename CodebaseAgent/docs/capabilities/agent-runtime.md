@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、协作式取消、可选模型请求期限及非控制型运行观察者；不包含摘要质量判定、真正的并发执行或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、真正的并发执行或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Agent::run_turn_with_cancellation`
@@ -13,6 +13,7 @@
   - `Agent::trace_records`
   - `Agent::with_run_observer`
   - `Agent::with_auto_compactor`
+  - `Agent::with_model_retry_policy`
 - **shared_with**:
   - `bounded-repository-access`
   - `durable-thread-recovery`
@@ -21,7 +22,7 @@
   - `AR-001`、`AR-002`、`AR-008`：循环、工具调用排序或 Call/Output 因果变化。
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
-  - `AR-006`、`AR-012`：模型等待阈值、请求期限或实时观察投递变化。
+  - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
 - **last_verified**: 2026-09-24
 
 ## Entries
@@ -78,7 +79,7 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 ### AR-006: Model waiting and request deadline have different meanings
 
-达到等待阈值时立即记录并投递 `ModelWaitThresholdReached`；模型仍可继续运行，该事件先于同一请求后续结果。达到总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限。
+达到等待阈值时立即记录并投递 `ModelWaitThresholdReached`；模型仍可继续运行，该事件先于同一 Step 后续结果，重试期间也只记录一次。达到覆盖尝试和退避的总期限才产生 `DeadlineExceeded` 并失败 Turn。未配置 timing 的确定性模型保持无墙钟期限，也不能启用重试策略。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `ModelRequestTiming`, `sample_model`
@@ -151,6 +152,14 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 - implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
 - tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
+### AR-015: Model retry stays within one Step and one deadline
+
+显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发，工具 Call、压缩请求和崩溃恢复不复用本策略。
+
+**Evidence**:
+- implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/main.rs` — production composition and Trace projection
+- tests: `tests/model_retry.rs` — 请求一致性、分类、期限、取消与策略校验；`src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`
+
 ## Impact Surface
 
 | Change area | Recheck |
@@ -159,7 +168,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 | ModelRequest 上下文与 History | `AR-002`, `AR-010` |
 | 上下文容量与自动压缩 | `AR-011`, `AR-013` |
 | 工具批次与持续执行 | `AR-004`, `AR-008`, `AR-009` |
-| 请求期限与终止 | `AR-004`, `AR-006` |
+| 请求期限、重试与终止 | `AR-004`, `AR-006`, `AR-015` |
 | Trace 生命周期、实时观察与转换 | `AR-005`, `AR-006`, `AR-007`, `AR-012` |
 | 真实仓库运行闭环 | `AR-001`, `AR-003`；仓库边界另见 `bounded-repository-access` |
 

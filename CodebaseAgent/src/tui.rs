@@ -1572,6 +1572,16 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         TraceEvent::ModelWaitThresholdReached { threshold_millis } => {
             format!("model still running · {threshold_millis} ms")
         }
+        TraceEvent::ModelRetryScheduled {
+            failed_attempt,
+            kind,
+            delay_millis,
+        } => {
+            format!("model attempt {failed_attempt} failed · {kind:?}; retry in {delay_millis} ms")
+        }
+        TraceEvent::ModelRetryStarted { attempt } => {
+            format!("model attempt {attempt} started")
+        }
         TraceEvent::ModelReturnedToolCalls { count } => {
             format!("model returned {count} tool call(s)")
         }

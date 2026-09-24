@@ -12,10 +12,10 @@ mod tools;
 pub use agent::{
     Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContextTokenSource,
     EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming, ModelRequestTimingError,
-    ObservationDeliveryError, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
-    RunObservation, RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId,
-    ThreadId, TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation,
-    TurnError, TurnFailureKind, TurnId,
+    ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError, RestoredContextState,
+    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver, SessionId,
+    SessionIdentity, SessionIdentityError, StepId, ThreadId, TokenContextPolicy, ToolOutcome,
+    TraceEvent, TraceRecord, TurnCancellation, TurnError, TurnFailureKind, TurnId,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,

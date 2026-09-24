@@ -193,6 +193,34 @@ pub struct ModelRequestTiming {
     deadline: Duration,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelRetryPolicy {
+    max_attempts: u8,
+    initial_backoff: Duration,
+}
+
+impl ModelRetryPolicy {
+    pub fn new(max_attempts: u8, initial_backoff: Duration) -> Result<Self, ModelRetryPolicyError> {
+        if max_attempts == 0 {
+            return Err(ModelRetryPolicyError::ZeroAttempts);
+        }
+        if initial_backoff.is_zero() {
+            return Err(ModelRetryPolicyError::ZeroBackoff);
+        }
+        Ok(Self {
+            max_attempts,
+            initial_backoff,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelRetryPolicyError {
+    ZeroAttempts,
+    ZeroBackoff,
+    MissingRequestTiming,
+}
+
 impl ModelRequestTiming {
     pub fn new(
         wait_notice_after: Duration,
@@ -393,6 +421,14 @@ pub enum TraceEvent {
     ModelWaitThresholdReached {
         threshold_millis: u64,
     },
+    ModelRetryScheduled {
+        failed_attempt: u8,
+        kind: ModelErrorKind,
+        delay_millis: u64,
+    },
+    ModelRetryStarted {
+        attempt: u8,
+    },
     ModelReturnedToolCalls {
         count: usize,
     },
@@ -578,6 +614,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     trace_records: Vec<TraceRecord>,
     run_observer: Option<Box<dyn RunObserver>>,
     model_request_timing: Option<ModelRequestTiming>,
+    model_retry_policy: Option<ModelRetryPolicy>,
     thread_store: Option<JsonlThreadStore>,
     compactor: C,
     token_anchor: Option<(TokenUsage, u64)>,
@@ -608,6 +645,7 @@ where
             trace_records: Vec::new(),
             run_observer: None,
             model_request_timing: None,
+            model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
@@ -640,6 +678,7 @@ where
             trace_records: Vec::new(),
             run_observer: None,
             model_request_timing: None,
+            model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
@@ -680,6 +719,7 @@ where
             trace_records: self.trace_records,
             run_observer: self.run_observer,
             model_request_timing: self.model_request_timing,
+            model_retry_policy: self.model_retry_policy,
             thread_store: self.thread_store,
             compactor,
             token_anchor: self.token_anchor,
@@ -690,6 +730,17 @@ where
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
         self.model_request_timing = Some(timing);
         self
+    }
+
+    pub fn with_model_retry_policy(
+        mut self,
+        policy: ModelRetryPolicy,
+    ) -> Result<Self, ModelRetryPolicyError> {
+        if self.model_request_timing.is_none() {
+            return Err(ModelRetryPolicyError::MissingRequestTiming);
+        }
+        self.model_retry_policy = Some(policy);
+        Ok(self)
     }
 
     pub fn with_run_observer(mut self, observer: impl RunObserver + 'static) -> Self {
@@ -1120,18 +1171,13 @@ where
             );
 
             let timing = self.model_request_timing;
+            let retry_policy = self.model_retry_policy;
             let model = &mut self.model;
             let identity = &self.identity;
             let next_event_sequence = &mut self.next_event_sequence;
             let trace_records = &mut self.trace_records;
             let run_observer = &mut self.run_observer;
-            let model_request = sample_model(model, request, timing, || {
-                let threshold_millis = timing
-                    .expect("a reached wait threshold requires timing configuration")
-                    .wait_notice_after()
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(u64::MAX);
+            let model_request = sample_model(model, request, timing, retry_policy, |event| {
                 record_trace_into(
                     identity,
                     next_event_sequence,
@@ -1139,7 +1185,7 @@ where
                     run_observer,
                     turn_id,
                     Some(step_id),
-                    TraceEvent::ModelWaitThresholdReached { threshold_millis },
+                    event,
                 );
             });
             let model_result = tokio::select! {
@@ -1629,34 +1675,85 @@ async fn sample_model<M: Model + Send>(
     model: &mut M,
     request: ModelRequest,
     timing: Option<ModelRequestTiming>,
-    on_wait_threshold: impl FnOnce(),
+    retry_policy: Option<ModelRetryPolicy>,
+    mut on_event: impl FnMut(TraceEvent),
 ) -> Result<ModelSample, ModelError> {
     let Some(timing) = timing else {
         return model.sample_with_usage(request).await;
     };
 
-    let sample = model.sample_with_usage(request);
-    tokio::pin!(sample);
-    let notice = tokio::time::sleep(timing.wait_notice_after());
-    tokio::pin!(notice);
+    let started = tokio::time::Instant::now();
+    let deadline = started + timing.deadline();
+    let notice_at = started + timing.wait_notice_after();
+    let mut notice_recorded = false;
+    let deadline_error = || {
+        ModelError::new(
+            ModelErrorKind::DeadlineExceeded,
+            format!(
+                "model request exceeded the {} ms harness deadline",
+                timing.deadline().as_millis()
+            ),
+        )
+    };
 
-    tokio::select! {
-        result = &mut sample => result,
-        () = &mut notice => {
-            on_wait_threshold();
-            let remaining = timing.deadline() - timing.wait_notice_after();
-            match tokio::time::timeout(remaining, &mut sample).await {
-                Ok(result) => result,
-                Err(_) => {
-                    let deadline_millis = timing.deadline().as_millis();
-                    Err(ModelError::new(
-                        ModelErrorKind::DeadlineExceeded,
-                        format!("model request exceeded the {deadline_millis} ms harness deadline"),
-                    ))
+    let max_attempts = retry_policy.map_or(1, |policy| policy.max_attempts);
+    for attempt in 1..=max_attempts {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        if attempt > 1 {
+            on_event(TraceEvent::ModelRetryStarted { attempt });
+        }
+        let sample = model.sample_with_usage(request.clone());
+        tokio::pin!(sample);
+        let result = loop {
+            tokio::select! {
+                biased;
+                result = &mut sample => break result,
+                () = tokio::time::sleep_until(deadline) => return Err(deadline_error()),
+                () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
+                    notice_recorded = true;
+                    on_event(TraceEvent::ModelWaitThresholdReached {
+                        threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
+                    });
                 }
             }
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        match result {
+            Ok(sample) => return Ok(sample),
+            Err(error) if error.is_retryable() && attempt < max_attempts => {
+                let policy = retry_policy.expect("retry attempts require a retry policy");
+                let delay = policy
+                    .initial_backoff
+                    .saturating_mul(1_u32 << (attempt - 1).min(31));
+                let delay_millis = delay.as_millis().try_into().unwrap_or(u64::MAX);
+                on_event(TraceEvent::ModelRetryScheduled {
+                    failed_attempt: attempt,
+                    kind: error.kind(),
+                    delay_millis,
+                });
+                let backoff_end = tokio::time::Instant::now() + delay;
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = tokio::time::sleep_until(deadline) => return Err(deadline_error()),
+                        () = tokio::time::sleep_until(backoff_end) => break,
+                        () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
+                            notice_recorded = true;
+                            on_event(TraceEvent::ModelWaitThresholdReached {
+                                threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
+                            });
+                        }
+                    }
+                }
+            }
+            Err(error) => return Err(error),
         }
     }
+    unreachable!("bounded model attempts always return a response or error")
 }
 
 #[cfg(test)]
@@ -1664,12 +1761,12 @@ mod tests {
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Agent, AgentLimits, ContextTokenSource, HistoryOperation, RestoredContextState,
-        RestoredConversationEntry, SessionIdentity, TokenContextPolicy, TraceEvent,
-        TurnCancellation, TurnError, TurnFailureKind,
+        Agent, AgentLimits, ContextTokenSource, HistoryOperation, ModelRequestTiming,
+        ModelRetryPolicy, RestoredContextState, RestoredConversationEntry, SessionIdentity,
+        TokenContextPolicy, TraceEvent, TurnCancellation, TurnError, TurnFailureKind,
     };
     use crate::compaction::NoCompactor;
     use crate::history::{
@@ -1794,6 +1891,7 @@ mod tests {
             trace_records: Vec::new(),
             run_observer: None,
             model_request_timing: None,
+            model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
@@ -1854,6 +1952,7 @@ mod tests {
             trace_records: Vec::new(),
             run_observer: None,
             model_request_timing: None,
+            model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
             token_anchor: None,
@@ -1900,6 +1999,11 @@ mod tests {
             AgentLimits::new(1, 1024 * 1024).unwrap(),
             SessionIdentity::new("test-thread", "test-session").unwrap(),
         )
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_secs(5), Duration::from_secs(20)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(3, Duration::from_secs(1)).unwrap())
+        .unwrap()
         .with_thread_store(failing_thread_store(2))
         .unwrap();
 
@@ -1913,6 +2017,12 @@ mod tests {
             Some(crate::history::HistoryEntry::UserMessage(content)) if content == "question"
         ));
         assert!(agent.tool_executor.received_invocations().is_empty());
+        assert!(
+            !agent
+                .trace_records
+                .iter()
+                .any(|record| matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
+        );
         assert_eq!(
             agent.run_turn("must not continue").await,
             Err(TurnError::SessionUnavailableAfterPersistenceFailure)

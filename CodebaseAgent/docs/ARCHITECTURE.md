@@ -26,7 +26,7 @@
 - `compaction` 提供 Compactor 契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本。Agent 仍独占 replacement 校验、checkpoint 持久化和运行态 History 替换顺序；
 - `src/compaction.rs` 只定义 replacement history 生成契约；容量判断、有效缩减校验、失败终态与是否继续原 Turn 仍由 Agent 拥有，不引入第二套 History 或通用 ContextManager；
 - 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
-- 单次模型请求总期限和等待观察阈值；阈值事件不负责判断 Provider 传输是否存活；
+- 同一 Step 的模型采样总期限、等待观察阈值和有界重试；Agent 复用请求快照并决定是否再尝试，Model adapter 只报告故障类别及临时性；阈值事件不负责判断 Provider 传输是否存活；
 - 接受工具意图后生成内部 CallId；
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
 - 调用模型、工具和历史能力的顺序。
