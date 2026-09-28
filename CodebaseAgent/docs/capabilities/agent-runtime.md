@@ -151,7 +151,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
-- tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
+- tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 ### AR-015: Model retry stays within one Step and one deadline
 
