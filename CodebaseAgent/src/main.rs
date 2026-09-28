@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
     JsonlThreadStore, ModelCompactor, ModelRequestTiming, ModelRetryPolicy, RepositoryBinding,
-    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent,
-    TraceRecord, TurnError,
+    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolExecutionRuntime, ToolRegistry,
+    TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
@@ -214,6 +214,11 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
     let mut active: Option<(JsonlThreadStore, PathBuf)> = None;
     let mut initial_question = None;
     let mut initial_status = None;
+    let tool_runtime = ToolExecutionRuntime::new(
+        execution_limits(arguments.debug_compact)
+            .max_parallel_tool_calls()
+            .max(2),
+    );
 
     loop {
         let outcome = if let Some((store, path)) = active.take() {
@@ -232,6 +237,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
                 .expect("managed lifecycle identity must be valid");
             let (observer, receiver) = tui::observation_channel();
             let agent = Agent::with_tool_executor(model, tools, limits, identity)
+                .with_tool_execution_runtime(tool_runtime.clone())
                 .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
                 .expect("the fixed auto-compaction threshold must be valid")
                 .with_model_request_timing(timing)

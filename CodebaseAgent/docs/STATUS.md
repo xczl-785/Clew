@@ -26,25 +26,25 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `active / practice-0005-m1` |
-| Active | 0005-M1：调度实现已有回归；学习复核发现执行生命周期与容量作用域缺口，尚不收口 |
-| Recommended action | 先明确一次性工具取消的结束保证、遗留任务所有者及跨会话容量边界，再修正与验证；不直接进入 M2 |
+| Active | 0005-M1：补齐取消后的执行监督与跨会话容量，完成回归后提交推送 |
+| Recommended action | 完成生命周期补充的验证与推送，然后进入 M2 能力门禁专项验收 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 0005-M2 能力门禁专项验收，随后 M3 持久恢复、观察面与联合 TUI 验收 |
 | Exit condition | gate 证明真实重叠、补位、上限、乱序完成/有序历史及取消部分完成；串行回归通过；学习者能解释结果槽与提交边界 |
-| Open decision | 取消后的实际工作如何受监督并完成清理；实际容量是否跨 Agent/会话共享；同步阻塞 I/O 的取消保证。当前实现不能代表这些语义已经充分确认 |
+| Open decision | 本切片无新增阻塞决定；同步阻塞 I/O 不提供立即终止保证，强制进程隔离不在本次范围 |
 
 ## Active
 
-### M1 复核发现：执行生命周期需重新审视
+### M1 复核补充：执行生命周期
 
-学习者明确质疑当前取消语义与 Codex OneShot/Interactive 的差异。本轮仅静态核对并记录问题，尚未改变运行时代码或采用新的控制方案。
+学习者已理解问题并要求先提交推送现状、补齐生命周期缺口后再次推送，再进入 M2。原实现检查点为 `99ff695`，已推送。
 
 - 当前正常路径为启动工作线程并在 Agent 内部 await 一次性结果通道；不向模型返回任务句柄，也没有后续轮询工具。取消令牌确实传入工具，工具在检查点协作退出；同步 fs::read/read_dir 等底层操作不能因此承诺立即停止。
-- 取消收尾丢弃结果接收端，ToolRunner 没有保存 JoinHandle 或逐任务清理记录。遗留工作仅通过自己持有的许可继续占用旧计数，迟到结果被丢弃；这证明结果隔离与局部容量约束，不等于完整执行监督。
-- 静态可见的作用域缺口：ToolRunner 在每个 Agent 构造时重新创建；托管 TUI 的 /new 或会话切换销毁旧 Agent 并创建新 Agent。若旧工作仍未结束，它不计入新 Runner 的容量。现有容量测试只覆盖同一个 Agent 的多个 Turn，不能据此宣称跨会话总工作量有界。
-- 学习者把并发上限理解为包含旧工作的总上限；当前 max_parallel_tool_calls 仅约束本批次，实际容量为 max(2, N)。两种含义需要明确，不把当前兼容策略当成已经复核的业务要求。
+- `ToolExecutionRuntime` 的监督线程持有工作句柄和许可，正常退出或 panic 后 join，再释放容量和投递结果。取消后仍持有工作；迟到结果仅更新清理计数，不修改历史。
+- 托管 TUI 在会话循环外持有共享执行域，替换 Agent 不再重置容量。库用户通过 `with_tool_execution_runtime` 在第一次 Turn 前注入同一实例。
+- 批次上限与实际容量分别命名和约束。默认实际容量保留 max(2, N) 的兼容配置，显式 Runtime 可设为 1；跨会话测试用容量 1 证明取消后的旧工作确实阻止新工作，退出后才可再次准入。
 
-证据：`src/tools/mod.rs::ToolRunner::start`、`src/agent/tool_batch.rs::run_tool_batch`、`src/repository/mod.rs::read_text`、`src/main.rs::run_managed_tui`、`src/tui.rs::run`。后续应先处理一次性工具的取消与资源所有权，不以新增模型可见后台任务句柄代替该问题。
+证据：`src/tools/execution.rs`、`src/main.rs::run_managed_tui`、`tests/tool_execution_lifecycle.rs`。工具仍为一次性结果接口，不新增模型可见后台句柄或轮询工具。
 
 ### 已完成实现与验证范围
 
@@ -57,7 +57,8 @@ M1 复用独立 ToolJob，以 Agent 私有阶段收集并提交结果。底层�
 M1 验证（2026-09-28）：
 
 - `cargo test --offline --test parallel_tool_scheduling`：6 项通过，覆盖真实重叠、补位、普通失败、完成/历史顺序、取消前后补位、上限 1/2/3 及基本独占队首；测试以 gate 控制顺序，10 秒仅为死锁看门狗。
-- `cargo test --offline --lib tools::runner_tests`：4 项通过，覆盖本地能力声明、实际许可释放与遗留工作双向互斥。
+- `cargo test --offline --lib tools::runner_tests`：6 项通过，覆盖本地能力声明、实际许可释放、遗留工作双向互斥、panic 回收和最后一个 Runtime 句柄释放后的清理。
+- `cargo test --offline --test tool_execution_lifecycle`：跨 Agent 替换保留容量、迟到结果隔离及退出后重新准入通过。初次测试因缺少共享 Runtime API 失败，补齐实现后通过。
 - `cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks`：离线回归通过；未将跳过的 Windows 符号链接权限用例标为通过。
 - `cargo fmt --check`、`git diff --check` 通过；未调用真实 Provider 或执行 TUI 手动验收。
 

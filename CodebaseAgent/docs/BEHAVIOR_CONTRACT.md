@@ -78,6 +78,8 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 - 调度或历史一致性致命错误停止批次继续推进，不伪装为普通工具失败；持久化失败遵循现有 Session fail-stop。已提交事实不回滚。
 - 当前批次调度许可与底层实际执行容量是两种边界。中止等待不能释放尚未退出的底层工作的实际容量，也不能让新的 Exclusive 与该工作重叠；不得用无界线程或无限等待绕过容量限制。资源具体配置在实现切片内说明，并保留现有取消后可开新 Turn、容量耗尽则新 Call 明确失败的要求。
 
+- 托管应用切换会话或替换 Agent 时必须保留同一执行域；仍运行的旧工作继续参与容量和互斥判断。取消请求、结束等待和实际退出是不同事实。执行层持续持有工作并确认退出后回收资源；同步阻塞操作没有立即终止保证。执行层的清理诊断不成为新的模型工具结果，也不改变已提交 Output。
+
 取消结果分类见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#parallel-batch-cancellation--practice-0005)；内存结果与持久事实的边界见 [持久恢复契约](PERSISTENCE_CONTRACT.md#parallel-result-durability--practice-0005)。
 
 ## Completion and failure

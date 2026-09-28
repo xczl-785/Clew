@@ -10,7 +10,7 @@ use crate::model::{
 use crate::thread_store::{
     JsonlThreadStore, PersistedCall, ThreadDisplayEntry, ThreadEvent, ThreadStoreError,
 };
-use crate::tools::{NoTools, ToolExecutor, ToolRunner};
+use crate::tools::{NoTools, ToolExecutionRuntime, ToolExecutor};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -613,7 +613,7 @@ impl From<HistoryError> for TurnError {
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     model: M,
     tool_executor: T,
-    tool_runner: ToolRunner,
+    tool_runner: ToolExecutionRuntime,
     history: InMemoryHistory,
     limits: AgentLimits,
     next_call_id: u64,
@@ -644,7 +644,7 @@ where
         Self {
             model,
             tool_executor: NoTools,
-            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
+            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -677,7 +677,7 @@ where
         Self {
             model,
             tool_executor,
-            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
+            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -702,6 +702,16 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
+    /// Bind a shared execution owner before running this Agent.
+    pub fn with_tool_execution_runtime(mut self, runtime: ToolExecutionRuntime) -> Self {
+        assert_eq!(
+            self.next_turn_id, 1,
+            "bind the execution runtime before starting any Turn"
+        );
+        self.tool_runner = runtime;
+        self
+    }
+
     pub fn with_auto_compactor<C2: Compactor>(
         self,
         compactor: C2,
@@ -1793,7 +1803,7 @@ mod tests {
     use crate::model::{Model, ModelError, ModelRequest, ModelResponse, ToolCallIntent};
     use crate::repository::RepositoryBinding;
     use crate::thread_store::JsonlThreadStore;
-    use crate::tools::{ScriptedTool, ToolResult, ToolRunner};
+    use crate::tools::{ScriptedTool, ToolExecutionRuntime, ToolResult};
 
     struct OneResponseModel(Option<ModelResponse>);
 
@@ -1899,7 +1909,7 @@ mod tests {
         let agent = Agent {
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
-            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
+            tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
             history,
             limits,
             next_call_id: 1,
@@ -1960,7 +1970,7 @@ mod tests {
         let mut agent = Agent {
             model,
             tool_executor: tool,
-            tool_runner: ToolRunner::new(1),
+            tool_runner: ToolExecutionRuntime::new(1),
             history,
             limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
             next_call_id: 1,

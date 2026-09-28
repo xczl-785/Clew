@@ -147,10 +147,11 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-014: Cooperative cancellation stops at fact boundaries
 
-每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在独立只读任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行层限制实际工作容量为 max(2, 配置并发上限)，遗留工作持续占用容量；耗尽时新 Call 得到 `ToolExecutionCapacityExceeded`，遗留工作导致互斥冲突时得到 `ToolExecutionConflict`，均不无限等待。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
+每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在独立只读任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行域默认实际容量为 max(2, 配置并发上限)，也可注入显式容量的共享 `ToolExecutionRuntime`；托管 TUI 跨会话共享它。监督线程持有任务并 join 确认退出后释放容量，snapshot 提供运行、取消请求、清理完成、迟到结果和 panic 计数。耗尽时新 Call 得到 `ToolExecutionCapacityExceeded`，互斥冲突时得到 `ToolExecutionConflict`，均不无限等待。同步阻塞 I/O 不保证立即终止；取消不会撤销已提交事实，也不新增模型轮询接口。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
+- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`, `Agent::with_tool_execution_runtime`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/execution.rs` — `ToolExecutionRuntime`, `supervise_workers`; `src/main.rs` — `run_managed_tui`
+- tests: `tests/tool_execution_lifecycle.rs` — `cancelled_worker_remains_owned_across_agent_replacement_until_joined`; `src/tools/mod.rs` — `panicked_worker_is_joined_and_capacity_is_reusable`, `supervision_outlives_the_last_runtime_handle`
 - tests: `tests/parallel_tool_scheduling.rs` — `cancellation_after_b_completion_preserves_b_and_does_not_start_c`, `cancellation_after_refill_closes_c_as_started_not_skipped`; `src/tools/mod.rs` — `dropping_a_receiver_does_not_release_worker_exclusivity`, `exclusive_cannot_bypass_unfinished_shared_work`
 - tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 

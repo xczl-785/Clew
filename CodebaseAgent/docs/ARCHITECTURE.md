@@ -64,7 +64,11 @@
 
 文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。实践 0004 的执行边界须能向 Agent 报告真实完成或调用中止；若中止后底层只读工作仍可能运行，执行层负责保持该工作的隔离、生命周期归属和有限执行容量，不得让晚到结果改写 Agent 已提交的 Output。新 Turn 不因遗留工作未退出而被拒绝；容量耗尽时新工具调用须及时报告稳定失败。具体中断手段按工具能力选择，不把一种底层机制伪装为所有工具的终止保证。
 
-ToolRunner 的实际工作容量是 max(2, 配置并发上限)，包含取消后尚未退出的遗留工作；Agent 的批次在途上限单独限制当前调度。工作线程持有 RAII 执行许可，退出时释放，丢弃结果接收端不释放许可。短时 Mutex 只保护实际数量和独占状态，不跨工具执行或 await 持有。遗留工作阻止独占准入时返回 ToolExecutionConflict，不等待未知期限，也不让新调用绕过互斥。完整契约见 BEHAVIOR_CONTRACT 的并行调度条款。
+`tools/execution.rs::ToolExecutionRuntime` 拥有一个执行域。应用组合根创建它，托管 TUI 在会话循环之外持有它，每个新 Agent 注入同一实例的 clone，因此 /new 和切换会话不会清空旧工作的占用。独立 Agent 默认创建自己的执行域，容量为 max(2, 批次上限)；显式注入时容量由 Runtime::new 指定，批次上限仍单独生效。库调用者若需要跨 Agent 总量限制，必须共享该实例。
+
+监督线程持有工作注册表、JoinHandle、结果发送端及 RAII 执行许可。工作启动前先完成注册；正常返回和 panic 都通知监督线程，由其 join 确认退出，释放许可后才投递一次性结果。取消仅结束 Agent 的等待，不转移线程所有权；迟到结果投递失败记入有限累计计数，不能改写 History。snapshot 区分尚未退出、已请求取消、已完成、迟到结果及 panic，不保存无界结果日志，也不向模型开放轮询工具。最后一个 Runtime 句柄释放后，已有工作持有的通知端让监督线程继续清理，所有工作退出且所有发送端释放后监督循环自行结束；应用进程退出不等待无限阻塞的系统调用。
+
+短时 Mutex 只保护计数、取消令牌和独占状态，不跨工具执行或 join/await 持有。遗留工作阻止独占准入时返回 ToolExecutionConflict，容量不足返回 ToolExecutionCapacityExceeded。取消是协作式的，同步阻塞 I/O 无法保证立即退出。完整契约见 BEHAVIOR_CONTRACT 的并行调度条款。
 
 递归查找、过滤、分页顺序与单次输出裁剪属于工具层；`src/tools/find_files.rs` 实现文件发现。Harness 通过 `ToolExecutor::specifications` 获取当次模型可见定义，通过 `execute(name, arguments)` 调用并原样记录 ToolResult；不识别具体工具名、分页字段或文件查询语义。工具使用建议保存在 ToolSpec 中，不写进通用循环。替换整套工具时，在组合入口注入新的 ToolExecutor，并保持仓库绑定及安全契约；无需修改 Turn/Step 与 Call/Output 流程。回归证据见 `tests/model_tool_specs.rs` 的替换工具测试。
 

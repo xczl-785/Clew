@@ -41,6 +41,6 @@ pub use thread_store::{
     ThreadStoreError,
 };
 pub use tools::{
-    NoTools, ScriptedTool, ToolConcurrency, ToolExecutor, ToolInvocation, ToolJob, ToolRegistry,
-    ToolResult, ToolSpec,
+    NoTools, ScriptedTool, ToolConcurrency, ToolExecutionRuntime, ToolExecutionSnapshot,
+    ToolExecutor, ToolInvocation, ToolJob, ToolRegistry, ToolResult, ToolSpec,
 };

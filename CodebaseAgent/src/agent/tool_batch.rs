@@ -158,7 +158,7 @@ where
         }
 
         // Dropping receivers isolates late results, not the actual workers.
-        // Their execution permits stay owned by ToolRunner's worker closures.
+        // Their handles and permits remain with the execution supervisor until join.
         drop(running);
         for (call, state) in calls.iter().zip(&mut states) {
             self.commit_batch_slot(turn_id, step_id, call, state)?;

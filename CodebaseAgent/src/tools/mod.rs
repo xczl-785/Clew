@@ -1,7 +1,5 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use tokio::sync::oneshot;
 
 use crate::TurnCancellation;
 
@@ -10,7 +8,9 @@ use serde_json::{Value, json};
 
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
+mod execution;
 mod find_files;
+pub use execution::{ToolExecutionRuntime, ToolExecutionSnapshot};
 
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
 const MAXIMUM_READ_LINES: usize = 200;
@@ -120,92 +120,6 @@ pub trait ToolExecutor {
 
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
         None
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ToolRunner {
-    state: Arc<Mutex<ExecutionState>>,
-    capacity: usize,
-}
-
-#[derive(Default)]
-struct ExecutionState {
-    running: usize,
-    exclusive: bool,
-}
-
-struct ExecutionPermit {
-    state: Arc<Mutex<ExecutionState>>,
-    concurrency: ToolConcurrency,
-}
-
-impl Drop for ExecutionPermit {
-    fn drop(&mut self) {
-        let mut state = self.state.lock().expect("execution state lock poisoned");
-        state.running -= 1;
-        if self.concurrency == ToolConcurrency::Exclusive {
-            state.exclusive = false;
-        }
-    }
-}
-
-impl ToolRunner {
-    pub(crate) fn new(parallel_limit: usize) -> Self {
-        Self {
-            state: Arc::new(Mutex::new(ExecutionState::default())),
-            // Keep the existing serial allowance for one orphaned worker.
-            // Larger batches share their finite capacity with orphaned work.
-            capacity: parallel_limit.max(2),
-        }
-    }
-
-    pub(crate) fn start<T: ToolExecutor>(
-        &self,
-        executor: &mut T,
-        tool_name: &str,
-        arguments: &str,
-        concurrency: ToolConcurrency,
-        cancellation: TurnCancellation,
-    ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
-        {
-            let mut state = self.state.lock().expect("execution state lock poisoned");
-            if state.running >= self.capacity {
-                return Err(failure(
-                    "ToolExecutionCapacityExceeded",
-                    "tool execution capacity is exhausted",
-                ));
-            }
-            if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.running != 0)
-            {
-                return Err(failure(
-                    "ToolExecutionConflict",
-                    "unfinished tool work prevents safe admission",
-                ));
-            }
-            state.running += 1;
-            state.exclusive = concurrency == ToolConcurrency::Exclusive;
-        }
-        let permit = ExecutionPermit {
-            state: self.state.clone(),
-            concurrency,
-        };
-        let job = executor.prepare(tool_name, arguments);
-        let (sender, receiver) = oneshot::channel();
-        let spawn = std::thread::Builder::new()
-            .name("codebase-agent-tool".to_owned())
-            .spawn(move || {
-                let result = job(cancellation);
-                drop(permit);
-                let _ = sender.send(result);
-            });
-        if spawn.is_err() {
-            return Err(failure(
-                "ToolWorkerStartFailed",
-                "tool worker could not be started",
-            ));
-        }
-        Ok(receiver)
     }
 }
 
@@ -818,6 +732,63 @@ impl ToolExecutor for NoTools {
 mod runner_tests {
     use super::*;
 
+    struct PanickingTool;
+
+    impl ToolExecutor for PanickingTool {
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            Box::new(|_| panic!("test worker panic"))
+        }
+    }
+
+    #[tokio::test]
+    async fn panicked_worker_is_joined_and_capacity_is_reusable() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let result = runtime
+            .start(
+                &mut PanickingTool,
+                "panic",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        assert!(result.content().contains("ToolWorkerPanicked"));
+        assert_eq!(runtime.snapshot().panicked, 1);
+        assert_eq!(runtime.snapshot().running, 0);
+        let result = runtime
+            .start(
+                &mut ScriptedTool::respond_with(ToolResult::success("next")),
+                "next",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        assert_eq!(result.content(), "next");
+    }
+
+    #[tokio::test]
+    async fn supervision_outlives_the_last_runtime_handle() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let (release, held) = std::sync::mpsc::channel();
+        let result = runtime
+            .start(
+                &mut HeldTool(Some(held)),
+                "held",
+                "{}",
+                ToolConcurrency::Shared,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        drop(runtime);
+        release.send(()).unwrap();
+        assert_eq!(result.await.unwrap().content(), "released");
+    }
+
     #[test]
     fn concurrency_is_local_opt_in_and_repository_tools_declare_shared() {
         assert_eq!(
@@ -848,7 +819,7 @@ mod runner_tests {
 
     #[tokio::test]
     async fn dropping_a_receiver_does_not_release_worker_exclusivity() {
-        let runner = ToolRunner::new(3);
+        let runner = ToolExecutionRuntime::new(3);
         let (release, held) = std::sync::mpsc::channel();
         let receiver = runner
             .start(
@@ -877,7 +848,7 @@ mod runner_tests {
 
     #[tokio::test]
     async fn exclusive_cannot_bypass_unfinished_shared_work() {
-        let runner = ToolRunner::new(3);
+        let runner = ToolExecutionRuntime::new(3);
         let (release, held) = std::sync::mpsc::channel();
         let receiver = runner
             .start(
@@ -918,7 +889,7 @@ mod runner_tests {
 
     #[tokio::test]
     async fn completed_worker_releases_its_capacity_before_delivering_result() {
-        let runner = ToolRunner::new(1);
+        let runner = ToolExecutionRuntime::new(1);
         let mut tool = ScriptedTool::respond_with(ToolResult::success("done"));
         let result = runner
             .start(
@@ -932,6 +903,6 @@ mod runner_tests {
             .await
             .unwrap();
         assert_eq!(result.content(), "done");
-        assert_eq!(runner.state.lock().unwrap().running, 0);
+        assert_eq!(runner.snapshot().running, 0);
     }
 }
