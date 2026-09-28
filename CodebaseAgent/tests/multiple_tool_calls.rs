@@ -116,8 +116,10 @@ fn validates_context_and_parallel_limits_explicitly() {
         Err(AgentLimitsError::ZeroParallelToolCallLimit)
     );
     assert_eq!(
-        AgentLimits::new(2, 1024 * 1024),
-        Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 })
+        AgentLimits::new(2, 1024 * 1024)
+            .unwrap()
+            .max_parallel_tool_calls(),
+        2
     );
     assert_eq!(
         AgentLimits::new(1, 0),

@@ -25,17 +25,43 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `closed / practice-0004-headless` |
-| Active | 无；0004 无界面验收与文档收尾完成 |
-| Recommended action | 本对话结束；0005 在下一对话明确启动，届时将延期的 0004 TUI 手动验收纳入 0005 联合验收 |
+| State | `active / practice-0005-m1` |
+| Active | 0005-M1：调度实现已有回归；学习复核发现执行生命周期与容量作用域缺口，尚不收口 |
+| Recommended action | 先明确一次性工具取消的结束保证、遗留任务所有者及跨会话容量边界，再修正与验证；不直接进入 M2 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 学习区正式实践 0005：有界并行工具调度；本对话不启动 |
-| Exit condition | 本轮 Agent 负责的无界面验证与收尾已完成，证据见下方阶段记录 |
-| Open decision | 无；学习者已决定本轮不做 TUI 手动测试，随 0005 一起验收 |
+| Downstream target | 0005-M2 能力门禁专项验收，随后 M3 持久恢复、观察面与联合 TUI 验收 |
+| Exit condition | gate 证明真实重叠、补位、上限、乱序完成/有序历史及取消部分完成；串行回归通过；学习者能解释结果槽与提交边界 |
+| Open decision | 取消后的实际工作如何受监督并完成清理；实际容量是否跨 Agent/会话共享；同步阻塞 I/O 的取消保证。当前实现不能代表这些语义已经充分确认 |
 
 ## Active
 
-当前无活动实现切片。0004-E 已并入阶段验收，不再作为独立开发切片；0004-D 保持有条件延期，不阻塞阶段关闭。学习者已完成既有控制语义复核，本轮仅增强测试证据和整理文档，没有新增运行时行为。0005 留到下一对话。
+### M1 复核发现：执行生命周期需重新审视
+
+学习者明确质疑当前取消语义与 Codex OneShot/Interactive 的差异。本轮仅静态核对并记录问题，尚未改变运行时代码或采用新的控制方案。
+
+- 当前正常路径为启动工作线程并在 Agent 内部 await 一次性结果通道；不向模型返回任务句柄，也没有后续轮询工具。取消令牌确实传入工具，工具在检查点协作退出；同步 fs::read/read_dir 等底层操作不能因此承诺立即停止。
+- 取消收尾丢弃结果接收端，ToolRunner 没有保存 JoinHandle 或逐任务清理记录。遗留工作仅通过自己持有的许可继续占用旧计数，迟到结果被丢弃；这证明结果隔离与局部容量约束，不等于完整执行监督。
+- 静态可见的作用域缺口：ToolRunner 在每个 Agent 构造时重新创建；托管 TUI 的 /new 或会话切换销毁旧 Agent 并创建新 Agent。若旧工作仍未结束，它不计入新 Runner 的容量。现有容量测试只覆盖同一个 Agent 的多个 Turn，不能据此宣称跨会话总工作量有界。
+- 学习者把并发上限理解为包含旧工作的总上限；当前 max_parallel_tool_calls 仅约束本批次，实际容量为 max(2, N)。两种含义需要明确，不把当前兼容策略当成已经复核的业务要求。
+
+证据：`src/tools/mod.rs::ToolRunner::start`、`src/agent/tool_batch.rs::run_tool_batch`、`src/repository/mod.rs::read_text`、`src/main.rs::run_managed_tui`、`src/tui.rs::run`。后续应先处理一次性工具的取消与资源所有权，不以新增模型可见后台任务句柄代替该问题。
+
+### 已完成实现与验证范围
+
+学习者已在本对话表达并复核取消当前 Turn、保留真实结果、区分运行中和未启动调用、有序提交及取消后不再采样的语义，并要求继续。M0 已据此形成契约和预期失败证据，当前推进 M1。范围为现有四个只读工具的并行调度；不增加业务工具、工具自动重试或 Subagent。0004-E 已并入既有验收，0004-D 仍有条件延期。
+
+M0 场景与写回计划见 [实践计划](PRACTICE_PLAN.md#0005-m0-契约准备)。新测试初次运行时，串行 gate 基线通过，三个并行场景因 UnsupportedParallelToolCallLimit 预期失败；该失败只证明配置尚未放开，不冒充调度路径已经验证。既有离线回归（排除新增预期失败及 Windows 符号链接权限用例）通过。
+
+M1 复用独立 ToolJob，以 Agent 私有阶段收集并提交结果。底层实际容量采用 max(2, 配置并发上限)，遗留工作持续占用容量；批次上限仍单独约束当前调用。上限 1 保留逐项提交，较大上限整批收集后按序提交；崩溃仅恢复已持久事实。最小能力声明随 M1 引入，未声明默认 Exclusive，避免自动并行不明工具；完整能力门禁矩阵留在 M2。CLI/TUI 默认上限暂保持 1，后续 M3 装配与观察面验收再处理。
+
+M1 验证（2026-09-28）：
+
+- `cargo test --offline --test parallel_tool_scheduling`：6 项通过，覆盖真实重叠、补位、普通失败、完成/历史顺序、取消前后补位、上限 1/2/3 及基本独占队首；测试以 gate 控制顺序，10 秒仅为死锁看门狗。
+- `cargo test --offline --lib tools::runner_tests`：4 项通过，覆盖本地能力声明、实际许可释放与遗留工作双向互斥。
+- `cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks`：离线回归通过；未将跳过的 Windows 符号链接权限用例标为通过。
+- `cargo fmt --check`、`git diff --check` 通过；未调用真实 Provider 或执行 TUI 手动验收。
+
+证据入口：`src/agent/tool_batch.rs`、`tests/parallel_tool_scheduling.rs`，已实现能力见 [agent-runtime](capabilities/agent-runtime.md#ar-009-tool-batches-have-bounded-concurrency-and-ordered-history)。M2 还需补齐同名/异名调用和注册能力组合矩阵；M3 还需并行批次持久化/恢复、完整等待/准入观察事件及用户界面联合验收，不能以串行回归替代这些证据。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -54,7 +80,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 学习者明确决定本轮暂不执行 TUI 手动测试，待 0005 一起验收。0004 的无界面验收与关闭结论保留，不将手动测试标为通过，也不以它作为 0005 开始前的门禁。
 
-启动条件与去向：下一对话明确启动 0005 后，将本项纳入其验收计划，在 0005 实现就绪后的 TUI 走查中由学习者执行。
+启动条件已满足：0005 已明确启动，本项已纳入其联合验收计划；在 0005 实现就绪后的 TUI 走查中由学习者执行，当前仍未验收。
 
 验收范围：正常提问；模型等待及工具执行附近按 `Esc` 取消；重复取消；已完成结果保留且无迟到回答或重复 Output；取消后新问题正常运行；恢复已取消会话不重放旧任务；运行中 `Ctrl+C` 退出后按中断恢复。与 0005 并行工具的部分完成场景合并观察，精确竞争边界仍以确定性测试为证，不要求手工抢时机。压缩展示可按需要附加走查，不新增真实 Provider 压缩探针门禁。
 

@@ -312,6 +312,10 @@ struct QueuedHeldTools {
 }
 
 impl ToolExecutor for QueuedHeldTools {
+    fn concurrency(&self, _tool_name: &str) -> codebase_agent::ToolConcurrency {
+        codebase_agent::ToolConcurrency::Shared
+    }
+
     fn prepare(&mut self, _tool_name: &str, _arguments: &str) -> codebase_agent::ToolJob {
         let started = self.started.clone();
         let release = self

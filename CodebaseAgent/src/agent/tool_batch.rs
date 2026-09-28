@@ -1,0 +1,231 @@
+//! Private Agent stage: workers return results; only Agent changes history.
+
+use super::*;
+use crate::tools::{ToolConcurrency, ToolResult};
+use futures::FutureExt;
+use futures::stream::{FuturesUnordered, StreamExt};
+use tokio::sync::oneshot;
+
+enum CallState {
+    Waiting,
+    Running,
+    Finished(ToolResult),
+    Recorded,
+}
+
+async fn receive_result(
+    index: usize,
+    receiver: oneshot::Receiver<ToolResult>,
+) -> (usize, ToolResult) {
+    let result = receiver
+        .await
+        .unwrap_or_else(|_| ToolResult::failure("tool worker ended without a result"));
+    (index, result)
+}
+
+impl<M, T, C> Agent<M, T, C>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+{
+    pub(super) async fn run_tool_batch(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        calls: &[FunctionCall],
+        cancellation: &TurnCancellation,
+    ) -> Result<(), TurnError> {
+        let limit = self.limits.max_parallel_tool_calls();
+        let capabilities: Vec<_> = calls
+            .iter()
+            .map(|call| self.tool_executor.concurrency(call.tool_name()))
+            .collect();
+        let mut states: Vec<_> = calls.iter().map(|_| CallState::Waiting).collect();
+        let mut running = FuturesUnordered::new();
+        let mut next = 0;
+
+        loop {
+            if cancellation.is_cancelled() {
+                // Collect every already available real result before classifying
+                // unfinished calls. Never wait here for a worker to exit.
+                while let Some(Some((index, result))) = running.next().now_or_never() {
+                    self.accept_batch_result(turn_id, step_id, &calls[index], &result);
+                    states[index] = CallState::Finished(result);
+                }
+                for (index, state) in states.iter_mut().enumerate() {
+                    let call_id = calls[index].id();
+                    let result = match state {
+                        CallState::Waiting => {
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolSkipped { call_id },
+                            );
+                            ToolResult::failure(CANCELLED_TOOL_OUTPUT)
+                        }
+                        CallState::Running => {
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolAborted { call_id },
+                            );
+                            ToolResult::failure(ABORTED_TOOL_OUTPUT)
+                        }
+                        CallState::Finished(_) | CallState::Recorded => continue,
+                    };
+                    self.observe_batch_output(turn_id, step_id, call_id, &result);
+                    *state = CallState::Finished(result);
+                }
+                break;
+            }
+
+            while next < calls.len() && running.len() < limit && !cancellation.is_cancelled() {
+                let exclusive_running = states.iter().enumerate().any(|(index, state)| {
+                    matches!(state, CallState::Running)
+                        && capabilities[index] == ToolConcurrency::Exclusive
+                });
+                if exclusive_running
+                    || (capabilities[next] == ToolConcurrency::Exclusive && !running.is_empty())
+                {
+                    // Input-order admission: later Shared calls cannot bypass
+                    // an Exclusive at the head of the remaining batch.
+                    break;
+                }
+                let call = &calls[next];
+                match self.tool_runner.start(
+                    &mut self.tool_executor,
+                    call.tool_name(),
+                    call.arguments(),
+                    capabilities[next],
+                    cancellation.clone(),
+                ) {
+                    Ok(receiver) => {
+                        states[next] = CallState::Running;
+                        running.push(receive_result(next, receiver));
+                        self.observe_run(RunObservation::ToolInvocation {
+                            turn_id,
+                            step_id,
+                            call_id: call.id(),
+                            tool_name: call.tool_name().to_owned(),
+                            arguments: call.arguments().to_owned(),
+                        });
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolStarted {
+                                call_id: call.id(),
+                                tool_name: call.tool_name().to_owned(),
+                            },
+                        );
+                    }
+                    Err(result) => {
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolRejected { call_id: call.id() },
+                        );
+                        self.observe_batch_output(turn_id, step_id, call.id(), &result);
+                        states[next] = CallState::Finished(result);
+                        if limit == 1 {
+                            self.commit_batch_slot(turn_id, step_id, call, &mut states[next])?;
+                        }
+                    }
+                }
+                next += 1;
+            }
+
+            if cancellation.is_cancelled() {
+                continue;
+            }
+            if running.is_empty() {
+                debug_assert_eq!(next, calls.len());
+                break;
+            }
+            tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => continue,
+                completed = running.next() => {
+                    let (index, result) = completed.expect("nonempty running batch");
+                    self.accept_batch_result(turn_id, step_id, &calls[index], &result);
+                    states[index] = CallState::Finished(result);
+                    // Preserve the existing serial durable-prefix boundary.
+                    if limit == 1 {
+                        self.commit_batch_slot(turn_id, step_id, &calls[index], &mut states[index])?;
+                    }
+                }
+            }
+        }
+
+        // Dropping receivers isolates late results, not the actual workers.
+        // Their execution permits stay owned by ToolRunner's worker closures.
+        drop(running);
+        for (call, state) in calls.iter().zip(&mut states) {
+            self.commit_batch_slot(turn_id, step_id, call, state)?;
+        }
+        if cancellation.is_cancelled() {
+            return self.cancel_turn(turn_id).map(|_| ());
+        }
+        Ok(())
+    }
+
+    fn accept_batch_result(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        call: &FunctionCall,
+        result: &ToolResult,
+    ) {
+        self.record_trace(
+            turn_id,
+            Some(step_id),
+            TraceEvent::ToolFinished {
+                call_id: call.id(),
+                outcome: if result.is_error() {
+                    ToolOutcome::Failure
+                } else {
+                    ToolOutcome::Success
+                },
+            },
+        );
+        self.observe_batch_output(turn_id, step_id, call.id(), result);
+    }
+
+    fn observe_batch_output(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        call_id: CallId,
+        result: &ToolResult,
+    ) {
+        self.observe_run(RunObservation::ToolOutput {
+            turn_id,
+            step_id,
+            call_id,
+            content: result.content().to_owned(),
+            is_error: result.is_error(),
+        });
+    }
+
+    fn commit_batch_slot(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        call: &FunctionCall,
+        state: &mut CallState,
+    ) -> Result<(), TurnError> {
+        let result = match std::mem::replace(state, CallState::Recorded) {
+            CallState::Finished(result) => result,
+            CallState::Recorded => return Ok(()),
+            CallState::Waiting | CallState::Running => {
+                unreachable!("batch must be closed before commit")
+            }
+        };
+        let output = if result.is_error() {
+            FunctionCallOutput::failure(call.id(), result.content())
+        } else {
+            FunctionCallOutput::success(call.id(), result.content())
+        };
+        self.commit_tool_output(turn_id, step_id, output)
+    }
+}

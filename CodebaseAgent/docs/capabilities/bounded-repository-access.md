@@ -25,7 +25,7 @@
 | --- | --- | --- | --- |
 | `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
 | `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界和真实目标的敏感路径规则 |
-| `ToolRegistry::prepare` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare` | 为四个已注册只读工具准备独立任务；直接调用 `execute` 仍可同步运行 |
+| `ToolRegistry::prepare` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare` | 四个已注册只读工具声明 Shared，并准备独立任务；调度规则见 agent-runtime 的 AR-009；直接调用 execute 仍可同步运行 |
 
 ## Current Rules
 
@@ -93,6 +93,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 | 工具注册、输出限制和失败分类 | `RR-004`, `RR-005` |
 | 只读安全边界 | `RR-006` |
 | Agent 中的工具失败处理 | [`agent-runtime`](agent-runtime.md): `AR-002`, `AR-003` |
+| 注册项并发能力声明与实际执行容量 | [`agent-runtime`](agent-runtime.md): `AR-009`, `AR-014`；`src/tools/mod.rs` — `concurrency_is_local_opt_in_and_repository_tools_declare_shared` |
 | Thread 恢复时的仓库复验 | [`durable-thread-recovery`](durable-thread-recovery.md): `DTR-004` |
 
 ## Shared Rules Dependency

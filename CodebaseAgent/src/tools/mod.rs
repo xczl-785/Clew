@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 use crate::TurnCancellation;
@@ -20,11 +19,19 @@ const MAXIMUM_LIST_ENTRIES: usize = 500;
 const DEFAULT_LIST_ENTRIES: usize = 200;
 const MAXIMUM_SEARCH_MATCHES: usize = 50;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolConcurrency {
+    Shared,
+    #[default]
+    Exclusive,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
     name: String,
     description: String,
     parameters: Value,
+    concurrency: ToolConcurrency,
 }
 
 impl ToolSpec {
@@ -33,6 +40,7 @@ impl ToolSpec {
             name: name.into(),
             description: description.into(),
             parameters,
+            concurrency: ToolConcurrency::Exclusive,
         }
     }
 
@@ -46,6 +54,16 @@ impl ToolSpec {
 
     pub fn parameters(&self) -> &Value {
         &self.parameters
+    }
+
+    /// Local admission policy, not a model-selectable argument or JSON schema.
+    pub fn with_concurrency(mut self, concurrency: ToolConcurrency) -> Self {
+        self.concurrency = concurrency;
+        self
+    }
+
+    pub fn concurrency(&self) -> ToolConcurrency {
+        self.concurrency
     }
 }
 
@@ -86,6 +104,14 @@ pub trait ToolExecutor {
         Vec::new()
     }
 
+    fn concurrency(&self, tool_name: &str) -> ToolConcurrency {
+        self.specifications()
+            .iter()
+            .find(|spec| spec.name() == tool_name)
+            .map(ToolSpec::concurrency)
+            .unwrap_or_default()
+    }
+
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob;
 
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
@@ -99,23 +125,38 @@ pub trait ToolExecutor {
 
 #[derive(Clone)]
 pub(crate) struct ToolRunner {
-    running: Arc<AtomicUsize>,
+    state: Arc<Mutex<ExecutionState>>,
+    capacity: usize,
 }
 
-struct ExecutionPermit(Arc<AtomicUsize>);
+#[derive(Default)]
+struct ExecutionState {
+    running: usize,
+    exclusive: bool,
+}
+
+struct ExecutionPermit {
+    state: Arc<Mutex<ExecutionState>>,
+    concurrency: ToolConcurrency,
+}
 
 impl Drop for ExecutionPermit {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        let mut state = self.state.lock().expect("execution state lock poisoned");
+        state.running -= 1;
+        if self.concurrency == ToolConcurrency::Exclusive {
+            state.exclusive = false;
+        }
     }
 }
 
 impl ToolRunner {
-    pub(crate) const CAPACITY: usize = 2;
-
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(parallel_limit: usize) -> Self {
         Self {
-            running: Arc::new(AtomicUsize::new(0)),
+            state: Arc::new(Mutex::new(ExecutionState::default())),
+            // Keep the existing serial allowance for one orphaned worker.
+            // Larger batches share their finite capacity with orphaned work.
+            capacity: parallel_limit.max(2),
         }
     }
 
@@ -124,19 +165,31 @@ impl ToolRunner {
         executor: &mut T,
         tool_name: &str,
         arguments: &str,
+        concurrency: ToolConcurrency,
         cancellation: TurnCancellation,
     ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
-        self.running
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-                (n < Self::CAPACITY).then_some(n + 1)
-            })
-            .map_err(|_| {
-                failure(
+        {
+            let mut state = self.state.lock().expect("execution state lock poisoned");
+            if state.running >= self.capacity {
+                return Err(failure(
                     "ToolExecutionCapacityExceeded",
                     "tool execution capacity is exhausted",
-                )
-            })?;
-        let permit = ExecutionPermit(self.running.clone());
+                ));
+            }
+            if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.running != 0)
+            {
+                return Err(failure(
+                    "ToolExecutionConflict",
+                    "unfinished tool work prevents safe admission",
+                ));
+            }
+            state.running += 1;
+            state.exclusive = concurrency == ToolConcurrency::Exclusive;
+        }
+        let permit = ExecutionPermit {
+            state: self.state.clone(),
+            concurrency,
+        };
         let job = executor.prepare(tool_name, arguments);
         let (sender, receiver) = oneshot::channel();
         let spawn = std::thread::Builder::new()
@@ -485,6 +538,9 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
             }),
         ),
     ]
+    .into_iter()
+    .map(|spec| spec.with_concurrency(ToolConcurrency::Shared))
+    .collect()
 }
 
 #[derive(Deserialize)]
@@ -731,6 +787,10 @@ impl ScriptedTool {
 }
 
 impl ToolExecutor for ScriptedTool {
+    fn concurrency(&self, _tool_name: &str) -> ToolConcurrency {
+        ToolConcurrency::Shared
+    }
+
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
         self.received_invocations.push(ToolInvocation {
             tool_name: tool_name.to_owned(),
@@ -758,16 +818,120 @@ impl ToolExecutor for NoTools {
 mod runner_tests {
     use super::*;
 
+    #[test]
+    fn concurrency_is_local_opt_in_and_repository_tools_declare_shared() {
+        assert_eq!(
+            ToolSpec::new("custom", "custom", json!({})).concurrency(),
+            ToolConcurrency::Exclusive
+        );
+        assert_eq!(NoTools.concurrency("unknown"), ToolConcurrency::Exclusive);
+        let specs = repository_tool_specs();
+        assert_eq!(specs.len(), 4);
+        assert!(
+            specs
+                .iter()
+                .all(|spec| spec.concurrency() == ToolConcurrency::Shared)
+        );
+    }
+
+    struct HeldTool(Option<std::sync::mpsc::Receiver<()>>);
+
+    impl ToolExecutor for HeldTool {
+        fn prepare(&mut self, _name: &str, _arguments: &str) -> ToolJob {
+            let release = self.0.take().unwrap();
+            Box::new(move |_| {
+                let _ = release.recv();
+                ToolResult::success("released")
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_receiver_does_not_release_worker_exclusivity() {
+        let runner = ToolRunner::new(3);
+        let (release, held) = std::sync::mpsc::channel();
+        let receiver = runner
+            .start(
+                &mut HeldTool(Some(held)),
+                "held",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        drop(receiver);
+        let mut next = ScriptedTool::respond_with(ToolResult::success("must not run"));
+        let rejected = runner
+            .start(
+                &mut next,
+                "shared",
+                "{}",
+                ToolConcurrency::Shared,
+                TurnCancellation::new(),
+            )
+            .unwrap_err();
+        assert!(rejected.content().contains("ToolExecutionConflict"));
+        assert!(next.received_invocations().is_empty());
+        release.send(()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn exclusive_cannot_bypass_unfinished_shared_work() {
+        let runner = ToolRunner::new(3);
+        let (release, held) = std::sync::mpsc::channel();
+        let receiver = runner
+            .start(
+                &mut HeldTool(Some(held)),
+                "held",
+                "{}",
+                ToolConcurrency::Shared,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        let mut next = ScriptedTool::respond_with(ToolResult::success("now exclusive"));
+        let rejected = runner
+            .start(
+                &mut next,
+                "exclusive",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap_err();
+        assert!(rejected.content().contains("ToolExecutionConflict"));
+        assert!(next.received_invocations().is_empty());
+        release.send(()).unwrap();
+        receiver.await.unwrap();
+        let result = runner
+            .start(
+                &mut next,
+                "exclusive",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        assert_eq!(result.content(), "now exclusive");
+    }
+
     #[tokio::test]
     async fn completed_worker_releases_its_capacity_before_delivering_result() {
-        let runner = ToolRunner::new();
+        let runner = ToolRunner::new(1);
         let mut tool = ScriptedTool::respond_with(ToolResult::success("done"));
         let result = runner
-            .start(&mut tool, "scripted", "{}", TurnCancellation::new())
+            .start(
+                &mut tool,
+                "scripted",
+                "{}",
+                ToolConcurrency::Shared,
+                TurnCancellation::new(),
+            )
             .unwrap()
             .await
             .unwrap();
         assert_eq!(result.content(), "done");
-        assert_eq!(runner.running.load(Ordering::Acquire), 0);
+        assert_eq!(runner.state.lock().unwrap().running, 0);
     }
 }

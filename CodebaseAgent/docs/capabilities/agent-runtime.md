@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、工具调用批次、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、真正的并发执行或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、批次内有界并行工具、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、跨 Turn/Agent 调度或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Agent::run_turn_with_cancellation`
@@ -23,7 +23,7 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
-- **last_verified**: 2026-09-24
+- **last_verified**: 2026-09-28（并行调度专项及离线回归；Windows 符号链接权限用例未运行）
 
 ## Entries
 
@@ -95,19 +95,19 @@ ThreadId/SessionId 由创建或恢复生命周期的上层提供；Agent 生成 
 
 ### AR-008: A model tool response remains one ordered history batch
 
-Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录整个 FunctionCallBatch；只有写入成功后才按 Provider 顺序执行。普通工具失败形成 Output，但不取消同批后续调用；下一次模型请求等待整个批次处理完成。
+Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录整个 FunctionCallBatch；只有写入成功后才依注册能力和上限按 Provider 顺序准入。普通工具失败形成 Output，但不取消同批兄弟调用；下一次模型请求等待整个批次处理完成。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`; `src/history/mod.rs` — `FunctionCallBatch`, `InMemoryHistory::append_call_batch`
 - tests: `tests/multiple_tool_calls.rs` — `records_one_model_batch_then_executes_every_call_serially_in_model_order`, `a_recoverable_failure_does_not_cancel_later_calls_in_the_batch`
 
-### AR-009: Tool batches retain serial execution
+### AR-009: Tool batches have bounded concurrency and ordered history
 
-Agent 不因工具累计次数拒绝批次。`max_parallel_tool_calls` 当前必须为 1，并通过调度分组壳表达未来并发边界；大于 1 会在配置创建时被拒绝。批次原子记录及完整 Call/Output 因果关系不变。
+AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位按输入顺序补充。未声明能力的工具默认 Exclusive；独占队首阻止后续 Shared 越过。完成事件按 Agent 接受结果的顺序产生，并行批次的 Output 在整批收口后按原 Call 顺序提交。上限为 1 时仍逐项执行和提交。库入口可配置大于 1，CLI/TUI 组合入口仍使用 1。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `AgentLimits`, `Agent::run_turn`
-- tests: `tests/multiple_tool_calls.rs` — `records_one_model_batch_then_executes_every_call_serially_in_model_order`, `validates_context_and_parallel_limits_explicitly`
+- implementation: `src/agent/mod.rs` — `AgentLimits`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolConcurrency`, `ToolExecutor::concurrency`
+- tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `a_limit_of_three_reaches_three_real_workers`, `an_exclusive_head_prevents_later_shared_calls_from_bypassing_it`, `limit_one_preserves_serial_execution_with_the_same_gate_fixture`
 
 ### AR-010: Model context is assembled separately from History
 
@@ -147,10 +147,11 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-014: Cooperative cancellation stops at fact boundaries
 
-每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在独立只读任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行层限制同时运行的工具任务为 2 个，容量耗尽的 Call 立即得到 `ToolExecutionCapacityExceeded` 错误 Output；任务退出后释放容量。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
+每个 Turn 可使用独立的 `TurnCancellation`。模型和压缩等待响应取消并丢弃未接受的结果。工具调用在独立只读任务中执行；取消时，已收到的结果提交真实 Output，尚未确认结果的调用提交 `CallAbortedResultUnconfirmed` 错误 Output，未启动的同批 Call 提交 `CallSkippedDueToCancellation` 错误 Output，然后提交 `TurnCancelled`。迟到结果不能改写事实；新 Turn 可在旧任务仍运行时开始。执行层限制实际工作容量为 max(2, 配置并发上限)，遗留工作持续占用容量；耗尽时新 Call 得到 `ToolExecutionCapacityExceeded`，遗留工作导致互斥冲突时得到 `ToolExecutionConflict`，均不无限等待。取消不会通过 RunObserver 控制 Turn，也不撤销已提交事实。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
+- implementation: `src/agent/mod.rs` — `TurnCancellation`, `Agent::run_turn_with_cancellation`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolRunner`, `ToolExecutor::prepare`
+- tests: `tests/parallel_tool_scheduling.rs` — `cancellation_after_b_completion_preserves_b_and_does_not_start_c`, `cancellation_after_refill_closes_c_as_started_not_skipped`; `src/tools/mod.rs` — `dropping_a_receiver_does_not_release_worker_exclusivity`, `exclusive_cannot_bypass_unfinished_shared_work`
 - tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
 ### AR-015: Model retry stays within one Step and one deadline

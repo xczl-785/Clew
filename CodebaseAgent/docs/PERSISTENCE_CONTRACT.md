@@ -1,4 +1,4 @@
-﻿# Persistence and Recovery Contract
+# Persistence and Recovery Contract
 
 本文规定 Thread 持久事实、新 Session 恢复、checkpoint 与自动压缩的可观察语义；核心生命周期见[行为契约总入口](BEHAVIOR_CONTRACT.md)。
 
@@ -23,11 +23,17 @@
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
 
+### Parallel result durability — practice 0005
+
+并行完成与持久提交是不同边界。并行批次的真实结果先进入 Agent 的单批次结果槽，按核心契约规定的时机和 Call 顺序追加 FunctionCallOutput；不为乱序完成建立第二份持久日志，也不以 Trace 作为恢复输入。每项结果仍受现有输出上限约束，此处不新增 Call 总数门禁。
+
+协作式取消会保留已接受但尚未提交的真实结果，补齐其他调用的取消结果并有序提交。进程崩溃则无法保留只在内存中的结果：日志中有 Call 而没有 Output 的调用按现有 CallOutcomeUnknown 恢复，不重放工具。若有序提交到一半失败，已持久化的前缀继续保留，未持久部分在恢复时判为未知，当前 Session 必须停止。不能将“工具已完成”观察事件解释为结果已经耐久保存。
+
 ### Context capacity and continuation
 
 未配置自动 Compactor、首个 Step 已超限或自动压缩未被触发时，下一次完整 ModelRequest 超过硬门禁仍以 `ContextLimitExceeded { limit_bytes, actual_bytes }` 结束 Turn，不调用 Provider。
 
-上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按顺序执行；未取消时记录各调用真实 Output，取消时按[Turn 控制契约](TURN_CONTROL_CONTRACT.md#turn-cancellation)的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
+上下文控制使用显式 token profile：window 减去输出预留得到输入容量，达到自动压缩阈值时压缩，超过输入容量时在 Provider 调用前失败。最近一次成功请求的 Provider input usage 是权威锚点；其后新增 History 使用该 adapter 的完整请求估算差值补齐。没有锚点或 checkpoint 替换使旧基线失效时，对完整当前请求估算，并明确标记为 `estimated`。`ContextLimit` 仍对规范请求 JSON 施加独立的 16 MiB 字节安全门禁，但该门禁不冒充 token window。完整批次仍先原子记录，再按[核心调度契约](BEHAVIOR_CONTRACT.md#bounded-tool-scheduling--practice-0005)执行；未取消时记录各调用真实 Output，取消时按[Turn 控制契约](TURN_CONTROL_CONTRACT.md#turn-cancellation)的已完成、中止未确认或未启动跳过语义收尾。批次使上下文增长超限时，在下一次模型请求前终止，不丢弃或伪造已发生的结果。历史 Thread 中已有的 `model_request_limit`、`tool_call_limit` 失败事实仍可恢复，但新运行不再产生它们。
 
 ### Recovery acceptance scenarios
 

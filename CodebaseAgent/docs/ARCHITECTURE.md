@@ -25,7 +25,7 @@
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
 - `compaction` 提供 Compactor 单次尝试契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本，保留结构化模型错误但不自行重试。Agent 的 `sample_compactor` 用现有请求计时与重试配置管理候选返回前的尝试，独立于 Step 采样计时；replacement 校验、checkpoint 持久化和运行态 History 替换仍在 `run_turn` 中，均不进入重试循环；
 - `src/compaction.rs` 只定义 replacement history 生成契约；容量判断、有效缩减校验、失败终态与是否继续原 Turn 仍由 Agent 拥有，不引入第二套 History 或通用 ContextManager；
-- 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
+- 工具批次调度策略；`src/agent/tool_batch.rs` 是 Agent 的私有执行阶段，维护每个 Call 的 Waiting/Running/Finished/Recorded 状态，以 FuturesUnordered 等待独立工具结果；依工具声明和并发上限准入，按原 Call 顺序提交，不新增调度 service 或 History 所有者；
 - 同一 Step 的模型采样总期限、等待观察阈值和有界重试；Agent 复用请求快照并决定是否再尝试，Model adapter 只报告故障类别及临时性；阈值事件不负责判断 Provider 传输是否存活；
 - 接受工具意图后生成内部 CallId；
 - 将 Model adapter 给出的 ProviderCallId 与新生成的内部 CallId 绑定；
@@ -56,13 +56,15 @@
 
 拥有：
 
-- ToolSpec 和参数 Schema；
+- ToolSpec、参数 Schema 和本地 Shared/Exclusive 能力声明；未声明默认 Exclusive。能力不是模型参数，不发送给 Provider 让模型决定准入；四个仓库只读工具声明 Shared；
 - ToolRegistry；
 - 参数解析和 Handler 分发；
 - `list_files`、`find_files`、`search_text`、`read_file` 的行为适配；
 - 把成功或失败转换成模型可见 Tool Output。
 
 文件工具依赖 repository 能力，但不绕过它直接访问任意系统路径。实践 0004 的执行边界须能向 Agent 报告真实完成或调用中止；若中止后底层只读工作仍可能运行，执行层负责保持该工作的隔离、生命周期归属和有限执行容量，不得让晚到结果改写 Agent 已提交的 Output。新 Turn 不因遗留工作未退出而被拒绝；容量耗尽时新工具调用须及时报告稳定失败。具体中断手段按工具能力选择，不把一种底层机制伪装为所有工具的终止保证。
+
+ToolRunner 的实际工作容量是 max(2, 配置并发上限)，包含取消后尚未退出的遗留工作；Agent 的批次在途上限单独限制当前调度。工作线程持有 RAII 执行许可，退出时释放，丢弃结果接收端不释放许可。短时 Mutex 只保护实际数量和独占状态，不跨工具执行或 await 持有。遗留工作阻止独占准入时返回 ToolExecutionConflict，不等待未知期限，也不让新调用绕过互斥。完整契约见 BEHAVIOR_CONTRACT 的并行调度条款。
 
 递归查找、过滤、分页顺序与单次输出裁剪属于工具层；`src/tools/find_files.rs` 实现文件发现。Harness 通过 `ToolExecutor::specifications` 获取当次模型可见定义，通过 `execute(name, arguments)` 调用并原样记录 ToolResult；不识别具体工具名、分页字段或文件查询语义。工具使用建议保存在 ToolSpec 中，不写进通用循环。替换整套工具时，在组合入口注入新的 ToolExecutor，并保持仓库绑定及安全契约；无需修改 Turn/Step 与 Call/Output 流程。回归证据见 `tests/model_tool_specs.rs` 的替换工具测试。
 
@@ -162,7 +164,7 @@ Thread：长期研究身份
          └─ FunctionCall：该次决策产生的行动
 ```
 
-Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step 可以产生多个 FunctionCall。第一版先串行执行工具，避免并行完成顺序掩盖因果关系。
+Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step 可以产生多个 FunctionCall。工具批次可有界并行，完成观察与模型历史顺序分离；模型采样本身仍在整个批次收口后串行推进。
 
 ## Sources of truth
 
@@ -215,7 +217,7 @@ CodebaseAgent 不加入 Codex workspace：
 - `tracing`、OpenTelemetry 或其他外部遥测后端；M4.0 仅增加进程内实时观察边界；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - 产品化 TUI、Desktop、IDE 或 Server；M4.0 的受限本地观测交互面不扩展为通用客户端平台；
-- 大于 1 的并行工具调度和 Subagent；实践 0004 的单调用取消不以并行工具调度为前提。
+- 跨 Turn/Agent 调度和 Subagent；当前工具并行限制在单个模型批次。
 - 系统化摘要质量判断和更复杂的上下文选择策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

@@ -15,6 +15,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 mod context_limit;
+mod tool_batch;
 use context_limit::ContextLimit;
 
 const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
@@ -147,9 +148,6 @@ impl AgentLimits {
         if max_parallel_tool_calls == 0 {
             return Err(AgentLimitsError::ZeroParallelToolCallLimit);
         }
-        if max_parallel_tool_calls > 1 {
-            return Err(AgentLimitsError::UnsupportedParallelToolCallLimit { maximum: 1 });
-        }
         if max_model_request_bytes == 0 {
             return Err(AgentLimitsError::ZeroModelRequestByteLimit);
         }
@@ -179,7 +177,6 @@ impl AgentLimits {
 pub enum AgentLimitsError {
     ZeroParallelToolCallLimit,
     ZeroModelRequestByteLimit,
-    UnsupportedParallelToolCallLimit { maximum: usize },
     ZeroAutoCompactThreshold,
     AutoCompactThresholdExceedsRequestLimit,
     ZeroTokenContextWindow,
@@ -647,7 +644,7 @@ where
         Self {
             model,
             tool_executor: NoTools,
-            tool_runner: ToolRunner::new(),
+            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -680,7 +677,7 @@ where
         Self {
             model,
             tool_executor,
-            tool_runner: ToolRunner::new(),
+            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
             history: InMemoryHistory::new(),
             limits,
             next_call_id: 1,
@@ -1302,111 +1299,8 @@ where
 
                     self.commit_call_batch(turn_id, step_id, &calls)?;
 
-                    for (index, call) in calls.iter().enumerate() {
-                        if cancellation.is_cancelled() {
-                            for skipped in &calls[index..] {
-                                self.commit_tool_output(
-                                    turn_id,
-                                    step_id,
-                                    FunctionCallOutput::failure(
-                                        skipped.id(),
-                                        CANCELLED_TOOL_OUTPUT,
-                                    ),
-                                )?;
-                                self.record_trace(
-                                    turn_id,
-                                    Some(step_id),
-                                    TraceEvent::ToolSkipped {
-                                        call_id: skipped.id(),
-                                    },
-                                );
-                            }
-                            return self.cancel_turn(turn_id);
-                        }
-                        let call_id = call.id();
-                        let mut started = false;
-                        let result = match self.tool_runner.start(
-                            &mut self.tool_executor,
-                            call.tool_name(),
-                            call.arguments(),
-                            cancellation.clone(),
-                        ) {
-                            Ok(mut receiver) => {
-                                started = true;
-                                self.observe_run(RunObservation::ToolInvocation {
-                                    turn_id,
-                                    step_id,
-                                    call_id,
-                                    tool_name: call.tool_name().to_owned(),
-                                    arguments: call.arguments().to_owned(),
-                                });
-                                self.record_trace(
-                                    turn_id,
-                                    Some(step_id),
-                                    TraceEvent::ToolStarted {
-                                        call_id,
-                                        tool_name: call.tool_name().to_owned(),
-                                    },
-                                );
-                                tokio::select! {
-                                    biased;
-                                    completed = &mut receiver => completed.unwrap_or_else(|_| crate::tools::ToolResult::failure("tool worker ended without a result")),
-                                    _ = cancellation.cancelled() => {
-                                        let result = receiver.try_recv().ok();
-                                        if let Some(result) = result {
-                                            result
-                                        } else {
-                                            self.record_trace(turn_id, Some(step_id), TraceEvent::ToolAborted { call_id });
-                                            self.observe_run(RunObservation::ToolOutput {
-                                                turn_id, step_id, call_id,
-                                                content: ABORTED_TOOL_OUTPUT.to_owned(), is_error: true,
-                                            });
-                                            self.commit_tool_output(turn_id, step_id, FunctionCallOutput::failure(call_id, ABORTED_TOOL_OUTPUT))?;
-                                            for skipped in &calls[index + 1..] {
-                                                self.commit_tool_output(turn_id, step_id, FunctionCallOutput::failure(skipped.id(), CANCELLED_TOOL_OUTPUT))?;
-                                                self.record_trace(turn_id, Some(step_id), TraceEvent::ToolSkipped { call_id: skipped.id() });
-                                            }
-                                            return self.cancel_turn(turn_id);
-                                        }
-                                    }
-                                }
-                            }
-                            Err(result) => {
-                                self.record_trace(
-                                    turn_id,
-                                    Some(step_id),
-                                    TraceEvent::ToolRejected { call_id },
-                                );
-                                result
-                            }
-                        };
-                        let outcome = if result.is_error() {
-                            ToolOutcome::Failure
-                        } else {
-                            ToolOutcome::Success
-                        };
-                        if started {
-                            self.record_trace(
-                                turn_id,
-                                Some(step_id),
-                                TraceEvent::ToolFinished { call_id, outcome },
-                            );
-                        }
-                        self.observe_run(RunObservation::ToolOutput {
-                            turn_id,
-                            step_id,
-                            call_id,
-                            content: result.content().to_owned(),
-                            is_error: result.is_error(),
-                        });
-                        let output = if result.is_error() {
-                            FunctionCallOutput::failure(call_id, result.content())
-                        } else {
-                            FunctionCallOutput::success(call_id, result.content())
-                        };
-
-                        self.commit_tool_output(turn_id, step_id, output)?;
-                    }
+                    self.run_tool_batch(turn_id, step_id, &calls, cancellation)
+                        .await?;
                 }
             }
         }
@@ -2005,7 +1899,7 @@ mod tests {
         let agent = Agent {
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
-            tool_runner: ToolRunner::new(),
+            tool_runner: ToolRunner::new(limits.max_parallel_tool_calls()),
             history,
             limits,
             next_call_id: 1,
@@ -2066,7 +1960,7 @@ mod tests {
         let mut agent = Agent {
             model,
             tool_executor: tool,
-            tool_runner: ToolRunner::new(),
+            tool_runner: ToolRunner::new(1),
             history,
             limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
             next_call_id: 1,

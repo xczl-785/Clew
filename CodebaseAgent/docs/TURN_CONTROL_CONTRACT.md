@@ -12,6 +12,14 @@
 - 取消与模型响应、工具完成或提交同时发生时，以 Agent 接受并持久化事实的边界为准：边界之前观察到取消则不接受新模型响应或启动新动作；若已取得工具真实结果则不得改称未执行；已经提交的事实不能撤销。持久化任一步失败时，现有 Session fail-stop 规则优先，恢复按持久日志判断 `Interrupted` 与结果未知，不伪造 `TurnCancelled`。
 - 在取消终态成功提交后，同一 Session 可以接收新的 Turn，不等待被隔离的遗留只读工作退出。遗留工作仍占用受限容量；容量耗尽时，新的工具调用须及时产生与该 Call 配对的稳定错误 Output，不得无限等待、越过上限启动执行或把容量不足伪装成工具结果未知。强制终止进程仍按中断恢复语义处理，不是协作式取消。
 
+### Parallel batch cancellation — practice 0005
+
+取消作用于整个当前 Turn，不只针对最后完成的工具。Agent 观察到取消后停止新的模型、压缩和工具尝试。B 完成与取消之间若已补位 C，C 是运行中调用；若先观察到取消，C 不得启动。
+
+Agent 收口整个批次时：已接受的真实成功或失败结果原样保留，即使尚在内存等待有序提交；对运行中调用先检查已经可取得的真实结果，无法确认结果时提交 CallAbortedResultUnconfirmed；未启动调用提交 CallSkippedDueToCancellation。每个 Call 只有一个最终 Output，按原批次顺序提交后再提交 TurnCancelled。重复取消、观察者失败或迟到结果不能覆盖或重复这些事实。
+
+TurnCancelled 成功提交后，同一 Session 可以接收用户的新问题，由新 Turn 请求模型；被取消的 Turn 不再请求模型。普通未取消的批次则在全部结果提交后进入同一 Turn 的下一 Step，不等待用户新问题。持久化失败仍优先触发 Session fail-stop，不能宣告取消已完成。
+
 ### Cancellation acceptance scenarios
 
 1. 模型等待或压缩等待中请求取消：Turn 以 `TurnCancelled` 结束，没有新 Call、最终回答或无效 checkpoint；取消与请求期限失败可区分。

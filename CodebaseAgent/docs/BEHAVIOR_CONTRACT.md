@@ -66,7 +66,19 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，模型只返回最终回答时完成；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
-15. Agent 还必须配置正数 `max_parallel_tool_calls`。当前实现只接受 `1` 并严格按 Provider 顺序串行执行；该字段是未来调度能力的显式边界，不表示已经支持大于 1 的并行执行。
+15. Agent 必须配置正数 `max_parallel_tool_calls`。0005 的目标为按下节执行有界并行；上限为 `1` 时保持已有串行执行及逐项提交行为。目标契约不表示实现已经完成，实际阶段与验证证据见 STATUS。
+
+## Bounded tool scheduling — practice 0005
+
+- 模型或上层工作流表达业务依赖：需要 A 结果的 B 应在后续 Step 产生。Harness 不分析工具名称、路径或参数来猜测依赖，也不构造通用 DAG。
+- 工具注册项声明 Shared/Exclusive，工具保证自身的并发安全。Shared 可以和其他 Shared 重叠，但同一批次在途调用数不得超过配置上限；Exclusive 等当前执行排空后独占。采用批次输入顺序公平性：Exclusive 到达待调度队首后，后续 Shared 不得越过它。
+- 整批 Call 持久化后才能启动任一工具。Shared 完成后可以按输入顺序补位；每次新启动前必须检查取消。已观察到取消则不补位，已经补位的调用按运行中调用处理。
+- 完成事件反映 Agent 接受真实结果的先后，不等待历史位置；并行批次在内存按 Call 位置收集结果，整批取得最终结果后按原 Call 顺序提交 Output。上限为 1 保留逐项提交兼容路径。每个结果始终由原 call_id 唯一配对。
+- 普通工具失败形成自己的失败 Output，不取消兄弟调用。下一次模型请求必须等所有 Call 收口、所有 Output 提交成功及批次调度许可释放；取消后不进入下一 Step。
+- 调度或历史一致性致命错误停止批次继续推进，不伪装为普通工具失败；持久化失败遵循现有 Session fail-stop。已提交事实不回滚。
+- 当前批次调度许可与底层实际执行容量是两种边界。中止等待不能释放尚未退出的底层工作的实际容量，也不能让新的 Exclusive 与该工作重叠；不得用无界线程或无限等待绕过容量限制。资源具体配置在实现切片内说明，并保留现有取消后可开新 Turn、容量耗尽则新 Call 明确失败的要求。
+
+取消结果分类见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#parallel-batch-cancellation--practice-0005)；内存结果与持久事实的边界见 [持久恢复契约](PERSISTENCE_CONTRACT.md#parallel-result-durability--practice-0005)。
 
 ## Completion and failure
 
