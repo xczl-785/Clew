@@ -25,23 +25,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `review / practice-0004-C` |
-| Active | 0004-C 已实现并通过离线回归，待学习者复核控制流 |
-| Recommended action | 复核请求重试与 checkpoint 提交分离、取消及写入失败后的恢复语义；复核后关闭 0004-C，再选择 0004-D |
+| State | `ready / practice-0004-E-review` |
+| Active | 无；0004-D 转入 Deferred，0004-E 尚未启动 |
+| Recommended action | 启动 0004-E 时先核对重新提问与恢复后继续的已有语义和测试；有缺口再补，无缺口则复核并收束实践 0004 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 实践 0004 的实现切片 |
-| Exit condition | 压缩请求只在安全分类的失败上有界重试；取消阻止后续尝试；仅一个有效 replacement 被接受且 checkpoint 最多提交一次；失败与恢复的事实不失真 |
-| Open decision | 无未决实现语义；待实现后理解复核。本切片不处理摘要语义错误 |
+| Downstream target | 实践 0004-E 的证据核对与实践 0004 收束 |
+| Exit condition | 启动 0004-E 后，确认新提问创建新 Turn、保留旧事实、恢复不自动重放旧 Call，并以已有或补充测试证明边界 |
+| Open decision | 0004-E 是否存在实现或证据缺口，待核对；不预设必须新增功能 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
 ## Active
 
-学习者已表达并确认：开始持久化前可以丢弃候选，开始写入后先处理写入结果，成功保留 checkpoint，失败停止 Session 并重新打开 Thread 恢复；摘要语义纠错不属于本切片。已核对本地 Codex 的 `compact.rs` 与 `compact_remote.rs`：所查看的摘要安装路径未发现事实语义核验或自动纠错，结论不覆盖远端服务内部。
-
-实现使用结构化模型错误及现有有界重试配置，重试只到候选返回为止；提交前增加取消检查，写入失败不重新采样。正常路径、永久错误、次数耗尽、总期限、取消与提交边界的轻量对抗审查未发现阻塞问题。稳定规则与实现证据分别见 [压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)和 [AR-013](capabilities/agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)。
-
-验证：新增成功重试测试在原实现上按预期失败，修改后通过；自动压缩专项 13 项、模型重试 10 项、取消 7 项及库单元 19 项通过。`cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks` 完整离线回归通过，跳过已知 Windows 符号链接权限项；`cargo fmt --check` 与 `git diff --check` 通过。本次未调用真实 Provider。针对自动 checkpoint 写入失败的直接注入已补齐，并覆盖原 Session 拒绝继续、重新打开后可开始新 Turn；中途 I/O 损坏验证仍属下方 Deferred。
+当前无活动实现切片。学习者已完成 0004-C 理解复核，并确认 0004-D 缺乏当前落地依据，将其转为有条件候选。下一推荐动作是核对 0004-E 的现有行为与测试，不因计划编号而强行增加重试功能；本轮只更新状态和计划，未启动 0004-E 实现。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -55,6 +51,14 @@
 ## Deferred
 
 Deferred 不是待办清单。每个主题都必须说明当前为何不做，以及什么事实会使它重新进入 Active。没有启动条件的想法不在本文长期保留。
+
+### 0004-D：同一 Call 的工具自动重试
+
+当前四个只读工具尚无已确认、可复现且值得自动重试的临时故障场景。已有失败 Output 返回模型、由模型决定新 Call 的路径可用；`RepositoryError::Io(ErrorKind)` 在工具层被简化为 `Io`，只说明未来重试可能需要保留分类，不能作为现在实现重试的需求依据。此前提出的整个 Call 重试或局部续做均未被采纳为实现决定。
+
+对照证据：本地 Codex `f3c3fe7` 的 `tools/registry.rs::handle_any_tool` 单次分发，`tools/parallel.rs::failure_response` 将普通非致命错误配回原 Call；`tools/orchestrator.rs` 的沙箱拒绝后重试属于专用权限机制。此次核对未发现通用工具自动重试或遍历断点恢复；结论不覆盖外部工具内部实现。
+
+启动条件：出现可复现的临时工具故障，能够明确分类、确认上次执行已结束且可安全重复，并证明在同一 Call 内自动重试比交回模型处理更合适。届时再确定重试单位、次数、总期限、取消、尝试记录和唯一最终 Output，不将所有 I/O、执行结果不明或容量不足统一归为可重试。
 
 ### 架构治理证据增强
 
@@ -90,6 +94,12 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### Practice 0004-C：压缩模型请求重试
+
+学习者已复核：候选返回后不再因校验或提交失败重发；提交前取消可丢弃候选，写入开始后先处理结果；持久化失败停止原 Session，重新打开按有效 checkpoint 或此前事实恢复，不自动重做旧请求，新 Turn 可触发新压缩。摘要语义纠错不在范围内。
+
+实现与测试已提交并推送为 `e4919df`。自动压缩专项 13 项、模型重试 10 项、取消 7 项及库单元 19 项通过；跳过已知 Windows 符号链接权限项后完整离线回归通过，格式和差异检查通过。未调用真实 Provider。自动 checkpoint 写入失败的直接注入已覆盖，部分 I/O 损坏仍属 Deferred。稳定规则与证据见 [压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)和 [AR-013](capabilities/agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)。
 
 ### Practice 0004-B：同一 Step 的模型请求重试
 
@@ -139,6 +149,6 @@ Call batch 与 Output 现在先在候选 History 中校验，再持久化，最�
 ## 后续实践边界
 
 - Provider 通用重试与取消传播属于实践 0004；
-- 真正并行工具调度属于实践 0005；
+- 真正并行工具调度是后续候选；既有 0005 编号不构成启动授权，是否选择以实际场景为准；
 - Fork/Revert 完整语义、向量记忆、history search、数据库迁移和分布式一致性不属于 0003；
 - 上述主题只有在学习者明确选择后才能成为 Active，不能因与 0003 技术相关而回填进 0003。
