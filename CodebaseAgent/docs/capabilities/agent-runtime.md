@@ -128,13 +128,14 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 ### AR-013: Inline automatic compaction is bounded and durable
 
-模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多调用 Compactor 一次；候选摘要必须非空、确实缩减请求并通过硬上限。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。压缩请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。
+模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多接受一个 Compactor 候选；候选摘要必须非空、确实缩减请求并通过硬上限。`sample_compactor` 复用显式请求计时和重试配置，但为本次压缩独立启动期限，只对结构化且可重试的模型错误再次尝试；`ModelCompactor` 不自行重试。候选返回即退出请求重试边界，校验或提交失败不会重发。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。最终请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。具体尝试和取消规则由 [Turn 控制契约](../TURN_CONTROL_CONTRACT.md#compaction-request-retry)拥有。
 
-低敏感 Trace 记录压缩开始、成功或稳定失败原因。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
+低敏感 Trace 记录压缩开始、重试安排／开始、一次等待阈值、成功或稳定失败原因；总期限超时使用 `RequestDeadlineExceeded`，与取消区分。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文与模型诊断不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
 
 **Evidence**:
-- implementation: `src/compaction.rs`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `Agent::run_turn`; `src/thread_store.rs` — checkpoint validation and replay
+- implementation: `src/compaction.rs` — `ModelCompactor`, `CompactionError`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `Agent::run_turn`, `sample_compactor`; `src/thread_store.rs` — checkpoint validation and replay
 - tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试，包括压缩开始、成功、继续采样顺序和失败原因；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
+- tests: `src/agent/mod.rs` — `checkpoint_write_failure_never_resamples_and_requires_recovery`；`tests/m3_4_auto_compaction.rs` — 错误分类、共享期限、退避及请求中取消、候选校验与 checkpoint 两侧的取消边界
 
 ### AR-012: Live observation cannot control the Turn
 
@@ -154,7 +155,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-015: Model retry stays within one Step and one deadline
 
-显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发，工具 Call、压缩请求和崩溃恢复不复用本策略。
+显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发；工具 Call 和崩溃恢复不复用本策略。压缩请求使用同一配置值，但在独立请求边界内执行，见 `AR-013`。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/main.rs` — production composition and Trace projection

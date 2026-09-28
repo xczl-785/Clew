@@ -25,19 +25,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `paused / practice-0004-C / user-requested` |
-| Active | 无；学习者要求暂停 CodebaseAgent 实践，转向 Skill 优化 |
-| Recommended action | 学习者明确恢复实践后，再梳理 Compactor 与 Agent 的现有调用、失败和提交边界 |
+| State | `review / practice-0004-C` |
+| Active | 0004-C 已实现并通过离线回归，待学习者复核控制流 |
+| Recommended action | 复核请求重试与 checkpoint 提交分离、取消及写入失败后的恢复语义；复核后关闭 0004-C，再选择 0004-D |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 实践 0004 的实现切片 |
 | Exit condition | 压缩请求只在安全分类的失败上有界重试；取消阻止后续尝试；仅一个有效 replacement 被接受且 checkpoint 最多提交一次；失败与恢复的事实不失真 |
-| Open decision | 0004-C 的可重试错误、次数与总期限、Trace 粒度，以及失败／取消与 checkpoint 提交的竞争边界；暂停期间不作决定 |
+| Open decision | 无未决实现语义；待实现后理解复核。本切片不处理摘要语义错误 |
 
 日常运行入口为 `cargo cba <repository-path>`。默认使用 1M context window、64K 输出预留和 800K 自动压缩阈值；仅在显式传入 `--debug-compact` 时使用 64K/4K/50K 验收 profile。运行方式属于已实现能力，不构成当前活动切片。
 
 ## Active
 
-当前没有活动的 CodebaseAgent 实践切片。学习者要求在行为契约拆分并推送后暂停 0004-C，转向 Skill 优化。恢复 0004-C 时，只处理压缩模型请求的尝试边界，不提前实现工具重试或恢复后自动重放；实现前先确认临时故障分类、总期限、取消优先级，以及候选摘要进入 Agent 后不得因 checkpoint 持久化失败而重发的边界。
+学习者已表达并确认：开始持久化前可以丢弃候选，开始写入后先处理写入结果，成功保留 checkpoint，失败停止 Session 并重新打开 Thread 恢复；摘要语义纠错不属于本切片。已核对本地 Codex 的 `compact.rs` 与 `compact_remote.rs`：所查看的摘要安装路径未发现事实语义核验或自动纠错，结论不覆盖远端服务内部。
+
+实现使用结构化模型错误及现有有界重试配置，重试只到候选返回为止；提交前增加取消检查，写入失败不重新采样。正常路径、永久错误、次数耗尽、总期限、取消与提交边界的轻量对抗审查未发现阻塞问题。稳定规则与实现证据分别见 [压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)和 [AR-013](capabilities/agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)。
+
+验证：新增成功重试测试在原实现上按预期失败，修改后通过；自动压缩专项 13 项、模型重试 10 项、取消 7 项及库单元 19 项通过。`cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks` 完整离线回归通过，跳过已知 Windows 符号链接权限项；`cargo fmt --check` 与 `git diff --check` 通过。本次未调用真实 Provider。针对自动 checkpoint 写入失败的直接注入已补齐，并覆盖原 Session 拒绝继续、重新打开后可开始新 Turn；中途 I/O 损坏验证仍属下方 Deferred。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 
@@ -56,7 +60,6 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| 自动 checkpoint 持久化失败注入 | 自动 checkpoint 的实现已显式设置 Session fail-stop，现有成功、崩溃恢复和通用持久化失败路径已覆盖；尚无针对该特例的直接失败注入测试 | 修改 checkpoint 提交顺序或 compactor/store 边界，出现相关回归，或学习者明确选择强化 durability 证据 |
 | 部分 I/O 推进失败验证 | 当前测试替身在 append 写入前失败；恢复测试已覆盖无换行尾部和完整坏记录，但未直接模拟 write/flush/sync 中途失败 | 更换 writer、同步策略或存储介质，真实运行出现写入损坏，或准备把 durability 作为独立质量门禁 |
 
 ### 后续功能触发

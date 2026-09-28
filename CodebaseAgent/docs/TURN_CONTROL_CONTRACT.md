@@ -1,6 +1,6 @@
 ﻿# Turn Control Contract
 
-本文规定当前 Turn 的取消与同一 Step 模型请求重试语义；核心实体、循环和跨领域终态见[行为契约总入口](BEHAVIOR_CONTRACT.md)。压缩请求和工具调用的重试只有在各自边界确认后才能加入，不能从模型重试自动推导。
+本文规定当前 Turn 的取消、同一 Step 模型请求重试与压缩请求重试语义；核心实体、循环和跨领域终态见[行为契约总入口](BEHAVIOR_CONTRACT.md)。工具调用的重试仍须独立确认，不能从模型或压缩重试自动推导。
 
 ## Turn cancellation
 
@@ -35,6 +35,21 @@ Model adapter 不自行重试；Agent 的显式策略在同一 Step 内有界重
 2. 非临时错误立即失败；临时错误耗尽三次后以最后一次错误失败；总期限在尝试或退避中到期则以 `DeadlineExceeded` 失败，均不启动额外 Step 或工具。
 3. 退避或后续尝试中请求取消：不再启动新尝试，不接受晚到响应，Turn 以取消终态收尾。
 4. 完整响应已被接受，但 Call 批次持久化失败：Session 按一致性失败停止，不重新发送模型请求，也不执行 Call。
+
+## Compaction request retry
+
+- 压缩请求复用 Agent 显式配置的 `ModelRetryPolicy`、`ModelRequestTiming` 和模型错误分类。每次自动压缩独立开始计时，所有尝试与退避共用一个总期限；不与前后 Step 共享已经消耗的时长。生产入口最多尝试 3 次，退避为 1 秒、2 秒，总期限 300 秒；未配置重试策略时只尝试一次。
+- `ModelCompactor` 保留结构化 `ModelError`，每次基于同一请求快照生成无工具的压缩请求；只有速率限制和明确临时性的传输／服务端故障可重试。返回工具调用、空摘要、无有效缩减、缩减后仍超限、未分类的 Compactor 失败均不触发重试。摘要事实正确性及语义纠错不属于本切片。
+- 重试边界在第一个候选摘要返回时结束。候选校验、checkpoint 提交、History 替换均在该边界之外，失败不能触发重新请求摘要。每个容量检查点只接受一个有效 replacement，最多提交一个 checkpoint；不重放工具，不增加 Step 或每次尝试的持久事实。
+- 请求和退避期间响应取消，不接受尚未交付的结果。Agent 在候选返回后、以及校验通过且开始持久化前检查取消；已观察到取消则丢弃候选。开始同步 checkpoint 提交后，先处理写入结果：成功则同步运行态 History，之后取消 Turn；失败则 Session fail-stop，不伪造正常取消，不重发请求，必须重新打开 Thread 按持久日志恢复。恢复不自动续做旧尝试；新 Turn 仍可按正常规则触发压缩。
+- 一次压缩产生一次 `CompactionStarted`。尝试序号、错误类别、退避时长及一次等待阈值只进入压缩专属低敏感 Trace，不包含摘要和底层诊断。总期限到期以 `CompactionError::DeadlineExceeded` 结束，Trace 原因为 `RequestDeadlineExceeded`；取消仍是独立终态。其他失败及恢复遵循[持久恢复契约](PERSISTENCE_CONTRACT.md)。
+
+### Compaction retry acceptance scenarios
+
+1. 前两次临时失败、第三次成功：请求相同，工具只执行一次，checkpoint 只提交一次，继续原 Turn。
+2. 永久／未分类错误和无效候选不重试；可重试错误耗尽后保留最后一次错误；总期限覆盖退避及全部尝试，不随重试延长。
+3. 退避、后续请求或候选校验时取消：没有新 checkpoint；checkpoint 成功后取消：保留摘要，不开始下一 Step。
+4. checkpoint 写入失败：不重新采样，旧运行态 History 未被摘要替换，当前 Session 拒绝新 Turn；重新打开后按持久事实恢复，并可开始新 Turn。
 
 ## Model response normalization
 

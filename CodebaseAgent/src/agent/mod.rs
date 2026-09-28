@@ -456,6 +456,17 @@ pub enum TraceEvent {
         before_tokens: Option<u64>,
         before_bytes: usize,
     },
+    CompactionWaitThresholdReached {
+        threshold_millis: u64,
+    },
+    CompactionRetryScheduled {
+        failed_attempt: u8,
+        kind: ModelErrorKind,
+        delay_millis: u64,
+    },
+    CompactionRetryStarted {
+        attempt: u8,
+    },
     CompactionSucceeded {
         history_entries_before: usize,
         history_entries_after: usize,
@@ -519,6 +530,7 @@ pub enum ContextTokenSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionFailureReason {
     RequestFailed,
+    RequestDeadlineExceeded,
     EmptyReplacement,
     IneffectiveReplacement,
     StillOverLimit,
@@ -727,11 +739,13 @@ where
         })
     }
 
+    /// Applies to Step sampling and compaction, with a fresh deadline for each request operation.
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
         self.model_request_timing = Some(timing);
         self
     }
 
+    /// Bounds model and compaction attempts; never retries validation, persistence, or tools.
     pub fn with_model_retry_policy(
         mut self,
         policy: ModelRetryPolicy,
@@ -928,10 +942,31 @@ where
                         before_bytes: request_bytes,
                     },
                 );
+                let identity = &self.identity;
+                let next_event_sequence = &mut self.next_event_sequence;
+                let trace_records = &mut self.trace_records;
+                let run_observer = &mut self.run_observer;
+                let compaction_request = sample_compactor(
+                    &mut self.compactor,
+                    &request,
+                    self.model_request_timing,
+                    self.model_retry_policy,
+                    |event| {
+                        record_trace_into(
+                            identity,
+                            next_event_sequence,
+                            trace_records,
+                            run_observer,
+                            turn_id,
+                            None,
+                            event,
+                        );
+                    },
+                );
                 let summary_result = tokio::select! {
                     biased;
                     () = cancellation.cancelled() => return self.cancel_turn(turn_id),
-                    result = self.compactor.compact(&request) => result,
+                    result = compaction_request => result,
                 };
                 if cancellation.is_cancelled() {
                     return self.cancel_turn(turn_id);
@@ -956,9 +991,14 @@ where
                         ));
                     }
                     Err(error) => {
+                        let reason = if error == CompactionError::DeadlineExceeded {
+                            CompactionFailureReason::RequestDeadlineExceeded
+                        } else {
+                            CompactionFailureReason::RequestFailed
+                        };
                         self.record_compaction_failed(
                             turn_id,
-                            CompactionFailureReason::RequestFailed,
+                            reason,
                             request_tokens,
                             None,
                             request_bytes,
@@ -1057,6 +1097,11 @@ where
                             actual_tokens,
                         },
                     ));
+                }
+                // This is the final cancellation boundary before synchronous commit.
+                // Once writing starts, resolve durability before responding to cancellation.
+                if cancellation.is_cancelled() {
+                    return self.cancel_turn(turn_id);
                 }
                 let Some(thread_store) = self.thread_store.as_mut() else {
                     self.record_compaction_failed(
@@ -1671,6 +1716,85 @@ fn record_trace_into(
     }
 }
 
+// The attempt boundary ends at the first candidate. Validation and checkpoint
+// commit stay in Agent::run_turn and can never cause a new provider attempt.
+async fn sample_compactor<C: Compactor>(
+    compactor: &mut C,
+    request: &ModelRequest,
+    timing: Option<ModelRequestTiming>,
+    retry_policy: Option<ModelRetryPolicy>,
+    mut on_event: impl FnMut(TraceEvent),
+) -> Result<String, CompactionError> {
+    let Some(timing) = timing else {
+        return compactor.compact(request).await;
+    };
+    let started = tokio::time::Instant::now();
+    let deadline = started + timing.deadline();
+    let notice_at = started + timing.wait_notice_after();
+    let mut notice_recorded = false;
+    let deadline_error = || CompactionError::DeadlineExceeded;
+    let max_attempts = retry_policy.map_or(1, |policy| policy.max_attempts);
+    for attempt in 1..=max_attempts {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        if attempt > 1 {
+            on_event(TraceEvent::CompactionRetryStarted { attempt });
+        }
+        let result = {
+            let sample = compactor.compact(request);
+            tokio::pin!(sample);
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut sample => break result,
+                    () = tokio::time::sleep_until(deadline) => return Err(deadline_error()),
+                    () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
+                        notice_recorded = true;
+                        on_event(TraceEvent::CompactionWaitThresholdReached {
+                            threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
+                        });
+                    }
+                }
+            }
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Err(deadline_error());
+        }
+        match result {
+            Err(CompactionError::Model(error))
+                if error.is_retryable() && attempt < max_attempts =>
+            {
+                let policy = retry_policy.expect("retry attempts require a retry policy");
+                let delay = policy
+                    .initial_backoff
+                    .saturating_mul(1_u32 << (attempt - 1).min(31));
+                on_event(TraceEvent::CompactionRetryScheduled {
+                    failed_attempt: attempt,
+                    kind: error.kind(),
+                    delay_millis: delay.as_millis().try_into().unwrap_or(u64::MAX),
+                });
+                let backoff_end = tokio::time::Instant::now() + delay;
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = tokio::time::sleep_until(deadline) => return Err(deadline_error()),
+                        () = tokio::time::sleep_until(backoff_end) => break,
+                        () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
+                            notice_recorded = true;
+                            on_event(TraceEvent::CompactionWaitThresholdReached {
+                                threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
+                            });
+                        }
+                    }
+                }
+            }
+            result => return result,
+        }
+    }
+    unreachable!("bounded compaction attempts always return a candidate or error")
+}
+
 async fn sample_model<M: Model + Send>(
     model: &mut M,
     request: ModelRequest,
@@ -2057,5 +2181,83 @@ mod tests {
             Some(crate::history::HistoryEntry::FunctionCallBatch(_))
         ));
         assert_eq!(agent.tool_executor.received_invocations().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_write_failure_never_resamples_and_requires_recovery() {
+        let store = failing_thread_store(4);
+        let path = store.path().to_path_buf();
+        let mut agent = Agent::with_tool_executor(
+            OneResponseModel(Some(ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("provider-call-1"),
+                "read_file",
+                r#"{"path":"main.rs"}"#,
+            )))),
+            ScriptedTool::respond_with(ToolResult::success("tool output")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "checkpoint-failure").unwrap(),
+        )
+        .with_auto_compactor(
+            crate::compaction::ModelCompactor::new(OneResponseModel(Some(
+                ModelResponse::final_text("replacement"),
+            ))),
+            1,
+        )
+        .unwrap()
+        .with_thread_store(store)
+        .unwrap()
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_secs(5), Duration::from_secs(20)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(3, Duration::from_secs(1)).unwrap())
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert_eq!(agent.history.entries().len(), 3);
+        assert!(
+            !agent
+                .history
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, crate::history::HistoryEntry::CompactionSummary(_)))
+        );
+        assert_eq!(agent.tool_executor.received_invocations().len(), 1);
+        assert_eq!(
+            agent.run_turn("cannot continue").await,
+            Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+        );
+        assert!(!agent.trace_records().iter().any(|record| matches!(
+            record.event(),
+            TraceEvent::CompactionSucceeded { .. } | TraceEvent::CompactionRetryScheduled { .. }
+        )));
+        drop(agent);
+        let recovered = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(recovered.history_len(), 3);
+        assert!(
+            recovered
+                .display_history()
+                .iter()
+                .any(|entry| matches!(entry, crate::thread_store::ThreadDisplayEntry::Interrupted))
+        );
+        let log = fs::read_to_string(&path).unwrap();
+        assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+        assert!(!log.contains(r#""event":"call_outcome_unknown""#));
+        let mut resumed = Agent::new(
+            OneResponseModel(Some(ModelResponse::final_text("new turn"))),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "recovered-session").unwrap(),
+        )
+        .with_thread_store(recovered)
+        .unwrap();
+        assert_eq!(
+            resumed
+                .run_turn("continue after reopening")
+                .await
+                .unwrap()
+                .content(),
+            "new turn"
+        );
     }
 }

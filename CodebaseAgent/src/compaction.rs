@@ -1,10 +1,12 @@
 use crate::history::HistoryEntry;
-use crate::model::{Model, ModelRequest, ModelResponse};
+use crate::model::{Model, ModelError, ModelRequest, ModelResponse};
 
 pub const CODEX_COMPACTION_PROMPT: &str = include_str!("prompts/compact.md");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompactionError {
+    Model(ModelError),
+    DeadlineExceeded,
     Failed(String),
     EmptyReplacement,
 }
@@ -58,12 +60,7 @@ where
             Ok(ModelResponse::ToolCalls(_)) => Err(CompactionError::Failed(
                 "the compaction model returned tool calls".to_owned(),
             )),
-            Err(error) => {
-                let (kind, reason, diagnostic) = error.into_parts();
-                Err(CompactionError::Failed(format!(
-                    "compaction model failed: {kind:?}/{reason:?}: {diagnostic}"
-                )))
-            }
+            Err(error) => Err(CompactionError::Model(error)),
         }
     }
 }

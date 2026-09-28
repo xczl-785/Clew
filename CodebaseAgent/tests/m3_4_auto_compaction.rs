@@ -11,10 +11,379 @@ use codebase_agent::{
 };
 
 mod support;
+use codebase_agent::{
+    Model, ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy, TurnCancellation,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::Duration;
 use support::ScriptedModel;
+
+fn retrying_agent<C: Compactor>(
+    case: &TemporaryCase,
+    compactor: C,
+    deadline: Duration,
+) -> Agent<ScriptedModel, ScriptedTool, C> {
+    Agent::with_tool_executor(
+        ScriptedModel::from_responses([tool_call(), ModelResponse::final_text("done")]),
+        ScriptedTool::respond_with(ToolResult::success("tool output")),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        identity("retry-session"),
+    )
+    .with_auto_compactor(compactor, 1)
+    .unwrap()
+    .with_thread_store(create_thread(case))
+    .unwrap()
+    .with_model_request_timing(
+        ModelRequestTiming::new(Duration::from_millis(100), deadline).unwrap(),
+    )
+    .with_model_retry_policy(ModelRetryPolicy::new(3, Duration::from_secs(1)).unwrap())
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn compaction_error_classification_and_attempt_limit_are_preserved() {
+    let cases = [
+        (ModelError::new(ModelErrorKind::Authentication, "auth"), 1),
+        (
+            ModelError::new(ModelErrorKind::RequestRejected, "rejected"),
+            1,
+        ),
+        (
+            ModelError::transient(ModelErrorKind::InvalidResponse, "invalid"),
+            1,
+        ),
+        (
+            ModelError::new(ModelErrorKind::Unavailable, "unclassified"),
+            1,
+        ),
+        (
+            ModelError::new(ModelErrorKind::DeadlineExceeded, "permanent timeout"),
+            1,
+        ),
+        (ModelError::new(ModelErrorKind::RateLimited, "limited"), 3),
+        (
+            ModelError::transient(ModelErrorKind::Unavailable, "temporary"),
+            3,
+        ),
+        (
+            ModelError::transient(ModelErrorKind::DeadlineExceeded, "transport timeout"),
+            3,
+        ),
+    ];
+    for (error, expected_attempts) in cases {
+        let case = TemporaryCase::new("classification");
+        let model = ScriptedModel::from_results((0..4).map(|_| Err(error.clone())));
+        let mut agent = retrying_agent(&case, ModelCompactor::new(model), Duration::from_secs(20));
+        assert_eq!(
+            agent.run_turn("question").await,
+            Err(TurnError::CompactionFailed {
+                error: CompactionError::Model(error)
+            })
+        );
+        let (model, tool, _, compactor) = agent.into_components();
+        assert_eq!(
+            compactor.into_model().received_requests().len(),
+            expected_attempts
+        );
+        assert_eq!(model.received_requests().len(), 1);
+        assert_eq!(tool.received_invocations().len(), 1);
+        let log = fs::read_to_string(case.thread_log()).unwrap();
+        assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+        assert!(log.contains(r#""event":"turn_failed""#));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_compaction_candidates_are_not_retried() {
+    for response in [
+        tool_call(),
+        ModelResponse::final_text("  "),
+        ModelResponse::final_text("x".repeat(20_000)),
+    ] {
+        let case = TemporaryCase::new("invalid-candidate");
+        let compactor = ModelCompactor::new(ScriptedModel::from_responses([
+            response,
+            ModelResponse::final_text("must not be requested"),
+        ]));
+        let mut agent = retrying_agent(&case, compactor, Duration::from_secs(20));
+        assert!(agent.run_turn("question").await.is_err());
+        assert_eq!(
+            agent
+                .into_components()
+                .3
+                .into_model()
+                .received_requests()
+                .len(),
+            1
+        );
+        assert!(
+            !fs::read_to_string(case.thread_log())
+                .unwrap()
+                .contains(r#""event":"compaction_checkpoint""#)
+        );
+    }
+}
+
+struct FailingThenPendingModel(Arc<AtomicUsize>, Arc<tokio::sync::Notify>);
+
+impl Model for FailingThenPendingModel {
+    async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.1.notify_one();
+            Err(ModelError::new(ModelErrorKind::RateLimited, "temporary"))
+        } else {
+            std::future::pending().await
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn compaction_deadline_covers_backoff_and_all_attempts() {
+    for (millis, expected_attempts) in [(750, 1), (1500, 2)] {
+        let case = TemporaryCase::new("deadline");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let compactor = ModelCompactor::new(FailingThenPendingModel(
+            attempts.clone(),
+            Arc::new(tokio::sync::Notify::new()),
+        ));
+        let mut agent = retrying_agent(&case, compactor, Duration::from_millis(millis));
+        let started = tokio::time::Instant::now();
+        assert_eq!(
+            agent.run_turn("question").await,
+            Err(TurnError::CompactionFailed {
+                error: CompactionError::DeadlineExceeded,
+            })
+        );
+        assert_eq!(started.elapsed(), Duration::from_millis(millis));
+        assert_eq!(attempts.load(Ordering::SeqCst), expected_attempts);
+        assert_eq!(
+            agent
+                .trace_records()
+                .iter()
+                .filter(|record| matches!(
+                    record.event(),
+                    TraceEvent::CompactionWaitThresholdReached { .. }
+                ))
+                .count(),
+            1
+        );
+        assert!(
+            !fs::read_to_string(case.thread_log())
+                .unwrap()
+                .contains(r#""event":"compaction_checkpoint""#)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_during_compaction_backoff_or_second_attempt_stops_retry() {
+    for (cancel_after, expected_attempts) in [(500, 1), (1500, 2)] {
+        let case = TemporaryCase::new("cancel-retry");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(tokio::sync::Notify::new());
+        let compactor =
+            ModelCompactor::new(FailingThenPendingModel(attempts.clone(), started.clone()));
+        let mut agent = retrying_agent(&case, compactor, Duration::from_secs(20));
+        let cancellation = TurnCancellation::new();
+        let signal = cancellation.clone();
+        let task = tokio::spawn(async move {
+            let result = agent.run_turn_with_cancellation("question", &signal).await;
+            (result, agent)
+        });
+        // Start the request before advancing its virtual clock.
+        started.notified().await;
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        tokio::time::advance(Duration::from_millis(cancel_after)).await;
+        tokio::task::yield_now().await;
+        cancellation.cancel();
+        let (result, agent) = task.await.unwrap();
+        assert_eq!(result, Err(TurnError::Cancelled));
+        assert_eq!(attempts.load(Ordering::SeqCst), expected_attempts);
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|record| matches!(record.event(), TraceEvent::CompactionFailed { .. }))
+        );
+        drop(agent);
+        let log = fs::read_to_string(case.thread_log()).unwrap();
+        assert!(log.contains(r#""event":"function_call_output""#));
+        assert!(log.contains(r#""event":"turn_cancelled""#));
+        assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn transient_compaction_requests_retry_without_replaying_tools_or_checkpoint() {
+    use codebase_agent::{ModelError, ModelErrorKind, ModelRequestTiming, ModelRetryPolicy};
+    use std::time::Duration;
+
+    let case = TemporaryCase::new("retry-success");
+    let compactor = ModelCompactor::new(ScriptedModel::from_results([
+        Err(ModelError::new(
+            ModelErrorKind::RateLimited,
+            "private diagnostic",
+        )),
+        Err(ModelError::transient(
+            ModelErrorKind::Unavailable,
+            "private transport",
+        )),
+        Ok(ModelResponse::final_text("replacement")),
+    ]));
+    let mut agent = Agent::with_tool_executor(
+        ScriptedModel::from_responses([tool_call(), ModelResponse::final_text("done")]),
+        ScriptedTool::respond_with(ToolResult::success("tool output")),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        identity("retry-session"),
+    )
+    .with_auto_compactor(compactor, 1)
+    .unwrap()
+    .with_thread_store(create_thread(&case))
+    .unwrap()
+    .with_model_request_timing(
+        ModelRequestTiming::new(Duration::from_millis(500), Duration::from_secs(20)).unwrap(),
+    )
+    .with_model_retry_policy(ModelRetryPolicy::new(3, Duration::from_secs(1)).unwrap())
+    .unwrap();
+
+    assert_eq!(agent.run_turn("question").await.unwrap().content(), "done");
+    let trace = format!("{:?}", agent.trace_records());
+    assert!(!trace.contains("private diagnostic"));
+    assert!(!trace.contains("private transport"));
+    let (model, tool, _, compactor) = agent.into_components();
+    let compaction_model = compactor.into_model();
+    let requests = compaction_model.received_requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.windows(2).all(|pair| pair[0] == pair[1]));
+    assert_eq!(tool.received_invocations().len(), 1);
+    assert_eq!(model.received_requests().len(), 2);
+    let log = fs::read_to_string(case.thread_log()).unwrap();
+    assert_eq!(log.matches(r#""event":"compaction_checkpoint""#).count(), 1);
+    assert_eq!(
+        JsonlThreadStore::open(case.thread_log())
+            .unwrap()
+            .history_len(),
+        2
+    );
+}
 
 struct TemporaryCase {
     root: PathBuf,
+}
+
+struct CancelOnSummaryValidation {
+    model: ScriptedModel,
+    cancellation: TurnCancellation,
+}
+
+impl Model for CancelOnSummaryValidation {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.model.sample(request).await
+    }
+
+    fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        if matches!(
+            request.history().first(),
+            Some(HistoryEntry::CompactionSummary(_))
+        ) {
+            self.cancellation.cancel();
+            Some(1)
+        } else {
+            Some(100)
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancellation_during_candidate_validation_prevents_checkpoint_commit() {
+    let case = TemporaryCase::new("cancel-validation");
+    let cancellation = TurnCancellation::new();
+    let mut agent = Agent::with_tool_executor(
+        CancelOnSummaryValidation {
+            model: ScriptedModel::from_responses([tool_call()]),
+            cancellation: cancellation.clone(),
+        },
+        ScriptedTool::respond_with(ToolResult::success("tool output")),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        identity("cancel-validation"),
+    )
+    .with_auto_compactor(
+        ModelCompactor::new(ScriptedModel::respond_with("replacement")),
+        1,
+    )
+    .unwrap()
+    .with_thread_store(create_thread(&case))
+    .unwrap();
+    assert_eq!(
+        agent
+            .run_turn_with_cancellation("question", &cancellation)
+            .await,
+        Err(TurnError::Cancelled)
+    );
+    assert_eq!(
+        agent
+            .into_components()
+            .3
+            .into_model()
+            .received_requests()
+            .len(),
+        1
+    );
+    let log = fs::read_to_string(case.thread_log()).unwrap();
+    assert!(log.contains(r#""event":"turn_cancelled""#));
+    assert!(!log.contains(r#""event":"compaction_checkpoint""#));
+}
+
+struct CancelAfterCheckpoint(TurnCancellation);
+
+impl codebase_agent::RunObserver for CancelAfterCheckpoint {
+    fn observe(
+        &mut self,
+        observation: &codebase_agent::RunObservation,
+    ) -> Result<(), codebase_agent::ObservationDeliveryError> {
+        if matches!(observation, codebase_agent::RunObservation::Trace(record) if matches!(record.event(), TraceEvent::CompactionSucceeded { .. }))
+        {
+            self.0.cancel();
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancellation_after_checkpoint_keeps_the_summary_and_does_not_sample_next_step() {
+    let case = TemporaryCase::new("cancel-after-checkpoint");
+    let cancellation = TurnCancellation::new();
+    let mut agent = retrying_agent(
+        &case,
+        ModelCompactor::new(ScriptedModel::respond_with("replacement")),
+        Duration::from_secs(20),
+    )
+    .with_run_observer(CancelAfterCheckpoint(cancellation.clone()));
+    assert_eq!(
+        agent
+            .run_turn_with_cancellation("question", &cancellation)
+            .await,
+        Err(TurnError::Cancelled)
+    );
+    let (model, _, history, compactor) = agent.into_components();
+    assert_eq!(model.received_requests().len(), 1);
+    assert_eq!(compactor.into_model().received_requests().len(), 1);
+    assert_eq!(
+        history.entries(),
+        &[HistoryEntry::CompactionSummary("replacement".to_owned())]
+    );
+    let log = fs::read_to_string(case.thread_log()).unwrap();
+    assert_eq!(log.matches(r#""event":"compaction_checkpoint""#).count(), 1);
+    assert!(log.contains(r#""event":"turn_cancelled""#));
+    assert_eq!(
+        JsonlThreadStore::open(case.thread_log())
+            .unwrap()
+            .history_len(),
+        1
+    );
 }
 
 impl TemporaryCase {

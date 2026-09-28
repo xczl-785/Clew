@@ -23,7 +23,7 @@
 - 继续、完成、失败和取消的判断；
 - 实践 0004 的取消与尝试策略：界面只发出请求，Agent 决定模型、压缩、工具调用和持久事实的停止与提交边界；将调用中止、底层执行结果未确认、未启动跳过与崩溃恢复区分开，不复用非控制型 RunObserver 作为取消入口；
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
-- `compaction` 提供 Compactor 契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本。Agent 仍独占 replacement 校验、checkpoint 持久化和运行态 History 替换顺序；
+- `compaction` 提供 Compactor 单次尝试契约与 `ModelCompactor`；后者以独立 Model 实例读取当前请求上下文、追加内置 Codex 压缩 prompt、移除工具并只接受最终文本，保留结构化模型错误但不自行重试。Agent 的 `sample_compactor` 用现有请求计时与重试配置管理候选返回前的尝试，独立于 Step 采样计时；replacement 校验、checkpoint 持久化和运行态 History 替换仍在 `run_turn` 中，均不进入重试循环；
 - `src/compaction.rs` 只定义 replacement history 生成契约；容量判断、有效缩减校验、失败终态与是否继续原 Turn 仍由 Agent 拥有，不引入第二套 History 或通用 ContextManager；
 - 工具批次调度策略；当前并行上限只允许为 1，并按 Provider 顺序串行执行；
 - 同一 Step 的模型采样总期限、等待观察阈值和有界重试；Agent 复用请求快照并决定是否再尝试，Model adapter 只报告故障类别及临时性；阈值事件不负责判断 Provider 传输是否存活；

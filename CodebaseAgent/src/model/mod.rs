@@ -36,7 +36,7 @@ pub enum ToolCallBatchError {
     DuplicateProviderCallId(ProviderCallId),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelError {
     kind: ModelErrorKind,
     reason: Option<ModelErrorReason>,

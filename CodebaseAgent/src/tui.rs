@@ -1582,6 +1582,21 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
         TraceEvent::ModelRetryStarted { attempt } => {
             format!("model attempt {attempt} started")
         }
+        TraceEvent::CompactionWaitThresholdReached { threshold_millis } => {
+            format!("compaction still running · {threshold_millis} ms")
+        }
+        TraceEvent::CompactionRetryScheduled {
+            failed_attempt,
+            kind,
+            delay_millis,
+        } => {
+            format!(
+                "compaction attempt {failed_attempt} failed · {kind:?}; retry in {delay_millis} ms"
+            )
+        }
+        TraceEvent::CompactionRetryStarted { attempt } => {
+            format!("compaction attempt {attempt} started")
+        }
         TraceEvent::ModelReturnedToolCalls { count } => {
             format!("model returned {count} tool call(s)")
         }

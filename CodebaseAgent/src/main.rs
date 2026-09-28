@@ -710,6 +710,24 @@ fn trace_json(record: &TraceRecord) -> Value {
             "event": "model_retry_started",
             "attempt": attempt
         }),
+        TraceEvent::CompactionWaitThresholdReached { threshold_millis } => json!({
+            "event": "compaction_wait_threshold_reached",
+            "threshold_millis": threshold_millis
+        }),
+        TraceEvent::CompactionRetryScheduled {
+            failed_attempt,
+            kind,
+            delay_millis,
+        } => json!({
+            "event": "compaction_retry_scheduled",
+            "failed_attempt": failed_attempt,
+            "kind": format!("{kind:?}"),
+            "delay_millis": delay_millis
+        }),
+        TraceEvent::CompactionRetryStarted { attempt } => json!({
+            "event": "compaction_retry_started",
+            "attempt": attempt
+        }),
         TraceEvent::ModelReturnedToolCalls { count } => {
             json!({ "event": "model_returned_tool_calls", "count": count })
         }
