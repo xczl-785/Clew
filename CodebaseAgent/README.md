@@ -131,10 +131,12 @@ TUI 操作：
 - `Tab` 只在问题框和 Timeline 之间切换；Timeline 中使用方向键选择事件，`Enter` 展开本地工具详情，`PageUp`/`PageDown` 滚动详情。
 - 鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域操作。
 - `Ctrl+Q` 只在没有运行中 Turn 时正常退出。
+- Turn 运行中按 `Esc` 请求取消；已提交的结果保留，取消收尾后可继续提问。
+- `Ctrl+C` 退出 TUI；若 Turn 尚未结束，持久 Thread 下次打开时按中断恢复，不伪造已完成取消。
 
 顶部状态区在首次模型请求前显示等待容量测量；之后常驻显示当前 token、可用输入容量、自动压缩阈值、容量百分比、`Estimated/Hybrid` 来源及接近阈值或压缩状态。接近阈值时会说明自动压缩将在阈值执行，并明确 `/new` 会创建空白会话。该区域只显示计数和状态，不展示模型上下文正文。
 
-从 `/sessions` 恢复旧会话时，旧 History 会进入模型上下文；界面只显示模型可见 History 条目数、新 SessionId 和本次恢复动作，不把旧对话正文复制进当前 Conversation。
+从 `/sessions` 恢复旧会话时，模型使用最近有效 checkpoint 摘要及其后事实重建上下文；没有 checkpoint 时使用完整有效历史。Conversation 显示可滚动的持久时间线，包括旧 Session 消息、checkpoint 分割线和恢复状态；可浏览的旧消息不因此重新进入模型上下文。界面显示模型可见 History 条目数、新 SessionId 和本次恢复动作，Conversation 不显示 checkpoint 摘要正文或工具输出正文。
 
 ## 边界与进一步阅读
 

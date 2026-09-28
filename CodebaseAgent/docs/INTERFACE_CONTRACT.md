@@ -1,4 +1,4 @@
-﻿# Interface and Observation Contract
+# Interface and Observation Contract
 
 本文规定用户与操作者可见的输入输出、CLI/TUI、错误呈现和 Trace 边界；Turn 生命周期见[行为契约总入口](BEHAVIOR_CONTRACT.md)。
 
@@ -36,13 +36,13 @@ Question：需要通过代码证据回答的问题
 恢复界面的 Conversation 可以把 Thread 的完整持久事实投影成一条连续、可向上滚动的时间线，但该时间线不是 Model History。checkpoint 必须在原始事件顺序中显示为明确分割线；其前消息仍可供人查看，但不得重新进入模型上下文。未完成的 AssistantMessage、TurnFailed、Interrupted 与 `CallOutcomeUnknown` 必须带状态显示，不能伪装成已交付回答、成功工具结果或自动重试。
 
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
-- 一个 `tui` 进程只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
+- 一次打开的 TUI 会话只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
-- 正常退出只在没有运行中 Turn 时提供。TUI 不提供 Provider token 流、编辑器或 Shell；取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
+- `Ctrl+Q` 只在没有运行中 Turn 时退出；`Ctrl+C` 可在运行中退出 TUI，不伪造取消终态，未完成的持久 Turn 下次打开时按中断恢复。TUI 不提供 Provider token 流、编辑器或 Shell；取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
 
 ### Managed TUI conversation shell
 

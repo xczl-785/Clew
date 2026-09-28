@@ -10,12 +10,12 @@
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定；按 Active / Deferred / Closed 管理主题 | 每次开始工作时 | 工作流状态、主题生命周期或开放决定变化后 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到四份唯一主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
-| [TURN_CONTROL_CONTRACT.md](TURN_CONTROL_CONTRACT.md) | Turn 取消与同一 Step 模型重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
+| [TURN_CONTROL_CONTRACT.md](TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
 | [PERSISTENCE_CONTRACT.md](PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
 | [REPOSITORY_CONTRACT.md](REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
 | [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为、错误呈现与 Trace | 修改对外视图或观测时 | 相应行为经确认后变化时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
-| [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 未来里程碑、学习重点和完成标准 | 安排实施顺序时 | 计划调整时 |
+| [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |
 | [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |

@@ -90,7 +90,7 @@ Question = 这个程序的可执行入口在哪里，它直接调用哪个函数
 
 | 顺序 | 当前 Step 的模型可见事实 | 模型产出 | Harness 必须完成的动作 |
 | --- | --- | --- | --- |
-| 1 | 用户问题、三项 ToolSpec、Repository Binding 摘要 | `FunctionCall(call_id=c1, search_text, query="fn main")` | 先记录 c1，再执行搜索并记录对应 Output |
+| 1 | 用户问题、四项 ToolSpec、Repository Binding 摘要 | `FunctionCall(call_id=c1, search_text, query="fn main")` | 先记录 c1，再执行搜索并记录对应 Output |
 | 2 | 原历史、c1 及其 Output | `FunctionCall(call_id=c2, read_file, path="src/main.rs", start_line=1, end_line=8)` | 先记录 c2，再读取并记录对应 Output |
 | 3 | 原历史、c1/c2 及两个 Output | 最终回答，无 FunctionCall | 记录回答并完成 Turn，不执行额外工具 |
 

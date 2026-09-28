@@ -1,21 +1,11 @@
 # cli-views
 
-在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
-
-默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
-
-恢复已有 Thread 时，Agent 在首次新 Turn 前投影当前 model-visible History，并通过当前 Model adapter 对同一完整请求结构重新估算 token。TUI 显示恢复的用户/助手消息、低敏感工具活动提示、checkpoint 替代旧上下文的边界和新的 Session 边界，同时立即恢复 Estimated 上下文仪表；TUI 不解析持久化 JSONL，也不展示 checkpoint 摘要正文或工具正文。checkpoint 前完整事实仍只保留在持久化 Thread 日志中，尚未提供审计浏览界面。
-
-Conversation 的恢复展示使用 Thread store 生成的完整持久时间线，而不是当前 Model History：默认定位到末尾，用户可用滚轮、PageUp/PageDown 或 Home/End 连续浏览旧 Session；checkpoint 在原始位置显示为“历史已压缩”分割线。未交付助手消息、中断、失败和未知工具结果有显式标记。为避免长历史滚动时每帧重新排版，TUI 按内容数量与可用宽度缓存换行布局；工具参数、输出正文和 checkpoint 摘要正文仍不进入主会话区。
-
-Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动直到鼠标左键松开才结束，滚轮和键盘导航继续可用。
-
 ## Quick Read
 
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与实时观测；无参数 TUI 还提供按 workspace 管理的持久会话外壳。
-- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Esc` 协作式取消与 `Ctrl+C` 退出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server、历史内容浏览器或自动摘要生成。
+- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Esc` 协作式取消与 `Ctrl+C` 退出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、持久时间线展示、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server 或独立历史审计浏览器；自动摘要生成由 agent-runtime 拥有。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -66,10 +56,6 @@ Conversation 的可见滚动条支持点击轨道和按住滑块拖动；拖动�
 
 `trace` 输出结构化恢复事件、Agent 事件和结束状态，但不回显用户问题、工具正文、最终回答或底层模型诊断。`trace --resume` 先输出 store 报告的本次实际修复动作，再输出新 Session 的 Agent TraceRecord；Interface 不通过日志差异自行猜测动作。
 
-TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；接近或达到阈值时另行说明自动压缩将在阈值执行，并明确 `/new` 创建空白会话。TUI 不访问 History 重新计量，也不拥有压缩决策。
-
-问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
-
 **Evidence**:
 - implementation: `src/main.rs` — `run` 的 `trace` 分支, `project_trace`, `recovery_trace_json`, `trace_json`
 - test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`, `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`, `trace_projects_recovery_events_before_the_run_status`
@@ -108,15 +94,15 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 
-`thread create` 显式绑定仓库并创建 Thread；`thread show` 不产生运行事实；`ask/trace/tui --resume` 取得独占写权，修复不完整旧 Turn，复验日志中的仓库绑定并创建新 Session。`--repo` 与 `--resume` 互斥，恢复不会接受另一个仓库静默改绑。TUI 在新 Turn Trace 前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际恢复动作，但不复制旧对话正文。
+`thread create` 显式绑定仓库并创建 Thread；`thread show` 不产生运行事实；`ask/trace/tui --resume` 取得独占写权，修复不完整旧 Turn，复验日志中的仓库绑定并创建新 Session。`--repo` 与 `--resume` 互斥，恢复不会接受另一个仓库静默改绑。TUI 在新 Turn Trace 前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际恢复动作，Conversation 的恢复展示见 `CV-009`，不把旧消息当作新 Session 产生的事实。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run`, `run_thread_command`, `CliArguments::parse`
 - tests: `tests/cli_views.rs` — `thread_create_show_and_resume_use_the_persisted_binding`; `src/tui.rs` — `recovery_events_are_visible_before_new_turn_events`
 
-### CV-008: Compaction is an explicit operator action
+### CV-008: Explicit checkpoint commands accept operator-provided summaries
 
-CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` 时追加 checkpoint；它取得 store 写权、拒绝空摘要并输出覆盖序号与摘要字节数。`thread show` 随后报告 checkpoint 投影后的 History 条目数，但不会展示摘要正文。
+显式 checkpoint 入口为 `thread compact --state <thread.jsonl> --summary-file <summary.md>`，由操作者提供摘要；它取得 store 写权、拒绝空摘要并输出覆盖序号与摘要字节数。`thread show` 随后报告 checkpoint 投影后的 History 条目数，但不会展示摘要正文。同 Turn 自动生成摘要和提交 checkpoint 的行为由 [agent-runtime 的 AR-013](agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)描述，不受此显式命令入口限制。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_thread_command`
@@ -124,19 +110,31 @@ CLI 只在 `thread compact --state <thread.jsonl> --summary-file <summary.md>` �
 
 ### CV-009: TUI is a sequential Session projection
 
-一个 TUI 进程持有一个 Agent Session。问题提交后输入被锁定，直到 Turn 完成或失败；完成后可在同一 Session 提交下一问题。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
+一个打开的 TUI 会话持有一个 Agent Session；托管外壳可在空闲时切换会话。问题提交后不能提交下一问题，直到 Turn 完成、失败或取消；Session 未因持久化失败停止时可继续提问。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
+
+恢复持久 Thread 时，Conversation 使用 Thread store 生成的完整持久时间线，显示旧 Session 消息、checkpoint 分割线、未交付助手消息、失败、取消、中断及未知工具结果。展示时间线不是 Model History；checkpoint 前消息可供人查看，但不重新进入模型上下文。TUI 不解析 JSONL，不在主会话区展示工具参数、输出正文或 checkpoint 摘要正文。恢复时显示新的 Session 边界，Agent 使用当前 Model adapter 对重建后的模型请求重新估算 token，立即提供 Estimated 仪表。
+
+Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，松开鼠标左键结束拖动。换行布局按内容数量和可用宽度缓存，键盘及滚轮导航继续可用。
+
+TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；接近或达到阈值时另行说明自动压缩将在阈值执行，并明确 `/new` 创建空白会话。TUI 不访问 History 重新计量，也不拥有压缩决策。
+
+问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
 
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
-- tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`
+- tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`, `conversation_scrollbar_can_be_clicked_and_dragged`, `input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix`, `context_gauge_tracks_measurement_warning_and_compaction_states`; `tests/history_display_scale.rs` — `five_hundred_turns_and_repeated_checkpoints_restore_as_one_timeline`
 
 ### CV-010: Managed conversations remain outside the workspace
+
+在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
+
+默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
 无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`
-- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
+- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
 
 ## Impact Surface
 
