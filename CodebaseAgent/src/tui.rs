@@ -282,6 +282,9 @@ where
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
                 let mut turn = Box::pin(agent.run_turn_with_cancellation(question, &cancellation));
                 loop {
+                    // Bound each ready batch so input and completion remain eligible
+                    // in the select below; every observation still reaches the timeline.
+                    drain_ready_observations(&mut state, observations, 128);
                     state.observe_cancellation(&cancellation);
                     terminal
                         .draw(|frame| draw(frame, &mut state))
@@ -317,6 +320,22 @@ where
             }
         }
     }
+}
+
+fn drain_ready_observations(
+    state: &mut TuiState,
+    observations: &mut UnboundedReceiver<RunObservation>,
+    limit: usize,
+) -> usize {
+    let mut consumed = 0;
+    while consumed < limit {
+        let Some(Some(observation)) = observations.next().now_or_never() else {
+            break;
+        };
+        state.observe(observation);
+        consumed += 1;
+    }
+    consumed
 }
 
 pub async fn run_blank(
@@ -740,6 +759,41 @@ struct RunActivity {
 }
 
 impl RunActivity {
+    fn summary(&self) -> &'static str {
+        if self.cancellation_requested && !self.terminal() {
+            return "取消中";
+        }
+        match &self.phase {
+            RunPhase::Idle => "就绪",
+            RunPhase::Processing(text) => text,
+            RunPhase::Request {
+                compaction: true,
+                attempt: 2..,
+                ..
+            }
+            | RunPhase::Retry {
+                compaction: true, ..
+            } => "正在重试压缩请求",
+            RunPhase::Request {
+                compaction: false,
+                attempt: 2..,
+                ..
+            }
+            | RunPhase::Retry {
+                compaction: false, ..
+            } => "正在重试模型请求",
+            RunPhase::Request {
+                compaction: true, ..
+            } => "压缩上下文中",
+            RunPhase::Request { waiting: true, .. } => "等待模型响应",
+            RunPhase::Request { .. } => "请求模型中",
+            RunPhase::Tools => "工具调用中",
+            RunPhase::Completed => "已完成",
+            RunPhase::Cancelled => "已取消",
+            RunPhase::Failed => "本轮失败",
+        }
+    }
+
     fn terminal(&self) -> bool {
         matches!(
             self.phase,
@@ -1576,14 +1630,17 @@ impl TuiState {
         }
     }
 
-    fn activity_label(&self) -> String {
-        if !matches!(self.activity.phase, RunPhase::Idle)
+    fn shows_activity(&self) -> bool {
+        !matches!(self.activity.phase, RunPhase::Idle)
             && (self.running
                 || self.status.starts_with("completed;")
                 || self.status.starts_with("cancelled;")
                 || self.status.starts_with("failed;"))
-        {
-            self.activity.label()
+    }
+
+    fn activity_label(&self) -> String {
+        if self.shows_activity() {
+            self.activity.summary().to_owned()
         } else {
             self.status.clone()
         }
@@ -2046,13 +2103,17 @@ fn metadata_text(state: &TuiState) -> String {
     let guidance = context_guidance(state.context_gauge).unwrap_or("");
     format!(
         "运行状态: {}\nRepository: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
-        state.activity_label(),
+        if state.shows_activity() {
+            state.activity.label()
+        } else {
+            state.status.clone()
+        },
         state.repository_root
     )
 }
 
 fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let context_budget = area.width.saturating_sub(18);
+    let context_budget = area.width.saturating_sub(21);
     frame.render_widget(
         Block::default()
             .style(Style::default().bg(theme::COMPOSER))
@@ -3011,7 +3072,7 @@ mod tests {
         state.begin_turn("question".to_owned());
         state.observation_mode = super::ObservationMode::Hidden;
         for (event, expected) in [
-            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型"),
+            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型中"),
             (
                 TraceEvent::ModelWaitThresholdReached {
                     threshold_millis: 100,
@@ -3024,22 +3085,25 @@ mod tests {
                     kind: ModelErrorKind::RateLimited,
                     delay_millis: 1000,
                 },
-                "重试等待",
+                "正在重试模型请求",
             ),
             (
                 TraceEvent::ModelWaitThresholdReached {
                     threshold_millis: 100,
                 },
-                "重试等待",
+                "正在重试模型请求",
             ),
-            (TraceEvent::ModelRetryStarted { attempt: 2 }, "请求模型"),
+            (
+                TraceEvent::ModelRetryStarted { attempt: 2 },
+                "正在重试模型请求",
+            ),
             (
                 TraceEvent::CompactionStarted {
                     history_entries: 2,
                     before_tokens: Some(90),
                     before_bytes: 100,
                 },
-                "压缩中",
+                "压缩上下文中",
             ),
             (
                 TraceEvent::CompactionRetryScheduled {
@@ -3047,15 +3111,18 @@ mod tests {
                     kind: ModelErrorKind::RateLimited,
                     delay_millis: 1000,
                 },
-                "压缩重试等待",
+                "正在重试压缩请求",
             ),
             (
                 TraceEvent::CompactionWaitThresholdReached {
                     threshold_millis: 100,
                 },
-                "压缩重试等待",
+                "正在重试压缩请求",
             ),
-            (TraceEvent::CompactionRetryStarted { attempt: 2 }, "压缩中"),
+            (
+                TraceEvent::CompactionRetryStarted { attempt: 2 },
+                "正在重试压缩请求",
+            ),
             (
                 TraceEvent::CompactionSucceeded {
                     history_entries_before: 2,
@@ -3068,7 +3135,7 @@ mod tests {
                 },
                 "压缩完成",
             ),
-            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型"),
+            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型中"),
             (
                 TraceEvent::CompactionFailed {
                     reason: codebase_agent::CompactionFailureReason::RequestFailed,
@@ -3184,7 +3251,7 @@ mod tests {
                 tool_name: "tool".to_owned(),
             });
         }
-        assert!(rendered_status(&mut state, 40).contains("工具执行中 2"));
+        assert!(rendered_status(&mut state, 40).contains("工具调用中"));
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         state.observe_cancellation(&cancellation);
@@ -3248,8 +3315,82 @@ mod tests {
                     .map(|cell| cell.symbol())
                     .collect::<String>();
                 assert!(text.contains("模"));
+                assert!(!text.contains("第"));
             }
         }
+        let (sender, mut receiver) = unbounded();
+        let mut batched = TuiState::new(metadata());
+        batched.begin_turn("question".to_owned());
+        for record in agent.trace_records() {
+            sender
+                .unbounded_send(codebase_agent::RunObservation::Trace(record.clone()))
+                .unwrap();
+        }
+        assert_eq!(
+            super::drain_ready_observations(&mut batched, &mut receiver, 0),
+            0
+        );
+        assert_eq!(
+            super::drain_ready_observations(&mut batched, &mut receiver, 2),
+            2
+        );
+        assert_eq!(batched.timeline.len(), 2);
+        assert_eq!(batched.activity_label(), "请求模型中");
+        // Yield point between bounded batches: input/cancellation remains actionable.
+        let cancellation = TurnCancellation::new();
+        cancellation.cancel();
+        batched.observe_cancellation(&cancellation);
+        assert_eq!(batched.activity_label(), "取消中");
+        super::drain_ready_observations(&mut batched, &mut receiver, 128);
+        assert_eq!(
+            batched
+                .timeline
+                .iter()
+                .map(|item| item.label.clone())
+                .collect::<Vec<_>>(),
+            agent
+                .trace_records()
+                .iter()
+                .map(super::format_trace)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(batched.activity_label(), "已完成");
+        assert_eq!(
+            super::drain_ready_observations(&mut batched, &mut receiver, 128),
+            0
+        );
+        drop(sender);
+        assert_eq!(
+            super::drain_ready_observations(&mut batched, &mut receiver, 128),
+            0
+        );
+    }
+
+    #[test]
+    fn concise_status_keeps_counts_and_backoff_in_metadata_only() {
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.activity.phase = super::RunPhase::Tools;
+        for count in [0, 2] {
+            state.activity.executing = (0..count).collect();
+            assert_eq!(state.activity_label(), "工具调用中");
+            assert!(super::metadata_text(&state).contains(&format!("工具执行中 {count}")));
+            assert!(rendered_status(&mut state, 40).contains("工具调用中"));
+        }
+        state
+            .activity
+            .observe(&codebase_agent::TraceEvent::ModelRetryScheduled {
+                failed_attempt: 1,
+                kind: codebase_agent::ModelErrorKind::RateLimited,
+                delay_millis: 1000,
+            });
+        assert_eq!(state.activity_label(), "正在重试模型请求");
+        assert!(super::metadata_text(&state).contains("第2次 · 退避1000ms"));
+        assert!(!rendered_status(&mut state, 150).contains("1000ms"));
+        state
+            .activity
+            .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
+        assert_eq!(state.activity_label(), "请求模型中");
     }
 
     #[test]

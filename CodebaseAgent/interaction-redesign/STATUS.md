@@ -5,13 +5,13 @@
 | 字段 | 值 |
 | --- | --- |
 | 更新日期 | 2026-09-29 |
-| 阶段 | P4b真实运行状态投影已实现，待用户验收 |
+| 阶段 | P4b简洁实时状态修正完成，待用户再次验收 |
 | 已获授权 | P4b实施；切片检查完成先提交推送，用户问题以补提交修复 |
-| 实施状态 | interaction_proposal完成P4b实现及自检，主Agent轻量复核通过 |
-| 下一动作 | 用户验证P4b运行阶段与终态展示；通过后进入P5多行输入，P6恢复功能和P7 Markdown继续后置 |
+| 实施状态 | interaction_proposal完成底部简洁阶段、观察栏详细信息及事件批量处理；主Agent轻量复核通过 |
+| 下一动作 | 用户再次验收底部状态及闪动改善；通过后进入P5，不提前开始P6/P7 |
 | 实施前置条件 | P1已获批准；132列/40列及F2/Shift+F2作为试行值，按实际终端反馈调整 |
-| 验收状态 | P1/P2/P3/P4a用户接受；P4a零星视觉细节延期。P4b bin 74通过/1忽略，相关集成47通过，渲染导出1通过；待用户验收 |
-| 提交/推送 | 文档efd87fd、交接739b17d、P1 86afc93、P2a 2038b00、P2b 7415a83、P3 9ff042f、P4a 5936f84均已推送 |
+| 验收状态 | P1/P2/P3/P4a用户接受；P4a零星视觉细节延期。P4b反馈修正bin 75通过/1忽略，相关集成27通过，渲染导出1通过；待用户再次验收 |
+| 提交/推送 | 文档efd87fd、交接739b17d、P1 86afc93、P2a 2038b00、P2b 7415a83、P3 9ff042f、P4a 5936f84、P4b efe8473均已推送 |
 
 ## 已有结果及证据
 
@@ -101,7 +101,14 @@
 - 主Agent轻量核对取消对象接线、终态优先级、集合语义、fixture与生产展示一致性，以及40列告警证据；未发现阻塞。[请求状态图](assets/p4b/running.png)、[40列失败与容量告警](assets/p4b/narrow-warning.png)为实际TestBackend缓冲映射，生成方法及局限同[P4a证据说明](assets/p4a/README.md)，不是实际终端截图。
 - 验收继续运行`target/debug/codebase-agent.exe`：隐藏侧栏后观察请求/工具/压缩阶段，Esc后区分取消中与已取消，检查失败和成功终态，再发下一问确认状态重置。下一阶段为P5多行输入。
 
+### P4b验收反馈修正
+
+用户反馈“请求模型·第1次”闪动，批准简洁实时状态方案。底部仅展示请求模型中、工具调用中、重试、压缩、取消及终态；次数、执行数量、退避保留在观察元信息。每次绘制前最多消费128条当前已排队观测，仍逐条投影并保留完整时间线，随后继续输入/任务完成调度；不人为延迟真实状态。
+
+新增1项简洁/详细状态隔离测试，扩充真实Agent事件测试验证批量上限、零/空/关闭队列、批间取消及全部记录顺序。bin 75通过/1忽略，相关集成27通过（CLI 5、live observation 3、retry 10、cancel 9），导出1通过，fmt/diff/build通过。主Agent复核有界消费、详情保留及[更新运行图](assets/p4b/running.png)，未发现阻塞；实际终端闪动改善仍待用户验收，不宣称消除所有快速阶段切换。
+
 ## 外层终端滚动条（记录，不实施）
+
 
 用户在P4a验收时指出右侧同时存在内外两条滚动条。scroll_audit只读核查：内条由TUI控制对话视口，外侧带箭头控件属于终端宿主；截图不足以确定具体宿主。当前已启用备用屏幕与鼠标捕获；备用屏幕无回滚历史不保证宿主隐藏原生控件。Windows Terminal可用专用profile的`scrollbarState: hidden`，传统Console Host需核对缓冲区与窗口尺寸；不采用跨宿主猜测性修复。用户要求简单记录，暂不处理，不阻塞P4b。依据：[微软VT说明](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)、[终端滚动条设置](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#scrollbar-visibility)。未改产品或用户终端设置。
 
