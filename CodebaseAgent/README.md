@@ -96,6 +96,19 @@ cargo cba D:\path\to\repository
 
 `cargo cba <path>` 是本工程提供的本地 Cargo 别名，等价于 `cargo run -- --repo <path>`；不修改系统 `PATH`，也不需要全局安装。原始命令仍然可用。
 
+应用启动时自动读取进程当前目录的 `config.json`，与 `.env.local` 的位置规则一致；不会根据 `--repo` 搜索目标仓库配置。首次配置可复制 `config.example.json` 为 `config.json`，之后直接修改本地文件并重启，启动命令无需附加调度参数：
+
+```json
+{
+  "tools": {
+    "parallel_limit": 2,
+    "execution_capacity": 2
+  }
+}
+```
+
+`parallel_limit` 是批次并行上限，默认 2，改成 1 即串行；`execution_capacity` 包含取消后尚未退出的旧工作，省略时为 `max(2, parallel_limit)`。两者必须为正整数，执行容量不能小于批次上限。文件缺失使用默认值；格式、未知字段或数值错误会明确报错，不悄悄忽略。配置在启动时读取一次，适用于 CLI、TUI 和恢复会话，不写入 Thread 日志。托管 TUI 切换会话继续共享实际执行容量。`config.json` 已被 Git 忽略，模板不含密钥；凭据仍放在环境变量或 `.env.local` 中。
+
 默认使用正常模型容量配置：1M context window、64K 输出预留、800K 自动压缩阈值。需要快速验收自动压缩时，显式打开调试 profile：
 
 ```powershell

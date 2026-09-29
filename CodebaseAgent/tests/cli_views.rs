@@ -7,6 +7,43 @@ use serde_json::Value;
 
 const QUESTION: &str = "这个程序的可执行入口在哪里？";
 
+#[test]
+fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("cli-config-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("config.json"),
+        r#"{"tools":{"parallel_limit":0}}"#,
+    )
+    .unwrap();
+    for arguments in [
+        vec!["ask", "--repo", "missing", "question"],
+        vec!["trace", "--resume", "missing", "question"],
+        vec!["tui", "--repo", "missing"],
+        vec![],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            .current_dir(&root)
+            .args(arguments)
+            .env("DEEPSEEK_API_KEY", " ")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("invalid application config config.json")
+        );
+    }
+    fs::remove_file(root.join("config.json")).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 fn run(arguments: &[&str]) -> std::process::Output {
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");

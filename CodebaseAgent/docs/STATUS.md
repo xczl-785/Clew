@@ -25,15 +25,26 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `active / practice-0005-m3b` |
-| Active | 0005-M3B：调度观察事件已实现并通过回归 |
-| Recommended action | 进入生产并发配置与联合 TUI 验收切片；保留批次上限和实际执行容量的区别 |
+| State | `active / practice-0005-user-acceptance` |
+| Active | 0005 实现与逻辑测试完成，最终验收由学习者执行 |
+| Recommended action | 学习者自行进行最终验收；Agent 只负责后续反馈的逻辑定位、修正与逻辑测试，不主动开展手动或真实 Provider 验收 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 0005-M3 持久恢复、观察面与联合 TUI 验收 |
-| Exit condition | 入队能力与位置可追踪，准入计数符合批次上限；取消/拒绝不误报准入；完成与历史顺序分离；CLI/TUI 投影和内容隔离回归通过 |
+| Exit condition | 学习者完成最终验收并反馈结论；不以逻辑测试通过代替用户验收 |
 | Open decision | 本切片无新增阻塞决定；同步阻塞 I/O 不提供立即终止保证，强制进程隔离不在本次范围 |
 
 ## Active
+
+### 生产并发配置与测试交接
+
+学习者已授权默认并行调整，并明确调度属于 application 内部机制，应从配置文件加载，不以命令行开关暴露。最终验收由学习者自行负责，Agent 仅负责逻辑测试。M3B 已提交推送为 `5ca34e1`。本轮配置变更尚未提交推送。
+
+- CLI、显式/托管 TUI、恢复入口统一在启动时读取当前目录 `config.json`。`tools.parallel_limit` 默认 2，1 保留串行；`tools.execution_capacity` 默认 max(2, N)，必须为正整数且不小于 N。移除原调度 CLI 开关。
+- `AppConfig` 属于应用层；核心 Agent 不依赖配置文件。托管 TUI 在会话循环外创建一次执行域，新建/切换会话继续共享它。配置不从目标仓库搜索，不写入 Thread，不热加载；更改后重启生效。
+- 对抗审查覆盖文件缺失、读取失败、格式错误、未知字段、零/负数/非整数/溢出和容量冲突；缺文件用默认，其余错误明确失败。已提供 `config.example.json` 和本地 Git 忽略的 `config.json`。
+- 2026-09-29：`cargo test --offline --bin codebase-agent --test parallel_tool_scheduling --test tool_execution_lifecycle --test cli_views` 共 59 项通过；覆盖文件加载、配置校验、启动前拒绝、旧 CLI 开关移除、运行时及 trace 装配。格式、差异检查通过。没有调用真实 Provider 或执行手动终端验收。
+
+启动和参数说明见 README。当前不宣称整个 0005 已通过用户验收。
 
 ### M3B 当前切片
 
@@ -41,7 +52,7 @@
 
 观察语义沿用既定调度：`ToolQueued` 表达进入批次队列，`ToolAdmitted` 表达执行层已接纳，不将二者解释为 OS 调度时刻或持久提交。每个 Step 只有一个批次，复用现有作用域，不增加重复 batch ID。入队携带能力、1-based 位置、批次上限和执行容量，准入携带本批次在途数；迟到清理仍由执行域独立负责。对抗审查重点是取消/拒绝不能误报准入、在途数不能冒充实际线程数、ToolFinished 不能冒充耐久结果。
 
-新断言首先因缺少 ToolQueued/ToolAdmitted 事件失败；补齐事件发布和 CLI/TUI 投影后，定向调度、串行事件序列和界面回归通过。生产默认并行上限仍为 1，尚未执行联合 TUI 手动验收。学习者要求将本切片提交推送后先介绍后续工作，本轮不提前实现下一切片。
+新断言首先因缺少 ToolQueued/ToolAdmitted 事件失败；补齐事件发布和 CLI/TUI 投影后，定向调度、串行事件序列和界面回归通过。本切片已提交推送为 `5ca34e1`；当前生产配置和验收分工见上节。
 
 2026-09-29 验证：`cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks` 通过；Windows 符号链接权限用例未计为通过。`cargo fmt --check`、`git diff --check` 通过。CLI JSON 回归明确校验入队能力、两个容量字段、批次位置、Step 及准入计数，并保持敏感内容隔离；并行 gate 回归证明准入计数不越限，取消/拒绝无虚假准入。未调用真实 Provider。
 
@@ -96,7 +107,7 @@ M2 已完成学习复核。Codex 对照区分了锁申请顺序与 Call 输入�
 
 M0 场景与写回计划见 [实践计划](PRACTICE_PLAN.md#0005-m0-契约准备)。新测试初次运行时，串行 gate 基线通过，三个并行场景因 UnsupportedParallelToolCallLimit 预期失败；该失败只证明配置尚未放开，不冒充调度路径已经验证。既有离线回归（排除新增预期失败及 Windows 符号链接权限用例）通过。
 
-M1 复用独立 ToolJob，以 Agent 私有阶段收集并提交结果。底层实际容量采用 max(2, 配置并发上限)，遗留工作持续占用容量；批次上限仍单独约束当前调用。上限 1 保留逐项提交，较大上限整批收集后按序提交；崩溃仅恢复已持久事实。最小能力声明随 M1 引入，未声明默认 Exclusive，避免自动并行不明工具；完整能力门禁矩阵留在 M2。CLI/TUI 默认上限暂保持 1，后续 M3 装配与观察面验收再处理。
+M1 复用独立 ToolJob，以 Agent 私有阶段收集并提交结果。遗留工作持续占用实际执行容量；批次上限单独约束当前调用。上限 1 保留逐项提交，较大上限整批收集后按序提交；崩溃仅恢复已持久事实。能力声明随 M1 引入，未声明默认 Exclusive；完整能力门禁矩阵已在 M2 验证，当前 CLI/TUI 配置见上节。
 
 M1 验证（2026-09-28）：
 

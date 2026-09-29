@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
     JsonlThreadStore, ModelCompactor, ModelRequestTiming, ModelRetryPolicy, RepositoryBinding,
-    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolExecutionRuntime, ToolRegistry,
-    TraceEvent, TraceRecord, TurnError,
+    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent,
+    TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
+mod app_config;
 mod tui;
 
 const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
@@ -33,11 +34,11 @@ const DEBUG_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
 const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
 const DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
 
-fn execution_limits(debug_compact: bool) -> AgentLimits {
+fn execution_limits(config: &app_config::AppConfig, debug_compact: bool) -> AgentLimits {
     let (context_window, output_reserve, compact_threshold) = token_profile(debug_compact);
     let token_policy = TokenContextPolicy::new(context_window, output_reserve, compact_threshold)
         .expect("the configured token context policy must be valid");
-    AgentLimits::new(1, REQUEST_SIZE_SAFETY_LIMIT_BYTES)
+    AgentLimits::new(config.parallel_tools(), REQUEST_SIZE_SAFETY_LIMIT_BYTES)
         .expect("the CLI execution limits must be valid")
         .with_token_context(token_policy)
 }
@@ -75,8 +76,9 @@ async fn run() -> Result<(), String> {
         return run_thread_command(&raw_arguments[1..]);
     }
     let arguments = CliArguments::parse(raw_arguments)?;
+    let app_config = app_config::AppConfig::load("config.json")?;
     if arguments.managed_tui {
-        return run_managed_tui(arguments).await;
+        return run_managed_tui(arguments, app_config).await;
     }
 
     let (repository, thread_store, thread_id, recovery_events, restored_history_entries) =
@@ -132,11 +134,12 @@ async fn run() -> Result<(), String> {
     let model = DeepSeekModel::new(config.clone());
     let compactor = ModelCompactor::new(DeepSeekModel::new(config));
     let tools = ToolRegistry::new(repository);
-    let limits = execution_limits(arguments.debug_compact);
+    let limits = execution_limits(&app_config, arguments.debug_compact);
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
+        .with_tool_execution_runtime(app_config.execution_runtime())
         .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
         .expect("the fixed auto-compaction threshold must be valid")
         .with_model_request_timing(timing)
@@ -200,7 +203,10 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
+async fn run_managed_tui(
+    arguments: CliArguments,
+    app_config: app_config::AppConfig,
+) -> Result<(), String> {
     let repository = RepositoryBinding::new(
         arguments
             .repository_root
@@ -214,11 +220,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
     let mut active: Option<(JsonlThreadStore, PathBuf)> = None;
     let mut initial_question = None;
     let mut initial_status = None;
-    let tool_runtime = ToolExecutionRuntime::new(
-        execution_limits(arguments.debug_compact)
-            .max_parallel_tool_calls()
-            .max(2),
-    );
+    let tool_runtime = app_config.execution_runtime();
 
     loop {
         let outcome = if let Some((store, path)) = active.take() {
@@ -230,7 +232,7 @@ async fn run_managed_tui(arguments: CliArguments) -> Result<(), String> {
             let model = DeepSeekModel::new(config.clone());
             let compactor = ModelCompactor::new(DeepSeekModel::new(config));
             let tools = ToolRegistry::new(repository.clone());
-            let limits = execution_limits(arguments.debug_compact);
+            let limits = execution_limits(&app_config, arguments.debug_compact);
             let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
                 .expect("fixed DeepSeek timing must be valid");
             let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
@@ -945,6 +947,13 @@ mod tests {
     }
 
     #[test]
+    fn scheduling_settings_are_not_command_line_options() {
+        for flag in ["--parallel-tools", "--tool-execution-capacity"] {
+            assert!(CliArguments::parse(vec![flag.into(), "2".into()]).is_err());
+        }
+    }
+
+    #[test]
     fn parses_an_explicit_deepseek_request_without_changing_the_question() {
         let arguments = CliArguments::parse(vec![
             "ask".to_owned(),
@@ -967,6 +976,53 @@ mod tests {
         assert_eq!(arguments.repository_root.as_deref(), Some("D:\\code"));
         assert_eq!(arguments.resume_path, None);
         assert_eq!(arguments.question.as_deref(), Some("where is main?"));
+    }
+
+    #[tokio::test]
+    async fn configured_parallel_limits_reach_runtime_and_trace() {
+        for source in ["--repo", "--resume"] {
+            let arguments = CliArguments::parse(vec![
+                "trace".into(),
+                source.into(),
+                "fixture".into(),
+                "question".into(),
+            ])
+            .unwrap();
+            let app_config = super::app_config::AppConfig::parse(
+                r#"{"tools":{"parallel_limit":3,"execution_capacity":4}}"#,
+            )
+            .unwrap();
+            let runtime = app_config.execution_runtime();
+            let model = DeterministicModel::from_responses([
+                ModelResponse::tool_calls(
+                    ["A", "B", "C"]
+                        .map(|name| ToolCallIntent::new(ProviderCallId::new(name), name, "{}")),
+                )
+                .unwrap(),
+                ModelResponse::final_text("done"),
+            ]);
+            let mut agent = Agent::with_tool_executor(
+                model,
+                ScriptedTool::from_results(["A", "B", "C"].map(ToolResult::success)),
+                super::execution_limits(&app_config, arguments.debug_compact),
+                SessionIdentity::new("config", "config").unwrap(),
+            )
+            .with_tool_execution_runtime(runtime.clone());
+            agent.run_turn("question").await.unwrap();
+            let queued: Vec<_> = agent
+                .trace_records()
+                .iter()
+                .map(super::trace_json)
+                .filter(|record| record["event"] == "tool_queued")
+                .collect();
+            assert_eq!(queued.len(), 3);
+            for record in queued {
+                assert_eq!(record["parallel_limit"], 3);
+                assert_eq!(record["execution_capacity"], 4);
+            }
+            assert_eq!(runtime.snapshot().completed, 3);
+            assert_eq!(runtime.snapshot().running, 0);
+        }
     }
 
     #[test]

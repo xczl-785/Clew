@@ -1,0 +1,6 @@
+{
+  "tools": {
+    "parallel_limit": 2,
+    "execution_capacity": 2
+  }
+}

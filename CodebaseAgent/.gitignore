@@ -5,6 +5,7 @@
 /.env
 /.env.*
 !/.env.example
+/config.json
 *.log
 *.tmp
 /tmp/

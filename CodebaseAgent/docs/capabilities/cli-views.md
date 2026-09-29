@@ -62,6 +62,8 @@
 
 ### CV-003: Lifecycle fields survive projection
 
+CLI/托管 TUI 默认批次并行上限为 2，应用从启动目录 `config.json` 加载调度配置，CLI 不提供调度参数开关。配置适用于恢复入口，启动时读取一次。逻辑证据：`src/app_config.rs` 的加载/校验测试；`src/main.rs` — `configured_parallel_limits_reach_runtime_and_trace`；`tests/cli_views.rs` — `application_config_is_loaded_before_repository_provider_or_tui_startup`。
+
 工具调度的 `tool_queued` JSON 包含批次位置、能力、批次上限和执行容量；`tool_admitted` 包含批次在途数。它们沿用 Session/Turn/Step 和 call_id 关联，TUI 时间线也显示入队及准入状态，均不添加参数或输出正文。`trace_projection_keeps_success_events_and_scope_without_private_content` 同时校验调度字段和隐私隔离。
 
 JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepId；Turn 级事件的 StepId 为 null。

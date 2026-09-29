@@ -103,10 +103,12 @@ Agent 为批次中每个调用分配内部 CallId，再由 History 原子记录�
 
 ### AR-009: Tool batches have bounded concurrency and ordered history
 
-AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位按输入顺序补充。未声明能力的工具默认 Exclusive；独占队首阻止后续 Shared 越过。完成事件按 Agent 接受结果的顺序产生，并行批次的 Output 在整批收口后按原 Call 顺序提交。上限为 1 时仍逐项执行和提交。库入口可配置大于 1，CLI/TUI 组合入口仍使用 1。
+AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位按输入顺序补充。未声明能力的工具默认 Exclusive；独占队首阻止后续 Shared 越过。完成事件按 Agent 接受结果的顺序产生，并行批次的 Output 在整批收口后按原 Call 顺序提交。上限为 1 时仍逐项执行和提交。CLI/TUI 默认上限为 2，应用启动时从 `config.json` 的 tools 配置读取；实际执行容量默认 max(2, N)，可通过文件覆盖且不能小于批次上限。托管 TUI 跨会话共享执行域。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `AgentLimits`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolConcurrency`, `ToolExecutor::concurrency`
+- implementation: `src/main.rs` — `execution_limits`, `run_managed_tui`; `src/app_config.rs` — `AppConfig::load`, `AppConfig::execution_runtime`
+- tests: `src/main.rs` — `scheduling_settings_are_not_command_line_options`, `configured_parallel_limits_reach_runtime_and_trace`; `src/app_config.rs` — 配置校验和文件加载测试
 - tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `a_limit_of_three_reaches_three_real_workers`, `an_exclusive_head_prevents_later_shared_calls_from_bypassing_it`, `limit_one_preserves_serial_execution_with_the_same_gate_fixture`
 - tests: `tests/parallel_tool_scheduling.rs` — `registered_capabilities_control_same_and_different_tool_names`（同名/异名按注册能力准入）, `exclusive_barrier_waits_for_both_shared_calls_then_reopens_parallel_admission`（独占队首公平性、成功/失败后重新并行）, `cancellation_skips_a_waiting_exclusive_and_every_call_behind_it`（等待独占期间取消）
 
