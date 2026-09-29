@@ -220,6 +220,7 @@ async fn run_managed_tui(
     let mut active: Option<(JsonlThreadStore, PathBuf)> = None;
     let mut initial_question = None;
     let mut initial_status = None;
+    let mut tui_preferences = tui::TuiPreferences::default();
     let tool_runtime = app_config.execution_runtime();
 
     loop {
@@ -252,7 +253,7 @@ async fn run_managed_tui(
                 .map_err(|error| format!("thread recovery failed: {error:?}"))?
                 .with_run_observer(observer);
             let restored_session = is_restored_session.then(|| agent.restored_session_view());
-            let outcome = tui::run(
+            let outcome = tui::run_with_preferences(
                 agent,
                 receiver,
                 tui::TuiMetadata {
@@ -268,6 +269,7 @@ async fn run_managed_tui(
                     catalog: catalog.clone(),
                     current_path: Some(path.clone()),
                 }),
+                &mut tui_preferences,
             )
             .await?;
             (outcome, Some(path))
@@ -286,6 +288,7 @@ async fn run_managed_tui(
                     catalog: catalog.clone(),
                     current_path: None,
                 },
+                &mut tui_preferences,
             )
             .await?;
             (outcome, None)

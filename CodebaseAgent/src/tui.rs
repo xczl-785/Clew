@@ -116,6 +116,11 @@ pub struct ManagedTuiContext {
     pub current_path: Option<PathBuf>,
 }
 
+#[derive(Default)]
+pub struct TuiPreferences {
+    observation_mode: ObservationMode,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct SlashCommand {
     name: &'static str,
@@ -154,10 +159,32 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
 ];
 
 pub async fn run<M, T, C>(
+    agent: Agent<M, T, C>,
+    observations: UnboundedReceiver<RunObservation>,
+    metadata: TuiMetadata,
+    managed: Option<ManagedTuiContext>,
+) -> Result<TuiOutcome, String>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+{
+    run_with_preferences(
+        agent,
+        observations,
+        metadata,
+        managed,
+        &mut TuiPreferences::default(),
+    )
+    .await
+}
+
+pub async fn run_with_preferences<M, T, C>(
     mut agent: Agent<M, T, C>,
     mut observations: UnboundedReceiver<RunObservation>,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
+    preferences: &mut TuiPreferences,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
@@ -172,6 +199,7 @@ where
         &mut observations,
         metadata,
         managed.as_ref(),
+        preferences,
     )
     .await;
     restore_terminal(&mut terminal, result)
@@ -183,6 +211,7 @@ async fn run_loop<M, T, C>(
     observations: &mut UnboundedReceiver<RunObservation>,
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
+    preferences: &mut TuiPreferences,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
@@ -190,7 +219,7 @@ where
     C: Compactor,
 {
     let mut initial_question = metadata.initial_question.take();
-    let mut state = TuiState::new(metadata);
+    let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = managed.is_some();
     let active_cancellation = Arc::new(Mutex::new(None));
     let mut input = EventReader::new(active_cancellation.clone());
@@ -208,7 +237,7 @@ where
                 .await
                 .ok_or_else(|| "terminal event stream closed".to_owned())?
                 .map_err(|error| format!("terminal input failed: {error}"))?;
-            state.handle_event(event)
+            state.handle_event_with_preferences(event, preferences)
         };
         match action {
             UiAction::Continue => {}
@@ -257,7 +286,7 @@ where
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
                                 state.status = "cancellation requested".to_owned();
                             }
-                            let _ = state.handle_event(event);
+                            let _ = state.handle_event_with_preferences(event, preferences);
                         }
                         result = &mut turn => {
                             *active_cancellation.lock().unwrap() = None;
@@ -277,9 +306,10 @@ where
 pub async fn run_blank(
     metadata: TuiMetadata,
     managed: ManagedTuiContext,
+    preferences: &mut TuiPreferences,
 ) -> Result<TuiOutcome, String> {
     let mut terminal = initialize_terminal()?;
-    let result = run_blank_loop(&mut terminal, metadata, &managed).await;
+    let result = run_blank_loop(&mut terminal, metadata, &managed, preferences).await;
     restore_terminal(&mut terminal, result)
 }
 
@@ -321,8 +351,9 @@ async fn run_blank_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     metadata: TuiMetadata,
     managed: &ManagedTuiContext,
+    preferences: &mut TuiPreferences,
 ) -> Result<TuiOutcome, String> {
-    let mut state = TuiState::new(metadata);
+    let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = true;
     let mut events = EventStream::new();
     loop {
@@ -334,7 +365,7 @@ async fn run_blank_loop(
             .await
             .ok_or_else(|| "terminal event stream closed".to_owned())?
             .map_err(|error| format!("terminal input failed: {error}"))?;
-        match state.handle_event(event) {
+        match state.handle_event_with_preferences(event, preferences) {
             UiAction::Continue | UiAction::NewConversation => {}
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => return Ok(TuiOutcome::StartConversation(question)),
@@ -416,10 +447,12 @@ fn format_session_activity(modified: Option<SystemTime>, now: SystemTime) -> Str
 enum Focus {
     Input,
     Timeline,
+    Detail,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum ObservationMode {
+    #[default]
     Auto,
     Hidden,
     Open,
@@ -685,9 +718,30 @@ struct TuiState {
     body_area: Rect,
     conversation_unread: usize,
     latest_region: Rect,
+    input_region: Rect,
+    timeline_latest_region: Rect,
+    timeline_list: ListState,
+    timeline_follow: bool,
+    timeline_unread: usize,
 }
 
 impl TuiState {
+    fn with_preferences(metadata: TuiMetadata, preferences: &TuiPreferences) -> Self {
+        let mut state = Self::new(metadata);
+        state.observation_mode = preferences.observation_mode;
+        state
+    }
+
+    fn handle_event_with_preferences(
+        &mut self,
+        event: Event,
+        preferences: &mut TuiPreferences,
+    ) -> UiAction {
+        let action = self.handle_event(event);
+        preferences.observation_mode = self.observation_mode;
+        action
+    }
+
     fn new(metadata: TuiMetadata) -> Self {
         let mut conversation = Vec::new();
         if let Some(restored) = &metadata.restored_session {
@@ -749,6 +803,11 @@ impl TuiState {
             body_area: Rect::default(),
             conversation_unread: 0,
             latest_region: Rect::default(),
+            input_region: Rect::default(),
+            timeline_latest_region: Rect::default(),
+            timeline_list: ListState::default(),
+            timeline_follow: true,
+            timeline_unread: 0,
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -784,7 +843,11 @@ impl TuiState {
             };
             self.update_regions();
             if self.observation_mode == ObservationMode::Open && self.observation_visible() {
-                self.focus = Focus::Timeline;
+                self.focus = if self.regions.timeline.height > 0 {
+                    Focus::Timeline
+                } else {
+                    Focus::Detail
+                };
             }
             return UiAction::Continue;
         }
@@ -797,9 +860,10 @@ impl TuiState {
         }
         if key.code == KeyCode::Tab {
             self.focus = match self.focus {
-                Focus::Input if self.observation_visible() => Focus::Timeline,
-                Focus::Input => Focus::Input,
-                Focus::Timeline => Focus::Input,
+                Focus::Input if self.regions.timeline.height > 0 => Focus::Timeline,
+                Focus::Input if self.regions.detail.height > 0 => Focus::Detail,
+                Focus::Timeline if self.regions.detail.height > 0 => Focus::Detail,
+                _ => Focus::Input,
             };
             return UiAction::Continue;
         }
@@ -915,31 +979,43 @@ impl TuiState {
             },
             Focus::Timeline => {
                 match key.code {
-                    KeyCode::Up if self.regions.timeline.height == 0 => {
-                        self.detail_scroll.scroll_up(1);
-                    }
-                    KeyCode::Down if self.regions.timeline.height == 0 => {
-                        self.detail_scroll.scroll_down(1);
-                    }
                     KeyCode::Up => self.select_previous_timeline(),
                     KeyCode::Down => self.select_next_timeline(),
                     KeyCode::Enter => {
                         self.detail_expanded = !self.detail_expanded;
                         self.detail_scroll.jump_to_start();
                         self.update_regions();
+                        if self.detail_expanded {
+                            self.timeline_follow = false;
+                            self.focus = Focus::Detail;
+                        }
                     }
-                    KeyCode::PageUp if self.regions.detail.height == 0 => {
+                    KeyCode::PageUp => {
                         for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
                             self.select_previous_timeline();
                         }
                     }
-                    KeyCode::PageDown if self.regions.detail.height == 0 => {
+                    KeyCode::PageDown => {
                         for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
                             self.select_next_timeline();
                         }
                     }
+                    KeyCode::End => self.timeline_to_latest(),
+                    _ => {}
+                }
+                UiAction::Continue
+            }
+            Focus::Detail => {
+                match key.code {
+                    KeyCode::Up => self.detail_scroll.scroll_up(1),
+                    KeyCode::Down => self.detail_scroll.scroll_down(1),
                     KeyCode::PageUp => self.detail_scroll.page_up(),
                     KeyCode::PageDown => self.detail_scroll.page_down(),
+                    KeyCode::Enter => {
+                        self.detail_expanded = false;
+                        self.update_regions();
+                    }
+                    KeyCode::End => self.timeline_to_latest(),
                     _ => {}
                 }
                 UiAction::Continue
@@ -976,6 +1052,48 @@ impl TuiState {
         if !self.slash_suggestions().is_empty() {
             self.scroll_drag = None;
             return;
+        }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            self.scroll_drag = None;
+            if contains(self.input_region, mouse.column, mouse.row) {
+                self.focus = Focus::Input;
+                return;
+            }
+            if contains(self.timeline_latest_region, mouse.column, mouse.row) {
+                self.timeline_to_latest();
+                self.focus = if self.regions.timeline.height > 0 {
+                    Focus::Timeline
+                } else {
+                    Focus::Detail
+                };
+                return;
+            }
+            let timeline = self.regions.timeline;
+            if timeline.width > 2
+                && timeline.height > 2
+                && contains(
+                    Rect::new(
+                        timeline.x + 1,
+                        timeline.y + 1,
+                        timeline.width - 2,
+                        timeline.height - 2,
+                    ),
+                    mouse.column,
+                    mouse.row,
+                )
+            {
+                let index = self.timeline_list.offset() + usize::from(mouse.row - timeline.y - 1);
+                if index < self.timeline.len() {
+                    self.select_timeline(index);
+                }
+                self.focus = Focus::Timeline;
+                return;
+            }
+            if contains(self.regions.detail, mouse.column, mouse.row) {
+                self.timeline_follow = false;
+                self.focus = Focus::Detail;
+                return;
+            }
         }
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
             && contains(self.latest_region, mouse.column, mouse.row)
@@ -1184,7 +1302,6 @@ impl TuiState {
         {
             gauge.phase = context_phase(gauge.tokens, gauge.threshold_tokens);
         }
-        self.focus = Focus::Input;
     }
 
     fn observation_visible(&self) -> bool {
@@ -1247,8 +1364,26 @@ impl TuiState {
         if self.regions != regions {
             self.scroll_drag = None;
             self.latest_region = Rect::default();
+            self.timeline_latest_region = Rect::default();
         }
         self.regions = regions;
+        match self.focus {
+            Focus::Timeline if regions.timeline.height == 0 => {
+                self.focus = if regions.detail.height > 0 {
+                    Focus::Detail
+                } else {
+                    Focus::Input
+                };
+            }
+            Focus::Detail if regions.detail.height == 0 => {
+                self.focus = if regions.timeline.height > 0 {
+                    Focus::Timeline
+                } else {
+                    Focus::Input
+                };
+            }
+            _ => {}
+        }
     }
 
     fn observe(&mut self, observation: RunObservation) {
@@ -1260,7 +1395,11 @@ impl TuiState {
                     label: format_trace(&record),
                     call_id,
                 });
-                self.selected_timeline = Some(self.timeline.len() - 1);
+                if self.timeline_follow {
+                    self.selected_timeline = Some(self.timeline.len() - 1);
+                } else {
+                    self.timeline_unread = self.timeline_unread.saturating_add(1);
+                }
             }
             RunObservation::ToolInvocation {
                 call_id,
@@ -1333,24 +1472,36 @@ impl TuiState {
     }
 
     fn select_previous_timeline(&mut self) {
-        self.selected_timeline = self
-            .selected_timeline
-            .map(|selected| selected.saturating_sub(1));
-        self.detail_expanded = false;
-        self.detail_scroll.jump_to_start();
+        if let Some(selected) = self.selected_timeline {
+            self.select_timeline(selected.saturating_sub(1));
+        }
     }
 
     fn select_next_timeline(&mut self) {
         if self.timeline.is_empty() {
             return;
         }
-        self.selected_timeline = Some(
+        self.select_timeline(
             self.selected_timeline
                 .map(|selected| (selected + 1).min(self.timeline.len() - 1))
                 .unwrap_or(0),
         );
-        self.detail_expanded = false;
+    }
+
+    fn select_timeline(&mut self, index: usize) {
+        self.timeline_follow = false;
+        if self.selected_timeline != Some(index) {
+            self.selected_timeline = Some(index);
+            self.detail_scroll.jump_to_start();
+        }
+    }
+
+    fn timeline_to_latest(&mut self) {
+        self.timeline_follow = true;
+        self.timeline_unread = 0;
+        self.selected_timeline = self.timeline.len().checked_sub(1);
         self.detail_scroll.jump_to_start();
+        self.timeline_latest_region = Rect::default();
     }
 
     fn selected_detail(&self) -> Option<&ToolDetail> {
@@ -1363,6 +1514,7 @@ impl TuiState {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    state.input_region = Rect::default();
     if frame.area().width < 12 || frame.area().height < 9 {
         state.body_area = Rect::default();
         state.update_regions();
@@ -1386,6 +1538,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .split(frame.area());
     draw_header(frame, sections[0], state);
     draw_body(frame, sections[1], state);
+    state.input_region = sections[2];
     draw_input(frame, sections[2], state);
     draw_help(frame, sections[3], state);
     if state.sessions.is_some() {
@@ -1632,6 +1785,7 @@ fn update_conversation_viewport(state: &mut TuiState) {
 
 fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     state.latest_region = Rect::default();
+    state.timeline_latest_region = Rect::default();
     state.body_area = area;
     state.update_regions();
     let conversation = state.regions.conversation;
@@ -1711,7 +1865,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             .iter()
             .map(|item| ListItem::new(item.label.as_str()))
             .collect::<Vec<_>>();
-        let mut list_state = ListState::default().with_selected(state.selected_timeline);
+        state.timeline_list.select(state.selected_timeline);
         frame.render_stateful_widget(
             List::new(items)
                 .block(
@@ -1723,10 +1877,11 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 .highlight_symbol("› ")
                 .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
             right[0],
-            &mut list_state,
+            &mut state.timeline_list,
         );
     }
     if right[1].width == 0 || right[1].height == 0 {
+        draw_timeline_latest(frame, state);
         return;
     }
     let details = if !state.detail_expanded {
@@ -1759,9 +1914,38 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_style(focused_border(state.focus == Focus::Detail))
                 .title(" Local detail "),
         ),
         right[1],
+    );
+    draw_timeline_latest(frame, state);
+}
+
+fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    let area = if state.regions.timeline.height > 0 {
+        state.regions.timeline
+    } else {
+        state.regions.detail
+    };
+    if state.timeline_follow || area.width < 10 || area.height < 3 {
+        return;
+    }
+    let label = if state.timeline_unread > 0 {
+        format!("[{} new | End: latest]", state.timeline_unread)
+    } else {
+        "[End: latest]".to_owned()
+    };
+    let label = if label.len() <= usize::from(area.width - 2) {
+        label
+    } else {
+        "[Latest]".to_owned()
+    };
+    let width = label.len() as u16;
+    state.timeline_latest_region = Rect::new(area.right() - 1 - width, area.bottom() - 1, width, 1);
+    frame.render_widget(
+        Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+        state.timeline_latest_region,
     );
 }
 
@@ -1879,13 +2063,8 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     } else {
         match state.focus {
             Focus::Input => "type · Enter submit · Page conversation · Ctrl+Home/End jump",
-            Focus::Timeline if state.regions.timeline.height == 0 => {
-                "Up/Down/Page scroll · Enter back · F2 close"
-            }
-            Focus::Timeline if state.regions.detail.height == 0 => {
-                "Up/Down/Page select · Enter details"
-            }
-            Focus::Timeline => "Up/Down select · Enter details · Page scroll details",
+            Focus::Timeline => "Up/Down/Page select · Enter details · End latest",
+            Focus::Detail => "Up/Down/Page scroll · Enter back · End latest",
         }
     };
     frame.render_widget(
@@ -2153,7 +2332,11 @@ mod tests {
     };
 
     fn state() -> TuiState {
-        TuiState::new(TuiMetadata {
+        TuiState::new(metadata())
+    }
+
+    fn metadata() -> TuiMetadata {
+        TuiMetadata {
             thread_id: "thread".to_owned(),
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
@@ -2161,7 +2344,7 @@ mod tests {
             recovery_events: Vec::new(),
             initial_question: None,
             initial_status: None,
-        })
+        }
     }
 
     #[test]
@@ -2182,6 +2365,268 @@ mod tests {
             state.context_gauge.unwrap().phase,
             ContextGaugePhase::AtThreshold
         );
+    }
+
+    #[test]
+    fn clicking_input_restores_editing_without_tab() {
+        let mut state = state();
+        render_at(&mut state, 140, 30);
+        state.focus = Focus::Timeline;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: 27,
+            modifiers: KeyModifiers::NONE,
+        });
+        state.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.input, "x");
+    }
+
+    #[test]
+    fn timeline_click_uses_visible_list_offset_and_detail_click_reads_without_tab() {
+        let mut state = state();
+        state.timeline = (0..80)
+            .map(|n| TimelineItem {
+                label: format!("event {n}"),
+                call_id: Some(7),
+            })
+            .collect();
+        state.selected_timeline = Some(79);
+        state.details.insert(
+            7,
+            ToolDetail {
+                tool_name: "read_file".to_owned(),
+                output: Some("line\n".repeat(100)),
+                ..ToolDetail::default()
+            },
+        );
+        render_at(&mut state, 140, 30);
+        let first_visible = state.timeline_list.offset();
+        assert!(first_visible > 0);
+        let timeline = state.regions.timeline;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: timeline.x + 2,
+            row: timeline.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.selected_timeline, Some(first_visible + 1));
+        assert_eq!(state.focus, Focus::Timeline);
+        assert!(!state.timeline_follow);
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        render_at(&mut state, 140, 30);
+        state.focus = Focus::Input;
+        let detail = state.regions.detail;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: detail.x + 2,
+            row: detail.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.focus, Focus::Detail);
+        state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert!(state.detail_scroll.offset() > 0);
+        let selected = state.selected_timeline;
+        state.focus = Focus::Input;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: detail.x + 2,
+            row: detail.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.selected_timeline, selected);
+    }
+
+    #[test]
+    fn tab_cycles_visible_regions_and_short_detail_has_a_return_path() {
+        let mut state = state();
+        render_at(&mut state, 140, 30);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        render_at(&mut state, 140, 30);
+        assert_eq!(state.focus, Focus::Detail);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Input);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Timeline);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Detail);
+        render_at(&mut state, 140, 18);
+        assert_eq!(state.regions.timeline.height, 0);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Detail);
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Timeline);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Input);
+    }
+
+    #[tokio::test]
+    async fn new_trace_preserves_old_selection_and_detail_until_explicit_latest() {
+        struct Model;
+        impl codebase_agent::Model for Model {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(codebase_agent::ModelResponse::final_text("answer"))
+            }
+        }
+        let mut agent = codebase_agent::Agent::new(
+            Model,
+            codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
+            codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+        );
+        agent.run_turn("question").await.unwrap();
+        let records = agent.trace_records();
+        let mut reading_latest = state();
+        reading_latest.observe(codebase_agent::RunObservation::Trace(records[0].clone()));
+        render_at(&mut reading_latest, 100, 30);
+        reading_latest.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        reading_latest.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!reading_latest.timeline_follow);
+        reading_latest.observe(codebase_agent::RunObservation::Trace(records[1].clone()));
+        assert_eq!(reading_latest.selected_timeline, Some(0));
+        assert_eq!(reading_latest.focus, Focus::Detail);
+        reading_latest.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        assert_eq!(reading_latest.focus, Focus::Detail);
+        let mut state = state();
+        state.observe(codebase_agent::RunObservation::Trace(records[0].clone()));
+        state.select_timeline(0);
+        state.detail_expanded = true;
+        state.detail_scroll.set_dimensions(100, 10);
+        state.detail_scroll.scroll_up(20);
+        let offset = state.detail_scroll.offset();
+        state.observation_mode = super::ObservationMode::Hidden;
+        for record in &records[1..] {
+            state.observe(codebase_agent::RunObservation::Trace(record.clone()));
+        }
+        assert_eq!(state.selected_timeline, Some(0));
+        assert_eq!(state.timeline_unread, records.len() - 1);
+        assert!(state.detail_expanded);
+        assert_eq!(state.detail_scroll.offset(), offset);
+        render_at(&mut state, 140, 30);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        render_at(&mut state, 140, 30);
+        assert_eq!(state.selected_timeline, Some(0));
+        let latest = state.timeline_latest_region;
+        assert!(latest.width > 0);
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: latest.x,
+            row: latest.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(state.timeline_follow);
+        assert_eq!(state.selected_timeline, Some(records.len() - 1));
+        assert_eq!(state.timeline_unread, 0);
+        state.select_timeline(0);
+        state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+        assert!(state.timeline_follow);
+    }
+
+    #[test]
+    fn clicks_respect_modals_and_new_press_clears_old_drag_capture() {
+        let mut state = state();
+        render_at(&mut state, 140, 30);
+        state.focus = Focus::Timeline;
+        state.scroll_drag = Some(test_drag());
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 27,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.scroll_drag, None);
+        assert_eq!(state.focus, Focus::Input);
+        state.open_sessions(Vec::new());
+        let timeline = state.regions.timeline;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: timeline.x + 2,
+            row: timeline.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.focus, Focus::Input);
+        state.sessions = None;
+        state.detail_expanded = true;
+        render_at(&mut state, 140, 30);
+        state.timeline_follow = true;
+        let detail = state.regions.detail;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: detail.x + 2,
+            row: detail.y + 2,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!state.timeline_follow);
+        state.running = true;
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.focus, Focus::Detail);
+        assert!(state.detail_expanded);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            UiAction::Exit
+        ));
+    }
+
+    #[test]
+    fn preferences_survive_tui_recreation_without_carrying_session_content() {
+        let mut preferences = super::TuiPreferences::default();
+        let mut blank = TuiState::with_preferences(metadata(), &preferences);
+        blank.managed_commands = true;
+        render_at(&mut blank, 140, 30);
+        blank.handle_event_with_preferences(
+            Event::Key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE)),
+            &mut preferences,
+        );
+        assert_eq!(preferences.observation_mode, super::ObservationMode::Hidden);
+        blank.input = "first question".to_owned();
+        assert!(matches!(
+            blank.handle_event_with_preferences(
+                Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                &mut preferences
+            ),
+            UiAction::Submit(_)
+        ));
+        for command in ["/new", "/sessions"] {
+            let mut session = TuiState::with_preferences(metadata(), &preferences);
+            assert_eq!(session.observation_mode, super::ObservationMode::Hidden);
+            assert!(session.timeline.is_empty());
+            assert!(session.details.is_empty());
+            assert!(session.conversation.is_empty());
+            assert!(session.timeline_follow);
+            assert!(!session.detail_expanded);
+            session.managed_commands = true;
+            session.input = command.to_owned();
+            session.handle_event_with_preferences(
+                Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                &mut preferences,
+            );
+            if command == "/sessions" {
+                let path = std::path::PathBuf::from("other-thread.jsonl");
+                session.open_sessions(vec![SessionListItem {
+                    path: path.clone(),
+                    label: "other".to_owned(),
+                    available: true,
+                    current: false,
+                }]);
+                assert!(
+                    matches!(session.handle_event_with_preferences(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), &mut preferences), UiAction::SwitchConversation(selected) if selected == path)
+                );
+                assert_eq!(preferences.observation_mode, super::ObservationMode::Hidden);
+            }
+        }
+        let mut new_process =
+            TuiState::with_preferences(metadata(), &super::TuiPreferences::default());
+        render_at(&mut new_process, 140, 30);
+        assert_eq!(new_process.observation_mode, super::ObservationMode::Auto);
     }
 
     #[test]
