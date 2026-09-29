@@ -65,6 +65,17 @@ async fn agent_records_call_before_output_and_samples_again() {
                 provider_call_id: provider_call_id.clone(),
             },
             TraceEvent::CallRecorded { call_id },
+            TraceEvent::ToolQueued {
+                call_id,
+                batch_position: 1,
+                concurrency: codebase_agent::ToolConcurrency::Shared,
+                parallel_limit: 1,
+                execution_capacity: 2,
+            },
+            TraceEvent::ToolAdmitted {
+                call_id,
+                batch_in_flight: 1
+            },
             TraceEvent::ToolStarted {
                 call_id,
                 tool_name: "read_file".to_owned(),

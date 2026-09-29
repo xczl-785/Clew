@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-09-24
+- **last_verified**: 2026-09-29（调度观察 JSON 及界面回归；不含手动终端验收）
 
 ## Entries
 
@@ -61,6 +61,8 @@
 - test: `src/main.rs` — `trace_projection_keeps_success_events_and_scope_without_private_content`, `trace_exposes_a_safe_model_reason_without_the_raw_diagnostic`, `trace_projects_recovery_events_before_the_run_status`
 
 ### CV-003: Lifecycle fields survive projection
+
+工具调度的 `tool_queued` JSON 包含批次位置、能力、批次上限和执行容量；`tool_admitted` 包含批次在途数。它们沿用 Session/Turn/Step 和 call_id 关联，TUI 时间线也显示入队及准入状态，均不添加参数或输出正文。`trace_projection_keeps_success_events_and_scope_without_private_content` 同时校验调度字段和隐私隔离。
 
 JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepId；Turn 级事件的 StepId 为 null。
 

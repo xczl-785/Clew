@@ -487,6 +487,19 @@ pub enum TraceEvent {
     CallRecorded {
         call_id: CallId,
     },
+    /// Entered this Step's batch queue, not necessarily blocked on a permit.
+    ToolQueued {
+        call_id: CallId,
+        batch_position: usize,
+        concurrency: crate::tools::ToolConcurrency,
+        parallel_limit: usize,
+        execution_capacity: usize,
+    },
+    /// Worker accepted by the execution domain; not an OS scheduling timestamp.
+    ToolAdmitted {
+        call_id: CallId,
+        batch_in_flight: usize,
+    },
     ToolStarted {
         call_id: CallId,
         tool_name: String,

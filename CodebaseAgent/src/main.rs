@@ -834,6 +834,28 @@ fn trace_json(record: &TraceRecord) -> Value {
         TraceEvent::CallRecorded { call_id } => {
             json!({ "event": "call_recorded", "call_id": call_id.value() })
         }
+        TraceEvent::ToolQueued {
+            call_id,
+            batch_position,
+            concurrency,
+            parallel_limit,
+            execution_capacity,
+        } => json!({
+            "event": "tool_queued",
+            "call_id": call_id.value(),
+            "batch_position": batch_position,
+            "concurrency": format!("{concurrency:?}").to_lowercase(),
+            "parallel_limit": parallel_limit,
+            "execution_capacity": execution_capacity
+        }),
+        TraceEvent::ToolAdmitted {
+            call_id,
+            batch_in_flight,
+        } => json!({
+            "event": "tool_admitted",
+            "call_id": call_id.value(),
+            "batch_in_flight": batch_in_flight
+        }),
         TraceEvent::ToolStarted { call_id, tool_name } => json!({
             "event": "tool_started",
             "call_id": call_id.value(),
@@ -1099,6 +1121,21 @@ mod tests {
             .iter()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
             .collect::<Vec<_>>();
+        let queued = records
+            .iter()
+            .find(|record| record["event"] == "tool_queued")
+            .unwrap();
+        assert_eq!(queued["batch_position"], 1);
+        assert_eq!(queued["concurrency"], "shared");
+        assert_eq!(queued["parallel_limit"], 1);
+        assert_eq!(queued["execution_capacity"], 2);
+        assert_eq!(queued["step_id"], 1);
+        let admitted = records
+            .iter()
+            .find(|record| record["event"] == "tool_admitted")
+            .unwrap();
+        assert_eq!(admitted["call_id"], queued["call_id"]);
+        assert_eq!(admitted["batch_in_flight"], 1);
         assert_eq!(records[0]["event_sequence"], 1);
         assert_eq!(records[0]["thread_id"], "trace-thread");
         assert_eq!(records[0]["session_id"], "trace-session");

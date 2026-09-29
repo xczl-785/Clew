@@ -1549,6 +1549,8 @@ fn trace_call_id(event: &TraceEvent) -> Option<u64> {
     match event {
         TraceEvent::CallIdAllocated { call_id, .. }
         | TraceEvent::CallRecorded { call_id }
+        | TraceEvent::ToolQueued { call_id, .. }
+        | TraceEvent::ToolAdmitted { call_id, .. }
         | TraceEvent::ToolStarted { call_id, .. }
         | TraceEvent::ToolFinished { call_id, .. }
         | TraceEvent::ToolSkipped { call_id }
@@ -1661,6 +1663,28 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
             format!("call {} allocated", call_id.value())
         }
         TraceEvent::CallRecorded { call_id } => format!("call {} recorded", call_id.value()),
+        TraceEvent::ToolQueued {
+            call_id,
+            batch_position,
+            concurrency,
+            parallel_limit,
+            execution_capacity,
+        } => {
+            format!(
+                "call {} queued at {} · {concurrency:?} · batch limit {parallel_limit}, execution capacity {execution_capacity}",
+                call_id.value(),
+                batch_position
+            )
+        }
+        TraceEvent::ToolAdmitted {
+            call_id,
+            batch_in_flight,
+        } => {
+            format!(
+                "call {} admitted · {batch_in_flight} batch calls in flight",
+                call_id.value()
+            )
+        }
         TraceEvent::ToolStarted { call_id, tool_name } => {
             format!("{} · call {} started", tool_name, call_id.value())
         }

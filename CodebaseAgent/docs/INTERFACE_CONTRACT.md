@@ -63,6 +63,14 @@ Question：需要通过代码证据回答的问题
 
 ## Minimal trace boundary
 
+### Parallel batch scheduling observations
+
+工具批次使用现有 Thread/Session/Turn/Step 作用域标识；当前每个 Step 只有一个工具批次。每个 Call 进入调度队列时记录一次 `ToolQueued`，包含 1-based 批次位置、Shared/Exclusive 能力、当前批次并行上限和共享执行域容量。入队不意味着已阻塞，不用它推断实际等待时间或等待原因。
+
+执行层成功接受工作后记录 `ToolAdmitted`，携带本批次在途调用数，再发布既有 `ToolStarted`。这表示 Harness 已接纳并派发工作，不是工作线程获得 CPU 的时间戳。在途数包含尚未被 Agent 接收结果的调用，不等于执行域的实际运行线程数。未启动取消和执行层拒绝均不得生成准入/启动事件。
+
+`ToolFinished` 按 Agent 接受真实结果的顺序发布，`OutputRecorded` 按稳定 Call 顺序发布。前者不证明结果已经落盘。取消时继续使用 `ToolSkipped`/`ToolAborted` 分类，拒绝使用 `ToolRejected`；所有事件通过 call_id 关联入队能力与批次位置，不重复保存工具参数或正文。CLI JSON 和 TUI 时间线投影这些事件，Trace 不作为持久恢复输入，不回流 Model，也不进入 ask 的回答正文。
+
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
 - Thread recovery event 描述 `open` 在新 Agent 建立前实际执行的修复；它与带 Session/Turn 作用域的 Agent TraceRecord 分开建模，但可以由 `trace --resume` 投影到同一操作者 JSONL 流。
 - Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。

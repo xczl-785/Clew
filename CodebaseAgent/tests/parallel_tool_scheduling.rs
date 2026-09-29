@@ -369,6 +369,40 @@ async fn shared_overlap_refills_a_slot_and_keeps_history_in_call_order() {
             })
             .collect();
         assert_eq!(finished, [2, 3, 1]);
+        let mut in_flight = 0;
+        let mut queued = BTreeSet::new();
+        let mut admitted = BTreeSet::new();
+        let mut recorded = Vec::new();
+        for record in agent.trace_records() {
+            match record.event() {
+                TraceEvent::ToolQueued {
+                    call_id,
+                    batch_position,
+                    ..
+                } => {
+                    assert_eq!(*batch_position, call_id.value() as usize);
+                    assert!(queued.insert(call_id.value()));
+                }
+                TraceEvent::ToolAdmitted {
+                    call_id,
+                    batch_in_flight,
+                } => {
+                    assert!(queued.contains(&call_id.value()));
+                    assert!(admitted.insert(call_id.value()));
+                    in_flight += 1;
+                    assert_eq!(*batch_in_flight, in_flight);
+                    assert!(in_flight <= 2);
+                }
+                TraceEvent::ToolStarted { call_id, .. } => {
+                    assert!(admitted.contains(&call_id.value()))
+                }
+                TraceEvent::ToolFinished { .. } => in_flight -= 1,
+                TraceEvent::OutputRecorded { call_id } => recorded.push(call_id.value()),
+                _ => {}
+            }
+        }
+        assert_eq!(in_flight, 0);
+        assert_eq!(recorded, [1, 2, 3]);
         let (model, _, history) = agent.into_parts();
         let expected = vec![
             (1, "A result".to_owned(), false),
@@ -415,6 +449,38 @@ async fn cancellation_after_b_completion_preserves_b_and_does_not_start_c() {
     .expect("cancellation must not wait for A's unreleased gate");
     assert_eq!(result, Err(TurnError::Cancelled));
     assert!(gates.started.try_recv().is_err(), "C must not start");
+    let queued: Vec<_> = agent
+        .trace_records()
+        .iter()
+        .filter_map(|record| match record.event() {
+            TraceEvent::ToolQueued {
+                call_id,
+                batch_position,
+                concurrency,
+                parallel_limit,
+                execution_capacity,
+            } => {
+                assert!(record.step_id().is_some());
+                assert_eq!(*concurrency, codebase_agent::ToolConcurrency::Shared);
+                assert_eq!((*parallel_limit, *execution_capacity), (2, 2));
+                Some((call_id.value(), *batch_position))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(queued, vec![(1, 1), (2, 2), (3, 3)]);
+    let admitted: Vec<_> = agent
+        .trace_records()
+        .iter()
+        .filter_map(|record| match record.event() {
+            TraceEvent::ToolAdmitted {
+                call_id,
+                batch_in_flight,
+            } => Some((call_id.value(), *batch_in_flight)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(admitted, vec![(1, 1), (2, 2)]);
     // A is still physically running when the Turn has already closed.
     assert_eq!(gates.counts.running.load(Ordering::SeqCst), 1);
     gates.finish("A", false);

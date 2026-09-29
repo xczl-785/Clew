@@ -23,7 +23,7 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
-- **last_verified**: 2026-09-28（并行调度专项及离线回归；Windows 符号链接权限用例未运行）
+- **last_verified**: 2026-09-29（并行调度、恢复、观察面及离线回归；Windows 符号链接权限用例未运行）
 
 ## Entries
 
@@ -109,6 +109,11 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 - implementation: `src/agent/mod.rs` — `AgentLimits`; `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/tools/mod.rs` — `ToolConcurrency`, `ToolExecutor::concurrency`
 - tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `a_limit_of_three_reaches_three_real_workers`, `an_exclusive_head_prevents_later_shared_calls_from_bypassing_it`, `limit_one_preserves_serial_execution_with_the_same_gate_fixture`
 - tests: `tests/parallel_tool_scheduling.rs` — `registered_capabilities_control_same_and_different_tool_names`（同名/异名按注册能力准入）, `exclusive_barrier_waits_for_both_shared_calls_then_reopens_parallel_admission`（独占队首公平性、成功/失败后重新并行）, `cancellation_skips_a_waiting_exclusive_and_every_call_behind_it`（等待独占期间取消）
+
+调度观察通过 `ToolQueued` 记录位置、能力、批次上限与执行域容量，通过 `ToolAdmitted` 记录已接纳调用及批次在途数。Step 作用域标识批次；完成顺序与 Output 提交顺序分别由 `ToolFinished`、`OutputRecorded` 保留。入队、准入不宣称 OS 调度时间或耐久结果。
+
+- implementation: `src/agent/tool_batch.rs` — `Agent::run_tool_batch`; `src/agent/mod.rs` — `TraceEvent`
+- tests: `tests/parallel_tool_scheduling.rs` — `shared_overlap_refills_a_slot_and_keeps_history_in_call_order`, `cancellation_after_b_completion_preserves_b_and_does_not_start_c`; `tests/turn_cancellation.rs` — `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`
 
 ### AR-010: Model context is assembled separately from History
 

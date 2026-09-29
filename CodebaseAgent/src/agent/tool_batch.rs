@@ -45,6 +45,21 @@ where
         let mut running = FuturesUnordered::new();
         let mut next = 0;
 
+        let execution_capacity = self.tool_runner.snapshot().capacity;
+        for (index, call) in calls.iter().enumerate() {
+            self.record_trace(
+                turn_id,
+                Some(step_id),
+                TraceEvent::ToolQueued {
+                    call_id: call.id(),
+                    batch_position: index + 1,
+                    concurrency: capabilities[index],
+                    parallel_limit: limit,
+                    execution_capacity,
+                },
+            );
+        }
+
         loop {
             if cancellation.is_cancelled() {
                 // Collect every already available real result before classifying
@@ -103,6 +118,14 @@ where
                     Ok(receiver) => {
                         states[next] = CallState::Running;
                         running.push(receive_result(next, receiver));
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ToolAdmitted {
+                                call_id: call.id(),
+                                batch_in_flight: running.len(),
+                            },
+                        );
                         self.observe_run(RunObservation::ToolInvocation {
                             turn_id,
                             step_id,

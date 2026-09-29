@@ -398,6 +398,13 @@ async fn orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly() 
         record.event(),
         codebase_agent::TraceEvent::ToolStarted { call_id, .. } if *call_id == rejected
     )));
+    assert!(
+        !agent
+            .trace_records()
+            .iter()
+            .any(|record| matches!(record.event(),
+        codebase_agent::TraceEvent::ToolAdmitted { call_id, .. } if *call_id == rejected))
+    );
     let (_, _, history) = agent.into_parts();
     let outputs: Vec<_> = history
         .entries()
