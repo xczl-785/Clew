@@ -22,6 +22,8 @@
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
 
+`src/prompts/compact.md` 是运行时压缩请求使用的提示词资产，属于实现输入，不是 Agent 工作指令或阶段计划；修改时按持久与压缩契约验证。源码和测试旁的 Markdown 按其运行时或测试用途读取，不自动提升为项目规则。
+
 能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 路由到各行为领域的唯一契约，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作和未确认决定。
 
 ## 文档分类与阅读路径
