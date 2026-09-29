@@ -502,10 +502,6 @@ impl ScrollViewport {
         self.offset
     }
 
-    fn render_offset(self) -> u16 {
-        self.offset.min(usize::from(u16::MAX)) as u16
-    }
-
     fn scrollbar_metrics(self) -> Option<ScrollbarMetrics> {
         (self.viewport_lines > 0 && self.content_lines > self.viewport_lines).then_some(
             ScrollbarMetrics {
@@ -636,8 +632,20 @@ struct ContextGauge {
 struct ConversationLayoutCache {
     entry_count: usize,
     width: u16,
-    rendered: String,
-    line_count: usize,
+    lines: Vec<ConversationLine>,
+    anchor: Option<ConversationPosition>,
+    projected_offset: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ConversationPosition {
+    entry: usize,
+    byte: usize,
+}
+
+struct ConversationLine {
+    text: String,
+    position: ConversationPosition,
 }
 
 fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
@@ -675,6 +683,8 @@ struct TuiState {
     scroll_drag: Option<ScrollDrag>,
     observation_mode: ObservationMode,
     body_area: Rect,
+    conversation_unread: usize,
+    latest_region: Rect,
 }
 
 impl TuiState {
@@ -737,6 +747,8 @@ impl TuiState {
             scroll_drag: None,
             observation_mode: ObservationMode::Auto,
             body_area: Rect::default(),
+            conversation_unread: 0,
+            latest_region: Rect::default(),
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -796,12 +808,13 @@ impl TuiState {
             match key.code {
                 KeyCode::Home => {
                     self.reveal_conversation();
+                    self.conversation_layout.anchor = None;
                     self.conversation_scroll.jump_to_start();
                     return UiAction::Continue;
                 }
                 KeyCode::End => {
                     self.reveal_conversation();
-                    self.conversation_scroll.jump_to_end();
+                    self.return_to_latest();
                     return UiAction::Continue;
                 }
                 _ => {}
@@ -811,11 +824,13 @@ impl TuiState {
             match key.code {
                 KeyCode::PageUp => {
                     self.reveal_conversation();
+                    self.conversation_layout.anchor = None;
                     self.conversation_scroll.page_up();
                     return UiAction::Continue;
                 }
                 KeyCode::PageDown => {
                     self.reveal_conversation();
+                    self.conversation_layout.anchor = None;
                     self.conversation_scroll.page_down();
                     return UiAction::Continue;
                 }
@@ -962,6 +977,13 @@ impl TuiState {
             self.scroll_drag = None;
             return;
         }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && contains(self.latest_region, mouse.column, mouse.row)
+        {
+            self.scroll_drag = None;
+            self.return_to_latest();
+            return;
+        }
         if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
             self.scroll_drag = None;
             return;
@@ -987,8 +1009,10 @@ impl TuiState {
             self.scroll_drag = None;
             let row = mouse.row - geometry.track.y;
             if row < geometry.thumb_start {
+                self.conversation_layout.anchor = None;
                 self.conversation_scroll.page_up();
             } else if row >= geometry.thumb_start + geometry.thumb_len {
+                self.conversation_layout.anchor = None;
                 self.conversation_scroll.page_down();
             } else {
                 self.scroll_drag = Some(ScrollDrag::begin(
@@ -1006,6 +1030,7 @@ impl TuiState {
         };
         self.scroll_drag = None;
         if contains(self.regions.conversation, mouse.column, mouse.row) {
+            self.conversation_layout.anchor = None;
             if direction < 0 {
                 self.conversation_scroll.scroll_up(3);
             } else {
@@ -1180,6 +1205,13 @@ impl TuiState {
         }
     }
 
+    fn return_to_latest(&mut self) {
+        self.conversation_scroll.jump_to_end();
+        self.conversation_unread = 0;
+        self.conversation_layout.anchor = None;
+        self.latest_region = Rect::default();
+    }
+
     fn update_regions(&mut self) {
         let mut regions = TuiRegions::default();
         let mut observation = Rect::default();
@@ -1214,6 +1246,7 @@ impl TuiState {
         }
         if self.regions != regions {
             self.scroll_drag = None;
+            self.latest_region = Rect::default();
         }
         self.regions = regions;
     }
@@ -1514,45 +1547,113 @@ fn format_tokens(tokens: u64) -> String {
     }
 }
 
+fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
+    let mut lines = Vec::new();
+    for (entry, text) in entries.iter().enumerate() {
+        let mut byte = 0;
+        for logical_line in text.split('\n') {
+            let mut start = 0;
+            let mut columns = 0;
+            for (index, character) in logical_line.char_indices() {
+                let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+                if index > start && columns + character_width > usize::from(width) {
+                    lines.push(ConversationLine {
+                        text: logical_line[start..index].to_owned(),
+                        position: ConversationPosition {
+                            entry,
+                            byte: byte + start,
+                        },
+                    });
+                    start = index;
+                    columns = 0;
+                }
+                columns += character_width;
+            }
+            lines.push(ConversationLine {
+                text: logical_line[start..].to_owned(),
+                position: ConversationPosition {
+                    entry,
+                    byte: byte + start,
+                },
+            });
+            byte += logical_line.len() + 1;
+        }
+        if entry + 1 < entries.len() {
+            lines.push(ConversationLine {
+                text: String::new(),
+                position: ConversationPosition {
+                    entry,
+                    byte: text.len() + 1,
+                },
+            });
+        }
+    }
+    lines
+}
+
 fn update_conversation_viewport(state: &mut TuiState) {
     let conversation = state.regions.conversation;
-    if conversation.width == 0 || conversation.height == 0 {
+    if conversation.width <= 2 || conversation.height <= 2 {
         return;
     }
-    let content_width = conversation.width.saturating_sub(2);
-    if state.conversation_layout.entry_count != state.conversation.len()
-        || state.conversation_layout.width != content_width
-    {
-        let conversation = state.conversation.join("\n\n");
-        let wrapped = wrap_conversation(&conversation, content_width);
-        state.conversation_layout = ConversationLayoutCache {
-            entry_count: state.conversation.len(),
-            width: content_width,
-            line_count: wrapped.len(),
-            rendered: wrapped.join("\n"),
-        };
+    let cache = &mut state.conversation_layout;
+    let viewport = &mut state.conversation_scroll;
+    if viewport.follow_tail {
+        cache.anchor = None;
+        state.conversation_unread = 0;
+    } else {
+        if viewport.offset != cache.projected_offset || cache.anchor.is_none() {
+            cache.anchor = cache.lines.get(viewport.offset).map(|line| line.position);
+        }
+        state.conversation_unread = state
+            .conversation_unread
+            .saturating_add(state.conversation.len().saturating_sub(cache.entry_count));
     }
-    state.conversation_scroll.set_dimensions(
-        state.conversation_layout.line_count,
-        usize::from(conversation.height.saturating_sub(2)),
-    );
+    let content_width = conversation.width - 2;
+    if cache.entry_count != state.conversation.len() || cache.width != content_width {
+        cache.lines = conversation_lines(&state.conversation, content_width);
+        cache.entry_count = state.conversation.len();
+        cache.width = content_width;
+    }
+    viewport.set_dimensions(cache.lines.len(), usize::from(conversation.height - 2));
+    if !viewport.follow_tail
+        && let Some(anchor) = cache.anchor
+    {
+        // Keep the original source position across repeated reflows. Replacing
+        // it with each newly rounded line start would gradually drift backwards.
+        let row = cache
+            .lines
+            .partition_point(|line| line.position <= anchor)
+            .saturating_sub(1);
+        viewport.offset = row.min(viewport.max_offset);
+    }
+    cache.projected_offset = viewport.offset;
 }
 
 fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
+    state.latest_region = Rect::default();
     state.body_area = area;
     state.update_regions();
     let conversation = state.regions.conversation;
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
         frame.render_widget(
-            Paragraph::new(state.conversation_layout.rendered.as_str())
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_style(focused_border(false))
-                        .title(" Conversation "),
-                )
-                .scroll((state.conversation_scroll.render_offset(), 0)),
+            Paragraph::new(
+                state
+                    .conversation_layout
+                    .lines
+                    .iter()
+                    .skip(state.conversation_scroll.offset)
+                    .take(state.conversation_scroll.viewport_lines)
+                    .map(|line| Line::raw(line.text.as_str()))
+                    .collect::<Vec<_>>(),
+            )
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(focused_border(false))
+                    .title(" Conversation "),
+            ),
             conversation,
         );
         let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
@@ -1574,6 +1675,33 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 };
                 frame.buffer_mut()[(geometry.track.x, geometry.track.y + row)].set_symbol(symbol);
             }
+        }
+        if !state.conversation_scroll.follow_tail
+            && conversation.width >= 10
+            && conversation.height > 2
+        {
+            let label = if state.conversation_unread > 0 {
+                format!("[{} new | Ctrl+End: latest]", state.conversation_unread)
+            } else {
+                "[Ctrl+End: latest]".to_owned()
+            };
+            let available = conversation.width - 2;
+            let label = if label.len() <= usize::from(available) {
+                label
+            } else {
+                "[Latest]".to_owned()
+            };
+            let width = label.len() as u16;
+            state.latest_region = Rect::new(
+                conversation.right() - 1 - width,
+                conversation.bottom() - 1,
+                width,
+                1,
+            );
+            frame.render_widget(
+                Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+                state.latest_region,
+            );
         }
     }
     let right = [state.regions.timeline, state.regions.detail];
@@ -1620,13 +1748,19 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         usize::from(right[1].height.saturating_sub(2)),
     );
     frame.render_widget(
-        Paragraph::new(wrapped_details.join("\n"))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(" Local detail "),
-            )
-            .scroll((state.detail_scroll.render_offset(), 0)),
+        Paragraph::new(
+            wrapped_details
+                .into_iter()
+                .skip(state.detail_scroll.offset)
+                .take(state.detail_scroll.viewport_lines)
+                .map(Line::raw)
+                .collect::<Vec<_>>(),
+        )
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Local detail "),
+        ),
         right[1],
     );
 }
@@ -2485,6 +2619,170 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(state.detail_scroll.offset(), 19);
+    }
+
+    #[test]
+    fn reflow_keeps_the_top_source_text_in_view() {
+        let mut state = state();
+        state
+            .conversation
+            .push((0..500).map(|n| format!("{n:04} ")).collect());
+        render_at(&mut state, 100, 20);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(10);
+        render_at(&mut state, 100, 20);
+        render_at(&mut state, 50, 20);
+        assert_eq!(state.conversation_scroll.offset(), 20);
+    }
+
+    #[test]
+    fn conversation_rendering_reaches_beyond_u16_lines() {
+        let mut state = state();
+        state
+            .conversation
+            .push((0..70_000).map(|n| format!("row {n}\n")).collect());
+        state.conversation.push("FINAL MARKER".to_owned());
+        let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("FINAL MARKER"));
+    }
+
+    #[test]
+    fn unicode_anchor_does_not_drift_across_repeated_reflows_and_height_changes() {
+        let mut state = state();
+        state
+            .conversation
+            .push("中文🙂 e\u{301} alpha\n\ncheckpoint\n".repeat(100));
+        render_at(&mut state, 100, 24);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(23);
+        render_at(&mut state, 100, 24);
+        let anchor = state.conversation_layout.anchor.unwrap();
+        for _ in 0..5 {
+            for (width, height) in [(31, 15), (140, 30), (75, 40), (100, 24)] {
+                render_at(&mut state, width, height);
+                assert_eq!(state.conversation_layout.anchor, Some(anchor));
+                let line = &state.conversation_layout.lines[state.conversation_scroll.offset];
+                assert!(line.position <= anchor);
+                assert!(state.conversation[anchor.entry].is_char_boundary(anchor.byte));
+            }
+        }
+        assert_eq!(state.conversation_scroll.offset(), 23);
+    }
+
+    #[test]
+    fn source_lines_preserve_empty_messages_newlines_and_message_separators() {
+        let entries = vec!["A\n\n中🙂\n".to_owned(), String::new(), "tail".to_owned()];
+        let expected = wrap_conversation(&entries.join("\n\n"), 3);
+        let lines = super::conversation_lines(&entries, 3);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            lines
+                .windows(2)
+                .all(|pair| pair[0].position < pair[1].position)
+        );
+        let mut state = state();
+        state.conversation = entries;
+        state.conversation.push("more\n".repeat(100));
+        render_at(&mut state, 12, 12);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(4);
+        render_at(&mut state, 12, 12);
+        let anchor = state.conversation_layout.anchor;
+        render_at(&mut state, 25, 12);
+        render_at(&mut state, 12, 12);
+        assert_eq!(state.conversation_layout.anchor, anchor);
+        assert_eq!(state.conversation_scroll.offset(), 4);
+    }
+
+    #[test]
+    fn hidden_conversation_preserves_anchor_and_reports_appended_entries_once() {
+        let mut state = state();
+        state.conversation.push("read this 中文 line\n".repeat(100));
+        render_at(&mut state, 90, 20);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(15);
+        render_at(&mut state, 90, 20);
+        let anchor = state.conversation_layout.anchor;
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        render_at(&mut state, 40, 15);
+        state.conversation.push("new reply".to_owned());
+        render_at(&mut state, 50, 15);
+        assert_eq!(state.conversation_layout.anchor, anchor);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        render_at(&mut state, 50, 15);
+        assert_eq!(state.conversation_layout.anchor, anchor);
+        assert_eq!(state.conversation_unread, 1);
+        render_at(&mut state, 90, 20);
+        assert_eq!(state.conversation_unread, 1);
+        assert_eq!(state.conversation_scroll.offset(), 15);
+        let latest = state.latest_region;
+        assert!(latest.width > 0);
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: latest.x,
+            row: latest.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(state.conversation_scroll.follow_tail);
+        assert_eq!(state.conversation_unread, 0);
+        assert_eq!(state.conversation_layout.anchor, None);
+        state.conversation.push("another reply".to_owned());
+        render_at(&mut state, 40, 20);
+        assert_eq!(
+            state.conversation_scroll.offset(),
+            state.conversation_scroll.max_offset
+        );
+        assert_eq!(state.latest_region, Rect::default());
+    }
+
+    #[test]
+    fn explicit_home_replaces_preserved_anchor_even_when_offset_is_already_zero() {
+        let mut state = state();
+        state.conversation.push("line\n".repeat(30));
+        render_at(&mut state, 50, 20);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(10);
+        render_at(&mut state, 50, 20);
+        render_at(&mut state, 50, 100);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        assert!(state.conversation_layout.anchor.unwrap().byte > 0);
+        state.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+        render_at(&mut state, 50, 100);
+        render_at(&mut state, 50, 20);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        assert_eq!(state.conversation_layout.anchor.unwrap().byte, 0);
+    }
+
+    #[test]
+    fn shrinking_history_falls_back_safely_and_ctrl_end_matches_latest_click() {
+        let mut state = state();
+        state.conversation = vec!["first\n".repeat(100), "second\n".repeat(100)];
+        render_at(&mut state, 90, 20);
+        state.conversation_scroll.page_up();
+        render_at(&mut state, 90, 20);
+        state.conversation.truncate(1);
+        render_at(&mut state, 50, 20);
+        assert!(state.conversation_scroll.offset() <= state.conversation_scroll.max_offset);
+        state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+        assert!(state.conversation_scroll.follow_tail);
+        assert_eq!(state.conversation_unread, 0);
+        state.conversation.clear();
+        render_at(&mut state, 100, 20);
+        assert_eq!(state.conversation_scroll.offset(), 0);
     }
 
     #[test]
