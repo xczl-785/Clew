@@ -765,29 +765,10 @@ impl RunActivity {
         }
         match &self.phase {
             RunPhase::Idle => "就绪",
-            RunPhase::Processing(text) => text,
-            RunPhase::Request {
-                compaction: true,
-                attempt: 2..,
-                ..
-            }
-            | RunPhase::Retry {
-                compaction: true, ..
-            } => "正在重试压缩请求",
-            RunPhase::Request {
-                compaction: false,
-                attempt: 2..,
-                ..
-            }
-            | RunPhase::Retry {
-                compaction: false, ..
-            } => "正在重试模型请求",
-            RunPhase::Request {
-                compaction: true, ..
-            } => "压缩上下文中",
-            RunPhase::Request { waiting: true, .. } => "等待模型响应",
-            RunPhase::Request { .. } => "请求模型中",
-            RunPhase::Tools => "工具调用中",
+            RunPhase::Processing(_)
+            | RunPhase::Request { .. }
+            | RunPhase::Retry { .. }
+            | RunPhase::Tools => "正在思考中",
             RunPhase::Completed => "已完成",
             RunPhase::Cancelled => "已取消",
             RunPhase::Failed => "本轮失败",
@@ -3149,7 +3130,10 @@ mod tests {
         ] {
             state.activity.observe(&event);
             for width in [40, 150] {
-                assert!(rendered_status(&mut state, width).contains(expected));
+                assert!(
+                    rendered_status(&mut state, width).contains("正在思考中"),
+                    "phase: {expected}"
+                );
             }
         }
         let cancellation = TurnCancellation::new();
@@ -3251,7 +3235,7 @@ mod tests {
                 tool_name: "tool".to_owned(),
             });
         }
-        assert!(rendered_status(&mut state, 40).contains("工具调用中"));
+        assert!(rendered_status(&mut state, 40).contains("正在思考中"));
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         state.observe_cancellation(&cancellation);
@@ -3314,7 +3298,7 @@ mod tests {
                     .iter()
                     .map(|cell| cell.symbol())
                     .collect::<String>();
-                assert!(text.contains("模"));
+                assert!(text.contains("思"));
                 assert!(!text.contains("第"));
             }
         }
@@ -3335,7 +3319,7 @@ mod tests {
             2
         );
         assert_eq!(batched.timeline.len(), 2);
-        assert_eq!(batched.activity_label(), "请求模型中");
+        assert_eq!(batched.activity_label(), "正在思考中");
         // Yield point between bounded batches: input/cancellation remains actionable.
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
@@ -3373,9 +3357,9 @@ mod tests {
         state.activity.phase = super::RunPhase::Tools;
         for count in [0, 2] {
             state.activity.executing = (0..count).collect();
-            assert_eq!(state.activity_label(), "工具调用中");
+            assert_eq!(state.activity_label(), "正在思考中");
             assert!(super::metadata_text(&state).contains(&format!("工具执行中 {count}")));
-            assert!(rendered_status(&mut state, 40).contains("工具调用中"));
+            assert!(rendered_status(&mut state, 40).contains("正在思考中"));
         }
         state
             .activity
@@ -3384,13 +3368,13 @@ mod tests {
                 kind: codebase_agent::ModelErrorKind::RateLimited,
                 delay_millis: 1000,
             });
-        assert_eq!(state.activity_label(), "正在重试模型请求");
+        assert_eq!(state.activity_label(), "正在思考中");
         assert!(super::metadata_text(&state).contains("第2次 · 退避1000ms"));
         assert!(!rendered_status(&mut state, 150).contains("1000ms"));
         state
             .activity
             .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
-        assert_eq!(state.activity_label(), "请求模型中");
+        assert_eq!(state.activity_label(), "正在思考中");
     }
 
     #[test]
