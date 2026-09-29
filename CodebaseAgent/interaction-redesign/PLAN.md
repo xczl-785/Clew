@@ -131,6 +131,8 @@ P3验收后用户明确：布局只是第一步，必须按终端化设计稿还
 
 验收：侧栏隐藏仍知道运行、失败、取消、压缩；单个工具失败不误报整轮失败；取消请求不冒充完成；容量告警不会因窄屏或面板隐藏消失；新会话重置瞬态摘要。
 
+P4b实施映射：请求/等待/重试来自既有模型事件；工具执行数量按当前Turn的`ToolStarted`加入call集合，完成/跳过/中止/拒绝移除，不将排队或后台物理worker计入。压缩阶段消费已有压缩事件。取消中读取实际取消信号，优先于后续普通进度；整轮终态由Turn终态及实际返回结果确定。终态清理执行集合，新Turn/新会话重置瞬态；无需新增事件协议或变更Agent生命周期。
+
 ### P5：多行输入（后置）
 
 用户明确排在Markdown之前、基础交互之后。进入该阶段再确定换行/提交按键、光标移动、粘贴、最大显示高度与正文空间分配；发送按钮取消。保留底部定位和运行中不可重复提交，当前不引入编辑器依赖。
@@ -189,7 +191,7 @@ P3验收后用户明确：布局只是第一步，必须按终端化设计稿还
 | 问题、答案、恢复消息、checkpoint | begin_turn/finish_turn与restored_session_view的display_history投影 | 可复用；纯文本先保留 |
 | 模型请求、等待和重试 | Agent在sample_model前发布ModelRequested，计时/重试路径发布相应事件 | 事实已有，P4补主界面投影 |
 | 工具详情 | tool_batch接纳后ToolInvocation/ToolStarted，结果后ToolFinished/ToolOutput | 可复用；未接纳的调用不保证有完整详情，不编造名称/参数 |
-| 工具进行中数量 | ToolAdmitted.batch_in_flight是当时快照，随后有Finished/Aborted等 | P4按call维护UI集合并在终态清理；不能长期显示最后一次快照 |
+| 工具进行中数量 | ToolAdmitted.batch_in_flight是当时快照；ToolStarted及Finished/Aborted等提供调用事件 | P4b按Started的call维护UI执行集合并在结束或终态清理，不长期显示接纳快照，不代表物理worker数量 |
 | 工具失败 | ToolFinished(Failure)记录工具结果，批次通常继续 | 不能映射成整轮失败；整轮终态由真实结果决定 |
 | 取消请求 | EventReader实际调用TurnCancellation，运行循环设置cancellation requested | 已有请求事实；700ms是原型计时，不是完成保证 |
 | 取消终态 | Agent持久化并发布TurnCancelled，再返回TurnError::Cancelled；finish_turn却将所有Err显示failed | **部分不适配：P1修UI分类**，不改取消协议 |

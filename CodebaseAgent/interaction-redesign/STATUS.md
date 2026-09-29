@@ -5,13 +5,13 @@
 | 字段 | 值 |
 | --- | --- |
 | 更新日期 | 2026-09-29 |
-| 阶段 | P4a终端化设计稿视觉还原已实现，待用户实际终端验收 |
-| 已获授权 | P4a实施；切片检查完成先提交推送，用户问题以补提交修复 |
-| 实施状态 | interaction_proposal实现及自检；主Agent轻量复核；scroll_audit独立视觉审查及具体修复收敛复查通过 |
-| 下一动作 | 用户验证P4a实际终端外观和交互；通过后推进P4b真实运行状态投影，不提前开始P5/P6/P7 |
+| 阶段 | P4b真实运行状态投影已实现，待用户验收 |
+| 已获授权 | P4b实施；切片检查完成先提交推送，用户问题以补提交修复 |
+| 实施状态 | interaction_proposal完成P4b实现及自检，主Agent轻量复核通过 |
+| 下一动作 | 用户验证P4b运行阶段与终态展示；通过后进入P5多行输入，P6恢复功能和P7 Markdown继续后置 |
 | 实施前置条件 | P1已获批准；132列/40列及F2/Shift+F2作为试行值，按实际终端反馈调整 |
-| 验收状态 | P1/P2/P3用户均验收通过；P4a bin 71通过/1忽略，相关集成21通过，渲染导出1通过；用户视觉验收待进行 |
-| 提交/推送 | 文档efd87fd、交接739b17d、P1 86afc93、P2a 2038b00、P2b 7415a83、P3 9ff042f均已推送 |
+| 验收状态 | P1/P2/P3/P4a用户接受；P4a零星视觉细节延期。P4b bin 74通过/1忽略，相关集成47通过，渲染导出1通过；待用户验收 |
+| 提交/推送 | 文档efd87fd、交接739b17d、P1 86afc93、P2a 2038b00、P2b 7415a83、P3 9ff042f、P4a 5936f84均已推送 |
 
 ## 已有结果及证据
 
@@ -92,6 +92,18 @@
 - 作者自检后，scroll_audit检查实际Ratatui渲染与原型，发现窄屏告警截断及详情脚注不符；作者修复并补40/60列告警回归，独立收敛复查通过。主Agent轻量检查绘制、源位置映射及证据。
 - [逐区域核对及八个场景图](assets/p4a/README.md)。证据是实际TestBackend字符缓冲的PNG映射，不是Windows Terminal实测；不能代替用户终端验收。
 - 使用`target/debug/codebase-agent.exe`验收：宽窄窗口、F2/Shift+F2显隐、点击页头观察入口、点击/F3展开元信息、正文滚动、选择事件及详情、底部输入保持固定。Markdown、复杂状态投影、多行输入及恢复功能均未提前实现。
+
+## P4b交付
+
+- `src/tui.rs`增加仅用于展示的RunActivity，消费现有Trace及实际取消信号：模型请求、等待/重试、工具执行数、压缩及完成/取消/失败。完整状态在元信息可查看，不新增Agent协议或生命周期职责。
+- 执行数按当前Turn的Started调用集合去重，Finished/Skipped/Aborted/Rejected移除，终态清空。工具失败不结束整轮；取消请求保持“取消中”直到真实终态，持久化等真实失败不被取消请求掩盖；新Turn/新会话重置瞬态。
+- 新增3项测试，包括离线真实Agent trace到隐藏侧栏界面的红→绿验证、请求/重试/压缩/取消序列、工具失败与集合清理。bin 74通过/1忽略；相关集成47通过（CLI 5、catalog 4、live observation 3、cancellation 9、model retry 10、request timing 3、auto compaction 13）；显式渲染导出1通过；fmt/diff检查/debug构建通过。未调用真实Provider。
+- 主Agent轻量核对取消对象接线、终态优先级、集合语义、fixture与生产展示一致性，以及40列告警证据；未发现阻塞。[请求状态图](assets/p4b/running.png)、[40列失败与容量告警](assets/p4b/narrow-warning.png)为实际TestBackend缓冲映射，生成方法及局限同[P4a证据说明](assets/p4a/README.md)，不是实际终端截图。
+- 验收继续运行`target/debug/codebase-agent.exe`：隐藏侧栏后观察请求/工具/压缩阶段，Esc后区分取消中与已取消，检查失败和成功终态，再发下一问确认状态重置。下一阶段为P5多行输入。
+
+## 外层终端滚动条（记录，不实施）
+
+用户在P4a验收时指出右侧同时存在内外两条滚动条。scroll_audit只读核查：内条由TUI控制对话视口，外侧带箭头控件属于终端宿主；截图不足以确定具体宿主。当前已启用备用屏幕与鼠标捕获；备用屏幕无回滚历史不保证宿主隐藏原生控件。Windows Terminal可用专用profile的`scrollbarState: hidden`，传统Console Host需核对缓冲区与窗口尺寸；不采用跨宿主猜测性修复。用户要求简单记录，暂不处理，不阻塞P4b。依据：[微软VT说明](https://learn.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences)、[终端滚动条设置](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance#scrollbar-visibility)。未改产品或用户终端设置。
 
 ## 额外恢复问题排查
 

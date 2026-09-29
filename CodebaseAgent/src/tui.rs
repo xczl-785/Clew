@@ -282,6 +282,7 @@ where
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
                 let mut turn = Box::pin(agent.run_turn_with_cancellation(question, &cancellation));
                 loop {
+                    state.observe_cancellation(&cancellation);
                     terminal
                         .draw(|frame| draw(frame, &mut state))
                         .map_err(|error| format!("terminal draw failed: {error}"))?;
@@ -299,7 +300,7 @@ where
                                 return Ok(TuiOutcome::Exit);
                             }
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
-                                state.status = "cancellation requested".to_owned();
+                                state.observe_cancellation(&cancellation);
                             }
                             let _ = state.handle_event_with_preferences(event, preferences);
                         }
@@ -709,6 +710,162 @@ enum MessagePresentation {
     Checkpoint,
 }
 
+#[derive(Default)]
+enum RunPhase {
+    #[default]
+    Idle,
+    Processing(&'static str),
+    Request {
+        compaction: bool,
+        attempt: u8,
+        waiting: bool,
+    },
+    Retry {
+        compaction: bool,
+        attempt: u8,
+        delay_millis: u64,
+    },
+    Tools,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Default)]
+struct RunActivity {
+    phase: RunPhase,
+    // Observed call lifecycle, not physical workers or execution-domain capacity.
+    executing: std::collections::BTreeSet<u64>,
+    cancellation_requested: bool,
+}
+
+impl RunActivity {
+    fn terminal(&self) -> bool {
+        matches!(
+            self.phase,
+            RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed
+        )
+    }
+
+    fn finish(&mut self, phase: RunPhase) {
+        self.phase = phase;
+        self.executing.clear();
+        self.cancellation_requested = false;
+    }
+
+    fn observe(&mut self, event: &TraceEvent) {
+        if self.terminal() {
+            return;
+        }
+        match event {
+            TraceEvent::TurnStarted => self.phase = RunPhase::Processing("运行中"),
+            TraceEvent::ModelRequested { .. } => {
+                self.phase = RunPhase::Request {
+                    compaction: false,
+                    attempt: 1,
+                    waiting: false,
+                }
+            }
+            TraceEvent::CompactionStarted { .. } => {
+                self.phase = RunPhase::Request {
+                    compaction: true,
+                    attempt: 1,
+                    waiting: false,
+                }
+            }
+            TraceEvent::ModelWaitThresholdReached { .. }
+            | TraceEvent::CompactionWaitThresholdReached { .. } => {
+                // A wait notice may arrive during backoff; it must not erase the retry fact.
+                if let RunPhase::Request { waiting, .. } = &mut self.phase {
+                    *waiting = true;
+                }
+            }
+            TraceEvent::ModelRetryScheduled {
+                failed_attempt,
+                delay_millis,
+                ..
+            }
+            | TraceEvent::CompactionRetryScheduled {
+                failed_attempt,
+                delay_millis,
+                ..
+            } => {
+                self.phase = RunPhase::Retry {
+                    compaction: matches!(event, TraceEvent::CompactionRetryScheduled { .. }),
+                    attempt: failed_attempt.saturating_add(1),
+                    delay_millis: *delay_millis,
+                };
+            }
+            TraceEvent::ModelRetryStarted { attempt }
+            | TraceEvent::CompactionRetryStarted { attempt } => {
+                self.phase = RunPhase::Request {
+                    compaction: matches!(event, TraceEvent::CompactionRetryStarted { .. }),
+                    attempt: *attempt,
+                    waiting: false,
+                };
+            }
+            TraceEvent::ModelReturnedToolCalls { .. } => self.phase = RunPhase::Tools,
+            TraceEvent::ToolStarted { call_id, .. } => {
+                self.executing.insert(call_id.value());
+                self.phase = RunPhase::Tools;
+            }
+            TraceEvent::ToolFinished { call_id, .. }
+            | TraceEvent::ToolAborted { call_id }
+            | TraceEvent::ToolSkipped { call_id }
+            | TraceEvent::ToolRejected { call_id } => {
+                self.executing.remove(&call_id.value());
+            }
+            TraceEvent::ModelReturnedFinalAnswer => self.phase = RunPhase::Processing("提交回答中"),
+            TraceEvent::CompactionSucceeded { .. } => self.phase = RunPhase::Processing("压缩完成"),
+            TraceEvent::CompactionFailed { .. } => self.phase = RunPhase::Processing("压缩失败"),
+            TraceEvent::ModelFailed { .. } => self.phase = RunPhase::Processing("请求失败"),
+            TraceEvent::TurnCompleted => self.finish(RunPhase::Completed),
+            TraceEvent::TurnCancelled => self.finish(RunPhase::Cancelled),
+            TraceEvent::TurnFailed { .. } => self.finish(RunPhase::Failed),
+            _ => {}
+        }
+    }
+
+    fn label(&self) -> String {
+        if self.cancellation_requested && !self.terminal() {
+            return "取消中 · 等待本轮收尾".to_owned();
+        }
+        match &self.phase {
+            RunPhase::Idle => "就绪".to_owned(),
+            RunPhase::Processing(text) => (*text).to_owned(),
+            RunPhase::Request {
+                compaction,
+                attempt,
+                waiting,
+            } => format!(
+                "{} · 第{attempt}次",
+                match (*compaction, *waiting) {
+                    (true, true) => "压缩等待",
+                    (true, false) => "压缩中",
+                    (false, true) => "等待模型",
+                    (false, false) => "请求模型",
+                }
+            ),
+            RunPhase::Retry {
+                compaction,
+                attempt,
+                delay_millis,
+            } => format!(
+                "{} · 第{attempt}次 · 退避{delay_millis}ms",
+                if *compaction {
+                    "压缩重试等待"
+                } else {
+                    "重试等待"
+                }
+            ),
+            RunPhase::Tools => format!("工具执行中 {}", self.executing.len()),
+            RunPhase::Completed => "已完成".to_owned(),
+            RunPhase::Cancelled => "已取消".to_owned(),
+            RunPhase::Failed => "本轮失败".to_owned(),
+        }
+    }
+}
+
 fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
     if tokens >= threshold_tokens {
         ContextGaugePhase::AtThreshold
@@ -720,6 +877,7 @@ fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
 }
 
 struct TuiState {
+    activity: RunActivity,
     thread_id: String,
     session_id: String,
     repository_root: String,
@@ -810,6 +968,7 @@ impl TuiState {
             })
         });
         let mut state = Self {
+            activity: RunActivity::default(),
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
@@ -1364,6 +1523,10 @@ impl TuiState {
     }
 
     fn begin_turn(&mut self, question: String) {
+        self.activity = RunActivity {
+            phase: RunPhase::Processing("运行中"),
+            ..RunActivity::default()
+        };
         self.conversation.push(format!("You\n{question}"));
         self.running = true;
         self.status = "running".to_owned();
@@ -1372,15 +1535,18 @@ impl TuiState {
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
         match result {
             Ok(answer) => {
+                self.activity.finish(RunPhase::Completed);
                 self.conversation
                     .push(format!("Agent\n{}", answer.content()));
                 self.status = "completed; enter another question".to_owned();
             }
             Err(TurnError::Cancelled) => {
+                self.activity.finish(RunPhase::Cancelled);
                 self.conversation.push("System\nturn cancelled".to_owned());
                 self.status = "cancelled; enter another question".to_owned();
             }
             Err(error) => {
+                self.activity.finish(RunPhase::Failed);
                 self.conversation
                     .push(format!("Error\n{}", user_error(&error)));
                 self.status = "failed; enter another question or inspect the timeline".to_owned();
@@ -1402,6 +1568,25 @@ impl TuiState {
                 ObservationMode::Hidden => false,
                 ObservationMode::Open => true,
             }
+    }
+
+    fn observe_cancellation(&mut self, cancellation: &TurnCancellation) {
+        if self.running && !self.activity.terminal() && cancellation.is_cancelled() {
+            self.activity.cancellation_requested = true;
+        }
+    }
+
+    fn activity_label(&self) -> String {
+        if !matches!(self.activity.phase, RunPhase::Idle)
+            && (self.running
+                || self.status.starts_with("completed;")
+                || self.status.starts_with("cancelled;")
+                || self.status.starts_with("failed;"))
+        {
+            self.activity.label()
+        } else {
+            self.status.clone()
+        }
     }
 
     fn reveal_conversation(&mut self) {
@@ -1519,6 +1704,9 @@ impl TuiState {
     fn observe(&mut self, observation: RunObservation) {
         match observation {
             RunObservation::Trace(record) => {
+                if self.running {
+                    self.activity.observe(record.event());
+                }
                 self.observe_context(record.event());
                 let call_id = trace_call_id(record.event());
                 self.timeline.push(TimelineItem {
@@ -1857,7 +2045,8 @@ fn metadata_text(state: &TuiState) -> String {
         .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
     let guidance = context_guidance(state.context_gauge).unwrap_or("");
     format!(
-        "Repository: {}\n{identity}\n{context}\n{guidance}",
+        "运行状态: {}\nRepository: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
+        state.activity_label(),
         state.repository_root
     )
 }
@@ -1871,13 +2060,18 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             .border_style(Style::default().fg(theme::LINE)),
         area,
     );
-    let color = if state.running {
-        theme::WARNING
-    } else if state.status.starts_with("failed") {
-        theme::ERROR
-    } else {
-        theme::SUCCESS
-    };
+    let color =
+        if matches!(state.activity.phase, RunPhase::Failed) || state.status.starts_with("failed") {
+            theme::ERROR
+        } else if state.activity.cancellation_requested
+            || matches!(state.activity.phase, RunPhase::Cancelled)
+        {
+            theme::WARNING
+        } else if state.running && !state.activity.terminal() {
+            theme::WARNING
+        } else {
+            theme::SUCCESS
+        };
     let context = state
         .context_gauge
         .map(|gauge| {
@@ -1909,7 +2103,7 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         (context.width() as u16).min(context_budget.max(17).min(area.width.saturating_sub(4)));
     let left = area.width.saturating_sub(width + 5);
     frame.render_widget(
-        Paragraph::new(state.status.as_str()).style(Style::default().fg(color)),
+        Paragraph::new(state.activity_label()).style(Style::default().fg(color)),
         Rect::new(area.x + 2, area.y + 1, left, 1),
     );
     let context_color = if state
@@ -2796,6 +2990,268 @@ mod tests {
         TuiState::new(metadata())
     }
 
+    fn rendered_status(state: &mut TuiState, width: u16) -> String {
+        use unicode_width::UnicodeWidthStr;
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        let mut text = String::new();
+        let mut x = 0;
+        while x < width {
+            let symbol = terminal.backend().buffer()[(x, 19)].symbol();
+            text.push_str(symbol);
+            x += symbol.width().max(1) as u16;
+        }
+        text
+    }
+
+    #[test]
+    fn request_retry_compaction_and_cancel_keep_authoritative_phase() {
+        use codebase_agent::{ModelErrorKind, TraceEvent};
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.observation_mode = super::ObservationMode::Hidden;
+        for (event, expected) in [
+            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型"),
+            (
+                TraceEvent::ModelWaitThresholdReached {
+                    threshold_millis: 100,
+                },
+                "等待模型",
+            ),
+            (
+                TraceEvent::ModelRetryScheduled {
+                    failed_attempt: 1,
+                    kind: ModelErrorKind::RateLimited,
+                    delay_millis: 1000,
+                },
+                "重试等待",
+            ),
+            (
+                TraceEvent::ModelWaitThresholdReached {
+                    threshold_millis: 100,
+                },
+                "重试等待",
+            ),
+            (TraceEvent::ModelRetryStarted { attempt: 2 }, "请求模型"),
+            (
+                TraceEvent::CompactionStarted {
+                    history_entries: 2,
+                    before_tokens: Some(90),
+                    before_bytes: 100,
+                },
+                "压缩中",
+            ),
+            (
+                TraceEvent::CompactionRetryScheduled {
+                    failed_attempt: 1,
+                    kind: ModelErrorKind::RateLimited,
+                    delay_millis: 1000,
+                },
+                "压缩重试等待",
+            ),
+            (
+                TraceEvent::CompactionWaitThresholdReached {
+                    threshold_millis: 100,
+                },
+                "压缩重试等待",
+            ),
+            (TraceEvent::CompactionRetryStarted { attempt: 2 }, "压缩中"),
+            (
+                TraceEvent::CompactionSucceeded {
+                    history_entries_before: 2,
+                    history_entries_after: 1,
+                    before_tokens: Some(90),
+                    after_tokens: Some(40),
+                    before_bytes: 100,
+                    after_bytes: 50,
+                    checkpoint_sequence: 5,
+                },
+                "压缩完成",
+            ),
+            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型"),
+            (
+                TraceEvent::CompactionFailed {
+                    reason: codebase_agent::CompactionFailureReason::RequestFailed,
+                    before_tokens: Some(90),
+                    after_tokens: None,
+                    before_bytes: 100,
+                    after_bytes: None,
+                },
+                "压缩失败",
+            ),
+        ] {
+            state.activity.observe(&event);
+            for width in [40, 150] {
+                assert!(rendered_status(&mut state, width).contains(expected));
+            }
+        }
+        let cancellation = TurnCancellation::new();
+        state.observe_cancellation(&cancellation);
+        assert!(!state.activity.cancellation_requested);
+        cancellation.cancel();
+        state.observe_cancellation(&cancellation);
+        state
+            .activity
+            .observe(&TraceEvent::ModelRequested { history_len: 2 });
+        state.observe_context(&TraceEvent::ContextTokensMeasured {
+            tokens: 90,
+            input_capacity_tokens: 100,
+            threshold_tokens: 80,
+            source: ContextTokenSource::Estimated,
+        });
+        state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
+        assert!(rendered_status(&mut state, 40).contains("取消中"));
+        assert!(rendered_status(&mut state, 40).contains("compaction failed"));
+        // Cancellation request cannot override a real failure during persistence.
+        state.activity.observe(&TraceEvent::TurnFailed {
+            kind: codebase_agent::TurnFailureKind::History,
+        });
+        assert!(rendered_status(&mut state, 40).contains("本轮失败"));
+        state.observe_cancellation(&cancellation);
+        state
+            .activity
+            .observe(&TraceEvent::ModelWaitThresholdReached {
+                threshold_millis: 100,
+            });
+        assert_eq!(state.activity.label(), "本轮失败");
+        state.begin_turn("next".to_owned());
+        state.observe_cancellation(&TurnCancellation::new());
+        assert!(!state.activity.cancellation_requested);
+        assert_eq!(state.activity.label(), "运行中");
+        assert!(matches!(
+            TuiState::new(metadata()).activity.phase,
+            super::RunPhase::Idle
+        ));
+    }
+
+    #[tokio::test]
+    async fn tool_count_uses_started_calls_and_tool_failure_is_not_turn_failure() {
+        use codebase_agent::*;
+        struct Model(bool);
+        impl codebase_agent::Model for Model {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                if self.0 {
+                    return Ok(ModelResponse::final_text("done"));
+                }
+                self.0 = true;
+                Ok(ModelResponse::tool_calls([
+                    ToolCallIntent::new(ProviderCallId::new("a"), "first", "{}"),
+                    ToolCallIntent::new(ProviderCallId::new("b"), "second", "{}"),
+                ])
+                .unwrap())
+            }
+        }
+        let mut agent = Agent::with_tool_executor(
+            Model(false),
+            ScriptedTool::from_results([ToolResult::failure("failed"), ToolResult::success("ok")]),
+            AgentLimits::new(1, 1000000).unwrap(),
+            SessionIdentity::new("t", "s").unwrap(),
+        );
+        agent.run_turn("question").await.unwrap();
+        let starts = agent
+            .trace_records()
+            .iter()
+            .filter_map(|record| match record.event() {
+                TraceEvent::ToolStarted { call_id, .. } => Some(*call_id),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        for record in agent.trace_records() {
+            state.observe(RunObservation::Trace(record.clone()));
+            if matches!(
+                record.event(),
+                TraceEvent::ToolFinished {
+                    outcome: ToolOutcome::Failure,
+                    ..
+                }
+            ) {
+                assert!(!state.activity.terminal());
+                assert_eq!(state.activity.label(), "工具执行中 0");
+            }
+        }
+        assert_eq!(state.activity.label(), "已完成");
+        state.begin_turn("next".to_owned());
+        state.activity.observe(&TraceEvent::ToolAdmitted {
+            call_id: starts[0],
+            batch_in_flight: 1,
+        });
+        assert!(state.activity.executing.is_empty());
+        for call_id in [starts[0], starts[0], starts[1]] {
+            state.activity.observe(&TraceEvent::ToolStarted {
+                call_id,
+                tool_name: "tool".to_owned(),
+            });
+        }
+        assert!(rendered_status(&mut state, 40).contains("工具执行中 2"));
+        let cancellation = TurnCancellation::new();
+        cancellation.cancel();
+        state.observe_cancellation(&cancellation);
+        state
+            .activity
+            .observe(&TraceEvent::ToolAborted { call_id: starts[0] });
+        state
+            .activity
+            .observe(&TraceEvent::ToolRejected { call_id: starts[1] });
+        assert!(state.activity.executing.is_empty());
+        assert!(state.activity.label().starts_with("取消中"));
+        state.activity.observe(&TraceEvent::ToolStarted {
+            call_id: starts[0],
+            tool_name: "late".to_owned(),
+        });
+        state.activity.observe(&TraceEvent::TurnCancelled);
+        assert_eq!(state.activity.label(), "已取消");
+        assert!(state.activity.executing.is_empty());
+        state.activity.observe(&TraceEvent::ToolStarted {
+            call_id: starts[1],
+            tool_name: "late".to_owned(),
+        });
+        assert!(state.activity.executing.is_empty());
+        state.finish_turn(Err(TurnError::Cancelled));
+        assert_eq!(state.activity_label(), "已取消");
+    }
+
+    #[tokio::test]
+    async fn model_request_fact_is_visible_with_observation_hidden() {
+        struct Model;
+        impl codebase_agent::Model for Model {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(codebase_agent::ModelResponse::final_text("answer"))
+            }
+        }
+        let mut agent = codebase_agent::Agent::new(
+            Model,
+            codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
+            codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+        );
+        agent.run_turn("question").await.unwrap();
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.observation_mode = super::ObservationMode::Hidden;
+        for record in agent.trace_records() {
+            state.observe(codebase_agent::RunObservation::Trace(record.clone()));
+            if matches!(
+                record.event(),
+                codebase_agent::TraceEvent::ModelRequested { .. }
+            ) {
+                let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let text = terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                assert!(text.contains("模"));
+            }
+        }
+    }
+
     #[test]
     fn visual_controls_match_mouse_geometry_and_metadata_is_scrollable() {
         let mut state = state();
@@ -2952,16 +3408,35 @@ mod tests {
             if name == "running" {
                 state.running = true;
                 state.status = "running".to_owned();
+                state
+                    .activity
+                    .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 2 });
             }
             if name == "failure" {
                 state.status = "failed; enter another question".to_owned();
+                state
+                    .activity
+                    .observe(&codebase_agent::TraceEvent::TurnFailed {
+                        kind: codebase_agent::TurnFailureKind::Model,
+                    });
                 state
                     .conversation
                     .push("Error\nmodel failed: RequestTimeout".to_owned());
             }
             if name == "narrow-warning" {
                 state.status = "failed; enter another question".to_owned();
+                state
+                    .activity
+                    .observe(&codebase_agent::TraceEvent::TurnFailed {
+                        kind: codebase_agent::TurnFailureKind::Compaction,
+                    });
                 state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
+            }
+            if name != "empty" && name != "running" && name != "failure" && name != "narrow-warning"
+            {
+                state
+                    .activity
+                    .observe(&codebase_agent::TraceEvent::TurnCompleted);
             }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
