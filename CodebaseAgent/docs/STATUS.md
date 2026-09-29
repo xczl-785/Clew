@@ -37,14 +37,16 @@
 
 ### 生产并发配置与测试交接
 
-学习者已授权默认并行调整，并明确调度属于 application 内部机制，应从配置文件加载，不以命令行开关暴露。最终验收由学习者自行负责，Agent 仅负责逻辑测试。M3B 已提交推送为 `5ca34e1`。本轮配置变更尚未提交推送。
+学习者已授权默认并行调整，并明确调度属于 application 内部机制，应从配置文件加载，不以命令行开关暴露。最终验收由学习者自行负责，Agent 仅负责逻辑测试。M3B 已提交推送为 `5ca34e1`，配置变更已提交推送为 `30ccc0a`。
 
 - CLI、显式/托管 TUI、恢复入口统一在启动时读取当前目录 `config.json`。`tools.parallel_limit` 默认 2，1 保留串行；`tools.execution_capacity` 默认 max(2, N)，必须为正整数且不小于 N。移除原调度 CLI 开关。
 - `AppConfig` 属于应用层；核心 Agent 不依赖配置文件。托管 TUI 在会话循环外创建一次执行域，新建/切换会话继续共享它。配置不从目标仓库搜索，不写入 Thread，不热加载；更改后重启生效。
 - 对抗审查覆盖文件缺失、读取失败、格式错误、未知字段、零/负数/非整数/溢出和容量冲突；缺文件用默认，其余错误明确失败。已提供 `config.example.json` 和本地 Git 忽略的 `config.json`。
 - 2026-09-29：`cargo test --offline --bin codebase-agent --test parallel_tool_scheduling --test tool_execution_lifecycle --test cli_views` 共 59 项通过；覆盖文件加载、配置校验、启动前拒绝、旧 CLI 开关移除、运行时及 trace 装配。格式、差异检查通过。没有调用真实 Provider 或执行手动终端验收。
 
-启动和参数说明见 README。当前不宣称整个 0005 已通过用户验收。
+2026-09-29 用户验证反馈：学习者将配置值改为 0，通过 `cargo cba tests\fixtures\repositories\rust-sample` 启动，程序报告 `invalid application config config.json: tools.parallel_limit and tools.execution_capacity must be positive integers`，以退出码 1 结束，随后确认“验证通过”。记录为无效配置启动拒绝的手动验收通过；Cargo 的进程退出提示不是编译失败。
+
+启动和参数说明见 README。上述反馈可明确对应配置值为 0 的案例；其他手动案例尚无逐项结果记录，不据此推断精确并行取消、跨会话容量或崩溃恢复已经手动复现。相关逻辑测试证据仍见下文，整个 0005 的联合验收状态暂不变。
 
 ### M3B 当前切片
 
