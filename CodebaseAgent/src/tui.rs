@@ -421,7 +421,14 @@ enum Focus {
     Timeline,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObservationMode {
+    Auto,
+    Hidden,
+    Open,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct TuiRegions {
     conversation: Rect,
     timeline: Rect,
@@ -631,6 +638,8 @@ struct TuiState {
     slash_completion_hidden: bool,
     context_gauge: Option<ContextGauge>,
     scroll_drag: Option<ScrollDrag>,
+    observation_mode: ObservationMode,
+    body_area: Rect,
 }
 
 impl TuiState {
@@ -691,6 +700,8 @@ impl TuiState {
             slash_completion_hidden: false,
             context_gauge,
             scroll_drag: None,
+            observation_mode: ObservationMode::Auto,
+            body_area: Rect::default(),
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -714,6 +725,21 @@ impl TuiState {
         if self.sessions.is_some() {
             return self.handle_session_key(key);
         }
+        if key.code == KeyCode::F(2) {
+            self.scroll_drag = None;
+            self.observation_mode = if key.modifiers.contains(KeyModifiers::SHIFT) {
+                ObservationMode::Auto
+            } else if self.observation_visible() {
+                ObservationMode::Hidden
+            } else {
+                ObservationMode::Open
+            };
+            self.update_regions();
+            if self.observation_mode == ObservationMode::Open && self.observation_visible() {
+                self.focus = Focus::Timeline;
+            }
+            return UiAction::Continue;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             if self.running {
                 self.status = "turn running; normal exit is available when it finishes".to_owned();
@@ -723,7 +749,8 @@ impl TuiState {
         }
         if key.code == KeyCode::Tab {
             self.focus = match self.focus {
-                Focus::Input => Focus::Timeline,
+                Focus::Input if self.observation_visible() => Focus::Timeline,
+                Focus::Input => Focus::Input,
                 Focus::Timeline => Focus::Input,
             };
             return UiAction::Continue;
@@ -732,10 +759,12 @@ impl TuiState {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             match key.code {
                 KeyCode::Home => {
+                    self.reveal_conversation();
                     self.conversation_scroll.jump_to_start();
                     return UiAction::Continue;
                 }
                 KeyCode::End => {
+                    self.reveal_conversation();
                     self.conversation_scroll.jump_to_end();
                     return UiAction::Continue;
                 }
@@ -745,10 +774,12 @@ impl TuiState {
         if self.focus == Focus::Input {
             match key.code {
                 KeyCode::PageUp => {
+                    self.reveal_conversation();
                     self.conversation_scroll.page_up();
                     return UiAction::Continue;
                 }
                 KeyCode::PageDown => {
+                    self.reveal_conversation();
                     self.conversation_scroll.page_down();
                     return UiAction::Continue;
                 }
@@ -833,11 +864,28 @@ impl TuiState {
             },
             Focus::Timeline => {
                 match key.code {
+                    KeyCode::Up if self.regions.timeline.height == 0 => {
+                        self.detail_scroll.scroll_up(1);
+                    }
+                    KeyCode::Down if self.regions.timeline.height == 0 => {
+                        self.detail_scroll.scroll_down(1);
+                    }
                     KeyCode::Up => self.select_previous_timeline(),
                     KeyCode::Down => self.select_next_timeline(),
                     KeyCode::Enter => {
                         self.detail_expanded = !self.detail_expanded;
                         self.detail_scroll.jump_to_start();
+                        self.update_regions();
+                    }
+                    KeyCode::PageUp if self.regions.detail.height == 0 => {
+                        for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
+                            self.select_previous_timeline();
+                        }
+                    }
+                    KeyCode::PageDown if self.regions.detail.height == 0 => {
+                        for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
+                            self.select_next_timeline();
+                        }
                     }
                     KeyCode::PageUp => self.detail_scroll.page_up(),
                     KeyCode::PageDown => self.detail_scroll.page_down(),
@@ -856,11 +904,28 @@ impl TuiState {
                 self.handle_mouse(mouse);
                 UiAction::Continue
             }
+            Event::Resize(_, _) | Event::FocusLost => {
+                self.scroll_drag = None;
+                UiAction::Continue
+            }
             _ => UiAction::Continue,
         }
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.sessions.is_some() {
+            self.scroll_drag = None;
+            match mouse.kind {
+                MouseEventKind::ScrollUp => self.move_session_selection(-1),
+                MouseEventKind::ScrollDown => self.move_session_selection(1),
+                _ => {}
+            }
+            return;
+        }
+        if !self.slash_suggestions().is_empty() {
+            self.scroll_drag = None;
+            return;
+        }
         if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) {
             self.scroll_drag = None;
             return;
@@ -892,9 +957,7 @@ impl TuiState {
             MouseEventKind::ScrollDown => 1,
             _ => return,
         };
-        if self.sessions.is_some() {
-            self.move_session_selection(direction);
-        } else if contains(self.regions.conversation, mouse.column, mouse.row) {
+        if contains(self.regions.conversation, mouse.column, mouse.row) {
             if direction < 0 {
                 self.conversation_scroll.scroll_up(3);
             } else {
@@ -951,6 +1014,7 @@ impl TuiState {
     }
 
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
+        self.scroll_drag = None;
         self.sessions = Some(SessionPopup {
             items,
             selected: 0,
@@ -1031,6 +1095,10 @@ impl TuiState {
                     .push(format!("Agent\n{}", answer.content()));
                 self.status = "completed; enter another question".to_owned();
             }
+            Err(TurnError::Cancelled) => {
+                self.conversation.push("System\nturn cancelled".to_owned());
+                self.status = "cancelled; enter another question".to_owned();
+            }
             Err(error) => {
                 self.conversation
                     .push(format!("Error\n{}", user_error(&error)));
@@ -1038,7 +1106,68 @@ impl TuiState {
             }
         }
         self.running = false;
+        if let Some(gauge) = self.context_gauge.as_mut()
+            && gauge.phase == ContextGaugePhase::Compacting
+        {
+            gauge.phase = context_phase(gauge.tokens, gauge.threshold_tokens);
+        }
         self.focus = Focus::Input;
+    }
+
+    fn observation_visible(&self) -> bool {
+        self.body_area.width > 0
+            && self.body_area.height > 0
+            && match self.observation_mode {
+                ObservationMode::Auto => self.body_area.width >= 132,
+                ObservationMode::Hidden => false,
+                ObservationMode::Open => true,
+            }
+    }
+
+    fn reveal_conversation(&mut self) {
+        if self.observation_visible() && self.body_area.width < 132 {
+            self.observation_mode = ObservationMode::Hidden;
+            self.update_regions();
+            update_conversation_viewport(self);
+        }
+    }
+
+    fn update_regions(&mut self) {
+        let mut regions = TuiRegions::default();
+        let mut observation = Rect::default();
+        if !self.observation_visible() {
+            regions.conversation = self.body_area;
+            self.focus = Focus::Input;
+        } else if self.body_area.width >= 132 {
+            regions.conversation = Rect {
+                width: self.body_area.width - 40,
+                ..self.body_area
+            };
+            observation = Rect {
+                x: self.body_area.right() - 40,
+                width: 40,
+                ..self.body_area
+            };
+        } else {
+            observation = self.body_area;
+        }
+        if observation.height > 0 {
+            if !self.detail_expanded {
+                regions.timeline = observation;
+            } else if observation.height < 12 {
+                regions.detail = observation;
+            } else {
+                let split =
+                    Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)])
+                        .split(observation);
+                regions.timeline = split[0];
+                regions.detail = split[1];
+            }
+        }
+        if self.regions != regions {
+            self.scroll_drag = None;
+        }
+        self.regions = regions;
     }
 
     fn observe(&mut self, observation: RunObservation) {
@@ -1153,6 +1282,13 @@ impl TuiState {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    if frame.area().width < 12 || frame.area().height < 9 {
+        state.body_area = Rect::default();
+        state.update_regions();
+        state.scroll_drag = None;
+        frame.render_widget(Paragraph::new("Resize terminal (min 12 x 9)"), frame.area());
+        return;
+    }
     let header_height = if context_guidance(state.context_gauge).is_some() {
         5
     } else {
@@ -1162,7 +1298,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(header_height),
-            Constraint::Min(12),
+            Constraint::Min(0),
             Constraint::Length(3),
             Constraint::Length(1),
         ])
@@ -1288,7 +1424,11 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         " CodebaseAgent | {} | {} ",
         state.status, state.repository_root
     );
-    let identity = format!("thread={}  session={}", state.thread_id, state.session_id);
+    let identity = if state.thread_id == "new" && state.session_id == "not-started" {
+        "New conversation (not created yet)".to_owned()
+    } else {
+        format!("thread={}  session={}", state.thread_id, state.session_id)
+    };
     let context = state.context_gauge.map_or_else(
         || "Context waiting for first measurement".to_owned(),
         format_context_gauge,
@@ -1338,12 +1478,12 @@ fn format_tokens(tokens: u64) -> String {
     }
 }
 
-fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
-    let columns = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
-        .split(area);
-    let content_width = columns[0].width.saturating_sub(2);
+fn update_conversation_viewport(state: &mut TuiState) {
+    let conversation = state.regions.conversation;
+    if conversation.width == 0 || conversation.height == 0 {
+        return;
+    }
+    let content_width = conversation.width.saturating_sub(2);
     if state.conversation_layout.entry_count != state.conversation.len()
         || state.conversation_layout.width != content_width
     {
@@ -1358,65 +1498,69 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     }
     state.conversation_scroll.set_dimensions(
         state.conversation_layout.line_count,
-        usize::from(columns[0].height.saturating_sub(2)),
+        usize::from(conversation.height.saturating_sub(2)),
     );
-    let scrollbar_metrics = state.conversation_scroll.scrollbar_metrics();
-    frame.render_widget(
-        Paragraph::new(state.conversation_layout.rendered.as_str())
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(focused_border(false))
-                    .title(" Conversation "),
-            )
-            .scroll((state.conversation_scroll.render_offset(), 0)),
-        columns[0],
-    );
-    if let Some(metrics) = scrollbar_metrics {
-        let mut scrollbar_state = ScrollbarState::new(metrics.content_lines)
-            .position(metrics.position)
-            .viewport_content_length(metrics.viewport_lines);
+}
+
+fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
+    state.body_area = area;
+    state.update_regions();
+    let conversation = state.regions.conversation;
+    if conversation.width > 0 && conversation.height > 0 {
+        update_conversation_viewport(state);
+        let scrollbar_metrics = state.conversation_scroll.scrollbar_metrics();
+        frame.render_widget(
+            Paragraph::new(state.conversation_layout.rendered.as_str())
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_style(focused_border(false))
+                        .title(" Conversation "),
+                )
+                .scroll((state.conversation_scroll.render_offset(), 0)),
+            conversation,
+        );
+        if let Some(metrics) = scrollbar_metrics {
+            let mut scrollbar_state = ScrollbarState::new(metrics.content_lines)
+                .position(metrics.position)
+                .viewport_content_length(metrics.viewport_lines);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None),
+                conversation.inner(Margin {
+                    vertical: 1,
+                    horizontal: 0,
+                }),
+                &mut scrollbar_state,
+            );
+        }
+    }
+    let right = [state.regions.timeline, state.regions.detail];
+    if right[0].width > 0 && right[0].height > 0 {
+        let items = state
+            .timeline
+            .iter()
+            .map(|item| ListItem::new(item.label.as_str()))
+            .collect::<Vec<_>>();
+        let mut list_state = ListState::default().with_selected(state.selected_timeline);
         frame.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None),
-            columns[0].inner(Margin {
-                vertical: 1,
-                horizontal: 0,
-            }),
-            &mut scrollbar_state,
+            List::new(items)
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_style(focused_border(state.focus == Focus::Timeline))
+                        .title(" Live timeline "),
+                )
+                .highlight_symbol("› ")
+                .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+            right[0],
+            &mut list_state,
         );
     }
-
-    let right = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
-        .split(columns[1]);
-    state.regions = TuiRegions {
-        conversation: columns[0],
-        timeline: right[0],
-        detail: right[1],
-    };
-    let items = state
-        .timeline
-        .iter()
-        .map(|item| ListItem::new(item.label.as_str()))
-        .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(state.selected_timeline);
-    frame.render_stateful_widget(
-        List::new(items)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(focused_border(state.focus == Focus::Timeline))
-                    .title(" Live timeline "),
-            )
-            .highlight_symbol("› ")
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
-        right[0],
-        &mut list_state,
-    );
-
+    if right[1].width == 0 || right[1].height == 0 {
+        return;
+    }
     let details = if !state.detail_expanded {
         "Select a tool event and press Enter to expand its local details.".to_owned()
     } else if let Some(detail) = state.selected_detail() {
@@ -1497,7 +1641,7 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         ),
         area,
     );
-    if !state.running && state.focus == Focus::Input {
+    if !state.running && state.focus == Focus::Input && area.width >= 3 && area.height >= 3 {
         frame.set_cursor_position((area.x + 1 + cursor_offset, area.y + 1));
     }
 }
@@ -1523,11 +1667,21 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     } else {
         match state.focus {
             Focus::Input => "type · Enter submit · Page conversation · Ctrl+Home/End jump",
+            Focus::Timeline if state.regions.timeline.height == 0 => {
+                "Up/Down/Page scroll · Enter back · F2 close"
+            }
+            Focus::Timeline if state.regions.detail.height == 0 => {
+                "Up/Down/Page select · Enter details"
+            }
             Focus::Timeline => "Up/Down select · Enter details · Page scroll details",
         }
     };
     frame.render_widget(
         Paragraph::new(Line::from(vec![
+            Span::raw(format!(
+                "F2 observation:{:?} | Shift+F2 auto | ",
+                state.observation_mode
+            )),
             Span::styled("Tab", Style::default().fg(Color::Yellow)),
             Span::raw(" switch · "),
             Span::styled("Ctrl+C", Style::default().fg(Color::Yellow)),
@@ -1778,7 +1932,7 @@ mod tests {
     use futures::channel::mpsc::unbounded;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use ratatui::layout::{Constraint, Layout, Rect};
+    use ratatui::layout::Rect;
 
     use super::{
         ContextGaugePhase, EventReader, Focus, ScrollViewport, SessionListItem, TimelineItem,
@@ -1796,6 +1950,161 @@ mod tests {
             initial_question: None,
             initial_status: None,
         })
+    }
+
+    #[test]
+    fn cancelled_turn_is_not_failed_and_clears_compacting_phase() {
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+            tokens: 80,
+            input_capacity_tokens: 100,
+            threshold_tokens: 75,
+            source: ContextTokenSource::Estimated,
+        });
+        state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::Compacting;
+        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        assert!(state.status.starts_with("cancelled"));
+        assert!(!state.conversation.last().unwrap().starts_with("Error"));
+        assert_eq!(
+            state.context_gauge.unwrap().phase,
+            ContextGaugePhase::AtThreshold
+        );
+    }
+
+    #[test]
+    fn ordinary_width_has_full_conversation_and_no_hidden_tab_target() {
+        let mut state = state();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        assert_eq!(state.regions.conversation.width, 100);
+        assert_eq!(state.regions.timeline.width, 0);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Input);
+    }
+
+    fn render_at(state: &mut TuiState, width: u16, height: u16) {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+    }
+
+    #[test]
+    fn observation_mode_respects_manual_hide_and_keeps_input_state() {
+        let mut state = state();
+        state.input = "draft".to_owned();
+        render_at(&mut state, 132, 30);
+        assert_eq!(state.regions.timeline.width, 40);
+        assert_eq!(state.regions.conversation.width, 92);
+        assert_eq!(state.regions.detail, Rect::default());
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        render_at(&mut state, 90, 30);
+        render_at(&mut state, 150, 30);
+        assert_eq!(state.regions.conversation.width, 150);
+        assert_eq!(state.regions.timeline, Rect::default());
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::SHIFT));
+        assert_eq!(state.regions.timeline.width, 40);
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.input, "draft");
+    }
+
+    #[test]
+    fn narrow_observation_replaces_only_body_and_navigation_reveals_conversation() {
+        let mut state = state();
+        state.conversation.push("long line ".repeat(600));
+        render_at(&mut state, 90, 30);
+        state.conversation_scroll.page_up();
+        let offset = state.conversation_scroll.offset();
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        render_at(&mut state, 90, 30);
+        assert_eq!(state.regions.conversation, Rect::default());
+        assert_eq!(state.regions.timeline, Rect::new(0, 4, 90, 22));
+        assert_eq!(state.conversation_scroll.offset(), offset);
+        render_at(&mut state, 60, 20);
+        state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+        assert_eq!(state.regions.conversation.width, 60);
+        assert_eq!(state.conversation_scroll.viewport_lines, 10);
+        assert!(state.conversation_scroll.follows_tail());
+        assert_eq!(
+            state.conversation_scroll.offset(),
+            state.conversation_scroll.max_offset
+        );
+    }
+
+    #[test]
+    fn short_observation_details_replace_timeline_and_remain_navigable() {
+        let mut state = state();
+        render_at(&mut state, 90, 18);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        render_at(&mut state, 90, 18);
+        assert_eq!(state.regions.timeline, Rect::default());
+        assert_eq!(state.regions.detail.height, 10);
+        state.detail_scroll.set_dimensions(100, 8);
+        state.detail_scroll.jump_to_start();
+        state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(state.detail_scroll.offset(), 6);
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(state.regions.detail, Rect::default());
+        assert_eq!(state.regions.timeline.height, 10);
+    }
+
+    #[test]
+    fn modal_and_layout_changes_invalidate_mouse_drag() {
+        let mut state = state();
+        render_at(&mut state, 100, 30);
+        state.conversation_scroll.set_dimensions(100, 20);
+        state.conversation_scroll.jump_to_start();
+        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.open_sessions(Vec::new());
+        assert_eq!(state.scroll_drag, None);
+        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Drag(MouseButton::Left),
+            column: 99,
+            row: 20,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        assert_eq!(state.scroll_drag, None);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        assert_eq!(state.observation_mode, super::ObservationMode::Auto);
+        state.sessions = None;
+        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.handle_event(Event::Resize(140, 30));
+        assert_eq!(state.scroll_drag, None);
+        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+        assert_eq!(state.scroll_drag, None);
+    }
+
+    #[test]
+    fn auto_hide_returns_observation_focus_to_input() {
+        let mut state = state();
+        render_at(&mut state, 140, 30);
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.focus, Focus::Timeline);
+        render_at(&mut state, 100, 30);
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.regions.timeline, Rect::default());
+    }
+
+    #[test]
+    fn small_sizes_render_safely_and_input_stays_at_bottom_when_usable() {
+        for width in [0, 1, 11, 12, 40, 132] {
+            for height in [0, 1, 8, 9, 10, 20] {
+                let mut state = state();
+                state.input = "draft".to_owned();
+                state.observation_mode = super::ObservationMode::Open;
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                if width >= 12 && height >= 9 {
+                    assert_eq!(terminal.backend().buffer()[(0, height - 4)].symbol(), "┌");
+                    assert!(state.regions.timeline.bottom() <= height - 4);
+                } else {
+                    assert_eq!(state.regions, TuiRegions::default());
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -1996,6 +2305,8 @@ mod tests {
     #[test]
     fn tab_only_switches_between_input_and_timeline() {
         let mut state = state();
+        state.body_area = Rect::new(0, 0, 140, 20);
+        state.update_regions();
 
         state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
         assert_eq!(state.focus, Focus::Timeline);
@@ -2164,6 +2475,7 @@ mod tests {
     #[test]
     fn long_detail_uses_prewrapped_dimensions_and_opens_at_top() {
         let mut state = state();
+        state.observation_mode = super::ObservationMode::Open;
         let output = (0..30)
             .map(|line| format!("output words that wrap across the detail pane {line}"))
             .collect::<Vec<_>>()
@@ -2198,11 +2510,8 @@ mod tests {
             detail.arguments.as_deref().unwrap(),
             detail.output.as_deref().unwrap()
         );
-        let columns = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)])
-            .split(area);
-        let right = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)])
-            .split(columns[1]);
-        let expected_lines = wrap_conversation(&text, right[1].width.saturating_sub(2)).len();
+        let expected_lines =
+            wrap_conversation(&text, state.regions.detail.width.saturating_sub(2)).len();
 
         assert_eq!(state.detail_scroll.content_lines, expected_lines);
         assert!(state.detail_scroll.max_offset > 0);
