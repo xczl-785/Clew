@@ -22,7 +22,7 @@
   - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
-- **last_verified**: 2026-09-24
+- **last_verified**: 2026-09-29（并行取消/内存丢失/有序前缀失败专项及既有恢复回归）
 
 ## Entries
 
@@ -53,6 +53,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
 - tests: `tests/m3_1_thread_recovery.rs` — `durable_facts_precede_model_tool_and_success_boundaries`; `src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`, `failed_output_persistence_does_not_advance_runtime_history`
+- tests: `src/agent/mod.rs` — `parallel_output_write_failure_preserves_only_the_durable_prefix`（并行结果按序提交中途失败，仅保留已落盘前缀，Session fail-stop）
 
 ### DTR-003: Completed, failed, and interrupted Turns have distinct projections
 
@@ -62,6 +63,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 - implementation: `src/thread_store/projection.rs` — `restore_history`
 - tests: `tests/m3_1_thread_recovery.rs` — `completed_thread_facts_are_rebuilt_for_a_fresh_session`, `a_failed_turn_is_terminal_and_recoverable`
 - tests: `tests/m3_2_crash_recovery.rs` — `persisted_output_survives_interruption_without_tool_reexecution`, `uncommitted_assistant_message_remains_auditable_but_is_not_projected`
+- tests: `tests/parallel_tool_scheduling.rs` — `parallel_cancellation_persists_real_results_and_recovers_without_replay`（并行部分完成后取消的真实结果与合成结果有序恢复）
 
 ### DTR-004: Recovery revalidates identity and repository binding
 
@@ -86,6 +88,7 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 **Evidence**:
 - implementation: `src/thread_store.rs` — `find_incomplete_turn`, `unresolved_call_ids`, `extend_with_repair_records`
 - tests: `tests/m3_2_crash_recovery.rs` — `dangling_call_is_repaired_once_and_projected_as_unknown_output`, `recovery_continues_after_only_outcome_unknown_was_persisted`
+- tests: `tests/parallel_tool_scheduling.rs` — `losing_parallel_agent_memory_recovers_even_completed_b_as_unknown`（已接受但未落盘的并行结果丢失后按未知恢复；任务丢弃模拟内存丢失，不代表实际 OS 强杀测试）
 
 ### DTR-007: Thread write ownership follows an OS lock lifetime
 

@@ -25,15 +25,49 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `active / practice-0005-m1` |
-| Active | 0005-M1：补齐取消后的执行监督与跨会话容量，完成回归后提交推送 |
-| Recommended action | 完成生命周期补充的验证与推送，然后进入 M2 能力门禁专项验收 |
+| State | `active / practice-0005-m3a` |
+| Active | 0005-M3A：并行部分完成、取消与持久恢复验收已通过 |
+| Recommended action | 进入 M3B 观察面切片：补齐等待、准入、能力与批次上限的可观察证据，然后安排生产并发配置及联合 TUI 验收 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 0005-M2 能力门禁专项验收，随后 M3 持久恢复、观察面与联合 TUI 验收 |
-| Exit condition | gate 证明真实重叠、补位、上限、乱序完成/有序历史及取消部分完成；串行回归通过；学习者能解释结果槽与提交边界 |
+| Downstream target | 0005-M3 持久恢复、观察面与联合 TUI 验收 |
+| Exit condition | gate 控制真实并行部分完成；取消保留真实结果，中断仅恢复落盘事实；恢复不重放且幂等；写入失败保留前缀并阻止继续采样 |
 | Open decision | 本切片无新增阻塞决定；同步阻塞 I/O 不提供立即终止保证，强制进程隔离不在本次范围 |
 
 ## Active
+
+### M3A 当前切片
+
+2026-09-29 学习者认可 Exclusive 队首规则，经本地 Codex 对照后同意保留严格输入顺序并继续。M2 学习复核完成；其验收变更仍在本地，未新增提交推送。
+
+本轮先完成持久恢复证据，沿用已确认契约，不修改调度策略。正常路径验证并行取消后按序落盘和新 Session 恢复；中断路径验证 B 虽已完成但未落盘时仍恢复为未知；失败路径验证有序 Output 前缀写入后发生错误，Session 停止且后缀恢复为未知。对抗审查重点是不能把 ToolFinished/内存结果当作持久事实，也不能把协作取消模拟成崩溃。观察事件扩展、生产并发配置与联合 TUI 验收作为后续 M3 切片。
+
+M3A 验证（2026-09-29）：
+
+- `parallel_cancellation_persists_real_results_and_recovers_without_replay`：A/B 真正重叠，B 完成后取消；新 Session 保留 A 中断、B 真实结果、C 未启动取消的有序 Output，继续提问不重放工具，重复打开无修复。
+- `losing_parallel_agent_memory_recovers_even_completed_b_as_unknown`：确认 B 已被接收、C 已补位且日志仍无 Output 后，直接丢弃持有 Agent 的异步任务。A/B/C 均恢复为未知，恢复不采样，重复修复不改变日志。此为内存丢失模型，不是实际 OS 强杀或断电实验。
+- `parallel_output_write_failure_preserves_only_the_durable_prefix`：分别在 A、A/B Output 落盘后注入写入失败。所有工具已执行，但仅真实前缀保留，后缀恢复为未知；原 Session fail-stop，恢复幂等。
+- 并行调度文件 11 项、前缀写入失败单元测试 1 项、既有持久/崩溃恢复与取消回归 28 项通过；格式与差异检查通过。新增用例验证既有行为，没有修改产品逻辑，不声称经历了产品缺陷的红到绿修复。
+
+本轮 M2/M3A 变更仍未提交推送。M3B 尚未实现，TUI 手动验收仍未执行；不将整个 M3 或 0005 标记完成。
+
+### M2 当前切片
+
+生命周期补充已在 `8929bae` 提交并推送。按学习者要求进入 M2，沿用既定 Shared/Exclusive 和输入顺序准入契约，本轮先补验收，不增加新的调度策略。
+
+- 正常：两个显式 Shared 调用可重叠，工具同名或异名都如此。
+- 默认与边界：未声明能力默认 Exclusive，同名或异名都不能重叠；未知名称沿用默认能力，由工具注册表报告 UnknownTool。
+- 公平性：A、B 为 Shared，C 为 Exclusive，D、E 为 Shared。B 完成后必须等 A，不能因有空位先启动 D；C 完成后 D、E 才可同时启动。
+- 对抗审查：工具名称不是资源隔离证明；同名互斥和异名并行的推断都错误。仅看最终输出不能证明门禁，测试须用独立调用闸门与准入时活动计数约束执行。
+- 写回位置：测试为 `tests/parallel_tool_scheduling.rs`，行为与能力事实沿用 BEHAVIOR_CONTRACT 和 AR-009；本文件只维护进度与复核。
+
+M2 验证（2026-09-28）：
+
+- `registered_capabilities_control_same_and_different_tool_names` 覆盖同名/异名 × 显式 Shared/未声明默认 Exclusive 四种组合，通过注册规格的默认查询路径验证。Shared 必须在任何闸门释放前启动两项；Exclusive 在 prepare 准入点断言前项已退出。
+- `exclusive_barrier_waits_for_both_shared_calls_then_reopens_parallel_admission` 验证 A、B → C → D、E，完成顺序 B、A、C、E、D，但 History 及下一次模型请求仍按 A、B、C、D、E。C 成功和普通失败两种结果均覆盖；准入断言阻止越过前置调用，不靠短暂等待推断没有执行。
+- `cancellation_skips_a_waiting_exclusive_and_every_call_behind_it` 验证 B 完成时取消：A 中断未确认、B 保留、C/D/E 未启动取消，且没有下一次采样。
+- 并行调度测试文件 9 项、执行层单元测试 6 项、未知工具拒绝专项 1 项均通过；`cargo fmt --check`、`git diff --check` 通过。本轮只增加验收和证据，未修改产品调度代码，未重复全量回归或调用真实 Provider。
+
+M2 已完成学习复核。Codex 对照区分了锁申请顺序与 Call 输入顺序；本工程继续显式按输入顺序准入，不因外部实现采用读写锁而更换设计。后续进度以 M3A 为准。
 
 ### M1 复核补充：执行生命周期
 
@@ -48,7 +82,7 @@
 
 ### 已完成实现与验证范围
 
-学习者已在本对话表达并复核取消当前 Turn、保留真实结果、区分运行中和未启动调用、有序提交及取消后不再采样的语义，并要求继续。M0 已据此形成契约和预期失败证据，当前推进 M1。范围为现有四个只读工具的并行调度；不增加业务工具、工具自动重试或 Subagent。0004-E 已并入既有验收，0004-D 仍有条件延期。
+学习者已在本对话表达并复核取消当前 Turn、保留真实结果、区分运行中和未启动调用、有序提交及取消后不再采样的语义，并要求继续。M0/M1 的实现与生命周期补充已推送，当前推进 M2。范围为现有四个只读工具的并行调度；不增加业务工具、工具自动重试或 Subagent。0004-E 已并入既有验收，0004-D 仍有条件延期。
 
 M0 场景与写回计划见 [实践计划](PRACTICE_PLAN.md#0005-m0-契约准备)。新测试初次运行时，串行 gate 基线通过，三个并行场景因 UnsupportedParallelToolCallLimit 预期失败；该失败只证明配置尚未放开，不冒充调度路径已经验证。既有离线回归（排除新增预期失败及 Windows 符号链接权限用例）通过。
 
@@ -62,7 +96,7 @@ M1 验证（2026-09-28）：
 - `cargo test --offline -- --skip allows_internal_symlinks_and_rejects_external_symlinks`：离线回归通过；未将跳过的 Windows 符号链接权限用例标为通过。
 - `cargo fmt --check`、`git diff --check` 通过；未调用真实 Provider 或执行 TUI 手动验收。
 
-证据入口：`src/agent/tool_batch.rs`、`tests/parallel_tool_scheduling.rs`，已实现能力见 [agent-runtime](capabilities/agent-runtime.md#ar-009-tool-batches-have-bounded-concurrency-and-ordered-history)。M2 还需补齐同名/异名调用和注册能力组合矩阵；M3 还需并行批次持久化/恢复、完整等待/准入观察事件及用户界面联合验收，不能以串行回归替代这些证据。
+证据入口：`src/agent/tool_batch.rs`、`tests/parallel_tool_scheduling.rs`，已实现能力见 [agent-runtime](capabilities/agent-runtime.md#ar-009-tool-batches-have-bounded-concurrency-and-ordered-history)。M2 验收结果见上节；M3 还需并行批次持久化/恢复、完整等待/准入观察事件及用户界面联合验收，不能以串行回归替代这些证据。
 
 重新开始工作时，只激活一个主题，并在实现前补齐：
 

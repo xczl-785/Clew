@@ -16,6 +16,37 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 mod support;
 use support::ScriptedModel;
 
+struct DurableCase(std::path::PathBuf);
+
+impl DurableCase {
+    fn new() -> Self {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("parallel-recovery-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(root.join("repository")).unwrap();
+        Self(root)
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.0.join("thread.jsonl")
+    }
+
+    fn store(&self) -> codebase_agent::JsonlThreadStore {
+        let repository = codebase_agent::RepositoryBinding::new(self.0.join("repository")).unwrap();
+        codebase_agent::JsonlThreadStore::create(self.path(), "durable-parallel", &repository)
+            .unwrap()
+    }
+}
+
+impl Drop for DurableCase {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Default)]
 struct ExecutionCounts {
     running: AtomicUsize,
@@ -154,6 +185,130 @@ fn model(names: &[&str]) -> ScriptedModel {
 fn limits(parallel: usize) -> AgentLimits {
     AgentLimits::new(parallel, 1024 * 1024)
         .expect("0005 must admit a positive parallel tool limit greater than one")
+}
+
+struct RegisteredTools {
+    gated: GatedTools,
+    specs: Vec<codebase_agent::ToolSpec>,
+    active: Arc<AtomicUsize>,
+    expect_exclusive: bool,
+}
+
+struct PreparedCall(Arc<AtomicUsize>);
+
+impl Drop for PreparedCall {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl ToolExecutor for RegisteredTools {
+    fn specifications(&self) -> Vec<codebase_agent::ToolSpec> {
+        self.specs.clone()
+    }
+
+    // Deliberately uses ToolExecutor's default capability lookup.
+    fn prepare(&mut self, _: &str, arguments: &str) -> ToolJob {
+        let previous = self.active.fetch_add(1, Ordering::SeqCst);
+        let guard = PreparedCall(self.active.clone());
+        if self.expect_exclusive {
+            assert_eq!(
+                previous, 0,
+                "exclusive admitted before its predecessor exited"
+            );
+        }
+        let arguments: serde_json::Value = serde_json::from_str(arguments).unwrap();
+        let job = self
+            .gated
+            .prepare(arguments["gate"].as_str().unwrap(), "{}");
+        Box::new(move |cancellation| {
+            let _guard = guard;
+            job(cancellation)
+        })
+    }
+}
+
+#[tokio::test]
+async fn registered_capabilities_control_same_and_different_tool_names() {
+    for shared in [false, true] {
+        for same_name in [false, true] {
+            let (gated, mut gates) = Gates::new(&["A", "B"]);
+            let names = if same_name {
+                ["read", "read"]
+            } else {
+                ["read", "search"]
+            };
+            let specs = names
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|name| {
+                    let spec = codebase_agent::ToolSpec::new(name, "test", serde_json::json!({}));
+                    if shared {
+                        spec.with_concurrency(codebase_agent::ToolConcurrency::Shared)
+                    } else {
+                        spec
+                    }
+                })
+                .collect();
+            let tools = RegisteredTools {
+                gated,
+                specs,
+                active: Arc::new(AtomicUsize::new(0)),
+                expect_exclusive: !shared,
+            };
+            let model = ScriptedModel::from_responses([
+                ModelResponse::tool_calls(names.iter().zip(["A", "B"]).map(|(name, gate)| {
+                    ToolCallIntent::new(
+                        ProviderCallId::new(gate),
+                        *name,
+                        serde_json::json!({"gate": gate}).to_string(),
+                    )
+                }))
+                .unwrap(),
+                ModelResponse::final_text("done"),
+            ]);
+            let mut agent = Agent::with_tool_executor(
+                model,
+                tools,
+                limits(2),
+                SessionIdentity::new("matrix", "matrix").unwrap(),
+            );
+            let turn = tokio::spawn(async move {
+                agent.run_turn("question").await.unwrap();
+                agent
+            });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                if shared {
+                    gates.started(&["A", "B"]).await;
+                    gates.finish("B", false);
+                    gates.finish("A", false);
+                } else {
+                    gates.started(&["A"]).await;
+                    gates.finish("A", false);
+                    gates.started(&["B"]).await;
+                    gates.finish("B", false);
+                }
+                let agent = turn.await.unwrap();
+                let (_, tools, history) = agent.into_parts();
+                assert_eq!(tools.active.load(Ordering::SeqCst), 0);
+                assert_eq!(
+                    gates.counts.maximum.load(Ordering::SeqCst),
+                    if shared { 2 } else { 1 }
+                );
+                assert_eq!(
+                    outputs(history.entries())
+                        .iter()
+                        .map(|output| output.0)
+                        .collect::<Vec<_>>(),
+                    vec![1, 2]
+                );
+            })
+            .await
+            .expect("capability matrix deadlocked");
+        }
+    }
 }
 
 fn outputs(entries: &[HistoryEntry]) -> Vec<(u64, String, bool)> {
@@ -395,4 +550,275 @@ async fn limit_one_preserves_serial_execution_with_the_same_gate_fixture() {
             (2, "B result".to_owned(), false)
         ]
     );
+}
+
+struct BarrierTools {
+    gated: GatedTools,
+    finished: Arc<AtomicUsize>,
+}
+
+#[tokio::test]
+async fn parallel_cancellation_persists_real_results_and_recovers_without_replay() {
+    let case = DurableCase::new();
+    let (tools, mut gates) = Gates::new(&["A", "B", "C"]);
+    let cancellation = TurnCancellation::new();
+    let (completed, _) = unbounded_channel();
+    let mut agent = Agent::with_tool_executor(
+        model(&["A", "B", "C"]),
+        tools,
+        limits(2),
+        SessionIdentity::new("durable-parallel", "original").unwrap(),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_run_observer(CompletionObserver {
+        completed,
+        cancel_after: Some((2, cancellation.clone())),
+    });
+    let drive = async {
+        gates.started(&["A", "B"]).await;
+        gates.finish("B", false);
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            agent.run_turn_with_cancellation("question", &cancellation),
+            drive
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Err(TurnError::Cancelled));
+    let expected = outputs(agent.into_parts().2.entries());
+    assert!(expected[0].1.contains("CallAbortedResultUnconfirmed"));
+    assert_eq!(expected[1], (2, "B result".to_owned(), false));
+    assert!(expected[2].1.contains("CallSkippedDueToCancellation"));
+    gates.finish("A", false);
+    let store = codebase_agent::JsonlThreadStore::open(case.path()).unwrap();
+    assert!(store.recovery_events().is_empty());
+    let mut recovered = Agent::with_tool_executor(
+        ScriptedModel::respond_with("new answer"),
+        codebase_agent::ScriptedTool::from_results([]),
+        limits(2),
+        SessionIdentity::new("durable-parallel", "recovered").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    recovered.run_turn("new question").await.unwrap();
+    let (model, tools, history) = recovered.into_parts();
+    assert!(tools.received_invocations().is_empty());
+    assert_eq!(outputs(model.received_requests()[0].history()), expected);
+    assert_eq!(outputs(history.entries()), expected);
+    assert!(
+        codebase_agent::JsonlThreadStore::open(case.path())
+            .unwrap()
+            .recovery_events()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn losing_parallel_agent_memory_recovers_even_completed_b_as_unknown() {
+    let case = DurableCase::new();
+    let (tools, mut gates) = Gates::new(&["A", "B", "C"]);
+    let (completed, mut completions) = unbounded_channel();
+    let mut agent = Agent::with_tool_executor(
+        model(&["A", "B", "C"]),
+        tools,
+        limits(2),
+        SessionIdentity::new("durable-parallel", "lost").unwrap(),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_run_observer(CompletionObserver {
+        completed,
+        cancel_after: None,
+    });
+    let turn = tokio::spawn(async move { agent.run_turn("question").await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        gates.started(&["A", "B"]).await;
+        gates.finish("B", false);
+        assert_eq!(completions.recv().await, Some(2));
+        gates.started(&["C"]).await;
+    })
+    .await
+    .unwrap();
+    let log = std::fs::read_to_string(case.path()).unwrap();
+    assert!(!log.contains("function_call_output"));
+    // Drop the owning task and volatile state without invoking cooperative Turn
+    // cancellation. This models memory loss, not a real OS process kill.
+    turn.abort();
+    assert!(turn.await.unwrap_err().is_cancelled());
+    gates.finish("A", false);
+    gates.finish("C", false);
+    let store = codebase_agent::JsonlThreadStore::open(case.path()).unwrap();
+    assert_eq!(
+        store
+            .recovery_events()
+            .iter()
+            .filter(|event| matches!(
+                event,
+                codebase_agent::ThreadRecoveryEvent::CallOutcomeUnknownRecorded { .. }
+            ))
+            .count(),
+        3
+    );
+    let recovered = Agent::new(
+        ScriptedModel::respond_with("unused"),
+        limits(2),
+        SessionIdentity::new("durable-parallel", "recovered").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    let (model, _, history) = recovered.into_parts();
+    assert!(
+        model.received_requests().is_empty(),
+        "recovery must not sample"
+    );
+    let results = outputs(history.entries());
+    assert_eq!(results.len(), 3);
+    for (index, output) in results.iter().enumerate() {
+        assert_eq!(output.0, index as u64 + 1);
+        assert!(output.2 && output.1.contains("CallOutcomeUnknown"));
+    }
+    let repaired = std::fs::read_to_string(case.path()).unwrap();
+    assert!(
+        codebase_agent::JsonlThreadStore::open(case.path())
+            .unwrap()
+            .recovery_events()
+            .is_empty()
+    );
+    assert_eq!(std::fs::read_to_string(case.path()).unwrap(), repaired);
+}
+
+impl ToolExecutor for BarrierTools {
+    fn specifications(&self) -> Vec<codebase_agent::ToolSpec> {
+        ["A", "B", "C", "D", "E"]
+            .into_iter()
+            .map(|name| {
+                codebase_agent::ToolSpec::new(name, "barrier test", serde_json::json!({}))
+                    .with_concurrency(if name == "C" {
+                        codebase_agent::ToolConcurrency::Exclusive
+                    } else {
+                        codebase_agent::ToolConcurrency::Shared
+                    })
+            })
+            .collect()
+    }
+
+    fn prepare(&mut self, name: &str, arguments: &str) -> ToolJob {
+        let finished = self.finished.load(Ordering::SeqCst);
+        match name {
+            "C" => assert_eq!(finished & 3, 3, "C admitted before A and B exited"),
+            "D" | "E" => assert_ne!(finished & 4, 0, "later Shared bypassed C"),
+            _ => {}
+        }
+        let bit = 1 << (name.as_bytes()[0] - b'A');
+        let finished = self.finished.clone();
+        let job = self.gated.prepare(name, arguments);
+        Box::new(move |cancellation| {
+            let result = job(cancellation);
+            finished.fetch_or(bit, Ordering::SeqCst);
+            result
+        })
+    }
+}
+
+#[tokio::test]
+async fn exclusive_barrier_waits_for_both_shared_calls_then_reopens_parallel_admission() {
+    for exclusive_fails in [false, true] {
+        let (gated, mut gates) = Gates::new(&["A", "B", "C", "D", "E"]);
+        let tools = BarrierTools {
+            gated,
+            finished: Arc::new(AtomicUsize::new(0)),
+        };
+        let (completed, mut completions) = unbounded_channel();
+        let mut agent = Agent::with_tool_executor(
+            model(&["A", "B", "C", "D", "E"]),
+            tools,
+            limits(2),
+            SessionIdentity::new("parallel", "exclusive-five").unwrap(),
+        )
+        .with_run_observer(CompletionObserver {
+            completed,
+            cancel_after: None,
+        });
+        let drive = async {
+            gates.started(&["A", "B"]).await;
+            gates.finish("B", false);
+            assert_eq!(completions.recv().await, Some(2));
+            gates.finish("A", false);
+            assert_eq!(completions.recv().await, Some(1));
+            gates.started(&["C"]).await;
+            assert_eq!(gates.counts.running.load(Ordering::SeqCst), 1);
+            gates.finish("C", exclusive_fails);
+            assert_eq!(completions.recv().await, Some(3));
+            gates.started(&["D", "E"]).await;
+            gates.finish("E", false);
+            assert_eq!(completions.recv().await, Some(5));
+            gates.finish("D", false);
+            assert_eq!(completions.recv().await, Some(4));
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(agent.run_turn("barrier"), drive)
+        })
+        .await
+        .expect("exclusive barrier deadlocked");
+        assert!(result.is_ok());
+        let (model, _, history) = agent.into_parts();
+        let results = outputs(history.entries());
+        assert_eq!(
+            results.iter().map(|output| output.0).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5]
+        );
+        assert_eq!(results[2].2, exclusive_fails);
+        assert_eq!(model.received_requests().len(), 2);
+        assert_eq!(outputs(model.received_requests()[1].history()), results);
+        assert_eq!(gates.counts.maximum.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn cancellation_skips_a_waiting_exclusive_and_every_call_behind_it() {
+    let (gated, mut gates) = Gates::new(&["A", "B", "C", "D", "E"]);
+    let tools = BarrierTools {
+        gated,
+        finished: Arc::new(AtomicUsize::new(0)),
+    };
+    let cancellation = TurnCancellation::new();
+    let (completed, _) = unbounded_channel();
+    let mut agent = Agent::with_tool_executor(
+        model(&["A", "B", "C", "D", "E"]),
+        tools,
+        limits(2),
+        SessionIdentity::new("parallel", "cancel-exclusive").unwrap(),
+    )
+    .with_run_observer(CompletionObserver {
+        completed,
+        cancel_after: Some((2, cancellation.clone())),
+    });
+    let drive = async {
+        gates.started(&["A", "B"]).await;
+        gates.finish("B", false);
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(
+            agent.run_turn_with_cancellation("cancel barrier", &cancellation),
+            drive
+        )
+    })
+    .await
+    .expect("cancellation must not wait for A");
+    assert_eq!(result, Err(TurnError::Cancelled));
+    assert!(gates.started.try_recv().is_err());
+    gates.finish("A", false);
+    let (model, _, history) = agent.into_parts();
+    assert_eq!(model.received_requests().len(), 1);
+    let results = outputs(history.entries());
+    assert_eq!(results.len(), 5);
+    assert!(results[0].1.contains("CallAbortedResultUnconfirmed"));
+    assert_eq!(results[1], (2, "B result".to_owned(), false));
+    for (index, output) in results.iter().enumerate().skip(2) {
+        assert_eq!(output.0, index as u64 + 1);
+        assert!(output.1.contains("CallSkippedDueToCancellation"));
+    }
 }

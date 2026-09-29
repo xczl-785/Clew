@@ -2164,4 +2164,94 @@ mod tests {
             "new turn"
         );
     }
+
+    #[tokio::test]
+    async fn parallel_output_write_failure_preserves_only_the_durable_prefix() {
+        use crate::HistoryEntry;
+        for prefix in [1, 2] {
+            // TurnStarted, UserMessage, CallBatch, then the accepted Output prefix.
+            let store = failing_thread_store(3 + prefix);
+            let path = store.path().to_path_buf();
+            let calls = ["A", "B", "C"]
+                .map(|name| ToolCallIntent::new(ProviderCallId::new(name), name, "{}"));
+            let mut agent = Agent::with_tool_executor(
+                OneResponseModel(Some(ModelResponse::tool_calls(calls).unwrap())),
+                ScriptedTool::from_results(["A", "B", "C"].map(ToolResult::success)),
+                AgentLimits::new(2, 1024 * 1024).unwrap(),
+                SessionIdentity::new("test-thread", "parallel-prefix").unwrap(),
+            )
+            .with_thread_store(store)
+            .unwrap();
+            assert!(matches!(
+                agent.run_turn("question").await,
+                Err(TurnError::ThreadStore(_))
+            ));
+            assert_eq!(agent.tool_executor.received_invocations().len(), 3);
+            assert_eq!(
+                agent
+                    .history
+                    .entries()
+                    .iter()
+                    .filter(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+                    .count(),
+                prefix
+            );
+            assert_eq!(
+                agent.run_turn("must stop").await,
+                Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+            );
+            drop(agent);
+
+            let store = JsonlThreadStore::open(&path).unwrap();
+            assert_eq!(
+                store
+                    .recovery_events()
+                    .iter()
+                    .filter(|event| matches!(
+                        event,
+                        crate::ThreadRecoveryEvent::CallOutcomeUnknownRecorded { .. }
+                    ))
+                    .count(),
+                3 - prefix
+            );
+            let recovered = Agent::new(
+                OneResponseModel(None),
+                AgentLimits::new(2, 1024 * 1024).unwrap(),
+                SessionIdentity::new("test-thread", "recovered-prefix").unwrap(),
+            )
+            .with_thread_store(store)
+            .unwrap();
+            let results: Vec<_> = recovered
+                .history
+                .entries()
+                .iter()
+                .filter_map(|entry| {
+                    if let HistoryEntry::FunctionCallOutput(output) = entry {
+                        Some(output)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(results.len(), 3);
+            for (index, output) in results.iter().enumerate() {
+                assert_eq!(output.call_id().value(), index as u64 + 1);
+                if index < prefix {
+                    assert_eq!(output.content(), ["A", "B", "C"][index]);
+                    assert!(!output.is_error());
+                } else {
+                    assert!(output.is_error() && output.content().contains("CallOutcomeUnknown"));
+                }
+            }
+            drop(recovered);
+            let repaired = fs::read_to_string(&path).unwrap();
+            assert!(
+                JsonlThreadStore::open(&path)
+                    .unwrap()
+                    .recovery_events()
+                    .is_empty()
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), repaired);
+        }
+    }
 }
