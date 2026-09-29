@@ -21,11 +21,26 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
-use unicode_width::UnicodeWidthChar;
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Padding, Paragraph};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+mod theme {
+    use ratatui::style::Color;
+    pub const BACKGROUND: Color = Color::Rgb(16, 20, 25);
+    pub const PANEL: Color = Color::Rgb(18, 25, 32);
+    pub const COMPOSER: Color = Color::Rgb(19, 27, 34);
+    pub const LINE: Color = Color::Rgb(40, 49, 59);
+    pub const TEXT: Color = Color::Rgb(214, 223, 231);
+    pub const MUTED: Color = Color::Rgb(126, 139, 153);
+    pub const ACCENT: Color = Color::Rgb(131, 212, 237);
+    pub const SUCCESS: Color = Color::Rgb(149, 216, 186);
+    pub const WARNING: Color = Color::Rgb(227, 198, 134);
+    pub const ERROR: Color = Color::Rgb(238, 159, 159);
+    pub const SELECTED: Color = Color::Rgb(27, 43, 53);
+}
 
 pub struct ChannelObserver(UnboundedSender<RunObservation>);
 
@@ -448,6 +463,7 @@ enum Focus {
     Input,
     Timeline,
     Detail,
+    Metadata,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -679,6 +695,18 @@ struct ConversationPosition {
 struct ConversationLine {
     text: String,
     position: ConversationPosition,
+    presentation: MessagePresentation,
+}
+
+#[derive(Clone, Copy, Default)]
+enum MessagePresentation {
+    #[default]
+    Plain,
+    User,
+    Agent,
+    Error,
+    System,
+    Checkpoint,
 }
 
 fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
@@ -723,6 +751,13 @@ struct TuiState {
     timeline_list: ListState,
     timeline_follow: bool,
     timeline_unread: usize,
+    observation_area: Rect,
+    observation_toggle: Rect,
+    observation_auto: Rect,
+    metadata_toggle: Rect,
+    metadata_region: Rect,
+    metadata_expanded: bool,
+    metadata_scroll: ScrollViewport,
 }
 
 impl TuiState {
@@ -808,6 +843,13 @@ impl TuiState {
             timeline_list: ListState::default(),
             timeline_follow: true,
             timeline_unread: 0,
+            observation_area: Rect::default(),
+            observation_toggle: Rect::default(),
+            observation_auto: Rect::default(),
+            metadata_toggle: Rect::default(),
+            metadata_region: Rect::default(),
+            metadata_expanded: false,
+            metadata_scroll: ScrollViewport::new_following_tail(),
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
@@ -831,6 +873,15 @@ impl TuiState {
         }
         if self.sessions.is_some() {
             return self.handle_session_key(key);
+        }
+        if key.code == KeyCode::F(3) && self.observation_visible() {
+            self.metadata_expanded = !self.metadata_expanded;
+            self.metadata_scroll.jump_to_start();
+            self.update_regions();
+            if self.metadata_region.height > 0 {
+                self.focus = Focus::Metadata;
+            }
+            return UiAction::Continue;
         }
         if key.code == KeyCode::F(2) {
             self.scroll_drag = None;
@@ -860,6 +911,9 @@ impl TuiState {
         }
         if key.code == KeyCode::Tab {
             self.focus = match self.focus {
+                Focus::Input if self.metadata_region.height > 0 => Focus::Metadata,
+                Focus::Metadata if self.regions.timeline.height > 0 => Focus::Timeline,
+                Focus::Metadata if self.regions.detail.height > 0 => Focus::Detail,
                 Focus::Input if self.regions.timeline.height > 0 => Focus::Timeline,
                 Focus::Input if self.regions.detail.height > 0 => Focus::Detail,
                 Focus::Timeline if self.regions.detail.height > 0 => Focus::Detail,
@@ -1020,6 +1074,20 @@ impl TuiState {
                 }
                 UiAction::Continue
             }
+            Focus::Metadata => {
+                match key.code {
+                    KeyCode::Up => self.metadata_scroll.scroll_up(1),
+                    KeyCode::Down => self.metadata_scroll.scroll_down(1),
+                    KeyCode::PageUp => self.metadata_scroll.page_up(),
+                    KeyCode::PageDown => self.metadata_scroll.page_down(),
+                    KeyCode::Enter => {
+                        self.metadata_expanded = false;
+                        self.update_regions();
+                    }
+                    _ => {}
+                }
+                UiAction::Continue
+            }
             Focus::Input => UiAction::Continue,
         }
     }
@@ -1055,6 +1123,22 @@ impl TuiState {
         }
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
             self.scroll_drag = None;
+            if contains(self.observation_toggle, mouse.column, mouse.row) {
+                self.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
+                return;
+            }
+            if contains(self.observation_auto, mouse.column, mouse.row) {
+                self.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::SHIFT));
+                return;
+            }
+            if contains(self.metadata_toggle, mouse.column, mouse.row) {
+                self.handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE));
+                return;
+            }
+            if contains(self.metadata_region, mouse.column, mouse.row) {
+                self.focus = Focus::Metadata;
+                return;
+            }
             if contains(self.input_region, mouse.column, mouse.row) {
                 self.focus = Focus::Input;
                 return;
@@ -1147,7 +1231,13 @@ impl TuiState {
             _ => return,
         };
         self.scroll_drag = None;
-        if contains(self.regions.conversation, mouse.column, mouse.row) {
+        if contains(self.metadata_region, mouse.column, mouse.row) {
+            if direction < 0 {
+                self.metadata_scroll.scroll_up(3);
+            } else {
+                self.metadata_scroll.scroll_down(3);
+            }
+        } else if contains(self.regions.conversation, mouse.column, mouse.row) {
             self.conversation_layout.anchor = None;
             if direction < 0 {
                 self.conversation_scroll.scroll_up(3);
@@ -1331,6 +1421,8 @@ impl TuiState {
 
     fn update_regions(&mut self) {
         let mut regions = TuiRegions::default();
+        self.metadata_region = Rect::default();
+        self.metadata_toggle = Rect::default();
         let mut observation = Rect::default();
         if !self.observation_visible() {
             regions.conversation = self.body_area;
@@ -1347,6 +1439,35 @@ impl TuiState {
             };
         } else {
             observation = self.body_area;
+        }
+        self.observation_area = observation;
+        if observation.height >= 5 {
+            self.metadata_toggle = Rect::new(
+                observation.x + 1,
+                observation.y + 1,
+                observation.width.saturating_sub(2),
+                1,
+            );
+            let meta_height = if self.metadata_expanded {
+                (observation.height.saturating_sub(6)).min(10)
+            } else {
+                0
+            };
+            if meta_height > 0 {
+                self.metadata_region = Rect::new(
+                    observation.x + 1,
+                    observation.y + 2,
+                    observation.width.saturating_sub(2),
+                    meta_height,
+                );
+            }
+            let header_height = 3 + meta_height;
+            observation = Rect::new(
+                observation.x,
+                observation.y + header_height,
+                observation.width,
+                observation.height.saturating_sub(header_height),
+            );
         }
         if observation.height > 0 {
             if !self.detail_expanded {
@@ -1368,6 +1489,15 @@ impl TuiState {
         }
         self.regions = regions;
         match self.focus {
+            Focus::Metadata if self.metadata_region.height == 0 => {
+                self.focus = if regions.timeline.height > 0 {
+                    Focus::Timeline
+                } else if regions.detail.height > 0 {
+                    Focus::Detail
+                } else {
+                    Focus::Input
+                };
+            }
             Focus::Timeline if regions.timeline.height == 0 => {
                 self.focus = if regions.detail.height > 0 {
                     Focus::Detail
@@ -1515,6 +1645,8 @@ impl TuiState {
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     state.input_region = Rect::default();
+    state.observation_toggle = Rect::default();
+    state.observation_auto = Rect::default();
     if frame.area().width < 12 || frame.area().height < 9 {
         state.body_area = Rect::default();
         state.update_regions();
@@ -1522,29 +1654,28 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.render_widget(Paragraph::new("Resize terminal (min 12 x 9)"), frame.area());
         return;
     }
-    let header_height = if context_guidance(state.context_gauge).is_some() {
-        5
-    } else {
-        4
-    };
-    let sections = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(header_height),
-            Constraint::Min(0),
-            Constraint::Length(3),
-            Constraint::Length(1),
-        ])
-        .split(frame.area());
+    frame.render_widget(
+        Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BACKGROUND)),
+        frame.area(),
+    );
+    let sections = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(0),
+        Constraint::Length(2),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .split(frame.area());
     draw_header(frame, sections[0], state);
     draw_body(frame, sections[1], state);
-    state.input_region = sections[2];
-    draw_input(frame, sections[2], state);
-    draw_help(frame, sections[3], state);
+    draw_status(frame, sections[2], state);
+    state.input_region = sections[3];
+    draw_input(frame, sections[3], state);
+    draw_help(frame, sections[4], state);
     if state.sessions.is_some() {
         draw_sessions(frame, state);
     } else {
-        draw_slash_suggestions(frame, sections[2], state);
+        draw_slash_suggestions(frame, sections[3], state);
     }
 }
 
@@ -1576,9 +1707,20 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
     frame.render_widget(Clear, area);
     frame.render_stateful_widget(
         List::new(items)
-            .block(Block::default().borders(Borders::ALL).title(" Commands "))
+            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(theme::LINE))
+                    .title(" 命令 "),
+            )
             .highlight_symbol("> ")
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+            .highlight_style(
+                Style::default()
+                    .bg(theme::SELECTED)
+                    .fg(theme::ACCENT)
+                    .add_modifier(Modifier::BOLD),
+            ),
         area,
         &mut list_state,
     );
@@ -1602,18 +1744,29 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
         })
         .collect::<Vec<_>>();
     let title = if popup.delete_armed {
-        " Conversations · press d again to delete "
+        " 会话 · 再按 d 删除 "
     } else {
-        " Conversations · Up/Down · Enter switch · d delete · Esc close "
+        " 会话 · 方向键选择 · Enter 切换 · d 删除 · Esc 关闭 "
     };
     let mut list_state =
         ListState::default().with_selected((!popup.items.is_empty()).then_some(popup.selected));
     frame.render_widget(Clear, area);
     frame.render_stateful_widget(
         List::new(items)
-            .block(Block::default().borders(Borders::ALL).title(title))
+            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(theme::LINE))
+                    .title(title),
+            )
             .highlight_symbol("> ")
-            .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+            .highlight_style(
+                Style::default()
+                    .bg(theme::SELECTED)
+                    .fg(theme::ACCENT)
+                    .add_modifier(Modifier::BOLD),
+            ),
         area,
         &mut list_state,
     );
@@ -1641,28 +1794,135 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
         && row < area.y.saturating_add(area.height)
 }
 
-fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let title = format!(
-        " CodebaseAgent | {} | {} ",
-        state.status, state.repository_root
+fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
+    state.observation_toggle = Rect::default();
+    state.observation_auto = Rect::default();
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::BOTTOM)
+            .border_style(Style::default().fg(theme::LINE)),
+        area,
     );
+    let mode = match state.observation_mode {
+        ObservationMode::Auto => "自动",
+        ObservationMode::Hidden => "隐藏",
+        ObservationMode::Open => "打开",
+    };
+    let controls = format!("[观察:{mode} F2]");
+    let controls_width = controls.width() as u16;
+    let control_space = controls_width + 9;
+    let brand_width = area.width.saturating_sub(control_space + 3);
+    let short = state
+        .repository_root
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&state.repository_root);
+    let brand = if brand_width > 22 {
+        format!("CodebaseAgent / {short}")
+    } else {
+        "CodebaseAgent".to_owned()
+    };
+    frame.render_widget(
+        Paragraph::new(brand).style(
+            Style::default()
+                .fg(theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Rect::new(area.x + 2, area.y, brand_width, 1),
+    );
+    if area.width >= control_space + 2 {
+        state.observation_toggle =
+            Rect::new(area.right() - control_space - 1, area.y, controls_width, 1);
+        state.observation_auto = Rect::new(area.right() - 7, area.y, 6, 1);
+        frame.render_widget(
+            Paragraph::new(controls).style(Style::default().fg(theme::ACCENT)),
+            state.observation_toggle,
+        );
+        frame.render_widget(
+            Paragraph::new("[自动]").style(Style::default().fg(theme::MUTED)),
+            state.observation_auto,
+        );
+    }
+}
+
+fn metadata_text(state: &TuiState) -> String {
     let identity = if state.thread_id == "new" && state.session_id == "not-started" {
         "New conversation (not created yet)".to_owned()
     } else {
-        format!("thread={}  session={}", state.thread_id, state.session_id)
+        format!("Thread: {}\nSession: {}", state.thread_id, state.session_id)
     };
-    let context = state.context_gauge.map_or_else(
-        || "Context waiting for first measurement".to_owned(),
-        format_context_gauge,
-    );
-    let guidance = context_guidance(state.context_gauge)
-        .map(|message| format!("\n{message}"))
-        .unwrap_or_default();
+    let context = state
+        .context_gauge
+        .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
+    let guidance = context_guidance(state.context_gauge).unwrap_or("");
+    format!(
+        "Repository: {}\n{identity}\n{context}\n{guidance}",
+        state.repository_root
+    )
+}
+
+fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
+    let context_budget = area.width.saturating_sub(18);
     frame.render_widget(
-        Paragraph::new(format!("{identity}\n{context}{guidance}"))
-            .block(Block::default().borders(Borders::ALL).title(title))
-            .style(Style::default().fg(Color::Cyan)),
+        Block::default()
+            .style(Style::default().bg(theme::COMPOSER))
+            .borders(Borders::TOP)
+            .border_style(Style::default().fg(theme::LINE)),
         area,
+    );
+    let color = if state.running {
+        theme::WARNING
+    } else if state.status.starts_with("failed") {
+        theme::ERROR
+    } else {
+        theme::SUCCESS
+    };
+    let context = state
+        .context_gauge
+        .map(|gauge| {
+            let percentage =
+                100.0 * gauge.tokens as f64 / gauge.input_capacity_tokens.max(1) as f64;
+            let values = format!(
+                "Context {} / {} | {percentage:.1}%",
+                format_tokens(gauge.tokens),
+                format_tokens(gauge.input_capacity_tokens)
+            );
+            let phase = match gauge.phase {
+                ContextGaugePhase::Normal => return values,
+                ContextGaugePhase::Approaching => "nearing limit",
+                ContextGaugePhase::AtThreshold => "at threshold",
+                ContextGaugePhase::Compacting => "compacting",
+                ContextGaugePhase::CompactionFailed => "compaction failed",
+            };
+            [
+                format!("{phase} | {values}"),
+                format!("{phase} | {percentage:.1}%"),
+                phase.to_owned(),
+            ]
+            .into_iter()
+            .find(|text| text.width() <= usize::from(context_budget))
+            .unwrap_or_else(|| phase.to_owned())
+        })
+        .unwrap_or_else(|| "Context: not measured".to_owned());
+    let width =
+        (context.width() as u16).min(context_budget.max(17).min(area.width.saturating_sub(4)));
+    let left = area.width.saturating_sub(width + 5);
+    frame.render_widget(
+        Paragraph::new(state.status.as_str()).style(Style::default().fg(color)),
+        Rect::new(area.x + 2, area.y + 1, left, 1),
+    );
+    let context_color = if state
+        .context_gauge
+        .is_some_and(|g| g.phase != ContextGaugePhase::Normal)
+    {
+        theme::WARNING
+    } else {
+        theme::MUTED
+    };
+    frame.render_widget(
+        Paragraph::new(context).style(Style::default().fg(context_color)),
+        Rect::new(area.right().saturating_sub(width + 2), area.y + 1, width, 1),
     );
 }
 
@@ -1703,6 +1963,28 @@ fn format_tokens(tokens: u64) -> String {
 fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
     let mut lines = Vec::new();
     for (entry, text) in entries.iter().enumerate() {
+        let first = text.split('\n').next().unwrap_or("");
+        let presentation = if first.starts_with("You") {
+            MessagePresentation::User
+        } else if first.starts_with("Agent") {
+            MessagePresentation::Agent
+        } else if first == "Error" {
+            MessagePresentation::Error
+        } else if first == "System" {
+            MessagePresentation::System
+        } else if first.starts_with("----------------") {
+            MessagePresentation::Checkpoint
+        } else {
+            MessagePresentation::Plain
+        };
+        let width = if matches!(
+            presentation,
+            MessagePresentation::User | MessagePresentation::Error
+        ) {
+            width.saturating_sub(2).max(1)
+        } else {
+            width
+        };
         let mut byte = 0;
         for logical_line in text.split('\n') {
             let mut start = 0;
@@ -1716,6 +1998,7 @@ fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
                             entry,
                             byte: byte + start,
                         },
+                        presentation,
                     });
                     start = index;
                     columns = 0;
@@ -1728,7 +2011,26 @@ fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
                     entry,
                     byte: byte + start,
                 },
+                presentation,
             });
+            if byte == 0
+                && matches!(
+                    presentation,
+                    MessagePresentation::User
+                        | MessagePresentation::Agent
+                        | MessagePresentation::Error
+                        | MessagePresentation::System
+                )
+            {
+                lines.push(ConversationLine {
+                    text: String::new(),
+                    position: ConversationPosition {
+                        entry,
+                        byte: logical_line.len(),
+                    },
+                    presentation,
+                });
+            }
             byte += logical_line.len() + 1;
         }
         if entry + 1 < entries.len() {
@@ -1738,6 +2040,7 @@ fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
                     entry,
                     byte: text.len() + 1,
                 },
+                presentation: MessagePresentation::Plain,
             });
         }
     }
@@ -1746,7 +2049,7 @@ fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
 
 fn update_conversation_viewport(state: &mut TuiState) {
     let conversation = state.regions.conversation;
-    if conversation.width <= 2 || conversation.height <= 2 {
+    if conversation.width <= 4 || conversation.height <= 2 {
         return;
     }
     let cache = &mut state.conversation_layout;
@@ -1762,7 +2065,7 @@ fn update_conversation_viewport(state: &mut TuiState) {
             .conversation_unread
             .saturating_add(state.conversation.len().saturating_sub(cache.entry_count));
     }
-    let content_width = conversation.width - 2;
+    let content_width = conversation.width - 4;
     if cache.entry_count != state.conversation.len() || cache.width != content_width {
         cache.lines = conversation_lines(&state.conversation, content_width);
         cache.entry_count = state.conversation.len();
@@ -1788,6 +2091,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     state.timeline_latest_region = Rect::default();
     state.body_area = area;
     state.update_regions();
+    draw_observation_header(frame, state);
     let conversation = state.regions.conversation;
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
@@ -1799,17 +2103,33 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                     .iter()
                     .skip(state.conversation_scroll.offset)
                     .take(state.conversation_scroll.viewport_lines)
-                    .map(|line| Line::raw(line.text.as_str()))
+                    .map(conversation_display_line)
                     .collect::<Vec<_>>(),
             )
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(focused_border(false))
-                    .title(" Conversation "),
-            ),
+            .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
             conversation,
         );
+        if state.conversation.is_empty() && conversation.width > 8 && conversation.height > 4 {
+            frame.render_widget(
+                Paragraph::new(vec![
+                    Line::styled(
+                        "◇ CodebaseAgent",
+                        Style::default()
+                            .fg(theme::ACCENT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Line::raw(""),
+                    Line::raw("从一个问题开始，理解这份代码。"),
+                    Line::raw(""),
+                    Line::styled(
+                        "在底部输入问题；/sessions 查看历史会话。",
+                        Style::default().fg(theme::MUTED),
+                    ),
+                ])
+                .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
+                conversation,
+            );
+        }
         let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
         if let Some(ScrollDrag::Conversation {
             geometry: captured, ..
@@ -1827,7 +2147,13 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 } else {
                     "│"
                 };
-                frame.buffer_mut()[(geometry.track.x, geometry.track.y + row)].set_symbol(symbol);
+                frame.buffer_mut()[(geometry.track.x, geometry.track.y + row)]
+                    .set_symbol(symbol)
+                    .set_fg(if symbol == "█" {
+                        theme::MUTED
+                    } else {
+                        theme::LINE
+                    });
             }
         }
         if !state.conversation_scroll.follow_tail
@@ -1853,7 +2179,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 1,
             );
             frame.render_widget(
-                Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+                Paragraph::new(label).style(Style::default().fg(theme::ACCENT).bg(theme::SELECTED)),
                 state.latest_region,
             );
         }
@@ -1868,17 +2194,41 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         state.timeline_list.select(state.selected_timeline);
         frame.render_stateful_widget(
             List::new(items)
+                .style(Style::default().fg(theme::MUTED).bg(theme::PANEL))
                 .block(
                     Block::default()
-                        .borders(Borders::ALL)
+                        .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
+                        .padding(Padding::new(0, 1, 0, 0))
                         .border_style(focused_border(state.focus == Focus::Timeline))
-                        .title(" Live timeline "),
+                        .title_style(Style::default().fg(theme::MUTED))
+                        .title(" 执行时间线 ")
+                        .title_bottom(if state.detail_expanded {
+                            " 时间线 Enter · 收起详情 "
+                        } else {
+                            " 时间线 Enter · 展开详情 "
+                        }),
                 )
                 .highlight_symbol("› ")
-                .highlight_style(Style::default().add_modifier(Modifier::BOLD)),
+                .highlight_style(
+                    Style::default()
+                        .bg(theme::SELECTED)
+                        .fg(theme::TEXT)
+                        .add_modifier(Modifier::BOLD),
+                ),
             right[0],
             &mut state.timeline_list,
         );
+        if state.timeline.is_empty() && right[0].height > 3 {
+            frame.render_widget(
+                Paragraph::new("当前会话暂无执行事件。").style(Style::default().fg(theme::MUTED)),
+                Rect::new(
+                    right[0].x + 2,
+                    right[0].y + 2,
+                    right[0].width.saturating_sub(4),
+                    1,
+                ),
+            );
+        }
     }
     if right[1].width == 0 || right[1].height == 0 {
         draw_timeline_latest(frame, state);
@@ -1913,13 +2263,112 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         )
         .block(
             Block::default()
-                .borders(Borders::ALL)
+                .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
+                .padding(Padding::new(0, 1, 0, 0))
                 .border_style(focused_border(state.focus == Focus::Detail))
-                .title(" Local detail "),
-        ),
+                .title_style(Style::default().fg(theme::MUTED))
+                .title(" 详情 · Enter 返回 "),
+        )
+        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL)),
         right[1],
     );
     draw_timeline_latest(frame, state);
+}
+
+fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
+    let label = line.position.byte == 0;
+    let color = match line.presentation {
+        MessagePresentation::Error => theme::ERROR,
+        MessagePresentation::Checkpoint | MessagePresentation::System => theme::MUTED,
+        MessagePresentation::User if label => theme::MUTED,
+        MessagePresentation::Agent if label => theme::ACCENT,
+        _ => theme::TEXT,
+    };
+    let text = if label {
+        match line.text.as_str() {
+            "You" => "你",
+            "Agent" => "◇ Agent",
+            "Error" => "错误",
+            "System" => "状态",
+            _ => &line.text,
+        }
+    } else {
+        &line.text
+    };
+    let style = Style::default().fg(color);
+    let style = if label && !matches!(line.presentation, MessagePresentation::Plain) {
+        style.add_modifier(Modifier::BOLD)
+    } else {
+        style
+    };
+    if matches!(
+        line.presentation,
+        MessagePresentation::User | MessagePresentation::Error
+    ) {
+        Line::from(vec![
+            Span::styled(
+                "│ ",
+                Style::default().fg(if matches!(line.presentation, MessagePresentation::Error) {
+                    theme::ERROR
+                } else {
+                    theme::LINE
+                }),
+            ),
+            Span::styled(text, style),
+        ])
+    } else {
+        Line::styled(text, style)
+    }
+}
+
+fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    let area = state.observation_area;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    frame.render_widget(
+        Block::default()
+            .style(Style::default().bg(theme::PANEL))
+            .borders(Borders::LEFT)
+            .border_style(Style::default().fg(theme::LINE)),
+        area,
+    );
+    if area.height < 5 {
+        return;
+    }
+    frame.render_widget(
+        Paragraph::new("观察面板").style(Style::default().fg(theme::ACCENT)),
+        Rect::new(area.x + 1, area.y, area.width.saturating_sub(2), 1),
+    );
+    let toggle = if state.metadata_expanded {
+        "[-] 会话与上下文  F3"
+    } else {
+        "[+] 会话与上下文  F3"
+    };
+    frame.render_widget(
+        Paragraph::new(toggle).style(Style::default().fg(theme::MUTED)),
+        state.metadata_toggle,
+    );
+    let meta = state.metadata_region;
+    if meta.height > 0 {
+        let lines = wrap_conversation(&metadata_text(state), meta.width.saturating_sub(2));
+        state
+            .metadata_scroll
+            .set_dimensions(lines.len(), usize::from(meta.height));
+        frame.render_widget(
+            Paragraph::new(
+                lines
+                    .into_iter()
+                    .skip(state.metadata_scroll.offset)
+                    .take(usize::from(meta.height))
+                    .map(Line::raw)
+                    .collect::<Vec<_>>(),
+            )
+            .block(Block::default().padding(Padding::horizontal(1)))
+            .style(Style::default().fg(theme::MUTED).bg(theme::PANEL)),
+            meta,
+        );
+    }
 }
 
 fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
@@ -1944,7 +2393,7 @@ fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let width = label.len() as u16;
     state.timeline_latest_region = Rect::new(area.right() - 1 - width, area.bottom() - 1, width, 1);
     frame.render_widget(
-        Paragraph::new(label).style(Style::default().fg(Color::Cyan)),
+        Paragraph::new(label).style(Style::default().fg(theme::ACCENT)),
         state.timeline_latest_region,
     );
 }
@@ -2023,22 +2472,39 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
 }
 
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let (text, cursor_offset) = if state.running {
-        ("Turn is running; Esc cancels · Ctrl+C exits.", 0)
-    } else {
-        visible_input_suffix(&state.input, area.width.saturating_sub(3))
-    };
     frame.render_widget(
-        Paragraph::new(text).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_style(focused_border(state.focus == Focus::Input))
-                .title(" Question "),
-        ),
+        Block::default().style(Style::default().bg(theme::COMPOSER)),
         area,
     );
-    if !state.running && state.focus == Focus::Input && area.width >= 3 && area.height >= 3 {
-        frame.set_cursor_position((area.x + 1 + cursor_offset, area.y + 1));
+    let (text, cursor_offset) = if state.running {
+        ("正在运行 · Esc 取消", 0)
+    } else {
+        visible_input_suffix(&state.input, area.width.saturating_sub(6))
+    };
+    let empty = text.is_empty();
+    let display = if empty {
+        "描述问题，或输入 / 查看命令…"
+    } else {
+        text
+    };
+    frame.render_widget(
+        Paragraph::new("> ").style(Style::default().fg(if state.focus == Focus::Input {
+            theme::ACCENT
+        } else {
+            theme::MUTED
+        })),
+        Rect::new(area.x + 2, area.y + 1, 2, 1),
+    );
+    frame.render_widget(
+        Paragraph::new(display).style(Style::default().fg(if empty || state.running {
+            theme::MUTED
+        } else {
+            theme::TEXT
+        })),
+        Rect::new(area.x + 4, area.y + 1, area.width.saturating_sub(6), 1),
+    );
+    if !state.running && state.focus == Focus::Input && area.width >= 7 && area.height >= 3 {
+        frame.set_cursor_position((area.x + 4 + cursor_offset, area.y + 1));
     }
 }
 
@@ -2059,35 +2525,30 @@ fn visible_input_suffix(input: &str, max_columns: u16) -> (&str, u16) {
 
 fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let mode = if !state.slash_suggestions().is_empty() {
-        "Up/Down commands · Enter fill · Esc close"
+        "方向键选择 · Enter 填入 · Esc 关闭"
     } else {
         match state.focus {
-            Focus::Input => "type · Enter submit · Page conversation · Ctrl+Home/End jump",
-            Focus::Timeline => "Up/Down/Page select · Enter details · End latest",
-            Focus::Detail => "Up/Down/Page scroll · Enter back · End latest",
+            Focus::Input => "Enter 提交 · PgUp/PgDn 阅读 · Ctrl+End 最新",
+            Focus::Timeline => "方向键选择 · Enter 详情 · End 最新",
+            Focus::Detail => "方向键/翻页 阅读 · Enter 返回 · End 最新",
+            Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
         }
     };
+    let text = if state.running {
+        "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned()
+    } else {
+        format!("{mode} · F2 观察 · Ctrl+Q 退出")
+    };
     frame.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::raw(format!(
-                "F2 observation:{:?} | Shift+F2 auto | ",
-                state.observation_mode
-            )),
-            Span::styled("Tab", Style::default().fg(Color::Yellow)),
-            Span::raw(" switch · "),
-            Span::styled("Ctrl+C", Style::default().fg(Color::Yellow)),
-            Span::raw(format!(" exit · {mode}")),
-        ])),
+        Paragraph::new(text)
+            .block(Block::default().padding(Padding::horizontal(2)))
+            .style(Style::default().fg(theme::MUTED)),
         area,
     );
 }
 
 fn focused_border(focused: bool) -> Style {
-    if focused {
-        Style::default().fg(Color::Yellow)
-    } else {
-        Style::default().fg(Color::DarkGray)
-    }
+    Style::default().fg(if focused { theme::ACCENT } else { theme::LINE })
 }
 
 fn trace_call_id(event: &TraceEvent) -> Option<u64> {
@@ -2333,6 +2794,194 @@ mod tests {
 
     fn state() -> TuiState {
         TuiState::new(metadata())
+    }
+
+    #[test]
+    fn visual_controls_match_mouse_geometry_and_metadata_is_scrollable() {
+        let mut state = state();
+        state.repository_root = format!("D:/{}", "long-folder/".repeat(50));
+        render_at(&mut state, 150, 35);
+        let toggle = state.metadata_toggle;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: toggle.x,
+            row: toggle.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        render_at(&mut state, 150, 35);
+        assert_eq!(state.focus, Focus::Metadata);
+        assert!(state.metadata_expanded);
+        state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert!(state.metadata_scroll.offset() > 0);
+        let toggle = state.observation_toggle;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: toggle.x,
+            row: toggle.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.observation_mode, super::ObservationMode::Hidden);
+        assert_eq!(state.focus, Focus::Input);
+        render_at(&mut state, 8, 5);
+        assert_eq!(state.observation_toggle, Rect::default());
+    }
+
+    #[test]
+    fn role_spacing_and_rails_keep_source_positions_and_column_budget() {
+        use unicode_width::UnicodeWidthStr;
+        let messages = vec![
+            "You\n中文输入与 Unicode 🚀 文本".to_owned(),
+            "Agent\n正文\n\n尾行".to_owned(),
+        ];
+        let lines = super::conversation_lines(&messages, 12);
+        assert!(
+            lines
+                .windows(2)
+                .all(|pair| pair[0].position <= pair[1].position)
+        );
+        for line in &lines {
+            let visible = super::conversation_display_line(line)
+                .spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>();
+            assert!(visible.width() <= 12);
+            let source = &messages[line.position.entry];
+            if line.position.byte <= source.len() {
+                assert!(source.is_char_boundary(line.position.byte));
+            }
+        }
+        assert_eq!(lines[1].text, "");
+        assert_eq!(lines[2].position.byte, "You\n".len());
+    }
+
+    #[test]
+    fn narrow_status_keeps_compaction_phase_before_capacity_numbers() {
+        for width in [40, 60] {
+            for (phase, expected) in [
+                (ContextGaugePhase::Approaching, "nearing limit"),
+                (ContextGaugePhase::AtThreshold, "at threshold"),
+                (ContextGaugePhase::Compacting, "compacting"),
+                (ContextGaugePhase::CompactionFailed, "compaction failed"),
+            ] {
+                let mut state = state();
+                state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                    tokens: 650000,
+                    input_capacity_tokens: 936000,
+                    threshold_tokens: 800000,
+                    source: ContextTokenSource::Hybrid,
+                });
+                state.context_gauge.as_mut().unwrap().phase = phase;
+                let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let status = (0..width)
+                    .map(|x| terminal.backend().buffer()[(x, 19)].symbol())
+                    .collect::<String>();
+                assert!(status.contains(expected), "{width}: {status}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "exports actual TestBackend cells for visual review"]
+    fn export_reference_renderings() {
+        use ratatui::style::Color;
+        let output = std::path::Path::new("tmp/interaction-reference/p4a");
+        std::fs::create_dir_all(output).unwrap();
+        for (name, width, height) in [
+            ("wide", 150, 40),
+            ("ordinary", 100, 34),
+            ("narrow", 85, 34),
+            ("empty", 100, 30),
+            ("running", 150, 36),
+            ("failure", 100, 30),
+            ("metadata", 150, 40),
+            ("narrow-warning", 40, 30),
+        ] {
+            let mut state = state();
+            state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
+            state.status = "completed; enter another question".to_owned();
+            state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                tokens: 18400,
+                input_capacity_tokens: 936000,
+                threshold_tokens: 800000,
+                source: ContextTokenSource::Hybrid,
+            });
+            if name != "empty" {
+                state.conversation = vec![
+                    "You\n介绍一下这个程序，入口在哪里？".to_owned(),
+                    "Agent\n这是一个小型 Rust 二进制示例工程。\n\n程序从 src/main.rs 的 main 函数开始执行。\n它读取配置，初始化运行环境，然后进入交互循环。\n\n目录结构\nCargo.toml  — 工程配置\nsrc/main.rs — 程序入口\n\n接下来可以继续查看入口调用的函数。".to_owned(),
+                ];
+                state.timeline = vec![
+                    TimelineItem {
+                        label: "#041 T2 S2 · call 5 allocated".to_owned(),
+                        call_id: Some(5),
+                    },
+                    TimelineItem {
+                        label: "#042 T2 S2 · list_files started".to_owned(),
+                        call_id: Some(5),
+                    },
+                    TimelineItem {
+                        label: "#043 T2 S2 · call 5 finished · Success".to_owned(),
+                        call_id: Some(5),
+                    },
+                ];
+                state.selected_timeline = Some(2);
+                state.details.insert(
+                    5,
+                    ToolDetail {
+                        tool_name: "list_files".to_owned(),
+                        arguments: Some("{\"path\":\"src\"}".to_owned()),
+                        output: Some("src/main.rs\nsrc/lib.rs".to_owned()),
+                        is_error: false,
+                    },
+                );
+                state.detail_expanded = true;
+            } else {
+                state.thread_id = "new".to_owned();
+                state.session_id = "not-started".to_owned();
+                state.status = "ready".to_owned();
+                state.context_gauge = None;
+            }
+            if name == "narrow" {
+                state.observation_mode = super::ObservationMode::Open;
+            }
+            if name == "metadata" {
+                state.metadata_expanded = true;
+            }
+            if name == "running" {
+                state.running = true;
+                state.status = "running".to_owned();
+            }
+            if name == "failure" {
+                state.status = "failed; enter another question".to_owned();
+                state
+                    .conversation
+                    .push("Error\nmodel failed: RequestTimeout".to_owned());
+            }
+            if name == "narrow-warning" {
+                state.status = "failed; enter another question".to_owned();
+                state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
+            }
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let rgb = |color, fallback| match color {
+                Color::Rgb(r, g, b) => [r, g, b],
+                _ => fallback,
+            };
+            let cells = terminal.backend().buffer().content().iter().map(|cell| serde_json::json!({
+                "text": cell.symbol(), "fg": rgb(cell.fg,[214,223,231]), "bg": rgb(cell.bg,[16,20,25]),
+                "bold": cell.modifier.contains(ratatui::style::Modifier::BOLD)
+            })).collect::<Vec<_>>();
+            std::fs::write(
+                output.join(format!("{name}.json")),
+                serde_json::to_vec(
+                    &serde_json::json!({"width":width,"height":height,"cells":cells}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
     }
 
     fn metadata() -> TuiMetadata {
@@ -2674,7 +3323,7 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         render_at(&mut state, 90, 30);
         assert_eq!(state.regions.conversation, Rect::default());
-        assert_eq!(state.regions.timeline, Rect::new(0, 4, 90, 22));
+        assert_eq!(state.regions.timeline, Rect::new(0, 5, 90, 19));
         assert_eq!(state.conversation_scroll.offset(), offset);
         render_at(&mut state, 60, 20);
         state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
@@ -2695,14 +3344,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 10);
+        assert_eq!(state.regions.detail.height, 7);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 10);
+        assert_eq!(state.regions.timeline.height, 7);
     }
 
     #[test]
@@ -2755,7 +3404,8 @@ mod tests {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 if width >= 12 && height >= 9 {
-                    assert_eq!(terminal.backend().buffer()[(0, height - 4)].symbol(), "┌");
+                    assert_eq!(state.input_region, Rect::new(0, height - 4, width, 3));
+                    assert_eq!(terminal.backend().buffer()[(2, height - 3)].symbol(), ">");
                     assert!(state.regions.timeline.bottom() <= height - 4);
                 } else {
                     assert_eq!(state.regions, TuiRegions::default());
@@ -2926,13 +3576,14 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(rendered.contains("Context 650.0K / 936.0K input"));
+        assert!(rendered.contains("Context 650.0K / 936.0K"));
+        let metadata = super::metadata_text(&state);
         assert!(rendered.contains("69.4%"));
-        assert!(rendered.contains("compact at 800.0K"));
-        assert!(rendered.contains("Hybrid"));
-        assert!(rendered.contains("Approaching"));
-        assert!(rendered.contains("auto-compaction will run at threshold"));
-        assert!(rendered.contains("/new starts empty"));
+        assert!(metadata.contains("compact at 800.0K"));
+        assert!(metadata.contains("Hybrid"));
+        assert!(metadata.contains("Approaching"));
+        assert!(metadata.contains("auto-compaction will run at threshold"));
+        assert!(metadata.contains("/new starts empty"));
     }
 
     #[test]
@@ -3634,9 +4285,9 @@ mod tests {
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(rendered.contains("Commands"));
+        assert!(rendered.contains("命"));
         assert!(rendered.contains("/new"));
-        assert!(!rendered.contains("/sessions"));
+        assert_eq!(state.slash_suggestions().len(), 1);
     }
 
     #[test]
