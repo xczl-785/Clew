@@ -10,8 +10,9 @@ use codebase_agent::{
     ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
 };
 use crossterm::event::{
-    DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -358,8 +359,11 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
         let _ = disable_raw_mode();
         return Err(format!("failed to enter terminal screen: {error}"));
     }
+    // Some Windows backends explicitly return Unsupported. Paste support is optional.
+    let _ = execute!(stdout, EnableBracketedPaste);
     Terminal::new(CrosstermBackend::new(stdout)).map_err(|error| {
         let mut stdout = io::stdout();
+        let _ = execute!(stdout, DisableBracketedPaste);
         let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
         let _ = disable_raw_mode();
         format!("failed to initialize terminal: {error}")
@@ -367,6 +371,7 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
 }
 
 fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) -> Result<T, String> {
+    let _ = execute!(terminal.backend_mut(), DisableBracketedPaste);
     let screen_result = execute!(
         terminal.backend_mut(),
         DisableMouseCapture,
@@ -911,12 +916,164 @@ fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
     }
 }
 
+#[derive(Default)]
+struct InputEditor {
+    text: String,
+    cursor_byte: usize,
+    preferred_column: Option<usize>,
+    viewport_row: usize,
+}
+
+impl From<String> for InputEditor {
+    fn from(text: String) -> Self {
+        Self {
+            cursor_byte: text.len(),
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+struct InputRow {
+    start: usize,
+    end: usize,
+}
+
+impl InputEditor {
+    fn insert(&mut self, text: &str) {
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        let clean = normalized.chars().fold(String::new(), |mut output, ch| {
+            if ch == '\t' {
+                output.push_str("    ");
+            } else if ch == '\n' || !ch.is_control() {
+                output.push(ch);
+            }
+            output
+        });
+        self.text.insert_str(self.cursor_byte, &clean);
+        self.cursor_byte += clean.len();
+        self.preferred_column = None;
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn previous(&self) -> usize {
+        self.text[..self.cursor_byte]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(index, _)| index)
+    }
+
+    fn next(&self) -> usize {
+        self.cursor_byte
+            + self.text[self.cursor_byte..]
+                .chars()
+                .next()
+                .map_or(0, char::len_utf8)
+    }
+
+    fn rows(&self, width: usize) -> Vec<InputRow> {
+        let width = width.max(1);
+        let mut rows = Vec::new();
+        let (mut start, mut columns) = (0, 0);
+        for (byte, ch) in self.text.char_indices() {
+            if ch == '\n' {
+                rows.push(InputRow { start, end: byte });
+                start = byte + 1;
+                columns = 0;
+                continue;
+            }
+            let size = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if columns > 0 && columns + size > width {
+                rows.push(InputRow { start, end: byte });
+                start = byte;
+                columns = 0;
+            }
+            columns += size;
+        }
+        rows.push(InputRow {
+            start,
+            end: self.text.len(),
+        });
+        if columns >= width {
+            rows.push(InputRow {
+                start: self.text.len(),
+                end: self.text.len(),
+            });
+        }
+        rows
+    }
+
+    fn position(&self, rows: &[InputRow]) -> (usize, usize) {
+        let row = rows
+            .iter()
+            .rposition(|row| row.start <= self.cursor_byte)
+            .unwrap_or(0);
+        (row, self.text[rows[row].start..self.cursor_byte].width())
+    }
+
+    fn edit_key(&mut self, key: KeyCode, width: usize) {
+        if matches!(key, KeyCode::Up | KeyCode::Down) {
+            let rows = self.rows(width);
+            let (row, column) = self.position(&rows);
+            let desired = *self.preferred_column.get_or_insert(column);
+            let target = if key == KeyCode::Up {
+                row.saturating_sub(1)
+            } else {
+                (row + 1).min(rows.len() - 1)
+            };
+            let line = &rows[target];
+            let mut column = 0;
+            self.cursor_byte = line.start;
+            for (offset, ch) in self.text[line.start..line.end].char_indices() {
+                let next_column = column + UnicodeWidthChar::width(ch).unwrap_or(0);
+                let next = line.start + offset + ch.len_utf8();
+                if next_column > desired
+                    || (next == line.end
+                        && rows.get(target + 1).is_some_and(|row| row.start == next))
+                {
+                    break;
+                }
+                self.cursor_byte = next;
+                column = next_column;
+            }
+            return;
+        }
+        self.preferred_column = None;
+        match key {
+            KeyCode::Left => self.cursor_byte = self.previous(),
+            KeyCode::Right => self.cursor_byte = self.next(),
+            KeyCode::Home => {
+                self.cursor_byte = self.text[..self.cursor_byte]
+                    .rfind('\n')
+                    .map_or(0, |byte| byte + 1)
+            }
+            KeyCode::End => {
+                self.cursor_byte += self.text[self.cursor_byte..]
+                    .find('\n')
+                    .unwrap_or(self.text.len() - self.cursor_byte)
+            }
+            KeyCode::Backspace => {
+                let previous = self.previous();
+                self.text.drain(previous..self.cursor_byte);
+                self.cursor_byte = previous;
+            }
+            KeyCode::Delete => {
+                self.text.drain(self.cursor_byte..self.next());
+            }
+            _ => {}
+        }
+    }
+}
+
 struct TuiState {
     activity: RunActivity,
     thread_id: String,
     session_id: String,
     repository_root: String,
-    input: String,
+    input: InputEditor,
     conversation: Vec<String>,
     conversation_layout: ConversationLayoutCache,
     timeline: Vec<TimelineItem>,
@@ -1007,7 +1164,7 @@ impl TuiState {
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
-            input: String::new(),
+            input: InputEditor::default(),
             conversation,
             conversation_layout: ConversationLayoutCache::default(),
             timeline: Vec::new(),
@@ -1152,28 +1309,46 @@ impl TuiState {
 
         match self.focus {
             Focus::Input if !self.running => match key.code {
+                KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.input.insert("\n");
+                    self.reset_slash_completion();
+                    UiAction::Continue
+                }
+                KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                    self.input.insert("\n");
+                    self.reset_slash_completion();
+                    UiAction::Continue
+                }
                 KeyCode::Enter => {
                     let is_exact_command = self.managed_commands
                         && SLASH_COMMANDS
                             .iter()
-                            .any(|command| command.name == self.input);
+                            .any(|command| command.name == self.input.text);
                     if !self.slash_completion_hidden && !is_exact_command {
                         let suggestions = self.slash_suggestions();
                         if let Some(command) = suggestions.get(self.slash_selection)
-                            && command.name != self.input
+                            && command.name != self.input.text
                         {
-                            self.input = command.name.to_owned();
+                            self.input = command.name.to_owned().into();
                             self.slash_completion_hidden = true;
                             return UiAction::Continue;
                         }
                     }
-                    let question = self.input.trim().to_owned();
-                    if question.is_empty() {
+                    let multiline = self.input.text.contains('\n');
+                    let question = if multiline {
+                        self.input.text.clone()
+                    } else {
+                        self.input.text.trim().to_owned()
+                    };
+                    if question.trim().is_empty() {
                         UiAction::Continue
                     } else {
                         self.input.clear();
                         self.slash_selection = 0;
                         self.slash_completion_hidden = false;
+                        if multiline {
+                            return UiAction::Submit(question);
+                        }
                         match question.as_str() {
                             "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
                                 if self.managed_commands {
@@ -1192,7 +1367,10 @@ impl TuiState {
                     }
                 }
                 KeyCode::Backspace => {
-                    self.input.pop();
+                    self.input.edit_key(
+                        KeyCode::Backspace,
+                        self.input_region.width.saturating_sub(6) as usize,
+                    );
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
@@ -1219,7 +1397,19 @@ impl TuiState {
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
-                    self.input.push(character);
+                    self.input.insert(&character.to_string());
+                    self.reset_slash_completion();
+                    UiAction::Continue
+                }
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Up
+                | KeyCode::Down
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Delete => {
+                    self.input
+                        .edit_key(key.code, self.input_region.width.saturating_sub(6) as usize);
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
@@ -1288,6 +1478,13 @@ impl TuiState {
 
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
+            Event::Paste(text)
+                if !self.running && self.sessions.is_none() && self.focus == Focus::Input =>
+            {
+                self.input.insert(&text);
+                self.reset_slash_completion();
+                UiAction::Continue
+            }
             Event::Key(key) => self.handle_key(key),
             Event::Mouse(mouse) => {
                 self.handle_mouse(mouse);
@@ -1470,16 +1667,16 @@ impl TuiState {
             || self.running
             || self.focus != Focus::Input
             || self.slash_completion_hidden
-            || !self.input.starts_with('/')
-            || self.input.contains(char::is_whitespace)
+            || !self.input.text.starts_with('/')
+            || self.input.text.contains(char::is_whitespace)
         {
             return Vec::new();
         }
         let mut suggestions = SLASH_COMMANDS
             .iter()
-            .filter(|command| command.name.starts_with(&self.input))
+            .filter(|command| command.name.starts_with(&self.input.text))
             .collect::<Vec<_>>();
-        suggestions.sort_by_key(|command| command.name != self.input);
+        suggestions.sort_by_key(|command| command.name != self.input.text);
         suggestions
     }
 
@@ -1884,11 +2081,21 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BACKGROUND)),
         frame.area(),
     );
+    let input_lines = if state.running {
+        1
+    } else {
+        state
+            .input
+            .rows(frame.area().width.saturating_sub(6) as usize)
+            .len()
+            .min(5)
+    }
+    .min(usize::from(frame.area().height.saturating_sub(8).max(1))) as u16;
     let sections = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(0),
         Constraint::Length(2),
-        Constraint::Length(3),
+        Constraint::Length(input_lines + 2),
         Constraint::Length(1),
     ])
     .split(frame.area());
@@ -2707,21 +2914,35 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
     wrapped
 }
 
-fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
+fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     frame.render_widget(
         Block::default().style(Style::default().bg(theme::COMPOSER)),
         area,
     );
-    let (text, cursor_offset) = if state.running {
-        ("正在运行 · Esc 取消", 0)
+    let width = area.width.saturating_sub(6);
+    let height = area.height.saturating_sub(2).max(1) as usize;
+    let rows = state.input.rows(width as usize);
+    let (cursor_row, cursor_column) = state.input.position(&rows);
+    state.input.viewport_row = state.input.viewport_row.min(cursor_row);
+    if cursor_row >= state.input.viewport_row + height {
+        state.input.viewport_row = cursor_row + 1 - height;
+    }
+    state.input.viewport_row = state
+        .input
+        .viewport_row
+        .min(rows.len().saturating_sub(height));
+    let empty = state.input.text.is_empty();
+    let display = if state.running {
+        "正在运行 · Esc 取消".to_owned()
+    } else if empty {
+        "描述问题，或输入 / 查看命令…".to_owned()
     } else {
-        visible_input_suffix(&state.input, area.width.saturating_sub(6))
-    };
-    let empty = text.is_empty();
-    let display = if empty {
-        "描述问题，或输入 / 查看命令…"
-    } else {
-        text
+        rows.iter()
+            .skip(state.input.viewport_row)
+            .take(height)
+            .map(|row| &state.input.text[row.start..row.end])
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     frame.render_widget(
         Paragraph::new("> ").style(Style::default().fg(if state.focus == Focus::Input {
@@ -2737,26 +2958,14 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         } else {
             theme::TEXT
         })),
-        Rect::new(area.x + 4, area.y + 1, area.width.saturating_sub(6), 1),
+        Rect::new(area.x + 4, area.y + 1, width, height as u16),
     );
     if !state.running && state.focus == Focus::Input && area.width >= 7 && area.height >= 3 {
-        frame.set_cursor_position((area.x + 4 + cursor_offset, area.y + 1));
+        frame.set_cursor_position((
+            area.x + 4 + (cursor_column as u16).min(width),
+            area.y + 1 + (cursor_row - state.input.viewport_row) as u16,
+        ));
     }
-}
-
-fn visible_input_suffix(input: &str, max_columns: u16) -> (&str, u16) {
-    let mut columns = 0usize;
-    let max_columns = usize::from(max_columns);
-    let mut start = input.len();
-    for (index, character) in input.char_indices().rev() {
-        let width = UnicodeWidthChar::width(character).unwrap_or(0);
-        if columns.saturating_add(width) > max_columns {
-            break;
-        }
-        columns += width;
-        start = index;
-    }
-    (&input[start..], columns as u16)
 }
 
 fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
@@ -2764,7 +2973,7 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         "方向键选择 · Enter 填入 · Esc 关闭"
     } else {
         match state.focus {
-            Focus::Input => "Enter 提交 · PgUp/PgDn 阅读 · Ctrl+End 最新",
+            Focus::Input => "Enter 提交 · Ctrl+J 换行 · PgUp/PgDn 阅读",
             Focus::Timeline => "方向键选择 · Enter 详情 · End 最新",
             Focus::Detail => "方向键/翻页 阅读 · Enter 返回 · End 最新",
             Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
@@ -3025,11 +3234,110 @@ mod tests {
     use super::{
         ContextGaugePhase, EventReader, Focus, ScrollViewport, SessionListItem, TimelineItem,
         ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body,
-        format_session_activity, visible_input_suffix, wrap_conversation,
+        format_session_activity, wrap_conversation,
     };
 
     fn state() -> TuiState {
         TuiState::new(metadata())
+    }
+
+    #[test]
+    fn editor_inserts_deletes_unicode_at_scalar_boundaries() {
+        let mut editor = super::InputEditor::from("a中文🚀z".to_owned());
+        editor.edit_key(KeyCode::Left, 10);
+        editor.edit_key(KeyCode::Backspace, 10);
+        assert_eq!(editor.text, "a中文z");
+        editor.insert("\r\n\r\t\u{1b}\0x");
+        assert_eq!(editor.text, "a中文\n\n    xz");
+        editor.edit_key(KeyCode::Delete, 10);
+        assert_eq!(editor.text, "a中文\n\n    x");
+        editor.edit_key(KeyCode::Home, 10);
+        assert_eq!(editor.cursor_byte, "a中文\n\n".len());
+        editor.edit_key(KeyCode::Backspace, 10);
+        assert_eq!(editor.text, "a中文\n    x");
+        editor.edit_key(KeyCode::End, 10);
+        assert_eq!(editor.cursor_byte, editor.text.len());
+    }
+
+    #[test]
+    fn editor_vertical_navigation_and_exact_wrap_share_display_rows() {
+        let mut editor = super::InputEditor::from("ab中文\nx\nab中文".to_owned());
+        editor.edit_key(KeyCode::Up, 12);
+        assert_eq!(editor.cursor_byte, "ab中文\nx".len());
+        editor.edit_key(KeyCode::Up, 12);
+        assert_eq!(editor.cursor_byte, "ab中文".len());
+        editor.edit_key(KeyCode::Down, 12);
+        editor.edit_key(KeyCode::Down, 12);
+        assert_eq!(editor.cursor_byte, editor.text.len());
+        let mut wrapped = super::InputEditor::from("ab中文".to_owned());
+        let rows = wrapped.rows(6);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(wrapped.position(&rows), (1, 0));
+        wrapped.edit_key(KeyCode::Left, 6);
+        assert_eq!(wrapped.position(&wrapped.rows(6)), (0, 4));
+        wrapped.edit_key(KeyCode::Right, 6);
+        assert_eq!(wrapped.position(&wrapped.rows(6)), (1, 0));
+        assert!(wrapped.text.is_char_boundary(wrapped.cursor_byte));
+    }
+
+    #[test]
+    fn multiline_paste_is_atomic_and_never_executes_local_commands() {
+        let mut state = state();
+        state.managed_commands = true;
+        assert!(matches!(
+            state.handle_event(Event::Paste("/new\r\n\r\n中文\t尾".to_owned())),
+            UiAction::Continue
+        ));
+        assert!(state.slash_suggestions().is_empty());
+        assert_eq!(state.input.text, "/new\n\n中文    尾");
+        assert!(
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::Submit(text) if text == "/new\n\n中文    尾")
+        );
+        state.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(state.input.text, "a\n\n");
+        state.begin_turn("running".to_owned());
+        state.handle_event(Event::Paste("forbidden".to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert_eq!(state.input.text, "a\n\n");
+        state.running = false;
+        state.open_sessions(Vec::new());
+        state.handle_event(Event::Paste("forbidden".to_owned()));
+        assert_eq!(state.input.text, "a\n\n");
+    }
+
+    #[test]
+    fn multiline_input_keeps_cursor_visible_and_preserves_history_anchor() {
+        let mut state = state();
+        state.conversation = (0..100).map(|i| format!("line {i}")).collect();
+        render_at(&mut state, 80, 30);
+        state.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        render_at(&mut state, 80, 30);
+        let anchor = state.conversation_layout.anchor;
+        state.handle_event(Event::Paste(
+            "中文行\n\n第三行\n第四行\n第五行\n第六行\n最后行".to_owned(),
+        ));
+        for (width, height) in [(80, 30), (20, 18), (12, 9), (80, 30)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            assert!(state.input_region.height <= 7);
+            assert_eq!(state.input_region.bottom(), height - 1);
+            let (column, row) = terminal.get_cursor_position().map(|p| (p.x, p.y)).unwrap();
+            assert!(column < width && row < height - 1);
+            let rows = state.input.rows(width.saturating_sub(6) as usize);
+            let (cursor_row, _) = state.input.position(&rows);
+            assert!(cursor_row >= state.input.viewport_row);
+            assert!(
+                cursor_row
+                    < state.input.viewport_row
+                        + state.input_region.height.saturating_sub(2) as usize
+            );
+            assert_eq!(state.conversation_layout.anchor, anchor);
+        }
+        state.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        assert_eq!(state.input.cursor_byte, state.input.text.len());
     }
 
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
@@ -3478,6 +3786,8 @@ mod tests {
             ("failure", 100, 30),
             ("metadata", 150, 40),
             ("narrow-warning", 40, 30),
+            ("multiline-wide", 150, 35),
+            ("multiline-narrow", 40, 24),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -3557,6 +3867,9 @@ mod tests {
                     });
                 state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
             }
+            if name.starts_with("multiline-") {
+                state.handle_event(Event::Paste("请检查下面的调用路径，说明入口与错误处理：\n\n入口 main → 初始化配置 → 运行任务\n这里有中文、emoji 🚀 与长行软换行需要一起验证。\n\n最后，请给出修改建议。".to_owned()));
+            }
             if name != "empty" && name != "running" && name != "failure" && name != "narrow-warning"
             {
                 state
@@ -3629,7 +3942,7 @@ mod tests {
         });
         state.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
         assert_eq!(state.focus, Focus::Input);
-        assert_eq!(state.input, "x");
+        assert_eq!(state.input.text, "x");
     }
 
     #[test]
@@ -3836,7 +4149,7 @@ mod tests {
             &mut preferences,
         );
         assert_eq!(preferences.observation_mode, super::ObservationMode::Hidden);
-        blank.input = "first question".to_owned();
+        blank.input = "first question".to_owned().into();
         assert!(matches!(
             blank.handle_event_with_preferences(
                 Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -3853,7 +4166,7 @@ mod tests {
             assert!(session.timeline_follow);
             assert!(!session.detail_expanded);
             session.managed_commands = true;
-            session.input = command.to_owned();
+            session.input = command.to_owned().into();
             session.handle_event_with_preferences(
                 Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 &mut preferences,
@@ -3897,7 +4210,7 @@ mod tests {
     #[test]
     fn observation_mode_respects_manual_hide_and_keeps_input_state() {
         let mut state = state();
-        state.input = "draft".to_owned();
+        state.input = "draft".to_owned().into();
         render_at(&mut state, 132, 30);
         assert_eq!(state.regions.timeline.width, 40);
         assert_eq!(state.regions.conversation.width, 92);
@@ -3910,7 +4223,7 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::SHIFT));
         assert_eq!(state.regions.timeline.width, 40);
         assert_eq!(state.focus, Focus::Input);
-        assert_eq!(state.input, "draft");
+        assert_eq!(state.input.text, "draft");
     }
 
     #[test]
@@ -3999,7 +4312,7 @@ mod tests {
         for width in [0, 1, 11, 12, 40, 132] {
             for height in [0, 1, 8, 9, 10, 20] {
                 let mut state = state();
-                state.input = "draft".to_owned();
+                state.input = "draft".to_owned().into();
                 state.observation_mode = super::ObservationMode::Open;
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -4053,7 +4366,7 @@ mod tests {
     #[test]
     fn input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle() {
         let mut state = state();
-        state.input = "question".to_owned();
+        state.input = "question".to_owned().into();
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::Submit(question) if question == "question"
@@ -4092,18 +4405,6 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             UiAction::Exit
         ));
-    }
-
-    #[test]
-    fn input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix() {
-        let input = "可以，你深入看看";
-        let (visible, cursor) = visible_input_suffix(input, 30);
-        assert_eq!(visible, input);
-        assert_eq!(cursor, 16);
-
-        let (visible, cursor) = visible_input_suffix("ab中文cd", 6);
-        assert_eq!(visible, "中文cd");
-        assert_eq!(cursor, 6);
     }
 
     #[test]
@@ -4809,7 +5110,7 @@ mod tests {
         for command in ["/sessions", "/session", "/list", "/resume", "/continue"] {
             let mut state = state();
             state.managed_commands = true;
-            state.input = command.to_owned();
+            state.input = command.to_owned().into();
             assert!(matches!(
                 state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 UiAction::OpenSessions
@@ -4819,7 +5120,7 @@ mod tests {
         for command in ["/new", "/clear"] {
             let mut state = state();
             state.managed_commands = true;
-            state.input = command.to_owned();
+            state.input = command.to_owned().into();
             assert!(matches!(
                 state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 UiAction::NewConversation
@@ -4831,7 +5132,7 @@ mod tests {
     #[test]
     fn explicit_tui_preserves_slash_prefixed_questions() {
         let mut state = state();
-        state.input = "/new".to_owned();
+        state.input = "/new".to_owned().into();
 
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -4843,7 +5144,7 @@ mod tests {
     fn slash_completion_filters_navigates_and_fills_before_execution() {
         let mut state = state();
         state.managed_commands = true;
-        state.input = "/s".to_owned();
+        state.input = "/s".to_owned().into();
 
         assert_eq!(
             state
@@ -4861,7 +5162,7 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::Continue
         ));
-        assert_eq!(state.input, "/session");
+        assert_eq!(state.input.text, "/session");
 
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -4873,7 +5174,7 @@ mod tests {
     fn slash_completion_is_drawn_above_the_input() {
         let mut state = state();
         state.managed_commands = true;
-        state.input = "/n".to_owned();
+        state.input = "/n".to_owned().into();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -4894,7 +5195,7 @@ mod tests {
     fn exact_slash_command_is_the_selected_candidate() {
         let mut state = state();
         state.managed_commands = true;
-        state.input = "/session".to_owned();
+        state.input = "/session".to_owned().into();
 
         assert_eq!(state.slash_suggestions()[0].name, "/session");
     }
