@@ -21,13 +21,10 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Direction, Layout, Margin, Rect};
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, Borders, Clear, List, ListItem, ListState, Paragraph, Scrollbar, ScrollbarOrientation,
-    ScrollbarState,
-};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 pub struct ChannelObserver(UnboundedSender<RunObservation>);
@@ -500,18 +497,6 @@ impl ScrollViewport {
         self.follow_tail = true;
     }
 
-    fn move_to_track_row(&mut self, row: u16, track_top: u16, track_height: u16) {
-        if track_height <= 1 || self.max_offset == 0 {
-            return;
-        }
-        let relative = row
-            .saturating_sub(track_top)
-            .min(track_height.saturating_sub(1));
-        self.offset =
-            usize::from(relative).saturating_mul(self.max_offset) / usize::from(track_height - 1);
-        self.follow_tail = self.offset == self.max_offset;
-    }
-
     #[cfg(test)]
     fn offset(self) -> usize {
         self.offset
@@ -576,7 +561,57 @@ struct TimelineItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScrollDrag {
-    Conversation,
+    Conversation {
+        pointer_row: u16,
+        offset: usize,
+        thumb_start: u16,
+        geometry: ScrollbarGeometry,
+    },
+}
+
+impl ScrollDrag {
+    fn begin(row: u16, offset: usize, geometry: ScrollbarGeometry) -> Self {
+        Self::Conversation {
+            pointer_row: row,
+            offset,
+            thumb_start: geometry.thumb_start,
+            geometry,
+        }
+    }
+
+    fn move_to(&mut self, row: u16, viewport: &mut ScrollViewport) {
+        let Self::Conversation {
+            pointer_row,
+            offset,
+            thumb_start,
+            geometry,
+        } = self;
+        let travel = geometry.track.height - geometry.thumb_len;
+        let delta = i128::from(row) - i128::from(*pointer_row);
+        if travel == 0 || delta == 0 {
+            return;
+        }
+        let target_thumb = i128::from(*thumb_start) + delta;
+        let max = geometry.max_offset as i128;
+        // Retain the unquantized content position at capture. A zero-distance
+        // drag must not invert the rounded thumb position back into a new offset.
+        let change = delta * max / i128::from(travel);
+        viewport.offset = if target_thumb <= 0 {
+            0
+        } else if target_thumb >= i128::from(travel) {
+            geometry.max_offset
+        } else {
+            (*offset as i128 + change).clamp(0, max) as usize
+        };
+        viewport.follow_tail = viewport.offset == geometry.max_offset;
+        if viewport.offset == 0 || viewport.offset == geometry.max_offset {
+            // Forget distance travelled beyond an endpoint so reversing the
+            // pointer responds on its next row, even outside the original track.
+            *pointer_row = row;
+            *offset = viewport.offset;
+            *thumb_start = if viewport.offset == 0 { 0 } else { travel };
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -719,6 +754,7 @@ impl TuiState {
         if key.kind != KeyEventKind::Press {
             return UiAction::Continue;
         }
+        self.scroll_drag = None;
         if is_exit_key(key) {
             return UiAction::Exit;
         }
@@ -930,26 +966,37 @@ impl TuiState {
             self.scroll_drag = None;
             return;
         }
-        if self.scroll_drag == Some(ScrollDrag::Conversation)
-            && matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left))
-        {
-            move_scrollbar_to_row(
-                &mut self.conversation_scroll,
-                self.regions.conversation,
-                mouse.row,
-            );
+        let geometry = ScrollbarGeometry::new(self.regions.conversation, self.conversation_scroll);
+        if matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left)) {
+            if let Some(drag) = self.scroll_drag.as_mut() {
+                let ScrollDrag::Conversation {
+                    geometry: captured, ..
+                } = drag;
+                if geometry.is_some_and(|current| current.same_track(*captured)) {
+                    drag.move_to(mouse.row, &mut self.conversation_scroll);
+                } else {
+                    self.scroll_drag = None;
+                }
+            }
             return;
         }
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-            && is_scrollbar_position(self.regions.conversation, mouse.column, mouse.row)
-            && self.conversation_scroll.scrollbar_metrics().is_some()
+            && let Some(geometry) = geometry
+            && contains(geometry.track, mouse.column, mouse.row)
         {
-            self.scroll_drag = Some(ScrollDrag::Conversation);
-            move_scrollbar_to_row(
-                &mut self.conversation_scroll,
-                self.regions.conversation,
-                mouse.row,
-            );
+            self.scroll_drag = None;
+            let row = mouse.row - geometry.track.y;
+            if row < geometry.thumb_start {
+                self.conversation_scroll.page_up();
+            } else if row >= geometry.thumb_start + geometry.thumb_len {
+                self.conversation_scroll.page_down();
+            } else {
+                self.scroll_drag = Some(ScrollDrag::begin(
+                    mouse.row,
+                    self.conversation_scroll.offset,
+                    geometry,
+                ));
+            }
             return;
         }
         let direction = match mouse.kind {
@@ -957,6 +1004,7 @@ impl TuiState {
             MouseEventKind::ScrollDown => 1,
             _ => return,
         };
+        self.scroll_drag = None;
         if contains(self.regions.conversation, mouse.column, mouse.row) {
             if direction < 0 {
                 self.conversation_scroll.scroll_up(3);
@@ -1407,18 +1455,6 @@ fn contains(area: Rect, column: u16, row: u16) -> bool {
         && row < area.y.saturating_add(area.height)
 }
 
-fn is_scrollbar_position(area: Rect, column: u16, row: u16) -> bool {
-    area.width > 0
-        && area.height > 2
-        && column == area.x.saturating_add(area.width - 1)
-        && row >= area.y.saturating_add(1)
-        && row < area.y.saturating_add(area.height - 1)
-}
-
-fn move_scrollbar_to_row(viewport: &mut ScrollViewport, area: Rect, row: u16) {
-    viewport.move_to_track_row(row, area.y.saturating_add(1), area.height.saturating_sub(2));
-}
-
 fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let title = format!(
         " CodebaseAgent | {} | {} ",
@@ -1508,7 +1544,6 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     let conversation = state.regions.conversation;
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
-        let scrollbar_metrics = state.conversation_scroll.scrollbar_metrics();
         frame.render_widget(
             Paragraph::new(state.conversation_layout.rendered.as_str())
                 .block(
@@ -1520,20 +1555,25 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 .scroll((state.conversation_scroll.render_offset(), 0)),
             conversation,
         );
-        if let Some(metrics) = scrollbar_metrics {
-            let mut scrollbar_state = ScrollbarState::new(metrics.content_lines)
-                .position(metrics.position)
-                .viewport_content_length(metrics.viewport_lines);
-            frame.render_stateful_widget(
-                Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                    .begin_symbol(None)
-                    .end_symbol(None),
-                conversation.inner(Margin {
-                    vertical: 1,
-                    horizontal: 0,
-                }),
-                &mut scrollbar_state,
-            );
+        let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
+        if let Some(ScrollDrag::Conversation {
+            geometry: captured, ..
+        }) = state.scroll_drag
+            && !geometry.is_some_and(|current| current.same_track(captured))
+        {
+            state.scroll_drag = None;
+        }
+        if let Some(geometry) = geometry {
+            for row in 0..geometry.track.height {
+                let symbol = if row >= geometry.thumb_start
+                    && row < geometry.thumb_start + geometry.thumb_len
+                {
+                    "█"
+                } else {
+                    "│"
+                };
+                frame.buffer_mut()[(geometry.track.x, geometry.track.y + row)].set_symbol(symbol);
+            }
         }
     }
     let right = [state.regions.timeline, state.regions.detail];
@@ -1596,6 +1636,44 @@ struct ScrollbarMetrics {
     content_lines: usize,
     viewport_lines: usize,
     position: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScrollbarGeometry {
+    track: Rect,
+    thumb_start: u16,
+    thumb_len: u16,
+    max_offset: usize,
+}
+
+impl ScrollbarGeometry {
+    fn new(area: Rect, viewport: ScrollViewport) -> Option<Self> {
+        let metrics = viewport.scrollbar_metrics()?;
+        if area.width < 2 || area.height <= 2 {
+            return None;
+        }
+        let track = Rect::new(area.right() - 1, area.y + 1, 1, area.height - 2);
+        let height = u128::from(track.height);
+        let thumb_len = (height * metrics.viewport_lines as u128 / metrics.content_lines as u128)
+            .max(1)
+            .min(u128::from(track.height.saturating_sub(1).max(1))) as u16;
+        let travel = track.height - thumb_len;
+        let max_offset = metrics.content_lines - metrics.viewport_lines;
+        let thumb_start = ((metrics.position as u128 * u128::from(travel) + max_offset as u128 / 2)
+            / max_offset as u128) as u16;
+        Some(Self {
+            track,
+            thumb_start,
+            thumb_len,
+            max_offset,
+        })
+    }
+
+    fn same_track(self, other: Self) -> bool {
+        self.track == other.track
+            && self.thumb_len == other.thumb_len
+            && self.max_offset == other.max_offset
+    }
 }
 
 fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
@@ -2054,10 +2132,10 @@ mod tests {
         render_at(&mut state, 100, 30);
         state.conversation_scroll.set_dimensions(100, 20);
         state.conversation_scroll.jump_to_start();
-        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.scroll_drag = Some(test_drag());
         state.open_sessions(Vec::new());
         assert_eq!(state.scroll_drag, None);
-        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.scroll_drag = Some(test_drag());
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Drag(MouseButton::Left),
             column: 99,
@@ -2069,10 +2147,10 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         assert_eq!(state.observation_mode, super::ObservationMode::Auto);
         state.sessions = None;
-        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.scroll_drag = Some(test_drag());
         state.handle_event(Event::Resize(140, 30));
         assert_eq!(state.scroll_drag, None);
-        state.scroll_drag = Some(super::ScrollDrag::Conversation);
+        state.scroll_drag = Some(test_drag());
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         assert_eq!(state.scroll_drag, None);
     }
@@ -2410,37 +2488,149 @@ mod tests {
     }
 
     #[test]
-    fn conversation_scrollbar_can_be_clicked_and_dragged() {
+    fn grabbing_scrollbar_thumb_does_not_move_content() {
         let mut state = state();
-        state.regions.conversation = Rect::new(0, 2, 40, 12);
-        state.conversation_scroll.set_dimensions(100, 10);
+        state.regions.conversation = Rect::new(0, 0, 40, 22);
+        state.conversation_scroll.set_dimensions(100, 20);
         state.conversation_scroll.jump_to_start();
-
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 39,
-            row: 7,
+            row: 2,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(state.scroll_drag, Some(super::ScrollDrag::Conversation));
-        assert_eq!(state.conversation_scroll.offset(), 40);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+    }
 
+    fn test_drag() -> super::ScrollDrag {
+        let mut viewport = ScrollViewport::new_following_tail();
+        viewport.set_dimensions(100, 20);
+        super::ScrollDrag::begin(
+            1,
+            0,
+            super::ScrollbarGeometry::new(Rect::new(0, 0, 40, 22), viewport).unwrap(),
+        )
+    }
+
+    fn mouse(state: &mut TuiState, kind: MouseEventKind, row: u16) {
         state.handle_mouse(MouseEvent {
-            kind: MouseEventKind::Drag(MouseButton::Left),
-            column: 38,
-            row: 13,
+            kind,
+            column: 39,
+            row,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(state.conversation_scroll.offset(), 90);
+    }
+
+    #[test]
+    fn conversation_scrollbar_track_pages_and_thumb_drag_reaches_endpoints() {
+        let mut state = state();
+        state.regions.conversation = Rect::new(0, 0, 40, 22);
+        state.conversation_scroll.set_dimensions(100, 20);
+        state.conversation_scroll.jump_to_start();
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 10);
+        assert_eq!(state.conversation_scroll.offset(), 18);
+        assert!(state.scroll_drag.is_none());
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 1);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 3);
+        assert!(state.scroll_drag.is_some());
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 19);
+        assert_eq!(state.conversation_scroll.offset(), 80);
         assert!(state.conversation_scroll.follows_tail());
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 3);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        mouse(&mut state, MouseEventKind::Up(MouseButton::Left), 3);
+        assert!(state.scroll_drag.is_none());
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 19);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+    }
 
-        state.handle_mouse(MouseEvent {
-            kind: MouseEventKind::Up(MouseButton::Left),
-            column: 38,
-            row: 13,
-            modifiers: KeyModifiers::NONE,
-        });
-        assert_eq!(state.scroll_drag, None);
+    #[test]
+    fn scrollbar_grab_preserves_every_thumb_row_and_unquantized_offset() {
+        for offset in [0, 1, 37, 79, 80] {
+            let mut state = state();
+            state.regions.conversation = Rect::new(0, 0, 40, 22);
+            state.conversation_scroll.set_dimensions(100, 20);
+            state.conversation_scroll.offset = offset;
+            let geometry = super::ScrollbarGeometry::new(
+                state.regions.conversation,
+                state.conversation_scroll,
+            )
+            .unwrap();
+            for row in geometry.track.y + geometry.thumb_start
+                ..geometry.track.y + geometry.thumb_start + geometry.thumb_len
+            {
+                mouse(&mut state, MouseEventKind::Down(MouseButton::Left), row);
+                mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), row);
+                assert_eq!(state.conversation_scroll.offset(), offset);
+            }
+        }
+    }
+
+    #[test]
+    fn scrollbar_overshoot_rebases_so_reversing_responds_immediately() {
+        let mut state = state();
+        state.regions.conversation = Rect::new(0, 0, 40, 22);
+        state.conversation_scroll.set_dimensions(100, 20);
+        state.conversation_scroll.jump_to_start();
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 2);
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 60);
+        assert_eq!(state.conversation_scroll.offset(), 80);
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 59);
+        assert_eq!(state.conversation_scroll.offset(), 75);
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 0);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 1);
+        assert_eq!(state.conversation_scroll.offset(), 5);
+    }
+
+    #[test]
+    fn scrollbar_geometry_matches_rendered_endpoints_and_degenerate_views() {
+        let mut viewport = ScrollViewport::new_following_tail();
+        for (content, visible) in [(0, 0), (10, 0), (0, 10), (10, 10)] {
+            viewport.set_dimensions(content, visible);
+            assert!(super::ScrollbarGeometry::new(Rect::new(0, 0, 40, 22), viewport).is_none());
+        }
+        viewport.set_dimensions(100, 20);
+        for height in 0..=3 {
+            let geometry = super::ScrollbarGeometry::new(Rect::new(0, 0, 40, height), viewport);
+            assert_eq!(geometry.is_some(), height == 3);
+        }
+        let mut state = state();
+        state.conversation.push(
+            (0..100)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let mut terminal = Terminal::new(TestBackend::new(40, 22)).unwrap();
+        terminal
+            .draw(|frame| draw_body(frame, frame.area(), &mut state))
+            .unwrap();
+        let bottom =
+            super::ScrollbarGeometry::new(state.regions.conversation, state.conversation_scroll)
+                .unwrap();
+        assert_eq!(bottom.thumb_start + bottom.thumb_len, bottom.track.height);
+        assert_eq!(terminal.backend().buffer()[(39, 20)].symbol(), "\u{2588}");
+        state.conversation_scroll.jump_to_start();
+        terminal
+            .draw(|frame| draw_body(frame, frame.area(), &mut state))
+            .unwrap();
+        assert_eq!(terminal.backend().buffer()[(39, 1)].symbol(), "\u{2588}");
+        assert_eq!(terminal.backend().buffer()[(39, 20)].symbol(), "\u{2502}");
+    }
+
+    #[test]
+    fn content_range_change_invalidates_scrollbar_capture() {
+        let mut state = state();
+        state.regions.conversation = Rect::new(0, 0, 40, 22);
+        state.conversation_scroll.set_dimensions(100, 20);
+        state.conversation_scroll.jump_to_start();
+        mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 2);
+        state.conversation_scroll.set_dimensions(120, 20);
+        mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 8);
+        assert_eq!(state.conversation_scroll.offset(), 0);
+        assert!(state.scroll_drag.is_none());
     }
 
     #[test]
