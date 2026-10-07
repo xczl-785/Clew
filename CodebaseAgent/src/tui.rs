@@ -46,6 +46,7 @@ mod theme {
 
 mod conversation;
 mod markdown;
+mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
 pub struct ChannelObserver(UnboundedSender<RunObservation>);
@@ -148,34 +149,43 @@ struct SlashCommand {
     description: &'static str,
 }
 
+impl SlashCommand {
+    fn canonical(&self) -> &'static str {
+        match self.name {
+            "/new" | "/clear" => "/new",
+            _ => "/sessions",
+        }
+    }
+}
+
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/sessions",
-        description: "open conversations",
+        description: "查看并切换当前仓库的会话",
     },
     SlashCommand {
         name: "/session",
-        description: "open conversations",
+        description: "同 /sessions · 查看历史会话",
     },
     SlashCommand {
         name: "/list",
-        description: "open conversations",
+        description: "同 /sessions · 查看历史会话",
     },
     SlashCommand {
         name: "/resume",
-        description: "open conversations",
+        description: "同 /sessions · 选择会话继续",
     },
     SlashCommand {
         name: "/continue",
-        description: "open conversations",
+        description: "同 /sessions · 选择会话继续",
     },
     SlashCommand {
         name: "/new",
-        description: "start a blank conversation",
+        description: "新建空白会话，保留历史记录",
     },
     SlashCommand {
         name: "/clear",
-        description: "start a blank conversation",
+        description: "同 /new · 新建空白会话",
     },
 ];
 
@@ -630,6 +640,7 @@ struct ToolDetail {
 }
 
 struct TimelineItem {
+    summary: Option<String>,
     label: String,
     call_id: Option<(String, u64)>,
 }
@@ -1151,6 +1162,7 @@ impl TuiState {
                 restored.history_entries
             ));
             timeline.push(TimelineItem {
+                summary: None,
                 label: "── 历史事实 · 非执行过程重放 ──".to_owned(),
                 call_id: None,
             });
@@ -1168,6 +1180,10 @@ impl TuiState {
                             "结果已保存"
                         };
                         timeline.push(TimelineItem {
+                            summary: Some(format!(
+                                "历史 · {outcome} · #{} · {} · T{}",
+                                tool.call_id, tool.tool_name, tool.turn_id
+                            )),
                             label: format!(
                                 "历史 #{} T{} · {} · {}",
                                 tool.sequence, tool.turn_id, tool.tool_name, outcome
@@ -1191,12 +1207,14 @@ impl TuiState {
                     | RestoredConversationEntry::ToolOutput { .. } => continue,
                     RestoredConversationEntry::SessionBoundary(session_id) => {
                         timeline.push(TimelineItem {
+                            summary: None,
                             label: format!("历史 Session {session_id}"),
                             call_id: None,
                         })
                     }
                     RestoredConversationEntry::CompactionBoundary { sequence } => {
                         timeline.push(TimelineItem {
+                            summary: None,
                             label: format!(
                                 "历史 checkpoint {}",
                                 sequence.map_or_else(
@@ -1307,6 +1325,22 @@ impl TuiState {
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
+                summary: Some(format!(
+                    "恢复 · {}",
+                    match &event {
+                        ThreadRecoveryEvent::TailBytesDiscarded { bytes } =>
+                            format!("清理不完整尾部 · {bytes} bytes"),
+                        ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
+                            interrupted_turn_id,
+                            call_id,
+                            ..
+                        } => format!("结果未知 · 调用 #{call_id} · T{interrupted_turn_id}"),
+                        ThreadRecoveryEvent::InterruptedRecorded {
+                            interrupted_turn_id,
+                            ..
+                        } => format!("会话已中断 · T{interrupted_turn_id}"),
+                    }
+                )),
                 label: format!("本次恢复 · {}", format_recovery_event(&event)),
                 call_id: None,
             });
@@ -1780,7 +1814,16 @@ impl TuiState {
             .filter(|command| command.name.starts_with(&self.input.text))
             .collect::<Vec<_>>();
         suggestions.sort_by_key(|command| command.name != self.input.text);
-        suggestions
+        let mut grouped: Vec<&SlashCommand> = Vec::new();
+        for command in suggestions {
+            if !grouped
+                .iter()
+                .any(|existing| existing.canonical() == command.canonical())
+            {
+                grouped.push(command);
+            }
+        }
+        grouped
     }
 
     fn reset_slash_completion(&mut self) {
@@ -2112,6 +2155,7 @@ impl TuiState {
                 let call_id = trace_call_id(record.event())
                     .map(|call| (record.session_id().as_str().to_owned(), call));
                 self.timeline.push(TimelineItem {
+                    summary: Some(format!("实时 · {}", timeline::summarize(record.event()),)),
                     label: format!("实时 {}", format_trace(&record)),
                     call_id,
                 });
@@ -2304,11 +2348,14 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
     if suggestions.is_empty() {
         return;
     }
-    let height = (suggestions.len() as u16 + 2).min(9).min(input_area.y);
+    let width = input_area.width.min(60);
+    let item_lines = if width >= 42 { 1 } else { 2 };
+    let height = (suggestions.len() as u16 * item_lines + 2)
+        .min(9)
+        .min(input_area.y);
     if height < 3 {
         return;
     }
-    let width = input_area.width.min(52);
     let area = Rect::new(
         input_area.x,
         input_area.y.saturating_sub(height),
@@ -2317,7 +2364,29 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
     );
     let items = suggestions
         .iter()
-        .map(|command| ListItem::new(format!("{:<12} {}", command.name, command.description)))
+        .map(|command| {
+            let available = width.saturating_sub(4);
+            let name_style = Style::default().fg(theme::ACCENT);
+            let description_style = Style::default().fg(theme::MUTED);
+            let lines = if item_lines == 1 {
+                vec![Line::from(vec![
+                    Span::styled(format!("{:<12}", command.name), name_style),
+                    Span::styled(
+                        truncate_columns(command.description, available.saturating_sub(12)),
+                        description_style,
+                    ),
+                ])]
+            } else {
+                vec![
+                    Line::styled(truncate_columns(command.name, available), name_style),
+                    Line::styled(
+                        truncate_columns(command.description, available),
+                        description_style,
+                    ),
+                ]
+            };
+            ListItem::new(lines)
+        })
         .collect::<Vec<_>>();
     let mut list_state = ListState::default().with_selected(Some(
         state
@@ -2345,6 +2414,27 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
         area,
         &mut list_state,
     );
+}
+
+fn truncate_columns(text: &str, width: u16) -> String {
+    if text.width() <= usize::from(width) {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut result = String::new();
+    let mut columns = 0;
+    for ch in text.chars() {
+        let size = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if columns + size > usize::from(width - 1) {
+            break;
+        }
+        result.push(ch);
+        columns += size;
+    }
+    result.push('…');
+    result
 }
 
 fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
@@ -2959,7 +3049,13 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         let items = state
             .timeline
             .iter()
-            .map(|item| ListItem::new(item.label.as_str()))
+            .map(|item| {
+                ListItem::new(timeline::display(
+                    item,
+                    &state.details,
+                    right[0].width.saturating_sub(4),
+                ))
+            })
             .collect::<Vec<_>>();
         state.timeline_list.select(state.selected_timeline);
         frame.render_stateful_widget(
@@ -3028,7 +3124,32 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             detail.output.as_deref().unwrap_or("<pending>")
         )
     } else {
-        "The selected event has no tool body.".to_owned()
+        state
+            .selected_timeline
+            .and_then(|index| state.timeline.get(index))
+            .map_or_else(
+                || "尚未选择记录。".to_owned(),
+                |item| {
+                    if item.summary.is_none() {
+                        format!("记录: {}\n\n此记录没有工具正文。", item.label)
+                    } else {
+                        "此记录没有工具正文。".to_owned()
+                    }
+                },
+            )
+    };
+    let details = if let Some(item) = state
+        .selected_timeline
+        .and_then(|index| state.timeline.get(index))
+        && let Some(summary) = &item.summary
+    {
+        if item.call_id.is_some() {
+            format!("{details}\n\n摘要: {summary}\n完整记录: {}", item.label)
+        } else {
+            format!("{summary}\n完整记录: {}\n\n{details}", item.label)
+        }
+    } else {
+        details
     };
     let wrapped_details = wrap_conversation(&details, right[1].width.saturating_sub(2));
     state.detail_scroll.set_dimensions(
@@ -4588,6 +4709,14 @@ mod tests {
             ("polish-input", 80, 30),
             ("polish-sessions", 100, 32),
             ("polish-sessions-empty", 60, 24),
+            ("p10-syntax-wide", 100, 36),
+            ("p10-syntax-narrow", 40, 36),
+            ("p10-timeline-wide", 150, 36),
+            ("p10-timeline-narrow", 30, 30),
+            ("p10-timeline-detail", 150, 40),
+            ("p10-commands-wide", 80, 24),
+            ("p10-commands-narrow", 24, 24),
+            ("p10-commands-short", 24, 12),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -4605,14 +4734,17 @@ mod tests {
                 ].into();
                 state.timeline = vec![
                     TimelineItem {
+                        summary: None,
                         label: "#041 T2 S2 · call 5 allocated".to_owned(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
+                        summary: None,
                         label: "#042 T2 S2 · list_files started".to_owned(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
+                        summary: None,
                         label: "#043 T2 S2 · call 5 finished · Success".to_owned(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
@@ -4804,6 +4936,58 @@ mod tests {
                     });
                 }
             }
+            if name.starts_with("p10-") {
+                state = TuiState::new(metadata());
+                state.managed_commands = true;
+                state.repository_root = "sample-repository".to_owned();
+                if name.starts_with("p10-syntax") {
+                    state.conversation.push_message(
+                        super::MessagePresentation::Agent,
+                        "Agent",
+                        "## 代码示例\n\n```rust\nfn main() {\n    let message = \"你好，world\";\n    // 保留空行与缩进\n\n    println!(\"{}\", message);\n}\n```\n\n```python\ndef greet(name):\n    # 同一回答可以有多个语言\n    return f\"Hello, {name}\"\n```\n\n```unknown-language\n这里保持普通代码颜色\n```",
+                        super::DeliveryState::Delivered,
+                    );
+                } else if name.starts_with("p10-timeline") {
+                    state.observation_mode = super::ObservationMode::Open;
+                    state.timeline = [
+                        ("实时 · 工具开始 · #7 · 读取文件", Some(7)),
+                        ("实时 · 工具错误 · #7", Some(7)),
+                        ("实时 · 模型仍在处理 · 已达 2000 ms", None),
+                        ("恢复 · 结果未知 · 调用 #8 · T2", None),
+                        ("历史 · 结果已保存 · #3 · read_file · T1", Some(3)),
+                        ("实时 · 问题处理已取消", None),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (summary, call))| TimelineItem {
+                        summary: Some(summary.to_owned()),
+                        label: format!("fixture #{index} · full event scope retained locally"),
+                        call_id: call.map(|call| (state.session_id.clone(), call)),
+                    })
+                    .collect();
+                    state.details.insert(
+                        (state.session_id.clone(), 7),
+                        ToolDetail {
+                            tool_name: "read_file".to_owned(),
+                            arguments: Some("{\"path\":\"missing.rs\"}".to_owned()),
+                            output: Some("FileNotFound".to_owned()),
+                            is_error: true,
+                        },
+                    );
+                    state.details.insert(
+                        (state.session_id.clone(), 3),
+                        ToolDetail {
+                            tool_name: "read_file".to_owned(),
+                            ..ToolDetail::default()
+                        },
+                    );
+                    state.selected_timeline = Some(1);
+                    state.timeline_follow = false;
+                    state.detail_expanded = name == "p10-timeline-detail";
+                } else {
+                    state.input = "/".to_owned().into();
+                }
+            }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
             let rgb = |color, fallback| match color {
@@ -4895,6 +5079,7 @@ mod tests {
         let mut state = state();
         state.timeline = (0..80)
             .map(|n| TimelineItem {
+                summary: None,
                 label: format!("event {n}"),
                 call_id: Some((state.session_id.clone(), 7)),
             })
@@ -5616,6 +5801,7 @@ mod tests {
         state.detail_scroll.jump_to_end();
         state.timeline = (0..8)
             .map(|index| TimelineItem {
+                summary: None,
                 label: format!("event {index}"),
                 call_id: None,
             })
@@ -5973,6 +6159,7 @@ mod tests {
             },
         );
         state.timeline.push(TimelineItem {
+            summary: None,
             label: "tool finished".to_owned(),
             call_id: Some((state.session_id.clone(), call_id)),
         });
@@ -6006,6 +6193,7 @@ mod tests {
             },
         );
         state.timeline.push(TimelineItem {
+            summary: None,
             label: "tool finished".to_owned(),
             call_id: Some((state.session_id.clone(), 7)),
         });
@@ -6402,7 +6590,7 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions", "/session"]
+            vec!["/sessions"]
         );
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
@@ -6412,7 +6600,7 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::Continue
         ));
-        assert_eq!(state.input.text, "/session");
+        assert_eq!(state.input.text, "/sessions");
 
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -6439,6 +6627,47 @@ mod tests {
         assert!(rendered.contains("命"));
         assert!(rendered.contains("/new"));
         assert_eq!(state.slash_suggestions().len(), 1);
+    }
+
+    #[test]
+    fn slash_menu_groups_aliases_but_keeps_typed_aliases_and_chinese_guidance() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/".to_owned().into();
+        assert_eq!(
+            state
+                .slash_suggestions()
+                .iter()
+                .map(|command| command.name)
+                .collect::<Vec<_>>(),
+            vec!["/sessions", "/new"]
+        );
+        for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
+            state.input = alias.to_owned().into();
+            assert_eq!(state.slash_suggestions()[0].name, alias);
+        }
+        state.input = "/r".to_owned().into();
+        assert_eq!(state.slash_suggestions()[0].name, "/resume");
+        for width in [24, 40, 80] {
+            state.input = "/".to_owned().into();
+            state.reset_slash_completion();
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let rendered = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(rendered.contains("查") && rendered.contains("新"));
+            assert!(!rendered.contains("open conversations"));
+            assert!(matches!(
+                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                UiAction::Continue
+            ));
+            assert_eq!(state.input.text, "/sessions");
+        }
     }
 
     #[test]

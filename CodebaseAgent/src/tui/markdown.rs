@@ -2,6 +2,10 @@
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
+use std::sync::LazyLock;
+use syntect::easy::HighlightLines;
+use syntect::highlighting::{FontStyle, ThemeSet};
+use syntect::parsing::SyntaxSet;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme;
@@ -295,6 +299,56 @@ fn render_plain_cell(value: &str, width: usize) -> Vec<String> {
     rows
 }
 
+// Color the existing logical glyphs before wrapping. Their source positions and
+// container decoration stay untouched; parser state lives only within this block.
+fn highlight_code(lines: &mut [LogicalLine], language: &str) {
+    static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+    static THEMES: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
+    let Some(syntax) = SYNTAXES.find_syntax_by_token(language) else {
+        return;
+    };
+    let Some(theme) = THEMES.themes.get("base16-ocean.dark") else {
+        return;
+    };
+    let mut highlighter = HighlightLines::new(syntax, theme);
+    for line in lines {
+        let mut text = line
+            .glyphs
+            .iter()
+            .map(|glyph| glyph.character)
+            .collect::<String>();
+        text.push('\n');
+        let Ok(tokens) = highlighter.highlight_line(&text, &SYNTAXES) else {
+            // A malformed/incomplete snapshot remains readable in plain color.
+            return;
+        };
+        let mut glyphs = line.glyphs.iter_mut();
+        for (token_style, token) in tokens {
+            let mut style = Style::default()
+                .fg(Color::Rgb(
+                    token_style.foreground.r,
+                    token_style.foreground.g,
+                    token_style.foreground.b,
+                ))
+                .bg(theme::COMPOSER);
+            for (font, modifier) in [
+                (FontStyle::BOLD, Modifier::BOLD),
+                (FontStyle::ITALIC, Modifier::ITALIC),
+                (FontStyle::UNDERLINE, Modifier::UNDERLINED),
+            ] {
+                if token_style.font_style.contains(font) {
+                    style = style.add_modifier(modifier);
+                }
+            }
+            for _ in token.chars() {
+                if let Some(glyph) = glyphs.next() {
+                    glyph.style = style;
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
     if width == 0 {
         return Vec::new();
@@ -305,6 +359,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
     let mut quote_depth = 0;
     let mut item_prefix = String::new();
     let mut code = false;
+    let mut code_block = None::<(usize, String)>;
     let mut links = Vec::<(String, usize)>::new();
     let mut literal_depth = 0usize;
     let muted = Style::default().fg(theme::MUTED);
@@ -434,12 +489,16 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                 };
                 builder.text(&format!("┌ {language}"), muted, range.start, false);
                 builder.boundary(range.start);
+                code_block = Some((builder.lines.len(), language.to_owned()));
                 code = true;
                 update_prefix(&mut builder, quote_depth, &item_prefix, code);
                 styles.push(code_style);
             }
             Event::End(TagEnd::CodeBlock) => {
                 builder.boundary(range.end);
+                if let Some((start, language)) = code_block.take() {
+                    highlight_code(&mut builder.lines[start..], &language);
+                }
                 builder.fill = None;
                 code = false;
                 styles.pop();
@@ -531,6 +590,9 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         }
     }
     builder.boundary(source.len());
+    if let Some((start, language)) = code_block {
+        highlight_code(&mut builder.lines[start..], &language);
+    }
     while builder
         .lines
         .last()
@@ -660,6 +722,127 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn foreground_at(lines: &[MarkdownLine], needle: &str) -> Option<Color> {
+        for line in lines {
+            let value = text(std::slice::from_ref(line));
+            if let Some(mut offset) = value.find(needle) {
+                for span in &line.spans {
+                    if offset < span.content.len() {
+                        return span.style.fg;
+                    }
+                    offset -= span.content.len();
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn fenced_code_highlights_tokens_and_keeps_multiline_parser_state() {
+        for language in ["rust", "rs", "Rust"] {
+            let source = format!(
+                "```{language}\nlet message = \"hello\";\n/* comment\ncontinued */\nlet count = 42;\n``` "
+            );
+            let lines = render(&source, 60);
+            assert_ne!(foreground_at(&lines, "let"), foreground_at(&lines, "hello"));
+            assert_ne!(
+                foreground_at(&lines, "hello"),
+                foreground_at(&lines, "comment")
+            );
+            assert_eq!(
+                foreground_at(&lines, "comment"),
+                foreground_at(&lines, "continued")
+            );
+            assert_eq!(
+                foreground_at(&lines, "let"),
+                foreground_at(&lines, "let count")
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_and_unspecified_code_keep_plain_color_and_inline_code_is_plain() {
+        for fence in ["```", "```unrecognized-language"] {
+            let source = format!("{fence}\nlet message = \"hello\";\n```");
+            let lines = render(&source, 60);
+            assert_eq!(
+                foreground_at(&lines, "let"),
+                Some(Color::Rgb(188, 218, 199))
+            );
+            assert_eq!(foreground_at(&lines, "hello"), foreground_at(&lines, "let"));
+        }
+        assert_eq!(
+            foreground_at(&render("`let message`", 60), "let"),
+            Some(Color::Rgb(188, 218, 199))
+        );
+    }
+
+    #[test]
+    fn common_fence_languages_highlight_without_leaking_state_between_blocks() {
+        for (language, code, first, second) in [
+            (
+                "python",
+                "def main():\n    return \"hello\"",
+                "def",
+                "hello",
+            ),
+            ("js", "const message = \"hello\";", "const", "hello"),
+            ("json", "{\"message\": 42}", "message", "42"),
+            ("sh", "echo \"hello\" # comment", "hello", "comment"),
+            ("cpp", "int count = 42; // comment", "int", "comment"),
+        ] {
+            let lines = render(&format!("```{language}\n{code}\n```"), 60);
+            let first_style = foreground_at(&lines, first).unwrap();
+            let second_style = foreground_at(&lines, second).unwrap();
+            assert_ne!(first_style, second_style, "{language}");
+        }
+        let lines = render(
+            "```rust\n/* unfinished comment\n```\n\n```rust\nlet count = 42;\n```",
+            60,
+        );
+        assert_ne!(
+            foreground_at(&lines, "unfinished"),
+            foreground_at(&lines, "let")
+        );
+        let incomplete = render("```rust\nlet message = \"hello", 60);
+        assert_ne!(
+            foreground_at(&incomplete, "let"),
+            foreground_at(&incomplete, "hello")
+        );
+    }
+
+    #[test]
+    fn highlighted_nested_code_preserves_unicode_wrapping_background_and_anchors() {
+        let source = "> - example\n>\n>   ```rust\n>   let message = \"中文🙂中文🙂\";\n>\n>   // comment\n>   ```";
+        let lines = render(source, 18);
+        assert!(lines.windows(2).all(|pair| pair[0].byte <= pair[1].byte));
+        for line in &lines {
+            assert!(source.is_char_boundary(line.byte));
+            assert!(text(std::slice::from_ref(line)).width() <= 18);
+        }
+        let body: Vec<_> = lines
+            .iter()
+            .filter(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| span.style.bg == Some(theme::COMPOSER))
+            })
+            .collect();
+        assert!(body.iter().all(|line| {
+            line.spans
+                .iter()
+                .all(|span| span.style.bg == Some(theme::COMPOSER))
+        }));
+        let plain = source.replace("```rust", "```none");
+        let plain_lines = render(&plain, 18);
+        // Fence labels have equal width; highlighted body retains the same source rows.
+        assert_eq!(
+            lines.iter().map(|line| line.byte).collect::<Vec<_>>(),
+            plain_lines.iter().map(|line| line.byte).collect::<Vec<_>>()
+        );
+        assert_ne!(foreground_at(&lines, "let"), foreground_at(&lines, "中文"));
     }
 
     #[test]
