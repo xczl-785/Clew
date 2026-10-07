@@ -82,3 +82,25 @@ timeline初始化为空，只加入此次open的recovery_events。当前[界面�
 ### 对本任务的启示
 
 源码支持将恢复事实展示与运行诊断分开，不能据此直接采用Codex的存储格式、启用方式或失败策略。P6先复用现有Call/Output改善人可见展示；更完整的运行Trace进入Deferred，待具体诊断需求出现后定义事件集合、顺序、失败语义与保留策略。没有记录的旧过程无法事后补回，诊断信息不回流模型History、不重放工具。
+
+## P7库选型与流式兼容核对（2026-10-07）
+
+用户要求核查通用三方方案，并提前明确未来流式渲染的耦合；本轮只读研究与任务计划记录，未引入依赖、未改产品代码。
+
+### 第三方方案
+
+- [pulldown-cmark项目说明](https://github.com/pulldown-cmark/pulldown-cmark)及[OffsetIter API](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/struct.OffsetIter.html)：CommonMark解析与显示分离，`into_offset_iter()`提供Event和原文Range。可保留本工程原文阅读锚点；它本身不是Ratatui控件，也不是追加网络数据的增量解析协议。当前API文档版本0.13.4。
+- [tui-markdown API](https://docs.rs/tui-markdown/latest/tui_markdown/)及[crate说明](https://docs.rs/crate/tui-markdown/latest)：0.3.10可从Markdown生成Ratatui Text，支持样式定制及可选syntect高亮；依赖pulldown-cmark ^0.13、ratatui-core ^0.1，与本工程Ratatui 0.30系列的依赖线相符，但尚未做工程接入编译。项目说明仍称实验性Proof of Concept。公开转换结果为Text，未提供本工程需要的原文Range或流式生命周期接口，因此不能仅接入`from_str`就宣称阅读锚点与流式兼容完成。
+- 推荐以pulldown-cmark承担语法解析，本工程只维护有源位置的薄显示投影、换行、样式和视口；tui-markdown作为可行渲染候选及外观参考，不复制其代码。具体依赖版本、语法覆盖和编译适配在实施时验证，不把本轮推荐写成已实现能力。
+
+### 当前源码的耦合点
+
+- `src/model/deepseek.rs::sample_with_usage`已经使用`exec_chat_stream`，但忽略Chunk等中间事件，仅在End时聚合内容并返回完整ModelSample；传输流式不等于UI流式。
+- `src/tui.rs`以`Vec<String>`保存对话，角色从字符串首行推断，`finish_turn`追加完整回答。`ConversationLayoutCache`仅按entry_count与width重建；同一条消息内容增长但数量不变时，不会使布局失效。
+- P7需要让渲染输入明确消息身份、原文、内容版本、内容类型及交付状态；消息版本变化与宽度变化都可使对应布局重算。阅读锚点仍指向消息身份和原文UTF-8位置，不指向修饰后的显示行。
+
+### Codex对照与边界
+
+本地Codex仍为`f3c3fe7ebbb18ac70e77e65322c4d33e4c113f85`，只读查看 `codex-rs/tui/src/markdown_stream.rs`、`streaming/controller.rs`和`tui/Cargo.toml`：使用pulldown-cmark；原文累积、渲染与流式控制分开。collector以换行作为提交源文本的更新边界，controller区分稳定区域与可变尾部，并对表格保留可变尾部；最终从完整原文重渲染。换行不是所有Markdown结构都永久稳定的证明，表格、Setext标题、后置引用等需要跨片段上下文。
+
+本工程可借鉴原文与显示分离、活动消息更新和完成后统一渲染的边界，不复制其滚屏动画队列或完整流式控制器。未来初版可按合并后的更新重渲染当前活动回答，历史回答继续缓存；确认正确性与实际成本后再选择稳定前缀优化。
