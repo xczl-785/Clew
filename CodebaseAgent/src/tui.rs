@@ -2266,7 +2266,8 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area(),
     );
     let help_lines = help_height(frame.area().height);
-    let status_lines = 1;
+    // A terminal cell is the smallest vertical gap available to this TUI.
+    let status_lines = if frame.area().height >= 16 { 2 } else { 1 };
     let input_lines = if state.running {
         1
     } else {
@@ -3771,7 +3772,10 @@ mod tests {
         assert_eq!(state.metadata_toggle.y, panel.y + 1);
         assert_eq!(state.regions.timeline.bottom(), panel.bottom());
         assert_eq!(buffer[(panel.x, panel.bottom())].symbol(), " ");
-        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), "就");
+        assert_eq!(buffer[(2, state.input_region.y - 2)].symbol(), "就");
+        for x in 2..148 {
+            assert_eq!(buffer[(x, state.input_region.y - 1)].symbol(), " ");
+        }
     }
 
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
@@ -3781,7 +3785,7 @@ mod tests {
         let mut text = String::new();
         let mut x = 0;
         while x < width {
-            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol();
+            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 2)].symbol();
             text.push_str(symbol);
             x += symbol.width().max(1) as u16;
         }
@@ -5164,14 +5168,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 6);
+        assert_eq!(state.regions.detail.height, 5);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 6);
+        assert_eq!(state.regions.timeline.height, 5);
     }
 
     #[test]
