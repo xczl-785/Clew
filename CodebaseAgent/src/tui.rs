@@ -43,6 +43,10 @@ mod theme {
     pub const SELECTED: Color = Color::Rgb(27, 43, 53);
 }
 
+mod conversation;
+mod markdown;
+use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
+
 pub struct ChannelObserver(UnboundedSender<RunObservation>);
 
 impl RunObserver for ChannelObserver {
@@ -704,11 +708,17 @@ struct ContextGauge {
 
 #[derive(Default)]
 struct ConversationLayoutCache {
-    entry_count: usize,
     width: u16,
     lines: Vec<ConversationLine>,
     anchor: Option<ConversationPosition>,
     projected_offset: usize,
+    messages: Vec<CachedMessageLayout>,
+}
+
+struct CachedMessageLayout {
+    id: usize,
+    revision: u64,
+    lines: Vec<ConversationLine>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -717,10 +727,12 @@ struct ConversationPosition {
     byte: usize,
 }
 
+#[derive(Clone)]
 struct ConversationLine {
     text: String,
     position: ConversationPosition,
     presentation: MessagePresentation,
+    spans: Vec<Span<'static>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1074,7 +1086,8 @@ struct TuiState {
     session_id: String,
     repository_root: String,
     input: InputEditor,
-    conversation: Vec<String>,
+    conversation: Conversation,
+    active_answer: Option<usize>,
     conversation_layout: ConversationLayoutCache,
     timeline: Vec<TimelineItem>,
     details: BTreeMap<(String, u64), ToolDetail>,
@@ -1128,7 +1141,7 @@ impl TuiState {
     }
 
     fn new(metadata: TuiMetadata) -> Self {
-        let mut conversation = Vec::new();
+        let mut conversation = Conversation::default();
         let mut timeline = Vec::new();
         let mut details = BTreeMap::new();
         if let Some(restored) = &metadata.restored_session {
@@ -1195,6 +1208,35 @@ impl TuiState {
                     }
                     _ => {}
                 }
+                match entry {
+                    RestoredConversationEntry::UserMessage(content) => {
+                        conversation.push_message(
+                            MessagePresentation::User,
+                            "You (recovered)",
+                            content,
+                            DeliveryState::Delivered,
+                        );
+                        continue;
+                    }
+                    RestoredConversationEntry::AssistantMessage { content, delivered } => {
+                        conversation.push_message(
+                            MessagePresentation::Agent,
+                            if *delivered {
+                                "Agent (recovered)"
+                            } else {
+                                "Agent (not delivered; recovered for audit)"
+                            },
+                            content,
+                            if *delivered {
+                                DeliveryState::Delivered
+                            } else {
+                                DeliveryState::Audit
+                            },
+                        );
+                        continue;
+                    }
+                    _ => {}
+                }
                 conversation.push(match entry {
                     RestoredConversationEntry::SessionBoundary(session_id) => format!("---------------- Session {session_id} ----------------"),
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
@@ -1225,6 +1267,7 @@ impl TuiState {
             repository_root: metadata.repository_root,
             input: InputEditor::default(),
             conversation,
+            active_answer: None,
             conversation_layout: ConversationLayoutCache::default(),
             timeline,
             details,
@@ -1814,21 +1857,51 @@ impl TuiState {
     }
 
     fn begin_turn(&mut self, question: String) {
+        self.active_answer = None;
         self.activity = RunActivity {
             phase: RunPhase::Processing("运行中"),
             ..RunActivity::default()
         };
-        self.conversation.push(format!("You\n{question}"));
+        self.conversation.push_message(
+            MessagePresentation::User,
+            "You",
+            &question,
+            DeliveryState::Delivered,
+        );
         self.running = true;
         self.status = "running".to_owned();
     }
 
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
+        let active_answer = self.active_answer.take();
+        if result.is_err()
+            && let Some(id) = active_answer
+        {
+            let body = self
+                .conversation
+                .messages
+                .iter()
+                .find(|message| message.id == id)
+                .map(|message| message.source[message.body_start..].to_owned());
+            if let Some(body) = body {
+                self.conversation
+                    .replace_body(id, &body, DeliveryState::Audit);
+            }
+        }
         match result {
             Ok(answer) => {
                 self.activity.finish(RunPhase::Completed);
-                self.conversation
-                    .push(format!("Agent\n{}", answer.content()));
+                if !active_answer.is_some_and(|id| {
+                    self.conversation
+                        .replace_body(id, answer.content(), DeliveryState::Delivered)
+                }) {
+                    self.conversation.push_message(
+                        MessagePresentation::Agent,
+                        "Agent",
+                        answer.content(),
+                        DeliveryState::Delivered,
+                    );
+                }
                 self.status = "completed; enter another question".to_owned();
             }
             Err(TurnError::Cancelled) => {
@@ -1848,6 +1921,25 @@ impl TuiState {
             && gauge.phase == ContextGaugePhase::Compacting
         {
             gauge.phase = context_phase(gauge.tokens, gauge.threshold_tokens);
+        }
+    }
+
+    /// Display-only entry point for a later scoped content observer; no provider is wired here.
+    #[allow(dead_code)]
+    fn show_answer_preview(&mut self, source_snapshot: &str) {
+        if !self.running {
+            return;
+        }
+        if let Some(id) = self.active_answer {
+            self.conversation
+                .replace_body(id, source_snapshot, DeliveryState::Preview);
+        } else {
+            self.active_answer = Some(self.conversation.push_message(
+                MessagePresentation::Agent,
+                "Agent",
+                source_snapshot,
+                DeliveryState::Preview,
+            ));
         }
     }
 
@@ -2381,9 +2473,8 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             theme::ERROR
         } else if state.activity.cancellation_requested
             || matches!(state.activity.phase, RunPhase::Cancelled)
+            || (state.running && !state.activity.terminal())
         {
-            theme::WARNING
-        } else if state.running && !state.activity.terminal() {
             theme::WARNING
         } else {
             theme::SUCCESS
@@ -2470,89 +2561,141 @@ fn format_tokens(tokens: u64) -> String {
     }
 }
 
+#[cfg(test)]
 fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
+    let conversation = Conversation::from(entries.to_vec());
     let mut lines = Vec::new();
-    for (entry, text) in entries.iter().enumerate() {
-        let first = text.split('\n').next().unwrap_or("");
-        let presentation = if first.starts_with("You") {
-            MessagePresentation::User
-        } else if first.starts_with("Agent") {
-            MessagePresentation::Agent
-        } else if first == "Error" {
-            MessagePresentation::Error
-        } else if first == "System" {
-            MessagePresentation::System
-        } else if first.starts_with("----------------") {
-            MessagePresentation::Checkpoint
-        } else {
-            MessagePresentation::Plain
-        };
-        let width = if matches!(
-            presentation,
-            MessagePresentation::User | MessagePresentation::Error
-        ) {
-            width.saturating_sub(2).max(1)
-        } else {
-            width
-        };
-        let mut byte = 0;
-        for logical_line in text.split('\n') {
-            let mut start = 0;
-            let mut columns = 0;
-            for (index, character) in logical_line.char_indices() {
-                let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
-                if index > start && columns + character_width > usize::from(width) {
-                    lines.push(ConversationLine {
-                        text: logical_line[start..index].to_owned(),
-                        position: ConversationPosition {
-                            entry,
-                            byte: byte + start,
-                        },
-                        presentation,
-                    });
-                    start = index;
-                    columns = 0;
-                }
-                columns += character_width;
-            }
-            lines.push(ConversationLine {
-                text: logical_line[start..].to_owned(),
-                position: ConversationPosition {
-                    entry,
-                    byte: byte + start,
-                },
-                presentation,
-            });
-            if byte == 0
-                && matches!(
-                    presentation,
-                    MessagePresentation::User
-                        | MessagePresentation::Agent
-                        | MessagePresentation::Error
-                        | MessagePresentation::System
-                )
-            {
-                lines.push(ConversationLine {
-                    text: String::new(),
-                    position: ConversationPosition {
-                        entry,
-                        byte: logical_line.len(),
-                    },
-                    presentation,
-                });
-            }
-            byte += logical_line.len() + 1;
-        }
-        if entry + 1 < entries.len() {
+    for message in &conversation.messages {
+        lines.extend(message_lines(message, width));
+        if message.id + 1 < entries.len() {
             lines.push(ConversationLine {
                 text: String::new(),
+                spans: Vec::new(),
                 position: ConversationPosition {
-                    entry,
-                    byte: text.len() + 1,
+                    entry: message.id,
+                    byte: message.source.len() + 1,
                 },
                 presentation: MessagePresentation::Plain,
             });
         }
+    }
+    lines
+}
+
+fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> {
+    let mut lines = Vec::new();
+    let entry = message.id;
+    let text = &message.source;
+    let presentation = message.presentation;
+    if matches!(message.format, ContentFormat::Markdown)
+        && text[..message.body_start].ends_with('\n')
+    {
+        let label = text[..message.body_start].trim_end_matches('\n');
+        let displayed_label = match message.delivery {
+            DeliveryState::Preview => format!("{label} (生成中 · 未交付)"),
+            DeliveryState::Audit if !label.contains("not delivered") => format!("{label} (未交付)"),
+            _ => label.to_owned(),
+        };
+        let mut label_message = DisplayMessage {
+            id: entry,
+            revision: message.revision,
+            source: displayed_label,
+            presentation,
+            body_start: label.len(),
+            delivery: message.delivery,
+            format: ContentFormat::Plain,
+        };
+        label_message.presentation = MessagePresentation::Plain;
+        let mut label_lines = message_lines(&label_message, width);
+        for line in &mut label_lines {
+            line.presentation = presentation;
+            line.position.byte = line.position.byte.min(label.len());
+        }
+        lines.extend(label_lines);
+        lines.push(ConversationLine {
+            text: String::new(),
+            spans: Vec::new(),
+            position: ConversationPosition {
+                entry,
+                byte: label.len(),
+            },
+            presentation,
+        });
+        for line in markdown::render(&text[message.body_start..], width) {
+            lines.push(ConversationLine {
+                text: line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect(),
+                position: ConversationPosition {
+                    entry,
+                    byte: message.body_start + line.byte,
+                },
+                presentation,
+                spans: line.spans,
+            });
+        }
+        return lines;
+    }
+    let width = if matches!(
+        presentation,
+        MessagePresentation::User | MessagePresentation::Error
+    ) {
+        width.saturating_sub(2).max(1)
+    } else {
+        width
+    };
+    let mut byte = 0;
+    for logical_line in text.split('\n') {
+        let mut start = 0;
+        let mut columns = 0;
+        for (index, character) in logical_line.char_indices() {
+            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+            if index > start && columns + character_width > usize::from(width) {
+                lines.push(ConversationLine {
+                    spans: Vec::new(),
+                    text: logical_line[start..index].to_owned(),
+                    position: ConversationPosition {
+                        entry,
+                        byte: byte + start,
+                    },
+                    presentation,
+                });
+                start = index;
+                columns = 0;
+            }
+            columns += character_width;
+        }
+        lines.push(ConversationLine {
+            spans: Vec::new(),
+            text: logical_line[start..].to_owned(),
+            position: ConversationPosition {
+                entry,
+                byte: byte + start,
+            },
+            presentation,
+        });
+        if byte == 0
+            && matches!(
+                presentation,
+                MessagePresentation::User
+                    | MessagePresentation::Agent
+                    | MessagePresentation::Error
+                    | MessagePresentation::System
+            )
+        {
+            lines.push(ConversationLine {
+                spans: Vec::new(),
+                text: String::new(),
+                position: ConversationPosition {
+                    entry,
+                    byte: logical_line.len(),
+                },
+                presentation,
+            });
+        }
+        byte += logical_line.len() + 1;
     }
     lines
 }
@@ -2571,14 +2714,61 @@ fn update_conversation_viewport(state: &mut TuiState) {
         if viewport.offset != cache.projected_offset || cache.anchor.is_none() {
             cache.anchor = cache.lines.get(viewport.offset).map(|line| line.position);
         }
-        state.conversation_unread = state
-            .conversation_unread
-            .saturating_add(state.conversation.len().saturating_sub(cache.entry_count));
+        state.conversation_unread = state.conversation_unread.saturating_add(
+            state
+                .conversation
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(index, message)| {
+                    cache.messages.get(*index).is_none_or(|cached| {
+                        cached.id != message.id || cached.revision != message.revision
+                    })
+                })
+                .count(),
+        );
     }
     let content_width = conversation.width - 4;
-    if cache.entry_count != state.conversation.len() || cache.width != content_width {
-        cache.lines = conversation_lines(&state.conversation, content_width);
-        cache.entry_count = state.conversation.len();
+    let changed = cache.messages.len() != state.conversation.len()
+        || cache
+            .messages
+            .iter()
+            .zip(&state.conversation.messages)
+            .any(|(cached, message)| {
+                cached.id != message.id || cached.revision != message.revision
+            });
+    if changed || cache.width != content_width {
+        let previous = std::mem::take(&mut cache.messages);
+        let width_changed = cache.width != content_width;
+        cache.lines.clear();
+        for (index, message) in state.conversation.messages.iter().enumerate() {
+            let lines = if !width_changed {
+                previous
+                    .get(index)
+                    .filter(|cached| cached.id == message.id && cached.revision == message.revision)
+                    .map(|cached| cached.lines.clone())
+            } else {
+                None
+            }
+            .unwrap_or_else(|| message_lines(message, content_width));
+            cache.lines.extend(lines.iter().cloned());
+            cache.messages.push(CachedMessageLayout {
+                id: message.id,
+                revision: message.revision,
+                lines,
+            });
+            if index + 1 < state.conversation.len() {
+                cache.lines.push(ConversationLine {
+                    text: String::new(),
+                    spans: Vec::new(),
+                    position: ConversationPosition {
+                        entry: message.id,
+                        byte: message.source.len() + 1,
+                    },
+                    presentation: MessagePresentation::Plain,
+                });
+            }
+        }
         cache.width = content_width;
     }
     viewport.set_dimensions(cache.lines.len(), usize::from(conversation.height - 2));
@@ -2790,6 +2980,9 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
 }
 
 fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
+    if !line.spans.is_empty() {
+        return Line::from(line.spans.clone());
+    }
     let label = line.position.byte == 0;
     let color = match line.presentation {
         MessagePresentation::Error => theme::ERROR,
@@ -3787,6 +3980,293 @@ mod tests {
     }
 
     #[test]
+    fn markdown_answer_renders_semantics_without_changing_source() {
+        let original =
+            "Agent\n# 标题\n\n中文 **重点** 与 `code`。\n\n- 列表\n\n```rust\n  fn main() {}\n```"
+                .to_owned();
+        let messages = vec![original.clone()];
+        let lines = super::conversation_lines(&messages, 50);
+        let text = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("重点") && text.contains("fn main()"));
+        assert!(!text.contains("**重点**"));
+        assert!(!text.contains("```"));
+        assert_eq!(messages[0], original);
+    }
+
+    #[test]
+    fn same_message_content_growth_invalidates_layout_without_appending_an_entry() {
+        let mut state = state();
+        state.conversation.push("Agent\nfirst".to_owned());
+        render_at(&mut state, 80, 24);
+        assert!(state.conversation.replace_body(
+            0,
+            "first\n\nNEW CONTENT 中文",
+            super::DeliveryState::Delivered
+        ));
+        render_at(&mut state, 80, 24);
+        assert_eq!(state.conversation.len(), 1);
+        assert!(
+            state
+                .conversation_layout
+                .lines
+                .iter()
+                .any(|line| line.text.contains("NEW CONTENT"))
+        );
+    }
+
+    #[test]
+    fn snapshot_updates_finalize_in_one_slot_and_match_one_shot_rendering() {
+        let source = "# 中文标题\n\n**重点** [链接](https://example.test)\n\n```rust\n  fn main() {\n    run();\n  }\n```";
+        let mut growing = state();
+        let id = growing.conversation.push_message(
+            super::MessagePresentation::Agent,
+            "Agent",
+            "",
+            super::DeliveryState::Preview,
+        );
+        for end in source
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain([source.len()])
+        {
+            growing
+                .conversation
+                .replace_body(id, &source[..end], super::DeliveryState::Preview);
+            render_at(&mut growing, 40, 24);
+            assert_eq!(growing.conversation.len(), 1);
+            assert!(
+                growing
+                    .conversation_layout
+                    .lines
+                    .iter()
+                    .any(|line| line.text.contains("未交付"))
+            );
+            assert!(
+                growing
+                    .conversation_layout
+                    .lines
+                    .windows(2)
+                    .all(|pair| pair[0].position <= pair[1].position)
+            );
+        }
+        assert!(
+            growing
+                .conversation
+                .replace_body(id, source, super::DeliveryState::Delivered)
+        );
+        let revision = growing.conversation.messages[0].revision;
+        assert!(
+            growing
+                .conversation
+                .replace_body(id, source, super::DeliveryState::Delivered)
+        );
+        assert_eq!(growing.conversation.messages[0].revision, revision);
+        let mut once = state();
+        once.conversation.push_message(
+            super::MessagePresentation::Agent,
+            "Agent",
+            source,
+            super::DeliveryState::Delivered,
+        );
+        for width in [40, 80, 150] {
+            render_at(&mut growing, width, 30);
+            render_at(&mut once, width, 30);
+            assert_eq!(growing.conversation.len(), 1);
+            let text = |state: &TuiState| {
+                state
+                    .conversation_layout
+                    .lines
+                    .iter()
+                    .map(|line| (line.text.clone(), line.spans.clone(), line.position))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(text(&growing), text(&once));
+        }
+        assert_eq!(
+            &growing.conversation.messages[0].source,
+            &format!("Agent\n{source}")
+        );
+        growing.conversation.clear();
+        let new = growing.conversation.push_message(
+            super::MessagePresentation::Agent,
+            "Agent",
+            "new",
+            super::DeliveryState::Preview,
+        );
+        assert_ne!(new, id);
+        assert!(!growing.conversation.replace_body(
+            id,
+            "late old update",
+            super::DeliveryState::Preview
+        ));
+    }
+
+    #[test]
+    fn markdown_reflow_and_active_updates_preserve_historical_reading_anchor() {
+        let mut state = state();
+        let original = format!("# 报告\n\n{}", (0..60).map(|number| format!("段落 {number} **中文重点** 与 `code` 和很长的原文内容，需要在窄窗口重新换行。\n\n")).collect::<String>());
+        let old = state.conversation.push_message(
+            super::MessagePresentation::Agent,
+            "Agent",
+            &original,
+            super::DeliveryState::Delivered,
+        );
+        let active = state.conversation.push_message(
+            super::MessagePresentation::Agent,
+            "Agent",
+            "```rust\n  partial",
+            super::DeliveryState::Preview,
+        );
+        render_at(&mut state, 100, 24);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(15);
+        render_at(&mut state, 100, 24);
+        let anchor = state.conversation_layout.anchor.unwrap();
+        assert_eq!(anchor.entry, old);
+        for (width, body) in [
+            (40, "```rust\n  fn main()"),
+            (150, "```rust\n  fn main() {}\n```"),
+            (100, "# Finished\n\n**done**"),
+        ] {
+            state
+                .conversation
+                .replace_body(active, body, super::DeliveryState::Preview);
+            render_at(&mut state, width, 24);
+            assert_eq!(state.conversation_layout.anchor, Some(anchor));
+            let line = &state.conversation_layout.lines[state.conversation_scroll.offset];
+            assert_eq!(line.position.entry, old);
+            assert!(line.position <= anchor);
+            assert!(state.conversation[old].is_char_boundary(anchor.byte));
+        }
+        assert_eq!(state.conversation_unread, 3);
+        assert_eq!(
+            state.conversation.messages[0].source,
+            format!("Agent\n{original}")
+        );
+        state.conversation_scroll.jump_to_end();
+        render_at(&mut state, 40, 24);
+        assert_eq!(state.conversation_unread, 0);
+        assert!(state.conversation_scroll.follows_tail());
+    }
+
+    #[test]
+    fn only_answer_bodies_use_markdown_including_restored_answers() {
+        let mut metadata = metadata();
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 2,
+            context: None,
+            conversation: vec![
+                RestoredConversationEntry::UserMessage("**literal question**".to_owned()),
+                RestoredConversationEntry::AssistantMessage {
+                    content: "# Recovered\n\n**answer**".to_owned(),
+                    delivered: true,
+                },
+            ],
+        });
+        let mut state = TuiState::new(metadata);
+        state
+            .conversation
+            .push("Error\n**literal error**".to_owned());
+        render_at(&mut state, 100, 30);
+        let text = state
+            .conversation_layout
+            .lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("**literal question**") && text.contains("**literal error**"));
+        assert!(text.contains("Recovered") && text.contains("answer"));
+        assert!(!text.contains("# Recovered") && !text.contains("**answer**"));
+        assert!(
+            state
+                .conversation
+                .join("\n")
+                .contains("# Recovered\n\n**answer**")
+        );
+    }
+
+    #[test]
+    fn display_preview_stops_on_cancel_without_becoming_a_delivered_answer() {
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.show_answer_preview("**partial**");
+        let preview = state.active_answer.unwrap();
+        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        assert!(state.active_answer.is_none());
+        let message = state
+            .conversation
+            .messages
+            .iter()
+            .find(|message| message.id == preview)
+            .unwrap();
+        assert_eq!(message.delivery, super::DeliveryState::Audit);
+        let source = message.source.clone();
+        state.show_answer_preview("late ignored");
+        assert_eq!(state.conversation[preview], source);
+        render_at(&mut state, 80, 24);
+        assert!(
+            state
+                .conversation_layout
+                .lines
+                .iter()
+                .any(|line| line.text.contains("未交付"))
+        );
+        assert!(
+            !state
+                .conversation_layout
+                .lines
+                .iter()
+                .any(|line| line.text.contains("生成中"))
+        );
+    }
+
+    #[tokio::test]
+    async fn successful_turn_replaces_preview_with_authoritative_final_text_once() {
+        struct Model;
+        impl codebase_agent::Model for Model {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(codebase_agent::ModelResponse::final_text(
+                    "**canonical final**",
+                ))
+            }
+        }
+        let mut state = state();
+        state.begin_turn("question".to_owned());
+        state.show_answer_preview("provisional");
+        let preview = state.active_answer.unwrap();
+        state.show_answer_preview("provisional changed");
+        assert_eq!(state.conversation.len(), 2);
+        let mut agent = codebase_agent::Agent::new(
+            Model,
+            codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
+            codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+        );
+        let result = agent.run_turn("question").await;
+        state.finish_turn(result);
+        assert_eq!(state.conversation.len(), 2);
+        assert!(state.active_answer.is_none());
+        assert_eq!(state.conversation[preview], "Agent\n**canonical final**");
+        assert_eq!(
+            state.conversation.messages[1].delivery,
+            super::DeliveryState::Delivered
+        );
+        state.show_answer_preview("late ignored");
+        assert_eq!(state.conversation[preview], "Agent\n**canonical final**");
+        state.begin_turn("next".to_owned());
+        state.show_answer_preview("new attempt preview");
+        assert_ne!(state.active_answer, Some(preview));
+        assert_eq!(state.conversation[preview], "Agent\n**canonical final**");
+    }
+
+    #[test]
     fn role_spacing_and_rails_keep_source_positions_and_column_budget() {
         use unicode_width::UnicodeWidthStr;
         let messages = vec![
@@ -3862,6 +4342,10 @@ mod tests {
             ("recovery-conversation", 100, 36),
             ("recovery-wide", 150, 45),
             ("recovery-narrow", 70, 32),
+            ("markdown-wide", 150, 44),
+            ("markdown-narrow", 60, 42),
+            ("markdown-fallback", 100, 34),
+            ("markdown-preview", 100, 30),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -3876,7 +4360,7 @@ mod tests {
                 state.conversation = vec![
                     "You\n介绍一下这个程序，入口在哪里？".to_owned(),
                     "Agent\n这是一个小型 Rust 二进制示例工程。\n\n程序从 src/main.rs 的 main 函数开始执行。\n它读取配置，初始化运行环境，然后进入交互循环。\n\n目录结构\nCargo.toml  — 工程配置\nsrc/main.rs — 程序入口\n\n接下来可以继续查看入口调用的函数。".to_owned(),
-                ];
+                ].into();
                 state.timeline = vec![
                     TimelineItem {
                         label: "#041 T2 S2 · call 5 allocated".to_owned(),
@@ -3966,6 +4450,28 @@ mod tests {
                         .unwrap();
                     state.select_timeline(selected);
                     state.detail_expanded = true;
+                }
+            }
+            if name.starts_with("markdown-") {
+                state = TuiState::new(metadata());
+                state.begin_turn("请用标题、列表和代码块说明程序入口。".to_owned());
+                if name == "markdown-preview" {
+                    state.show_answer_preview("## 正在分析\n\n已找到 **入口函数**，正在检查调用关系。\n\n```rust\n  fn main() {\n    // 尚未生成完整内容");
+                } else {
+                    let body = if name == "markdown-fallback" {
+                        "# 原文降级\n\n下面的表格保留原始结构与文本：\n\n| 名称 | 状态 |\n| --- | --- |\n| 工具 | **完成** |\n\n<div>HTML 保留为文字</div>\n\n注释[^a]\n\n[^a]: 脚注定义仍可阅读。\n\n![示意](missing-image.png)"
+                    } else {
+                        "# 程序入口\n\n**入口函数**位于 `src/main.rs:1`，初始化完成后执行任务。\n\n> 本工具只读取目标仓库。\n\n## 调用顺序\n\n1. 读取配置\n2. 初始化运行环境\n   - 检查输入与错误\n3. 执行任务\n\n```rust\n  fn main() {\n      let config = load_config();\n      run(config);\n  }\n```\n\n更多说明见 [文档](https://example.test/docs)。\n\n---\n\n可以继续询问 **错误处理** 或调用路径。"
+                    };
+                    state.conversation.push_message(
+                        super::MessagePresentation::Agent,
+                        "Agent",
+                        body,
+                        super::DeliveryState::Delivered,
+                    );
+                    state.running = false;
+                    state.activity.finish(super::RunPhase::Completed);
+                    state.status = "completed; enter another question".to_owned();
                 }
             }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -4784,7 +5290,7 @@ mod tests {
                 .all(|pair| pair[0].position < pair[1].position)
         );
         let mut state = state();
-        state.conversation = entries;
+        state.conversation = entries.into();
         state.conversation.push("more\n".repeat(100));
         render_at(&mut state, 12, 12);
         state.conversation_scroll.jump_to_start();
@@ -4859,7 +5365,7 @@ mod tests {
     #[test]
     fn shrinking_history_falls_back_safely_and_ctrl_end_matches_latest_click() {
         let mut state = state();
-        state.conversation = vec!["first\n".repeat(100), "second\n".repeat(100)];
+        state.conversation = vec!["first\n".repeat(100), "second\n".repeat(100)].into();
         render_at(&mut state, 90, 20);
         state.conversation_scroll.page_up();
         render_at(&mut state, 90, 20);

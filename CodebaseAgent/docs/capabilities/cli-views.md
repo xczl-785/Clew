@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-07（恢复展示、CLI、会话管理、实时观察与取消回归及TestBackend渲染；不含手动终端验收）
+- **last_verified**: 2026-10-07（Markdown、可更新显示、恢复展示、CLI、会话管理、观察与取消回归及TestBackend渲染；不含P7手动终端验收）
 
 ## Entries
 
@@ -118,7 +118,9 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 恢复持久 Thread 时，Conversation 使用 Thread store 的持久事实投影，显示旧 Session 消息、checkpoint 分割线、未交付助手消息、失败、取消、中断及未知工具结果。正常工具摘要进入观察区，历史工具详情默认折叠，按 SessionId 与 CallId 配对；历史事实、本次恢复动作和当前实时事件分别标识，历史顺序来自Call持久记录及批次顺序，不冒充旧Trace重放或完成时序。主动阅读历史详情时，新事件不替换选择。展示不是 Model History；checkpoint 前消息和工具仍可供人查看，但不重新进入模型上下文。TUI 不解析 JSONL，不在主会话区展示工具参数、输出正文或 checkpoint 摘要正文。恢复时显示新的 Session 边界，Agent 使用当前 Model adapter 对重建后的模型请求重新估算 token，立即提供 Estimated 仪表。
 
-Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，松开鼠标左键结束拖动。换行布局按内容数量和可用宽度缓存，键盘及滚轮导航继续可用。
+Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，松开鼠标左键结束拖动。布局按消息身份、内容版本及可用宽度缓存，单条消息在原位更新也使布局失效；未变化的历史消息复用渲染结果。阅读锚点指向原文位置，语法归一化文本按源事件范围定位，键盘及滚轮导航继续可用。
+
+Agent回答（含恢复回答）正文使用pulldown-cmark的Markdown投影：标题、段落、列表、引用、粗体/斜体/删除线、行内代码、代码块、链接与任务列表以终端样式显示；代码带语言标签、保留缩进并软换行。表格、HTML与脚注保留可读原文；图片显示说明与地址，不读取资源。用户输入、错误、状态和工具详情不解析Markdown。内部显示预览与最终回答共用消息位置，支持原文快照更新、未交付标记和最终替换，已用离线场景验证；当前没有真实Provider正文流入口，预览不进入模型History、Thread或核心Trace。
 
 TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；接近或达到阈值时另行说明自动压缩将在阈值执行，并明确 `/new` 创建空白会话。TUI 不访问 History 重新计量，也不拥有压缩决策。
 
@@ -127,6 +129,7 @@ TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::new`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`; `src/thread_store/projection.rs` — `project_display_history`; `src/agent/mod.rs` — `Agent::restored_session_view`
 - recovery display tests: `tests/recovery_tool_display.rs` — `scoped_tool_facts_survive_checkpoint_partial_results_and_repeated_recovery`, `undelivered_answer_and_cancelled_turn_remain_explicit`; `src/tui.rs` — `restored_normal_tool_summaries_do_not_clutter_conversation`, `recovered_tool_details_are_scoped_collapsed_and_stable_during_live_activity`, `restored_view_preserves_exception_markers_and_hides_bodies_until_expanded`
+- markdown implementation/tests: `src/tui/conversation.rs` — `Conversation::replace_body`; `src/tui/markdown.rs` — `render`, `semantic_styles_code_indent_links_and_nested_lists_are_readable`, `unsupported_tables_html_and_footnotes_keep_visible_source`, `arbitrary_utf8_snapshot_prefixes_are_bounded_and_source_backed`; `src/tui.rs` — `same_message_content_growth_invalidates_layout_without_appending_an_entry`, `snapshot_updates_finalize_in_one_slot_and_match_one_shot_rendering`, `markdown_reflow_and_active_updates_preserve_historical_reading_anchor`, `only_answer_bodies_use_markdown_including_restored_answers`, `display_preview_stops_on_cancel_without_becoming_a_delivered_answer`, `successful_turn_replaces_preview_with_authoritative_final_text_once`
 - tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`, `conversation_scrollbar_can_be_clicked_and_dragged`, `input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix`, `context_gauge_tracks_measurement_warning_and_compaction_states`; `tests/history_display_scale.rs` — `five_hundred_turns_and_repeated_checkpoints_restore_as_one_timeline`
 
 ### CV-010: Managed conversations remain outside the workspace

@@ -158,6 +158,8 @@ model adapters、history implementations、tool handlers
 
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。
 
+`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本和交付状态；这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按消息版本与宽度缓存的布局、阅读锚点，以及当前回答位置的显示投影。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答；Provider正文流尚未接线，不在这里建立另一套模型重试、取消或提交控制器。
+
 ## Lifecycle model
 
 ```text
