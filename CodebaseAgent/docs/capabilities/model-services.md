@@ -24,6 +24,12 @@ ConfiguredModel的Chat请求使用私有HTTP/SSE聚合路径，保留同帧多�
 
 **Evidence**: `src/model/configured.rs`、`chat_wire.rs`；`configured_wire_tests.rs` — 认证、完整批次/历史ID、usage及错误回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块。
 
+### MS-003: 托管TUI空闲切换模型
+
+通过`/models`、`/model`或F4本地选择profile；切换语义遵循模型服务契约。界面不拥有客户端/执行域，组合入口重建同Thread的新Session；展示快照保留草稿与历史阅读，新身份和计量覆盖旧投影。
+
+**Evidence**: `src/tui.rs` — `handle_model_key`, `with_preferences`, `model_picker_preserves_draft_noops_current_and_rejects_unavailable`, `model_commands_are_local_in_managed_and_explicit_modes_and_busy_rejects`, `local_other_local_switch_preserves_history_reading_draft_and_uses_new_context`；`src/main.rs` — `picker_model`, `model_picker_items`, `model_switch_sessions_preserve_thread_and_shared_execution_runtime`。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -35,7 +41,7 @@ ConfiguredModel的Chat请求使用私有HTTP/SSE聚合路径，保留同帧多�
 ## Uncertainties
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
-- 本轮阶段1不支持Responses；协议切换和模型菜单按后续阶段验证后更新当前规则。
+- 当前应用选择尚未开放Responses；对应协议按后续阶段验证后更新当前规则。
 - DeepSeek公开兼容wrapper继续使用原SDK路径；应用入口统一使用ConfiguredModel。该wrapper不作为修复同帧多调用问题的路径。
 
 运行步骤及真实联调样本见[人工测试流程](../model-service-testing.md)，进度只看STATUS。

@@ -124,11 +124,7 @@ async fn run() -> Result<(), String> {
     let app_config = app_config::AppConfig::load("config.json")?;
     load_local_environment()?;
     let mut selected_model = resolve_model_selection(&app_config, &arguments)?;
-    if arguments.debug_compact {
-        selected_model.max_output_tokens = selected_model
-            .max_output_tokens
-            .min(DEBUG_OUTPUT_RESERVE_TOKENS);
-    }
+    selected_model = apply_debug_model(selected_model, arguments.debug_compact);
     if arguments.managed_tui {
         return run_managed_tui(arguments, app_config, selected_model).await;
     }
@@ -204,6 +200,7 @@ async fn run() -> Result<(), String> {
                 session_id,
                 repository_root,
                 model_identity: selected_model.identity(),
+                model_profiles: Vec::new(),
                 restored_session,
                 recovery_events,
                 initial_question: None,
@@ -243,7 +240,7 @@ async fn run() -> Result<(), String> {
 async fn run_managed_tui(
     arguments: CliArguments,
     app_config: app_config::AppConfig,
-    selected_model: app_config::ResolvedModel,
+    mut selected_model: app_config::ResolvedModel,
 ) -> Result<(), String> {
     let repository = RepositoryBinding::new(
         arguments
@@ -260,6 +257,10 @@ async fn run_managed_tui(
     let mut initial_status = None;
     let mut tui_preferences = tui::TuiPreferences::default();
     let tool_runtime = app_config.execution_runtime();
+    let legacy_model = apply_debug_model(
+        app_config::AppConfig::legacy_model(arguments.model_name.as_deref()),
+        arguments.debug_compact,
+    );
 
     loop {
         let outcome = if let Some((store, path)) = active.take() {
@@ -299,6 +300,12 @@ async fn run_managed_tui(
                     session_id,
                     repository_root: repository_root.clone(),
                     model_identity: selected_model.identity(),
+                    model_profiles: model_picker_items(
+                        &app_config,
+                        &selected_model,
+                        &legacy_model,
+                        arguments.debug_compact,
+                    ),
                     restored_session,
                     recovery_events,
                     initial_question: initial_question.take(),
@@ -319,6 +326,12 @@ async fn run_managed_tui(
                     session_id: "not-started".to_owned(),
                     repository_root: repository_root.clone(),
                     model_identity: selected_model.identity(),
+                    model_profiles: model_picker_items(
+                        &app_config,
+                        &selected_model,
+                        &legacy_model,
+                        arguments.debug_compact,
+                    ),
                     restored_session: None,
                     recovery_events: Vec::new(),
                     initial_question: None,
@@ -349,6 +362,27 @@ async fn run_managed_tui(
                 let path = store.path().to_path_buf();
                 active = Some((store, path));
                 initial_question = Some(question);
+            }
+            tui::TuiOutcome::SwitchModel(name) => {
+                // The picker checks the startup configuration/auth snapshot before
+                // releasing the old Agent. Revalidate defensively without changing selection.
+                let candidate =
+                    picker_model(&app_config, &name, &legacy_model, arguments.debug_compact);
+                match candidate.and_then(|candidate| {
+                    candidate.model_config()?;
+                    Ok(candidate)
+                }) {
+                    Ok(candidate) => {
+                        selected_model = candidate;
+                        initial_status = Some(format!("模型已切换：{}", selected_model.identity()));
+                    }
+                    Err(error) => initial_status = Some(format!("模型切换失败：{error}")),
+                }
+                if let Some(path) = previous_path {
+                    let store = JsonlThreadStore::open(&path)
+                        .map_err(|error| format!("model switch recovery failed: {error:?}"))?;
+                    active = Some((store, path));
+                }
             }
             tui::TuiOutcome::SwitchConversation(path) => match JsonlThreadStore::open(&path) {
                 Ok(store) if store.repository().root() == repository.root() => {
@@ -384,6 +418,58 @@ async fn run_managed_tui(
             },
         }
     }
+}
+
+fn apply_debug_model(
+    mut model: app_config::ResolvedModel,
+    debug_compact: bool,
+) -> app_config::ResolvedModel {
+    if debug_compact {
+        model.max_output_tokens = model.max_output_tokens.min(DEBUG_OUTPUT_RESERVE_TOKENS);
+    }
+    model
+}
+
+fn picker_model(
+    config: &app_config::AppConfig,
+    name: &str,
+    legacy: &app_config::ResolvedModel,
+    debug_compact: bool,
+) -> Result<app_config::ResolvedModel, String> {
+    let model = if name == legacy.profile_name {
+        legacy.clone()
+    } else {
+        config.resolve_model(Some(name), None)?
+    };
+    Ok(apply_debug_model(model, debug_compact))
+}
+
+fn model_picker_items(
+    config: &app_config::AppConfig,
+    current: &app_config::ResolvedModel,
+    legacy: &app_config::ResolvedModel,
+    debug_compact: bool,
+) -> Vec<tui::ModelListItem> {
+    let mut names = config.profile_names();
+    if !names.contains(&legacy.profile_name)
+        && (current.profile_name == legacy.profile_name
+            || !names.iter().any(|name| name == "deepseek"))
+    {
+        names.push(legacy.profile_name.clone());
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let selected = picker_model(config, &name, legacy, debug_compact)
+                .expect("validated named profile");
+            tui::ModelListItem {
+                current: selected.profile_name == current.profile_name,
+                profile_name: name,
+                model_identity: selected.identity(),
+                unavailable_reason: selected.model_config().err(),
+            }
+        })
+        .collect()
 }
 
 fn run_thread_command(arguments: &[String]) -> Result<(), String> {
@@ -991,6 +1077,110 @@ mod tests {
                 .pop_front()
                 .expect("the deterministic test model has a response")
         }
+    }
+
+    #[test]
+    fn model_picker_marks_current_auth_failures_and_applies_debug_limits() {
+        let config = super::app_config::AppConfig::parse(
+            &include_str!("../config.example.json")
+                .replace("DEEPSEEK_API_KEY", "CODEBASE_AGENT_MISSING_KEY_TEST_9C136"),
+        )
+        .unwrap();
+        let local = config.resolve_model(Some("strata"), None).unwrap();
+        let legacy = super::app_config::AppConfig::legacy_model(None);
+        let items = super::model_picker_items(&config, &local, &legacy, false);
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.profile_name == legacy.profile_name)
+        );
+        let legacy_items = super::model_picker_items(&config, &legacy, &legacy, false);
+        assert!(
+            legacy_items
+                .iter()
+                .any(|item| item.profile_name == legacy.profile_name && item.current)
+        );
+        assert!(items.iter().any(|item| item.profile_name == "strata"
+            && item.current
+            && item.unavailable_reason.is_none()));
+        assert!(items.iter().any(|item| {
+            item.profile_name == "deepseek"
+                && !item.current
+                && item
+                    .unavailable_reason
+                    .as_ref()
+                    .is_some_and(|reason| reason.contains("CODEBASE_AGENT_MISSING_KEY_TEST_9C136"))
+        }));
+        for name in ["strata", "deepseek", "strata"] {
+            let model = super::picker_model(&config, name, &legacy, true).unwrap();
+            assert!(model.max_output_tokens <= super::DEBUG_OUTPUT_RESERVE_TOKENS);
+        }
+        assert!(super::picker_model(&config, "unknown", &legacy, false).is_err());
+    }
+
+    #[tokio::test]
+    async fn model_switch_sessions_preserve_thread_and_shared_execution_runtime() {
+        let config =
+            super::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let runtime = config.execution_runtime();
+        let repository = codebase_agent::RepositoryBinding::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/repositories/rust-sample"),
+        )
+        .unwrap();
+        let directory = std::env::temp_dir().join(super::new_runtime_id("model-switch"));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("thread.jsonl");
+        let initial_store =
+            codebase_agent::JsonlThreadStore::create(&path, "same-thread", &repository).unwrap();
+        drop(initial_store);
+        let legacy = super::app_config::AppConfig::legacy_model(None);
+        for (index, name) in ["strata", "deepseek", "strata"].into_iter().enumerate() {
+            let selected = super::picker_model(&config, name, &legacy, false).unwrap();
+            let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
+            assert_eq!(store.thread_id(), "same-thread");
+            assert_eq!(store.history_len(), index * 4);
+            let model = DeterministicModel::from_responses([
+                ModelResponse::tool_call(ToolCallIntent::new(
+                    ProviderCallId::new("read"),
+                    "read_file",
+                    r#"{"path":"src/main.rs"}"#,
+                )),
+                ModelResponse::final_text(format!("answer {name}")),
+            ]);
+            let identity =
+                SessionIdentity::new("same-thread", format!("model-session-{index}")).unwrap();
+            let mut agent = Agent::with_tool_executor(
+                model,
+                codebase_agent::ToolRegistry::new(repository.clone()),
+                super::execution_limits_for_model(&config, false, &selected),
+                identity,
+            )
+            .with_tool_execution_runtime(runtime.clone())
+            .with_thread_store(store)
+            .unwrap();
+            agent.run_turn(format!("question {name}")).await.unwrap();
+            assert!(
+                agent
+                    .trace_records()
+                    .iter()
+                    .all(|record| record.thread_id().as_str() == "same-thread"
+                        && record.session_id().as_str() == format!("model-session-{index}"))
+            );
+            assert_eq!(runtime.snapshot().completed, (index + 1) as u64);
+            assert_eq!(runtime.snapshot().running, 0);
+            drop(agent);
+        }
+        let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(store.history_len(), 12);
+        drop(store);
+        let log = std::fs::read_to_string(&path).unwrap();
+        for index in 0..3 {
+            assert!(log.contains(&format!("model-session-{index}")));
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_file(directory.join("thread.jsonl.lock")).unwrap();
+        std::fs::remove_dir(directory).unwrap();
     }
 
     #[test]

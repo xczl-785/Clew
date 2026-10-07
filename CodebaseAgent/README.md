@@ -95,6 +95,8 @@ cargo run -- ask --profile strata --repo D:\path\to\repository "请读取代码�
 
 模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一profile。profile与旧`--model`覆盖不能混用。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整清理、接入、测试及来回切换步骤见[人工测试流程](docs/model-service-testing.md)。
 
+托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项确认不重复切换，缺少凭据会显示原因，运行中拒绝切换。选择只在本进程保持，重启按配置默认值；显式`tui`入口使用`--profile`重启选择。
+
 从本工程运行时，用 `--repo` 指定只读目标仓库：
 
 ```powershell

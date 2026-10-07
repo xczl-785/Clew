@@ -74,11 +74,17 @@ Pop-Location
 - 协议切换：同一本地模型在Chat和Responses profile之间切换，验证应用的选择、历史与协议路径。
 - 模型切换：在已配置的另一模型profile与本地模型之间切换，验证真实模型身份。DeepSeek需要本机环境提供真实key；没有key时只验收明确认证错误及原选择不被破坏，不声称另一模型推理已通过。
 
-先完成一个Turn，记下当前模型和草稿，再进行切换。确认显示的新身份与后续工具事件；再次选择本地profile，继续问答，确认压缩与主推理一并回到本地。活动Turn内不可直接更换模型实例；相关操作应给出明确提示。
+先完成一个Turn，记下当前模型和草稿，再按F4打开菜单（或提交`/models`、`/model`），方向键选择、Enter确认、Esc关闭；F4适合保留已经输入的多行草稿。窗口很小时用PgUp/PgDn滚动详情查看完整模型名/协议。缺少凭据的选项会说明原因，确认不会改变当前选择；同一profile确认是no-op。
+
+选择`deepseek`测试其他模型；如果已有`.env.local`仅在工程根目录，隔离测试目录不会自动加载它。可在本次PowerShell进程设置DEEPSEEK_API_KEY，或临时复制`.env.local`到测试目录；不将密钥粘贴到聊天/日志，测试后删除该副本。仅本地测试不需要这些操作。
+
+确认F3中的新身份与后续工具事件；再次按F4选择`strata`，继续问答，确认主推理和自动压缩一并回到本地。选择在当前进程保留，切换会话不重置；重启仍按配置默认值/--profile。活动Turn内不可切换，先Esc取消并等空闲。显式`tui`命令不提供热切换，日常无子命令的托管入口支持菜单；显式入口改用--profile重启。
 
 ## 测试结束后恢复
 
 退出程序，恢复测试前备份的config.json或选回原默认profile；仅删除明确的测试会话/临时输出。若不再使用本地模型，可运行Strata停止脚本释放资源。任何自动清理脚本都应限定到本轮创建的路径，不递归删除模型安装目录或用户会话根目录。
+
+隔离目录的恢复只需退出该程序、回到原工程目录启动；原config.json没有被修改。若复制过凭据，先执行`Remove-Item -LiteralPath tmp/manual-model-test/.env.local`删除明确的副本。其余临时配置可保留便于复测；模型权重与原会话均不应删除。
 
 ## 已取得的真实服务证据
 
@@ -89,5 +95,7 @@ Pop-Location
 - Chat SSE工具调用：返回read_file、JSON参数path=src/main.rs、调用ID、finish_reason tool_calls、usage及[DONE]，约6.22秒。
 - Responses直接普通请求返回391/status completed/usage，约0.3秒；SSE工具探测返回function_call及response.completed完整output，约3.45秒。仍需阶段3应用端往返验证。
 - 阶段1修复后应用端trace：真实仓库工具闭环完成，包含模型请求、工具入队/执行/结果提交及turn_completed，终态completed。ask样本正确给出main→app::run→config::load，引用src/main.rs:7和src/app.rs:3。
+- 启动级profile来回切换：本地Strata→DeepSeek→本地Strata，三个ask请求均返回391；DeepSeek仅使用本地已有环境配置，临时运行目录中的凭据副本在验证后立即删除，未提交或回显密钥。此证据验证profile路由，不代替TUI菜单交互验证。
+- 阶段2确定性会话回切：同一Thread创建3个Session，12条旧用户/工具/回答事实保留，共享执行runtime完成计数1→2→3；UI测试验证草稿、历史锚点、当前选择no-op/不可用/运行拒绝及fresh计量。118项bin回归、模型专项与宽窄短窗独立复核通过。实际TUI手感仍由用户人工验收。
 
 直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。模型菜单/其他模型来回切换及Responses应用端证据将在对应阶段补充。

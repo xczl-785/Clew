@@ -242,6 +242,12 @@ impl AppConfig {
             }
         }
         for (name, profile) in &file.models.profiles {
+            if name == "deepseek (legacy)" {
+                return Err(
+                    "profile name deepseek (legacy) is reserved for the built-in provider"
+                        .to_owned(),
+                );
+            }
             if name.trim().is_empty()
                 || profile.model.trim().is_empty()
                 || !file.models.services.contains_key(&profile.service)
@@ -327,6 +333,10 @@ impl AppConfig {
             });
         }
         Ok(Self::legacy_model(legacy_model))
+    }
+
+    pub(crate) fn profile_names(&self) -> Vec<String> {
+        self.models.profiles.keys().cloned().collect()
     }
 
     pub(crate) fn legacy_model(legacy_model: Option<&str>) -> ResolvedModel {

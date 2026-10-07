@@ -115,11 +115,20 @@ fn is_exit_key(key: KeyEvent) -> bool {
         && key.modifiers.contains(KeyModifiers::CONTROL)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelListItem {
+    pub profile_name: String,
+    pub model_identity: String,
+    pub current: bool,
+    pub unavailable_reason: Option<String>,
+}
+
 pub struct TuiMetadata {
     pub thread_id: String,
     pub session_id: String,
     pub repository_root: String,
     pub model_identity: String,
+    pub model_profiles: Vec<ModelListItem>,
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
     pub initial_question: Option<String>,
@@ -132,6 +141,7 @@ pub enum TuiOutcome {
     NewConversation,
     StartConversation(String),
     SwitchConversation(PathBuf),
+    SwitchModel(String),
 }
 
 pub struct ManagedTuiContext {
@@ -142,6 +152,7 @@ pub struct ManagedTuiContext {
 #[derive(Default)]
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
+    model_switch_view: Option<Box<TuiState>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -154,6 +165,7 @@ impl SlashCommand {
     fn canonical(&self) -> &'static str {
         match self.name {
             "/new" | "/clear" => "/new",
+            "/models" | "/model" => "/models",
             _ => "/sessions",
         }
     }
@@ -187,6 +199,14 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/clear",
         description: "同 /new · 新建空白会话",
+    },
+    SlashCommand {
+        name: "/models",
+        description: "选择模型配置（F4），保留当前会话",
+    },
+    SlashCommand {
+        name: "/model",
+        description: "同 /models · 选择模型配置",
     },
 ];
 
@@ -277,6 +297,10 @@ where
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::SwitchConversation(path) => {
                 return Ok(TuiOutcome::SwitchConversation(path));
+            }
+            UiAction::SwitchModel(profile) => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::SwitchModel(profile));
             }
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
             UiAction::DeleteConversation(path) => {
@@ -427,6 +451,10 @@ async fn run_blank_loop(
             UiAction::Submit(question) => return Ok(TuiOutcome::StartConversation(question)),
             UiAction::SwitchConversation(path) => {
                 return Ok(TuiOutcome::SwitchConversation(path));
+            }
+            UiAction::SwitchModel(profile) => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::SwitchModel(profile));
             }
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
             UiAction::DeleteConversation(path) => match managed.catalog.delete(&path, None) {
@@ -614,6 +642,7 @@ enum UiAction {
     OpenSessions,
     NewConversation,
     SwitchConversation(PathBuf),
+    SwitchModel(String),
     DeleteConversation(PathBuf),
     Exit,
 }
@@ -624,6 +653,12 @@ pub struct SessionListItem {
     pub label: String,
     pub available: bool,
     pub current: bool,
+}
+
+struct ModelPopup {
+    selected: usize,
+    detail_scroll: u16,
+    detail_max_scroll: u16,
 }
 
 struct SessionPopup {
@@ -1099,6 +1134,8 @@ struct TuiState {
     session_id: String,
     repository_root: String,
     model_identity: String,
+    model_profiles: Vec<ModelListItem>,
+    models: Option<ModelPopup>,
     input: InputEditor,
     conversation: Conversation,
     active_answer: Option<usize>,
@@ -1138,8 +1175,25 @@ struct TuiState {
 }
 
 impl TuiState {
-    fn with_preferences(metadata: TuiMetadata, preferences: &TuiPreferences) -> Self {
+    fn with_preferences(metadata: TuiMetadata, preferences: &mut TuiPreferences) -> Self {
         let mut state = Self::new(metadata);
+        if let Some(previous) = preferences.model_switch_view.take() {
+            let fresh = state;
+            state = *previous;
+            state.thread_id = fresh.thread_id;
+            state.session_id = fresh.session_id;
+            state.repository_root = fresh.repository_root;
+            state.model_identity = fresh.model_identity;
+            state.model_profiles = fresh.model_profiles;
+            state.context_gauge = fresh.context_gauge;
+            state.status = fresh.status;
+            state.running = false;
+            state.activity = RunActivity::default();
+            state.active_answer = None;
+            state.models = None;
+            state.sessions = None;
+            state.scroll_drag = None;
+        }
         state.observation_mode = preferences.observation_mode;
         state
     }
@@ -1287,6 +1341,8 @@ impl TuiState {
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
             model_identity: metadata.model_identity,
+            model_profiles: metadata.model_profiles,
+            models: None,
             input: InputEditor::default(),
             conversation,
             active_answer: None,
@@ -1361,6 +1417,12 @@ impl TuiState {
         self.scroll_drag = None;
         if is_exit_key(key) {
             return UiAction::Exit;
+        }
+        if key.code == KeyCode::F(4) {
+            return self.open_models();
+        }
+        if self.models.is_some() {
+            return self.handle_model_key(key);
         }
         if self.sessions.is_some() {
             return self.handle_session_key(key);
@@ -1490,6 +1552,7 @@ impl TuiState {
                             return UiAction::Submit(question);
                         }
                         match question.as_str() {
+                            "/models" | "/model" => self.open_models(),
                             "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
                                 if self.managed_commands {
                                     UiAction::OpenSessions
@@ -1619,7 +1682,10 @@ impl TuiState {
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
             Event::Paste(text)
-                if !self.running && self.sessions.is_none() && self.focus == Focus::Input =>
+                if !self.running
+                    && self.sessions.is_none()
+                    && self.models.is_none()
+                    && self.focus == Focus::Input =>
             {
                 self.input.insert(&text);
                 self.reset_slash_completion();
@@ -1639,6 +1705,18 @@ impl TuiState {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.models.is_some() {
+            match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.handle_model_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+                }
+                MouseEventKind::ScrollDown => {
+                    self.handle_model_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.sessions.is_some() {
             self.scroll_drag = None;
             match mouse.kind {
@@ -1832,6 +1910,67 @@ impl TuiState {
     fn reset_slash_completion(&mut self) {
         self.slash_selection = 0;
         self.slash_completion_hidden = false;
+    }
+
+    fn open_models(&mut self) -> UiAction {
+        if self.running {
+            self.status = "运行中无法切换模型；Esc 取消后再试".to_owned();
+        } else if !self.managed_commands {
+            self.status = "模型选择仅支持托管 TUI；使用 --profile 启动指定模型".to_owned();
+        } else {
+            self.sessions = None;
+            self.models = Some(ModelPopup {
+                selected: self
+                    .model_profiles
+                    .iter()
+                    .position(|item| item.current)
+                    .unwrap_or(0),
+                detail_scroll: 0,
+                detail_max_scroll: 0,
+            });
+        }
+        UiAction::Continue
+    }
+
+    fn handle_model_key(&mut self, key: KeyEvent) -> UiAction {
+        if self.running {
+            self.models = None;
+            self.status = "运行中无法切换模型；Esc 取消后再试".to_owned();
+            return UiAction::Continue;
+        }
+        let popup = self.models.as_mut().unwrap();
+        match key.code {
+            KeyCode::Esc => self.models = None,
+            KeyCode::Up => {
+                popup.selected = popup.selected.saturating_sub(1);
+                popup.detail_scroll = 0;
+            }
+            KeyCode::Down => {
+                popup.selected =
+                    (popup.selected + 1).min(self.model_profiles.len().saturating_sub(1));
+                popup.detail_scroll = 0;
+            }
+            KeyCode::PageUp => popup.detail_scroll = popup.detail_scroll.saturating_sub(1),
+            KeyCode::PageDown => {
+                popup.detail_scroll = popup
+                    .detail_scroll
+                    .saturating_add(1)
+                    .min(popup.detail_max_scroll)
+            }
+            KeyCode::Enter => {
+                if let Some(item) = self.model_profiles.get(popup.selected) {
+                    if item.current {
+                        self.models = None;
+                    } else if let Some(reason) = &item.unavailable_reason {
+                        self.status = format!("模型不可用：{reason}");
+                    } else {
+                        return UiAction::SwitchModel(item.profile_name.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+        UiAction::Continue
     }
 
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
@@ -2339,11 +2478,107 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     state.input_region = sections[3];
     draw_input(frame, sections[3], state);
     draw_help(frame, sections[4], state);
-    if state.sessions.is_some() {
+    if state.models.is_some() {
+        draw_models(frame, state);
+    } else if state.sessions.is_some() {
         draw_sessions(frame, state);
     } else {
         draw_slash_suggestions(frame, sections[3], state);
     }
+}
+
+fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    let popup = state.models.as_mut().unwrap();
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(2).min(90);
+    let height = screen.height.saturating_sub(2).min(18);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .title("模型配置 · ↑↓选择 Enter确认 Esc返回")
+        .borders(Borders::ALL)
+        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let rows = Layout::vertical([
+        Constraint::Length(
+            inner
+                .height
+                .saturating_sub(4)
+                .min(state.model_profiles.len() as u16)
+                .max(1),
+        ),
+        Constraint::Min(1),
+        Constraint::Length(1),
+    ])
+    .split(inner);
+    let items = state
+        .model_profiles
+        .iter()
+        .map(|item| {
+            ListItem::new(format!(
+                "{} {}{}",
+                if item.current { "●" } else { " " },
+                item.profile_name,
+                if item.unavailable_reason.is_some() {
+                    " · 不可用"
+                } else {
+                    ""
+                }
+            ))
+        })
+        .collect::<Vec<_>>();
+    let mut selection = ListState::default().with_selected(Some(popup.selected));
+    frame.render_stateful_widget(
+        List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),
+        rows[0],
+        &mut selection,
+    );
+    let detail = state
+        .model_profiles
+        .get(popup.selected)
+        .map(|item| {
+            format!(
+                "{}\n{}",
+                item.model_identity
+                    .replace(" / ", "\n")
+                    .replace(" · ", "\n"),
+                item.unavailable_reason
+                    .as_deref()
+                    .unwrap_or(if item.current {
+                        "当前模型；确认不会创建新会话"
+                    } else {
+                        "切换后保留历史与草稿"
+                    })
+            )
+        })
+        .unwrap_or_else(|| "未配置模型".to_owned());
+    let detail_lines = wrap_conversation(&detail, rows[1].width);
+    popup.detail_max_scroll = detail_lines
+        .len()
+        .saturating_sub(usize::from(rows[1].height))
+        .min(usize::from(u16::MAX)) as u16;
+    popup.detail_scroll = popup.detail_scroll.min(popup.detail_max_scroll);
+    frame.render_widget(
+        Paragraph::new(detail_lines.join("\n"))
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((popup.detail_scroll, 0)),
+        rows[1],
+    );
+    frame.render_widget(
+        Paragraph::new(if rows[2].width < 30 {
+            "↑↓ Enter Esc · PgDn"
+        } else {
+            "↑↓ 选择 · Enter 确认 · Esc 返回 · PgUp/PgDn 阅读详情"
+        })
+        .style(Style::default().fg(theme::MUTED)),
+        rows[2],
+    );
 }
 
 fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, state: &TuiState) {
@@ -3545,9 +3780,9 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         } else {
             "Enter"
         };
-        let mut candidates = vec![format!("{mode} · F2 观察 · Ctrl+Q 退出")];
+        let mut candidates = vec![format!("{mode} · F2 观察 · F4 模型 · Ctrl+Q 退出")];
         if state.focus == Focus::Input {
-            candidates.push("Enter 提交 · Ctrl+J 换行 · F2 观察 · Ctrl+Q 退出".to_owned());
+            candidates.push("Enter 提交 · F4 模型 · Ctrl+Q 退出".to_owned());
         }
         candidates.extend([short.to_owned(), minimal.to_owned(), key.to_owned()]);
         candidates
@@ -4721,6 +4956,10 @@ mod tests {
             ("p10-commands-wide", 80, 24),
             ("p10-commands-narrow", 24, 24),
             ("p10-commands-short", 24, 12),
+            ("models-wide", 100, 30),
+            ("models-narrow", 24, 24),
+            ("models-short", 24, 9),
+            ("models-short-detail", 24, 9),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -4992,6 +5231,14 @@ mod tests {
                     state.input = "/".to_owned().into();
                 }
             }
+            if name.starts_with("models-") {
+                state = model_state();
+                state.input = "draft\nsecond line".to_owned().into();
+                state.open_models();
+                if name == "models-short-detail" {
+                    state.models.as_mut().unwrap().detail_scroll = 3;
+                }
+            }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
             let rgb = |color, fallback| match color {
@@ -5042,6 +5289,7 @@ mod tests {
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
@@ -5282,7 +5530,7 @@ mod tests {
     #[test]
     fn preferences_survive_tui_recreation_without_carrying_session_content() {
         let mut preferences = super::TuiPreferences::default();
-        let mut blank = TuiState::with_preferences(metadata(), &preferences);
+        let mut blank = TuiState::with_preferences(metadata(), &mut preferences);
         blank.managed_commands = true;
         render_at(&mut blank, 140, 30);
         blank.handle_event_with_preferences(
@@ -5299,7 +5547,7 @@ mod tests {
             UiAction::Submit(_)
         ));
         for command in ["/new", "/sessions"] {
-            let mut session = TuiState::with_preferences(metadata(), &preferences);
+            let mut session = TuiState::with_preferences(metadata(), &mut preferences);
             assert_eq!(session.observation_mode, super::ObservationMode::Hidden);
             assert!(session.timeline.is_empty());
             assert!(session.details.is_empty());
@@ -5327,7 +5575,7 @@ mod tests {
             }
         }
         let mut new_process =
-            TuiState::with_preferences(metadata(), &super::TuiPreferences::default());
+            TuiState::with_preferences(metadata(), &mut super::TuiPreferences::default());
         render_at(&mut new_process, 140, 30);
         assert_eq!(new_process.observation_mode, super::ObservationMode::Auto);
     }
@@ -6242,6 +6490,7 @@ mod tests {
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
@@ -6455,6 +6704,7 @@ mod tests {
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_profiles: Vec::new(),
             restored_session: Some(RestoredSessionView {
                 history_entries: 3,
                 conversation: vec![
@@ -6556,6 +6806,234 @@ mod tests {
         assert!(has_thumb(&mut long));
     }
 
+    fn model_items() -> Vec<super::ModelListItem> {
+        vec![
+            super::ModelListItem {
+                profile_name: "local".into(),
+                model_identity: "local · qwen3.8-flash-next-iq2_xs · chat_completions".into(),
+                current: true,
+                unavailable_reason: None,
+            },
+            super::ModelListItem {
+                profile_name: "other".into(),
+                model_identity: "other / second-model / chat-completions".into(),
+                current: false,
+                unavailable_reason: None,
+            },
+            super::ModelListItem {
+                profile_name: "missing-auth".into(),
+                model_identity: "cloud / cloud-model / chat-completions".into(),
+                current: false,
+                unavailable_reason: Some("missing API key".into()),
+            },
+        ]
+    }
+
+    fn model_state() -> TuiState {
+        let mut metadata = metadata();
+        metadata.model_profiles = model_items();
+        let mut state = TuiState::new(metadata);
+        state.managed_commands = true;
+        state
+    }
+
+    #[test]
+    fn model_picker_preserves_draft_noops_current_and_rejects_unavailable() {
+        let mut state = model_state();
+        state.input = "draft\nsecond line".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.models.is_some());
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.models.is_none());
+        assert_eq!(state.input.text, "draft\nsecond line");
+        state.open_models();
+        state.models.as_mut().unwrap().selected = 2;
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.models.is_some());
+        assert!(state.status.contains("missing API key"));
+        assert_eq!(state.model_identity, "test-model");
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(state.input.text, "draft\nsecond line");
+        assert!(state.conversation.is_empty());
+    }
+
+    #[test]
+    fn model_commands_are_local_in_managed_and_explicit_modes_and_busy_rejects() {
+        for command in ["/models", "/model"] {
+            for managed in [true, false] {
+                let mut state = model_state();
+                state.managed_commands = managed;
+                state.input = command.to_owned().into();
+                assert!(matches!(
+                    state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                    UiAction::Continue
+                ));
+                assert_eq!(state.models.is_some(), managed);
+                assert!(state.input.text.is_empty());
+                assert!(state.conversation.is_empty());
+                if !managed {
+                    assert!(state.status.contains("--profile"));
+                }
+            }
+        }
+        let mut state = model_state();
+        state.running = true;
+        state.input = "busy draft".to_owned().into();
+        state.handle_key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE));
+        assert!(state.models.is_none());
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(state.input.text, "busy draft");
+        assert!(state.running);
+    }
+
+    #[test]
+    fn local_other_local_switch_keeps_view_but_refreshes_session_and_context() {
+        let mut preferences = super::TuiPreferences::default();
+        let mut state = model_state();
+        state.input = "draft\nkeep me".to_owned().into();
+        state
+            .conversation
+            .push("answer from earlier turn".to_owned());
+        state.observation_mode = super::ObservationMode::Hidden;
+        state.conversation_scroll.follow_tail = false;
+        state.conversation_scroll.offset = 17;
+        state.conversation_layout.anchor = Some(super::ConversationPosition { entry: 0, byte: 3 });
+        state.timeline.push(TimelineItem {
+            label: "real earlier event".into(),
+            summary: None,
+            call_id: Some(("old-session".into(), 1)),
+        });
+        state.details.insert(
+            ("old-session".into(), 1),
+            ToolDetail {
+                output: Some("old output".into()),
+                ..Default::default()
+            },
+        );
+        state.selected_timeline = Some(0);
+        state.detail_expanded = true;
+        state.context_gauge = Some(super::ContextGauge {
+            tokens: 100,
+            input_capacity_tokens: 999,
+            threshold_tokens: 900,
+            source: ContextTokenSource::Estimated,
+            phase: ContextGaugePhase::Normal,
+        });
+        for (profile, selected, session) in [
+            ("other", 1, "new-other-session"),
+            ("local", 0, "new-local-session"),
+        ] {
+            state.handle_event_with_preferences(
+                Event::Key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)),
+                &mut preferences,
+            );
+            state.models.as_mut().unwrap().selected = selected;
+            assert!(
+                matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::SwitchModel(name) if name == profile)
+            );
+            preferences.model_switch_view = Some(Box::new(state));
+            let mut fresh = metadata();
+            fresh.session_id = session.into();
+            fresh.model_identity = profile.into();
+            fresh.model_profiles = model_items();
+            for item in &mut fresh.model_profiles {
+                item.current = item.profile_name == profile;
+            }
+            fresh.initial_status = Some(format!("selected {profile}"));
+            state = TuiState::with_preferences(fresh, &mut preferences);
+            assert_eq!(state.session_id, session);
+            assert_eq!(state.model_identity, profile);
+            assert!(state.context_gauge.is_none());
+            assert_eq!(state.input.text, "draft\nkeep me");
+            assert_eq!(
+                state.conversation.last().unwrap(),
+                "answer from earlier turn"
+            );
+            assert_eq!(state.conversation_scroll.offset, 17);
+            assert_eq!(
+                state.conversation_layout.anchor,
+                Some(super::ConversationPosition { entry: 0, byte: 3 })
+            );
+            assert!(!state.conversation_scroll.follow_tail);
+            assert_eq!(state.observation_mode, super::ObservationMode::Hidden);
+            assert_eq!(
+                state.selected_detail().unwrap().output.as_deref(),
+                Some("old output")
+            );
+            assert!(state.detail_expanded);
+            assert!(!state.running);
+            assert!(state.models.is_none());
+            assert!(preferences.model_switch_view.is_none());
+        }
+        let other_conversation = TuiState::with_preferences(metadata(), &mut preferences);
+        assert!(other_conversation.conversation.is_empty());
+        assert!(other_conversation.input.text.is_empty());
+    }
+
+    #[test]
+    fn blank_model_switch_is_view_only_and_fresh_context_is_authoritative() {
+        let mut preferences = super::TuiPreferences::default();
+        let state = model_state();
+        assert!(state.conversation.is_empty());
+        preferences.model_switch_view = Some(Box::new(state));
+        let mut fresh_metadata = recovered_tool_metadata();
+        fresh_metadata.restored_session.as_mut().unwrap().context = Some(RestoredContextState {
+            tokens: 40,
+            input_capacity_tokens: 250000,
+            threshold_tokens: 200000,
+            source: ContextTokenSource::Estimated,
+        });
+        let restored = TuiState::with_preferences(fresh_metadata, &mut preferences);
+        assert_eq!(
+            restored.context_gauge.map(|g| g.input_capacity_tokens),
+            Some(250000)
+        );
+        assert!(restored.conversation.is_empty());
+    }
+
+    #[test]
+    fn model_popup_identity_is_readable_at_wide_narrow_and_short_sizes() {
+        for (width, height) in [(100, 30), (24, 24), (24, 9)] {
+            let mut state = model_state();
+            state.open_models();
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut all = String::new();
+            for scroll in 0..12 {
+                state.models.as_mut().unwrap().detail_scroll = scroll;
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                all.push_str(
+                    &terminal
+                        .backend()
+                        .buffer()
+                        .content()
+                        .iter()
+                        .map(|cell| cell.symbol())
+                        .collect::<String>(),
+                );
+            }
+            let identity = state.model_profiles[0]
+                .model_identity
+                .replace(" / ", "\n")
+                .replace(" · ", "\n");
+            for line in wrap_conversation(&identity, width.saturating_sub(4).min(88)) {
+                assert!(
+                    all.contains(&line),
+                    "missing identity segment {line:?} at {width}x{height}"
+                );
+            }
+            assert!(all.contains("chat_completions"));
+            assert!(state.conversation.is_empty());
+        }
+    }
     #[test]
     fn session_and_new_slash_commands_are_local_actions() {
         for command in ["/sessions", "/session", "/list", "/resume", "/continue"] {
@@ -6653,7 +7131,7 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions", "/new"]
+            vec!["/sessions", "/new", "/models"]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
             state.input = alias.to_owned().into();

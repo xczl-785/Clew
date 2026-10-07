@@ -25,15 +25,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-service / stage-1-delivered-stage-2-ready` |
-| Active | 通用Chat接入已实现验证；下一切片为空闲模型菜单与来回切换，随后Responses |
-| Recommended action | 提交阶段1结果后由subagent实现阶段2，主Agent轻量复核；完整人工流程继续随阶段更新 |
+| State | `model-service / stage-2-delivered-stage-3-ready` |
+| Active | 通用Chat已交付；空闲模型菜单与回切已实现验证；下一切片开放并验证Responses配置 |
+| Recommended action | 提交阶段2后接入Responses profile及真实工具闭环，完成最终人工流程与交付 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 可配置本地/云端模型，保留DeepSeek，分离服务、协议与模型参数 |
 | Exit condition | 分阶段实现与逻辑/真实本地验证完成，完整人工测试流程可执行；用户验收实际效果 |
 | Open decision | Strata健康检查已确认262144窗口及无密钥校验；实际工具协议兼容待联调。除本地服务外的模型真实调用须有明确测试范围 |
 
 ## Active
+
+阶段2结果：/models、/model、F4菜单完成，活动Turn拒绝、当前项no-op、缺认证保留选择、blank不建Thread；回切保留同Thread旧事实，新Session继续共享工具runtime，UI快照保留草稿与阅读、身份计量采用新实例。bin118通过/1忽略、回切持久测试与独立宽窄短窗复核通过，Clippy/fmt通过。详情名称与重复legacy项已收紧，人工流程已补步骤。
 
 阶段1结果：服务/profile配置、无认证Chat、共享装配、主模型/压缩同配置、模型身份F3投影已实现。lib34项、bin111项、全部集成及后续CLI兼容回归通过，Clippy/fmt通过。真实Strata应用trace完成5次模型请求、4批/6个工具调用及结果提交，包含两批各2个调用，终态completed；容量253952输入/200000压缩阈值与262144窗口/8192预留一致。SDK同帧多调用丢失已复现并用私有Chat wire修复；公开DeepSeek兼容wrapper保留原路径，应用全部使用ConfiguredModel。真实质量/满窗口和人工TUI验收仍分别记录，不把通路通过当质量保证。
 
