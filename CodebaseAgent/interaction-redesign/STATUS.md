@@ -17,7 +17,7 @@
 ## 已有结果及证据
 
 - P8：[调查依据](EVIDENCE.md#p8-背景宿主边距与底部层级核对2026-10-07)、[设计契约](PLAN.md)、[七个确定性场景及截图说明](assets/p8/README.md)。独立 `p8_ui_review` 复核共享tokens、布局、窄/短窗口及命中坐标，无产品必须修复项；指出导出器默认底色过期，已同步主题底色并重新导出、自查。图像不是用户终端验收记录。
-- 用户正在运行的 `target/debug/codebase-agent.exe` 被Windows锁定，未终止或覆盖。新版构建在 `target/p8-preview/debug/codebase-agent.exe`；在本工程目录启动并传原来的 `--repo` 即可验收。关闭旧进程后，正常 `cargo cba` 可重建默认路径。
+- 首次交付时用户运行的默认exe被Windows锁定，因此先构建到 `target/p8-preview/debug/codebase-agent.exe`。用户随后关闭旧程序并要求替换；`cargo build --offline --locked`已成功更新默认 `target/debug/codebase-agent.exe`，原来的启动方式可直接验收新版。
 
 - 已确认约束与范围：[任务书](TASK.md)。输入框保持底部是明确用户要求。
 - 当前滚动缺陷及布局改造依赖已做静态分析：[调查依据](EVIDENCE.md)。这些是分析结论，不是修复完成证明。
