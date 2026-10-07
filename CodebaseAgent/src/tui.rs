@@ -2014,26 +2014,27 @@ impl TuiState {
         }
         self.observation_area = observation;
         if observation.height >= 5 {
+            let top_padding = u16::from(observation.height >= 10);
             self.metadata_toggle = Rect::new(
-                observation.x + 1,
-                observation.y + 1,
-                observation.width.saturating_sub(2),
+                observation.x + 2,
+                observation.y + 1 + top_padding,
+                observation.width.saturating_sub(4),
                 1,
             );
             let meta_height = if self.metadata_expanded {
-                (observation.height.saturating_sub(6)).min(10)
+                (observation.height.saturating_sub(6 + top_padding)).min(10)
             } else {
                 0
             };
             if meta_height > 0 {
                 self.metadata_region = Rect::new(
                     observation.x + 1,
-                    observation.y + 2,
+                    observation.y + 2 + top_padding,
                     observation.width.saturating_sub(2),
                     meta_height,
                 );
             }
-            let header_height = 3 + meta_height;
+            let header_height = 3 + top_padding + meta_height;
             observation = Rect::new(
                 observation.x,
                 observation.y + header_height,
@@ -2042,6 +2043,10 @@ impl TuiState {
             );
         }
         if observation.height > 0 {
+            // Leave space below the timeline hint without moving its hit region.
+            if observation.height >= 6 {
+                observation.height -= 1;
+            }
             if !self.detail_expanded {
                 regions.timeline = observation;
             } else if observation.height < 12 {
@@ -2252,6 +2257,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area(),
     );
     let help_lines = help_height(frame.area().height);
+    let status_lines = if frame.area().height >= 16 { 3 } else { 2 };
     let input_lines = if state.running {
         1
     } else {
@@ -2262,12 +2268,16 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             .min(5)
     }
     .min(usize::from(
-        frame.area().height.saturating_sub(7 + help_lines).max(1),
+        frame
+            .area()
+            .height
+            .saturating_sub(5 + status_lines + help_lines)
+            .max(1),
     )) as u16;
     let sections = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(0),
-        Constraint::Length(2),
+        Constraint::Length(status_lines),
         Constraint::Length(input_lines + 2),
         Constraint::Length(help_lines),
     ])
@@ -3054,7 +3064,12 @@ fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mut TuiState)
     }
     frame.render_widget(
         Paragraph::new("观察面板").style(Style::default().fg(theme::ACCENT)),
-        Rect::new(area.x + 1, area.y, area.width.saturating_sub(2), 1),
+        Rect::new(
+            area.x + 2,
+            area.y + u16::from(area.height >= 10),
+            area.width.saturating_sub(4),
+            1,
+        ),
     );
     let toggle = if state.metadata_expanded {
         "[-] 会话与上下文  F3"
@@ -3661,6 +3676,24 @@ mod tests {
         assert_eq!(state.input.cursor_byte, state.input.text.len());
     }
 
+    #[test]
+    fn observation_and_status_labels_have_room_at_panel_edges() {
+        let mut state = state();
+        let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let panel = state.observation_area;
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(panel.x + 2, panel.y)].symbol(), " ");
+        assert_eq!(buffer[(panel.x + 2, panel.y + 1)].symbol(), "观");
+        assert_eq!(state.metadata_toggle.y, panel.y + 2);
+        assert_eq!(state.regions.timeline.bottom(), panel.bottom() - 1);
+        assert_eq!(buffer[(panel.x + 2, panel.bottom() - 1)].symbol(), " ");
+        for x in 2..148 {
+            assert_eq!(buffer[(x, state.input_region.y - 1)].symbol(), " ");
+        }
+        assert_eq!(buffer[(2, state.input_region.y - 2)].symbol(), "r");
+    }
+
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
         use unicode_width::UnicodeWidthStr;
         let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
@@ -3668,7 +3701,7 @@ mod tests {
         let mut text = String::new();
         let mut x = 0;
         while x < width {
-            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol();
+            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 2)].symbol();
             text.push_str(symbol);
             x += symbol.width().max(1) as u16;
         }
@@ -4372,7 +4405,7 @@ mod tests {
                 let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 let status = (0..width)
-                    .map(|x| terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol())
+                    .map(|x| terminal.backend().buffer()[(x, state.input_region.y - 2)].symbol())
                     .collect::<String>();
                 assert!(status.contains(expected), "{width}: {status}");
             }
@@ -4951,7 +4984,7 @@ mod tests {
         assert_eq!(state.regions.conversation, Rect::default());
         assert_eq!(
             state.regions.timeline,
-            Rect::new(0, 5, 90, state.input_region.y - 7)
+            Rect::new(0, 6, 90, state.body_area.height - 5)
         );
         assert_eq!(state.conversation_scroll.offset(), offset);
         render_at(&mut state, 60, 20);
@@ -4976,14 +5009,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 5);
+        assert_eq!(state.regions.detail.height, 4);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 5);
+        assert_eq!(state.regions.timeline.height, 4);
     }
 
     #[test]
