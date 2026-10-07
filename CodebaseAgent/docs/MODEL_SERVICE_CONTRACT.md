@@ -31,4 +31,11 @@
 - 明确终态和结束标记缺失、损坏JSON、未知调用类型、无效身份及重复ID形成协议失败，不接受截断结果。usage-only尾帧可更新计量，不追加工具或正文。
 - 不把thinking等厂商选项发送给无关服务，不假定普通聊天成功即可支持工具调用。真实联调与确定性wire回归分别提供证据。
 
-其他协议在实际实施并验证后纳入其对应规则；本契约不预先宣称所有第三方协议或reasoning状态兼容。
+## Responses协议
+
+- profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
+- 仅接受`response.completed`且status为completed的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
+- EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
+- 当前支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
+
+协议选择不自动探测或回退；其他协议与reasoning状态需独立实施和验证。

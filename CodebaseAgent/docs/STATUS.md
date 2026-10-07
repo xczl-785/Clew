@@ -25,19 +25,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-service / stage-2-delivered-stage-3-ready` |
-| Active | 通用Chat已交付；空闲模型菜单与回切已实现验证；下一切片开放并验证Responses配置 |
-| Recommended action | 提交阶段2后接入Responses profile及真实工具闭环，完成最终人工流程与交付 |
+| State | `model-service / implementation-verified-awaiting-user-acceptance` |
+| Active | 三阶段实现与技术验证完成；等待用户实际交互和模型效果验收 |
+| Recommended action | 按本地模型测试流程进行清理、接入、工具问答、其他模型切换及切回验收 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 可配置本地/云端模型，保留DeepSeek，分离服务、协议与模型参数 |
 | Exit condition | 分阶段实现与逻辑/真实本地验证完成，完整人工测试流程可执行；用户验收实际效果 |
-| Open decision | Strata健康检查已确认262144窗口及无密钥校验；实际工具协议兼容待联调。除本地服务外的模型真实调用须有明确测试范围 |
+| Open decision | Strata双协议工具闭环和同Thread历史回切已验证；实际TUI手感、回答质量及满256K表现待用户评价。新增云端真实测试须有明确范围 |
 
 ## Active
 
-阶段2结果：/models、/model、F4菜单完成，活动Turn拒绝、当前项no-op、缺认证保留选择、blank不建Thread；回切保留同Thread旧事实，新Session继续共享工具runtime，UI快照保留草稿与阅读、身份计量采用新实例。bin118通过/1忽略、回切持久测试与独立宽窄短窗复核通过，Clippy/fmt通过。详情名称与重复legacy项已收紧，人工流程已补步骤。
+阶段3结果：Responses协议显式贯穿入口、模型选择与主推理/压缩；完整completed output决定结果，增量矛盾、缺终态及不支持的推理状态失败。全套回归（lib39、bin119通过/1忽略及集成测试）、Clippy/fmt/build、独立只读复核通过。真实Strata Responses工具闭环completed；同一持久Thread在Chat→Responses→Chat间正确保留工具历史和测试标记。技术实现完成，尚未代替用户体验验收。
 
-阶段1结果：服务/profile配置、无认证Chat、共享装配、主模型/压缩同配置、模型身份F3投影已实现。lib34项、bin111项、全部集成及后续CLI兼容回归通过，Clippy/fmt通过。真实Strata应用trace完成5次模型请求、4批/6个工具调用及结果提交，包含两批各2个调用，终态completed；容量253952输入/200000压缩阈值与262144窗口/8192预留一致。SDK同帧多调用丢失已复现并用私有Chat wire修复；公开DeepSeek兼容wrapper保留原路径，应用全部使用ConfiguredModel。真实质量/满窗口和人工TUI验收仍分别记录，不把通路通过当质量保证。
+前两阶段已提交并推送：通用Chat接入`f0c8575`，空闲模型菜单及同Thread回切`a390594`。配置能力、容量与SDK缺陷修复见[模型服务能力](capabilities/model-services.md)；真实样本和各阶段证据见[人工测试流程](model-service-testing.md)。
 
 用户已接受渐进方案并授权subagent实施、主Agent轻量复核及真实Strata接入测试。先通用Chat闭环，再模型选择体验，最后Responses；每阶段维护独立结果和验证，不改变核心循环、只读与历史事实边界。设计依据见[目标架构及工作量评估](proposals/model-service-integration.md)，人工操作和真实验证由[本地模型测试流程](model-service-testing.md)承接。用户负责体验与验收，Agent负责技术设计及验证。
 

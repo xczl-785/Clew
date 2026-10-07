@@ -30,8 +30,8 @@ pub use history::{
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, DeepSeekModel,
     DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelAuth, ModelError, ModelErrorKind,
-    ModelErrorReason, ModelRequest, ModelResponse, ModelSample, TokenUsage, ToolCallBatch,
-    ToolCallBatchError, ToolCallIntent,
+    ModelErrorReason, ModelProtocol, ModelRequest, ModelResponse, ModelSample, TokenUsage,
+    ToolCallBatch, ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

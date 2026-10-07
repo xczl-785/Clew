@@ -88,6 +88,7 @@ fn wait_notice() -> u64 {
 pub(crate) struct ResolvedModel {
     pub profile_name: String,
     pub model: String,
+    protocol: codebase_agent::ModelProtocol,
     service: ServiceSettings,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
@@ -101,7 +102,11 @@ pub(crate) struct ResolvedModel {
 
 impl ResolvedModel {
     pub(crate) fn identity(&self) -> String {
-        format!("{} · {} · chat_completions", self.profile_name, self.model)
+        let protocol = match self.protocol {
+            codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
+            codebase_agent::ModelProtocol::Responses => "responses",
+        };
+        format!("{} · {} · {protocol}", self.profile_name, self.model)
     }
     pub(crate) fn validate_auth(&self) -> Result<(), String> {
         if let Authentication::BearerEnv { variable } = &self.service.auth
@@ -137,6 +142,7 @@ impl ResolvedModel {
             self.max_output_tokens,
             self.service.extra_body.clone(),
         )
+        .map(|config| config.with_protocol(self.protocol))
         .map_err(|error| format!("invalid model configuration: {error:?}"))
     }
     pub(crate) fn timing(&self) -> codebase_agent::ModelRequestTiming {
@@ -256,9 +262,9 @@ impl AppConfig {
                     "profile {name}: nonempty name/model and an existing service are required"
                 ));
             }
-            if profile.protocol != "chat_completions" {
+            if !matches!(profile.protocol.as_str(), "chat_completions" | "responses") {
                 return Err(format!(
-                    "profile {name}: protocol {} is not implemented; use chat_completions",
+                    "profile {name}: unsupported protocol {}; use chat_completions or responses",
                     profile.protocol
                 ));
             }
@@ -321,6 +327,11 @@ impl AppConfig {
             return Ok(ResolvedModel {
                 profile_name: name.to_owned(),
                 model: profile.model.clone(),
+                protocol: match profile.protocol.as_str() {
+                    "chat_completions" => codebase_agent::ModelProtocol::ChatCompletions,
+                    "responses" => codebase_agent::ModelProtocol::Responses,
+                    _ => unreachable!("profile protocol validated while loading"),
+                },
                 service: self.models.services[&profile.service].clone(),
                 context_window_tokens: profile.context_window_tokens,
                 max_output_tokens: profile.max_output_tokens,
@@ -343,6 +354,7 @@ impl AppConfig {
         ResolvedModel {
             profile_name: "deepseek (legacy)".to_owned(),
             model: legacy_model.unwrap_or("deepseek-v4-flash").to_owned(),
+            protocol: codebase_agent::ModelProtocol::ChatCompletions,
             service: ServiceSettings {
                 base_url: "https://api.deepseek.com/v1".to_owned(),
                 auth: Authentication::BearerEnv {
@@ -398,7 +410,7 @@ mod tests {
         assert_eq!(legacy.context_window_tokens, 1_000_000);
         let example = include_str!("../config.example.json");
         for (from, to) in [
-            ("\"chat_completions\"", "\"responses\""),
+            ("\"chat_completions\"", "\"unknown_protocol\""),
             (
                 "\"request_deadline_seconds\": 600",
                 "\"request_deadline_seconds\": 0",
@@ -435,6 +447,25 @@ mod tests {
             local.identity(),
             "strata · qwen3.8-flash-next-iq2_xs · chat_completions"
         );
+    }
+
+    #[test]
+    fn protocol_selection_reaches_identity_and_both_model_instances() {
+        let example = include_str!("../config.example.json");
+        let config =
+            AppConfig::parse(&example.replace("\"chat_completions\"", "\"responses\"")).unwrap();
+        let selected = config.resolve_model(Some("strata"), None).unwrap();
+        assert_eq!(
+            selected.identity(),
+            "strata · qwen3.8-flash-next-iq2_xs · responses"
+        );
+        let main = selected.model_config().unwrap();
+        let compact = selected.model_config().unwrap();
+        assert_eq!(main.protocol(), codebase_agent::ModelProtocol::Responses);
+        assert_eq!(compact.protocol(), codebase_agent::ModelProtocol::Responses);
+        assert_eq!(main, compact);
+        let legacy = AppConfig::legacy_model(None);
+        assert!(legacy.identity().ends_with("chat_completions"));
     }
 
     #[test]

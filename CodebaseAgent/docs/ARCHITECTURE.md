@@ -88,7 +88,7 @@
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
-应用层`app_config`拥有服务/profile配置的加载、选择与校验；组合入口把已解析profile交给主模型、压缩模型和TUI身份投影。`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，私有`model::chat_wire`聚合Chat SSE；后者因锁定SDK同帧多工具丢失的实证缺陷替代应用Chat流路径，不拥有执行、重试或历史真相。`DeepSeekModel`公开兼容入口保留既有SDK实现，应用入口统一使用配置模型。认证、容量和协议选择规则见模型服务契约。
+应用层`app_config`拥有服务/profile配置的加载、选择与校验；组合入口把已解析profile交给主模型、压缩模型和TUI身份投影。`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。Chat路径修复锁定SDK同帧多工具丢失；Responses路径以完整completed output为权威，检查增量一致性并拒绝不完整终态，避免SDK部分增量覆盖完整工具批次。这些适配器只拥有传输和协议聚合，不拥有执行、重试或历史真相，也不引入远端会话状态。`DeepSeekModel`公开兼容入口保留既有SDK实现，应用入口统一使用配置模型。认证、容量和协议选择规则见模型服务契约。
 
 确定性 Model 替身属于 `tests/support/` 的测试设施，通过公开 `Model` 契约驱动离线回归；它不由 `src/model/`、公开库导出或生产 composition root 拥有。
 

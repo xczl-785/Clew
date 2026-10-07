@@ -10,9 +10,10 @@ mod chat;
 mod chat_wire;
 mod configured;
 mod deepseek;
+mod responses;
 
 pub use configured::{
-    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ModelAuth,
+    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ModelAuth, ModelProtocol,
 };
 
 pub use deepseek::{DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError};
@@ -381,3 +382,6 @@ mod tests {
         assert_eq!(base.encoded_size_bytes(), base.encoded_size_bytes());
     }
 }
+
+#[cfg(test)]
+mod responses_wire_tests;

@@ -104,7 +104,7 @@ pub(super) async fn sample(
     ))
 }
 
-fn transport_error(error: reqwest::Error) -> ModelError {
+pub(super) fn transport_error(error: reqwest::Error) -> ModelError {
     let kind = if error.is_timeout() {
         ModelErrorKind::DeadlineExceeded
     } else {
@@ -122,13 +122,13 @@ fn invalid(diagnostic: impl Into<String>) -> ModelError {
 }
 
 #[derive(Default)]
-struct SseDecoder {
+pub(super) struct SseDecoder {
     pending: Vec<u8>,
     data: Vec<String>,
 }
 
 impl SseDecoder {
-    fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
+    pub(super) fn push(&mut self, bytes: &[u8]) -> Result<Vec<String>, ModelError> {
         self.pending.extend_from_slice(bytes);
         let mut events = Vec::new();
         let mut consumed = 0;

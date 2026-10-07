@@ -37,6 +37,17 @@
         "compact_threshold_tokens": 200000,
         "read_timeout_seconds": 600,
         "request_deadline_seconds": 600
+      },
+      "strata-responses": {
+        "service": "strata",
+        "model": "qwen3.8-flash-next-iq2_xs",
+        "protocol": "responses",
+        "context_window_tokens": 262144,
+        "max_output_tokens": 8192,
+        "output_reserve_tokens": 8192,
+        "compact_threshold_tokens": 200000,
+        "read_timeout_seconds": 600,
+        "request_deadline_seconds": 600
       }
     }
   }

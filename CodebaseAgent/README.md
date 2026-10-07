@@ -86,7 +86,7 @@ cargo test
 DEEPSEEK_API_KEY=你的本地密钥
 ```
 
-未配置命名模型时默认仍使用DeepSeek；配置服务与模型profile后，可选择本地或其他兼容服务。`config.example.json`提供DeepSeek与Strata示例，不含密钥。配置一次默认profile后日常启动无需重复填写地址；临时选择使用`--profile <name>`。本地none认证无需设置API key。
+未配置命名模型时默认仍使用DeepSeek；配置服务与模型profile后，可选择本地或其他兼容服务。`config.example.json`提供DeepSeek、Strata Chat和`strata-responses`示例，不含密钥。支持显式`chat_completions`与`responses`协议，首版Responses支持关闭思考的文本与函数调用，详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置一次默认profile后日常启动无需重复填写地址；临时选择使用`--profile <name>`。本地none认证无需设置API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata

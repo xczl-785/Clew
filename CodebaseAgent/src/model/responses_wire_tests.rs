@@ -1,0 +1,218 @@
+use super::configured::wire_tests::{mock, sse};
+use crate::{
+    ConfiguredModel, ConfiguredModelConfig, HistoryEntry, Model, ModelAuth, ModelProtocol,
+    ModelRequest, ModelResponse,
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+fn model(url: String, auth: ModelAuth) -> ConfiguredModel {
+    ConfiguredModel::new(
+        ConfiguredModelConfig::new(
+            "qwen-local",
+            url,
+            auth,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            json!({"reasoning_effort":"none"}),
+        )
+        .unwrap()
+        .with_protocol(ModelProtocol::Responses),
+    )
+}
+fn request() -> ModelRequest {
+    ModelRequest::new(
+        "system".into(),
+        vec![HistoryEntry::UserMessage("inspect".into())],
+        Vec::new(),
+    )
+}
+fn completed(output: Value) -> String {
+    sse(
+        json!({"type":"response.completed","response":{"id":"resp-1","model":"qwen-local","status":"completed","output":output,"usage":{"input_tokens":20,"output_tokens":5,"total_tokens":25}}}),
+    )
+}
+
+#[tokio::test]
+async fn completed_output_must_preserve_calls_missing_from_incremental_events() {
+    let first = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
+    let second = json!({"type":"function_call","id":"item-2","call_id":"call-2","name":"list_files","arguments":"{}"});
+    let body = sse(json!({"type":"response.output_item.added","output_index":0,"item":first}))
+        + &sse(
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}),
+        )
+        + &sse(
+            json!({"type":"response.completed","response":{"id":"resp-1","model":"qwen-local","status":"completed","output":[first,second],"usage":{"input_tokens":20,"output_tokens":5,"total_tokens":25}}}),
+        );
+    let (url, worker) = mock(body, 200);
+    let response = model(url, ModelAuth::None).sample(request()).await.unwrap();
+    let ModelResponse::ToolCalls(batch) = response else {
+        panic!("expected tools")
+    };
+    let count = batch.len();
+    worker.join().unwrap();
+    assert_eq!(count, 2, "response.completed output must be authoritative");
+}
+
+#[tokio::test]
+async fn terminal_text_usage_and_stateless_history_tool_wire_are_correct() {
+    use crate::{
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId, ToolSpec,
+    };
+    let body = completed(
+        json!([{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"output_text","text":"完整中文回答"}]}]),
+    );
+    let (url, worker) = mock(body, 200);
+    let request = ModelRequest::new(
+        "instructions".into(),
+        vec![
+            HistoryEntry::CompactionSummary("accepted compact summary".into()),
+            HistoryEntry::UserMessage("inspect".into()),
+            HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+                CallId::new(900),
+                ProviderCallId::new("wire-call"),
+                "read_file",
+                r#"{"path":"main.rs"}"#,
+            )])),
+            HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                CallId::new(900),
+                "source text",
+            )),
+        ],
+        vec![ToolSpec::new(
+            "read_file",
+            "Read source",
+            json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+        )],
+    );
+    let (response, usage) = model(url, ModelAuth::None)
+        .sample_with_usage(request)
+        .await
+        .unwrap()
+        .into_parts();
+    assert_eq!(response, ModelResponse::final_text("完整中文回答"));
+    assert_eq!(usage.unwrap().input_tokens(), 20);
+    assert_eq!(usage.unwrap().output_tokens(), 5);
+    let (headers, body) = worker.join().unwrap();
+    assert!(headers.starts_with("POST /custom/v1/responses HTTP/1.1"));
+    assert!(!headers.to_lowercase().contains("authorization:"));
+    assert_eq!(body["store"], false);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["max_output_tokens"], 512);
+    assert!(body.get("previous_response_id").is_none());
+    assert!(body.get("reasoning_effort").is_none());
+    assert_eq!(body["reasoning"], json!({"effort":"none"}));
+    assert!(
+        body["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("accepted compact summary")
+    );
+    assert_eq!(body["input"][1]["type"], "function_call");
+    assert_eq!(body["input"][1]["call_id"], "wire-call");
+    assert_eq!(body["input"][2]["type"], "function_call_output");
+    assert_eq!(body["input"][2]["call_id"], "wire-call");
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["tools"][0]["name"], "read_file");
+    assert_eq!(body["tools"][0]["parameters"]["required"], json!(["path"]));
+    assert!(!body.to_string().contains("900"));
+}
+
+#[tokio::test]
+async fn responses_fail_closed_on_missing_terminal_bad_json_and_provider_failures() {
+    for body in [
+        sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"partial"}),
+        ),
+        "data: {invalid}\n\n".into(),
+        sse(json!({"type":"response.failed","response":{"id":"resp-1","status":"failed"}})),
+        sse(json!({"type":"response.incomplete","response":{"id":"resp-1","status":"incomplete"}})),
+        sse(
+            json!({"type":"response.completed","response":{"id":"resp-1","status":"incomplete","output":[]}}),
+        ),
+    ] {
+        let (url, worker) = mock(body, 200);
+        assert_eq!(
+            model(url, ModelAuth::None)
+                .sample(request())
+                .await
+                .unwrap_err()
+                .kind(),
+            crate::ModelErrorKind::InvalidResponse
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn responses_reject_reasoning_signatures_duplicate_calls_and_contradictory_deltas() {
+    let call = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
+    for body in [
+        completed(json!([{"type":"reasoning","encrypted_content":"secret-signature"},call])),
+        completed(json!([call, call])),
+        sse(
+            json!({"type":"response.function_call_arguments.done","output_index":0,"arguments":"{\"path\":\"different\"}"}),
+        ) + &completed(json!([call])),
+        sse(
+            json!({"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"different","name":"read_file","arguments":"{}"}}),
+        ) + &completed(json!([call])),
+        completed(
+            json!([{"type":"function_call","call_id":"call-1","name":"read_file","arguments":"{}","thought_signatures":["state"]}]),
+        ),
+        completed(
+            json!([{"type":"function_call","status":"in_progress","call_id":"call-1","name":"read_file","arguments":"{}"}]),
+        ),
+        completed(
+            json!([{"type":"function_call","call_id":"call-1","name":"read_file","arguments":"{bad"}]),
+        ),
+        sse(
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"path\":\"a"}),
+        ) + &completed(json!([call])),
+        sse(
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"different","name":"read_file"}}),
+        ) + &completed(json!([call])),
+        sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"wrong"}),
+        ) + &completed(
+            json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]),
+        ),
+    ] {
+        let (url, worker) = mock(body, 200);
+        assert_eq!(
+            model(url, ModelAuth::None)
+                .sample(request())
+                .await
+                .unwrap_err()
+                .kind(),
+            crate::ModelErrorKind::InvalidResponse
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn responses_bearer_and_http_errors_follow_existing_classification() {
+    for (status, kind, retryable) in [
+        (401, crate::ModelErrorKind::Authentication, false),
+        (400, crate::ModelErrorKind::RequestRejected, false),
+        (429, crate::ModelErrorKind::RateLimited, true),
+        (503, crate::ModelErrorKind::Unavailable, true),
+    ] {
+        let (url, worker) = mock("{}".into(), status);
+        let error = model(url, ModelAuth::Bearer("test-token".into()))
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), kind);
+        assert_eq!(error.is_retryable(), retryable);
+        assert!(
+            worker
+                .join()
+                .unwrap()
+                .0
+                .to_lowercase()
+                .contains("authorization: bearer test-token")
+        );
+    }
+}

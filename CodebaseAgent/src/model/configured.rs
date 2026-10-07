@@ -5,6 +5,12 @@ use serde_json::Value;
 use super::chat::estimate_request_tokens;
 use super::{Model, ModelError, ModelRequest, ModelResponse, ModelSample};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelProtocol {
+    ChatCompletions,
+    Responses,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum ModelAuth {
     None,
@@ -29,6 +35,7 @@ pub struct ConfiguredModelConfig {
     read_timeout: Duration,
     max_output_tokens: u32,
     extra_body: Value,
+    protocol: ModelProtocol,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +109,11 @@ impl ConfiguredModelConfig {
             "stream_options",
             "max_tokens",
             "max_completion_tokens",
+            "input",
+            "instructions",
+            "store",
+            "previous_response_id",
+            "max_output_tokens",
         ]
         .iter()
         .any(|key| extra.contains_key(*key))
@@ -116,11 +128,21 @@ impl ConfiguredModelConfig {
             read_timeout,
             max_output_tokens,
             extra_body,
+            protocol: ModelProtocol::ChatCompletions,
         })
     }
 
     pub fn model_name(&self) -> &str {
         &self.model_name
+    }
+
+    pub fn with_protocol(mut self, protocol: ModelProtocol) -> Self {
+        self.protocol = protocol;
+        self
+    }
+
+    pub fn protocol(&self) -> ModelProtocol {
+        self.protocol
     }
 }
 
@@ -144,7 +166,10 @@ impl ConfiguredModel {
             transport = transport.no_proxy();
         }
         let endpoint = url
-            .join("chat/completions")
+            .join(match config.protocol {
+                ModelProtocol::ChatCompletions => "chat/completions",
+                ModelProtocol::Responses => "responses",
+            })
             .expect("validated hierarchical URL")
             .into();
         Self {
@@ -168,6 +193,16 @@ impl Model for ConfiguredModel {
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
+        if self.config.protocol == ModelProtocol::Responses {
+            let body = super::responses::request_body(
+                &request,
+                &self.config.model_name,
+                self.config.max_output_tokens,
+                &self.config.extra_body,
+            )?;
+            return super::responses::sample(&self.client, &self.endpoint, &self.config.auth, body)
+                .await;
+        }
         let body = super::chat_wire::request_body(
             &request,
             &self.config.model_name,
@@ -184,4 +219,4 @@ impl Model for ConfiguredModel {
 
 #[cfg(test)]
 #[path = "configured_wire_tests.rs"]
-mod wire_tests;
+pub(crate) mod wire_tests;

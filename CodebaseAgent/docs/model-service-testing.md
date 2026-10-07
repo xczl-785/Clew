@@ -1,6 +1,6 @@
 # 本地模型接入与人工测试流程
 
-本任务按通用Chat接入、空闲模型选择、Responses三个阶段推进。本文记录使用流程和真实验证；实现状态由STATUS管理。当前配置字段以config示例与源码为准，阶段完成前不把操作草案当作已交付功能。
+本文记录本地模型使用流程和真实验证；实现状态由[STATUS](STATUS.md)管理，字段见`config.example.json`，协议边界见[模型服务契约](MODEL_SERVICE_CONTRACT.md)。
 
 ## 清理与准备
 
@@ -26,7 +26,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
 
 启用模型示例配置前备份已有config.json；配置从启动目录读取，不从被分析仓库读取。密钥通过环境变量引用，不写入示例配置。主推理与自动压缩默认使用同一profile。
 
-阶段1提供`--profile`及F3模型身份；阶段2提供空闲时模型菜单；阶段3加入Responses profile。使用项目目录的PowerShell，退出旧程序后先构建：
+使用`--profile`选择模型，F3查看身份，F4空闲时切换。使用项目目录的PowerShell，退出旧程序后先构建：
 
 ```powershell
 cargo build --locked
@@ -43,7 +43,7 @@ cargo build --locked --target-dir target/model-preview
 ```powershell
 New-Item -ItemType Directory -Force tmp/manual-model-test | Out-Null
 Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/config.json
-$manualExe = (Resolve-Path target/model-preview/debug/codebase-agent.exe).Path
+$manualExe = (Resolve-Path target/debug/codebase-agent.exe).Path
 $manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
 Push-Location tmp/manual-model-test
 & $manualExe ask --profile strata --repo $manualRepo '只输出17乘23的结果。'
@@ -71,7 +71,7 @@ Pop-Location
 
 提供两个层次的测试：
 
-- 协议切换：同一本地模型在Chat和Responses profile之间切换，验证应用的选择、历史与协议路径。
+- 协议切换：同一本地模型在`strata`和`strata-responses`之间切换，验证应用的选择、历史与协议路径。
 - 模型切换：在已配置的另一模型profile与本地模型之间切换，验证真实模型身份。DeepSeek需要本机环境提供真实key；没有key时只验收明确认证错误及原选择不被破坏，不声称另一模型推理已通过。
 
 先完成一个Turn，记下当前模型和草稿，再按F4打开菜单（或提交`/models`、`/model`），方向键选择、Enter确认、Esc关闭；F4适合保留已经输入的多行草稿。窗口很小时用PgUp/PgDn滚动详情查看完整模型名/协议。缺少凭据的选项会说明原因，确认不会改变当前选择；同一profile确认是no-op。
@@ -93,9 +93,11 @@ Pop-Location
 - health：status ok、max_context262144、指定Qwen模型、api_key false。
 - Chat普通请求：reasoning_effort none，max_tokens64，返回391、finish_reason stop、usage，约1.52秒。
 - Chat SSE工具调用：返回read_file、JSON参数path=src/main.rs、调用ID、finish_reason tool_calls、usage及[DONE]，约6.22秒。
-- Responses直接普通请求返回391/status completed/usage，约0.3秒；SSE工具探测返回function_call及response.completed完整output，约3.45秒。仍需阶段3应用端往返验证。
+- Responses直接普通请求返回391/status completed/usage，约0.3秒；SSE工具探测返回function_call及response.completed完整output，约3.45秒。
 - 阶段1修复后应用端trace：真实仓库工具闭环完成，包含模型请求、工具入队/执行/结果提交及turn_completed，终态completed。ask样本正确给出main→app::run→config::load，引用src/main.rs:7和src/app.rs:3。
 - 启动级profile来回切换：本地Strata→DeepSeek→本地Strata，三个ask请求均返回391；DeepSeek仅使用本地已有环境配置，临时运行目录中的凭据副本在验证后立即删除，未提交或回显密钥。此证据验证profile路由，不代替TUI菜单交互验证。
 - 阶段2确定性会话回切：同一Thread创建3个Session，12条旧用户/工具/回答事实保留，共享执行runtime完成计数1→2→3；UI测试验证草稿、历史锚点、当前选择no-op/不可用/运行拒绝及fresh计量。118项bin回归、模型专项与宽窄短窗独立复核通过。实际TUI手感仍由用户人工验收。
 
-直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。模型菜单/其他模型来回切换及Responses应用端证据将在对应阶段补充。
+2026-10-08补充：Responses应用ask返回391；仓库trace通过5次模型请求完成工具闭环，终态completed。同一隔离持久Thread执行Chat→Responses→Chat，后两次回答正确保留`cedar-391`标记、main→app::run→config::load及文件证据，包含旧工具调用/结果历史。全套测试通过（lib39、bin119通过/1忽略及集成测试），Clippy、fmt、编译及独立只读协议复核通过。
+
+直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。实际TUI手感由用户人工验收。隔离构建时，将上述manualExe改为`target/model-preview/debug/codebase-agent.exe`。

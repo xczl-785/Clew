@@ -1509,30 +1509,43 @@ mod tests {
 #[test]
 fn model_profile_selection_reaches_each_cli_entry() {
     let config = app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
-    for view in ["ask", "trace", "tui"] {
-        for binding in ["--repo", "--resume"] {
-            let mut args = vec![
-                view.into(),
-                "--profile".into(),
-                "strata".into(),
-                binding.into(),
-                "fixture".into(),
-            ];
-            if view != "tui" {
-                args.push("question".into());
+    for (profile, protocol) in [
+        ("strata", codebase_agent::ModelProtocol::ChatCompletions),
+        ("strata-responses", codebase_agent::ModelProtocol::Responses),
+    ] {
+        for view in ["ask", "trace", "tui"] {
+            for binding in ["--repo", "--resume"] {
+                let mut args = vec![
+                    view.into(),
+                    "--profile".into(),
+                    profile.into(),
+                    binding.into(),
+                    "fixture".into(),
+                ];
+                if view != "tui" {
+                    args.push("question".into());
+                }
+                let parsed = CliArguments::parse(args).unwrap();
+                let selected = config
+                    .resolve_model(parsed.profile_name.as_deref(), parsed.model_name.as_deref())
+                    .unwrap();
+                assert_eq!(selected.context_window_tokens, 262144);
+                assert_eq!(selected.model_config().unwrap().protocol(), protocol);
+                let _limits = execution_limits_for_model(&config, parsed.debug_compact, &selected);
             }
-            let parsed = CliArguments::parse(args).unwrap();
-            let selected = config
-                .resolve_model(parsed.profile_name.as_deref(), parsed.model_name.as_deref())
-                .unwrap();
-            assert_eq!(selected.context_window_tokens, 262144);
-            assert!(selected.model_config().is_ok());
-            let _limits = execution_limits_for_model(&config, parsed.debug_compact, &selected);
         }
+        let managed = CliArguments::parse(vec!["--profile".into(), profile.into()]).unwrap();
+        assert!(managed.managed_tui);
+        assert_eq!(managed.profile_name.as_deref(), Some(profile));
+        let selected = resolve_model_selection(&config, &managed).unwrap();
+        assert_eq!(selected.model_config().unwrap().protocol(), protocol);
+        let legacy = app_config::AppConfig::legacy_model(None);
+        let choices = model_picker_items(&config, &selected, &legacy, false);
+        assert!(
+            choices.iter().any(|choice| choice.profile_name == profile
+                && choice.model_identity == selected.identity())
+        );
     }
-    let managed = CliArguments::parse(vec!["--profile".into(), "strata".into()]).unwrap();
-    assert!(managed.managed_tui);
-    assert_eq!(managed.profile_name.as_deref(), Some("strata"));
     assert!(
         CliArguments::parse(vec![
             "ask".into(),

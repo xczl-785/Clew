@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 
-fn mock(body: String, status: u16) -> (String, thread::JoinHandle<(String, Value)>) {
+pub(crate) fn mock(body: String, status: u16) -> (String, thread::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let worker = thread::spawn(move || {
@@ -71,7 +71,7 @@ fn request() -> ModelRequest {
     )
 }
 
-fn sse(value: Value) -> String {
+pub(crate) fn sse(value: Value) -> String {
     format!("data: {value}\n\n")
 }
 
