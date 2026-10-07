@@ -1532,12 +1532,12 @@ impl TuiState {
                         }
                     }
                     KeyCode::PageUp => {
-                        for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
+                        for _ in 0..timeline_content_height(self.regions.timeline).max(1) {
                             self.select_previous_timeline();
                         }
                     }
                     KeyCode::PageDown => {
-                        for _ in 0..self.regions.timeline.height.saturating_sub(2).max(1) {
+                        for _ in 0..timeline_content_height(self.regions.timeline).max(1) {
                             self.select_next_timeline();
                         }
                     }
@@ -1648,13 +1648,13 @@ impl TuiState {
             }
             let timeline = self.regions.timeline;
             if timeline.width > 2
-                && timeline.height > 2
+                && timeline_content_height(timeline) > 0
                 && contains(
                     Rect::new(
                         timeline.x + 1,
                         timeline.y + 1,
                         timeline.width - 2,
-                        timeline.height - 2,
+                        timeline_content_height(timeline),
                     ),
                     mouse.column,
                     mouse.row,
@@ -2266,8 +2266,6 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area(),
     );
     let help_lines = help_height(frame.area().height);
-    // A terminal cell is the smallest vertical gap available to this TUI.
-    let status_lines = if frame.area().height >= 16 { 2 } else { 1 };
     let input_lines = if state.running {
         1
     } else {
@@ -2278,16 +2276,12 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             .min(5)
     }
     .min(usize::from(
-        frame
-            .area()
-            .height
-            .saturating_sub(5 + status_lines + help_lines)
-            .max(1),
+        frame.area().height.saturating_sub(6 + help_lines).max(1),
     )) as u16;
     let sections = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(0),
-        Constraint::Length(status_lines),
+        Constraint::Length(1),
         Constraint::Length(input_lines + 2),
         Constraint::Length(help_lines),
     ])
@@ -2522,10 +2516,7 @@ fn metadata_text(state: &TuiState) -> String {
 
 fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let context_budget = area.width.saturating_sub(21);
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::BACKGROUND)),
-        area,
-    );
+    let text_y = area.bottom().saturating_sub(1);
     let color =
         if matches!(state.activity.phase, RunPhase::Failed) || state.status.starts_with("failed") {
             theme::ERROR
@@ -2569,7 +2560,7 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let left = area.width.saturating_sub(width + 5);
     frame.render_widget(
         Paragraph::new(state.activity_label()).style(Style::default().fg(color)),
-        Rect::new(area.x + 2, area.y, left, 1),
+        Rect::new(area.x + 2, text_y, left, 1),
     );
     let context_color = if state
         .context_gauge
@@ -2581,7 +2572,7 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     };
     frame.render_widget(
         Paragraph::new(context).style(Style::default().fg(context_color)),
-        Rect::new(area.right().saturating_sub(width + 2), area.y, width, 1),
+        Rect::new(area.right().saturating_sub(width + 2), text_y, width, 1),
     );
 }
 
@@ -2944,6 +2935,27 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     }
     let right = [state.regions.timeline, state.regions.detail];
     if right[0].width > 0 && right[0].height > 0 {
+        let footer = if state.detail_expanded {
+            "时间线 Enter · 收起详情"
+        } else {
+            "时间线 Enter · 展开详情"
+        };
+        let inset_footer = right[0].height >= 6;
+        let block = Block::default()
+            .borders(if inset_footer {
+                Borders::TOP | Borders::LEFT
+            } else {
+                Borders::TOP | Borders::BOTTOM | Borders::LEFT
+            })
+            .padding(Padding::new(0, 1, 0, if inset_footer { 3 } else { 0 }))
+            .border_style(focused_border(state.focus == Focus::Timeline))
+            .title_style(Style::default().fg(theme::MUTED))
+            .title(" 观察记录 ");
+        let block = if inset_footer {
+            block
+        } else {
+            block.title_bottom(format!(" {footer} "))
+        };
         let items = state
             .timeline
             .iter()
@@ -2953,19 +2965,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
         frame.render_stateful_widget(
             List::new(items)
                 .style(Style::default().fg(theme::MUTED).bg(theme::PANEL))
-                .block(
-                    Block::default()
-                        .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
-                        .padding(Padding::new(0, 1, 0, 0))
-                        .border_style(focused_border(state.focus == Focus::Timeline))
-                        .title_style(Style::default().fg(theme::MUTED))
-                        .title(" 观察记录 ")
-                        .title_bottom(if state.detail_expanded {
-                            " 时间线 Enter · 收起详情 "
-                        } else {
-                            " 时间线 Enter · 展开详情 "
-                        }),
-                )
+                .block(block)
                 .highlight_symbol("› ")
                 .highlight_style(
                     Style::default()
@@ -2976,7 +2976,28 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             right[0],
             &mut state.timeline_list,
         );
-        if state.timeline.is_empty() && right[0].height > 3 {
+        if inset_footer {
+            frame.render_widget(
+                Paragraph::new("─".repeat(usize::from(right[0].width.saturating_sub(4))))
+                    .style(Style::default().fg(theme::LINE).bg(theme::PANEL)),
+                Rect::new(
+                    right[0].x + 2,
+                    right[0].bottom() - 3,
+                    right[0].width.saturating_sub(4),
+                    1,
+                ),
+            );
+            frame.render_widget(
+                Paragraph::new(footer).style(Style::default().fg(theme::MUTED).bg(theme::PANEL)),
+                Rect::new(
+                    right[0].x + 2,
+                    right[0].bottom() - 2,
+                    right[0].width.saturating_sub(4),
+                    1,
+                ),
+            );
+        }
+        if state.timeline.is_empty() && timeline_content_height(right[0]) >= 2 {
             frame.render_widget(
                 Paragraph::new("当前会话暂无执行事件。").style(Style::default().fg(theme::MUTED)),
                 Rect::new(
@@ -3167,6 +3188,11 @@ fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mut TuiState)
     }
 }
 
+fn timeline_content_height(area: Rect) -> u16 {
+    area.height
+        .saturating_sub(if area.height >= 6 { 4 } else { 2 })
+}
+
 fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let area = if state.regions.timeline.height > 0 {
         state.regions.timeline
@@ -3187,7 +3213,12 @@ fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         "[最新]".to_owned()
     };
     let width = label.width() as u16;
-    state.timeline_latest_region = Rect::new(area.right() - 1 - width, area.bottom() - 1, width, 1);
+    let row = if state.regions.timeline.height >= 6 {
+        area.bottom() - 3
+    } else {
+        area.bottom() - 1
+    };
+    state.timeline_latest_region = Rect::new(area.right() - 1 - width, row, width, 1);
     frame.render_widget(
         Paragraph::new(label).style(Style::default().fg(theme::ACCENT)),
         state.timeline_latest_region,
@@ -3771,11 +3802,20 @@ mod tests {
         assert_eq!(buffer[(panel.x + 2, panel.y)].symbol(), "观");
         assert_eq!(state.metadata_toggle.y, panel.y + 1);
         assert_eq!(state.regions.timeline.bottom(), panel.bottom());
-        assert_eq!(buffer[(panel.x, panel.bottom())].symbol(), " ");
-        assert_eq!(buffer[(2, state.input_region.y - 2)].symbol(), "就");
-        for x in 2..148 {
-            assert_eq!(buffer[(x, state.input_region.y - 1)].symbol(), " ");
+        for x in panel.x + 1..panel.right() {
+            assert_eq!(buffer[(x, panel.bottom() - 1)].symbol(), " ");
+            assert_eq!(buffer[(x, panel.bottom() - 1)].bg, super::theme::PANEL);
         }
+        assert_eq!(buffer[(panel.x + 2, panel.bottom() - 3)].symbol(), "─");
+        assert_eq!(buffer[(panel.x + 2, panel.bottom() - 2)].symbol(), "时");
+        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), "就");
+        assert_eq!(
+            buffer[(2, state.input_region.y - 1)].bg,
+            super::theme::BACKGROUND
+        );
+        assert_eq!(buffer[(2, state.input_region.y)].symbol(), " ");
+        assert_eq!(buffer[(2, state.input_region.y)].bg, super::theme::COMPOSER);
+        assert_eq!(buffer[(2, state.input_region.y + 1)].symbol(), ">");
     }
 
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
@@ -3785,7 +3825,7 @@ mod tests {
         let mut text = String::new();
         let mut x = 0;
         while x < width {
-            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 2)].symbol();
+            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol();
             text.push_str(symbol);
             x += symbol.width().max(1) as u16;
         }
@@ -5168,14 +5208,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 5);
+        assert_eq!(state.regions.detail.height, 6);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 5);
+        assert_eq!(state.regions.timeline.height, 6);
     }
 
     #[test]
