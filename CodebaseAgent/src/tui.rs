@@ -1972,7 +1972,21 @@ impl TuiState {
         if self.shows_activity() {
             self.activity.summary().to_owned()
         } else {
-            self.status.clone()
+            match self.status.as_str() {
+                "ready" => "就绪".to_owned(),
+                "completed; enter another question" => "已完成 · 可继续提问".to_owned(),
+                "cancelled; enter another question" => "已取消 · 可继续提问".to_owned(),
+                "failed; enter another question or inspect the timeline" => {
+                    "失败 · 可查看观察记录".to_owned()
+                }
+                "delete cancelled" => "已取消删除".to_owned(),
+                "that conversation is already active" => "已在当前会话".to_owned(),
+                "cannot delete the active conversation" => "当前会话不能删除".to_owned(),
+                "press d again to confirm deletion; Esc cancels" => {
+                    "再按 d 确认删除 · Esc 取消".to_owned()
+                }
+                _ => self.status.clone(),
+            }
         }
     }
 
@@ -2323,6 +2337,7 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(theme::LINE))
+                    .title_style(Style::default().fg(theme::ACCENT))
                     .title(" 命令 "),
             )
             .highlight_symbol("> ")
@@ -2345,19 +2360,27 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
         .iter()
         .map(|item| {
             let suffix = if item.current {
-                " (active)"
+                " · 当前"
             } else if !item.available {
-                " (unavailable)"
+                " · 不可恢复"
             } else {
                 ""
             };
-            ListItem::new(format!("{}{}", item.label, suffix))
+            ListItem::new(format!("{}{}", item.label, suffix)).style(Style::default().fg(
+                if item.current {
+                    theme::ACCENT
+                } else if !item.available {
+                    theme::ERROR
+                } else {
+                    theme::TEXT
+                },
+            ))
         })
         .collect::<Vec<_>>();
     let title = if popup.delete_armed {
-        " 会话 · 再按 d 删除 "
+        " 会话 · 确认删除 "
     } else {
-        " 会话 · 方向键选择 · Enter 切换 · d 删除 · Esc 关闭 "
+        " 会话 "
     };
     let mut list_state =
         ListState::default().with_selected((!popup.items.is_empty()).then_some(popup.selected));
@@ -2369,7 +2392,15 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                 Block::default()
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(theme::LINE))
-                    .title(title),
+                    .title_style(Style::default().fg(theme::MUTED))
+                    .title(title)
+                    .title_bottom(if popup.delete_armed {
+                        " d 确认 · Esc 取消 "
+                    } else if area.width >= 52 {
+                        " ↑↓ 选择 · Enter 切换 · d 删除 · Esc 关闭 "
+                    } else {
+                        " Enter 切换 · Esc 关闭 "
+                    }),
             )
             .highlight_symbol("> ")
             .highlight_style(
@@ -2381,6 +2412,18 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
         area,
         &mut list_state,
     );
+    if popup.items.is_empty() && area.height > 4 {
+        frame.render_widget(
+            Paragraph::new("暂无历史会话\nEsc 返回，输入问题开始新会话")
+                .style(Style::default().fg(theme::MUTED)),
+            Rect::new(
+                area.x + 2,
+                area.y + 2,
+                area.width.saturating_sub(4),
+                area.height.saturating_sub(4),
+            ),
+        );
+    }
 }
 
 fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
@@ -2505,10 +2548,10 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             );
             let phase = match gauge.phase {
                 ContextGaugePhase::Normal => return values,
-                ContextGaugePhase::Approaching => "nearing limit",
-                ContextGaugePhase::AtThreshold => "at threshold",
-                ContextGaugePhase::Compacting => "compacting",
-                ContextGaugePhase::CompactionFailed => "compaction failed",
+                ContextGaugePhase::Approaching => "接近阈值",
+                ContextGaugePhase::AtThreshold => "达到阈值",
+                ContextGaugePhase::Compacting => "压缩中",
+                ContextGaugePhase::CompactionFailed => "压缩失败",
             };
             [
                 format!("{phase} | {values}"),
@@ -2519,7 +2562,7 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             .find(|text| text.width() <= usize::from(context_budget))
             .unwrap_or_else(|| phase.to_owned())
         })
-        .unwrap_or_else(|| "Context: not measured".to_owned());
+        .unwrap_or_else(|| "上下文：未测量".to_owned());
     let width =
         (context.width() as u16).min(context_budget.max(17).min(area.width.saturating_sub(4)));
     let left = area.width.saturating_sub(width + 5);
@@ -2875,17 +2918,17 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             && conversation.height > 2
         {
             let label = if state.conversation_unread > 0 {
-                format!("[{} new | Ctrl+End: latest]", state.conversation_unread)
+                format!("[{} 条新消息 · Ctrl+End 最新]", state.conversation_unread)
             } else {
-                "[Ctrl+End: latest]".to_owned()
+                "[Ctrl+End 最新]".to_owned()
             };
             let available = conversation.width - 2;
-            let label = if label.len() <= usize::from(available) {
+            let label = if label.width() <= usize::from(available) {
                 label
             } else {
-                "[Latest]".to_owned()
+                "[最新]".to_owned()
             };
-            let width = label.len() as u16;
+            let width = label.width() as u16;
             state.latest_region = Rect::new(
                 conversation.right() - 1 - width,
                 conversation.bottom() - 1,
@@ -2976,7 +3019,25 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                 .into_iter()
                 .skip(state.detail_scroll.offset)
                 .take(state.detail_scroll.viewport_lines)
-                .map(Line::raw)
+                .map(|text| {
+                    let style = if text.starts_with("tool:")
+                        || text == "arguments:"
+                        || text.starts_with("output") && text.ends_with(':')
+                    {
+                        Style::default()
+                            .fg(if text == "output (error):" {
+                                theme::ERROR
+                            } else {
+                                theme::ACCENT
+                            })
+                            .add_modifier(Modifier::BOLD)
+                    } else if text.starts_with("Session:") || text.starts_with("Call:") {
+                        Style::default().fg(theme::MUTED)
+                    } else {
+                        Style::default().fg(theme::TEXT)
+                    };
+                    Line::styled(text, style)
+                })
                 .collect::<Vec<_>>(),
         )
         .block(
@@ -3115,16 +3176,16 @@ fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         return;
     }
     let label = if state.timeline_unread > 0 {
-        format!("[{} new | End: latest]", state.timeline_unread)
+        format!("[{} 条新记录 · End 最新]", state.timeline_unread)
     } else {
-        "[End: latest]".to_owned()
+        "[End 最新]".to_owned()
     };
-    let label = if label.len() <= usize::from(area.width - 2) {
+    let label = if label.width() <= usize::from(area.width - 2) {
         label
     } else {
-        "[Latest]".to_owned()
+        "[最新]".to_owned()
     };
-    let width = label.len() as u16;
+    let width = label.width() as u16;
     state.timeline_latest_region = Rect::new(area.right() - 1 - width, area.bottom() - 1, width, 1);
     frame.render_widget(
         Paragraph::new(label).style(Style::default().fg(theme::ACCENT)),
@@ -3256,6 +3317,26 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         })),
         Rect::new(area.x + 4, area.y + 1, width, height as u16),
     );
+    if !state.running && rows.len() > height && area.height >= 3 {
+        let hint = format!(
+            "{}–{} / {} 行",
+            state.input.viewport_row + 1,
+            (state.input.viewport_row + height).min(rows.len()),
+            rows.len()
+        );
+        if hint.width() + 4 <= usize::from(area.width) {
+            frame.render_widget(
+                Paragraph::new(hint.clone())
+                    .style(Style::default().fg(theme::MUTED).bg(theme::COMPOSER)),
+                Rect::new(
+                    area.right() - 2 - hint.width() as u16,
+                    area.bottom() - 1,
+                    hint.width() as u16,
+                    1,
+                ),
+            );
+        }
+    }
     if !state.running && state.focus == Focus::Input && area.width >= 7 && area.height >= 3 {
         frame.set_cursor_position((
             area.x + 4 + (cursor_column as u16).min(width),
@@ -3690,7 +3771,7 @@ mod tests {
         assert_eq!(state.metadata_toggle.y, panel.y + 1);
         assert_eq!(state.regions.timeline.bottom(), panel.bottom());
         assert_eq!(buffer[(panel.x, panel.bottom())].symbol(), " ");
-        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), "r");
+        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), "就");
     }
 
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
@@ -3705,6 +3786,24 @@ mod tests {
             x += symbol.width().max(1) as u16;
         }
         text
+    }
+
+    #[test]
+    fn overflowing_input_reports_visible_rows_without_changing_draft() {
+        let mut state = state();
+        let draft = "第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行";
+        state.handle_event(Event::Paste(draft.to_owned()));
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        assert_eq!(state.input.text, draft);
+        let row = state.input_region.bottom() - 1;
+        let cells = terminal.backend().buffer();
+        assert!((0..80).any(|x| cells[(x, row)].symbol() == "7"));
+        assert!(state.input.viewport_row > 0);
+        assert_eq!(
+            terminal.get_cursor_position().unwrap().y,
+            state.input_region.bottom() - 2
+        );
     }
 
     #[test]
@@ -3813,7 +3912,7 @@ mod tests {
         });
         state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
         assert!(rendered_status(&mut state, 40).contains("取消中"));
-        assert!(rendered_status(&mut state, 40).contains("compaction failed"));
+        assert!(rendered_status(&mut state, 40).contains("压缩失败"));
         // Cancellation request cannot override a real failure during persistence.
         state.activity.observe(&TraceEvent::TurnFailed {
             kind: codebase_agent::TurnFailureKind::History,
@@ -4388,10 +4487,10 @@ mod tests {
     fn narrow_status_keeps_compaction_phase_before_capacity_numbers() {
         for width in [40, 60] {
             for (phase, expected) in [
-                (ContextGaugePhase::Approaching, "nearing limit"),
-                (ContextGaugePhase::AtThreshold, "at threshold"),
-                (ContextGaugePhase::Compacting, "compacting"),
-                (ContextGaugePhase::CompactionFailed, "compaction failed"),
+                (ContextGaugePhase::Approaching, "接近阈值"),
+                (ContextGaugePhase::AtThreshold, "达到阈值"),
+                (ContextGaugePhase::Compacting, "压缩中"),
+                (ContextGaugePhase::CompactionFailed, "压缩失败"),
             ] {
                 let mut state = state();
                 state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
@@ -4401,11 +4500,7 @@ mod tests {
                     source: ContextTokenSource::Hybrid,
                 });
                 state.context_gauge.as_mut().unwrap().phase = phase;
-                let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
-                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
-                let status = (0..width)
-                    .map(|x| terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol())
-                    .collect::<String>();
+                let status = rendered_status(&mut state, width);
                 assert!(status.contains(expected), "{width}: {status}");
             }
         }
@@ -4442,6 +4537,13 @@ mod tests {
             ("shell-empty", 100, 26),
             ("shell-multiline", 100, 30),
             ("shell-failure", 40, 28),
+            ("polish-wide", 150, 48),
+            ("polish-narrow", 40, 48),
+            ("polish-stacked", 20, 44),
+            ("polish-details", 150, 40),
+            ("polish-input", 80, 30),
+            ("polish-sessions", 100, 32),
+            ("polish-sessions-empty", 60, 24),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -4602,6 +4704,60 @@ mod tests {
                     });
                     state.context_gauge.as_mut().unwrap().phase =
                         ContextGaugePhase::CompactionFailed;
+                }
+            }
+            if name.starts_with("polish-") {
+                if matches!(name, "polish-wide" | "polish-narrow" | "polish-stacked") {
+                    state = TuiState::new(metadata());
+                    state.observation_mode = super::ObservationMode::Hidden;
+                    state
+                        .conversation
+                        .push("You\n介绍模块职责与调用入口。".to_owned());
+                    state.conversation.push("Agent\n## 模块与职责\n\n| 模块 | 职责 | 状态 |\n| :--- | :--- | ---: |\n| `src/main.rs` | 应用入口与配置 | 已完成 |\n| `src/agent` | 执行任务与恢复会话 | 已完成 |\n| `src/tui.rs` | 终端展示与阅读 | 优化中 |\n\n### 入口示例\n\n```rust\n  fn main() {\n      let config = load_config();\n\n      run(config);\n  }\n```\n\n更多细节见 [文档](https://example.test/docs)。".to_owned());
+                }
+                if name == "polish-details" {
+                    state
+                        .details
+                        .get_mut(&(state.session_id.clone(), 5))
+                        .unwrap()
+                        .is_error = true;
+                    state
+                        .details
+                        .get_mut(&(state.session_id.clone(), 5))
+                        .unwrap()
+                        .output = Some("目标路径不存在。\n请核对仓库内相对路径。".to_owned());
+                }
+                if name == "polish-input" {
+                    state = TuiState::new(metadata());
+                    state.handle_event(Event::Paste(
+                        "请分别解释：\n入口\n配置\n工具\n恢复\n错误\n取消\n并给出示例。".to_owned(),
+                    ));
+                }
+                if name.starts_with("polish-sessions") {
+                    state.open_sessions(if name == "polish-sessions-empty" {
+                        vec![]
+                    } else {
+                        vec![
+                            SessionListItem {
+                                path: "fixture-current.jsonl".into(),
+                                label: "2026-10-07 14:20 · 入口说明 · 8 条消息".to_owned(),
+                                available: true,
+                                current: true,
+                            },
+                            SessionListItem {
+                                path: "fixture-old.jsonl".into(),
+                                label: "2026-10-06 11:30 · 模块职责 · 6 条消息".to_owned(),
+                                available: true,
+                                current: false,
+                            },
+                            SessionListItem {
+                                path: "fixture-invalid.jsonl".into(),
+                                label: "历史记录读取失败".to_owned(),
+                                available: false,
+                                current: false,
+                            },
+                        ]
+                    });
                 }
             }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

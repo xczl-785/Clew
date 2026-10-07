@@ -120,7 +120,9 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，松开鼠标左键结束拖动。布局按消息身份、内容版本及可用宽度缓存，单条消息在原位更新也使布局失效；未变化的历史消息复用渲染结果。阅读锚点指向原文位置，语法归一化文本按源事件范围定位，键盘及滚轮导航继续可用。
 
-Agent回答（含恢复回答）正文使用pulldown-cmark的Markdown投影：标题、段落、列表、引用、粗体/斜体/删除线、行内代码、代码块、链接与任务列表以终端样式显示；代码带语言标签、保留缩进并软换行。表格、HTML与脚注保留可读原文；图片显示说明与地址，不读取资源。用户输入、错误、状态和工具详情不解析Markdown。内部显示预览与最终回答共用消息位置，支持原文快照更新、未交付标记和最终替换，已用离线场景验证；当前没有真实Provider正文流入口，预览不进入模型History、Thread或核心Trace。
+Agent回答（含恢复回答）正文使用pulldown-cmark的Markdown投影：标题、段落、列表、引用、粗体/斜体/删除线、行内代码、代码块、链接与任务列表以终端样式显示；代码带语言标签、连续背景与结束标记，保留空行、缩进并软换行。表格按Unicode列宽对齐及Markdown对齐方向排列，列宽不足时按记录/字段展示；单元格内语法转可读文本，链接地址保留，生成行关联原始表格行位置。HTML与脚注保留可读原文；图片显示说明与地址，不读取资源。用户输入、错误、状态和工具详情不解析Markdown。内部显示预览与最终回答共用消息位置，支持原文快照更新、未交付标记和最终替换，已用离线场景验证；当前没有真实Provider正文流入口，预览不进入模型History、Thread或核心Trace。
+
+多行输入超出显示高度时，在卡片底部显示可见行范围及总显示行数；草稿和光标编辑语义不变。会话弹窗分离标题与操作提示，标明当前/不可恢复记录，空列表提供返回提示；工具详情的身份、工具及参数/结果标题使用不同强调，错误结果标题使用错误色。验证：`tables_align_unicode_and_stack_without_losing_values_or_anchors`、`nested_table_keeps_links_and_empty_code_rows_keep_panel_background`、`overflowing_input_reports_visible_rows_without_changing_draft`及既有会话/详情/历史阅读测试。
 
 TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；接近或达到阈值时另行说明自动压缩将在阈值执行，并明确 `/new` 创建空白会话。TUI 不访问 History 重新计量，也不拥有压缩决策。
 

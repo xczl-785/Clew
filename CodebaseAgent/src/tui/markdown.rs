@@ -1,8 +1,8 @@
 //! Source-backed terminal projection. Input is a snapshot, never a transport chunk.
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme;
 
@@ -25,6 +25,7 @@ struct LogicalLine {
     prefix: Vec<Glyph>,
     continuation: Vec<Glyph>,
     byte: usize,
+    fill: Option<Style>,
 }
 
 #[derive(Default)]
@@ -34,6 +35,7 @@ struct Builder {
     prefix: Vec<Glyph>,
     continuation: Vec<Glyph>,
     fallback: usize,
+    fill: Option<Style>,
 }
 
 impl Builder {
@@ -76,6 +78,7 @@ impl Builder {
             prefix: self.prefix.clone(),
             continuation: self.continuation.clone(),
             byte,
+            fill: self.fill,
         });
         self.prefix = self.continuation.clone();
         self.fallback = fallback;
@@ -113,6 +116,185 @@ fn prefix(text: &str, style: Style) -> Vec<Glyph> {
         .collect()
 }
 
+// Generated rows retain the original row's position: wrapping different columns
+// must not make reading anchors run backwards through the source.
+fn table<'a>(
+    builder: &mut Builder,
+    source: &str,
+    start: usize,
+    width: usize,
+    align: &[Alignment],
+    events: impl Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
+) {
+    let mut rows = Vec::<(usize, Vec<String>)>::new();
+    let mut row = (start, Vec::<String>::new());
+    let mut links = Vec::new();
+    for (event, range) in events {
+        match event {
+            Event::Start(Tag::TableHead | Tag::TableRow) => row = (range.start, Vec::new()),
+            Event::Start(Tag::TableCell) => row.1.push(String::new()),
+            Event::Text(text) | Event::Code(text) | Event::Html(text) | Event::InlineHtml(text) => {
+                if let Some(cell) = row.1.last_mut() {
+                    cell.push_str(&text);
+                }
+            }
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                links.push(dest_url)
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if let (Some(cell), Some(url)) = (row.1.last_mut(), links.pop()) {
+                    cell.push_str(&format!(" ({url})"));
+                }
+            }
+            Event::FootnoteReference(_) => {
+                if let Some(cell) = row.1.last_mut() {
+                    cell.push_str(&source[range]);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if let Some(cell) = row.1.last_mut() {
+                    cell.push(' ');
+                }
+            }
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => rows.push(std::mem::take(&mut row)),
+            _ => {}
+        }
+    }
+    let Some((_, headers)) = rows.first() else {
+        return;
+    };
+    let count = headers.len();
+    if count == 0 {
+        return;
+    }
+    let muted = Style::default().fg(theme::MUTED);
+    let header_style = Style::default()
+        .fg(theme::ACCENT)
+        .add_modifier(Modifier::BOLD);
+    let normal = Style::default().fg(theme::TEXT);
+    let stacked = width < count * 4 + (count - 1) * 3;
+    if stacked {
+        for (byte, cells) in rows.iter().skip(1) {
+            builder.blank(*byte);
+            for (index, value) in cells.iter().enumerate() {
+                builder.text(
+                    &format!("{}：", headers.get(index).map_or("", String::as_str)),
+                    header_style,
+                    *byte,
+                    false,
+                );
+                builder.boundary(*byte);
+                builder.text(value, normal, *byte, false);
+                builder.boundary(*byte);
+            }
+        }
+        // A header-only table still carries information.
+        if rows.len() == 1 {
+            for header in headers {
+                builder.text(header, header_style, start, false);
+                builder.boundary(start);
+            }
+        }
+        return;
+    }
+    let mut widths = (0..count)
+        .map(|column| {
+            rows.iter()
+                .map(|(_, cells)| cells.get(column).map_or(0, |v| v.width()))
+                .max()
+                .unwrap_or(0)
+                .clamp(4, 64)
+        })
+        .collect::<Vec<_>>();
+    let budget = width - (count - 1) * 3;
+    while widths.iter().sum::<usize>() > budget {
+        let column = (0..count).max_by_key(|index| widths[*index]).unwrap();
+        widths[column] -= 1;
+    }
+    for (row_index, (byte, cells)) in rows.iter().enumerate() {
+        let wrapped = (0..count)
+            .map(|column| {
+                let value = cells.get(column).map_or("", String::as_str);
+                let lines = render_plain_cell(value, widths[column]);
+                if lines.is_empty() {
+                    vec![String::new()]
+                } else {
+                    lines
+                }
+            })
+            .collect::<Vec<_>>();
+        for visual_row in 0..wrapped.iter().map(Vec::len).max().unwrap_or(1) {
+            for column in 0..count {
+                if column > 0 {
+                    builder.text(" │ ", muted, *byte, false);
+                }
+                let value = wrapped[column].get(visual_row).map_or("", String::as_str);
+                let padding = widths[column].saturating_sub(value.width());
+                let left = match align.get(column) {
+                    Some(Alignment::Right) => padding,
+                    Some(Alignment::Center) => padding / 2,
+                    _ => 0,
+                };
+                let value = format!(
+                    "{}{}{}",
+                    " ".repeat(left),
+                    value,
+                    " ".repeat(padding - left)
+                );
+                builder.text(
+                    &value,
+                    if row_index == 0 { header_style } else { normal },
+                    *byte,
+                    false,
+                );
+            }
+            builder.boundary(*byte);
+        }
+        if row_index == 0 {
+            builder.text(
+                &widths
+                    .iter()
+                    .map(|size| "─".repeat(*size))
+                    .collect::<Vec<_>>()
+                    .join("─┼─"),
+                muted,
+                *byte,
+                false,
+            );
+            builder.boundary(*byte);
+        }
+    }
+}
+
+fn render_plain_cell(value: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut columns = 0;
+    for character in value.chars() {
+        let character = if character.is_control() {
+            ' '
+        } else {
+            character
+        };
+        let character = if character.width().unwrap_or(0) > width {
+            '\u{fffd}'
+        } else {
+            character
+        };
+        let size = character.width().unwrap_or(0);
+        if columns + size > width {
+            rows.push(std::mem::take(&mut row));
+            columns = 0;
+        }
+        row.push(character);
+        columns += size;
+    }
+    if !row.is_empty() {
+        rows.push(row);
+    }
+    rows
+}
+
 pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
     if width == 0 {
         return Vec::new();
@@ -128,7 +310,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
     let muted = Style::default().fg(theme::MUTED);
     let code_style = Style::default()
         .fg(Color::Rgb(188, 218, 199))
-        .bg(Color::Rgb(23, 31, 38));
+        .bg(theme::COMPOSER);
     let update_prefix =
         |builder: &mut Builder, quote_depth: usize, item_prefix: &str, code: bool| {
             let mut text = "│ ".repeat(quote_depth);
@@ -148,7 +330,8 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         | Options::ENABLE_FOOTNOTES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_STRIKETHROUGH;
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+    let mut events = Parser::new_ext(source, options).into_offset_iter();
+    while let Some((event, range)) = events.next() {
         if literal_depth > 0 {
             match event {
                 Event::Start(_) => literal_depth += 1,
@@ -158,7 +341,26 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             continue;
         }
         match event {
-            Event::Start(Tag::Table(_) | Tag::FootnoteDefinition(_)) => {
+            Event::Start(Tag::Table(align)) => {
+                builder.blank(range.start);
+                let decoration = builder
+                    .prefix
+                    .iter()
+                    .map(|glyph| glyph.character.width().unwrap_or(0))
+                    .sum::<usize>();
+                table(
+                    &mut builder,
+                    source,
+                    range.start,
+                    usize::from(width).saturating_sub(decoration).max(1),
+                    &align,
+                    events
+                        .by_ref()
+                        .take_while(|(event, _)| !matches!(event, Event::End(TagEnd::Table))),
+                );
+                builder.blank(range.end);
+            }
+            Event::Start(Tag::FootnoteDefinition(_)) => {
                 builder.blank(range.start);
                 builder.text(&source[range.clone()], muted, range.start, true);
                 builder.blank(range.end);
@@ -225,6 +427,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             Event::End(TagEnd::Item) => builder.boundary(range.end),
             Event::Start(Tag::CodeBlock(kind)) => {
                 builder.blank(range.start);
+                builder.fill = Some(code_style);
                 let language = match &kind {
                     CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or("code"),
                     CodeBlockKind::Indented => "code",
@@ -237,9 +440,12 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             }
             Event::End(TagEnd::CodeBlock) => {
                 builder.boundary(range.end);
+                builder.fill = None;
                 code = false;
                 styles.pop();
                 update_prefix(&mut builder, quote_depth, &item_prefix, code);
+                builder.text("└", muted, range.end, false);
+                builder.boundary(range.end);
                 builder.blank(range.end);
             }
             Event::Start(Tag::Strong) => styles.push(
@@ -338,6 +544,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         mut prefix,
         mut continuation,
         byte: fallback,
+        fill,
     } in builder.lines
     {
         // A narrow pane still leaves a column for content. Prefix decoration may shrink.
@@ -367,7 +574,12 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         for glyph in glyphs {
             let size = glyph.character.width().unwrap_or(0);
             if columns + size > usize::from(width) && row_source.is_some() {
-                lines.push(project_line(&row, row_source.unwrap_or(fallback)));
+                lines.push(project_filled_line(
+                    &row,
+                    row_source.unwrap_or(fallback),
+                    fill,
+                    width,
+                ));
                 row = continuation.clone();
                 columns = prefix_width;
                 row_source = None;
@@ -385,7 +597,12 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             columns += glyph.character.width().unwrap_or(0);
             row.push(glyph);
         }
-        lines.push(project_line(&row, row_source.unwrap_or(fallback)));
+        lines.push(project_filled_line(
+            &row,
+            row_source.unwrap_or(fallback),
+            fill,
+            width,
+        ));
     }
     lines
 }
@@ -402,6 +619,29 @@ fn project_line(glyphs: &[Glyph], byte: usize) -> MarkdownLine {
         }
     }
     MarkdownLine { spans, byte }
+}
+
+fn project_filled_line(
+    glyphs: &[Glyph],
+    byte: usize,
+    fill: Option<Style>,
+    width: u16,
+) -> MarkdownLine {
+    let mut line = project_line(glyphs, byte);
+    if let Some(style) = fill {
+        for span in &mut line.spans {
+            span.style = span.style.bg(theme::COMPOSER);
+        }
+        let columns = glyphs
+            .iter()
+            .map(|glyph| glyph.character.width().unwrap_or(0))
+            .sum::<usize>();
+        line.spans.push(Span::styled(
+            " ".repeat(usize::from(width).saturating_sub(columns)),
+            style,
+        ));
+    }
+    line
 }
 
 #[cfg(test)]
@@ -458,12 +698,12 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_tables_html_and_footnotes_keep_visible_source() {
+    fn tables_render_values_and_html_and_footnotes_keep_visible_source() {
         let source = "| 名称 | 状态 |\n| --- | --- |\n| A | **原文** |\n\n<div>literal</div>\n\n注释[^a]\n\n[^a]: 保留定义\n\n![示意](missing-image.png)";
         let output = text(&render(source, 80));
         for expected in [
-            "| --- | --- |",
-            "**原文**",
+            "名称",
+            "原文",
             "<div>literal</div>",
             "[^a]",
             "保留定义",
@@ -472,6 +712,56 @@ mod tests {
         ] {
             assert!(output.contains(expected), "missing {expected}: {output}");
         }
+    }
+
+    #[test]
+    fn tables_align_unicode_and_stack_without_losing_values_or_anchors() {
+        let source = "| 名称 | 状态 |\n| --- | ---: |\n| 中文 | 已完成 |\n| ABC | 等待 |";
+        for width in [1, 2, 8, 16, 40, 80] {
+            let lines = render(source, width);
+            assert!(lines.windows(2).all(|pair| pair[0].byte <= pair[1].byte));
+            for line in &lines {
+                assert!(source.is_char_boundary(line.byte));
+                let value = text(std::slice::from_ref(line));
+                assert!(value.width() <= usize::from(width), "{width}: {value}");
+            }
+            if width >= 8 {
+                let output = text(&lines);
+                for value in ["中文", "已完成", "ABC", "等待"] {
+                    assert!(output.contains(value), "{width}: {output}");
+                }
+            }
+        }
+        let wide = text(&render(source, 40));
+        assert!(wide.contains(" │ "));
+        assert!(!wide.contains("---:"));
+        assert!(text(&render(source, 8)).contains("名称："));
+    }
+
+    #[test]
+    fn nested_table_keeps_links_and_empty_code_rows_keep_panel_background() {
+        let source = "> | 名称 | 地址 |\n> | --- | --- |\n> | **入口** | [文档](https://example.test/path) |\n\n```rust\n  first();\n\n  last();\n```";
+        let lines = render(source, 60);
+        let output = text(&lines);
+        assert!(output.contains("入口") && output.contains("https://example.test/path"));
+        assert!(lines.windows(2).all(|pair| pair[0].byte <= pair[1].byte));
+        let first = lines
+            .iter()
+            .position(|line| text(std::slice::from_ref(line)).contains("first();"))
+            .unwrap();
+        let last = lines
+            .iter()
+            .position(|line| text(std::slice::from_ref(line)).contains("last();"))
+            .unwrap();
+        for line in &lines[first..=last] {
+            assert_eq!(text(std::slice::from_ref(line)).width(), 60);
+            assert!(
+                line.spans
+                    .iter()
+                    .all(|span| span.style.bg == Some(theme::COMPOSER))
+            );
+        }
+        assert!(output.contains('└'));
     }
 
     #[test]
