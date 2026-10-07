@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-07（Markdown、可更新显示、恢复展示、CLI、会话管理、观察与取消回归及TestBackend渲染；不含P7手动终端验收）
+- **last_verified**: 2026-10-07（Markdown、可更新显示、恢复展示、CLI、会话管理、观察与取消回归及TestBackend渲染；用户确认P7实际效果验收通过）
 
 ## Entries
 
