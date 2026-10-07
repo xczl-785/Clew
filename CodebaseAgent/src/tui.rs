@@ -30,10 +30,11 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod theme {
     use ratatui::style::Color;
-    pub const BACKGROUND: Color = Color::Rgb(16, 20, 25);
-    pub const PANEL: Color = Color::Rgb(18, 25, 32);
-    pub const COMPOSER: Color = Color::Rgb(19, 27, 34);
-    pub const LINE: Color = Color::Rgb(40, 49, 59);
+    // Neutral dark base matches the observed Windows Terminal default gutter.
+    pub const BACKGROUND: Color = Color::Rgb(12, 12, 12);
+    pub const PANEL: Color = Color::Rgb(18, 20, 23);
+    pub const COMPOSER: Color = Color::Rgb(22, 25, 29);
+    pub const LINE: Color = Color::Rgb(35, 39, 44);
     pub const TEXT: Color = Color::Rgb(214, 223, 231);
     pub const MUTED: Color = Color::Rgb(126, 139, 153);
     pub const ACCENT: Color = Color::Rgb(131, 212, 237);
@@ -2225,6 +2226,16 @@ impl TuiState {
     }
 }
 
+fn help_height(terminal_height: u16) -> u16 {
+    if terminal_height >= 16 {
+        3
+    } else if terminal_height >= 12 {
+        2
+    } else {
+        1
+    }
+}
+
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     state.input_region = Rect::default();
     state.observation_toggle = Rect::default();
@@ -2240,6 +2251,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BACKGROUND)),
         frame.area(),
     );
+    let help_lines = help_height(frame.area().height);
     let input_lines = if state.running {
         1
     } else {
@@ -2249,13 +2261,15 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             .len()
             .min(5)
     }
-    .min(usize::from(frame.area().height.saturating_sub(8).max(1))) as u16;
+    .min(usize::from(
+        frame.area().height.saturating_sub(7 + help_lines).max(1),
+    )) as u16;
     let sections = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(0),
         Constraint::Length(2),
         Constraint::Length(input_lines + 2),
-        Constraint::Length(1),
+        Constraint::Length(help_lines),
     ])
     .split(frame.area());
     draw_header(frame, sections[0], state);
@@ -2390,9 +2404,7 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState)
     state.observation_toggle = Rect::default();
     state.observation_auto = Rect::default();
     frame.render_widget(
-        Block::default()
-            .borders(Borders::BOTTOM)
-            .border_style(Style::default().fg(theme::LINE)),
+        Block::default().style(Style::default().bg(theme::BACKGROUND)),
         area,
     );
     let mode = match state.observation_mode {
@@ -2462,10 +2474,7 @@ fn metadata_text(state: &TuiState) -> String {
 fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let context_budget = area.width.saturating_sub(21);
     frame.render_widget(
-        Block::default()
-            .style(Style::default().bg(theme::COMPOSER))
-            .borders(Borders::TOP)
-            .border_style(Style::default().fg(theme::LINE)),
+        Block::default().style(Style::default().bg(theme::BACKGROUND)),
         area,
     );
     let color =
@@ -3181,7 +3190,12 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     frame.render_widget(
         Block::default().style(Style::default().bg(theme::COMPOSER)),
-        area,
+        Rect::new(
+            area.x + 1,
+            area.y,
+            area.width.saturating_sub(2),
+            area.height,
+        ),
     );
     let width = area.width.saturating_sub(6);
     let height = area.height.saturating_sub(2).max(1) as usize;
@@ -3243,15 +3257,55 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
         }
     };
-    let text = if state.running {
-        "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned()
+    let candidates = if state.running {
+        vec![
+            "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned(),
+            "Esc 取消 · Ctrl+C 退出".to_owned(),
+            "Esc 取消".to_owned(),
+            "Esc".to_owned(),
+        ]
+    } else if !state.slash_suggestions().is_empty() {
+        vec![
+            mode.to_owned(),
+            "↑↓ 选择 · Enter 填入 · Esc 关闭".to_owned(),
+            "Enter 填入 · Esc 关闭".to_owned(),
+            "Enter".to_owned(),
+        ]
     } else {
-        format!("{mode} · F2 观察 · Ctrl+Q 退出")
+        let short = match state.focus {
+            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F2 观察",
+            Focus::Timeline => "↑↓ 选择 · Enter 详情 · End 最新",
+            Focus::Detail => "↑↓ 阅读 · Enter 返回 · End 最新",
+            Focus::Metadata => "↑↓ 阅读 · F3 收起",
+        };
+        let minimal = match state.focus {
+            Focus::Input => "Enter 提交",
+            Focus::Timeline => "Enter 详情",
+            Focus::Detail => "Enter 返回",
+            Focus::Metadata => "F3 收起",
+        };
+        let key = if state.focus == Focus::Metadata {
+            "F3"
+        } else {
+            "Enter"
+        };
+        let mut candidates = vec![format!("{mode} · F2 观察 · Ctrl+Q 退出")];
+        if state.focus == Focus::Input {
+            candidates.push("Enter 提交 · Ctrl+J 换行 · F2 观察 · Ctrl+Q 退出".to_owned());
+        }
+        candidates.extend([short.to_owned(), minimal.to_owned(), key.to_owned()]);
+        candidates
     };
+    let text = candidates
+        .into_iter()
+        .find(|text| text.width() <= usize::from(area.width.saturating_sub(4)))
+        .unwrap_or_default();
+    let top = u16::from(area.height >= 3);
+    let bottom = u16::from(area.height >= 2);
     frame.render_widget(
         Paragraph::new(text)
-            .block(Block::default().padding(Padding::horizontal(2)))
-            .style(Style::default().fg(theme::MUTED)),
+            .block(Block::default().padding(Padding::new(2, 2, top, bottom)))
+            .style(Style::default().fg(theme::MUTED).bg(theme::BACKGROUND)),
         area,
     );
 }
@@ -3586,7 +3640,10 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
             assert!(state.input_region.height <= 7);
-            assert_eq!(state.input_region.bottom(), height - 1);
+            assert_eq!(
+                state.input_region.bottom(),
+                height - super::help_height(height)
+            );
             let (column, row) = terminal.get_cursor_position().map(|p| (p.x, p.y)).unwrap();
             assert!(column < width && row < height - 1);
             let rows = state.input.rows(width.saturating_sub(6) as usize);
@@ -3611,7 +3668,7 @@ mod tests {
         let mut text = String::new();
         let mut x = 0;
         while x < width {
-            let symbol = terminal.backend().buffer()[(x, 19)].symbol();
+            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol();
             text.push_str(symbol);
             x += symbol.width().max(1) as u16;
         }
@@ -4315,7 +4372,7 @@ mod tests {
                 let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 let status = (0..width)
-                    .map(|x| terminal.backend().buffer()[(x, 19)].symbol())
+                    .map(|x| terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol())
                     .collect::<String>();
                 assert!(status.contains(expected), "{width}: {status}");
             }
@@ -4346,6 +4403,13 @@ mod tests {
             ("markdown-narrow", 60, 42),
             ("markdown-fallback", 100, 34),
             ("markdown-preview", 100, 30),
+            ("shell-wide", 150, 40),
+            ("shell-narrow", 60, 28),
+            ("shell-short", 40, 12),
+            ("shell-running", 100, 32),
+            ("shell-empty", 100, 26),
+            ("shell-multiline", 100, 30),
+            ("shell-failure", 40, 28),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -4474,16 +4538,67 @@ mod tests {
                     state.status = "completed; enter another question".to_owned();
                 }
             }
+            if name.starts_with("shell-") {
+                state = TuiState::new(metadata());
+                state.repository_root = "sample-repository".to_owned();
+                if name != "shell-empty" {
+                    state
+                        .conversation
+                        .push("You\n请介绍这个代码库的入口。".to_owned());
+                    state.conversation.push("Agent\n## 入口说明\n\n**入口**位于 `src/main.rs`。\n\n- 读取配置\n- 初始化环境\n- 执行任务\n\n可以继续查看错误处理和调用路径。".to_owned());
+                }
+                if name == "shell-running" {
+                    state.begin_turn("继续查看调用关系".to_owned());
+                }
+                if name == "shell-multiline" {
+                    state.handle_event(Event::Paste(
+                        "请说明以下问题：\n\n入口调用路径\n失败时如何处理\n\n请用代码块举例。"
+                            .to_owned(),
+                    ));
+                }
+                if name == "shell-failure" {
+                    state.status = "failed; enter another question".to_owned();
+                    state.activity.finish(super::RunPhase::Failed);
+                    state
+                        .conversation
+                        .push("Error\n模型请求失败，请稍后重试。".to_owned());
+                    state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                        tokens: 850_000,
+                        input_capacity_tokens: 936_000,
+                        threshold_tokens: 800_000,
+                        source: ContextTokenSource::Hybrid,
+                    });
+                    state.context_gauge.as_mut().unwrap().phase =
+                        ContextGaugePhase::CompactionFailed;
+                }
+            }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
             let rgb = |color, fallback| match color {
                 Color::Rgb(r, g, b) => [r, g, b],
                 _ => fallback,
             };
-            let cells = terminal.backend().buffer().content().iter().map(|cell| serde_json::json!({
-                "text": cell.symbol(), "fg": rgb(cell.fg,[214,223,231]), "bg": rgb(cell.bg,[16,20,25]),
-                "bold": cell.modifier.contains(ratatui::style::Modifier::BOLD)
-            })).collect::<Vec<_>>();
+            let buffer = terminal.backend().buffer().content();
+            let base = rgb(super::theme::BACKGROUND, [12, 12, 12]);
+            let cells = buffer
+                .iter()
+                .enumerate()
+                .map(|(index, cell)| {
+                    // Ratatui resets wide-glyph continuation cells; the terminal paints
+                    // those columns with the leading glyph's background.
+                    let background = if index % usize::from(width) > 0
+                        && unicode_width::UnicodeWidthStr::width(buffer[index - 1].symbol()) > 1
+                    {
+                        rgb(buffer[index - 1].bg, base)
+                    } else {
+                        rgb(cell.bg, base)
+                    };
+                    serde_json::json!({
+                        "text": cell.symbol(), "fg": rgb(cell.fg,[214,223,231]), "bg": background,
+                        "bold": cell.modifier.contains(ratatui::style::Modifier::BOLD)
+                    })
+                })
+                .collect::<Vec<_>>();
             std::fs::write(
                 output.join(format!("{name}.json")),
                 serde_json::to_vec(
@@ -4535,7 +4650,7 @@ mod tests {
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 5,
-            row: 27,
+            row: state.input_region.y + 1,
             modifiers: KeyModifiers::NONE,
         });
         state.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
@@ -4697,7 +4812,7 @@ mod tests {
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: 3,
-            row: 27,
+            row: state.input_region.y + 1,
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(state.scroll_drag, None);
@@ -4834,12 +4949,18 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         render_at(&mut state, 90, 30);
         assert_eq!(state.regions.conversation, Rect::default());
-        assert_eq!(state.regions.timeline, Rect::new(0, 5, 90, 19));
+        assert_eq!(
+            state.regions.timeline,
+            Rect::new(0, 5, 90, state.input_region.y - 7)
+        );
         assert_eq!(state.conversation_scroll.offset(), offset);
         render_at(&mut state, 60, 20);
         state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
         assert_eq!(state.regions.conversation.width, 60);
-        assert_eq!(state.conversation_scroll.viewport_lines, 10);
+        assert_eq!(
+            state.conversation_scroll.viewport_lines,
+            usize::from(state.regions.conversation.height.saturating_sub(2))
+        );
         assert!(state.conversation_scroll.follows_tail());
         assert_eq!(
             state.conversation_scroll.offset(),
@@ -4855,14 +4976,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 7);
+        assert_eq!(state.regions.detail.height, 5);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 7);
+        assert_eq!(state.regions.timeline.height, 5);
     }
 
     #[test]
@@ -4906,6 +5027,79 @@ mod tests {
     }
 
     #[test]
+    fn shell_blends_with_observed_host_gutter_and_footer_has_vertical_space() {
+        use ratatui::style::Color;
+        let mut state = state();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        // User screenshot's native gutter: #0c0c0c. Unoccupied shell cells must blend.
+        for (x, y) in [(0, 0), (99, 0), (0, 12), (99, 12), (0, 29), (99, 29)] {
+            assert_eq!(buffer[(x, y)].bg, Color::Rgb(12, 12, 12));
+        }
+        assert_eq!(state.input_region.bottom(), 27);
+        assert!(buffer[(2, 28)].symbol() == "E");
+        assert_eq!(buffer[(2, 29)].symbol(), " ");
+        assert_eq!(buffer[(0, 1)].symbol(), " ");
+    }
+
+    #[test]
+    fn help_spacing_and_complete_key_hints_adapt_to_size_and_state() {
+        for width in [12, 24, 40, 60, 100, 150] {
+            for height in [9, 12, 16, 30] {
+                for focus in [
+                    Focus::Input,
+                    Focus::Timeline,
+                    Focus::Detail,
+                    Focus::Metadata,
+                ] {
+                    let mut state = state();
+                    state.focus = focus;
+                    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                    let area = Rect::new(
+                        0,
+                        height - super::help_height(height),
+                        width,
+                        super::help_height(height),
+                    );
+                    terminal
+                        .draw(|frame| super::draw_help(frame, area, &state))
+                        .unwrap();
+                    let buffer = terminal.backend().buffer();
+                    let text_row = area.y + u16::from(area.height >= 3);
+                    let text = (0..width)
+                        .map(|x| buffer[(x, text_row)].symbol())
+                        .collect::<String>();
+                    assert!(
+                        text.contains(if focus == Focus::Metadata {
+                            "F3"
+                        } else {
+                            "Enter"
+                        }),
+                        "{width}x{height}: {text}"
+                    );
+                    assert_eq!(buffer[(0, text_row)].symbol(), " ");
+                    assert_eq!(buffer[(width - 1, text_row)].symbol(), " ");
+                    if area.height >= 2 {
+                        assert!((0..width).all(|x| buffer[(x, height - 1)].symbol() == " "));
+                    }
+                    if area.height >= 3 {
+                        assert!((0..width).all(|x| buffer[(x, area.y)].symbol() == " "));
+                    }
+                    state.begin_turn("question".to_owned());
+                    terminal
+                        .draw(|frame| super::draw_help(frame, area, &state))
+                        .unwrap();
+                    let text = (0..width)
+                        .map(|x| terminal.backend().buffer()[(x, text_row)].symbol())
+                        .collect::<String>();
+                    assert!(text.contains("Esc"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn small_sizes_render_safely_and_input_stays_at_bottom_when_usable() {
         for width in [0, 1, 11, 12, 40, 132] {
             for height in [0, 1, 8, 9, 10, 20] {
@@ -4915,8 +5109,15 @@ mod tests {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 if width >= 12 && height >= 9 {
-                    assert_eq!(state.input_region, Rect::new(0, height - 4, width, 3));
-                    assert_eq!(terminal.backend().buffer()[(2, height - 3)].symbol(), ">");
+                    assert_eq!(
+                        state.input_region,
+                        Rect::new(0, height - 3 - super::help_height(height), width, 3)
+                    );
+                    assert_eq!(
+                        terminal.backend().buffer()[(2, height - 2 - super::help_height(height))]
+                            .symbol(),
+                        ">"
+                    );
                     assert!(state.regions.timeline.bottom() <= height - 4);
                 } else {
                     assert_eq!(state.regions, TuiRegions::default());

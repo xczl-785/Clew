@@ -126,6 +126,8 @@ TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输
 
 问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
 
+界面使用固定中性深色底色、独立面板层及左右留白的输入卡片；帮助区在普通高度分配三行并上下留白，短窗口降为两行或一行，按宽度选择完整快捷键提示。程序只绘制终端字符网格，宿主 padding 与配色由终端管理。验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`。
+
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::new`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`; `src/thread_store/projection.rs` — `project_display_history`; `src/agent/mod.rs` — `Agent::restored_session_view`
 - recovery display tests: `tests/recovery_tool_display.rs` — `scoped_tool_facts_survive_checkpoint_partial_results_and_repeated_recovery`, `undelivered_answer_and_cancelled_turn_remain_explicit`; `src/tui.rs` — `restored_normal_tool_summaries_do_not_clutter_conversation`, `recovered_tool_details_are_scoped_collapsed_and_stable_during_live_activity`, `restored_view_preserves_exception_markers_and_hides_bodies_until_expanded`

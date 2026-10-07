@@ -1,5 +1,13 @@
 # 调查依据
 
+## P8 背景、宿主边距与底部层级核对（2026-10-07）
+
+- [用户截图](assets/p8/user-baseline.png)的外围黑色留白 RGB(12,12,12)，旧正文背景 RGB(16,20,25)，旧输入背景 RGB(19,27,34)。`draw` 已填满字符网格，网格外宿主留白无法由 Ratatui 重绘。只读检查 Windows Terminal 的外观字段，默认与相关 profile 均未显式配置 padding/background；未改设置。
+- [Windows Terminal 官方外观说明](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/profile-appearance)给出默认 padding 为 `8, 8, 8, 8`。本次采用与截图宿主一致的固定深色底色；不承诺任意终端配色自动融合。
+- [OpenCode 主题文档](https://opencode.ai/docs/themes/)区分基础、面板和元素背景，也支持终端默认色。源码固定为 `ecc4916b5a9608c30e6dd58a67f2137b594407ca`：[会话布局](https://github.com/anomalyco/opencode/blob/ecc4916b5a9608c30e6dd58a67f2137b594407ca/packages/tui/src/routes/session/index.tsx)使用左右及底部留白；[输入组件](https://github.com/anomalyco/opencode/blob/ecc4916b5a9608c30e6dd58a67f2137b594407ca/packages/tui/src/component/prompt/index.tsx)用元素背景、内边距及提示行间距组织层级。借鉴空间组织，没有复制代码。
+- 本地 Codex 对照仍为前文的 `f3c3fe7ebbb18ac70e77e65322c4d33e4c113f85`；`codex-rs/tui/src/bottom_pane/footer.rs` 和 `chat_composer.rs`按宽度选择帮助提示。本次同样选择可完整容纳的快捷键组合，不在窄窗口截断键名。
+- 产品验证与生成方式见 [P8图像说明](assets/p8/README.md)；合成缓冲证明布局和颜色，不等于用户宿主终端效果验收。
+
 此文件保存本次改造的起点及可复查入口，不定义目标交互。调查截至2026-09-29；没有对竞品进行本机终端实测。
 
 ## 当前界面
