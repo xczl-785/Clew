@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-09-29（调度观察 JSON 及界面回归；不含手动终端验收）
+- **last_verified**: 2026-10-07（恢复展示、CLI、会话管理、实时观察与取消回归及TestBackend渲染；不含手动终端验收）
 
 ## Entries
 
@@ -116,7 +116,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 一个打开的 TUI 会话持有一个 Agent Session；托管外壳可在空闲时切换会话。问题提交后不能提交下一问题，直到 Turn 完成、失败或取消；Session 未因持久化失败停止时可继续提问。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
 
-恢复持久 Thread 时，Conversation 使用 Thread store 生成的完整持久时间线，显示旧 Session 消息、checkpoint 分割线、未交付助手消息、失败、取消、中断及未知工具结果。展示时间线不是 Model History；checkpoint 前消息可供人查看，但不重新进入模型上下文。TUI 不解析 JSONL，不在主会话区展示工具参数、输出正文或 checkpoint 摘要正文。恢复时显示新的 Session 边界，Agent 使用当前 Model adapter 对重建后的模型请求重新估算 token，立即提供 Estimated 仪表。
+恢复持久 Thread 时，Conversation 使用 Thread store 的持久事实投影，显示旧 Session 消息、checkpoint 分割线、未交付助手消息、失败、取消、中断及未知工具结果。正常工具摘要进入观察区，历史工具详情默认折叠，按 SessionId 与 CallId 配对；历史事实、本次恢复动作和当前实时事件分别标识，历史顺序来自Call持久记录及批次顺序，不冒充旧Trace重放或完成时序。主动阅读历史详情时，新事件不替换选择。展示不是 Model History；checkpoint 前消息和工具仍可供人查看，但不重新进入模型上下文。TUI 不解析 JSONL，不在主会话区展示工具参数、输出正文或 checkpoint 摘要正文。恢复时显示新的 Session 边界，Agent 使用当前 Model adapter 对重建后的模型请求重新估算 token，立即提供 Estimated 仪表。
 
 Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，松开鼠标左键结束拖动。换行布局按内容数量和可用宽度缓存，键盘及滚轮导航继续可用。
 
@@ -125,7 +125,8 @@ TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输
 问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
 
 **Evidence**:
-- implementation: `src/tui.rs` — `run_loop`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`
+- implementation: `src/tui.rs` — `run_loop`, `TuiState::new`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`; `src/thread_store/projection.rs` — `project_display_history`; `src/agent/mod.rs` — `Agent::restored_session_view`
+- recovery display tests: `tests/recovery_tool_display.rs` — `scoped_tool_facts_survive_checkpoint_partial_results_and_repeated_recovery`, `undelivered_answer_and_cancelled_turn_remain_explicit`; `src/tui.rs` — `restored_normal_tool_summaries_do_not_clutter_conversation`, `recovered_tool_details_are_scoped_collapsed_and_stable_during_live_activity`, `restored_view_preserves_exception_markers_and_hides_bodies_until_expanded`
 - tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`, `conversation_scrollbar_can_be_clicked_and_dragged`, `input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix`, `context_gauge_tracks_measurement_warning_and_compaction_states`; `tests/history_display_scale.rs` — `five_hundred_turns_and_repeated_checkpoints_restore_as_one_timeline`
 
 ### CV-010: Managed conversations remain outside the workspace

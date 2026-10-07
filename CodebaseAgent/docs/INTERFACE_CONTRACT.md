@@ -35,6 +35,8 @@ Question：需要通过代码证据回答的问题
 
 恢复界面的 Conversation 可以把 Thread 的完整持久事实投影成一条连续、可向上滚动的时间线，但该时间线不是 Model History。checkpoint 必须在原始事件顺序中显示为明确分割线；其前消息仍可供人查看，但不得重新进入模型上下文。未完成的 AssistantMessage、TurnFailed、Interrupted 与 `CallOutcomeUnknown` 必须带状态显示，不能伪装成已交付回答、成功工具结果或自动重试。
 
+恢复时，正常工具调用及Output摘要进入观察区，不逐条占用主对话；主对话保留问答、checkpoint、Session边界与必要异常标记。Thread store基于已有持久Call/Output生成历史工具投影，经Agent交给TUI；工具详情按SessionId与CallId配对，参数和结果默认折叠，仅在本地展开。历史按Call的持久记录顺序及批次内顺序显示，明确区别于本次恢复动作与当前实时Trace；不补造旧排队、开始或完成事件，也不将Output保存顺序解释为工具实际完成顺序。查看历史不改变模型History、不回写Thread、不执行工具；实时事件不抢走用户主动选择的历史详情。
+
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
 - 一次打开的 TUI 会话只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。

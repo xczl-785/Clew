@@ -626,7 +626,7 @@ struct ToolDetail {
 
 struct TimelineItem {
     label: String,
-    call_id: Option<u64>,
+    call_id: Option<(String, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1077,7 +1077,7 @@ struct TuiState {
     conversation: Vec<String>,
     conversation_layout: ConversationLayoutCache,
     timeline: Vec<TimelineItem>,
-    details: BTreeMap<u64, ToolDetail>,
+    details: BTreeMap<(String, u64), ToolDetail>,
     selected_timeline: Option<usize>,
     focus: Focus,
     running: bool,
@@ -1129,19 +1129,78 @@ impl TuiState {
 
     fn new(metadata: TuiMetadata) -> Self {
         let mut conversation = Vec::new();
+        let mut timeline = Vec::new();
+        let mut details = BTreeMap::new();
         if let Some(restored) = &metadata.restored_session {
             conversation.push(format!(
-                "System\nRecovered {} model-visible history entries into a new Session. Historical tool details remain in the persisted Thread log.",
+                "System\nRecovered {} model-visible history entries into a new Session. 历史工具摘要与详情见观察区；旧执行过程未保存。",
                 restored.history_entries
             ));
+            timeline.push(TimelineItem {
+                label: "── 历史事实 · 非执行过程重放 ──".to_owned(),
+                call_id: None,
+            });
             for entry in &restored.conversation {
+                match entry {
+                    RestoredConversationEntry::ToolCall(tool) => {
+                        let key = (tool.session_id.clone(), tool.call_id);
+                        let outcome = if tool.outcome_unknown {
+                            "结果未知"
+                        } else if tool.output.is_none() {
+                            "未记录结果"
+                        } else if tool.is_error {
+                            "工具错误"
+                        } else {
+                            "结果已保存"
+                        };
+                        timeline.push(TimelineItem {
+                            label: format!(
+                                "历史 #{} T{} · {} · {}",
+                                tool.sequence, tool.turn_id, tool.tool_name, outcome
+                            ),
+                            call_id: Some(key.clone()),
+                        });
+                        details.insert(
+                            key,
+                            ToolDetail {
+                                tool_name: tool.tool_name.clone(),
+                                arguments: Some(tool.arguments.clone()),
+                                output: Some(tool.output.clone().unwrap_or_else(|| {
+                                    "未记录结果；不代表工具仍在运行。".to_owned()
+                                })),
+                                is_error: tool.is_error,
+                            },
+                        );
+                        continue;
+                    }
+                    RestoredConversationEntry::ToolCalls { .. }
+                    | RestoredConversationEntry::ToolOutput { .. } => continue,
+                    RestoredConversationEntry::SessionBoundary(session_id) => {
+                        timeline.push(TimelineItem {
+                            label: format!("历史 Session {session_id}"),
+                            call_id: None,
+                        })
+                    }
+                    RestoredConversationEntry::CompactionBoundary { sequence } => {
+                        timeline.push(TimelineItem {
+                            label: format!(
+                                "历史 checkpoint {}",
+                                sequence.map_or_else(
+                                    || "未知序号".to_owned(),
+                                    |value| format!("#{value}")
+                                )
+                            ),
+                            call_id: None,
+                        })
+                    }
+                    _ => {}
+                }
                 conversation.push(match entry {
                     RestoredConversationEntry::SessionBoundary(session_id) => format!("---------------- Session {session_id} ----------------"),
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
                     RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
-                    RestoredConversationEntry::ToolCalls { count } => format!("System\nRecovered tool activity: {count} call(s)."),
-                    RestoredConversationEntry::ToolOutput { is_error } => format!("System\nRecovered tool output: {}.", if *is_error { "error or outcome unknown" } else { "completed" }),
+                    RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) => unreachable!("tools are projected into observation"),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
                     RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
                     RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
@@ -1167,8 +1226,8 @@ impl TuiState {
             input: InputEditor::default(),
             conversation,
             conversation_layout: ConversationLayoutCache::default(),
-            timeline: Vec::new(),
-            details: BTreeMap::new(),
+            timeline,
+            details,
             selected_timeline: None,
             focus: Focus::Input,
             running: false,
@@ -1204,7 +1263,7 @@ impl TuiState {
         };
         for event in metadata.recovery_events {
             state.timeline.push(TimelineItem {
-                label: format_recovery_event(&event),
+                label: format!("本次恢复 · {}", format_recovery_event(&event)),
                 call_id: None,
             });
         }
@@ -1943,9 +2002,10 @@ impl TuiState {
                     self.activity.observe(record.event());
                 }
                 self.observe_context(record.event());
-                let call_id = trace_call_id(record.event());
+                let call_id = trace_call_id(record.event())
+                    .map(|call| (record.session_id().as_str().to_owned(), call));
                 self.timeline.push(TimelineItem {
-                    label: format_trace(&record),
+                    label: format!("实时 {}", format_trace(&record)),
                     call_id,
                 });
                 if self.timeline_follow {
@@ -1960,7 +2020,10 @@ impl TuiState {
                 arguments,
                 ..
             } => {
-                let detail = self.details.entry(call_id.value()).or_default();
+                let detail = self
+                    .details
+                    .entry((self.session_id.clone(), call_id.value()))
+                    .or_default();
                 detail.tool_name = tool_name;
                 detail.arguments = Some(arguments);
             }
@@ -1970,7 +2033,10 @@ impl TuiState {
                 is_error,
                 ..
             } => {
-                let detail = self.details.entry(call_id.value()).or_default();
+                let detail = self
+                    .details
+                    .entry((self.session_id.clone(), call_id.value()))
+                    .or_default();
                 detail.output = Some(content);
                 detail.is_error = is_error;
             }
@@ -2061,8 +2127,9 @@ impl TuiState {
         let call_id = self
             .selected_timeline
             .and_then(|selected| self.timeline.get(selected))?
-            .call_id?;
-        self.details.get(&call_id)
+            .call_id
+            .as_ref()?;
+        self.details.get(call_id)
     }
 }
 
@@ -2644,7 +2711,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                         .padding(Padding::new(0, 1, 0, 0))
                         .border_style(focused_border(state.focus == Focus::Timeline))
                         .title_style(Style::default().fg(theme::MUTED))
-                        .title(" 执行时间线 ")
+                        .title(" 观察记录 ")
                         .title_bottom(if state.detail_expanded {
                             " 时间线 Enter · 收起详情 "
                         } else {
@@ -2680,8 +2747,12 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     let details = if !state.detail_expanded {
         "Select a tool event and press Enter to expand its local details.".to_owned()
     } else if let Some(detail) = state.selected_detail() {
+        let (session, call) = state.timeline[state.selected_timeline.unwrap()]
+            .call_id
+            .as_ref()
+            .unwrap();
         format!(
-            "tool: {}\narguments:\n{}\n\noutput{}:\n{}",
+            "Session: {session}\nCall: {call}\ntool: {}\narguments:\n{}\n\noutput{}:\n{}",
             detail.tool_name,
             detail.arguments.as_deref().unwrap_or("<pending>"),
             if detail.is_error { " (error)" } else { "" },
@@ -3643,7 +3714,7 @@ mod tests {
             agent
                 .trace_records()
                 .iter()
-                .map(super::format_trace)
+                .map(|record| format!("实时 {}", super::format_trace(record)))
                 .collect::<Vec<_>>()
         );
         assert_eq!(batched.activity_label(), "已完成");
@@ -3788,6 +3859,9 @@ mod tests {
             ("narrow-warning", 40, 30),
             ("multiline-wide", 150, 35),
             ("multiline-narrow", 40, 24),
+            ("recovery-conversation", 100, 36),
+            ("recovery-wide", 150, 45),
+            ("recovery-narrow", 70, 32),
         ] {
             let mut state = state();
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
@@ -3806,20 +3880,20 @@ mod tests {
                 state.timeline = vec![
                     TimelineItem {
                         label: "#041 T2 S2 · call 5 allocated".to_owned(),
-                        call_id: Some(5),
+                        call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
                         label: "#042 T2 S2 · list_files started".to_owned(),
-                        call_id: Some(5),
+                        call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
                         label: "#043 T2 S2 · call 5 finished · Success".to_owned(),
-                        call_id: Some(5),
+                        call_id: Some((state.session_id.clone(), 5)),
                     },
                 ];
                 state.selected_timeline = Some(2);
                 state.details.insert(
-                    5,
+                    (state.session_id.clone(), 5),
                     ToolDetail {
                         tool_name: "list_files".to_owned(),
                         arguments: Some("{\"path\":\"src\"}".to_owned()),
@@ -3875,6 +3949,24 @@ mod tests {
                 state
                     .activity
                     .observe(&codebase_agent::TraceEvent::TurnCompleted);
+            }
+            if name.starts_with("recovery-") {
+                state = TuiState::new(recovered_tool_metadata());
+                if name != "recovery-conversation" {
+                    state.observation_mode = super::ObservationMode::Open;
+                    let session = if name == "recovery-wide" {
+                        "old-one"
+                    } else {
+                        "old-two"
+                    };
+                    let selected = state
+                        .timeline
+                        .iter()
+                        .position(|item| item.call_id == Some((session.to_owned(), 1)))
+                        .unwrap();
+                    state.select_timeline(selected);
+                    state.detail_expanded = true;
+                }
             }
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -3951,12 +4043,12 @@ mod tests {
         state.timeline = (0..80)
             .map(|n| TimelineItem {
                 label: format!("event {n}"),
-                call_id: Some(7),
+                call_id: Some((state.session_id.clone(), 7)),
             })
             .collect();
         state.selected_timeline = Some(79);
         state.details.insert(
-            7,
+            (state.session_id.clone(), 7),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
                 output: Some("line\n".repeat(100)),
@@ -4933,7 +5025,7 @@ mod tests {
         let mut state = state();
         let call_id = 7;
         state.details.insert(
-            call_id,
+            (state.session_id.clone(), call_id),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
                 arguments: Some("private arguments".to_owned()),
@@ -4943,7 +5035,7 @@ mod tests {
         );
         state.timeline.push(TimelineItem {
             label: "tool finished".to_owned(),
-            call_id: Some(call_id),
+            call_id: Some((state.session_id.clone(), call_id)),
         });
         state.selected_timeline = Some(0);
 
@@ -4966,7 +5058,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         state.details.insert(
-            7,
+            (state.session_id.clone(), 7),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
                 arguments: Some("path with several spaced arguments".to_owned()),
@@ -4976,7 +5068,7 @@ mod tests {
         );
         state.timeline.push(TimelineItem {
             label: "tool finished".to_owned(),
-            call_id: Some(7),
+            call_id: Some((state.session_id.clone(), 7)),
         });
         state.selected_timeline = Some(0);
         state.focus = Focus::Timeline;
@@ -4990,7 +5082,8 @@ mod tests {
 
         let detail = state.selected_detail().unwrap();
         let text = format!(
-            "tool: {}\narguments:\n{}\n\noutput:\n{}",
+            "Session: {}\nCall: 7\ntool: {}\narguments:\n{}\n\noutput:\n{}",
+            state.session_id,
             detail.tool_name,
             detail.arguments.as_deref().unwrap(),
             detail.output.as_deref().unwrap()
@@ -5002,6 +5095,218 @@ mod tests {
         assert!(state.detail_scroll.max_offset > 0);
         assert_eq!(state.detail_scroll.offset(), 0);
         assert!(!state.detail_scroll.follows_tail());
+    }
+
+    #[test]
+    fn restored_normal_tool_summaries_do_not_clutter_conversation() {
+        let mut metadata = TuiMetadata {
+            thread_id: "thread".to_owned(),
+            session_id: "new-session".to_owned(),
+            repository_root: "repo".to_owned(),
+            restored_session: None,
+            recovery_events: Vec::new(),
+            initial_question: None,
+            initial_status: None,
+        };
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 4,
+            conversation: vec![
+                RestoredConversationEntry::UserMessage("question".to_owned()),
+                RestoredConversationEntry::ToolCalls { count: 1 },
+                RestoredConversationEntry::ToolOutput { is_error: false },
+                RestoredConversationEntry::AssistantMessage {
+                    content: "answer".to_owned(),
+                    delivered: true,
+                },
+                RestoredConversationEntry::CallOutcomeUnknown,
+                RestoredConversationEntry::Interrupted,
+            ],
+            context: None,
+        });
+        let state = TuiState::new(metadata);
+        let text = state.conversation.join("\n");
+        assert!(!text.contains("Recovered tool activity"));
+        assert!(!text.contains("Recovered tool output"));
+        assert!(text.contains("question") && text.contains("answer"));
+        assert!(text.contains("unknown") && text.contains("interrupted"));
+    }
+
+    fn recovered_tool_metadata() -> TuiMetadata {
+        let mut metadata = metadata();
+        let tool = |session: &str, name: &str, output: &str, sequence, unknown| {
+            RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+                session_id: session.to_owned(),
+                sequence,
+                turn_id: 1,
+                step_id: Some(1),
+                call_id: 1,
+                tool_name: name.to_owned(),
+                arguments: format!("{{\"path\":\"{name}.rs\"}}"),
+                output: Some(output.to_owned()),
+                is_error: unknown,
+                outcome_unknown: unknown,
+            })
+        };
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 5,
+            conversation: vec![
+                RestoredConversationEntry::SessionBoundary("old-one".to_owned()),
+                RestoredConversationEntry::UserMessage("程序入口在哪里？".to_owned()),
+                tool("old-one", "read_file", "1: fn main() {}", 4, false),
+                RestoredConversationEntry::AssistantMessage {
+                    content: "入口位于 src/main.rs:1。".to_owned(),
+                    delivered: true,
+                },
+                RestoredConversationEntry::CompactionBoundary { sequence: Some(8) },
+                RestoredConversationEntry::SessionBoundary("old-two".to_owned()),
+                RestoredConversationEntry::UserMessage("继续查找调用路径。".to_owned()),
+                tool(
+                    "old-two",
+                    "search_text",
+                    "CallOutcomeUnknown: result unknown after interruption",
+                    11,
+                    true,
+                ),
+                RestoredConversationEntry::CallOutcomeUnknown,
+                RestoredConversationEntry::Interrupted,
+                RestoredConversationEntry::AssistantMessage {
+                    content: "这条回答尚未交付。".to_owned(),
+                    delivered: false,
+                },
+            ],
+            context: None,
+        });
+        metadata.recovery_events = vec![codebase_agent::ThreadRecoveryEvent::InterruptedRecorded {
+            interrupted_session_id: "old-two".to_owned(),
+            interrupted_turn_id: 1,
+        }];
+        metadata
+    }
+
+    #[tokio::test]
+    async fn recovered_tool_details_are_scoped_collapsed_and_stable_during_live_activity() {
+        use codebase_agent::*;
+        struct Model(bool);
+        impl codebase_agent::Model for Model {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                if self.0 {
+                    return Ok(ModelResponse::final_text("done"));
+                }
+                self.0 = true;
+                Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                    ProviderCallId::new("live"),
+                    "list_files",
+                    "{}",
+                )))
+            }
+        }
+        let mut state = TuiState::new(recovered_tool_metadata());
+        assert!(!state.detail_expanded);
+        assert!(
+            state
+                .conversation
+                .iter()
+                .all(|text| !text.contains("1: fn main()") && !text.contains("Recovered tool"))
+        );
+        let first = state
+            .timeline
+            .iter()
+            .position(|item| item.call_id == Some(("old-one".to_owned(), 1)))
+            .unwrap();
+        let second = state
+            .timeline
+            .iter()
+            .position(|item| item.call_id == Some(("old-two".to_owned(), 1)))
+            .unwrap();
+        assert!(first < second);
+        assert!(state.timeline[second].label.contains("结果未知"));
+        state.select_timeline(first);
+        state.observation_mode = super::ObservationMode::Open;
+        render_at(&mut state, 150, 38);
+        state.focus = Focus::Timeline;
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            state.selected_detail().unwrap().output.as_deref(),
+            Some("1: fn main() {}")
+        );
+        state.select_timeline(second);
+        assert!(state.selected_detail().unwrap().is_error);
+        assert_eq!(state.selected_detail().unwrap().tool_name, "search_text");
+        state.select_timeline(first);
+        let old_output = state.selected_detail().unwrap().output.clone();
+        let (sender, mut receiver) = unbounded();
+        let mut agent = Agent::with_tool_executor(
+            Model(false),
+            ScriptedTool::respond_with(ToolResult::success("live output")),
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("thread", "session").unwrap(),
+        )
+        .with_run_observer(super::ChannelObserver(sender));
+        state.begin_turn("next".to_owned());
+        agent.run_turn("next").await.unwrap();
+        super::drain_ready_observations(&mut state, &mut receiver, 128);
+        assert_eq!(state.selected_timeline, Some(first));
+        assert_eq!(state.selected_detail().unwrap().output, old_output);
+        assert_eq!(
+            state
+                .details
+                .get(&("session".to_owned(), 1))
+                .unwrap()
+                .output
+                .as_deref(),
+            Some("live output")
+        );
+        assert_eq!(state.details.len(), 3);
+        assert!(state.timeline_unread > 0);
+        state.timeline_to_latest();
+        assert!(state.timeline.last().unwrap().label.starts_with("实时"));
+        assert!(state.timeline_follow);
+    }
+
+    #[test]
+    fn restored_view_preserves_exception_markers_and_hides_bodies_until_expanded() {
+        let mut state = TuiState::new(recovered_tool_metadata());
+        state.observation_mode = super::ObservationMode::Open;
+        let mut terminal = Terminal::new(TestBackend::new(150, 45)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(!text.contains("1: fn main()"));
+        let conversation = state.conversation.join("\n");
+        for marker in [
+            "历史已压缩",
+            "checkpoint #8",
+            "unknown",
+            "interrupted",
+            "not delivered",
+            "session",
+        ] {
+            assert!(conversation.contains(marker), "missing {marker}");
+        }
+        state.select_timeline(
+            state
+                .timeline
+                .iter()
+                .position(|item| item.call_id.is_some())
+                .unwrap(),
+        );
+        state.focus = Focus::Timeline;
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("1: fn main()"));
+        assert!(text.contains("old-one"));
     }
 
     #[test]
@@ -5035,8 +5340,14 @@ mod tests {
             initial_status: None,
         });
 
-        assert!(state.timeline[0].label.contains("recovery"));
-        assert!(state.timeline[0].label.contains("turn 3"));
+        assert!(state.timeline[0].label.contains("历史事实"));
+        let recovery = state
+            .timeline
+            .iter()
+            .position(|item| item.label.contains("recovery"))
+            .unwrap();
+        assert!(recovery > 0);
+        assert!(state.timeline[recovery].label.contains("turn 3"));
         assert!(state.conversation[0].contains("3 model-visible history entries"));
         assert!(state.conversation[1].contains("历史已压缩"));
         assert!(state.conversation[1].contains("checkpoint #12"));

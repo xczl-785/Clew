@@ -6,6 +6,7 @@ use crate::history::{
 
 use super::{
     OUTCOME_UNKNOWN_CONTENT, ThreadDisplayEntry, ThreadEvent, ThreadRecord, ThreadStoreError,
+    ThreadToolCall,
 };
 
 pub(super) fn restore_history(
@@ -119,6 +120,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
         })
         .collect::<HashSet<_>>();
     let mut entries = Vec::new();
+    let mut tool_entries = HashMap::<(String, u64), usize>::new();
     let mut displayed_session = None::<&str>;
     for record in records {
         if let Some(session_id) = record.session_id.as_deref()
@@ -145,15 +147,49 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 });
             }
             ThreadEvent::FunctionCallBatch { calls } => {
-                entries.push(ThreadDisplayEntry::ToolCalls { count: calls.len() })
+                for call in calls {
+                    let session_id = record.session_id.clone().unwrap_or_default();
+                    tool_entries.insert((session_id.clone(), call.call_id), entries.len());
+                    entries.push(ThreadDisplayEntry::ToolCall(ThreadToolCall {
+                        sequence: record.sequence,
+                        session_id,
+                        turn_id: record.turn_id.unwrap_or_default(),
+                        step_id: record.step_id,
+                        call_id: call.call_id,
+                        tool_name: call.tool_name.clone(),
+                        arguments: call.arguments.clone(),
+                        output: None,
+                        is_error: false,
+                        outcome_unknown: false,
+                    }));
+                }
             }
-            ThreadEvent::FunctionCallOutput { is_error, .. } => {
-                entries.push(ThreadDisplayEntry::ToolOutput {
-                    is_error: *is_error,
-                })
+            ThreadEvent::FunctionCallOutput {
+                call_id,
+                content,
+                is_error,
+            } => {
+                if let Some(index) =
+                    tool_entries.get(&(record.session_id.clone().unwrap_or_default(), *call_id))
+                    && let ThreadDisplayEntry::ToolCall(tool) = &mut entries[*index]
+                {
+                    tool.output = Some(content.clone());
+                    tool.is_error = *is_error;
+                }
             }
-            ThreadEvent::CallOutcomeUnknown { .. } => {
-                entries.push(ThreadDisplayEntry::CallOutcomeUnknown)
+            ThreadEvent::CallOutcomeUnknown {
+                interrupted_session_id,
+                call_id,
+                ..
+            } => {
+                if let Some(index) = tool_entries.get(&(interrupted_session_id.clone(), *call_id))
+                    && let ThreadDisplayEntry::ToolCall(tool) = &mut entries[*index]
+                {
+                    tool.outcome_unknown = true;
+                    tool.is_error = true;
+                    tool.output = Some(OUTCOME_UNKNOWN_CONTENT.to_owned());
+                }
+                entries.push(ThreadDisplayEntry::CallOutcomeUnknown);
             }
             ThreadEvent::TurnFailed { kind } => {
                 entries.push(ThreadDisplayEntry::TurnFailed { kind: kind.clone() })

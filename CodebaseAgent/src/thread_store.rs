@@ -61,11 +61,27 @@ pub enum ThreadDisplayEntry {
     AssistantMessage { content: String, delivered: bool },
     ToolCalls { count: usize },
     ToolOutput { is_error: bool },
+    ToolCall(ThreadToolCall),
     CallOutcomeUnknown,
     TurnFailed { kind: String },
     TurnCancelled,
     Interrupted,
     CompactionCheckpoint { sequence: u64 },
+}
+
+/// Human-visible projection of durable Call/Output facts, not a replayed Trace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadToolCall {
+    pub sequence: u64,
+    pub session_id: String,
+    pub turn_id: u64,
+    pub step_id: Option<u64>,
+    pub call_id: u64,
+    pub tool_name: String,
+    pub arguments: String,
+    pub output: Option<String>,
+    pub is_error: bool,
+    pub outcome_unknown: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

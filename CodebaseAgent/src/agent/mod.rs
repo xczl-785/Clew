@@ -70,6 +70,7 @@ pub enum RestoredConversationEntry {
     AssistantMessage { content: String, delivered: bool },
     ToolCalls { count: usize },
     ToolOutput { is_error: bool },
+    ToolCall(crate::thread_store::ThreadToolCall),
     CallOutcomeUnknown,
     TurnFailed(String),
     TurnCancelled,
@@ -858,6 +859,9 @@ where
                             RestoredConversationEntry::ToolOutput {
                                 is_error: *is_error,
                             }
+                        }
+                        ThreadDisplayEntry::ToolCall(tool) => {
+                            RestoredConversationEntry::ToolCall(tool.clone())
                         }
                         ThreadDisplayEntry::CallOutcomeUnknown => {
                             RestoredConversationEntry::CallOutcomeUnknown
