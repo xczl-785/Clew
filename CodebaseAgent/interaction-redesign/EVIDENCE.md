@@ -57,4 +57,28 @@ timeline初始化为空，只加入此次open的recovery_events。当前[界面�
 
 两项证明工具事实恢复和修复幂等，不是TUI文本渲染测试。源码入口：[展示投影](../src/thread_store/projection.rs)、[Agent恢复视图](../src/agent/mod.rs)、[TUI构造](../src/tui.rs)。
 
-建议单独处理恢复展示：主对话不逐条堆正常工具摘要，保留问答、checkpoint、失败/中断/未知结果等必要语义，详细工具历史另设明确标注的入口；timeline空态解释旧Trace未保存。具体旧工具信息展示位置、是否增加真正跨会话Trace持久化仍待用户决定，暂不修改恢复协议、不删除持久事实。
+调查时建议单独处理恢复展示：主对话不逐条堆正常工具摘要，保留问答、checkpoint、失败/中断/未知结果等必要语义，详细工具历史另设明确标注的入口；timeline空态解释旧Trace未保存。2026-10-07用户已选择先做现有事实展示、更完整Trace持久化延期，当前决定与启动条件以STATUS为准。
+
+## Codex持久化与诊断Trace对照（2026-10-07）
+
+用户明确要求以Codex为对照，因此只读访问工作区之外的本地学习仓库 `E:\Program\agentLearning\codex`。旧文档中的 `D:\Program\codex` 已不存在；实际版本为 `f3c3fe7ebbb18ac70e77e65322c4d33e4c113f85`，分支 `learning/codex-source-study`。以下结论只覆盖该源码快照，不宣称覆盖当前发布版或桌面客户端所有后端；未运行Codex、未读取真实会话或凭据。
+
+### 常规会话记录不是全部实时事件
+
+- `codex-rs/thread-store/README.md`：ThreadStore负责会话存储；本地实现使用rollout JSONL保存历史，SQLite可用时保存可查询元数据。
+- `codex-rs/rollout/src/policy.rs::should_persist_response_item`：保存消息、工具调用及结果、压缩等ResponseItem；部分类型被排除。
+- 同文件 `should_persist_event_msg`：保存TurnStarted/TurnComplete/TurnAborted、TokenCount等事件；按Legacy/Paginated模式选择旧消息事件或ItemCompleted。ItemStarted、ExecCommandBegin、ExecCommandOutputDelta、McpToolCallBegin、StreamError等显式归为非持久事件。排除某个过程事件不意味着它的最终结果也未保存。
+- 因此常规会话日志包含恢复所需事实与部分生命周期信息，但不是所有实时事件的完整原样重放。不能从恢复后可见工具记录反推其全部排队、开始、流式输出过程已经保存。
+
+### 更细的诊断Trace是另一条可选路径
+
+- `codex-rs/rollout-trace/README.md`：诊断记录默认不启用，设置 `CODEX_ROLLOUT_TRACE_ROOT` 后保存本地bundle；不是常规会话恢复日志，也不是遥测上传。
+- `codex-rs/rollout-trace/src/thread.rs::start_root_or_disabled` 与 `core/src/session/session.rs` 的实际装配：没有环境开关时使用Disabled上下文；初始化失败记录警告后关闭诊断，不能使主会话不可用。
+- `core/src/tools/tool_dispatch_trace.rs`、`tools/registry.rs`：生产工具分发接入开始、完成/失败的诊断记录；不是仅有README或测试中的方案。
+- `codex-rs/rollout-trace/src/raw_event.rs`：记录模型请求开始/完成/失败/取消、工具、代码执行单元、压缩等已接线边界。README还描述终端与多Agent关联；这不构成“所有内部事件均无遗漏”的保证。
+- `writer.rs`：写入顺序号及时间，先写payload再写引用它的事件。bundle由 `manifest.json`、`trace.jsonl`、`payloads/*.json` 组成；可用离线reducer产生 `state.json` 语义图，区分模型可见对话和运行时对象。
+- 诊断路径为best-effort；不能把它当作强一致、必达的会话事实提交协议。另有 `codex-rs/otel` 负责OpenTelemetry日志/Trace/指标，与恢复日志、上述本地bundle分属不同用途。
+
+### 对本任务的启示
+
+源码支持将恢复事实展示与运行诊断分开，不能据此直接采用Codex的存储格式、启用方式或失败策略。P6先复用现有Call/Output改善人可见展示；更完整的运行Trace进入Deferred，待具体诊断需求出现后定义事件集合、顺序、失败语义与保留策略。没有记录的旧过程无法事后补回，诊断信息不回流模型History、不重放工具。
