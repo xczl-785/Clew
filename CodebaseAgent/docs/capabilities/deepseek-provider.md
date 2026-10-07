@@ -4,7 +4,7 @@
 
 - **id**: `deepseek-provider`
 - **name**: DeepSeek 模型适配
-- **summary**: 通过 `genai` 把通用 instructions、History 与 ToolSpec 映射到 DeepSeek，并将流式结果规范化为 ModelResponse 或稳定 ModelError。
+- **summary**: 保留DeepSeek公开兼容适配入口；应用启动、命名profile及通用协议路径由model-services拥有，原wrapper通过genai规范化结果。
 - **scope**: 包含 DeepSeek 认证入口、流式聚合、多工具批次协议映射、传输超时及临时故障分类；adapter 自身不执行重试，也不包含 thinking 状态续接、真正的并行执行或实时心跳展示。
 - **entry_points**:
   - `DeepSeekModel::new`
@@ -29,7 +29,7 @@
 | `DeepSeekModel::sample` | Agent 发起一个 ModelRequest | `src/model/deepseek.rs` | 使用流式 API，返回聚合结果 |
 | `deepseek_token_calibration` | 校准 adapter 估算与 Provider usage | `examples/deepseek_token_calibration.rs` | 真实调用；只输出计数和误差，不输出凭据 |
 | `deepseek_compaction_quality` | 评价真实摘要保真 | `examples/deepseek_compaction_quality.rs` | 仅使用虚构任务数据和稳定事实标记 |
-| `--provider deepseek` | 用户显式选择真实 Provider | `src/main.rs` | 从环境或 `.env.local` 读取 key |
+| `--provider deepseek` | 用户显式选择内置DeepSeek | `src/main.rs` — `resolve_model_selection` | 应用使用ConfiguredModel，选择与配置规则见model-services |
 
 ## Current Rules
 

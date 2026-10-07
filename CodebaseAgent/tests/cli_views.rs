@@ -8,6 +8,56 @@ use serde_json::Value;
 const QUESTION: &str = "这个程序的可执行入口在哪里？";
 
 #[test]
+fn unknown_profile_is_rejected_before_repository_or_thread_access() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("cli-profile-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("config.json"),
+        include_str!("../config.example.json"),
+    )
+    .unwrap();
+    for arguments in [
+        vec![
+            "ask",
+            "--profile",
+            "missing",
+            "--repo",
+            "nonexistent",
+            "question",
+        ],
+        vec![
+            "trace",
+            "--profile",
+            "missing",
+            "--resume",
+            "nonexistent",
+            "question",
+        ],
+        vec!["tui", "--profile", "missing", "--repo", "nonexistent"],
+        vec!["--profile", "missing"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            .current_dir(&root)
+            .args(arguments)
+            .env("DEEPSEEK_API_KEY", " ")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            "unknown model profile: missing"
+        );
+    }
+    assert!(!root.join(".codebase-agent").exists());
+    fs::remove_file(root.join("config.json")).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

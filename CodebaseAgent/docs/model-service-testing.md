@@ -1,0 +1,93 @@
+# 本地模型接入与人工测试流程
+
+本任务按通用Chat接入、空闲模型选择、Responses三个阶段推进。本文记录使用流程和真实验证；实现状态由STATUS管理。当前配置字段以config示例与源码为准，阶段完成前不把操作草案当作已交付功能。
+
+## 清理与准备
+
+“清理”分为三件独立的事：
+
+1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧exe后才能更新默认debug程序。
+2. 用`/new`新建空白会话，保留以前历史。要删除人工测试会话，先切离该会话，再在`/sessions`选择明确的测试条目，按既有二次确认删除；不批量清空真实会话目录。
+3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭CodebaseAgent不会停止Strata服务。
+
+为每次人工测试使用已知的小仓库，建议`tests/fixtures/repositories/rust-sample`。记录测试会话名称、当前profile、问题与结果，避免和真实研究历史混淆。
+
+## 服务设置和检查
+
+在Strata目录依次运行停止脚本、上下文256K脚本、启动脚本；这一步用于需要重置缓存/确认服务窗口的人工测试，服务已就绪时不必反复重启。运行中改窗口会中断其他请求。
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
+```
+
+当前提供的服务参数：API根地址`http://127.0.0.1:8081/v1`，模型ID`qwen3.8-flash-next-iq2_xs`，256K窗口`262144`。检查status为ok、model匹配、max_context确为262144。loaded=false仅表示模型已卸载，下一次请求可能较慢。当前api_key=false，CodebaseAgent配置可用none认证，不需要用户填写占位密钥。
+
+## 接入和最小测试
+
+启用模型示例配置前备份已有config.json；配置从启动目录读取，不从被分析仓库读取。密钥通过环境变量引用，不写入示例配置。主推理与自动压缩默认使用同一profile。
+
+阶段1提供`--profile`及F3模型身份；阶段2提供空闲时模型菜单；阶段3加入Responses profile。使用项目目录的PowerShell，退出旧程序后先构建：
+
+```powershell
+cargo build --locked
+```
+
+若默认exe正在运行且Windows拒绝覆盖，可先使用隔离构建：
+
+```powershell
+cargo build --locked --target-dir target/model-preview
+```
+
+采用独立测试配置目录可避免改动原来的config.json：
+
+```powershell
+New-Item -ItemType Directory -Force tmp/manual-model-test | Out-Null
+Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/config.json
+$manualExe = (Resolve-Path target/model-preview/debug/codebase-agent.exe).Path
+$manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
+Push-Location tmp/manual-model-test
+& $manualExe ask --profile strata --repo $manualRepo '只输出17乘23的结果。'
+& $manualExe trace --profile strata --repo $manualRepo '请实际读取src/main.rs和src/app.rs，说明main到配置加载的调用关系。'
+& $manualExe --profile strata --repo $manualRepo
+Pop-Location
+```
+
+最后一条进入托管TUI，F2查看工具事件，F3查看当前profile/模型与容量。`trace`只输出事件，不输出回答正文；`ask`只输出回答。每天使用自己的仓库时可改为其路径。
+
+原目录config.json若需要设置默认本地模型，先备份，再把`models.default_profile`改为`strata`；之后继续原启动方式。测试时可始终传`--profile`，无需覆盖默认选择。
+
+建议按顺序测试：
+
+1. 普通问答：“只输出17乘23的结果。”应返回391。
+2. 仓库工具闭环：“请实际读取src/main.rs和src/app.rs，说明main调用哪个函数，以及该函数再读取什么配置；给出路径和行号。”应看到工具事件，并依据文件回答main调用app::run，run调用config::load。
+3. 连续提问：“刚才回答的调用关系有哪些证据？”应保留当前会话历史。
+4. 运行中Esc：界面显示取消中，最终回到空闲；随后可提出新问题。
+5. 服务不可用：空闲时停服务，再提问，应明确失败，不自动调用DeepSeek或其他云端。
+6. 向上阅读和多行草稿：来回切换观察面板/模型时，不出现越界、重复回答或丢草稿。
+
+模型质量与接口兼容分别判断：正确返回工具调用、usage及终态证明协议工作；回答质量、证据引用和长上下文表现由实际使用评价。
+
+## 切换其他模型，再切换回来
+
+提供两个层次的测试：
+
+- 协议切换：同一本地模型在Chat和Responses profile之间切换，验证应用的选择、历史与协议路径。
+- 模型切换：在已配置的另一模型profile与本地模型之间切换，验证真实模型身份。DeepSeek需要本机环境提供真实key；没有key时只验收明确认证错误及原选择不被破坏，不声称另一模型推理已通过。
+
+先完成一个Turn，记下当前模型和草稿，再进行切换。确认显示的新身份与后续工具事件；再次选择本地profile，继续问答，确认压缩与主推理一并回到本地。活动Turn内不可直接更换模型实例；相关操作应给出明确提示。
+
+## 测试结束后恢复
+
+退出程序，恢复测试前备份的config.json或选回原默认profile；仅删除明确的测试会话/临时输出。若不再使用本地模型，可运行Strata停止脚本释放资源。任何自动清理脚本都应限定到本轮创建的路径，不递归删除模型安装目录或用户会话根目录。
+
+## 已取得的真实服务证据
+
+2026-10-07，使用本机服务、未发送Authorization：
+
+- health：status ok、max_context262144、指定Qwen模型、api_key false。
+- Chat普通请求：reasoning_effort none，max_tokens64，返回391、finish_reason stop、usage，约1.52秒。
+- Chat SSE工具调用：返回read_file、JSON参数path=src/main.rs、调用ID、finish_reason tool_calls、usage及[DONE]，约6.22秒。
+- Responses直接普通请求返回391/status completed/usage，约0.3秒；SSE工具探测返回function_call及response.completed完整output，约3.45秒。仍需阶段3应用端往返验证。
+- 阶段1修复后应用端trace：真实仓库工具闭环完成，包含模型请求、工具入队/执行/结果提交及turn_completed，终态completed。ask样本正确给出main→app::run→config::load，引用src/main.rs:7和src/app.rs:3。
+
+直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。模型菜单/其他模型来回切换及Responses应用端证据将在对应阶段补充。

@@ -28,9 +28,10 @@ pub use history::{
     InMemoryHistory, ProviderCallId,
 };
 pub use model::{
-    DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelError,
-    ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample, TokenUsage,
-    ToolCallBatch, ToolCallBatchError, ToolCallIntent,
+    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, DeepSeekModel,
+    DeepSeekModelConfig, DeepSeekModelConfigError, Model, ModelAuth, ModelError, ModelErrorKind,
+    ModelErrorReason, ModelRequest, ModelResponse, ModelSample, TokenUsage, ToolCallBatch,
+    ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

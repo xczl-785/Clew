@@ -6,7 +6,14 @@ use serde_json::{Value, json};
 use crate::history::{HistoryEntry, ProviderCallId};
 use crate::tools::ToolSpec;
 
+mod chat;
+mod chat_wire;
+mod configured;
 mod deepseek;
+
+pub use configured::{
+    ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ModelAuth,
+};
 
 pub use deepseek::{DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError};
 

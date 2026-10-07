@@ -6,36 +6,64 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, ConversationCatalog, DeepSeekModel, DeepSeekModelConfig, FinalAnswer,
-    JsonlThreadStore, ModelCompactor, ModelRequestTiming, ModelRetryPolicy, RepositoryBinding,
-    SessionIdentity, ThreadRecoveryEvent, TokenContextPolicy, ToolRegistry, TraceEvent,
-    TraceRecord, TurnError,
+    Agent, AgentLimits, ConfiguredModel, ConversationCatalog, FinalAnswer, JsonlThreadStore,
+    ModelCompactor, ModelRetryPolicy, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
+    TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
 
 mod app_config;
 mod tui;
 
+#[cfg(test)]
 const DEFAULT_DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
-const DEEPSEEK_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const DEEPSEEK_READ_TIMEOUT: Duration = Duration::from_secs(300);
-const MODEL_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(30);
-const MODEL_REQUEST_DEADLINE: Duration = Duration::from_secs(300);
 const MODEL_RETRY_ATTEMPTS: u8 = 3;
 const MODEL_RETRY_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 // Independent serialization/memory safety gate. Context compaction uses the
 // token profile below rather than this canonical JSON byte scale.
 const REQUEST_SIZE_SAFETY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 const AUTO_COMPACT_THRESHOLD_BYTES: usize = REQUEST_SIZE_SAFETY_LIMIT_BYTES * 80 / 100;
+#[cfg(test)]
 const MODEL_CONTEXT_WINDOW_TOKENS: u64 = 1_000_000;
+#[cfg(test)]
 const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 64 * 1024;
+#[cfg(test)]
 const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 800_000;
 const DEBUG_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
 const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
 const DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
 
+#[cfg(test)]
 fn execution_limits(config: &app_config::AppConfig, debug_compact: bool) -> AgentLimits {
-    let (context_window, output_reserve, compact_threshold) = token_profile(debug_compact);
+    execution_limits_for_model(
+        config,
+        debug_compact,
+        &config
+            .resolve_model(None, None)
+            .expect("validated default model"),
+    )
+}
+
+fn execution_limits_for_model(
+    config: &app_config::AppConfig,
+    debug_compact: bool,
+    model: &app_config::ResolvedModel,
+) -> AgentLimits {
+    let (context_window, output_reserve, compact_threshold) = if debug_compact {
+        (
+            model.context_window_tokens.min(DEBUG_CONTEXT_WINDOW_TOKENS),
+            model.output_reserve_tokens.min(DEBUG_OUTPUT_RESERVE_TOKENS),
+            model
+                .compact_threshold_tokens
+                .min(DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS),
+        )
+    } else {
+        (
+            model.context_window_tokens,
+            model.output_reserve_tokens,
+            model.compact_threshold_tokens,
+        )
+    };
     let token_policy = TokenContextPolicy::new(context_window, output_reserve, compact_threshold)
         .expect("the configured token context policy must be valid");
     AgentLimits::new(config.parallel_tools(), REQUEST_SIZE_SAFETY_LIMIT_BYTES)
@@ -43,6 +71,7 @@ fn execution_limits(config: &app_config::AppConfig, debug_compact: bool) -> Agen
         .with_token_context(token_policy)
 }
 
+#[cfg(test)]
 fn token_profile(debug_compact: bool) -> (u64, u64, u64) {
     if debug_compact {
         (
@@ -55,6 +84,22 @@ fn token_profile(debug_compact: bool) -> (u64, u64, u64) {
             MODEL_CONTEXT_WINDOW_TOKENS,
             MODEL_OUTPUT_RESERVE_TOKENS,
             AUTO_COMPACT_THRESHOLD_TOKENS,
+        )
+    }
+}
+
+fn resolve_model_selection(
+    config: &app_config::AppConfig,
+    arguments: &CliArguments,
+) -> Result<app_config::ResolvedModel, String> {
+    if arguments.legacy_provider_selected {
+        Ok(app_config::AppConfig::legacy_model(
+            arguments.model_name.as_deref(),
+        ))
+    } else {
+        config.resolve_model(
+            arguments.profile_name.as_deref(),
+            arguments.model_name.as_deref(),
         )
     }
 }
@@ -77,9 +122,17 @@ async fn run() -> Result<(), String> {
     }
     let arguments = CliArguments::parse(raw_arguments)?;
     let app_config = app_config::AppConfig::load("config.json")?;
-    if arguments.managed_tui {
-        return run_managed_tui(arguments, app_config).await;
+    load_local_environment()?;
+    let mut selected_model = resolve_model_selection(&app_config, &arguments)?;
+    if arguments.debug_compact {
+        selected_model.max_output_tokens = selected_model
+            .max_output_tokens
+            .min(DEBUG_OUTPUT_RESERVE_TOKENS);
     }
+    if arguments.managed_tui {
+        return run_managed_tui(arguments, app_config, selected_model).await;
+    }
+    let model_config = selected_model.model_config()?;
 
     let (repository, thread_store, thread_id, recovery_events, restored_history_entries) =
         if let Some(path) = &arguments.resume_path {
@@ -113,28 +166,11 @@ async fn run() -> Result<(), String> {
             )
         };
     let repository_root = repository.root().display().to_string();
-    load_local_environment()?;
-    if env::var("DEEPSEEK_API_KEY")
-        .ok()
-        .is_none_or(|key| key.trim().is_empty())
-    {
-        return Err("DEEPSEEK_API_KEY is required for the DeepSeek provider".to_owned());
-    }
-    let config = DeepSeekModelConfig::new(
-        arguments
-            .model_name
-            .as_deref()
-            .unwrap_or(DEFAULT_DEEPSEEK_MODEL),
-        DEEPSEEK_CONNECT_TIMEOUT,
-        DEEPSEEK_READ_TIMEOUT,
-    )
-    .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))?;
-    let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
-        .expect("fixed DeepSeek timing must be valid");
-    let model = DeepSeekModel::new(config.clone());
-    let compactor = ModelCompactor::new(DeepSeekModel::new(config));
+    let timing = selected_model.timing();
+    let model = ConfiguredModel::new(model_config.clone());
+    let compactor = ModelCompactor::new(ConfiguredModel::new(model_config));
     let tools = ToolRegistry::new(repository);
-    let limits = execution_limits(&app_config, arguments.debug_compact);
+    let limits = execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -167,6 +203,7 @@ async fn run() -> Result<(), String> {
                 thread_id,
                 session_id,
                 repository_root,
+                model_identity: selected_model.identity(),
                 restored_session,
                 recovery_events,
                 initial_question: None,
@@ -206,6 +243,7 @@ async fn run() -> Result<(), String> {
 async fn run_managed_tui(
     arguments: CliArguments,
     app_config: app_config::AppConfig,
+    selected_model: app_config::ResolvedModel,
 ) -> Result<(), String> {
     let repository = RepositoryBinding::new(
         arguments
@@ -229,13 +267,13 @@ async fn run_managed_tui(
             let recovery_events = store.recovery_events().to_vec();
             let is_restored_session = initial_question.is_none();
             let session_id = new_runtime_id("session");
-            let config = managed_deepseek_config(arguments.model_name.as_deref(), false)?;
-            let model = DeepSeekModel::new(config.clone());
-            let compactor = ModelCompactor::new(DeepSeekModel::new(config));
+            let config = selected_model.model_config()?;
+            let model = ConfiguredModel::new(config.clone());
+            let compactor = ModelCompactor::new(ConfiguredModel::new(config));
             let tools = ToolRegistry::new(repository.clone());
-            let limits = execution_limits(&app_config, arguments.debug_compact);
-            let timing = ModelRequestTiming::new(MODEL_WAIT_NOTICE_AFTER, MODEL_REQUEST_DEADLINE)
-                .expect("fixed DeepSeek timing must be valid");
+            let limits =
+                execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
+            let timing = selected_model.timing();
             let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
                 .expect("managed lifecycle identity must be valid");
             let (observer, receiver) = tui::observation_channel();
@@ -260,6 +298,7 @@ async fn run_managed_tui(
                     thread_id,
                     session_id,
                     repository_root: repository_root.clone(),
+                    model_identity: selected_model.identity(),
                     restored_session,
                     recovery_events,
                     initial_question: initial_question.take(),
@@ -279,6 +318,7 @@ async fn run_managed_tui(
                     thread_id: "new".to_owned(),
                     session_id: "not-started".to_owned(),
                     repository_root: repository_root.clone(),
+                    model_identity: selected_model.identity(),
                     restored_session: None,
                     recovery_events: Vec::new(),
                     initial_question: None,
@@ -301,7 +341,7 @@ async fn run_managed_tui(
                 active = None;
             }
             tui::TuiOutcome::StartConversation(question) => {
-                managed_deepseek_config(arguments.model_name.as_deref(), true)?;
+                selected_model.validate_auth()?;
                 let thread_id = new_runtime_id("thread");
                 let store = catalog
                     .create(&thread_id)
@@ -344,26 +384,6 @@ async fn run_managed_tui(
             },
         }
     }
-}
-
-fn managed_deepseek_config(
-    model_name: Option<&str>,
-    require_api_key: bool,
-) -> Result<DeepSeekModelConfig, String> {
-    load_local_environment()?;
-    if require_api_key
-        && env::var("DEEPSEEK_API_KEY")
-            .ok()
-            .is_none_or(|key| key.trim().is_empty())
-    {
-        return Err("DEEPSEEK_API_KEY is required to start a conversation".to_owned());
-    }
-    DeepSeekModelConfig::new(
-        model_name.unwrap_or(DEFAULT_DEEPSEEK_MODEL),
-        DEEPSEEK_CONNECT_TIMEOUT,
-        DEEPSEEK_READ_TIMEOUT,
-    )
-    .map_err(|error| format!("invalid DeepSeek configuration: {error:?}"))
 }
 
 fn run_thread_command(arguments: &[String]) -> Result<(), String> {
@@ -524,6 +544,8 @@ fn recovery_trace_json(thread_id: &str, event: &ThreadRecoveryEvent) -> Value {
 struct CliArguments {
     view: String,
     model_name: Option<String>,
+    profile_name: Option<String>,
+    legacy_provider_selected: bool,
     repository_root: Option<String>,
     resume_path: Option<String>,
     question: Option<String>,
@@ -533,7 +555,7 @@ struct CliArguments {
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model>] [--debug-compact] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
+        let usage = "usage: codebase-agent <ask|trace|tui> [--provider deepseek] [--model <model> | --profile <name>] [--debug-compact] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
         if arguments
             .first()
             .is_some_and(|argument| argument.starts_with("--"))
@@ -558,6 +580,8 @@ impl CliArguments {
             return Ok(Self {
                 view: "tui".to_owned(),
                 model_name: None,
+                profile_name: None,
+                legacy_provider_selected: false,
                 repository_root: Some(".".to_owned()),
                 resume_path: None,
                 question: None,
@@ -570,6 +594,8 @@ impl CliArguments {
         }
 
         let mut model_name = None;
+        let mut profile_name = None;
+        let mut legacy_provider_selected = false;
         let mut repository_root = None;
         let mut resume_path = None;
         let mut debug_compact = false;
@@ -579,9 +605,22 @@ impl CliArguments {
                 "--provider" => {
                     index += 1;
                     match arguments.get(index).map(String::as_str) {
-                        Some("deepseek") => {}
+                        Some("deepseek") => {
+                            legacy_provider_selected = true;
+                        }
                         _ => return Err("provider must be deepseek".to_owned()),
                     }
+                    index += 1;
+                }
+                "--profile" => {
+                    index += 1;
+                    profile_name = Some(
+                        arguments
+                            .get(index)
+                            .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
+                            .cloned()
+                            .ok_or_else(|| "--profile requires a value".to_owned())?,
+                    );
                     index += 1;
                 }
                 "--model" => {
@@ -626,6 +665,9 @@ impl CliArguments {
             }
         }
 
+        if legacy_provider_selected && profile_name.is_some() {
+            return Err("--provider cannot be combined with --profile".to_owned());
+        }
         if repository_root.is_some() == resume_path.is_some() {
             return Err(usage.to_owned());
         }
@@ -645,6 +687,8 @@ impl CliArguments {
         Ok(Self {
             view,
             model_name,
+            profile_name,
+            legacy_provider_selected,
             repository_root,
             resume_path,
             question,
@@ -1270,4 +1314,92 @@ mod tests {
         assert_eq!(records[2]["event"], "recovery_interrupted_recorded");
         assert_eq!(records[3]["status"], "completed");
     }
+}
+#[cfg(test)]
+#[test]
+fn model_profile_selection_reaches_each_cli_entry() {
+    let config = app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+    for view in ["ask", "trace", "tui"] {
+        for binding in ["--repo", "--resume"] {
+            let mut args = vec![
+                view.into(),
+                "--profile".into(),
+                "strata".into(),
+                binding.into(),
+                "fixture".into(),
+            ];
+            if view != "tui" {
+                args.push("question".into());
+            }
+            let parsed = CliArguments::parse(args).unwrap();
+            let selected = config
+                .resolve_model(parsed.profile_name.as_deref(), parsed.model_name.as_deref())
+                .unwrap();
+            assert_eq!(selected.context_window_tokens, 262144);
+            assert!(selected.model_config().is_ok());
+            let _limits = execution_limits_for_model(&config, parsed.debug_compact, &selected);
+        }
+    }
+    let managed = CliArguments::parse(vec!["--profile".into(), "strata".into()]).unwrap();
+    assert!(managed.managed_tui);
+    assert_eq!(managed.profile_name.as_deref(), Some("strata"));
+    assert!(
+        CliArguments::parse(vec![
+            "ask".into(),
+            "--profile".into(),
+            "--repo".into(),
+            "fixture".into(),
+            "q".into()
+        ])
+        .is_err()
+    );
+    assert!(
+        CliArguments::parse(vec![
+            "ask".into(),
+            "--provider".into(),
+            "deepseek".into(),
+            "--profile".into(),
+            "strata".into(),
+            "--repo".into(),
+            "fixture".into(),
+            "q".into()
+        ])
+        .is_err()
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_legacy_provider_overrides_the_configured_default() {
+    let config = app_config::AppConfig::parse(&include_str!("../config.example.json").replace(
+        "\"default_profile\": \"deepseek\"",
+        "\"default_profile\": \"strata\"",
+    ))
+    .unwrap();
+    for view in ["ask", "trace", "tui"] {
+        let mut args = vec![
+            view.into(),
+            "--provider".into(),
+            "deepseek".into(),
+            "--repo".into(),
+            "fixture".into(),
+        ];
+        if view != "tui" {
+            args.push("question".into());
+        }
+        let parsed = CliArguments::parse(args).unwrap();
+        let selected = resolve_model_selection(&config, &parsed).unwrap();
+        assert_eq!(selected.profile_name, "deepseek (legacy)");
+    }
+    let managed = CliArguments::parse(vec![
+        "--provider".into(),
+        "deepseek".into(),
+        "--model".into(),
+        "legacy-model".into(),
+    ])
+    .unwrap();
+    assert!(managed.managed_tui);
+    let selected = resolve_model_selection(&config, &managed).unwrap();
+    assert_eq!(selected.profile_name, "deepseek (legacy)");
+    assert_eq!(selected.model, "legacy-model");
 }

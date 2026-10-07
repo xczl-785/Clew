@@ -27,7 +27,7 @@ Question：需要通过代码证据回答的问题
 - `trace` 命令使用相同的执行契约，只输出操作者可见的结构化恢复事件、Agent TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
 - 两种视图都只能消费 store 已报告的实际恢复动作、Agent 已产生的结果和 Trace，不得自行推断修复动作或实现另一套生命周期与工具循环。
 - 当前不持久化 Trace；两个命令分别启动一次独立的真实 Provider 运行。Thread 领域事实可以跨进程恢复，`trace --resume` 会先展示本次 `open` 实际执行的恢复动作，再展示新 Session 的 Agent Trace，但不会重放旧 Session 的 Trace。
-- 正常 `ask` 和 `trace` 运行只组装真实 Provider；当前唯一 CLI Provider 是 DeepSeek，未指定 `--provider` 时也选择 DeepSeek。确定性 Model 替身只用于测试，不是可选产品 Provider。
+- 正常`ask`和`trace`只组装真实模型服务；配置、默认选择和`--profile`及兼容DeepSeek选项以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准。确定性Model替身只用于测试，不是可选产品Provider。
 
 ### Local observability interaction surface
 

@@ -1,0 +1,187 @@
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::chat::estimate_request_tokens;
+use super::{Model, ModelError, ModelRequest, ModelResponse, ModelSample};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum ModelAuth {
+    None,
+    Bearer(String),
+}
+
+impl std::fmt::Debug for ModelAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::None => f.write_str("None"),
+            Self::Bearer(_) => f.write_str("Bearer(REDACTED)"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredModelConfig {
+    model_name: String,
+    base_url: String,
+    auth: ModelAuth,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+    max_output_tokens: u32,
+    extra_body: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfiguredModelConfigError {
+    EmptyModelName,
+    InvalidBaseUrl,
+    EmptyBearerToken,
+    ZeroConnectTimeout,
+    ZeroReadTimeout,
+    InvalidMaxOutputTokens,
+    ExtraBodyNotObject,
+    ReservedExtraBodyField,
+}
+
+impl ConfiguredModelConfig {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        model_name: impl Into<String>,
+        base_url: impl Into<String>,
+        auth: ModelAuth,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+        max_output_tokens: u64,
+        extra_body: Value,
+    ) -> Result<Self, ConfiguredModelConfigError> {
+        let model_name = model_name.into();
+        if model_name.trim().is_empty() {
+            return Err(ConfiguredModelConfigError::EmptyModelName);
+        }
+        let base_url = base_url.into();
+        let mut url = reqwest::Url::parse(&base_url)
+            .map_err(|_| ConfiguredModelConfigError::InvalidBaseUrl)?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(ConfiguredModelConfigError::InvalidBaseUrl);
+        }
+        if !url.path().ends_with('/') {
+            url.set_path(&format!("{}/", url.path()));
+        }
+        if let ModelAuth::Bearer(token) = &auth
+            && (token.trim().is_empty()
+                || reqwest::header::HeaderValue::from_str(&format!("Bearer {token}")).is_err())
+        {
+            return Err(ConfiguredModelConfigError::EmptyBearerToken);
+        }
+        if connect_timeout.is_zero() {
+            return Err(ConfiguredModelConfigError::ZeroConnectTimeout);
+        }
+        if read_timeout.is_zero() {
+            return Err(ConfiguredModelConfigError::ZeroReadTimeout);
+        }
+        let max_output_tokens = u32::try_from(max_output_tokens)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or(ConfiguredModelConfigError::InvalidMaxOutputTokens)?;
+        let Some(extra) = extra_body.as_object() else {
+            return Err(ConfiguredModelConfigError::ExtraBodyNotObject);
+        };
+        // Transport and the Agent's history/tool contract cannot be replaced by extensions.
+        if [
+            "model",
+            "messages",
+            "tools",
+            "tool_choice",
+            "stream",
+            "stream_options",
+            "max_tokens",
+            "max_completion_tokens",
+        ]
+        .iter()
+        .any(|key| extra.contains_key(*key))
+        {
+            return Err(ConfiguredModelConfigError::ReservedExtraBodyField);
+        }
+        Ok(Self {
+            model_name,
+            base_url: url.into(),
+            auth,
+            connect_timeout,
+            read_timeout,
+            max_output_tokens,
+            extra_body,
+        })
+    }
+
+    pub fn model_name(&self) -> &str {
+        &self.model_name
+    }
+}
+
+pub struct ConfiguredModel {
+    client: reqwest::Client,
+    config: ConfiguredModelConfig,
+    endpoint: String,
+}
+
+impl ConfiguredModel {
+    pub fn new(config: ConfiguredModelConfig) -> Self {
+        let url = reqwest::Url::parse(&config.base_url).expect("configuration validates URL");
+        let mut transport = reqwest::Client::builder()
+            .connect_timeout(config.connect_timeout)
+            .read_timeout(config.read_timeout);
+        // Local service traffic must stay local even when the machine uses a cloud proxy.
+        if matches!(
+            url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+        ) {
+            transport = transport.no_proxy();
+        }
+        let endpoint = url
+            .join("chat/completions")
+            .expect("validated hierarchical URL")
+            .into();
+        Self {
+            client: transport
+                .build()
+                .expect("failed to build model HTTP client"),
+            config,
+            endpoint,
+        }
+    }
+}
+
+impl Model for ConfiguredModel {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.sample_with_usage(request)
+            .await
+            .map(|sample| sample.into_parts().0)
+    }
+
+    async fn sample_with_usage(
+        &mut self,
+        request: ModelRequest,
+    ) -> Result<ModelSample, ModelError> {
+        let body = super::chat_wire::request_body(
+            &request,
+            &self.config.model_name,
+            self.config.max_output_tokens,
+            &self.config.extra_body,
+        )?;
+        super::chat_wire::sample(&self.client, &self.endpoint, &self.config.auth, body).await
+    }
+
+    fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        Some(estimate_request_tokens(request))
+    }
+}
+
+#[cfg(test)]
+#[path = "configured_wire_tests.rs"]
+mod wire_tests;

@@ -86,7 +86,14 @@ cargo test
 DEEPSEEK_API_KEY=你的本地密钥
 ```
 
-当前真实 Provider 固定为 DeepSeek，因此日常启动不需要再写 `--provider deepseek`。
+未配置命名模型时默认仍使用DeepSeek；配置服务与模型profile后，可选择本地或其他兼容服务。`config.example.json`提供DeepSeek与Strata示例，不含密钥。配置一次默认profile后日常启动无需重复填写地址；临时选择使用`--profile <name>`。本地none认证无需设置API key。
+
+```powershell
+cargo cba D:\path\to\repository --profile strata
+cargo run -- ask --profile strata --repo D:\path\to\repository "请读取代码并说明程序入口"
+```
+
+模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一profile。profile与旧`--model`覆盖不能混用。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整清理、接入、测试及来回切换步骤见[人工测试流程](docs/model-service-testing.md)。
 
 从本工程运行时，用 `--repo` 指定只读目标仓库：
 
@@ -109,7 +116,7 @@ cargo cba D:\path\to\repository
 
 `parallel_limit` 是批次并行上限，默认 2，改成 1 即串行；`execution_capacity` 包含取消后尚未退出的旧工作，省略时为 `max(2, parallel_limit)`。两者必须为正整数，执行容量不能小于批次上限。文件缺失使用默认值；格式、未知字段或数值错误会明确报错，不悄悄忽略。配置在启动时读取一次，适用于 CLI、TUI 和恢复会话，不写入 Thread 日志。托管 TUI 切换会话继续共享实际执行容量。`config.json` 已被 Git 忽略，模板不含密钥；凭据仍放在环境变量或 `.env.local` 中。
 
-默认使用正常模型容量配置：1M context window、64K 输出预留、800K 自动压缩阈值。需要快速验收自动压缩时，显式打开调试 profile：
+未配置模型profile的DeepSeek默认容量为1M context window、64K输出预留、800K自动压缩阈值；配置profile时使用该profile容量。需要快速验收自动压缩时，显式打开调试profile（只向下收紧，不扩大模型窗口）：
 
 ```powershell
 cargo cba D:\path\to\repository --debug-compact

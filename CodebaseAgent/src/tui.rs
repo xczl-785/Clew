@@ -119,6 +119,7 @@ pub struct TuiMetadata {
     pub thread_id: String,
     pub session_id: String,
     pub repository_root: String,
+    pub model_identity: String,
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
     pub initial_question: Option<String>,
@@ -1097,6 +1098,7 @@ struct TuiState {
     thread_id: String,
     session_id: String,
     repository_root: String,
+    model_identity: String,
     input: InputEditor,
     conversation: Conversation,
     active_answer: Option<usize>,
@@ -1284,6 +1286,7 @@ impl TuiState {
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
+            model_identity: metadata.model_identity,
             input: InputEditor::default(),
             conversation,
             active_answer: None,
@@ -2594,13 +2597,14 @@ fn metadata_text(state: &TuiState) -> String {
         .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
     let guidance = context_guidance(state.context_gauge).unwrap_or("");
     format!(
-        "运行状态: {}\nRepository: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
+        "运行状态: {}\nRepository: {}\nModel: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
         if state.shows_activity() {
             state.activity.label()
         } else {
             state.status.clone()
         },
-        state.repository_root
+        state.repository_root,
+        state.model_identity
     )
 }
 
@@ -5026,11 +5030,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn model_identity_is_available_in_session_information() {
+        let state = TuiState::new(metadata());
+        assert!(super::metadata_text(&state).contains("Model: test-model"));
+    }
+
     fn metadata() -> TuiMetadata {
         TuiMetadata {
             thread_id: "thread".to_owned(),
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
+            model_identity: "test-model".to_owned(),
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
@@ -6230,6 +6241,7 @@ mod tests {
             thread_id: "thread".to_owned(),
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
+            model_identity: "test-model".to_owned(),
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
@@ -6442,6 +6454,7 @@ mod tests {
             thread_id: "thread".to_owned(),
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
+            model_identity: "test-model".to_owned(),
             restored_session: Some(RestoredSessionView {
                 history_entries: 3,
                 conversation: vec![

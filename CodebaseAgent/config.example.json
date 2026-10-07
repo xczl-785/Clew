@@ -2,5 +2,42 @@
   "tools": {
     "parallel_limit": 2,
     "execution_capacity": 2
+  },
+  "models": {
+    "default_profile": "deepseek",
+    "services": {
+      "deepseek": {
+        "base_url": "https://api.deepseek.com/v1",
+        "auth": { "type": "bearer_env", "variable": "DEEPSEEK_API_KEY" },
+        "extra_body": { "thinking": { "type": "disabled" } }
+      },
+      "strata": {
+        "base_url": "http://127.0.0.1:8081/v1",
+        "auth": { "type": "none" },
+        "extra_body": { "reasoning_effort": "none" }
+      }
+    },
+    "profiles": {
+      "deepseek": {
+        "service": "deepseek",
+        "model": "deepseek-v4-flash",
+        "protocol": "chat_completions",
+        "context_window_tokens": 1000000,
+        "max_output_tokens": 65536,
+        "output_reserve_tokens": 65536,
+        "compact_threshold_tokens": 800000
+      },
+      "strata": {
+        "service": "strata",
+        "model": "qwen3.8-flash-next-iq2_xs",
+        "protocol": "chat_completions",
+        "context_window_tokens": 262144,
+        "max_output_tokens": 8192,
+        "output_reserve_tokens": 8192,
+        "compact_threshold_tokens": 200000,
+        "read_timeout_seconds": 600,
+        "request_deadline_seconds": 600
+      }
+    }
   }
 }

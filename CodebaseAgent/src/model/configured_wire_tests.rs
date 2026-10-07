@@ -1,0 +1,343 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+use std::time::Duration;
+
+use crate::{
+    ConfiguredModel, ConfiguredModelConfig, HistoryEntry, Model, ModelAuth, ModelErrorKind,
+    ModelRequest, ModelResponse,
+};
+use serde_json::{Value, json};
+
+fn mock(body: String, status: u16) -> (String, thread::JoinHandle<(String, Value)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buf = [0; 4096];
+        let (headers, body_offset, length) = loop {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&buf[..n]);
+            if let Some(pos) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
+                let headers = String::from_utf8(bytes[..pos].to_vec()).unwrap();
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap();
+                break (headers, pos + 4, length);
+            }
+        };
+        while bytes.len() < body_offset + length {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&buf[..n]);
+        }
+        let request = serde_json::from_slice(&bytes[body_offset..body_offset + length]).unwrap();
+        write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        (headers, request)
+    });
+    (format!("http://{addr}/custom/v1"), worker)
+}
+
+fn model(url: String, auth: ModelAuth) -> ConfiguredModel {
+    ConfiguredModel::new(
+        ConfiguredModelConfig::new(
+            "qwen-local",
+            url,
+            auth,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            json!({"chat_template_kwargs":{"enable_thinking":false}}),
+        )
+        .unwrap(),
+    )
+}
+
+fn request() -> ModelRequest {
+    ModelRequest::new(
+        "system".into(),
+        vec![HistoryEntry::UserMessage("hello".into())],
+        Vec::new(),
+    )
+}
+
+fn sse(value: Value) -> String {
+    format!("data: {value}\n\n")
+}
+
+#[tokio::test]
+async fn preserves_fragmented_tool_batch_and_wire_history_ids() {
+    use crate::{
+        CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId, ToolSpec,
+    };
+    let body = sse(json!({"choices":[{"index":0,"delta":{"tool_calls":[
+        {"index":0,"id":"next-call","type":"function","function":{"name":"read_file","arguments":"{\"path\":"}},
+        {"index":1,"id":"second-call","type":"function","function":{"name":"list_files","arguments":"{}"}}
+    ]},"finish_reason":null}]}))
+        + &sse(
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"main.rs\"}"}}]},"finish_reason":null}]}),
+        )
+        + &sse(json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}))
+        + "data: [DONE]\n\n";
+    let (url, worker) = mock(body, 200);
+    let request = ModelRequest::new(
+        "instructions".into(),
+        vec![
+            HistoryEntry::UserMessage("inspect".into()),
+            HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+                CallId::new(99),
+                ProviderCallId::new("previous-provider-id"),
+                "read_file",
+                r#"{"path":"main.rs"}"#,
+            )])),
+            HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                CallId::new(99),
+                "source text",
+            )),
+        ],
+        vec![ToolSpec::new(
+            "read_file",
+            "Read source",
+            json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+        )],
+    );
+    let response = model(url, ModelAuth::None).sample(request).await.unwrap();
+    let ModelResponse::ToolCalls(batch) = response else {
+        panic!("expected ordered tool batch");
+    };
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch.intents()[0].provider_call_id().as_str(), "next-call");
+    assert_eq!(
+        batch.intents()[1].provider_call_id().as_str(),
+        "second-call"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(batch.intents()[0].arguments()).unwrap(),
+        json!({"path":"main.rs"})
+    );
+    let (_, body) = worker.join().unwrap();
+    assert_eq!(body["messages"][0]["role"], "system");
+    assert_eq!(
+        body["messages"][2]["tool_calls"][0]["id"],
+        "previous-provider-id"
+    );
+    assert_eq!(body["messages"][3]["tool_call_id"], "previous-provider-id");
+    assert_eq!(body["messages"][3]["content"], "source text");
+    assert_eq!(
+        body["tools"][0]["function"]["parameters"]["required"],
+        json!(["path"])
+    );
+    assert!(!body.to_string().contains("99"));
+}
+
+#[tokio::test]
+async fn classifies_actual_stream_http_failures_and_retryability() {
+    for (status, expected, retryable) in [
+        (400, ModelErrorKind::RequestRejected, false),
+        (403, ModelErrorKind::Authentication, false),
+        (429, ModelErrorKind::RateLimited, true),
+        (503, ModelErrorKind::Unavailable, true),
+    ] {
+        let (url, worker) = mock("{\"error\":\"service diagnostic\"}".into(), status);
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), expected);
+        assert_eq!(error.is_retryable(), retryable);
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn rejects_unsafe_or_ambiguous_configuration_and_redacts_auth() {
+    use crate::ConfiguredModelConfigError as Error;
+    let config = |url: &str, auth: ModelAuth, max: u64, extra: Value| {
+        ConfiguredModelConfig::new(
+            "local",
+            url,
+            auth,
+            Duration::from_secs(1),
+            Duration::from_secs(1),
+            max,
+            extra,
+        )
+    };
+    for url in [
+        "file:///v1",
+        "https://user:secret@example.com/v1",
+        "https://example.com/v1?secret=x",
+        "https://example.com/v1#fragment",
+    ] {
+        assert_eq!(
+            config(url, ModelAuth::None, 1, json!({})).unwrap_err(),
+            Error::InvalidBaseUrl
+        );
+    }
+    for max in [0, u64::MAX] {
+        assert_eq!(
+            config("http://localhost/v1", ModelAuth::None, max, json!({})).unwrap_err(),
+            Error::InvalidMaxOutputTokens
+        );
+    }
+    assert_eq!(
+        config(
+            "http://localhost/v1",
+            ModelAuth::None,
+            1,
+            json!({"messages":[]})
+        )
+        .unwrap_err(),
+        Error::ReservedExtraBodyField
+    );
+    assert_eq!(
+        config("http://localhost/v1", ModelAuth::None, 1, Value::Null).unwrap_err(),
+        Error::ExtraBodyNotObject
+    );
+    assert_eq!(
+        config(
+            "http://localhost/v1",
+            ModelAuth::Bearer("\r\ninvalid".into()),
+            1,
+            json!({})
+        )
+        .unwrap_err(),
+        Error::EmptyBearerToken
+    );
+    assert!(
+        !format!(
+            "{:?}",
+            config(
+                "http://localhost/v1",
+                ModelAuth::Bearer("secret-token".into()),
+                1,
+                json!({})
+            )
+            .unwrap()
+        )
+        .contains("secret-token")
+    );
+}
+
+#[tokio::test]
+async fn sends_custom_path_without_auth_and_captures_text_usage_and_output_budget() {
+    let body = sse(
+        json!({"choices":[{"index":0,"delta":{"content":"answer"},"finish_reason":null}]}),
+    ) + &sse(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}))
+        + &sse(
+            json!({"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":7,"total_tokens":49}}),
+        )
+        + "data: [DONE]\n\n";
+    let (url, worker) = mock(body, 200);
+    let (response, usage) = model(url, ModelAuth::None)
+        .sample_with_usage(request())
+        .await
+        .unwrap()
+        .into_parts();
+    assert_eq!(response, ModelResponse::final_text("answer"));
+    assert_eq!(usage.unwrap().input_tokens(), 42);
+    assert_eq!(usage.unwrap().output_tokens(), 7);
+    let (headers, body) = worker.join().unwrap();
+    assert!(headers.starts_with("POST /custom/v1/chat/completions HTTP/1.1"));
+    assert!(!headers.to_lowercase().contains("authorization:"));
+    assert_eq!(body["model"], "qwen-local");
+    assert_eq!(body["max_tokens"], 512);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+}
+
+#[tokio::test]
+async fn sends_bearer_and_classifies_rejected_service() {
+    let (url, worker) = mock("{}".into(), 401);
+    let error = model(url, ModelAuth::Bearer("test-token".into()))
+        .sample(request())
+        .await
+        .unwrap_err();
+    assert_eq!(error.into_parts().0, ModelErrorKind::Authentication);
+    assert!(
+        worker
+            .join()
+            .unwrap()
+            .0
+            .to_lowercase()
+            .contains("authorization: bearer test-token")
+    );
+}
+
+#[tokio::test]
+async fn rejects_partial_stream_instead_of_delivering_partial_answer() {
+    let (url, worker) = mock(
+        sse(json!({"choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]})),
+        200,
+    );
+    let error = model(url, ModelAuth::None)
+        .sample(request())
+        .await
+        .unwrap_err();
+    assert_eq!(error.into_parts().0, ModelErrorKind::InvalidResponse);
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn rejects_done_without_finish_and_content_after_finish() {
+    let partial =
+        sse(json!({"choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}));
+    let terminal = sse(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}));
+    for body in [
+        partial.clone() + "data: [DONE]\n\n",
+        terminal + &partial + "data: [DONE]\n\n",
+    ] {
+        let (url, worker) = mock(body, 200);
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_streamed_tool_batches_atomically() {
+    use crate::ModelErrorReason;
+    for (calls, reason) in [
+        (
+            json!([{"index":0,"id":"bad-json","function":{"name":"read_file","arguments":"{bad"}}]),
+            ModelErrorReason::MalformedToolArguments,
+        ),
+        (
+            json!([{"index":0,"id":"","function":{"name":"read_file","arguments":"{}"}}]),
+            ModelErrorReason::IncompleteToolIdentity,
+        ),
+        (
+            json!([
+                {"index":0,"id":"same","function":{"name":"read_file","arguments":"{}"}},
+                {"index":1,"id":"same","function":{"name":"list_files","arguments":"{}"}}
+            ]),
+            ModelErrorReason::DuplicateToolCallId,
+        ),
+    ] {
+        let body = sse(
+            json!({"choices":[{"index":0,"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}]}),
+        ) + "data: [DONE]\n\n";
+        let (url, worker) = mock(body, 200);
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        let (kind, actual_reason, _) = error.into_parts();
+        assert_eq!(kind, ModelErrorKind::InvalidResponse);
+        assert_eq!(actual_reason, Some(reason));
+        worker.join().unwrap();
+    }
+}

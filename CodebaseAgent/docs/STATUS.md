@@ -25,24 +25,28 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `idle / practice-0005-closed` |
-| Active | 无活动开发切片；0005 及合并的 0004 TUI 整组验收已获用户确认通过 |
-| Recommended action | 新 thread 根据用户具体反馈开展工程交互优化，不自动续推主线 |
+| State | `model-service / stage-1-delivered-stage-2-ready` |
+| Active | 通用Chat接入已实现验证；下一切片为空闲模型菜单与来回切换，随后Responses |
+| Recommended action | 提交阶段1结果后由subagent实现阶段2，主Agent轻量复核；完整人工流程继续随阶段更新 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 新 thread 的工程交互优化；具体问题尚未指定 |
-| Exit condition | 0005 已完成；新的优化切片须先明确场景与预期行为 |
-| Open decision | 本切片无新增阻塞决定；同步阻塞 I/O 不提供立即终止保证，强制进程隔离不在本次范围 |
+| Downstream target | 可配置本地/云端模型，保留DeepSeek，分离服务、协议与模型参数 |
+| Exit condition | 分阶段实现与逻辑/真实本地验证完成，完整人工测试流程可执行；用户验收实际效果 |
+| Open decision | Strata健康检查已确认262144窗口及无密钥校验；实际工具协议兼容待联调。除本地服务外的模型真实调用须有明确测试范围 |
 
 ## Active
 
-无活动实现或待验收切片。0005 的整组验收已由用户确认通过，包含合并的 0004 TUI 验收；实现、逻辑测试与用户确认来源见 [0005 收束记录](archive/2026-09-29-practice-0005-closure.md)。
+阶段1结果：服务/profile配置、无认证Chat、共享装配、主模型/压缩同配置、模型身份F3投影已实现。lib34项、bin111项、全部集成及后续CLI兼容回归通过，Clippy/fmt通过。真实Strata应用trace完成5次模型请求、4批/6个工具调用及结果提交，包含两批各2个调用，终态completed；容量253952输入/200000压缩阈值与262144窗口/8192预留一致。SDK同帧多调用丢失已复现并用私有Chat wire修复；公开DeepSeek兼容wrapper保留原路径，应用全部使用ConfiguredModel。真实质量/满窗口和人工TUI验收仍分别记录，不把通路通过当质量保证。
+
+用户已接受渐进方案并授权subagent实施、主Agent轻量复核及真实Strata接入测试。先通用Chat闭环，再模型选择体验，最后Responses；每阶段维护独立结果和验证，不改变核心循环、只读与历史事实边界。设计依据见[目标架构及工作量评估](proposals/model-service-integration.md)，人工操作和真实验证由[本地模型测试流程](model-service-testing.md)承接。用户负责体验与验收，Agent负责技术设计及验证。
+
+0005 的整组验收已由用户确认通过，包含合并的 0004 TUI 验收；证据见 [0005 收束记录](archive/2026-09-29-practice-0005-closure.md)。UI独立任务的交付状态继续由其任务目录管理，不在本文复制。
 
 ### 新 thread 接手边界
 
-- 用户计划与新 thread 一起优化工程交互；具体问题尚未提出，不预设改动清单，不自动进入 Subagent 或其他主线实验。
+- 用户已转入可配置模型服务专题并授权实现及真实本地联调；subagent是本次分工，不自动开展多Agent Harness功能或其他主线实验。
 - 接手时先获取具体交互场景及期望行为，再定位 [界面契约](INTERFACE_CONTRACT.md) 与 [CLI/TUI 能力](capabilities/cli-views.md)。若涉及调度、取消或恢复，继续按行为契约总入口定位其唯一规则。
 - 调度参数属于应用内部机制，由启动目录 `config.json` 加载，不恢复为命令行开关；启动与配置操作由工程 README 说明。
-- 延续验证分工：Agent 负责逻辑测试，用户负责最终手动验收；不主动调用真实 Provider 代替用户验收。
+- Agent负责逻辑测试及本次已授权的Strata真实联调，用户负责最终人工验收；本地真实调用不替代确定性契约测试，也不默认授权调用其他云端模型。
 - 已确认的并发顺序、取消后执行资源所有权、持久恢复与只读边界继续有效；交互优化不默认授权改变这些语义。
 
 ## Deferred
