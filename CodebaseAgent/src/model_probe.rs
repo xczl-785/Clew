@@ -1,0 +1,295 @@
+//! Isolated, bounded model checks. They never bind a repository or persist a Thread.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    fn snapshot(url: &str) -> ModelSnapshot {
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["strata"]["base_url"] = json!(url);
+        let model = crate::app_config::AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("strata"))
+            .unwrap();
+        ModelSnapshot::prepare(model).unwrap()
+    }
+    fn server(
+        responses: Vec<String>,
+        wait: Duration,
+    ) -> (String, std::thread::JoinHandle<Vec<serde_json::Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0u8; 4096];
+                let body_start;
+                let length;
+                loop {
+                    let count = stream.read(&mut buffer).unwrap();
+                    assert!(count > 0);
+                    bytes.extend_from_slice(&buffer[..count]);
+                    if let Some(offset) = bytes.windows(4).position(|value| value == b"\r\n\r\n") {
+                        body_start = offset + 4;
+                        let headers = String::from_utf8_lossy(&bytes[..offset]);
+                        length = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                            })
+                            .unwrap();
+                        break;
+                    }
+                }
+                while bytes.len() < body_start + length {
+                    let count = stream.read(&mut buffer).unwrap();
+                    assert!(count > 0);
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+                requests
+                    .push(serde_json::from_slice(&bytes[body_start..body_start + length]).unwrap());
+                std::thread::sleep(wait);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    response.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(response.as_bytes());
+            }
+            requests
+        });
+        (url, handle)
+    }
+    fn answer(text: &str) -> String {
+        format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":"stop"}]})
+        )
+    }
+    #[tokio::test]
+    async fn probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools() {
+        let (url, handle) = server(vec![answer("391")], Duration::ZERO);
+        assert!(
+            run(snapshot(&url), ProbeKind::Text, TurnCancellation::new())
+                .await
+                .is_ok()
+        );
+        let requests = handle.join().unwrap();
+        assert!(
+            requests[0]
+                .get("tools")
+                .is_none_or(|tools| tools.as_array().is_some_and(|tools| tools.is_empty()))
+        );
+        let tool = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"probe-call","type":"function","function":{"name":"probe_echo","arguments":"{\"value\":\"probe-ok\"}"}}]},"finish_reason":"tool_calls"}]})
+        );
+        let (url, server) = server(vec![tool, answer("probe-ok")], Duration::ZERO);
+        assert!(
+            run(snapshot(&url), ProbeKind::Tools, TurnCancellation::new())
+                .await
+                .is_ok()
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(requests[0]["tools"][0]["function"]["name"], "probe_echo");
+        assert!(
+            requests[1]["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message["role"] == "tool" && message["content"] == "probe-ok")
+        );
+    }
+    #[tokio::test]
+    async fn probe_cancellation_and_outer_deadline_discard_delayed_wire_answers() {
+        assert_eq!(PROBE_DEADLINE, Duration::from_secs(45));
+        for cancel in [true, false] {
+            let (url, server) = server(vec![answer("391")], Duration::from_millis(180));
+            let cancellation = TurnCancellation::new();
+            if cancel {
+                let token = cancellation.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    token.cancel();
+                });
+            }
+            let result = run_with_deadline(
+                snapshot(&url),
+                ProbeKind::Text,
+                cancellation,
+                if cancel {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_millis(60)
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                result.contains(if cancel { "取消" } else { "超时" }),
+                "{result}"
+            );
+            assert!(result.contains("未确认"));
+            server.join().unwrap();
+        }
+    }
+}
+
+use crate::model_runtime::ModelSnapshot;
+use codebase_agent::{
+    Agent, AgentLimits, ConfiguredModel, ModelRequestTiming, SessionIdentity, TokenContextPolicy,
+    ToolExecutor, ToolJob, ToolResult, ToolSpec, TurnCancellation, TurnError,
+};
+use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProbeKind {
+    Text,
+    Tools,
+}
+impl ProbeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "普通问答",
+            Self::Tools => "工具往返",
+        }
+    }
+}
+
+struct ProbeTools {
+    enabled: bool,
+    called: Arc<AtomicBool>,
+}
+impl ToolExecutor for ProbeTools {
+    fn specifications(&self) -> Vec<ToolSpec> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        vec![ToolSpec::new(
+            "probe_echo",
+            "A bounded model compatibility check; return the exact value probe-ok.",
+            json!({"type":"object","properties":{"value":{"type":"string","enum":["probe-ok"]}},"required":["value"],"additionalProperties":false}),
+        )]
+    }
+    fn prepare(&mut self, name: &str, arguments: &str) -> ToolJob {
+        let valid = self.enabled
+            && name == "probe_echo"
+            && arguments.len() <= 128
+            && serde_json::from_str::<serde_json::Value>(arguments).ok()
+                == Some(json!({"value":"probe-ok"}));
+        let called = self.called.clone();
+        Box::new(move |_| {
+            if valid {
+                called.store(true, Ordering::SeqCst);
+                ToolResult::success("probe-ok")
+            } else {
+                ToolResult::failure("ProbeArgumentsRejected")
+            }
+        })
+    }
+}
+
+pub(crate) async fn run(
+    snapshot: ModelSnapshot,
+    kind: ProbeKind,
+    cancellation: TurnCancellation,
+) -> Result<String, String> {
+    run_with_deadline(snapshot, kind, cancellation, PROBE_DEADLINE).await
+}
+
+const PROBE_DEADLINE: Duration = Duration::from_secs(45);
+
+async fn run_with_deadline(
+    snapshot: ModelSnapshot,
+    kind: ProbeKind,
+    cancellation: TurnCancellation,
+    deadline: Duration,
+) -> Result<String, String> {
+    let called = Arc::new(AtomicBool::new(false));
+    let limits = AgentLimits::new(1, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES)
+        .expect("positive probe limits")
+        .with_token_context(
+            TokenContextPolicy::new(
+                snapshot.model.context_window_tokens,
+                snapshot.model.output_reserve_tokens,
+                snapshot.model.compact_threshold_tokens,
+            )
+            .map_err(|_| "测试容量配置无效")?,
+        );
+    let identity = SessionIdentity::new(
+        crate::new_runtime_id("probe"),
+        crate::new_runtime_id("probe-session"),
+    )
+    .expect("generated probe identity");
+    let mut agent = Agent::with_tool_executor(
+        ConfiguredModel::new(snapshot.config),
+        ProbeTools {
+            enabled: kind == ProbeKind::Tools,
+            called: called.clone(),
+        },
+        limits,
+        identity,
+    )
+    .with_model_request_timing(
+        ModelRequestTiming::new(Duration::from_secs(5), PROBE_DEADLINE).expect("bounded timing"),
+    );
+    let question = match kind {
+        ProbeKind::Text => "这是连接测试。不调用工具，只输出17乘23的结果。",
+        ProbeKind::Tools => {
+            "这是工具兼容测试。必须调用probe_echo，参数value必须为probe-ok。收到工具输出后再回答probe-ok；不要读取代码库。"
+        }
+    };
+    let result = match tokio::time::timeout(
+        deadline,
+        agent.run_turn_with_cancellation(question, &cancellation),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => {
+            cancellation.cancel();
+            return Err("测试超时；服务端是否停止未确认".to_owned());
+        }
+    };
+    match result {
+        Ok(answer) => {
+            let passed = match kind {
+                ProbeKind::Text => answer.content().trim() == "391",
+                ProbeKind::Tools => {
+                    called.load(Ordering::SeqCst) && answer.content().contains("probe-ok")
+                }
+            };
+            if passed {
+                Ok(format!("{}通过（仅本次样本）", kind.label()))
+            } else {
+                Err(format!(
+                    "{}未满足预期；问答通过不能代替工具通过",
+                    kind.label()
+                ))
+            }
+        }
+        Err(TurnError::Cancelled) => Err("测试已取消；服务端是否停止未确认".to_owned()),
+        Err(TurnError::Model { kind, .. }) => Err(format!(
+            "模型测试失败：{kind:?}；检查协议、认证和服务关闭思考参数"
+        )),
+        Err(
+            TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
+        ) => Err("测试请求超出配置容量；编辑实际窗口/输出预留".to_owned()),
+        Err(_) => Err("测试执行失败；请检查模型配置".to_owned()),
+    }
+}

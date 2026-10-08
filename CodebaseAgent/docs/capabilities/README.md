@@ -4,9 +4,8 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
-| `model-services` | 配置本地/云端服务与命名模型，规范化Chat/Responses响应及完整工具批次 | `--profile`、`ConfiguredModel::sample_with_usage` | `agent-runtime`调度，`cli-views`展示，保留`deepseek-provider`兼容入口 | [model-services.md](model-services.md) |
+| `model-services` | 单一配置与界面管理本地/云端模型，支持Chat/Responses与运行更新 | F4、`--config`、`--profile`、`ConfiguredModel::sample_with_usage` | `agent-runtime`调度，`cli-views`展示 | [model-services.md](model-services.md) |
 | `agent-runtime` | 确定性执行 Model—Tool 循环与批次内有界工具并行，组装并约束供应商无关 ModelRequest，并维护 Call/Output 因果、上下文容量边界、生命周期 Trace 和进程内实时观察投影 | `Agent::run_turn`、`Model::sample`、`Agent::with_run_observer` | 使用 `bounded-repository-access` 执行获准工具；将提交事实交给 `durable-thread-recovery`；由 `cli-views` 展示结果 | [agent-runtime.md](agent-runtime.md) |
 | `bounded-repository-access` | 将所有文件操作约束在绑定仓库内，提供四个有界只读工具及文件发现分页 | `RepositoryBinding::new`、`ToolRegistry::execute` | 由 `agent-runtime` 调度；`durable-thread-recovery` 复用绑定并在恢复时复验 | [bounded-repository-access.md](bounded-repository-access.md) |
 | `durable-thread-recovery` | 将完整 Turn 追加为持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |
 | `cli-views` | 分离最终回答与结构化 Trace，提供同 Session 多 Turn 的本地观测 TUI，并管理持久 Thread 的创建、查看、显式压缩和恢复入口 | `codebase-agent ask`、`codebase-agent trace`、`codebase-agent tui`、`codebase-agent thread` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
-| `deepseek-provider` | 通过 `genai` 将通用 Model 请求映射为 DeepSeek 流式工具调用，并执行分层超时与稳定错误分类 | `DeepSeekModel::sample`、`--provider deepseek` | 由 `agent-runtime` 设置总期限；向 `cli-views` 提供真实模型结果 | [deepseek-provider.md](deepseek-provider.md) |

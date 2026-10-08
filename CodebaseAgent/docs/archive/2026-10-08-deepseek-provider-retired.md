@@ -1,5 +1,7 @@
 # deepseek-provider
 
+本文保存退役前的专项适配记录，仅供历史追溯。2026-10-08按用户要求移除DeepSeek专用包装和旧CLI参数，当前接入与诊断能力归[model-services](../capabilities/model-services.md)。下文入口和证据描述原实现，不是当前操作指南。
+
 ## Quick Read
 
 - **id**: `deepseek-provider`
@@ -81,17 +83,17 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 | --- | --- |
 | History 与 Provider 身份映射 | `DP-001` |
 | 流式聚合、工具协议和错误分类 | `DP-002` |
-| 传输超时与 Harness 期限 | `DP-003`; [`agent-runtime`](agent-runtime.md): `AR-006` |
+| 传输超时与 Harness 期限 | `DP-003`; [`agent-runtime`](../capabilities/agent-runtime.md): `AR-006` |
 | 凭据与 thinking | `DP-004` |
 | System instructions | `DP-005` |
-| CLI 内容隔离 | [`cli-views`](cli-views.md): `CV-001`, `CV-002`, `CV-005` |
+| CLI 内容隔离 | [`cli-views`](../capabilities/cli-views.md): `CV-001`, `CV-002`, `CV-005` |
 
 ## Shared Rules Dependency
 
 | Shared boundary | Canonical rules |
 | --- | --- |
-| Model 请求总期限与上下文组装 | [`agent-runtime`](agent-runtime.md): `AR-006`, `AR-010` |
-| 用户/操作者视图隔离 | [`cli-views`](cli-views.md): `CV-001`, `CV-002`, `CV-005` |
+| Model 请求总期限与上下文组装 | [`agent-runtime`](../capabilities/agent-runtime.md): `AR-006`, `AR-010` |
+| 用户/操作者视图隔离 | [`cli-views`](../capabilities/cli-views.md): `CV-001`, `CV-002`, `CV-005` |
 
 ## Uncertainties
 

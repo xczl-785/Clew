@@ -25,15 +25,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-service / implementation-verified-awaiting-user-acceptance` |
-| Active | 三阶段实现与技术验证完成；等待用户实际交互和模型效果验收 |
-| Recommended action | 按本地模型测试流程进行清理、接入、工具问答、其他模型切换及切回验收 |
+| State | `model-service-management / ready-for-manual-use` |
+| Active | 用户使用新界面接入DeepSeek/MiMo并评价效果 |
+| Recommended action | 启动本机程序，F4添加，Ctrl+S保存，t/g分别测试，Enter使用，s设默认；详见人工测试流程 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
-| Downstream target | 可配置本地/云端模型，保留DeepSeek，分离服务、协议与模型参数 |
-| Exit condition | 分阶段实现与逻辑/真实本地验证完成，完整人工测试流程可执行；用户验收实际效果 |
-| Open decision | Strata双协议工具闭环和同Thread历史回切已验证；实际TUI手感、回答质量及满256K表现待用户评价。新增云端真实测试须有明确范围 |
+| Downstream target | 界面与文件共用一份应用配置，保存/测试/使用/默认分离，更新与失败可恢复；最终返回DeepSeek/MiMo自定义试用 |
+| Exit condition | 四切片技术验证与本机build已通过；用户实际API与终端体验验收仍待进行 |
+| Open decision | 整体交互目标已接受；用户明确不需旧逻辑兼容，开发数据可重建。只保留新配置保存恢复，不提供旧入口/旧配置迁移；思考模式与满窗口质量仍独立，真实API测试由用户选择 |
 
 ## Active
+
+2026-10-08，[模型服务管理目标方案](proposals/model-service-management.md)四切片技术实现完成，按用户指定由独立subagent实施、主Agent复核。用户已授权提交并推送本轮变更，随后自行进行真实API测试；实现验证未调用云端模型。配置/凭据事务、界面管理修复、文件接受与确认应用、同Thread失败回退及独立验证均已接线。当前能力与持续回归归[模型服务能力](capabilities/model-services.md)，实际操作归[人工测试流程](model-service-testing.md)。
+
+最终证据：`cargo test --locked --quiet`全套327通过、2视觉导出忽略、0失败（lib36、bin157、integration134）；`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo build --locked`通过。独立验证覆盖本机真实SSE问答/工具、取消/期限、配置与凭据过期及迟到成功不接受；不绑定研究仓库或持久化Thread。主Agent完成配置路径exe冒烟、文档链接与diff检查。本机debug程序已更新于17:22，真实API效果和终端手感未代替用户验收。
+
+按用户不需兼容的决定，旧provider/model/env-file参数、配置导入、DeepSeek包装/export及dotenv已删除；诊断能力由通用`model_token_calibration`和`model_compaction_quality`继承。新配置的备份恢复仍保留。模型循环、只读访问、历史事实、共享工具执行域与既有双协议边界未被管理功能接管；Responses仍只支持关闭思考。
+
+上一专题双协议接入的技术证据如下，作为继承基线，不代表管理方案已实现。
 
 阶段3结果：Responses协议显式贯穿入口、模型选择与主推理/压缩；完整completed output决定结果，增量矛盾、缺终态及不支持的推理状态失败。全套回归（lib39、bin119通过/1忽略及集成测试）、Clippy/fmt/build、独立只读复核通过。真实Strata Responses工具闭环completed；同一持久Thread在Chat→Responses→Chat间正确保留工具历史和测试标记。技术实现完成，尚未代替用户体验验收。
 
@@ -47,7 +55,7 @@
 
 - 用户已转入可配置模型服务专题并授权实现及真实本地联调；subagent是本次分工，不自动开展多Agent Harness功能或其他主线实验。
 - 接手时先获取具体交互场景及期望行为，再定位 [界面契约](INTERFACE_CONTRACT.md) 与 [CLI/TUI 能力](capabilities/cli-views.md)。若涉及调度、取消或恢复，继续按行为契约总入口定位其唯一规则。
-- 调度参数属于应用内部机制，由启动目录 `config.json` 加载，不恢复为命令行开关；启动与配置操作由工程 README 说明。
+- 调度参数属于应用内部机制，不恢复为命令行开关；模型刷新不得重建工具执行域或改变调度参数的重启生效规则。旧来源不迁移，所有服务统一按新配置管理。
 - Agent负责逻辑测试及本次已授权的Strata真实联调，用户负责最终人工验收；本地真实调用不替代确定性契约测试，也不默认授权调用其他云端模型。
 - 已确认的并发顺序、取消后执行资源所有权、持久恢复与只读边界继续有效；交互优化不默认授权改变这些语义。
 

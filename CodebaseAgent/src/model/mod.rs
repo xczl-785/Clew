@@ -9,14 +9,11 @@ use crate::tools::ToolSpec;
 mod chat;
 mod chat_wire;
 mod configured;
-mod deepseek;
 mod responses;
 
 pub use configured::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ModelAuth, ModelProtocol,
 };
-
-pub use deepseek::{DeepSeekModel, DeepSeekModelConfig, DeepSeekModelConfigError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelErrorKind {

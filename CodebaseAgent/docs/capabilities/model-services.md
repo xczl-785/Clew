@@ -4,19 +4,31 @@
 
 - **id**: `model-services`
 - **name**: 可配置模型服务
-- **summary**: 从启动配置选择命名模型profile，向本地或云端Chat/Responses服务发送完整请求，规范化工具批次、usage及稳定错误。
-- **scope**: 服务/profile配置、none与环境Bearer认证、当前模型身份、容量策略及主模型/压缩同配置；协议支持范围以当前规则为准。
-- **entry_points**: `--profile`、`AppConfig::resolve_model`、`ConfiguredModel::sample_with_usage`
-- **shared_with**: `agent-runtime`、`cli-views`、`deepseek-provider`
-- **last_verified**: 2026-10-08（双协议配置/入口/wire回归、全测试与真实Strata工具闭环）
+- **summary**: 从单一应用配置管理命名模型profile与独立凭据，向本地或云端Chat/Responses服务发送完整请求。
+- **scope**: 服务/profile配置、none/环境Bearer/Windows本机引用认证、版本提交与恢复、托管TUI管理修复、自动接受与确认应用、冻结运行快照、失败恢复和独立模型验证。
+- **entry_points**: F4、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ConfiguredModel::sample_with_usage`
+- **shared_with**: `agent-runtime`、`cli-views`
+- **last_verified**: 2026-10-08（配置提交、管理交互、文件更新、运行恢复与独立验证，全套327项通过；继承双协议与真实Strata证据）
 
 ## Current Rules
 
 ### MS-001: 启动配置决定服务和模型
 
-服务、profile、默认选择、兼容参数及配置时机遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile。
+服务、profile、默认选择及配置时机遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile。
 
-**Evidence**: `src/app_config.rs` — `resolve_model`, `validate_auth`, `profile_selection_is_explicit_and_capacity_is_validated`, `legacy_defaults_and_profile_configuration_fail_early`；`src/main.rs` — `resolve_model_selection`, `execution_limits_for_model`；`tests/cli_views.rs` — profile错误的进程入口验证。
+**Evidence**: `src/app_config.rs` — `resolve_model`, `validate_auth`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
+
+### MS-004: 单一配置提交与独立凭据基础
+
+默认用户级来源不随cwd/--repo变化，`--config`选择单文件。可编辑文档区分显示名与稳定标识，缺凭据仍是结构有效配置。配置owner提供版本检查、跨实例锁、保留无关设置、有效备份与坏文件恢复；绑定仓库写入在创建辅助文件前拒绝。新密钥先取得新引用，配置失败只清理新引用；Windows使用系统Credential Manager，其他平台无明文兜底。
+
+**Evidence**: `src/config_store.rs::tests` — 外部冲突、锁、备份恢复、崩溃残留、仓库与符号链接写保护、凭据失败回滚；`src/credentials.rs::tests` — 唯一新假凭据读/写/删除；`tests/cli_views.rs` — 显式单来源、固定用户位置和restore离线入口。
+
+### MS-005: 托管模型管理与修复
+
+F4与模型命令进入同一管理界面，添加/编辑复用配置owner；当前选择与默认分离，共享服务密钥也纳入影响确认。表单版本冲突保留草稿，明确重载可重放修改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入修复，未知内容不允许盲覆盖。首次提问缺凭据保留未发送草稿且不创建Thread。停止模型保留原Thread身份和显示视图。
+
+**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、旧表单版本、读取错误、编辑器只读边界；`src/tui/model_management.rs::tests` — 保存失败草稿、重载重放、密钥遮蔽、认证来源、宽窄短窗口；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
@@ -26,9 +38,15 @@ ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同�
 
 ### MS-003: 托管TUI空闲切换模型
 
-通过`/models`、`/model`或F4本地选择profile；切换语义遵循模型服务契约。界面不拥有客户端/执行域，组合入口重建同Thread的新Session；展示快照保留草稿与历史阅读，新身份和计量覆盖旧投影。
+通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新须确认。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
-**Evidence**: `src/tui.rs` — `handle_model_key`, `with_preferences`, `model_picker_preserves_draft_noops_current_and_rejects_unavailable`, `model_commands_are_local_in_managed_and_explicit_modes_and_busy_rejects`, `local_other_local_switch_preserves_history_reading_draft_and_uses_new_context`；`src/main.rs` — `picker_model`, `model_picker_items`, `model_switch_sessions_preserve_thread_and_shared_execution_runtime`。
+**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
+
+### MS-006: 独立问答与工具验证
+
+验证作用域、期限、取消与结果有效性遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。管理owner在进程内记录两个独立结果；测试不改变当前模型、默认或研究Thread。
+
+**Evidence**: `src/model_probe.rs::tests` — `probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools`, `probe_cancellation_and_outer_deadline_discard_delayed_wire_answers`；`src/model_management.rs::tests` — `probe_result_is_bound_to_frozen_credentials_and_late_versions`, `start_probe_refuses_an_external_change_after_the_shown_version`；`src/tui/model_management.rs::tests` — `probe_keys_dispatch_independent_checks_and_escape_cancels_without_closing`。
 
 ## Impact Surface
 
@@ -37,11 +55,13 @@ ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同�
 | 配置、选择或启动装配 | MS-001；CLI、managed空白/恢复及token容量 |
 | 请求、认证、SSE或工具身份 | MS-002；wire与model/tools核心循环 |
 | 模型身份展示 | cli-views；F3信息投影 |
+| 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
+| 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
 
 ## Uncertainties
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
 - Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
-- DeepSeek公开兼容wrapper继续使用原SDK路径；应用入口统一使用ConfiguredModel。该wrapper不作为修复同帧多调用问题的路径。
+- 本轮使用确定性测试与模拟服务验证管理闭环；DeepSeek/MiMo新界面接入效果和终端手感仍由用户人工验收。
 
 运行步骤及真实联调样本见[人工测试流程](../model-service-testing.md)，进度只看STATUS。

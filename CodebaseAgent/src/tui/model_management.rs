@@ -1,0 +1,1353 @@
+//! Model-management drafts and navigation. All side effects are application commands.
+
+use super::{InputEditor, theme};
+use crate::app_config::{Authentication, ProfileSettings, ServiceSettings};
+use crate::model_management::{Command, Effect, ModelEdit, View};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use serde_json::json;
+
+pub(super) enum Action {
+    Continue,
+    Close,
+    Exit,
+    Use(String, crate::config_store::ConfigVersion),
+    Command(Command),
+}
+
+enum Confirmation {
+    Use {
+        id: String,
+        version: crate::config_store::ConfigVersion,
+        details: String,
+    },
+    Remove(String),
+    Restore,
+    Empty,
+    SaveShared,
+    ReloadDraft,
+    Discard,
+    Exit,
+}
+enum Page {
+    List,
+    Form(Box<ModelForm>),
+    Config,
+}
+
+pub(super) struct ManagementState {
+    pub view: View,
+    page: Page,
+    selected: usize,
+    status: String,
+    confirmation: Option<Confirmation>,
+    list_state: ListState,
+    detail_scroll: u16,
+    rebase_on_reload: bool,
+    help: bool,
+    confirmation_scroll: u16,
+}
+
+const LABELS: &[&str] = &[
+    "模型显示名称",
+    "远端模型 ID",
+    "协议（←→选择；目前仅关闭思考）",
+    "实际上下文窗口 tokens（必填）",
+    "服务（←→选择已有或新增）",
+    "服务显示名称",
+    "API 根地址",
+    "认证来源（←→选择）",
+    "环境变量名（环境来源）",
+    "本机密钥（遮蔽；旧密钥留空保留）",
+    "最大输出 tokens",
+    "输出预留 tokens（留空=最大输出）",
+    "压缩阈值 tokens（留空=输入容量80%）",
+    "连接超时秒",
+    "读取超时秒",
+    "等待提示秒",
+    "请求期限秒",
+    "服务关闭思考参数（←→；只发所选参数）",
+];
+const PROTOCOLS: &[&str] = &["chat_completions", "responses"];
+const AUTHS: &[&str] = &["无认证", "环境变量 Bearer", "本机受保护密钥"];
+const EXTRAS: &[&str] = &[
+    "不添加厂商参数",
+    "thinking.type=disabled",
+    "reasoning_effort=none",
+];
+
+struct ModelForm {
+    expected_version: crate::config_store::ConfigVersion,
+    fields: Vec<InputEditor>,
+    focus: usize,
+    original: Vec<String>,
+    profile_id: Option<String>,
+    service_id: Option<String>,
+    services: Vec<String>,
+    service_index: usize,
+    protocol: usize,
+    auth: usize,
+    extra: usize,
+    keep_reference: Option<String>,
+    affected: Vec<String>,
+    original_service: Option<ServiceSettings>,
+    original_profile_display: Option<String>,
+    original_extra: usize,
+    service_baseline: Vec<String>,
+    advanced: bool,
+}
+
+impl ManagementState {
+    pub fn new(view: View) -> Self {
+        let selected = view.rows.iter().position(|row| row.current).unwrap_or(0);
+        let status = if view.file_error.is_some() {
+            "配置文件无效；c配置入口可修复、恢复或明确新建".to_owned()
+        } else if view.rows.is_empty() {
+            "尚无模型；a添加。保存、使用和设默认是独立动作".to_owned()
+        } else {
+            "保存不切换当前模型；Enter使用，s仅设下次启动默认".to_owned()
+        };
+        Self {
+            view,
+            page: Page::List,
+            selected,
+            status,
+            confirmation: None,
+            list_state: ListState::default(),
+            detail_scroll: 0,
+            rebase_on_reload: false,
+            help: false,
+            confirmation_scroll: 0,
+        }
+    }
+
+    pub fn receive(&mut self, view: View, result: Result<Effect, String>) {
+        self.view = view;
+        self.selected = self.selected.min(self.view.rows.len().saturating_sub(1));
+        match result {
+            Ok(Effect::Opened) => {
+                self.status = self
+                    .view
+                    .testing
+                    .clone()
+                    .unwrap_or_else(|| "已打开文件；保存后r（表单Ctrl+R）重新加载".to_owned())
+            }
+            Ok(Effect::Reloaded) if self.rebase_on_reload => {
+                if let Page::Form(form) = &mut self.page {
+                    match form.rebase(&self.view) {
+                        Ok(()) => {
+                            self.status =
+                                "最新文件已加载，保留修改字段；未改字段采用最新值，请复核后Ctrl+S"
+                                    .to_owned()
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+            Ok(_) => {
+                self.page = Page::List;
+                self.status = "已保存/加载；当前实例保持原设置，使用与设默认单独选择".to_owned();
+            }
+            Err(error) => self.status = error,
+        }
+        self.rebase_on_reload = false;
+    }
+
+    pub fn refresh(&mut self, view: View) {
+        let selected_id = self.view.rows.get(self.selected).map(|row| row.id.clone());
+        self.view = view;
+        self.selected = selected_id
+            .and_then(|id| self.view.rows.iter().position(|row| row.id == id))
+            .unwrap_or_else(|| self.selected.min(self.view.rows.len().saturating_sub(1)));
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        let clean = text.replace(['\r', '\n'], "");
+        match &mut self.page {
+            Page::Form(form) if !form.is_choice() => form.fields[form.focus].insert(&clean),
+            _ => {}
+        }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if key.code == KeyCode::Esc && self.view.testing.is_some() {
+            return Action::Command(Command::CancelProbe);
+        }
+        if self.confirmation.is_none() {
+            self.confirmation_scroll = 0;
+        }
+        if key.code == KeyCode::F(1) {
+            self.help = !self.help;
+            self.detail_scroll = 0;
+            return Action::Continue;
+        }
+        if self.help {
+            match key.code {
+                KeyCode::Esc => self.help = false,
+                KeyCode::Down | KeyCode::PageDown => {
+                    self.detail_scroll = self.detail_scroll.saturating_add(1)
+                }
+                KeyCode::Up | KeyCode::PageUp => {
+                    self.detail_scroll = self.detail_scroll.saturating_sub(1)
+                }
+                _ => {}
+            }
+            return Action::Continue;
+        }
+        if let Some(confirmation) = self.confirmation.take() {
+            if matches!(
+                key.code,
+                KeyCode::PageDown | KeyCode::Down | KeyCode::PageUp | KeyCode::Up
+            ) {
+                self.confirmation_scroll = if matches!(key.code, KeyCode::PageDown | KeyCode::Down)
+                {
+                    self.confirmation_scroll.saturating_add(1)
+                } else {
+                    self.confirmation_scroll.saturating_sub(1)
+                };
+                self.confirmation = Some(confirmation);
+                return Action::Continue;
+            }
+            if matches!(key.code, KeyCode::Enter | KeyCode::Char('y')) {
+                return match confirmation {
+                    Confirmation::Use { id, version, .. } => Action::Use(id, version),
+                    Confirmation::Remove(id) => Action::Command(Command::RemoveModel {
+                        id,
+                        stop_current: true,
+                        clear_default: true,
+                    }),
+                    Confirmation::Restore => Action::Command(Command::Restore),
+                    Confirmation::Empty => Action::Command(Command::CreateEmpty),
+                    Confirmation::Discard => {
+                        self.page = Page::List;
+                        Action::Continue
+                    }
+                    Confirmation::Exit => Action::Exit,
+                    Confirmation::SaveShared => self.save_form(true),
+                    Confirmation::ReloadDraft => {
+                        self.rebase_on_reload = true;
+                        Action::Command(Command::Reload)
+                    }
+                };
+            }
+            if !matches!(key.code, KeyCode::Esc | KeyCode::Char('n')) {
+                self.confirmation = Some(confirmation);
+            }
+            return Action::Continue;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c'))
+        {
+            if self.dirty() {
+                self.confirmation = Some(Confirmation::Exit);
+                return Action::Continue;
+            }
+            return Action::Exit;
+        }
+        if matches!(self.page, Page::Form(_)) {
+            if key.code == KeyCode::Esc {
+                if self.dirty() {
+                    self.confirmation = Some(Confirmation::Discard);
+                } else {
+                    self.page = Page::List;
+                }
+                return Action::Continue;
+            }
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('s') {
+                return self.save_form(false);
+            }
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+                self.confirmation = Some(Confirmation::ReloadDraft);
+                return Action::Continue;
+            }
+            if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
+                return Action::Command(Command::OpenConfig);
+            }
+            if let Page::Form(form) = &mut self.page {
+                form.handle_key(key, &self.view);
+            }
+            return Action::Continue;
+        }
+        if matches!(self.page, Page::Config) {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('c') => self.page = Page::List,
+                KeyCode::Char('o') => return Action::Command(Command::OpenConfig),
+                KeyCode::Char('r') => return Action::Command(Command::Reload),
+                KeyCode::Char('b') => self.confirmation = Some(Confirmation::Restore),
+                KeyCode::Char('n') => self.confirmation = Some(Confirmation::Empty),
+                KeyCode::PageDown | KeyCode::Down => {
+                    self.detail_scroll = self.detail_scroll.saturating_add(1)
+                }
+                KeyCode::PageUp | KeyCode::Up => {
+                    self.detail_scroll = self.detail_scroll.saturating_sub(1)
+                }
+                _ => {}
+            }
+            return Action::Continue;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::F(4) => return Action::Close,
+            KeyCode::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                self.detail_scroll = 0;
+            }
+            KeyCode::Down => {
+                self.selected = (self.selected + 1).min(self.view.rows.len().saturating_sub(1));
+                self.detail_scroll = 0;
+            }
+            KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(1),
+            KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(1),
+            KeyCode::Char('c') => {
+                self.page = Page::Config;
+                self.detail_scroll = 0;
+            }
+            KeyCode::Char('r') => return Action::Command(Command::Reload),
+            KeyCode::Char('t') | KeyCode::Char('g') => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    return Action::Command(Command::StartProbe {
+                        profile: row.id.clone(),
+                        kind: if key.code == KeyCode::Char('t') {
+                            crate::model_probe::ProbeKind::Text
+                        } else {
+                            crate::model_probe::ProbeKind::Tools
+                        },
+                    });
+                }
+            }
+            KeyCode::Char('a') => self.open_form(None),
+            KeyCode::Char('e') => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    self.open_form(Some(row.id.clone()));
+                }
+            }
+            KeyCode::Char('s') => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    return Action::Command(Command::SetDefault(row.id.clone()));
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    self.confirmation = Some(Confirmation::Remove(row.id.clone()));
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    if row.current && !row.pending_update && self.view.session_error.is_none() {
+                        return Action::Close;
+                    }
+                    if let Some(error) = &row.unavailable
+                        && self.view.session_error.is_none()
+                    {
+                        self.status = format!("尚未使用：{error}；e编辑修复");
+                    } else {
+                        let details = format!(
+                            "{}\n确认{}？{}\n已保存候选：\n{}\n原运行：{}",
+                            self.view.session_error.as_deref().unwrap_or(""),
+                            if row.pending_update {
+                                "应用此模型更新"
+                            } else if self.view.session_error.is_some() {
+                                "在原Thread重试恢复"
+                            } else {
+                                "使用此模型"
+                            },
+                            "保留历史与草稿，不改变默认",
+                            row.settings_summary,
+                            row.running_identity
+                                .as_deref()
+                                .unwrap_or("当前选用另一模型/尚未启动")
+                        );
+                        self.confirmation = Some(Confirmation::Use {
+                            id: row.id.clone(),
+                            version: self.view.version.clone(),
+                            details,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+        Action::Continue
+    }
+
+    fn dirty(&self) -> bool {
+        match &self.page {
+            Page::Form(form) => form.dirty(),
+            _ => false,
+        }
+    }
+
+    fn open_form(&mut self, id: Option<String>) {
+        if let Some(error) = &self.view.write_error {
+            self.status = format!("配置只读：{error}");
+            return;
+        }
+        match ModelForm::new(&self.view, id) {
+            Ok(form) => {
+                self.page = Page::Form(Box::new(form));
+                self.status = "Tab/↑↓移动字段；←→切换选项；Ctrl+S保存；Esc返回".to_owned();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn save_form(&mut self, confirm_shared: bool) -> Action {
+        let Page::Form(form) = &self.page else {
+            return Action::Continue;
+        };
+        match form.edit(confirm_shared) {
+            Ok(edit) => {
+                if !confirm_shared
+                    && !form.affected.is_empty()
+                    && (form.original_service.as_ref() != Some(&edit.service)
+                        || edit.secret.is_some())
+                {
+                    self.confirmation = Some(Confirmation::SaveShared);
+                    return Action::Continue;
+                }
+                Action::Command(Command::SaveModel(Box::new(edit)))
+            }
+            Err(error) => {
+                self.status = error;
+                Action::Continue
+            }
+        }
+    }
+
+    fn confirmation_text(&self) -> String {
+        match &self.confirmation {
+            Some(Confirmation::Use { details, .. }) => details.clone(),
+            Some(Confirmation::Remove(id)) => format!("确认移除 {id}？若为当前模型将停止使用；若为默认将清空默认。历史保留，不自动换服务。"),
+            Some(Confirmation::Restore) => "确认恢复上一次有效备份？本次文件更改保留为备份/坏文件，当前模型实例不会自动变化。".to_owned(),
+            Some(Confirmation::Empty) => "确认新建空配置？会清空服务、模型、默认和工具设置；原文件有备份，坏文件另行保留。".to_owned(),
+            Some(Confirmation::SaveShared) => if let Page::Form(form) = &self.page { format!("共享服务会影响：{}。确认保存？", form.affected.join("、")) } else { String::new() },
+            Some(Confirmation::ReloadDraft) => "确认加载最新文件并保留你的修改字段？未改字段采用最新文件；若模型/服务已删除则保留原草稿并说明。".to_owned(),
+            Some(Confirmation::Discard) => "有未保存输入。Enter放弃并返回，Esc保留继续编辑；Ctrl+S可以保存。".to_owned(),
+            Some(Confirmation::Exit) => "有未保存输入。Enter放弃并退出，Esc保留继续编辑；Ctrl+S可以保存。".to_owned(),
+            None => String::new(),
+        }
+    }
+
+    pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
+        let screen = frame.area();
+        let area = Rect::new(screen.x, screen.y, screen.width, screen.height);
+        frame.render_widget(Clear, area);
+        let block = Block::default()
+            .title("模型管理 · F1帮助 · 保存/使用/默认独立")
+            .borders(Borders::ALL)
+            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL));
+        let inner = if screen.height <= 7 {
+            frame.render_widget(
+                Paragraph::new("模型管理 F1帮助").style(Style::default().fg(theme::ACCENT)),
+                Rect::new(area.x, area.y, area.width, 1),
+            );
+            Rect::new(
+                area.x,
+                area.y.saturating_add(1),
+                area.width,
+                area.height.saturating_sub(1),
+            )
+        } else {
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+            inner
+        };
+        if inner.height == 0 || inner.width == 0 {
+            return;
+        }
+        let footer_height = if inner.height >= 10 { 3 } else { 1 };
+        let body = Rect::new(
+            inner.x,
+            inner.y,
+            inner.width,
+            inner.height.saturating_sub(footer_height),
+        );
+        let footer = Rect::new(
+            inner.x,
+            body.bottom(),
+            inner.width,
+            footer_height.min(inner.height),
+        );
+        if self.help {
+            let text = format!(
+                "当前反馈：{}\n\n列表：↑↓选择 Enter使用 a添加 e编辑 d移除 s设默认 t问答 g工具 c配置 r重载 Esc返回\n表单：Tab/↑↓字段 ←→选项 F6高级 Ctrl+S保存 Ctrl+R加载最新并保留修改 Ctrl+O打开配置 Esc返回\n配置：o打开 r重载 b恢复  n明确新建空配置\n本机密钥遮蔽且不回填；留空保留旧引用。高级服务参数仅发送显式选项；目前不支持开启思考。\n↑↓/PgUp/PgDn滚动 · F1/Esc回原页面",
+                self.status
+            );
+            draw_scrolled(frame, body, &text, &mut self.detail_scroll);
+        } else if self.confirmation.is_some() {
+            draw_scrolled(
+                frame,
+                body,
+                &self.confirmation_text(),
+                &mut self.confirmation_scroll,
+            );
+        } else {
+            match &mut self.page {
+                Page::Form(form) => form.draw(frame, body),
+                Page::Config => {
+                    let text = format!(
+                        "唯一配置文件：\n{}\n\n{}\n{}\n\no打开系统编辑器（保存后r重载）\nr重新加载 · b恢复备份 · \nn明确新建空配置 · Esc返回\n↑↓/PgUp/PgDn滚动",
+                        self.view.path.display(),
+                        self.view.file_error.as_deref().unwrap_or("文件结构已接受"),
+                        self.view
+                            .write_error
+                            .as_deref()
+                            .unwrap_or("应用可写；绑定仓库写入禁止")
+                    );
+                    draw_scrolled(frame, body, &text, &mut self.detail_scroll);
+                }
+                Page::List => {
+                    if self.view.rows.is_empty() {
+                        frame.render_widget(
+                            Paragraph::new(format!(
+                                "暂无模型\n{}\na添加 · c配置/修复 · r重载 · Esc返回",
+                                self.view
+                                    .file_error
+                                    .as_deref()
+                                    .unwrap_or("先保存，再独立选择使用或设默认")
+                            ))
+                            .wrap(Wrap { trim: false }),
+                            body,
+                        );
+                    } else {
+                        let list_height = body.height.saturating_sub(3).max(1).min(body.height);
+                        let list = Rect::new(body.x, body.y, body.width, list_height);
+                        self.list_state.select(Some(self.selected));
+                        let items = self
+                            .view
+                            .rows
+                            .iter()
+                            .map(|row| {
+                                ListItem::new(format!(
+                                    "{} {}{}{}",
+                                    if row.current { "[当前]" } else { " " },
+                                    row.label,
+                                    if row.default { " [默认]" } else { "" },
+                                    if row.pending_update {
+                                        " [待应用]"
+                                    } else if row.unavailable.is_some() {
+                                        " [缺凭据]"
+                                    } else {
+                                        " [未测试]"
+                                    }
+                                ))
+                            })
+                            .collect::<Vec<_>>();
+                        frame.render_stateful_widget(
+                            List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),
+                            list,
+                            &mut self.list_state,
+                        );
+                        if let Some(row) = self.view.rows.get(self.selected) {
+                            let detail = Rect::new(
+                                body.x,
+                                list.bottom(),
+                                body.width,
+                                body.height.saturating_sub(list.height),
+                            );
+                            frame.render_widget(
+                                Paragraph::new(format!(
+                                    "已保存：{}\n当前运行：{}\n问答：{}\n工具：{}\n{}\nID:{} · {}",
+                                    row.identity,
+                                    row.running_identity.as_deref().unwrap_or("未使用此模型"),
+                                    row.text_probe.as_deref().unwrap_or("未测试"),
+                                    row.tool_probe.as_deref().unwrap_or("未测试"),
+                                    self.view
+                                        .testing
+                                        .as_deref()
+                                        .unwrap_or("测试仅本次样本；问答与工具分别验证"),
+                                    row.id,
+                                    row.unavailable
+                                        .as_deref()
+                                        .unwrap_or("Enter使用；保存后仍需主动选择")
+                                ))
+                                .wrap(Wrap { trim: false })
+                                .scroll((self.detail_scroll, 0)),
+                                detail,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let hints = if self.confirmation.is_some() {
+            "Enter确认 Esc保留 Pg↓更多"
+        } else {
+            match &self.page {
+                Page::Form(_) => "Tab/↑↓字段 ←→选项 Ctrl+S保存 Ctrl+R重载 Ctrl+O打开 Esc返回",
+                Page::Config => "o打开 r重载 b恢复  n新建 Esc返回",
+                Page::List => "a添加 e编辑 d移除 s默认 Enter使用 c配置 r重载 Esc返回",
+            }
+        };
+        frame.render_widget(
+            Paragraph::new(if footer.height > 1 {
+                format!("{}\n{hints}", self.status)
+            } else if self.confirmation.is_some() {
+                hints.to_owned()
+            } else {
+                format!("F1帮助/反馈 {hints}")
+            })
+            .wrap(Wrap { trim: false })
+            .style(Style::default().fg(theme::ACCENT)),
+            footer,
+        );
+    }
+}
+
+impl ModelForm {
+    fn new(view: &View, profile_id: Option<String>) -> Result<Self, String> {
+        let document = view
+            .document
+            .as_ref()
+            .ok_or("配置无效；c打开修复/恢复，或明确新建空配置")?;
+        let mut form = Self {
+            expected_version: view.version.clone(),
+            fields: (0..LABELS.len()).map(|_| InputEditor::default()).collect(),
+            focus: 0,
+            original: Vec::new(),
+            profile_id: profile_id.clone(),
+            service_id: None,
+            services: document.models.services.keys().cloned().collect(),
+            service_index: 0,
+            protocol: 0,
+            auth: 0,
+            extra: 0,
+            keep_reference: None,
+            affected: Vec::new(),
+            original_service: None,
+            original_profile_display: None,
+            original_extra: 0,
+            service_baseline: Vec::new(),
+            advanced: false,
+        };
+        for (index, value) in [
+            (10, "8192"),
+            (13, "15"),
+            (14, "300"),
+            (15, "30"),
+            (16, "300"),
+        ] {
+            form.fields[index] = value.to_owned().into();
+        }
+        if let Some(id) = profile_id {
+            let profile = document
+                .models
+                .profiles
+                .get(&id)
+                .ok_or("显式兼容模型需先导入后编辑")?;
+            form.original_profile_display = profile.display_name.clone();
+            for (index, value) in [
+                (0, profile.display_name.as_deref().unwrap_or(&id).to_owned()),
+                (1, profile.model.clone()),
+                (3, profile.context_window_tokens.to_string()),
+                (10, profile.max_output_tokens.to_string()),
+                (11, profile.output_reserve_tokens.to_string()),
+                (12, profile.compact_threshold_tokens.to_string()),
+                (13, profile.connect_timeout_seconds.to_string()),
+                (14, profile.read_timeout_seconds.to_string()),
+                (15, profile.wait_notice_seconds.to_string()),
+                (16, profile.request_deadline_seconds.to_string()),
+            ] {
+                form.fields[index] = value.into();
+            }
+            form.protocol = usize::from(profile.protocol == "responses");
+            form.service_index = form
+                .services
+                .iter()
+                .position(|id| id == &profile.service)
+                .unwrap()
+                + 1;
+            form.load_service(view);
+        }
+        form.refresh_choices(view);
+        form.original = form.values();
+        form.service_baseline = form.values();
+        Ok(form)
+    }
+    fn values(&self) -> Vec<String> {
+        self.fields.iter().map(|field| field.text.clone()).collect()
+    }
+    fn dirty(&self) -> bool {
+        self.values() != self.original
+    }
+    fn is_choice(&self) -> bool {
+        matches!(self.focus, 2 | 4 | 7 | 17)
+    }
+
+    fn load_service(&mut self, view: &View) {
+        self.service_id = self
+            .service_index
+            .checked_sub(1)
+            .map(|index| self.services[index].clone());
+        self.keep_reference = None;
+        self.original_service = None;
+        self.fields[9].clear();
+        self.affected.clear();
+        if let Some(id) = &self.service_id {
+            let document = view.document.as_ref().unwrap();
+            let service = &document.models.services[id];
+            self.original_service = Some(service.clone());
+            self.fields[5] = service
+                .display_name
+                .as_deref()
+                .unwrap_or(id)
+                .to_owned()
+                .into();
+            self.fields[6] = service.base_url.clone().into();
+            self.fields[8].clear();
+            self.auth = match &service.auth {
+                Authentication::None => 0,
+                Authentication::BearerEnv { variable } => {
+                    self.fields[8] = variable.clone().into();
+                    1
+                }
+                Authentication::LocalCredential { reference } => {
+                    self.keep_reference = Some(reference.clone());
+                    2
+                }
+            };
+            self.extra = if service.extra_body.get("thinking").is_some() {
+                1
+            } else if service.extra_body.get("reasoning_effort").is_some() {
+                2
+            } else {
+                0
+            };
+            self.original_extra = self.extra;
+            self.affected = document
+                .models
+                .profiles
+                .iter()
+                .filter(|(profile_id, profile)| {
+                    profile.service == *id && self.profile_id.as_ref() != Some(profile_id)
+                })
+                .map(|(id, profile)| profile.display_name.clone().unwrap_or_else(|| id.clone()))
+                .collect();
+        } else {
+            for index in [5, 6, 8] {
+                self.fields[index].clear();
+            }
+            self.auth = 0;
+            self.extra = 0;
+            self.original_extra = 0;
+        }
+    }
+    fn refresh_choices(&mut self, view: &View) {
+        self.fields[2] = PROTOCOLS[self.protocol].to_owned().into();
+        self.fields[7] = AUTHS[self.auth].to_owned().into();
+        self.fields[17] = if self.extra == self.original_extra
+            && self.original_service.as_ref().is_some_and(|service| {
+                service
+                    .extra_body
+                    .as_object()
+                    .is_some_and(|body| body.len() > 1)
+            }) {
+            "保留现有 thinking.disabled + reasoning_effort.none；←→可替换"
+                .to_owned()
+                .into()
+        } else {
+            EXTRAS[self.extra].to_owned().into()
+        };
+        self.fields[4] = self
+            .service_id
+            .as_ref()
+            .map(|id| {
+                format!(
+                    "{} ({id})",
+                    view.document.as_ref().unwrap().models.services[id]
+                        .display_name
+                        .as_deref()
+                        .unwrap_or(id)
+                )
+            })
+            .unwrap_or_else(|| "新增服务".to_owned())
+            .into();
+    }
+    fn handle_key(&mut self, key: KeyEvent, view: &View) {
+        if key.code == KeyCode::F(6) {
+            self.advanced = !self.advanced;
+            self.focus = if self.advanced {
+                self.focus
+            } else {
+                self.focus.min(9)
+            };
+            return;
+        }
+        let last = if self.advanced {
+            self.fields.len() - 1
+        } else {
+            9
+        };
+        match key.code {
+            KeyCode::Tab | KeyCode::Down | KeyCode::Enter => {
+                self.focus = (self.focus + 1).min(last)
+            }
+            KeyCode::BackTab | KeyCode::Up => self.focus = self.focus.saturating_sub(1),
+            KeyCode::PageDown => self.focus = (self.focus + 5).min(last),
+            KeyCode::PageUp => self.focus = self.focus.saturating_sub(5),
+            KeyCode::Left | KeyCode::Right if self.is_choice() => {
+                let direction = if key.code == KeyCode::Right { 1 } else { -1 };
+                match self.focus {
+                    2 => self.protocol = cycle(self.protocol, 2, direction),
+                    4 => {
+                        self.service_index =
+                            cycle(self.service_index, self.services.len() + 1, direction);
+                        self.load_service(view);
+                    }
+                    7 => self.auth = cycle(self.auth, 3, direction),
+                    17 => self.extra = cycle(self.extra, 3, direction),
+                    _ => {}
+                }
+                self.refresh_choices(view);
+                if self.focus == 4 {
+                    self.service_baseline = self.values();
+                }
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL) && !self.is_choice() =>
+            {
+                self.fields[self.focus].insert(&ch.to_string())
+            }
+            code if !self.is_choice() => self.fields[self.focus].edit_key(code, usize::MAX),
+            _ => {}
+        }
+    }
+    fn edit(&self, confirm_shared: bool) -> Result<ModelEdit, String> {
+        let text = |index: usize| self.fields[index].text.trim().to_owned();
+        let number = |index: usize| {
+            text(index)
+                .parse::<u64>()
+                .map_err(|_| format!("{}必须为整数", LABELS[index]))
+        };
+        if text(0).is_empty() || text(1).is_empty() || text(5).is_empty() {
+            return Err("模型显示名、模型ID和服务显示名必须填写".to_owned());
+        }
+        let context = number(3)?;
+        let max_output = number(10)?;
+        let reserve = if text(11).is_empty() {
+            max_output
+        } else {
+            number(11)?
+        };
+        let threshold = if text(12).is_empty() {
+            context.saturating_sub(reserve).saturating_mul(80) / 100
+        } else {
+            number(12)?
+        };
+        let secret = (self.auth == 2 && !self.fields[9].text.is_empty())
+            .then(|| self.fields[9].text.clone());
+        let auth = match self.auth {
+            0 => Authentication::None,
+            1 => Authentication::BearerEnv { variable: text(8) },
+            _ => Authentication::LocalCredential {
+                reference: self
+                    .keep_reference
+                    .clone()
+                    .or_else(|| secret.as_ref().map(|_| "pending-new-key".to_owned()))
+                    .ok_or("请录入本机密钥；编辑原本机来源时留空可保留旧密钥")?,
+            },
+        };
+        Ok(ModelEdit {
+            expected_version: self.expected_version.clone(),
+            profile_id: self.profile_id.clone(),
+            service_id: self.service_id.clone(),
+            confirm_shared,
+            secret,
+            profile: ProfileSettings {
+                display_name: if self.profile_id.is_some() && text(0) == self.original[0] {
+                    self.original_profile_display.clone()
+                } else {
+                    Some(text(0))
+                },
+                service: String::new(),
+                model: text(1),
+                protocol: PROTOCOLS[self.protocol].to_owned(),
+                context_window_tokens: context,
+                max_output_tokens: max_output,
+                output_reserve_tokens: reserve,
+                compact_threshold_tokens: threshold,
+                connect_timeout_seconds: number(13)?,
+                read_timeout_seconds: number(14)?,
+                wait_notice_seconds: number(15)?,
+                request_deadline_seconds: number(16)?,
+            },
+            service: ServiceSettings {
+                display_name: if self.original_service.as_ref().is_some_and(|service| {
+                    service
+                        .display_name
+                        .as_deref()
+                        .unwrap_or(self.service_id.as_deref().unwrap_or(""))
+                        == text(5)
+                }) {
+                    self.original_service.as_ref().unwrap().display_name.clone()
+                } else {
+                    Some(text(5))
+                },
+                base_url: text(6),
+                auth,
+                extra_body: if self.extra == self.original_extra
+                    && let Some(service) = &self.original_service
+                {
+                    service.extra_body.clone()
+                } else {
+                    match self.extra {
+                        1 => json!({"thinking":{"type":"disabled"}}),
+                        2 => json!({"reasoning_effort":"none"}),
+                        _ => json!({}),
+                    }
+                },
+            },
+        })
+    }
+    fn rebase(&mut self, view: &View) -> Result<(), String> {
+        let mut latest = Self::new(view, self.profile_id.clone())?;
+        let changed = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(index, field)| {
+                field.text
+                    != if matches!(*index, 5 | 6 | 7 | 8 | 9 | 17) {
+                        self.service_baseline[*index].clone()
+                    } else {
+                        self.original[*index].clone()
+                    }
+            })
+            .map(|(index, field)| (index, field.text.clone()))
+            .collect::<Vec<_>>();
+        if changed.iter().any(|(index, _)| *index == 4) {
+            latest.service_index = match &self.service_id {
+                Some(id) => latest
+                    .services
+                    .iter()
+                    .position(|value| value == id)
+                    .map(|index| index + 1)
+                    .ok_or("草稿所选服务已删除；原草稿保留，请重新选择服务")?,
+                None => 0,
+            };
+            latest.load_service(view);
+            latest.refresh_choices(view);
+            latest.service_baseline = latest.values();
+        } else if self.service_id != latest.service_id
+            && changed
+                .iter()
+                .any(|(index, _)| matches!(*index, 5 | 6 | 7 | 8 | 9 | 17))
+        {
+            return Err("模型的服务引用已变化；原草稿保留，请重新选择要编辑的服务".to_owned());
+        }
+        let replacing_local_key = self.auth == 2 && changed.iter().any(|(index, _)| *index == 9);
+        for (index, value) in changed {
+            match index {
+                2 => latest.protocol = self.protocol,
+                4 => {}
+                7 => latest.auth = self.auth,
+                17 => latest.extra = self.extra,
+                _ => latest.fields[index] = value.into(),
+            }
+        }
+        if replacing_local_key {
+            latest.auth = 2;
+        }
+        latest.refresh_choices(view);
+        latest.focus = self.focus;
+        latest.advanced = self.advanced;
+        *self = latest;
+        Ok(())
+    }
+    fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        if area.height == 0 {
+            return;
+        }
+        let mut lines = Vec::<Line<'static>>::new();
+        let mut focus_line = 0;
+        for (index, label) in LABELS.iter().enumerate() {
+            if !self.advanced && index >= 10 {
+                continue;
+            }
+            if index == self.focus {
+                focus_line = lines.len();
+            }
+            let mut value = if index == 9 {
+                if self.fields[9].text.is_empty() {
+                    "（留空保留旧引用；不回显旧密钥）".to_owned()
+                } else {
+                    "•".repeat(self.fields[9].text.chars().count().min(20))
+                }
+            } else {
+                self.fields[index].text.clone()
+            };
+            if index == self.focus && !self.is_choice() && index != 9 {
+                value.insert(self.fields[index].cursor_byte, '▏');
+            }
+            let text = format!(
+                "{}{}. {}\n{}",
+                if index == self.focus { "▶ " } else { "  " },
+                index + 1,
+                label,
+                if value.is_empty() {
+                    "（未填写）".to_owned()
+                } else {
+                    value
+                }
+            );
+            for row in super::wrap_conversation(&text, area.width) {
+                if index == self.focus && row.contains('▏') {
+                    focus_line = lines.len();
+                }
+                lines.push(Line::raw(row));
+            }
+            lines.push(Line::raw(""));
+        }
+        if !self.affected.is_empty() {
+            lines.push(Line::raw(format!(
+                "共享服务影响：{}",
+                self.affected.join("、")
+            )));
+        }
+        let offset = focus_line
+            .saturating_sub(usize::from(area.height) / 3)
+            .min(lines.len().saturating_sub(usize::from(area.height)));
+        frame.render_widget(
+            Paragraph::new(lines).scroll((offset.min(u16::MAX as usize) as u16, 0)),
+            area,
+        );
+    }
+}
+
+fn cycle(value: usize, count: usize, direction: i32) -> usize {
+    ((value as i32 + direction).rem_euclid(count as i32)) as usize
+}
+
+fn draw_scrolled(frame: &mut ratatui::Frame<'_>, area: Rect, text: &str, scroll: &mut u16) {
+    let lines = super::wrap_conversation(text, area.width);
+    let maximum = lines
+        .len()
+        .saturating_sub(usize::from(area.height))
+        .min(u16::MAX as usize) as u16;
+    *scroll = (*scroll).min(maximum);
+    frame.render_widget(Paragraph::new(lines.join("\n")).scroll((*scroll, 0)), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_store::ConfigStore;
+    use crate::model_management::ModelManagement;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn view(contents: &str) -> View {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "management-view-{}-{stamp}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, contents).unwrap();
+        let store = ConfigStore::new(&path, None).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut manager = ModelManagement::new(store, snapshot);
+        manager.set_current(Some("strata".to_owned()));
+        let view = manager.view();
+        std::fs::remove_file(path).unwrap();
+        view
+    }
+    fn example() -> View {
+        view(include_str!("../../config.example.json"))
+    }
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    fn ctrl(ch: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL)
+    }
+    fn rendered(state: &mut ManagementState, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| state.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| {
+                let mut row = String::new();
+                let mut x = 0;
+                while x < width {
+                    let symbol = buffer[(x, y)].symbol();
+                    row.push_str(symbol);
+                    x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
+                }
+                row
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn probe_keys_dispatch_independent_checks_and_escape_cancels_without_closing() {
+        let mut state = ManagementState::new(example());
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Char('t'))),
+            Action::Command(Command::StartProbe {
+                kind: crate::model_probe::ProbeKind::Text,
+                ..
+            })
+        ));
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Char('g'))),
+            Action::Command(Command::StartProbe {
+                kind: crate::model_probe::ProbeKind::Tools,
+                ..
+            })
+        ));
+        state.view.testing = Some("测试中".to_owned());
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Esc)),
+            Action::Command(Command::CancelProbe)
+        ));
+        assert!(matches!(state.handle_key(ctrl('q')), Action::Exit));
+    }
+
+    #[test]
+    fn add_requires_actual_context_and_cancel_preserves_or_explicitly_discards_draft() {
+        let mut state = ManagementState::new(example());
+        state.handle_key(key(KeyCode::Char('a')));
+        let Page::Form(form) = &mut state.page else {
+            panic!("form should open")
+        };
+        form.fields[0] = "自定义服务 🚀".to_owned().into();
+        form.fields[1] = "my-model".to_owned().into();
+        form.fields[5] = "厂商".to_owned().into();
+        form.fields[6] = "https://example.test/v1".to_owned().into();
+        assert!(form.edit(false).err().unwrap().contains("实际上下文"));
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Esc)),
+            Action::Continue
+        ));
+        assert!(state.confirmation.is_some());
+        state.handle_key(key(KeyCode::Esc));
+        let Page::Form(form) = &state.page else {
+            panic!("draft must remain")
+        };
+        assert_eq!(form.fields[0].text, "自定义服务 🚀");
+        state.handle_key(key(KeyCode::Esc));
+        state.handle_key(key(KeyCode::Enter));
+        assert!(matches!(state.page, Page::List));
+    }
+
+    #[test]
+    fn rename_only_does_not_confirm_shared_service_and_new_secret_does() {
+        let mut state = ManagementState::new(example());
+        state.open_form(Some("strata".to_owned()));
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        form.fields[0] = "新的展示名".to_owned().into();
+        assert!(matches!(
+            state.handle_key(ctrl('s')),
+            Action::Command(Command::SaveModel(_))
+        ));
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        form.auth = 2;
+        form.fields[9] = "only-fake-ui-secret".to_owned().into();
+        assert!(matches!(state.handle_key(ctrl('s')), Action::Continue));
+        assert!(matches!(state.confirmation, Some(Confirmation::SaveShared)));
+    }
+
+    #[test]
+    fn source_switch_drops_residual_secret_and_masked_key_never_enters_terminal_cells() {
+        let mut state = ManagementState::new(example());
+        state.open_form(Some("deepseek".to_owned()));
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        assert!(form.fields[9].text.is_empty());
+        form.auth = 2;
+        form.focus = 9;
+        form.fields[9] = "fake-secret-must-never-render".to_owned().into();
+        for (width, height) in [(100, 28), (36, 12), (22, 5)] {
+            assert!(!rendered(&mut state, width, height).contains("fake-secret"));
+        }
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        form.auth = 1;
+        let edit = form.edit(true).unwrap();
+        assert!(edit.secret.is_none());
+        assert!(matches!(
+            edit.service.auth,
+            Authentication::BearerEnv { .. }
+        ));
+    }
+
+    #[test]
+    fn failed_save_keeps_fields_and_explicit_reload_replays_only_user_changes() {
+        let mut state = ManagementState::new(example());
+        state.open_form(Some("strata".to_owned()));
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        form.fields[0] = "my draft label".to_owned().into();
+        let latest = view(
+            &include_str!("../../config.example.json")
+                .replace("http://127.0.0.1:8081/v1", "http://127.0.0.1:9090/v1"),
+        );
+        state.receive(latest.clone(), Err("changed externally".to_owned()));
+        let Page::Form(form) = &state.page else {
+            panic!("failure must retain form")
+        };
+        assert_eq!(form.fields[0].text, "my draft label");
+        state.handle_key(ctrl('r'));
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Command(Command::Reload)
+        ));
+        state.receive(latest.clone(), Ok(Effect::Reloaded));
+        let Page::Form(form) = &state.page else {
+            panic!()
+        };
+        assert_eq!(form.fields[0].text, "my draft label");
+        assert_eq!(form.fields[6].text, "http://127.0.0.1:9090/v1");
+        assert!(form.expected_version == latest.version);
+    }
+
+    #[test]
+    fn new_model_reusing_service_adopts_latest_unedited_service_fields_after_reload() {
+        let base = example();
+        let mut form = ModelForm::new(&base, None).unwrap();
+        form.fields[0] = "new custom model".to_owned().into();
+        form.fields[1] = "new-model-id".to_owned().into();
+        form.fields[3] = "262144".to_owned().into();
+        form.focus = 4;
+        form.handle_key(key(KeyCode::Right), &base);
+        form.handle_key(key(KeyCode::Right), &base);
+        assert_eq!(form.service_id.as_deref(), Some("strata"));
+        let latest = view(
+            &include_str!("../../config.example.json")
+                .replace("http://127.0.0.1:8081/v1", "http://127.0.0.1:9090/v1"),
+        );
+        form.rebase(&latest).unwrap();
+        assert_eq!(form.fields[6].text, "http://127.0.0.1:9090/v1");
+        assert_eq!(form.fields[0].text, "new custom model");
+        assert_eq!(form.service_id.as_deref(), Some("strata"));
+    }
+
+    #[test]
+    fn unicode_and_advanced_fields_remain_navigable_at_wide_narrow_and_short_sizes() {
+        let mut state = ManagementState::new(example());
+        state.open_form(Some("strata".to_owned()));
+        for (width, height) in [(100, 28), (36, 12), (22, 5)] {
+            let Page::Form(form) = &mut state.page else {
+                panic!()
+            };
+            form.focus = 0;
+            form.advanced = false;
+            form.fields[0] = "中文模型 🚀".to_owned().into();
+            let text = rendered(&mut state, width, height);
+            assert!(text.contains("中文"), "{width}x{height}: {text}");
+            state.handle_key(key(KeyCode::F(6)));
+            for _ in 0..17 {
+                state.handle_key(key(KeyCode::Tab));
+            }
+            let text = rendered(&mut state, width, height);
+            assert!(text.contains("参数") || text.contains("reasoning"));
+            state.handle_key(key(KeyCode::F(1)));
+            assert!(rendered(&mut state, width, height).contains("当前反馈"));
+            state.handle_key(key(KeyCode::Esc));
+        }
+    }
+
+    #[test]
+    fn missing_credential_does_not_switch_and_delete_is_explicitly_confirmed() {
+        let mut missing = example();
+        missing.rows[0].unavailable = Some("missing credential".to_owned());
+        let mut state = ManagementState::new(missing);
+        state.selected = 0;
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Continue
+        ));
+        assert!(state.status.contains("e编辑修复"));
+        state.handle_key(key(KeyCode::Char('d')));
+        assert!(state.confirmation_text().contains("停止使用"));
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Command(Command::RemoveModel {
+                stop_current: true,
+                clear_default: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id() {
+        let mut original = example();
+        let row = original
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "strata")
+            .unwrap();
+        row.pending_update = true;
+        let original_version = original.version.clone();
+        let mut state = ManagementState::new(original);
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Enter)),
+            Action::Continue
+        ));
+        assert!(matches!(state.confirmation, Some(Confirmation::Use { .. })));
+        let mut latest = view(
+            &include_str!("../../config.example.json")
+                .replace("qwen3.8-flash-next-iq2_xs", "newer-address-model"),
+        );
+        let mut inserted = latest.rows[0].clone();
+        inserted.id = "aaa-new".to_owned();
+        latest.rows.insert(0, inserted);
+        state.refresh(latest);
+        assert_eq!(state.view.rows[state.selected].id, "strata");
+        let Action::Use(id, version) = state.handle_key(key(KeyCode::Enter)) else {
+            panic!("explicit confirmation should submit")
+        };
+        assert_eq!(id, "strata");
+        assert!(version == original_version);
+        assert!(version != state.view.version);
+    }
+
+    #[test]
+    #[ignore = "exports actual TestBackend text for lightweight layout review"]
+    fn export_management_text_renderings() {
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/model-management-review");
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut state = ManagementState::new(example());
+        for (width, height) in [(100, 28), (36, 12)] {
+            std::fs::write(
+                directory.join(format!("list-{width}x{height}.txt")),
+                rendered(&mut state, width, height),
+            )
+            .unwrap();
+        }
+        state.open_form(Some("strata".to_owned()));
+        let Page::Form(form) = &mut state.page else {
+            panic!()
+        };
+        form.fields[0] = "通用厂商模型 🚀".to_owned().into();
+        for (width, height) in [(100, 28), (36, 12), (22, 5)] {
+            std::fs::write(
+                directory.join(format!("form-{width}x{height}.txt")),
+                rendered(&mut state, width, height),
+            )
+            .unwrap();
+        }
+        let mut state = ManagementState::new(view("bad configuration"));
+        state.handle_key(key(KeyCode::Char('c')));
+        std::fs::write(
+            directory.join("repair-36x12.txt"),
+            rendered(&mut state, 36, 12),
+        )
+        .unwrap();
+    }
+}

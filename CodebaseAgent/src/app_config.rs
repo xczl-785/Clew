@@ -1,75 +1,84 @@
 //! Application-owned startup configuration; never loaded from the target repository.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+#[cfg(test)]
 use std::path::Path;
 use std::time::Duration;
 
+#[derive(Clone)]
 pub(crate) struct AppConfig {
     parallel_tools: usize,
     execution_capacity: usize,
     models: ModelSettings,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct ConfigFile {
-    tools: ToolSettings,
-    models: ModelSettings,
+pub(crate) struct ConfigFile {
+    pub tools: ToolSettings,
+    pub models: ModelSettings,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct ModelSettings {
-    default_profile: Option<String>,
-    services: BTreeMap<String, ServiceSettings>,
-    profiles: BTreeMap<String, ProfileSettings>,
+pub(crate) struct ModelSettings {
+    pub default_profile: Option<String>,
+    pub services: BTreeMap<String, ServiceSettings>,
+    pub profiles: BTreeMap<String, ProfileSettings>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ServiceSettings {
-    base_url: String,
+pub(crate) struct ServiceSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub base_url: String,
     #[serde(default)]
-    auth: Authentication,
+    pub auth: Authentication,
     #[serde(default = "empty_body")]
-    extra_body: Value,
+    pub extra_body: Value,
 }
 
 fn empty_body() -> Value {
     json!({})
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum Authentication {
+pub(crate) enum Authentication {
     #[default]
     None,
     BearerEnv {
         variable: String,
     },
+    LocalCredential {
+        reference: String,
+    },
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ProfileSettings {
-    service: String,
-    model: String,
+pub(crate) struct ProfileSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    pub service: String,
+    pub model: String,
     #[serde(default = "chat_protocol")]
-    protocol: String,
-    context_window_tokens: u64,
-    max_output_tokens: u64,
-    output_reserve_tokens: u64,
-    compact_threshold_tokens: u64,
+    pub protocol: String,
+    pub context_window_tokens: u64,
+    pub max_output_tokens: u64,
+    pub output_reserve_tokens: u64,
+    pub compact_threshold_tokens: u64,
     #[serde(default = "connect_timeout")]
-    connect_timeout_seconds: u64,
+    pub connect_timeout_seconds: u64,
     #[serde(default = "read_timeout")]
-    read_timeout_seconds: u64,
+    pub read_timeout_seconds: u64,
     #[serde(default = "wait_notice")]
-    wait_notice_seconds: u64,
+    pub wait_notice_seconds: u64,
     #[serde(default = "read_timeout")]
-    request_deadline_seconds: u64,
+    pub request_deadline_seconds: u64,
 }
 fn chat_protocol() -> String {
     "chat_completions".to_owned()
@@ -87,6 +96,8 @@ fn wait_notice() -> u64 {
 #[derive(Clone)]
 pub(crate) struct ResolvedModel {
     pub profile_name: String,
+    pub display_name: String,
+    pub service_id: String,
     pub model: String,
     protocol: codebase_agent::ModelProtocol,
     service: ServiceSettings,
@@ -101,38 +112,101 @@ pub(crate) struct ResolvedModel {
 }
 
 impl ResolvedModel {
+    pub fn same_runtime_settings(&self, other: &Self) -> bool {
+        self.profile_name == other.profile_name
+            && self.service_id == other.service_id
+            && self.model == other.model
+            && self.protocol == other.protocol
+            && self.service.base_url == other.service.base_url
+            && self.service.auth == other.service.auth
+            && self.service.extra_body == other.service.extra_body
+            && self.context_window_tokens == other.context_window_tokens
+            && self.max_output_tokens == other.max_output_tokens
+            && self.output_reserve_tokens == other.output_reserve_tokens
+            && self.compact_threshold_tokens == other.compact_threshold_tokens
+            && self.connect_timeout_seconds == other.connect_timeout_seconds
+            && self.read_timeout_seconds == other.read_timeout_seconds
+            && self.wait_notice_seconds == other.wait_notice_seconds
+            && self.request_deadline_seconds == other.request_deadline_seconds
+    }
+
+    pub fn identity_with_display_name(&self, display_name: Option<&str>) -> String {
+        let mut model = self.clone();
+        if let Some(display_name) = display_name {
+            model.display_name = display_name.to_owned();
+        }
+        model.identity()
+    }
+
+    pub fn details_with_display_name(&self, display_name: Option<&str>) -> String {
+        let auth = match &self.service.auth {
+            Authentication::None => "无认证".to_owned(),
+            Authentication::BearerEnv { variable } => format!("环境变量 {variable}"),
+            Authentication::LocalCredential { reference } => format!("本机引用 {reference}"),
+        };
+        format!(
+            "{}\n服务 {} · {}\n认证：{auth}\n配置窗口 {} · 最大输出 {} · 预留 {} · 压缩阈值 {}",
+            self.identity_with_display_name(display_name),
+            self.service_id,
+            self.service.base_url,
+            self.context_window_tokens,
+            self.max_output_tokens,
+            self.output_reserve_tokens,
+            self.compact_threshold_tokens
+        )
+    }
     pub(crate) fn identity(&self) -> String {
         let protocol = match self.protocol {
             codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
             codebase_agent::ModelProtocol::Responses => "responses",
         };
-        format!("{} · {} · {protocol}", self.profile_name, self.model)
+        format!("{} · {} · {protocol}", self.display_name, self.model)
     }
+    #[cfg(test)]
     pub(crate) fn validate_auth(&self) -> Result<(), String> {
-        if let Authentication::BearerEnv { variable } = &self.service.auth
-            && std::env::var(variable)
-                .ok()
-                .is_none_or(|key| key.trim().is_empty())
-        {
-            if self.profile_name == "deepseek (legacy)" {
-                return Err("DEEPSEEK_API_KEY is required for the DeepSeek provider".to_owned());
+        self.resolve_auth(&crate::credentials::SystemCredentials)
+            .map(|_| ())
+    }
+    fn resolve_auth(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Result<codebase_agent::ModelAuth, String> {
+        match &self.service.auth {
+            Authentication::None => Ok(codebase_agent::ModelAuth::None),
+            Authentication::BearerEnv { variable } => {
+                let key = std::env::var(variable)
+                    .ok()
+                    .filter(|key| !key.trim().is_empty())
+                    .ok_or_else(|| {
+                        format!(
+                            "model profile {} requires environment variable {variable}",
+                            self.profile_name
+                        )
+                    })?;
+                Ok(codebase_agent::ModelAuth::Bearer(key))
             }
-            return Err(format!(
-                "model profile {} requires environment variable {variable}",
-                self.profile_name
-            ));
+            Authentication::LocalCredential { reference } => {
+                let key = credentials
+                    .read(reference)?
+                    .filter(|key| !key.trim().is_empty())
+                    .ok_or_else(|| {
+                        format!(
+                            "model profile {} requires a local credential",
+                            self.profile_name
+                        )
+                    })?;
+                Ok(codebase_agent::ModelAuth::Bearer(key))
+            }
         }
-        Ok(())
     }
     pub(crate) fn model_config(&self) -> Result<codebase_agent::ConfiguredModelConfig, String> {
-        self.validate_auth()?;
-        let auth = match &self.service.auth {
-            Authentication::None => codebase_agent::ModelAuth::None,
-            Authentication::BearerEnv { variable } => codebase_agent::ModelAuth::Bearer(
-                std::env::var(variable)
-                    .map_err(|_| format!("missing environment variable {variable}"))?,
-            ),
-        };
+        self.model_config_with_credentials(&crate::credentials::SystemCredentials)
+    }
+    pub(crate) fn model_config_with_credentials(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Result<codebase_agent::ConfiguredModelConfig, String> {
+        let auth = self.resolve_auth(credentials)?;
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),
             self.service.base_url.clone(),
@@ -154,11 +228,11 @@ impl ResolvedModel {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct ToolSettings {
-    parallel_limit: usize,
-    execution_capacity: Option<usize>,
+pub(crate) struct ToolSettings {
+    pub parallel_limit: usize,
+    pub execution_capacity: Option<usize>,
 }
 
 impl Default for ToolSettings {
@@ -171,6 +245,12 @@ impl Default for ToolSettings {
 }
 
 impl AppConfig {
+    pub(crate) fn from_document(document: &ConfigFile) -> Result<Self, String> {
+        Self::parse(
+            &serde_json::to_string(document).map_err(|_| "cannot serialize application config")?,
+        )
+    }
+    #[cfg(test)]
     pub(crate) fn load(path: impl AsRef<Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let contents = match std::fs::read_to_string(path) {
@@ -206,6 +286,20 @@ impl AppConfig {
             );
         }
         for (name, service) in &file.models.services {
+            if service
+                .display_name
+                .as_ref()
+                .is_some_and(|name| name.trim().is_empty())
+            {
+                return Err(format!("service {name}: display_name cannot be empty"));
+            }
+            if let Authentication::LocalCredential { reference } = &service.auth
+                && !crate::credentials::valid_reference(reference)
+            {
+                return Err(format!(
+                    "service {name}: invalid local credential reference"
+                ));
+            }
             let url = reqwest::Url::parse(&service.base_url)
                 .map_err(|_| format!("service {name}: base_url must be an absolute HTTP URL"))?;
             if name.trim().is_empty()
@@ -248,11 +342,12 @@ impl AppConfig {
             }
         }
         for (name, profile) in &file.models.profiles {
-            if name == "deepseek (legacy)" {
-                return Err(
-                    "profile name deepseek (legacy) is reserved for the built-in provider"
-                        .to_owned(),
-                );
+            if profile
+                .display_name
+                .as_ref()
+                .is_some_and(|name| name.trim().is_empty())
+            {
+                return Err(format!("profile {name}: display_name cannot be empty"));
             }
             if name.trim().is_empty()
                 || profile.model.trim().is_empty()
@@ -309,16 +404,9 @@ impl AppConfig {
         })
     }
 
-    pub(crate) fn resolve_model(
-        &self,
-        selection: Option<&str>,
-        legacy_model: Option<&str>,
-    ) -> Result<ResolvedModel, String> {
+    pub(crate) fn resolve_model(&self, selection: Option<&str>) -> Result<ResolvedModel, String> {
         let selection = selection.or(self.models.default_profile.as_deref());
         if let Some(name) = selection {
-            if legacy_model.is_some() {
-                return Err("--model cannot override a configured profile; select or edit a profile instead".to_owned());
-            }
             let profile = self
                 .models
                 .profiles
@@ -326,6 +414,11 @@ impl AppConfig {
                 .ok_or_else(|| format!("unknown model profile: {name}"))?;
             return Ok(ResolvedModel {
                 profile_name: name.to_owned(),
+                display_name: profile
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| name.to_owned()),
+                service_id: profile.service.clone(),
                 model: profile.model.clone(),
                 protocol: match profile.protocol.as_str() {
                     "chat_completions" => codebase_agent::ModelProtocol::ChatCompletions,
@@ -343,34 +436,7 @@ impl AppConfig {
                 request_deadline_seconds: profile.request_deadline_seconds,
             });
         }
-        Ok(Self::legacy_model(legacy_model))
-    }
-
-    pub(crate) fn profile_names(&self) -> Vec<String> {
-        self.models.profiles.keys().cloned().collect()
-    }
-
-    pub(crate) fn legacy_model(legacy_model: Option<&str>) -> ResolvedModel {
-        ResolvedModel {
-            profile_name: "deepseek (legacy)".to_owned(),
-            model: legacy_model.unwrap_or("deepseek-v4-flash").to_owned(),
-            protocol: codebase_agent::ModelProtocol::ChatCompletions,
-            service: ServiceSettings {
-                base_url: "https://api.deepseek.com/v1".to_owned(),
-                auth: Authentication::BearerEnv {
-                    variable: "DEEPSEEK_API_KEY".to_owned(),
-                },
-                extra_body: json!({"thinking":{"type":"disabled"}}),
-            },
-            context_window_tokens: 1_000_000,
-            max_output_tokens: 65536,
-            output_reserve_tokens: 65536,
-            compact_threshold_tokens: 800000,
-            connect_timeout_seconds: 15,
-            read_timeout_seconds: 300,
-            wait_notice_seconds: 30,
-            request_deadline_seconds: 300,
-        }
+        Err("no default model configured; select --profile or add/set a default in model management".to_owned())
     }
 
     pub(crate) fn parallel_tools(&self) -> usize {
@@ -391,23 +457,18 @@ mod tests {
     #[test]
     fn profile_selection_is_explicit_and_capacity_is_validated() {
         let config = AppConfig::parse(r#"{"models":{"default_profile":"local","services":{"strata":{"base_url":"http://127.0.0.1:8081/v1","auth":{"type":"none"},"extra_body":{"reasoning_effort":"none"}}},"profiles":{"local":{"service":"strata","model":"qwen","protocol":"chat_completions","context_window_tokens":262144,"max_output_tokens":8192,"output_reserve_tokens":8192,"compact_threshold_tokens":200000}}}}"#).unwrap();
-        let profile = config.resolve_model(None, None).unwrap();
+        let profile = config.resolve_model(None).unwrap();
         assert_eq!(profile.model, "qwen");
         assert_eq!(profile.context_window_tokens, 262144);
-        assert!(config.resolve_model(Some("missing"), None).is_err());
-        assert!(config.resolve_model(None, Some("override")).is_err());
+        assert!(config.resolve_model(Some("missing")).is_err());
+
         let bad = r#"{"models":{"services":{"s":{"base_url":"http://localhost/v1"}},"profiles":{"p":{"service":"s","model":"q","context_window_tokens":100,"max_output_tokens":80,"output_reserve_tokens":20,"compact_threshold_tokens":70}}}}"#;
         assert!(AppConfig::parse(bad).is_err());
     }
 
     #[test]
-    fn legacy_defaults_and_profile_configuration_fail_early() {
-        let legacy = AppConfig::parse("{}")
-            .unwrap()
-            .resolve_model(None, Some("custom-deepseek"))
-            .unwrap();
-        assert_eq!(legacy.model, "custom-deepseek");
-        assert_eq!(legacy.context_window_tokens, 1_000_000);
+    fn empty_selection_and_invalid_profiles_fail_early() {
+        assert!(AppConfig::parse("{}").unwrap().resolve_model(None).is_err());
         let example = include_str!("../config.example.json");
         for (from, to) in [
             ("\"chat_completions\"", "\"unknown_protocol\""),
@@ -440,7 +501,7 @@ mod tests {
         }
         let local = AppConfig::parse(example)
             .unwrap()
-            .resolve_model(Some("strata"), None)
+            .resolve_model(Some("strata"))
             .unwrap();
         assert!(local.validate_auth().is_ok());
         assert_eq!(
@@ -454,7 +515,7 @@ mod tests {
         let example = include_str!("../config.example.json");
         let config =
             AppConfig::parse(&example.replace("\"chat_completions\"", "\"responses\"")).unwrap();
-        let selected = config.resolve_model(Some("strata"), None).unwrap();
+        let selected = config.resolve_model(Some("strata")).unwrap();
         assert_eq!(
             selected.identity(),
             "strata · qwen3.8-flash-next-iq2_xs · responses"
@@ -464,8 +525,6 @@ mod tests {
         assert_eq!(main.protocol(), codebase_agent::ModelProtocol::Responses);
         assert_eq!(compact.protocol(), codebase_agent::ModelProtocol::Responses);
         assert_eq!(main, compact);
-        let legacy = AppConfig::legacy_model(None);
-        assert!(legacy.identity().ends_with("chat_completions"));
     }
 
     #[test]

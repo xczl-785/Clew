@@ -27,7 +27,7 @@ Question：需要通过代码证据回答的问题
 - `trace` 命令使用相同的执行契约，只输出操作者可见的结构化恢复事件、Agent TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
 - 两种视图都只能消费 store 已报告的实际恢复动作、Agent 已产生的结果和 Trace，不得自行推断修复动作或实现另一套生命周期与工具循环。
 - 当前不持久化 Trace；两个命令分别启动一次独立的真实 Provider 运行。Thread 领域事实可以跨进程恢复，`trace --resume` 会先展示本次 `open` 实际执行的恢复动作，再展示新 Session 的 Agent Trace，但不会重放旧 Session 的 Trace。
-- 正常`ask`和`trace`只组装真实模型服务；配置、默认选择和`--profile`及兼容DeepSeek选项以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准。确定性Model替身只用于测试，不是可选产品Provider。
+- 正常`ask`和`trace`只组装真实模型服务；配置、默认选择和`--profile`以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准。确定性Model替身只用于测试，不是可选产品Provider。
 
 ### Local observability interaction surface
 
@@ -48,13 +48,14 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
-- `Ctrl+Q` 只在没有运行中 Turn 时退出；`Ctrl+C` 可在运行中退出 TUI，不伪造取消终态，未完成的持久 Turn 下次打开时按中断恢复。TUI 不提供 Provider token 流、编辑器或 Shell；取消不改变自动压缩的事实所有权，TUI 只投影 Agent 已发布的状态。
+- `Ctrl+Q` 只在没有运行中 Turn 时退出；`Ctrl+C` 可在运行中退出 TUI，不伪造取消终态，未完成的持久 Turn 下次打开时按中断恢复。TUI不包含Provider token流、代码编辑器或Shell；模型管理仅可按显式操作打开应用配置的系统编辑器。取消不改变自动压缩的事实所有权，TUI只投影Agent已发布的状态。
 
 ### Managed TUI conversation shell
 
-应用在 CLI/TUI/恢复入口启动时读取进程当前目录的 `config.json`，不从 `--repo` 目标目录搜索。`tools.parallel_limit` 默认 2；`tools.execution_capacity` 默认 max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。文件缺失使用默认值；格式、未知字段、读取错误和非法数值明确失败。配置由应用层解析，核心 Agent 仅接收限制，不依赖文件格式；调度参数不暴露为命令行开关。每次进程启动读取一次，切换会话不重新加载，配置不写入持久 Thread。托管 TUI 在会话循环外持有共享执行域。
+应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`默认2；`tools.execution_capacity`默认max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管TUI在会话循环外持有共享执行域。
 
 - 无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
+- 模型管理、默认/当前分离、表单保存与坏配置修复遵循[模型服务契约](MODEL_SERVICE_CONTRACT.md)。没有模型或配置读取失败不要求先装配Agent；非交互入口不自动转入TUI。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
 - 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
 - `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。这些本地命令不进入模型 History。
 - 托管 TUI 输入以 `/` 开头时展示按前缀筛选的本地命令候选；方向键只改变候选选择，确认候选只填入命令，完整命令的提交才执行，补全操作本身不创建 Turn。

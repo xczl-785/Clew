@@ -1,35 +1,20 @@
-use std::env;
-use std::time::Duration;
+mod support;
 
-use codebase_agent::{
-    DeepSeekModel, DeepSeekModelConfig, HistoryEntry, Model, ModelRequest, ToolSpec,
-};
+use codebase_agent::{ConfiguredModel, HistoryEntry, Model, ModelRequest, ToolSpec};
 use serde_json::json;
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
-    let _ = dotenvy::from_filename(".env.local");
-    if env::var("DEEPSEEK_API_KEY")
-        .ok()
-        .is_none_or(|key| key.trim().is_empty())
-    {
-        return Err("DEEPSEEK_API_KEY is required".to_owned());
-    }
-    let model_name = env::var("DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-v4-flash".to_owned());
-    let config = DeepSeekModelConfig::new(
-        &model_name,
-        Duration::from_secs(15),
-        Duration::from_secs(300),
-    )
-    .map_err(|error| format!("invalid model configuration: {error:?}"))?;
-    let mut model = DeepSeekModel::new(config);
+    let config = support::configuration()?;
+    let model_name = config.model_name().to_owned();
+    let mut model = ConfiguredModel::new(config);
     let cases = calibration_cases();
     let mut absolute_percent_errors = Vec::new();
 
     for (name, request) in cases {
         let estimated = model
             .estimate_request_tokens(&request)
-            .ok_or_else(|| "DeepSeek estimator is unavailable".to_owned())?;
+            .ok_or_else(|| "Model estimator is unavailable".to_owned())?;
         let sample = model
             .sample_with_usage(request)
             .await

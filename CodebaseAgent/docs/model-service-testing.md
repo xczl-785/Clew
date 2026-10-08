@@ -2,6 +2,20 @@
 
 本文记录本地模型使用流程和真实验证；实现状态由[STATUS](STATUS.md)管理，字段见`config.example.json`，协议边界见[模型服务契约](MODEL_SERVICE_CONTRACT.md)。
 
+## 界面接入任意兼容服务
+
+在本工程目录运行`cargo cba tests\fixtures\repositories\rust-sample`，F4打开模型管理，`a`添加模型。填写显示名、API根地址、模型ID、实际上下文窗口及认证；DeepSeek、MiMo都走同一表单，不选择厂商专项模式。协议按服务文档选择，通常兼容聊天接口为`chat_completions`；模型ID与窗口按当前账号可用值填写。
+
+认证选择本机凭据并遮蔽输入API key，Windows将其保存在Credential Manager；JSON只存引用。也可选择环境认证并指定启动进程已有变量。已有服务可复用；F6展开高级项，按服务需要选择关闭思考参数。当前Responses固定关闭思考，Chat也未支持思考状态续接。Tab/↑↓移动、←→选择、Ctrl+S保存。
+
+返回列表后，`t`运行普通问答测试，`g`运行工具往返测试，两种结果分别判断。测试使用固定小问题和内置工具替身，不读取目标仓库、不写研究会话；最长45秒，Esc取消。取消仅终止本地等待，服务端是否停止未确认。结果过期须重新测试；未测试也允许使用。
+
+Enter使用所选模型，`s`设下次启动默认。保存、测试、使用、设默认是独立操作。之后Esc返回问题框，先问“只输出17乘23的结果”，再问“请读取src/main.rs和src/app.rs，说明调用关系并给出路径和行号”。默认设好后，下次只需`cargo cba <你的仓库路径>`。
+
+`e`编辑、`d`确认移除；`c`进入配置页，`o`打开同一JSON、`r`重载、`b`恢复备份、`n`确认新建空配置。默认文件为`$env:LOCALAPPDATA\CodebaseAgent\config.json`，`cargo run -- config path`查看路径；`--config`只选择另一份文件，不合并。界面保存直接写这份文件，手工保存有效JSON后列表自动刷新；当前运行参数有变化时须确认应用，同一Turn始终用原快照。文件改坏保留上次有效配置，修好后重载；表单冲突保留草稿。
+
+首次无模型、坏配置或缺凭据可留在界面修复，F1查看完整键位。下文保留Strata可重复样本，模型效果与终端手感由用户评价。
+
 ## 清理与准备
 
 “清理”分为三件独立的事：
@@ -24,7 +38,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
 
 ## 接入和最小测试
 
-启用模型示例配置前备份已有config.json；配置从启动目录读取，不从被分析仓库读取。密钥通过环境变量引用，不写入示例配置。主推理与自动压缩默认使用同一profile。
+启用模型示例前选择独立配置文件；默认用户级位置见[README](../README.md)。测试用`--config`明确指定，不从启动目录或被分析仓库搜索。密钥通过环境或本机凭据引用，不写入示例配置。主推理与自动压缩使用同一运行快照。
 
 使用`--profile`选择模型，F3查看身份，F4空闲时切换。使用项目目录的PowerShell，退出旧程序后先构建：
 
@@ -45,16 +59,15 @@ New-Item -ItemType Directory -Force tmp/manual-model-test | Out-Null
 Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/config.json
 $manualExe = (Resolve-Path target/debug/codebase-agent.exe).Path
 $manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
-Push-Location tmp/manual-model-test
-& $manualExe ask --profile strata --repo $manualRepo '只输出17乘23的结果。'
-& $manualExe trace --profile strata --repo $manualRepo '请实际读取src/main.rs和src/app.rs，说明main到配置加载的调用关系。'
-& $manualExe --profile strata --repo $manualRepo
-Pop-Location
+$manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
+& $manualExe ask --config $manualConfig --profile strata --repo $manualRepo '只输出17乘23的结果。'
+& $manualExe trace --config $manualConfig --profile strata --repo $manualRepo '请实际读取src/main.rs和src/app.rs，说明main到配置加载的调用关系。'
+& $manualExe --config $manualConfig --profile strata --repo $manualRepo
 ```
 
 最后一条进入托管TUI，F2查看工具事件，F3查看当前profile/模型与容量。`trace`只输出事件，不输出回答正文；`ask`只输出回答。每天使用自己的仓库时可改为其路径。
 
-原目录config.json若需要设置默认本地模型，先备份，再把`models.default_profile`改为`strata`；之后继续原启动方式。测试时可始终传`--profile`，无需覆盖默认选择。
+日常用户级配置若需要默认本地模型，可在列表按`s`，或把`models.default_profile`改为`strata`。独立文件始终传`--config`；测试可始终传`--profile`，无需覆盖日常默认选择。
 
 建议按顺序测试：
 
@@ -74,9 +87,9 @@ Pop-Location
 - 协议切换：同一本地模型在`strata`和`strata-responses`之间切换，验证应用的选择、历史与协议路径。
 - 模型切换：在已配置的另一模型profile与本地模型之间切换，验证真实模型身份。DeepSeek需要本机环境提供真实key；没有key时只验收明确认证错误及原选择不被破坏，不声称另一模型推理已通过。
 
-先完成一个Turn，记下当前模型和草稿，再按F4打开菜单（或提交`/models`、`/model`），方向键选择、Enter确认、Esc关闭；F4适合保留已经输入的多行草稿。窗口很小时用PgUp/PgDn滚动详情查看完整模型名/协议。缺少凭据的选项会说明原因，确认不会改变当前选择；同一profile确认是no-op。
+先完成一个Turn，记下当前模型和草稿，再按F4打开菜单（或提交`/models`、`/model`），方向键选择、Enter确认、Esc关闭；F4适合保留已经输入的多行草稿。窗口很小时用PgUp/PgDn滚动详情查看完整模型名/协议。缺少凭据的选项会说明原因，确认不会改变当前选择；同一profile且运行配置未变是no-op，配置变化则确认应用。
 
-选择`deepseek`测试其他模型；如果已有`.env.local`仅在工程根目录，隔离测试目录不会自动加载它。可在本次PowerShell进程设置DEEPSEEK_API_KEY，或临时复制`.env.local`到测试目录；不将密钥粘贴到聊天/日志，测试后删除该副本。仅本地测试不需要这些操作。
+选择新添加的DeepSeek或MiMo模型；在表单录入本机凭据，或在本次PowerShell进程设置所选环境变量。环境文件不由应用加载。不将密钥粘贴到聊天/日志；仅none认证的本地测试无需凭据。
 
 确认F3中的新身份与后续工具事件；再次按F4选择`strata`，继续问答，确认主推理和自动压缩一并回到本地。选择在当前进程保留，切换会话不重置；重启仍按配置默认值/--profile。活动Turn内不可切换，先Esc取消并等空闲。显式`tui`命令不提供热切换，日常无子命令的托管入口支持菜单；显式入口改用--profile重启。
 
@@ -84,7 +97,7 @@ Pop-Location
 
 退出程序，恢复测试前备份的config.json或选回原默认profile；仅删除明确的测试会话/临时输出。若不再使用本地模型，可运行Strata停止脚本释放资源。任何自动清理脚本都应限定到本轮创建的路径，不递归删除模型安装目录或用户会话根目录。
 
-隔离目录的恢复只需退出该程序、回到原工程目录启动；原config.json没有被修改。若复制过凭据，先执行`Remove-Item -LiteralPath tmp/manual-model-test/.env.local`删除明确的副本。其余临时配置可保留便于复测；模型权重与原会话均不应删除。
+独立测试结束后退出程序，以日常用户级配置启动（或明确选择原`--config`）；日常配置没有被修改。其余临时配置可保留便于复测；模型权重与原会话均不应删除。
 
 ## 已取得的真实服务证据
 

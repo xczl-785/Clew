@@ -74,11 +74,11 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ### CV-004: CLI exposes only the real provider
 
-正常 `ask`、`trace` 和 `tui` 只使用 DeepSeek；`--provider deepseek` 可显式声明，省略时也默认 DeepSeek。`scripted` 不是可选 Provider，确定性 Model 替身只存在于测试支持代码。
+正常 `ask`、`trace` 和 `tui` 使用配置中的真实模型服务，按默认profile或`--profile`选择；没有有效选择时明确报错，托管日常入口可进入管理修复。模型来源与协议由[model-services](model-services.md)拥有，确定性 Model 替身只存在于测试支持代码。
 
 **Evidence**:
 - implementation: `src/main.rs` — `CliArguments::parse`, `run`
-- tests: `src/main.rs` — `defaults_to_deepseek_without_requiring_a_provider_flag`, `rejects_scripted_as_a_cli_provider`; `tests/cli_views.rs` — `ask_defaults_to_the_real_provider_and_reports_missing_credentials`, `scripted_is_not_an_available_cli_provider`
+- tests: `src/app_config.rs` — 配置选择校验；`tests/cli_views.rs` — 单来源、默认缺失及managed修复入口
 
 ### CV-005: Operator errors expose safe reasons only
 

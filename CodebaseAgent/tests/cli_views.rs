@@ -8,6 +8,121 @@ use serde_json::Value;
 const QUESTION: &str = "这个程序的可执行入口在哪里？";
 
 #[test]
+fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_startup() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("cli-repair-shell-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let config = root.join("broken.json");
+    fs::write(&config, b"broken configuration").unwrap();
+    // An invalid binding deliberately stops before terminal initialization, after the repaired
+    // configuration lifecycle has handed control to the managed shell.
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["--config"])
+        .arg(&config)
+        .args(["--repo", "a-repository-that-does-not-exist"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("repository binding failed")
+    );
+    assert_eq!(fs::read(config).unwrap(), b"broken configuration");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn managed_unreadable_configuration_also_reaches_the_repair_shell() {
+    let path = std::env::temp_dir(); // A directory is an actual, portable read error.
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .arg("--config")
+        .arg(path)
+        .args(["--repo", "a-repository-that-does-not-exist"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("repository binding failed")
+    );
+}
+
+#[test]
+fn configured_models_without_default_do_not_fall_back_to_a_cloud_service() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "cli-no-default-{}-{stamp}.json",
+        std::process::id()
+    ));
+    let text =
+        include_str!("../config.example.json").replace("\"default_profile\": \"deepseek\",", "");
+    fs::write(&path, text).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["ask", "--config"])
+        .arg(&path)
+        .args(["--repo", "missing", "question"])
+        .env("DEEPSEEK_API_KEY", " ")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("no default model configured")
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("cli-single-config-{}-{unique}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.json"), "broken cwd config").unwrap();
+    let selected = root.join("selected.json");
+    fs::write(&selected, "broken selected config").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .current_dir(&root)
+        .args(["ask", "--config"])
+        .arg(&selected)
+        .args(["--repo", "missing", "question"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("invalid application config")
+    );
+    assert_eq!(
+        fs::read_to_string(&selected).unwrap(),
+        "broken selected config"
+    );
+    fs::write(&selected, "{}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .current_dir(&root)
+        .args(["ask", "--config"])
+        .arg(&selected)
+        .args(["--profile", "missing", "--repo", "missing", "question"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "unknown model profile: missing"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn unknown_profile_is_rejected_before_repository_or_thread_access() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -40,6 +155,22 @@ fn unknown_profile_is_rejected_before_repository_or_thread_access() {
         vec!["tui", "--profile", "missing", "--repo", "nonexistent"],
         vec!["--profile", "missing"],
     ] {
+        let mut arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
+        let index = if arguments
+            .first()
+            .is_some_and(|value| !value.starts_with("--"))
+        {
+            1
+        } else {
+            0
+        };
+        arguments.splice(
+            index..index,
+            [
+                "--config".to_owned(),
+                root.join("config.json").display().to_string(),
+            ],
+        );
         let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
             .current_dir(&root)
             .args(arguments)
@@ -74,8 +205,16 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
         vec!["ask", "--repo", "missing", "question"],
         vec!["trace", "--resume", "missing", "question"],
         vec!["tui", "--repo", "missing"],
-        vec![],
     ] {
+        let mut arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
+        let index = if arguments.is_empty() { 0 } else { 1 };
+        arguments.splice(
+            index..index,
+            [
+                "--config".to_owned(),
+                root.join("config.json").display().to_string(),
+            ],
+        );
         let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
             .current_dir(&root)
             .args(arguments)
@@ -87,7 +226,7 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
         assert!(
             String::from_utf8(output.stderr)
                 .unwrap()
-                .contains("invalid application config config.json")
+                .contains("invalid application config")
         );
     }
     fs::remove_file(root.join("config.json")).unwrap();
@@ -100,6 +239,7 @@ fn run(arguments: &[&str]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
     command
         .args(arguments)
+        .args(["--config", "test-config-that-does-not-exist.json"])
         .args(["--repo"])
         .arg(repository)
         .arg(QUESTION)
@@ -109,26 +249,26 @@ fn run(arguments: &[&str]) -> std::process::Output {
 }
 
 #[test]
-fn ask_defaults_to_the_real_provider_and_reports_missing_credentials() {
+fn empty_configuration_requires_native_model_selection() {
     let output = run(&["ask"]);
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "DEEPSEEK_API_KEY is required for the DeepSeek provider"
+        "no default model configured; select --profile or add/set a default in model management"
     );
 }
 
 #[test]
-fn scripted_is_not_an_available_cli_provider() {
+fn removed_vendor_switch_is_not_a_cli_entry() {
     let output = run(&["ask", "--provider", "scripted"]);
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "provider must be deepseek"
+        "unknown option: --provider"
     );
 }
 
@@ -175,7 +315,9 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     );
 
     let resume = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["ask", "--resume"])
+        .args(["ask", "--config"])
+        .arg(state_root.join("missing-config.json"))
+        .arg("--resume")
         .arg(&state)
         .arg(QUESTION)
         .env("DEEPSEEK_API_KEY", " ")
@@ -185,7 +327,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     assert!(resume.stdout.is_empty());
     assert_eq!(
         String::from_utf8(resume.stderr).unwrap().trim(),
-        "DEEPSEEK_API_KEY is required for the DeepSeek provider"
+        "no default model configured; select --profile or add/set a default in model management"
     );
 
     fs::remove_dir_all(state_root).unwrap();

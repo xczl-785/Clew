@@ -88,7 +88,15 @@
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
-应用层`app_config`拥有服务/profile配置的加载、选择与校验；组合入口把已解析profile交给主模型、压缩模型和TUI身份投影。`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。Chat路径修复锁定SDK同帧多工具丢失；Responses路径以完整completed output为权威，检查增量一致性并拒绝不完整终态，避免SDK部分增量覆盖完整工具批次。这些适配器只拥有传输和协议聚合，不拥有执行、重试或历史真相，也不引入远端会话状态。`DeepSeekModel`公开兼容入口保留既有SDK实现，应用入口统一使用配置模型。认证、容量和协议选择规则见模型服务契约。
+应用层`app_config`拥有可序列化服务/profile文档、选择与校验；`config_store`拥有唯一选定文件的读取版本、跨实例写锁、提交和备份恢复。`credentials`是认证存取边界，Windows实现直接复用Credential Manager；环境来源与本机引用独立，不定义厂商流程。新密钥提交由配置所有者协调，失败仅清理新引用，不覆盖旧密钥。配置所有者不持有Agent或Thread，界面通过应用命令编辑同一文档。
+
+`model_management`拥有管理命令、文件接受状态、表单版本检查和服务影响校验；当前选择字段仅是组合入口发布的投影，删除返回停止效果而不直接切换Agent。`tui/model_management`拥有表单输入、遮蔽、焦点、滚动、未保存与共享修改确认；调用应用命令，不直接写文件或调用凭据设施。管理覆盖在原TUI运行界面内，普通保存/设默认不释放Session；缺配置或坏配置可用独立于Agent的修复界面。模型使用/停止由组合入口处理，历史与共享执行域仍由既有所有者拥有。
+
+`model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。一次解析的认证和配置克隆给主推理与压缩实例，整个Turn保持同一快照；恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
+
+`model_probe`以正式配置模型、固定问题与有界工具替身运行独立验证，不绑定仓库或持久化研究Thread；取消与Turn结束仍复用Agent。`model_management`持有一个进行中的验证任务和进程内结果，核对文件版本与认证快照后投影两类结果；不将测试状态写入配置或改变当前模型。
+
+`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。Chat路径修复锁定SDK同帧多工具丢失；Responses路径以完整completed output为权威，检查增量一致性并拒绝不完整终态，避免SDK部分增量覆盖完整工具批次。这些适配器只拥有传输和协议聚合，不拥有执行、重试或历史真相，也不引入远端会话状态。应用和诊断示例统一使用配置模型，不保留厂商专用包装。认证、容量和协议选择规则见模型服务契约。
 
 确定性 Model 替身属于 `tests/support/` 的测试设施，通过公开 `Model` 契约驱动离线回归；它不由 `src/model/`、公开库导出或生产 composition root 拥有。
 

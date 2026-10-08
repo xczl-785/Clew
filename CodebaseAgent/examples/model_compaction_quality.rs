@@ -1,9 +1,6 @@
-use std::env;
-use std::time::Duration;
+mod support;
 
-use codebase_agent::{
-    Compactor, DeepSeekModel, DeepSeekModelConfig, HistoryEntry, ModelCompactor, ModelRequest,
-};
+use codebase_agent::{Compactor, ConfiguredModel, HistoryEntry, ModelCompactor, ModelRequest};
 use serde_json::json;
 
 const REQUIRED_FACTS: &[&str] = &[
@@ -17,21 +14,9 @@ const REQUIRED_FACTS: &[&str] = &[
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
-    let _ = dotenvy::from_filename(".env.local");
-    if env::var("DEEPSEEK_API_KEY")
-        .ok()
-        .is_none_or(|key| key.trim().is_empty())
-    {
-        return Err("DEEPSEEK_API_KEY is required".to_owned());
-    }
-    let model_name = env::var("DEEPSEEK_MODEL").unwrap_or_else(|_| "deepseek-v4-flash".to_owned());
-    let config = DeepSeekModelConfig::new(
-        &model_name,
-        Duration::from_secs(15),
-        Duration::from_secs(300),
-    )
-    .map_err(|error| format!("invalid model configuration: {error:?}"))?;
-    let mut compactor = ModelCompactor::new(DeepSeekModel::new(config));
+    let config = support::configuration()?;
+    let model_name = config.model_name().to_owned();
+    let mut compactor = ModelCompactor::new(ConfiguredModel::new(config));
     let request = benchmark_request();
     let summary = compactor
         .compact(&request)

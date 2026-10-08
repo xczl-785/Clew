@@ -46,6 +46,7 @@ mod theme {
 
 mod conversation;
 mod markdown;
+mod model_management;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
@@ -142,17 +143,31 @@ pub enum TuiOutcome {
     StartConversation(String),
     SwitchConversation(PathBuf),
     SwitchModel(String),
+    ApplyModel {
+        profile: String,
+        version: crate::config_store::ConfigVersion,
+    },
+    StopModel,
 }
 
 pub struct ManagedTuiContext {
     pub catalog: ConversationCatalog,
     pub current_path: Option<PathBuf>,
+    pub model_management: Option<Arc<Mutex<crate::model_management::ModelManagement>>>,
 }
 
 #[derive(Default)]
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
+}
+
+impl TuiPreferences {
+    pub fn restore_draft(&mut self, question: String) {
+        if let Some(state) = self.model_switch_view.as_mut() {
+            state.input = question.into();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -273,8 +288,12 @@ where
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = managed.is_some();
+    state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let active_cancellation = Arc::new(Mutex::new(None));
     let mut input = EventReader::new(active_cancellation.clone());
+    let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
+    configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    refresh_configuration(&mut state, managed, false);
 
     loop {
         terminal
@@ -283,13 +302,13 @@ where
         let action = if let Some(question) = initial_question.take() {
             UiAction::Submit(question)
         } else {
-            let event = input
-                .events
-                .next()
-                .await
-                .ok_or_else(|| "terminal event stream closed".to_owned())?
-                .map_err(|error| format!("terminal input failed: {error}"))?;
-            state.handle_event_with_preferences(event, preferences)
+            tokio::select! {
+                event = input.events.next() => {
+                    let event = event.ok_or_else(|| "terminal event stream closed".to_owned())?.map_err(|error| format!("terminal input failed: {error}"))?;
+                    state.handle_event_with_preferences(event, preferences)
+                }
+                _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); UiAction::Continue }
+            }
         };
         match action {
             UiAction::Continue => {}
@@ -301,6 +320,17 @@ where
             UiAction::SwitchModel(profile) => {
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
+            }
+            UiAction::ApplyModel { profile, version } => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::ApplyModel { profile, version });
+            }
+            UiAction::OpenManagement => open_management(&mut state, managed),
+            UiAction::Management(command) => {
+                if execute_management(&mut state, managed, command) {
+                    preferences.model_switch_view = Some(Box::new(state));
+                    return Ok(TuiOutcome::StopModel);
+                }
             }
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
             UiAction::DeleteConversation(path) => {
@@ -318,6 +348,17 @@ where
                 }
             }
             UiAction::Submit(question) => {
+                if let Some(controller) =
+                    managed.and_then(|context| context.model_management.as_ref())
+                {
+                    let mut controller = controller.lock().unwrap();
+                    controller.poll();
+                    if let Err(error) = controller.can_submit() {
+                        state.input = question.into();
+                        state.status = error;
+                        continue;
+                    }
+                }
                 state.begin_turn(question.clone());
                 let cancellation = TurnCancellation::new();
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
@@ -331,6 +372,7 @@ where
                         .draw(|frame| draw(frame, &mut state))
                         .map_err(|error| format!("terminal draw failed: {error}"))?;
                     tokio::select! {
+                        _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
                                 state.observe(observation);
@@ -354,6 +396,7 @@ where
                                 state.observe(observation);
                             }
                             state.finish_turn(result);
+                            refresh_configuration(&mut state, managed, false);
                             break;
                         }
                     }
@@ -435,26 +478,43 @@ async fn run_blank_loop(
 ) -> Result<TuiOutcome, String> {
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = true;
+    state.management_available = managed.model_management.is_some();
     let mut events = EventStream::new();
+    let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
+    configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    refresh_configuration(&mut state, Some(managed), false);
     loop {
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
-        let event = events
-            .next()
-            .await
-            .ok_or_else(|| "terminal event stream closed".to_owned())?
-            .map_err(|error| format!("terminal input failed: {error}"))?;
+        let event = tokio::select! {
+            event = events.next() => event.ok_or_else(|| "terminal event stream closed".to_owned())?.map_err(|error| format!("terminal input failed: {error}"))?,
+            _ = configuration_tick.tick() => { refresh_configuration(&mut state, Some(managed), true); continue; }
+        };
         match state.handle_event_with_preferences(event, preferences) {
             UiAction::Continue | UiAction::NewConversation => {}
             UiAction::Exit => return Ok(TuiOutcome::Exit),
-            UiAction::Submit(question) => return Ok(TuiOutcome::StartConversation(question)),
+            UiAction::Submit(question) => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::StartConversation(question));
+            }
             UiAction::SwitchConversation(path) => {
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
+            }
+            UiAction::ApplyModel { profile, version } => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::ApplyModel { profile, version });
+            }
+            UiAction::OpenManagement => open_management(&mut state, Some(managed)),
+            UiAction::Management(command) => {
+                if execute_management(&mut state, Some(managed), command) {
+                    preferences.model_switch_view = Some(Box::new(state));
+                    return Ok(TuiOutcome::StopModel);
+                }
             }
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
             UiAction::DeleteConversation(path) => match managed.catalog.delete(&path, None) {
@@ -466,6 +526,78 @@ async fn run_blank_loop(
             },
         }
     }
+}
+
+fn open_management(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
+    if let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) {
+        state.management = Some(model_management::ManagementState::new(
+            controller.lock().unwrap().view(),
+        ));
+        state.models = None;
+        state.sessions = None;
+    }
+}
+
+fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContext>, poll: bool) {
+    let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
+        return;
+    };
+    let mut controller = controller.lock().unwrap();
+    let changed = poll && controller.poll();
+    let view = controller.view();
+    state.model_identity = view
+        .current_identity
+        .clone()
+        .unwrap_or_else(|| "未选择模型".to_owned());
+    state.configuration_notice = if let Some(error) = &view.session_error {
+        Some(format!("恢复失败：{error}"))
+    } else if view.current_invalid {
+        Some("当前模型配置已移除；本轮不变，下一问题需F4选择/修复".to_owned())
+    } else if let Some(error) = &view.file_error {
+        Some(format!("配置文件未接受；旧设置保留：{error}"))
+    } else if view
+        .rows
+        .iter()
+        .any(|row| row.current && row.pending_update)
+    {
+        Some(
+            if state.running {
+                "配置更新待应用；本轮全部Step保持原快照，空闲后F4确认"
+            } else {
+                "配置更新待应用；F4选择当前模型并确认"
+            }
+            .to_owned(),
+        )
+    } else if view.restart_required {
+        Some("工具调度设置已修改，需重启生效；当前执行域保持".to_owned())
+    } else if changed && state.running {
+        Some("配置列表已更新；本轮保持原快照".to_owned())
+    } else {
+        None
+    };
+    if let Some(overlay) = state.management.as_mut() {
+        overlay.refresh(view);
+    }
+}
+
+fn execute_management(
+    state: &mut TuiState,
+    managed: Option<&ManagedTuiContext>,
+    command: crate::model_management::Command,
+) -> bool {
+    let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
+        return false;
+    };
+    let Some(overlay) = state.management.as_mut() else {
+        return false;
+    };
+    let mut controller = controller.lock().unwrap();
+    let result = controller.execute_at(command, &overlay.view.version);
+    let stopped = matches!(result, Ok(crate::model_management::Effect::Stopped));
+    overlay.receive(controller.view(), result);
+    drop(controller);
+    refresh_configuration(state, managed, false);
+    stopped
 }
 
 fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
@@ -643,6 +775,12 @@ enum UiAction {
     NewConversation,
     SwitchConversation(PathBuf),
     SwitchModel(String),
+    ApplyModel {
+        profile: String,
+        version: crate::config_store::ConfigVersion,
+    },
+    OpenManagement,
+    Management(crate::model_management::Command),
     DeleteConversation(PathBuf),
     Exit,
 }
@@ -1136,6 +1274,8 @@ struct TuiState {
     model_identity: String,
     model_profiles: Vec<ModelListItem>,
     models: Option<ModelPopup>,
+    management: Option<model_management::ManagementState>,
+    management_available: bool,
     input: InputEditor,
     conversation: Conversation,
     active_answer: Option<usize>,
@@ -1150,6 +1290,7 @@ struct TuiState {
     detail_scroll: ScrollViewport,
     regions: TuiRegions,
     status: String,
+    configuration_notice: Option<String>,
     sessions: Option<SessionPopup>,
     managed_commands: bool,
     slash_selection: usize,
@@ -1187,10 +1328,12 @@ impl TuiState {
             state.model_profiles = fresh.model_profiles;
             state.context_gauge = fresh.context_gauge;
             state.status = fresh.status;
+            state.configuration_notice = fresh.configuration_notice;
             state.running = false;
             state.activity = RunActivity::default();
             state.active_answer = None;
             state.models = None;
+            state.management = None;
             state.sessions = None;
             state.scroll_drag = None;
         }
@@ -1343,6 +1486,8 @@ impl TuiState {
             model_identity: metadata.model_identity,
             model_profiles: metadata.model_profiles,
             models: None,
+            management: None,
+            management_available: false,
             input: InputEditor::default(),
             conversation,
             active_answer: None,
@@ -1359,6 +1504,7 @@ impl TuiState {
             status: metadata
                 .initial_status
                 .unwrap_or_else(|| "ready".to_owned()),
+            configuration_notice: None,
             sessions: None,
             managed_commands: false,
             slash_selection: 0,
@@ -1415,6 +1561,20 @@ impl TuiState {
             return UiAction::Continue;
         }
         self.scroll_drag = None;
+        if let Some(management) = self.management.as_mut() {
+            return match management.handle_key(key) {
+                model_management::Action::Continue => UiAction::Continue,
+                model_management::Action::Close => {
+                    self.management = None;
+                    UiAction::Continue
+                }
+                model_management::Action::Exit => UiAction::Exit,
+                model_management::Action::Use(profile, version) => {
+                    UiAction::ApplyModel { profile, version }
+                }
+                model_management::Action::Command(command) => UiAction::Management(command),
+            };
+        }
         if is_exit_key(key) {
             return UiAction::Exit;
         }
@@ -1681,6 +1841,10 @@ impl TuiState {
 
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
+            Event::Paste(text) if self.management.is_some() => {
+                self.management.as_mut().unwrap().paste(&text);
+                UiAction::Continue
+            }
             Event::Paste(text)
                 if !self.running
                     && self.sessions.is_none()
@@ -1705,6 +1869,9 @@ impl TuiState {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.management.is_some() {
+            return;
+        }
         if self.models.is_some() {
             match mouse.kind {
                 MouseEventKind::ScrollUp => {
@@ -1917,6 +2084,8 @@ impl TuiState {
             self.status = "运行中无法切换模型；Esc 取消后再试".to_owned();
         } else if !self.managed_commands {
             self.status = "模型选择仅支持托管 TUI；使用 --profile 启动指定模型".to_owned();
+        } else if self.management_available {
+            return UiAction::OpenManagement;
         } else {
             self.sessions = None;
             self.models = Some(ModelPopup {
@@ -2437,6 +2606,10 @@ fn help_height(terminal_height: u16) -> u16 {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    if let Some(management) = state.management.as_mut() {
+        management.draw(frame);
+        return;
+    }
     state.input_region = Rect::default();
     state.observation_toggle = Rect::default();
     state.observation_auto = Rect::default();
@@ -2478,7 +2651,9 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     state.input_region = sections[3];
     draw_input(frame, sections[3], state);
     draw_help(frame, sections[4], state);
-    if state.models.is_some() {
+    if let Some(management) = state.management.as_mut() {
+        management.draw(frame);
+    } else if state.models.is_some() {
         draw_models(frame, state);
     } else if state.sessions.is_some() {
         draw_sessions(frame, state);
@@ -2832,18 +3007,30 @@ fn metadata_text(state: &TuiState) -> String {
         .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
     let guidance = context_guidance(state.context_gauge).unwrap_or("");
     format!(
-        "运行状态: {}\nRepository: {}\nModel: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
+        "运行状态: {}\nRepository: {}\nModel: {}\n配置状态: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
         if state.shows_activity() {
             state.activity.label()
         } else {
             state.status.clone()
         },
         state.repository_root,
-        state.model_identity
+        state.model_identity,
+        state
+            .configuration_notice
+            .as_deref()
+            .unwrap_or("当前快照有效")
     )
 }
 
 fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
+    if area.height >= 2
+        && let Some(notice) = &state.configuration_notice
+    {
+        frame.render_widget(
+            Paragraph::new(notice.as_str()).style(Style::default().fg(theme::WARNING)),
+            Rect::new(area.x + 2, area.y, area.width.saturating_sub(4), 1),
+        );
+    }
     let context_budget = area.width.saturating_sub(21);
     let text_y = area.bottom().saturating_sub(1);
     let color =
@@ -4048,6 +4235,32 @@ mod tests {
 
     fn state() -> TuiState {
         TuiState::new(metadata())
+    }
+
+    #[test]
+    fn rejected_blank_question_restores_only_the_editor_draft_and_management_preserves_it() {
+        let mut state = state();
+        let prior_messages = state.conversation.messages.len();
+        state.input = "尚未发送的中文问题".to_owned().into();
+        let question = match state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)) {
+            UiAction::Submit(question) => question,
+            _ => panic!("ordinary question should submit"),
+        };
+        let mut preferences = super::TuiPreferences {
+            model_switch_view: Some(Box::new(state)),
+            ..Default::default()
+        };
+        preferences.restore_draft(question);
+        let mut state = TuiState::with_preferences(metadata(), &mut preferences);
+        assert_eq!(state.input.text, "尚未发送的中文问题");
+        assert_eq!(state.conversation.messages.len(), prior_messages);
+        state.managed_commands = true;
+        state.management_available = true;
+        assert!(matches!(state.open_models(), UiAction::OpenManagement));
+        assert_eq!(state.input.text, "尚未发送的中文问题");
+        state.running = true;
+        assert!(matches!(state.open_models(), UiAction::Continue));
+        assert!(state.status.contains("运行中"));
     }
 
     #[test]
