@@ -47,6 +47,8 @@ mod theme {
 mod conversation;
 mod markdown;
 mod model_management;
+mod model_selector;
+mod service_configuration;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
@@ -148,6 +150,7 @@ pub enum TuiOutcome {
         version: crate::config_store::ConfigVersion,
     },
     StopModel,
+    SelectModel(crate::model_management::ModelChoice),
 }
 
 pub struct ManagedTuiContext {
@@ -160,9 +163,21 @@ pub struct ManagedTuiContext {
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
+    selection_failure: Option<(crate::model_management::ModelChoice, String)>,
 }
 
 impl TuiPreferences {
+    pub fn selection_failed(
+        &mut self,
+        choice: crate::model_management::ModelChoice,
+        error: String,
+    ) {
+        self.selection_failure = Some((choice, error));
+    }
+    pub fn new_selection_conversation(&mut self) {
+        self.model_switch_view = None;
+        self.selection_failure = None;
+    }
     pub fn restore_draft(&mut self, question: String) {
         if let Some(state) = self.model_switch_view.as_mut() {
             state.input = question.into();
@@ -181,6 +196,7 @@ impl SlashCommand {
         match self.name {
             "/new" | "/clear" => "/new",
             "/models" | "/model" => "/models",
+            "/configure" => "/configure",
             _ => "/sessions",
         }
     }
@@ -222,6 +238,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/model",
         description: "同 /models · 选择模型配置",
+    },
+    SlashCommand {
+        name: "/configure",
+        description: "配置接入 · 发现模型 · 测试与启动默认",
     },
 ];
 
@@ -325,7 +345,12 @@ where
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::ApplyModel { profile, version });
             }
+            UiAction::SelectModel(choice) => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::SelectModel(choice));
+            }
             UiAction::OpenManagement => open_management(&mut state, managed),
+            UiAction::OpenConfiguration => open_configuration(&mut state, managed),
             UiAction::Management(command) => {
                 if execute_management(&mut state, managed, command) {
                     preferences.model_switch_view = Some(Box::new(state));
@@ -509,7 +534,12 @@ async fn run_blank_loop(
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::ApplyModel { profile, version });
             }
+            UiAction::SelectModel(choice) => {
+                preferences.model_switch_view = Some(Box::new(state));
+                return Ok(TuiOutcome::SelectModel(choice));
+            }
             UiAction::OpenManagement => open_management(&mut state, Some(managed)),
+            UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
             UiAction::Management(command) => {
                 if execute_management(&mut state, Some(managed), command) {
                     preferences.model_switch_view = Some(Box::new(state));
@@ -528,9 +558,19 @@ async fn run_blank_loop(
     }
 }
 
+fn open_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
+    if let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) {
+        state.management = Some(model_management::ManagementState::configuration(
+            controller.lock().unwrap().view(),
+        ));
+        state.models = None;
+        state.sessions = None;
+    }
+}
+
 fn open_management(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     if let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) {
-        state.management = Some(model_management::ManagementState::new(
+        state.management = Some(model_management::ManagementState::selection(
             controller.lock().unwrap().view(),
         ));
         state.models = None;
@@ -595,6 +635,10 @@ fn execute_management(
     let result = controller.execute_at(command, &overlay.view.version);
     let stopped = matches!(result, Ok(crate::model_management::Effect::Stopped));
     overlay.receive(controller.view(), result);
+    if let Some(command) = overlay.take_command() {
+        let result = controller.execute_at(command, &overlay.view.version);
+        overlay.receive(controller.view(), result);
+    }
     drop(controller);
     refresh_configuration(state, managed, false);
     stopped
@@ -780,7 +824,9 @@ enum UiAction {
         version: crate::config_store::ConfigVersion,
     },
     OpenManagement,
+    OpenConfiguration,
     Management(crate::model_management::Command),
+    SelectModel(crate::model_management::ModelChoice),
     DeleteConversation(PathBuf),
     Exit,
 }
@@ -1333,7 +1379,13 @@ impl TuiState {
             state.activity = RunActivity::default();
             state.active_answer = None;
             state.models = None;
-            state.management = None;
+            if let Some((choice, error)) = preferences.selection_failure.take() {
+                if let Some(overlay) = &mut state.management {
+                    overlay.selection_failed(choice, error);
+                }
+            } else {
+                state.management = None;
+            }
             state.sessions = None;
             state.scroll_drag = None;
         }
@@ -1573,6 +1625,7 @@ impl TuiState {
                     UiAction::ApplyModel { profile, version }
                 }
                 model_management::Action::Command(command) => UiAction::Management(command),
+                model_management::Action::Select(choice) => UiAction::SelectModel(choice),
             };
         }
         if is_exit_key(key) {
@@ -1713,6 +1766,14 @@ impl TuiState {
                         }
                         match question.as_str() {
                             "/models" | "/model" => self.open_models(),
+                            "/configure" if self.managed_commands => {
+                                if self.running {
+                                    self.status = "运行中无法配置接入；结束或取消后再试".to_owned();
+                                    UiAction::Continue
+                                } else {
+                                    UiAction::OpenConfiguration
+                                }
+                            }
                             "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
                                 if self.managed_commands {
                                     UiAction::OpenSessions
@@ -7344,7 +7405,7 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions", "/new", "/models"]
+            vec!["/sessions", "/new", "/models", "/configure"]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
             state.input = alias.to_owned().into();

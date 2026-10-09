@@ -57,9 +57,9 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`默认2；`tools.execution_capacity`默认max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管TUI在会话循环外持有共享执行域。
 
 - 无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
-- 模型管理、SDK/自定义接入、默认/当前分离、表单保存与坏配置修复遵循[模型服务契约](MODEL_SERVICE_CONTRACT.md)。普通表单选择接入类型，列表和当前身份区分实际方式，共用原切换与验证流程。没有模型或配置读取失败不要求先装配Agent；非交互入口不自动转入TUI。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
+- 模型管理、SDK/自定义接入、默认/当前分离、表单保存与坏配置修复遵循[模型服务契约](MODEL_SERVICE_CONTRACT.md)。F4或`/models`为日常选择器，按接入名称分组、搜索，模型→实际思考→Enter直接回对话，不另弹普通切换确认；Esc逐级返回保持旧选择。`/configure`或选择器F2为接入方式→名称/认证/地址→目录→可见模型→完成的配置流程，完成回原选择器。列表和当前身份区分实际方式，目录来源、已配状态与实际测试结果分别显示。没有模型或配置读取失败不要求先装配Agent；非交互入口不自动转入TUI。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
 - 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
-- `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。这些本地命令不进入模型 History。
+- `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。`/models`、`/model`及`/configure`也为本地命令，不进入模型History。
 - 托管 TUI 输入以 `/` 开头时展示按前缀筛选的本地命令候选；方向键只改变候选选择，确认候选只填入命令，完整命令的提交才执行，补全操作本身不创建 Turn。
 - 新空白态只在首个普通问题提交前校验 Provider 并创建持久 Thread。会话切换只在 idle 时发生：先结束旧 TUI 并释放旧 store 锁，再恢复目标 Thread，且必须生成新的 SessionId。
 - 会话删除需要二次确认；当前活跃 Thread 和其他进程实际持锁的 Thread 必须拒绝删除。损坏日志作为不可恢复条目隔离显示，但可在取得独占协调锁后确认删除。

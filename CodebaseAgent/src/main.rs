@@ -18,6 +18,7 @@ mod credentials;
 #[cfg(test)]
 mod live_reasoning_tests;
 mod model_capabilities;
+mod model_catalog;
 mod model_management;
 mod model_probe;
 mod model_runtime;
@@ -374,6 +375,29 @@ async fn run_managed_tui(
                     Err(error) => {
                         preferences.restore_draft(question);
                         initial_status = Some(format!("问题尚未发送：{error}；F4管理模型"));
+                    }
+                }
+            }
+            tui::TuiOutcome::SelectModel(choice) => {
+                let candidate = management.lock().unwrap().resolve_choice(&choice);
+                let result = if choice.new_thread {
+                    runtime.choose_new_conversation(candidate)
+                } else {
+                    runtime.choose(&factory, candidate)
+                };
+                match result {
+                    Ok(()) => {
+                        if choice.new_thread {
+                            preferences.new_selection_conversation();
+                        }
+                        initial_status = Some(format!(
+                            "当前工作模型：{}",
+                            runtime.current().unwrap().identity()
+                        ));
+                    }
+                    Err(error) => {
+                        preferences.selection_failed(choice, error.clone());
+                        initial_status = Some(error);
                     }
                 }
             }

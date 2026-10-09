@@ -6,9 +6,9 @@
 - **name**: 可配置模型服务
 - **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，共用测试和同会话切换。
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
-- **entry_points**: F4、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
+- **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-09（Chat思考策略、状态续接、能力作用域及界面专项通过；全套349项通过、5显式忽略；MiMo Token Plan思考工具与恢复真实通过，DeepSeek元数据未发请求）
+- **last_verified**: 2026-10-09（日常选择器/接入向导/目录补全；全套356通过、5显式忽略，fmt/all-targets Clippy/build通过。本轮无云请求；以前真实思考样本另见人工测试记录）
 
 ## Current Rules
 
@@ -40,7 +40,7 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 
 ### MS-003: 托管TUI空闲切换模型
 
-通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新须确认。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
+通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在成功发布当前后记忆，不改启动默认。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
 **Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
@@ -55,6 +55,12 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。同方言SDK/custom可切换，不兼容或缺失旧状态的历史拒绝应用；Responses开启仍拒绝。DeepSeek能力读取为有界GET，结果按模型、端点、协议、类型及认证绑定，来源与文档回退明确区分。
 
 **Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、方言与旧历史拒绝、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据、GET认证、取消与期限；`src/model_management.rs::tests::capability_failures_keep_valid_metadata_but_changed_credentials_and_versions_reject_late_results`；`src/tui/model_management.rs::tests::reasoning_controls_offer_only_supported_levels_and_preserve_explicit_drafts`。全套及云端结果另见STATUS与人工测试记录。
+
+### MS-008: 独立接入配置与目录补全
+
+`/configure`或选择器F2进入按接入管理的向导，无需完整profile即可按端点获取目录。rich字段采用实际值，id-only不造窗口；首次选择模型补全必要容量，目录缺项保留已配模型。已配置、当前/启动默认与实际问答/工具结果独立显示；profile可见性提交回原选择器。
+
+**Evidence**: `model_catalog::tests` — rich/id-only解析、真实本机GET路径及认证；`model_management::tests::catalog_failure_keeps_cache_and_cancellation_key_endpoint_version_reject_late_results`；`working_thinking_is_committed_only_with_current_and_never_changes_startup_default`；`tui/model_selector::tests`；`tui/model_management::tests::configure_is_service_first_and_catalog_completion_requires_real_capacity`。
 
 ## Impact Surface
 

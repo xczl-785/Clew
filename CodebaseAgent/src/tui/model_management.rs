@@ -15,6 +15,7 @@ pub(super) enum Action {
     Close,
     Exit,
     Use(String, crate::config_store::ConfigVersion),
+    Select(crate::model_management::ModelChoice),
     Command(Command),
 }
 
@@ -40,6 +41,11 @@ enum Page {
 
 pub(super) struct ManagementState {
     pub view: View,
+    selector: Option<super::model_selector::Selector>,
+    configuration: Option<super::service_configuration::Configuration>,
+    selector_return: Option<super::model_selector::Selector>,
+    profile_service: Option<String>,
+    pending_command: Option<Command>,
     page: Page,
     selected: usize,
     status: String,
@@ -109,6 +115,7 @@ struct ModelForm {
     original_extra: usize,
     service_baseline: Vec<String>,
     advanced: bool,
+    profile_only: bool,
 }
 
 impl ManagementState {
@@ -123,6 +130,11 @@ impl ManagementState {
         };
         Self {
             view,
+            selector: None,
+            configuration: None,
+            selector_return: None,
+            profile_service: None,
+            pending_command: None,
             page: Page::List,
             selected,
             status,
@@ -135,8 +147,63 @@ impl ManagementState {
         }
     }
 
+    pub fn configuration(view: View) -> Self {
+        let mut state = Self::new(view.clone());
+        state.configuration = Some(super::service_configuration::Configuration::new(view));
+        state
+    }
+    fn return_selection(&mut self) {
+        self.configuration = None;
+        self.page = Page::List;
+        self.selector = Some(
+            self.selector_return
+                .take()
+                .unwrap_or_else(|| super::model_selector::Selector::new(self.view.clone())),
+        );
+        if let Some(selector) = &mut self.selector {
+            selector.refresh(self.view.clone());
+        }
+    }
+    pub fn take_command(&mut self) -> Option<Command> {
+        self.pending_command.take()
+    }
+    pub fn selection(view: View) -> Self {
+        let mut state = Self::new(view.clone());
+        state.selector = Some(super::model_selector::Selector::new(view));
+        state
+    }
+    pub fn selection_failed(
+        &mut self,
+        choice: crate::model_management::ModelChoice,
+        message: String,
+    ) {
+        if let Some(selector) = &mut self.selector {
+            selector.failed(choice, message);
+        }
+    }
     pub fn receive(&mut self, view: View, result: Result<Effect, String>) {
         self.view = view;
+        if let Some(configuration) = &mut self.configuration {
+            if matches!(self.page, Page::Form(_)) {
+                if matches!(&result, Ok(Effect::Saved)) {
+                    if let Some(service) = self.profile_service.take() {
+                        configuration.profile_saved(self.view.clone(), service);
+                    }
+                    self.page = Page::List;
+                    self.status = "模型已保存；回目录继续选择，f完成".to_owned();
+                } else if let Err(error) = &result {
+                    self.status = error.clone();
+                }
+                return;
+            }
+            if !matches!(self.page, Page::Config) {
+                self.pending_command = configuration.receive(self.view.clone(), &result);
+                if configuration.finished(&result) {
+                    self.return_selection();
+                }
+                return;
+            }
+        }
         self.selected = self.selected.min(self.view.rows.len().saturating_sub(1));
         match result {
             Ok(Effect::Opened) => {
@@ -168,6 +235,12 @@ impl ManagementState {
     }
 
     pub fn refresh(&mut self, view: View) {
+        if let Some(selector) = &mut self.selector {
+            selector.refresh(view.clone());
+        }
+        if let Some(configuration) = &mut self.configuration {
+            configuration.refresh(view.clone());
+        }
         let selected_id = self.view.rows.get(self.selected).map(|row| row.id.clone());
         self.view = view;
         if let Page::Form(form) = &mut self.page {
@@ -179,6 +252,12 @@ impl ManagementState {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if let Some(configuration) = &mut self.configuration
+            && !matches!(self.page, Page::Form(_))
+        {
+            configuration.paste(text);
+            return;
+        }
         let clean = text.replace(['\r', '\n'], "");
         match &mut self.page {
             Page::Form(form) if !form.is_choice() => form.fields[form.focus].insert(&clean),
@@ -187,6 +266,56 @@ impl ManagementState {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if let Some(selector) = &mut self.selector {
+            return match selector.key(key) {
+                super::model_selector::Action::Continue => Action::Continue,
+                super::model_selector::Action::Close => Action::Close,
+                super::model_selector::Action::Exit => Action::Exit,
+                super::model_selector::Action::Use(choice) => Action::Select(choice),
+                super::model_selector::Action::Configure => {
+                    self.selector_return = self.selector.take();
+                    self.configuration = Some(super::service_configuration::Configuration::new(
+                        self.view.clone(),
+                    ));
+                    self.page = Page::List;
+                    Action::Continue
+                }
+            };
+        }
+        if self.configuration.is_some() && matches!(self.page, Page::List) {
+            let action = self.configuration.as_mut().unwrap().key(key);
+            return match action {
+                super::service_configuration::Action::Continue => Action::Continue,
+                super::service_configuration::Action::Done => {
+                    self.return_selection();
+                    Action::Continue
+                }
+                super::service_configuration::Action::Exit => Action::Exit,
+                super::service_configuration::Action::Files => {
+                    self.page = Page::Config;
+                    Action::Continue
+                }
+                super::service_configuration::Action::Command(command) => Action::Command(command),
+                super::service_configuration::Action::Profile {
+                    service,
+                    model,
+                    profile,
+                } => {
+                    match ModelForm::catalog(&self.view, &service, &model, profile) {
+                        Ok(form) => {
+                            self.profile_service = Some(service);
+                            self.page = Page::Form(Box::new(form));
+                            self.status = format!(
+                                "补全参数：{}；{}。Ctrl+S保存，Esc返回",
+                                model.context_source, model.output_source
+                            );
+                        }
+                        Err(error) => self.status = error,
+                    }
+                    Action::Continue
+                }
+            };
+        }
         if key.code == KeyCode::Esc && self.view.testing.is_some() {
             return Action::Command(Command::CancelActivity);
         }
@@ -459,6 +588,16 @@ impl ManagementState {
     }
 
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
+        if let Some(selector) = &mut self.selector {
+            selector.draw(frame, frame.area());
+            return;
+        }
+        if let Some(configuration) = &mut self.configuration
+            && matches!(self.page, Page::List)
+        {
+            configuration.draw(frame, frame.area());
+            return;
+        }
         let screen = frame.area();
         let area = Rect::new(screen.x, screen.y, screen.width, screen.height);
         frame.render_widget(Clear, area);
@@ -655,6 +794,7 @@ impl ModelForm {
             original_extra: 0,
             service_baseline: Vec::new(),
             advanced: false,
+            profile_only: false,
         };
         for (index, value) in [
             (10, "8192"),
@@ -706,6 +846,45 @@ impl ModelForm {
         form.service_baseline = form.values();
         form.refresh_choices(view);
         form.original = form.values();
+        Ok(form)
+    }
+    fn catalog(
+        view: &View,
+        service: &str,
+        model: &crate::model_catalog::CatalogModel,
+        profile: Option<String>,
+    ) -> Result<Self, String> {
+        let is_new = profile.is_none();
+        let mut form = Self::new(view, profile)?;
+        form.service_index = form
+            .services
+            .iter()
+            .position(|id| id == service)
+            .ok_or("接入已删除")?
+            + 1;
+        form.load_service(view);
+        form.profile_only = true;
+        form.focus = 0;
+        if is_new {
+            form.fields[0] = model.label.clone().into();
+            form.fields[1] = model.id.clone().into();
+            form.fields[3] = model
+                .context
+                .map_or(String::new(), |value| value.to_string())
+                .into();
+            form.fields[10] = model
+                .output
+                .map_or(String::new(), |value| value.to_string())
+                .into();
+            form.fields[11].clear();
+            form.fields[12].clear();
+        }
+        form.refresh_choices(view);
+        if let Some(effort) = &model.effort {
+            form.allowed_efforts = effort.levels.clone();
+        }
+        form.original = form.values();
+        form.service_baseline = form.values();
         Ok(form)
     }
     fn values(&self) -> Vec<String> {
@@ -803,6 +982,20 @@ impl ModelForm {
         if self.protocol != 0 {
             return Vec::new();
         }
+        if let Some(metadata) = self.catalog_metadata(view) {
+            return metadata
+                .levels
+                .iter()
+                .filter(|level| {
+                    matches!(level.as_str(), "low" | "high" | "max")
+                        && (self.backend == 1
+                            || self.declaration().is_some_and(|declaration| {
+                                declaration.supported_levels.contains(level)
+                            }))
+                })
+                .cloned()
+                .collect();
+        }
         if self.backend == 1 {
             if let Some(capability) = self.saved_capability(view) {
                 return capability
@@ -822,6 +1015,15 @@ impl ModelForm {
             .map_or(Vec::new(), |declaration| declaration.supported_levels)
     }
     fn visible_order(&self) -> Vec<usize> {
+        if self.profile_only {
+            return [0, 1, 2, 3, 10, 19, 20, 23, 11, 12, 13, 14, 15, 16]
+                .into_iter()
+                .filter(|index| {
+                    (*index < 11 || matches!(*index, 19 | 20 | 23) || self.advanced)
+                        && (*index != 20 || !self.allowed_efforts.is_empty())
+                })
+                .collect();
+        }
         let has_effort =
             self.backend == 1 || self.custom_dialect == 1 || self.reasoning_effort.is_some();
         [18, 0, 1, 19, 20, 23]
@@ -833,6 +1035,23 @@ impl ModelForm {
                     && (self.advanced || matches!(*index, 0..=9 | 18 | 19 | 20 | 23))
             })
             .collect()
+    }
+
+    fn catalog_metadata<'a>(
+        &self,
+        view: &'a View,
+    ) -> Option<&'a crate::model_capabilities::CapabilityMetadata> {
+        let service = self.service_id.as_ref()?;
+        if view.document.as_ref()?.models.services.get(service) != self.original_service.as_ref() {
+            return None;
+        }
+        view.catalogs
+            .get(service)?
+            .models
+            .iter()
+            .find(|model| model.id == self.fields[1].text.trim())?
+            .effort
+            .as_ref()
     }
 
     fn load_service(&mut self, view: &View) {
@@ -928,18 +1147,26 @@ impl ModelForm {
         ][self.custom_dialect]
             .to_owned()
             .into();
-        let source = match self.backend {
-            1 => self.saved_capability(view).map_or(
-                "DeepSeek官方文档回退（非实时API）；保存后F7刷新".to_owned(),
-                |capability| capability.summary(),
-            ),
-            2 => "MiMo API官方兼容启停；无low/high/max".to_owned(),
-            3 => "MiMo Token Plan独立启停；不共用API发现资料".to_owned(),
-            _ if self.custom_dialect != 0 => {
-                "用户显式声明：固定thinking.type / reasoning_content映射；effort仅声明列表"
-                    .to_owned()
+        let source = if let Some(metadata) = self.catalog_metadata(view) {
+            format!(
+                "当前端点实际effort：{}；默认{}",
+                metadata.levels.join("/"),
+                metadata.default_level.as_deref().unwrap_or("未提供")
+            )
+        } else {
+            match self.backend {
+                1 => self.saved_capability(view).map_or(
+                    "DeepSeek官方文档回退（非实时API）；保存后F7刷新".to_owned(),
+                    |capability| capability.summary(),
+                ),
+                2 => "MiMo API官方兼容启停；无low/high/max".to_owned(),
+                3 => "MiMo Token Plan独立启停；不共用API发现资料".to_owned(),
+                _ if self.custom_dialect != 0 => {
+                    "用户显式声明：固定thinking.type / reasoning_content映射；effort仅声明列表"
+                        .to_owned()
+                }
+                _ => "未知：F6声明自定义Chat兼容方言后可开启；不猜OpenAI兼容能力".to_owned(),
             }
-            _ => "未知：F6声明自定义Chat兼容方言后可开启；不猜OpenAI兼容能力".to_owned(),
         };
         self.fields[23] =
             format!("{source}；关闭/默认/开启是profile策略，替代旧服务关闭参数；思考正文暂不展示")
@@ -1133,6 +1360,7 @@ impl ModelForm {
             confirm_shared,
             secret,
             profile: ProfileSettings {
+                visible: true,
                 display_name: if self.profile_id.is_some() && text(0) == self.original[0] {
                     self.original_profile_display.clone()
                 } else {
@@ -1346,6 +1574,36 @@ mod tests {
     }
     fn example() -> View {
         view(include_str!("../../config.example.json"))
+    }
+    #[test]
+    fn configure_is_service_first_and_catalog_completion_requires_real_capacity() {
+        let original = example();
+        let mut state = ManagementState::selection(original.clone());
+        state.handle_key(key(KeyCode::F(2)));
+        assert!(state.configuration.is_some() && state.selector.is_none());
+        state.handle_key(key(KeyCode::Char('a')));
+        for (width, height) in [(100, 30), (24, 18), (24, 7)] {
+            assert!(rendered(&mut state, width, height).contains("接入方式"));
+        }
+        state.handle_key(key(KeyCode::Esc));
+        state.handle_key(key(KeyCode::Esc));
+        assert!(state.selector.is_some());
+        let model = crate::model_catalog::CatalogModel {
+            id: "discovered".to_owned(),
+            label: "目录模型".to_owned(),
+            context: None,
+            output: None,
+            effort: None,
+            context_source: "未提供".to_owned(),
+            output_source: "未提供".to_owned(),
+        };
+        let mut form = ModelForm::catalog(&original, "strata", &model, None).unwrap();
+        assert_eq!(form.focus, 0);
+        assert!(!form.visible_order().contains(&18));
+        assert!(form.edit(false).is_err());
+        form.fields[3] = "65536".to_owned().into();
+        form.fields[10] = "4096".to_owned().into();
+        assert_eq!(form.edit(false).unwrap().profile.model, "discovered");
     }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)

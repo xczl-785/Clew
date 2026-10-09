@@ -12,6 +12,21 @@ use codebase_agent::{ProductionModelConfig, TurnCancellation};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelChoice {
+    pub profile: String,
+    pub version: ConfigVersion,
+    pub reasoning: codebase_agent::ReasoningPolicy,
+    pub new_thread: bool,
+}
+
+pub(crate) struct ServiceEdit {
+    pub expected_version: ConfigVersion,
+    pub id: Option<String>,
+    pub service: ServiceSettings,
+    pub secret: Option<String>,
+    pub confirm_shared: bool,
+}
 pub(crate) struct ModelEdit {
     pub expected_version: ConfigVersion,
     pub profile_id: Option<String>,
@@ -24,6 +39,13 @@ pub(crate) struct ModelEdit {
 
 pub(crate) enum Command {
     SaveModel(Box<ModelEdit>),
+    SaveService(Box<ServiceEdit>),
+    DiscoverService(String),
+    SetVisibility {
+        service: String,
+        profiles: Vec<(String, bool)>,
+    },
+    RemoveService(String),
     SetDefault(String),
     RemoveModel {
         id: String,
@@ -47,12 +69,18 @@ pub(crate) enum Effect {
     Stopped,
     Reloaded,
     Opened,
+    ServiceSaved(String),
 }
 
 #[derive(Clone)]
 pub(crate) struct ModelRow {
     pub id: String,
+    pub visible: bool,
     pub label: String,
+    pub service_label: String,
+    pub service_id: String,
+    pub working_reasoning: codebase_agent::ReasoningPolicy,
+    pub reasoning_available: bool,
     pub identity: String,
     pub current: bool,
     pub default: bool,
@@ -79,6 +107,7 @@ pub(crate) struct View {
     pub restart_required: bool,
     pub testing: Option<String>,
     pub capabilities: BTreeMap<String, CapabilityView>,
+    pub catalogs: BTreeMap<String, crate::model_catalog::CatalogView>,
 }
 
 struct RunningProbe {
@@ -88,6 +117,18 @@ struct RunningProbe {
     config: ProductionModelConfig,
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
+}
+struct CatalogRecord {
+    scope: crate::model_catalog::CatalogScope,
+    models: Vec<crate::model_catalog::CatalogModel>,
+}
+struct CatalogJob {
+    service: String,
+    version: ConfigVersion,
+    scope: crate::model_catalog::CatalogScope,
+    cancellation: TurnCancellation,
+    receiver:
+        tokio::sync::oneshot::Receiver<Result<Vec<crate::model_catalog::CatalogModel>, String>>,
 }
 struct CapabilityRecord {
     scope: CapabilityScope,
@@ -111,6 +152,10 @@ pub(crate) struct ModelManagement {
     snapshot: ConfigSnapshot,
     accepted: Option<ConfigFile>,
     file_error: Option<String>,
+    catalog_records: BTreeMap<String, CatalogRecord>,
+    catalog_errors: BTreeMap<String, String>,
+    catalog_job: Option<CatalogJob>,
+    working_preferences: BTreeMap<String, codebase_agent::ReasoningPolicy>,
     current_id: Option<String>, // Projection only. The composition root publishes accepted changes.
     current_model: Option<ResolvedModel>,
     current_ready: bool,
@@ -139,6 +184,10 @@ impl ModelManagement {
             snapshot,
             accepted,
             file_error,
+            catalog_records: BTreeMap::new(),
+            catalog_errors: BTreeMap::new(),
+            catalog_job: None,
+            working_preferences: BTreeMap::new(),
             current_id: None,
             current_model: None,
             current_ready: false,
@@ -197,6 +246,10 @@ impl ModelManagement {
         ready: bool,
         session_error: Option<&str>,
     ) {
+        if let Some(model) = model {
+            self.working_preferences
+                .insert(model.profile_name.clone(), model.reasoning.clone());
+        }
         self.current_id = model.map(|model| model.profile_name.clone());
         self.current_model = model.cloned();
         self.current_ready = ready;
@@ -218,6 +271,30 @@ impl ModelManagement {
         Ok(())
     }
 
+    pub fn resolve_choice(&mut self, choice: &ModelChoice) -> Result<ResolvedModel, String> {
+        self.poll();
+        if self.snapshot.version() != choice.version {
+            return Err("选择期间配置已变化；重新选择，不应用过期地址/凭据".to_owned());
+        }
+        let mut document = self.document()?;
+        let profile = document
+            .models
+            .profiles
+            .get_mut(&choice.profile)
+            .ok_or("所选模型已移除")?;
+        profile.reasoning = choice.reasoning.clone();
+        AppConfig::from_document(&document)?
+            .resolve_model(Some(&choice.profile))
+            .map(|model| crate::apply_debug_model(model, self.debug_compact))
+    }
+    fn resolve_working(&self, id: &str) -> Result<ResolvedModel, String> {
+        let mut model = self.resolve(id)?;
+        if let Some(policy) = self.working_preferences.get(id) {
+            model.reasoning = policy.clone();
+        }
+        Ok(model)
+    }
+
     pub fn resolve_at(
         &mut self,
         id: &str,
@@ -234,7 +311,7 @@ impl ModelManagement {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
         let _ = self.reload_file();
-        let completed = self.collect_probe() | self.collect_capabilities();
+        let completed = self.collect_probe() | self.collect_capabilities() | self.collect_catalog();
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
@@ -288,10 +365,24 @@ impl ModelManagement {
                 };
                 let capability = self.capability(id, credentials);
                 let capability_summary = capability.summary();
+                let reasoning_available =
+                    capability.available && profile.protocol == "chat_completions";
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
                     id: id.clone(),
+                    visible: profile.visible,
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
+                    service_label: service
+                        .display_name
+                        .clone()
+                        .unwrap_or_else(|| profile.service.clone()),
+                    service_id: profile.service.clone(),
+                    working_reasoning: self
+                        .working_preferences
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| profile.reasoning.clone()),
+                    reasoning_available,
                     identity: format!(
                         "{} · {} · {} [{}]",
                         service.display_name.as_deref().unwrap_or(&profile.service),
@@ -304,7 +395,7 @@ impl ModelManagement {
                     unavailable,
                     pending_update: self.current_id.as_ref() == Some(id)
                         && self.current_model.as_ref().is_some_and(|active| {
-                            self.resolve(id)
+                            self.resolve_working(id)
                                 .is_ok_and(|saved| !active.same_runtime_settings(&saved))
                         }),
                     running_identity: if self.current_id.as_ref() == Some(id) {
@@ -323,8 +414,36 @@ impl ModelManagement {
             }
         }
 
+        let mut catalogs = BTreeMap::new();
+        if let Some(document) = &self.accepted {
+            for (id, service) in &document.models.services {
+                let scope = crate::model_catalog::CatalogScope::of(service, credentials).ok();
+                let record = self
+                    .catalog_records
+                    .get(id)
+                    .filter(|record| scope.as_ref() == Some(&record.scope));
+                catalogs.insert(
+                    id.clone(),
+                    crate::model_catalog::CatalogView {
+                        models: record.map_or(Vec::new(), |record| record.models.clone()),
+                        source: if record.is_some() {
+                            "端点实际目录（认证/地址作用域已核对）"
+                        } else {
+                            "尚未发现；已有模型来自用户配置"
+                        }
+                        .to_owned(),
+                        error: self.catalog_errors.get(id).cloned(),
+                        loading: self
+                            .catalog_job
+                            .as_ref()
+                            .is_some_and(|job| job.service == *id),
+                    },
+                );
+            }
+        }
         View {
             capabilities,
+            catalogs,
             testing: self
                 .running_probe
                 .as_ref()
@@ -333,6 +452,11 @@ impl ModelManagement {
                     self.running_capabilities
                         .as_ref()
                         .map(|job| format!("{}：能力获取（20秒，Esc取消）", job.profile))
+                })
+                .or_else(|| {
+                    self.catalog_job
+                        .as_ref()
+                        .map(|job| format!("{}：目录获取（20秒，Esc取消）", job.service))
                 }),
             version: self.snapshot.version(),
             path: self.store.path().to_owned(),
@@ -376,7 +500,9 @@ impl ModelManagement {
     ) -> Result<Effect, String> {
         if matches!(
             command,
-            Command::StartProbe { .. } | Command::RefreshCapabilities(_)
+            Command::StartProbe { .. }
+                | Command::RefreshCapabilities(_)
+                | Command::DiscoverService(_)
         ) {
             self.poll();
         }
@@ -396,9 +522,145 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, String> {
         match command {
+            Command::SaveService(edit) => {
+                if edit.expected_version != self.snapshot.version() {
+                    return Err("接入表单版本冲突；草稿保留".to_owned());
+                }
+                if edit.secret.is_some()
+                    && !matches!(edit.service.auth, Authentication::LocalCredential { .. })
+                {
+                    return Err("密钥输入仅用于本机认证".to_owned());
+                }
+                let mut document = self.document()?;
+                let id = edit
+                    .id
+                    .clone()
+                    .unwrap_or_else(|| fresh_id("service", document.models.services.keys()));
+                if let Some(old) = document.models.services.get(&id) {
+                    use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
+                    if matches!(
+                        (old.backend, edit.service.backend),
+                        (MimoApiSdk, MimoTokenPlanSdk) | (MimoTokenPlanSdk, MimoApiSdk)
+                    ) && old.auth == edit.service.auth
+                        && edit.secret.is_none()
+                    {
+                        return Err(
+                            "MiMo API与Token Plan密钥不通用；请明确更换认证或新密钥".to_owned()
+                        );
+                    }
+                    let affected = document
+                        .models
+                        .profiles
+                        .iter()
+                        .filter(|(_, profile)| profile.service == id)
+                        .map(|(id, profile)| profile.display_name.as_deref().unwrap_or(id))
+                        .collect::<Vec<_>>();
+                    if !affected.is_empty()
+                        && (old != &edit.service || edit.secret.is_some())
+                        && !edit.confirm_shared
+                    {
+                        return Err(format!(
+                            "共享接入修改影响：{}；确认后保存",
+                            affected.join("、")
+                        ));
+                    }
+                }
+                document
+                    .models
+                    .services
+                    .insert(id.clone(), edit.service.clone());
+                let saved = if let Some(secret) = edit.secret {
+                    self.store.save_with_secret(
+                        &self.snapshot,
+                        document,
+                        &id,
+                        &secret,
+                        credentials,
+                    )?
+                } else {
+                    self.store.save(&self.snapshot, &document)?
+                };
+                self.accept(saved);
+                Ok(Effect::ServiceSaved(id))
+            }
+            Command::DiscoverService(id) => {
+                self.poll();
+                if self.catalog_job.is_some()
+                    || self.running_probe.is_some()
+                    || self.running_capabilities.is_some()
+                {
+                    return Err("已有获取/验证；先取消或等待".to_owned());
+                }
+                let document = self.document()?;
+                let service = document.models.services.get(&id).ok_or("接入已移除")?;
+                let scope = crate::model_catalog::CatalogScope::of(service, credentials)?;
+                let cancellation = TurnCancellation::new();
+                let token = cancellation.clone();
+                let captured = scope.clone();
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
+                });
+                self.catalog_job = Some(CatalogJob {
+                    service: id,
+                    version: self.snapshot.version(),
+                    scope,
+                    cancellation,
+                    receiver,
+                });
+                Ok(Effect::Opened)
+            }
+            Command::SetVisibility { service, profiles } => {
+                let mut document = self.document()?;
+                for (id, visible) in profiles {
+                    let profile = document.models.profiles.get_mut(&id).ok_or("模型已移除")?;
+                    if profile.service != service {
+                        return Err("模型接入引用已变化".to_owned());
+                    }
+                    profile.visible = visible;
+                }
+                self.save_document(&document)?;
+                Ok(Effect::Saved)
+            }
+            Command::RemoveService(id) => {
+                let mut document = self.document()?;
+                let removed = document
+                    .models
+                    .profiles
+                    .iter()
+                    .filter(|(_, profile)| profile.service == id)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                let stopped = self
+                    .current_id
+                    .as_ref()
+                    .is_some_and(|id| removed.contains(id));
+                document
+                    .models
+                    .profiles
+                    .retain(|_, profile| profile.service != id);
+                if document
+                    .models
+                    .default_profile
+                    .as_ref()
+                    .is_some_and(|id| removed.contains(id))
+                {
+                    document.models.default_profile = None;
+                }
+                document.models.services.remove(&id).ok_or("接入已移除")?;
+                self.save_document(&document)?;
+                Ok(if stopped {
+                    Effect::Stopped
+                } else {
+                    Effect::Saved
+                })
+            }
             Command::CancelActivity => {
                 if let Some(probe) = &self.running_probe {
                     probe.cancellation.cancel();
+                }
+                if let Some(job) = &self.catalog_job {
+                    job.cancellation.cancel();
                 }
                 if let Some(job) = &self.running_capabilities {
                     job.cancellation.cancel();
@@ -407,7 +669,10 @@ impl ModelManagement {
             }
             Command::RefreshCapabilities(profile) => {
                 self.poll();
-                if self.running_probe.is_some() || self.running_capabilities.is_some() {
+                if self.running_probe.is_some()
+                    || self.running_capabilities.is_some()
+                    || self.catalog_job.is_some()
+                {
                     return Err("已有验证/能力获取；先取消或等待".to_owned());
                 }
                 if self.file_error.is_some() {
@@ -612,6 +877,49 @@ impl ModelManagement {
         }
     }
 
+    fn collect_catalog(&mut self) -> bool {
+        self.collect_catalog_with_credentials(&SystemCredentials)
+    }
+    fn collect_catalog_with_credentials(&mut self, credentials: &impl CredentialStore) -> bool {
+        let Some(job) = self.catalog_job.as_mut() else {
+            return false;
+        };
+        let result = match job.receiver.try_recv() {
+            Ok(result) => result,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
+            Err(_) => Err("目录未返回结果".to_owned()),
+        };
+        let job = self.catalog_job.take().unwrap();
+        let current = self
+            .accepted
+            .as_ref()
+            .and_then(|document| document.models.services.get(&job.service))
+            .and_then(|service| crate::model_catalog::CatalogScope::of(service, credentials).ok());
+        if job.cancellation.is_cancelled() {
+            self.catalog_errors
+                .insert(job.service, "目录已取消，迟到结果未接受".to_owned());
+        } else if self.snapshot.version() != job.version || current.as_ref() != Some(&job.scope) {
+            self.catalog_errors
+                .insert(job.service, "目录过期；配置/凭据作用域变化".to_owned());
+        } else {
+            match result {
+                Ok(models) => {
+                    self.catalog_errors.remove(&job.service);
+                    self.catalog_records.insert(
+                        job.service,
+                        CatalogRecord {
+                            scope: job.scope,
+                            models,
+                        },
+                    );
+                }
+                Err(error) => {
+                    self.catalog_errors.insert(job.service, error);
+                }
+            }
+        }
+        true
+    }
     fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
         let model = self.resolve(id).expect("accepted model");
         let (available, levels, default_level, source) = match model.backend() {
@@ -669,6 +977,26 @@ impl ModelManagement {
             backend: model.backend(),
             endpoint: model.endpoint().to_owned(),
         };
+        if let Some(service) = self
+            .accepted
+            .as_ref()
+            .and_then(|document| document.models.services.get(&model.service_id))
+            && let Ok(scope) = crate::model_catalog::CatalogScope::of(service, credentials)
+            && let Some(record) = self
+                .catalog_records
+                .get(&model.service_id)
+                .filter(|record| record.scope == scope)
+            && let Some(metadata) = record
+                .models
+                .iter()
+                .find(|item| item.id == model.model)
+                .and_then(|item| item.effort.as_ref())
+            && view.available
+        {
+            view.levels = metadata.levels.clone();
+            view.default_level = metadata.default_level.clone();
+            view.source = "当前端点目录实际effort（认证/地址作用域已核对）".to_owned();
+        }
         if let Some(record) = self.capability_records.get(id)
             && let Ok(config) = model.model_config_with_credentials(credentials)
         {
@@ -804,6 +1132,9 @@ impl Drop for ModelManagement {
         if let Some(job) = &self.running_capabilities {
             job.cancellation.cancel();
         }
+        if let Some(job) = &self.catalog_job {
+            job.cancellation.cancel();
+        }
     }
 }
 
@@ -885,6 +1216,126 @@ mod tests {
             secret: None,
             confirm_shared: false,
         }
+    }
+
+    #[test]
+    fn working_thinking_is_committed_only_with_current_and_never_changes_startup_default() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.accepted.clone().unwrap();
+        document
+            .models
+            .services
+            .get_mut("strata")
+            .unwrap()
+            .reasoning = Some(codebase_agent::ReasoningDeclaration {
+            dialect: codebase_agent::ReasoningDialect::Mimo,
+            supported_levels: Vec::new(),
+        });
+        manager.save_document(&document).unwrap();
+        let original = fs::read(&fixture.path).unwrap();
+        let default = manager
+            .accepted
+            .as_ref()
+            .unwrap()
+            .models
+            .default_profile
+            .clone();
+        let choice = ModelChoice {
+            profile: "strata".to_owned(),
+            version: manager.snapshot.version(),
+            reasoning: codebase_agent::ReasoningPolicy::Enabled { effort: None },
+            new_thread: false,
+        };
+        let model = manager.resolve_choice(&choice).unwrap();
+        assert!(!manager.working_preferences.contains_key("strata"));
+        manager.publish_current(Some(&model), false, None);
+        assert_eq!(
+            manager
+                .view()
+                .rows
+                .iter()
+                .find(|row| row.id == "strata")
+                .unwrap()
+                .working_reasoning,
+            choice.reasoning
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
+        assert_eq!(
+            manager.accepted.as_ref().unwrap().models.default_profile,
+            default
+        );
+        manager
+            .execute(Command::SetDefault("strata".to_owned()))
+            .unwrap();
+        assert!(
+            manager
+                .resolve_choice(&choice)
+                .err()
+                .unwrap()
+                .contains("变化")
+        );
+    }
+
+    #[test]
+    fn catalog_failure_keeps_cache_and_cancellation_key_endpoint_version_reject_late_results() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let original_service = manager.accepted.as_ref().unwrap().models.services["strata"].clone();
+        let scope =
+            crate::model_catalog::CatalogScope::of(&original_service, &credentials).unwrap();
+        let models = crate::model_catalog::parse(
+            &serde_json::json!({"data":[{"id":"cached","context_length":90000}]}),
+        )
+        .unwrap();
+        manager.catalog_records.insert(
+            "strata".to_owned(),
+            CatalogRecord {
+                scope: scope.clone(),
+                models: models.clone(),
+            },
+        );
+        for variant in 0..5 {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            let token = TurnCancellation::new();
+            let mut captured = scope.clone();
+            let version = manager.snapshot.version();
+            match variant {
+                0 => {}
+                1 => token.cancel(),
+                2 => captured.endpoint.push_str("other"),
+                3 => {
+                    captured.auth = codebase_agent::ModelAuth::Bearer("changed-fake-key".to_owned())
+                }
+                _ => {
+                    manager
+                        .execute(Command::SetDefault("strata".to_owned()))
+                        .unwrap();
+                }
+            }
+            manager.catalog_job = Some(CatalogJob {
+                service: "strata".to_owned(),
+                version,
+                scope: captured,
+                cancellation: token,
+                receiver,
+            });
+            sender
+                .send(if variant == 0 {
+                    Err("mock network unavailable".to_owned())
+                } else {
+                    Ok(Vec::new())
+                })
+                .ok();
+            assert!(manager.collect_catalog_with_credentials(&credentials));
+            assert_eq!(manager.catalog_records["strata"].models[0].id, "cached");
+            assert!(manager.catalog_errors.contains_key("strata"));
+        }
+        assert_eq!(
+            manager.view().catalogs["strata"].models[0].context,
+            Some(90000)
+        );
     }
 
     #[test]

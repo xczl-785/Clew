@@ -5,7 +5,7 @@
 - **id**: `cli-views`
 - **name**: 用户与操作者 CLI 视图
 - **summary**: 通过 `ask`、`trace` 和 `tui` 分别提供单次回答、结构化事后 Trace 与实时观测；无参数 TUI 还提供按 workspace 管理的持久会话外壳。
-- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Esc` 协作式取消与 `Ctrl+C` 退出、DeepSeek Provider 选择和 Thread 的创建、查看、恢复、持久时间线展示、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server 或独立历史审计浏览器；自动摘要生成由 agent-runtime 拥有。
+- **scope**: 包含两种非交互运行输出、受限本地观测 TUI 的 `Esc` 协作式取消与 `Ctrl+C` 退出、共享SDK/自定义模型选择和 Thread 的创建、查看、恢复、持久时间线展示、显式 checkpoint 入口；不包含测试 Model、产品化客户端、Server 或独立历史审计浏览器；自动摘要生成由 agent-runtime 拥有。
 - **entry_points**:
   - `codebase-agent ask`
   - `codebase-agent trace`
@@ -148,7 +148,7 @@ TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
+无参数启动规范化当前目录并显示空白 TUI。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为接入向导与目录补全，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`

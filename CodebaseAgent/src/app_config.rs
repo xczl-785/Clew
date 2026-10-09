@@ -77,6 +77,24 @@ impl ServiceBackend {
     }
 }
 impl ServiceSettings {
+    pub fn resolve_auth(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Result<codebase_agent::ModelAuth, String> {
+        match &self.auth {
+            Authentication::None => Ok(codebase_agent::ModelAuth::None),
+            Authentication::BearerEnv { variable } => std::env::var(variable)
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+                .map(codebase_agent::ModelAuth::Bearer)
+                .ok_or_else(|| format!("缺少环境变量凭据：{variable}")),
+            Authentication::LocalCredential { reference } => credentials
+                .read(reference)?
+                .filter(|key| !key.trim().is_empty())
+                .map(codebase_agent::ModelAuth::Bearer)
+                .ok_or_else(|| "缺少本机凭据；编辑接入补充密钥".to_owned()),
+        }
+    }
     pub fn effective_url(&self) -> &str {
         if self.base_url.is_empty() {
             self.backend
@@ -108,6 +126,8 @@ pub(crate) enum Authentication {
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileSettings {
+    #[serde(default = "visible_profile")]
+    pub visible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub service: String,
@@ -131,6 +151,9 @@ pub(crate) struct ProfileSettings {
 }
 fn chat_protocol() -> String {
     "chat_completions".to_owned()
+}
+fn visible_profile() -> bool {
+    true
 }
 fn connect_timeout() -> u64 {
     15

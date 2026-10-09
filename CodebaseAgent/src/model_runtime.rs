@@ -692,6 +692,16 @@ impl ModelRuntime {
         self.error = None;
     }
 
+    pub fn choose_new_conversation(
+        &mut self,
+        candidate: Result<ResolvedModel, String>,
+    ) -> Result<(), String> {
+        let snapshot = candidate.and_then(ModelSnapshot::prepare)?;
+        self.new_conversation();
+        self.selection = Selection::Frozen(snapshot);
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
         self.prepared = None;
         self.selection = Selection::None;
