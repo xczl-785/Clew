@@ -25,15 +25,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-backends / accepted / refinements-planned` |
-| Active | 无代码实施切片；本轮共存、切换和首项交互已获用户验收 |
-| Recommended action | 下一轮按模型管理方案第12节的接入细化范围选定单一场景推进 |
+| State | `reasoning-controls / ready-for-user-test` |
+| Active | DeepSeek/MiMo及明确声明的自定义Chat思考控制、状态续接、能力获取与界面 |
+| Recommended action | 按人工测试流程开启Chat思考、读取DeepSeek档位并验证实际交互 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 界面与文件共用一份应用配置，保存/测试/使用/默认分离，更新与失败可恢复；最终返回DeepSeek/MiMo自定义试用 |
 | Exit condition | 本轮技术验证与用户验收已完成；具体云端样本覆盖仍以人工测试记录为准 |
-| Open decision | 后续是同一接入体系的调整、细化与优化：思考开启、容量默认值、交互与显示；思考状态无损续接及满窗口质量仍未完成，不宣称当前可用 |
+| Open decision | 用户已接受专项校准并授权落地；先覆盖SDK/自定义Chat，Responses加密/签名及其他厂商预算不在本轮开放，满窗口质量另行验证。现有用户设置保持关闭，不因服务默认开启而自动改变 |
 
 ## Active
+
+用户随后授权落地[思考控制专项校准](proposals/reasoning-controls-calibration.md)。本轮按明确能力开放DeepSeek真实档位和MiMo启停，自定义Chat需明确映射与能力声明；按backend/端点/模型/协议获取元数据，缺失/失败不变成“不支持”。推理状态是助手响应的持久事实，先完成原子保存、回传、工具多轮与恢复，仍不向低敏感Trace输出正文。主推理/压缩/独立测试沿用冻结模型策略，不增加第二套配置所有者。Responses开启保持拒绝，直到其opaque状态独立实现；不启动满窗口质量或其他厂商接入。继续由子代理实施、主Agent轻量复核与文档收束，不提交推送。
+
+2026-10-09，本轮全套测试349通过、5显式忽略、0失败（lib47、bin168、integration134）。MiMo Token Plan思考工具往返及同方言custom恢复通过，实际3次生成请求、9.07秒，用户配置字节不变，原凭据与会话未修改。DeepSeek测试未取得可用凭据，未发/models请求，来源保留官方声明；MiMo API与DeepSeek真实生成不在本轮证据中。fmt、all-targets Clippy（-D warnings）及build通过；本机debug程序更新于14:04，配置路径离线冒烟、文档链接与diff检查通过。技术实现完成，用户交互验收待进行。
+
+2026-10-09，用户明确先调研思考开启、档位划分与获取，使用external-calibration。已核对DeepSeek/MiMo官方接口、SDK0.6.5、Claude/Gemini反例及OpenCode配置方式；结论与未知项归[思考控制专项校准](proposals/reasoning-controls-calibration.md)。DeepSeek声明可由模型元数据获取档位；MiMo当前Responses多种effort仅对应同一开启行为，不能伪造分档；SDK枚举不是能力发现结果。该调研阶段未调用用户模型API或改变源码/配置；其后用户已授权上方Active中的Chat实施，不再以调研阶段的关闭限制判断当前能力。
 
 2026-10-09，用户确认本轮验证通过，授权提交并推送。SDK/自定义共存、MiMo API/Token Plan独立接入、接入方式首项与初始焦点调整验收关闭。后续仍在同一接入专题内优化，范围与当前缺口见[方案第12节](proposals/model-service-management.md)，本次只记录计划，不实现思考开启或其他新能力。用户整体验收不扩大此前逐项云端样本的技术证明范围。
 
@@ -73,7 +79,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 ### 接入功能细化与优化
 
-用户已指定下一专题范围，但尚未进入具体代码切片；延续现有SDK/自定义、配置与运行所有者，不另建接入系统。包括思考模式开启及状态续接、容量默认值与说明、添加/编辑/测试交互、模型身份与状态显示，以及满窗口质量验证。当前缺口与验收关注见[模型管理方案第12节](proposals/model-service-management.md)。下一轮用户给出具体接入场景或启动其中一项时，确定该项的可观察行为和验收后转入Active。
+Chat思考开启与状态续接已转入Active；其他接入细化仍延续现有SDK/自定义、配置与运行所有者，不另建接入系统。未启动项包括Responses思考、其他厂商预算、容量默认值与说明、添加/编辑/测试交互、模型身份与状态显示，以及满窗口质量验证。当前缺口与验收关注见[模型管理方案第12节](proposals/model-service-management.md)。下一轮用户给出具体接入场景或启动其中一项时，确定该项的可观察行为和验收后转入Active。
 
 ### 0004-D：同一 Call 的工具自动重试
 

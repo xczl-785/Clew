@@ -55,8 +55,14 @@ where
         let compaction_request =
             ModelRequest::new(request.instructions().to_owned(), history, Vec::new());
 
-        match self.model.sample(compaction_request).await {
+        match self
+            .model
+            .sample(compaction_request)
+            .await
+            .map(|response| response.into_assistant_parts().0)
+        {
             Ok(ModelResponse::FinalText(summary)) => Ok(summary),
+            Ok(ModelResponse::WithState { .. }) => unreachable!("assistant state normalized"),
             Ok(ModelResponse::ToolCalls(_)) => Err(CompactionError::Failed(
                 "the compaction model returned tool calls".to_owned(),
             )),

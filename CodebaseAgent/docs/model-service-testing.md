@@ -4,13 +4,13 @@
 
 ## 界面接入任意兼容服务
 
-在本工程目录运行`cargo cba tests\fixtures\repositories\rust-sample`，F4打开模型管理，`a`添加模型。打开时首项“接入方式”获得焦点，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，按Tab继续填写显示名、模型ID、实际窗口及认证。SDK使用厂商适配、对应默认地址和关闭思考，允许明确覆盖端点。自定义填写API根地址与Chat/Responses协议；模型ID与窗口按当前账号可用值填写。
+在本工程目录运行`cargo cba tests\fixtures\repositories\rust-sample`，F4打开模型管理，`a`添加模型。打开时首项“接入方式”获得焦点，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，按Tab继续填写显示名、模型ID、实际窗口及认证。SDK使用厂商适配与对应默认地址，思考默认关闭，可按模型设置开启，允许明确覆盖端点。自定义填写API根地址与Chat/Responses协议；模型ID与窗口按当前账号可用值填写。
 
 MiMo API默认`https://api.xiaomimimo.com/v1/`，Token Plan默认中国端点`https://token-plan-cn.xiaomimimo.com/v1/`。两类分别添加服务，录入对应凭据；其他Token Plan区域按账号页面填写。官方说明两类凭据不能互换，见[MiMo Token Plan快速接入](https://mimo.mi.com/docs/en-US/tokenplan/Token%20Plan/quick-access)。认证失败时修复当前类型，不自动改用另一个端点。
 
 SDK和自定义保存成不同模型，出现在同一列表，Enter切换；当前与默认规则相同。验证时可先分别`t`/`g`测试，再在一个短研究会话按SDK→自定义→SDK切换，检查模型身份、历史标记和文件证据保持。此操作不将临时选择保存为默认，也不意味着开启思考。
 
-认证选择本机凭据并遮蔽输入API key，Windows将其保存在Credential Manager；JSON只存引用。也可选择环境认证并指定启动进程已有变量。已有服务可复用；F6展开高级项，按服务需要选择关闭思考参数。当前Responses固定关闭思考，Chat也未支持思考状态续接。Tab/↑↓移动、←→选择、Ctrl+S保存。
+认证选择本机凭据并遮蔽输入API key，Windows将其保存在Credential Manager；JSON只存引用。也可选择环境认证并指定启动进程已有变量。已有服务可复用；F6展开高级项。Responses仍固定关闭思考；Chat的思考设置见下节。Tab/↑↓移动、←→选择、Ctrl+S保存。
 
 返回列表后，`t`运行普通问答测试，`g`运行工具往返测试，两种结果分别判断。测试使用固定小问题和内置工具替身，不读取目标仓库、不写研究会话；最长45秒，Esc取消。取消仅终止本地等待，服务端是否停止未确认。结果过期须重新测试；未测试也允许使用。
 
@@ -20,7 +20,19 @@ Enter使用所选模型，`s`设下次启动默认。保存、测试、使用、
 
 首次无模型、坏配置或缺凭据可留在界面修复，F1查看完整键位。下文保留Strata可重复样本，模型效果与终端手感由用户评价。
 
-## 清理与准备
+## 开启Chat思考与读取档位
+
+1. F4选择模型，按`e`编辑。“思考模式”可选关闭、服务默认、开启；原配置缺少字段时仍关闭。服务默认可能开启思考，默认强度由服务决定。
+2. DeepSeek SDK开启后可选默认强度或`low/high/max`；MiMo API与Token Plan只提供启停，没有独立强度档位。自定义Chat先按F6声明DeepSeek或MiMo兼容方言，再设置模式；未知服务不自动猜测，Responses暂不开启。
+3. DeepSeek保存后可在列表按`m`或编辑页按F7明确读取模型元数据。界面区分接口获取、SDK官方声明与自定义用户声明；读取失败不覆盖此前数据，也不表示模型不支持。此操作只查询能力，不生成回答。
+4. Ctrl+S保存，再在列表Enter使用；保存不会自动替换正在运行的策略。若旧会话缺少续接所需的思考状态，应用会拒绝切换并保留原模型；先返回问题框输入`/new`，再选择开启思考的模型。
+5. 新会话先做普通问答，再做工具往返，随后重启恢复会话继续提问。同方言SDK与自定义之间可续接；换到不兼容方言或Responses时需新会话。关闭思考保留已有状态，不删除历史。
+
+思考内容保存用于协议续接，目前不单独展示其正文；显示思考与开启生成是两回事。界面和文件共用同一配置：模型profile的`reasoning`可写`{"mode":"off"}`、`{"mode":"service_default"}`或`{"mode":"enabled","effort":"high"}`；MiMo开启不填写effort。自定义服务的`reasoning`声明示例为`{"dialect":"deepseek","supported_levels":["low","high","max"]}`或`{"dialect":"mimo","supported_levels":[]}`。手工修改后仍按原来的文件重载与确认应用流程处理。
+
+## 2026-10-09 Chat思考技术样本
+
+MiMo Token Plan共3次短生成请求、9.07秒：SDK开启思考的工具往返，以及同方言自定义Chat恢复后续问通过；工具助手的思考状态已持久保存。测试使用隔离会话，用户配置字节保持不变，未修改原凭据或会话。没有MiMo API请求，也没有追加严格391质量样本。DeepSeek测试未取得可用凭据，因此没有发出/models查询；能力来源保留官方声明，不宣称真实元数据获取或DeepSeek生成验收。这些样本不替代终端交互与满窗口质量验收。
 
 “清理”分为三件独立的事：
 

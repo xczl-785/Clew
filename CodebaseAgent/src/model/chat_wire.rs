@@ -29,17 +29,25 @@ pub(super) fn request_body(
         let mut text = String::new();
         let mut calls = Vec::new();
         let mut output = None;
+        let mut reasoning_content = None;
         for part in message.content {
             match part {
                 ContentPart::Text(content) => text.push_str(&content),
                 ContentPart::ToolCall(call) => calls.push(json!({"id":call.call_id,"type":"function","function":{"name":call.fn_name,"arguments":call.fn_arguments.to_string()}})),
                 ContentPart::ToolResponse(result) => output = Some(result),
+                ContentPart::ReasoningContent(content) => reasoning_content = Some(content),
                 _ => return Err(invalid("unsupported history content")),
             }
         }
-        let mut message = json!({"role":role,"content":text});
+        let mut output_message = json!({"role":role,"content":text});
+        if let Some(reasoning) = reasoning_content {
+            output_message["reasoning_content"] = json!(reasoning);
+        }
+        let mut message = output_message;
         if !calls.is_empty() {
-            message["content"] = Value::Null;
+            if message["content"].as_str().is_none_or(str::is_empty) {
+                message["content"] = Value::Null;
+            }
             message["tool_calls"] = json!(calls);
         }
         if let Some(output) = output {
@@ -58,12 +66,17 @@ pub(super) fn request_body(
     Ok(body)
 }
 
-pub(super) async fn sample(
+pub(super) async fn sample_with_reasoning(
     client: &reqwest::Client,
     endpoint: &str,
     auth: &ModelAuth,
     body: Value,
+    reasoning: &super::ReasoningOptions,
 ) -> Result<ModelSample, ModelError> {
+    let requested_tools = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty());
     let mut request = client
         .post(endpoint)
         .json(&body)
@@ -92,7 +105,7 @@ pub(super) async fn sample(
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         for data in decoder.push(&chunk)? {
             if data.trim() == "[DONE]" {
-                return turn.finish();
+                return turn.finish_with_reasoning(reasoning, requested_tools);
             }
             turn.push(&data)?;
         }
@@ -164,6 +177,7 @@ impl SseDecoder {
 #[derive(Default)]
 struct StreamTurn {
     text: String,
+    reasoning_content: Option<String>,
     calls: BTreeMap<u64, ToolCall>,
     usage: Option<TokenUsage>,
     finished: bool,
@@ -216,6 +230,25 @@ impl StreamTurn {
                 text.as_str()
                     .ok_or_else(|| invalid("SSE content is not text"))?,
             );
+        }
+        if let Some(reasoning) = delta
+            .get("reasoning_content")
+            .filter(|value| !value.is_null())
+        {
+            let text = reasoning
+                .as_str()
+                .ok_or_else(|| invalid("SSE reasoning_content is not plaintext"))?;
+            self.reasoning_content
+                .get_or_insert_with(String::new)
+                .push_str(text);
+        }
+        for field in ["reasoning", "thought_signature", "thought_signatures"] {
+            if delta
+                .get(field)
+                .is_some_and(|value| !value.is_null() && value != "")
+            {
+                return Err(invalid("unsupported opaque reasoning state"));
+            }
         }
         if let Some(calls) = delta.get("tool_calls").filter(|v| !v.is_null()) {
             for call in calls
@@ -274,7 +307,11 @@ impl StreamTurn {
         Ok(())
     }
 
-    fn finish(self) -> Result<ModelSample, ModelError> {
+    fn finish_with_reasoning(
+        self,
+        options: &super::ReasoningOptions,
+        requested_tools: bool,
+    ) -> Result<ModelSample, ModelError> {
         if !self.finished {
             return Err(ModelError::with_reason(
                 ModelErrorKind::InvalidResponse,
@@ -282,9 +319,24 @@ impl StreamTurn {
                 "model stream returned [DONE] without finish_reason",
             ));
         }
+        let reasoning = match self.reasoning_content {
+            Some(content) => Some(crate::ReasoningState {
+                dialect: options.dialect.ok_or_else(|| {
+                    invalid("custom reasoning_content requires a declared dialect")
+                })?,
+                content,
+            }),
+            None => None,
+        };
+        let assistant_state = crate::AssistantState {
+            reasoning,
+            text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
+        };
+        options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
         map_provider_turn(ProviderTurn {
             text: self.text,
             tool_calls: self.calls.into_values().collect(),
+            assistant_state,
         })
         .map(|response| ModelSample::new(response, self.usage))
     }

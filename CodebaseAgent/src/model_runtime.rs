@@ -194,6 +194,124 @@ mod tests {
         drop(runtime.take_prepared());
     }
 
+    #[tokio::test]
+    async fn reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads()
+     {
+        struct Reasoned;
+        impl codebase_agent::Model for Reasoned {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(
+                    codebase_agent::ModelResponse::final_text("saved answer").with_state(
+                        codebase_agent::AssistantState {
+                            reasoning: Some(codebase_agent::ReasoningState {
+                                dialect: codebase_agent::ReasoningDialect::Mimo,
+                                content: "durable private state".to_owned(),
+                            }),
+                            text: None,
+                        },
+                    ),
+                )
+            }
+        }
+        struct Fake;
+        impl crate::credentials::CredentialStore for Fake {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(Some("fake-reasoning-key".to_owned()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let fixture = Fixture::new();
+        let store = fixture.catalog.create("reasoning-thread").unwrap();
+        let path = store.path().to_path_buf();
+        let mut agent = codebase_agent::Agent::new(
+            Reasoned,
+            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("reasoning-thread", "first").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        agent.run_turn("question").await.unwrap();
+        drop(agent);
+        let before = fs::read(&path).unwrap();
+        let mut document: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let service = document.models.services.get_mut("strata").unwrap();
+        service.reasoning = Some(codebase_agent::ReasoningDeclaration {
+            dialect: codebase_agent::ReasoningDialect::Mimo,
+            supported_levels: Vec::new(),
+        });
+        let custom = AppConfig::from_document(&document)
+            .unwrap()
+            .resolve_model(Some("strata"))
+            .unwrap();
+        let custom = ModelSnapshot::prepare(custom).unwrap();
+        let session = fixture.factory.open(&path, &custom).unwrap();
+        drop(session);
+        let service = document.models.services.get_mut("strata").unwrap();
+        service.backend = crate::app_config::ServiceBackend::MimoTokenPlanSdk;
+        service.reasoning = None;
+        service.extra_body = serde_json::json!({});
+        service.auth = crate::app_config::Authentication::LocalCredential {
+            reference: "fake-reasoning-ref".to_owned(),
+        };
+        document.models.profiles.remove("strata-responses");
+        document
+            .models
+            .profiles
+            .get_mut("strata")
+            .unwrap()
+            .reasoning = codebase_agent::ReasoningPolicy::Enabled { effort: None };
+        let sdk = AppConfig::from_document(&document)
+            .unwrap()
+            .resolve_model(Some("strata"))
+            .unwrap();
+        let sdk = ModelSnapshot::prepare_with_credentials(sdk, &Fake).unwrap();
+        drop(fixture.factory.open(&path, &sdk).unwrap());
+        let incompatible = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        assert!(fixture.factory.open(&path, &incompatible).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let store = fixture.catalog.create("old-thread").unwrap();
+        let old_path = store.path().to_path_buf();
+        struct Plain(std::collections::VecDeque<codebase_agent::ModelResponse>);
+        impl codebase_agent::Model for Plain {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(self.0.pop_front().unwrap())
+            }
+        }
+        let model = Plain(std::collections::VecDeque::from([
+            codebase_agent::ModelResponse::tool_call(codebase_agent::ToolCallIntent::new(
+                codebase_agent::ProviderCallId::new("old-call"),
+                "list_files",
+                "{}",
+            )),
+            codebase_agent::ModelResponse::final_text("old answer"),
+        ]));
+        let mut plain = codebase_agent::Agent::with_tool_executor(
+            model,
+            codebase_agent::ToolRegistry::new(fixture.factory.repository.clone()),
+            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("old-thread", "plain").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        plain.run_turn("old non-thinking turn").await.unwrap();
+        drop(plain);
+        let old_before = fs::read(&old_path).unwrap();
+        assert!(fixture.factory.open(&old_path, &sdk).is_err());
+        assert_eq!(fs::read(&old_path).unwrap(), old_before);
+        assert_eq!(fixture.catalog.list().unwrap().len(), 2);
+    }
     #[test]
     fn missing_model_or_missing_credentials_do_not_create_threads() {
         let fixture = Fixture::new();
@@ -481,6 +599,13 @@ impl SessionFactory {
         if store.repository().root() != self.repository.root() {
             return Err("thread repository binding changed".to_owned());
         }
+        snapshot
+            .config
+            .validate_history(store.restored_history().entries(), true)
+            .map_err(|_| {
+                "Thread思考历史不兼容或缺少必要reasoning；原事实保留，选择兼容模型或明确/new新会话"
+                    .to_owned()
+            })?;
         let thread_id = store.thread_id().to_owned();
         let recovery_events = store.recovery_events().to_vec();
         let session_id = crate::new_runtime_id("session");

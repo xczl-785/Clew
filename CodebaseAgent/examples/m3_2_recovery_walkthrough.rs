@@ -235,7 +235,8 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
             "is_error": output.is_error(),
             "content": output.content()
         }),
-        HistoryEntry::AssistantMessage(content) => {
+        HistoryEntry::AssistantMessage(content)
+        | HistoryEntry::AssistantMessageWithState { content, .. } => {
             json!({ "kind": "assistant_message", "content": content })
         }
     }

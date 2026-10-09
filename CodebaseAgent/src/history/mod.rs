@@ -1,4 +1,39 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningDialect {
+    Deepseek,
+    Mimo,
+}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReasoningState {
+    pub dialect: ReasoningDialect,
+    pub content: String,
+}
+impl std::fmt::Debug for ReasoningState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReasoningState")
+            .field("dialect", &self.dialect)
+            .field("content", &"REDACTED")
+            .finish()
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+impl AssistantState {
+    pub fn is_empty(&self) -> bool {
+        self.reasoning.is_none() && self.text.is_none()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CallId(u64);
@@ -37,14 +72,25 @@ pub struct FunctionCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionCallBatch {
     calls: Vec<FunctionCall>,
+    state: AssistantState,
 }
 
 impl FunctionCallBatch {
     pub(crate) fn new(calls: Vec<FunctionCall>) -> Self {
         debug_assert!(!calls.is_empty());
-        Self { calls }
+        Self {
+            calls,
+            state: AssistantState::default(),
+        }
     }
 
+    pub fn with_state(mut self, state: AssistantState) -> Self {
+        self.state = state;
+        self
+    }
+    pub fn assistant_state(&self) -> &AssistantState {
+        &self.state
+    }
     pub fn calls(&self) -> &[FunctionCall] {
         &self.calls
     }
@@ -126,6 +172,20 @@ pub enum HistoryEntry {
     FunctionCallBatch(FunctionCallBatch),
     FunctionCallOutput(FunctionCallOutput),
     AssistantMessage(String),
+    AssistantMessageWithState {
+        content: String,
+        state: AssistantState,
+    },
+}
+
+impl HistoryEntry {
+    pub fn assistant_state(&self) -> Option<&AssistantState> {
+        match self {
+            Self::AssistantMessageWithState { state, .. } => Some(state),
+            Self::FunctionCallBatch(batch) => Some(batch.assistant_state()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +232,19 @@ impl InMemoryHistory {
     pub(crate) fn append_assistant_message(&mut self, content: impl Into<String>) {
         self.entries
             .push(HistoryEntry::AssistantMessage(content.into()));
+    }
+
+    pub(crate) fn append_assistant_message_with_state(
+        &mut self,
+        content: String,
+        state: AssistantState,
+    ) {
+        if state.is_empty() {
+            self.append_assistant_message(content);
+        } else {
+            self.entries
+                .push(HistoryEntry::AssistantMessageWithState { content, state });
+        }
     }
 
     pub(crate) fn append_call_batch(

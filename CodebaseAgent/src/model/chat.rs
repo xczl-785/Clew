@@ -14,15 +14,34 @@ pub(super) fn estimate_request_tokens(request: &ModelRequest) -> u64 {
             HistoryEntry::CompactionSummary(content)
             | HistoryEntry::UserMessage(content)
             | HistoryEntry::AssistantMessage(content) => estimate_text_tokens(content),
-            HistoryEntry::FunctionCallBatch(batch) => batch
-                .calls()
-                .iter()
-                .map(|call| {
-                    12 + estimate_text_tokens(call.provider_call_id().as_str())
-                        + estimate_text_tokens(call.tool_name())
-                        + estimate_text_tokens(call.arguments())
-                })
-                .sum(),
+            HistoryEntry::AssistantMessageWithState { content, state } => {
+                estimate_text_tokens(content)
+                    + state
+                        .reasoning
+                        .as_ref()
+                        .map_or(0, |reasoning| estimate_text_tokens(&reasoning.content))
+            }
+            HistoryEntry::FunctionCallBatch(batch) => {
+                batch
+                    .calls()
+                    .iter()
+                    .map(|call| {
+                        12 + estimate_text_tokens(call.provider_call_id().as_str())
+                            + estimate_text_tokens(call.tool_name())
+                            + estimate_text_tokens(call.arguments())
+                    })
+                    .sum::<u64>()
+                    + batch
+                        .assistant_state()
+                        .reasoning
+                        .as_ref()
+                        .map_or(0, |reasoning| estimate_text_tokens(&reasoning.content))
+                    + batch
+                        .assistant_state()
+                        .text
+                        .as_ref()
+                        .map_or(0, |text| estimate_text_tokens(text))
+            }
             HistoryEntry::FunctionCallOutput(output) => 8 + estimate_text_tokens(output.content()),
         };
     }
@@ -63,6 +82,13 @@ pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, Mo
             HistoryEntry::AssistantMessage(content) => {
                 messages.push(ChatMessage::assistant(content))
             }
+            HistoryEntry::AssistantMessageWithState { content, state } => {
+                let mut message = ChatMessage::assistant(content);
+                if let Some(reasoning) = &state.reasoning {
+                    message = message.with_reasoning_content(Some(reasoning.content.clone()));
+                }
+                messages.push(message);
+            }
             HistoryEntry::FunctionCallBatch(batch) => {
                 let mut provider_calls = Vec::with_capacity(batch.calls().len());
                 for call in batch.calls() {
@@ -85,7 +111,16 @@ pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, Mo
                         thought_signatures: None,
                     });
                 }
-                messages.push(ChatMessage::from(provider_calls));
+                let mut message = ChatMessage::from(provider_calls);
+                if let Some(text) = &batch.assistant_state().text {
+                    message.content = message
+                        .content
+                        .append(genai::chat::ContentPart::Text(text.clone()));
+                }
+                if let Some(reasoning) = &batch.assistant_state().reasoning {
+                    message = message.with_reasoning_content(Some(reasoning.content.clone()));
+                }
+                messages.push(message);
             }
             HistoryEntry::FunctionCallOutput(output) => {
                 let Some((provider_call_id, tool_name)) = calls.get(&output.call_id()) else {
@@ -130,6 +165,7 @@ pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, Mo
 pub(super) struct ProviderTurn {
     pub(super) text: String,
     pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) assistant_state: crate::history::AssistantState,
 }
 
 impl ProviderTurn {
@@ -138,6 +174,7 @@ impl ProviderTurn {
         Self {
             text: text.into(),
             tool_calls: Vec::new(),
+            assistant_state: Default::default(),
         }
     }
 
@@ -146,6 +183,7 @@ impl ProviderTurn {
         Self {
             text: String::new(),
             tool_calls,
+            assistant_state: Default::default(),
         }
     }
 }
@@ -159,7 +197,7 @@ pub(super) fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, Mod
                 "model returned neither final text nor a tool call",
             ))
         } else {
-            Ok(ModelResponse::final_text(turn.text))
+            Ok(ModelResponse::final_text(turn.text).with_state(turn.assistant_state))
         };
     }
 
@@ -190,14 +228,16 @@ pub(super) fn map_provider_turn(turn: ProviderTurn) -> Result<ModelResponse, Mod
         ));
     }
 
-    ModelResponse::tool_calls(intents).map_err(|error| match error {
-        ToolCallBatchError::DuplicateProviderCallId(_) => ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::DuplicateToolCallId,
-            "model returned duplicate tool call identities in one response",
-        ),
-        ToolCallBatchError::Empty => unreachable!("provider calls were checked as non-empty"),
-    })
+    ModelResponse::tool_calls(intents)
+        .map(|response| response.with_state(turn.assistant_state))
+        .map_err(|error| match error {
+            ToolCallBatchError::DuplicateProviderCallId(_) => ModelError::with_reason(
+                ModelErrorKind::InvalidResponse,
+                ModelErrorReason::DuplicateToolCallId,
+                "model returned duplicate tool call identities in one response",
+            ),
+            ToolCallBatchError::Empty => unreachable!("provider calls were checked as non-empty"),
+        })
 }
 
 #[cfg(test)]

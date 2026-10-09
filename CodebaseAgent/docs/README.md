@@ -36,6 +36,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
 | 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |
 | 方案（proposal） | [模型服务管理目标方案](proposals/model-service-management.md) | 已接受的目标交互、配置与运行生命周期设计；第12节列后续接入细化范围及未完成能力，实际生效规则仍看源码/契约 |
+| 调研（proposal） | [思考开启与档位获取校准](proposals/reasoning-controls-calibration.md) | 外部证据、反例与项目缺口；SDK/自定义如何控制和发现档位，建议尚未作为当前能力 |
 | 历史材料（ended-lifecycle-asset） | archive/ 下的旧计划、recap、快照、阶段总结 | closed / traceback-only；按 archive 索引查询，不从中获取当前指令 |
 
 通常从 STATUS 确认是否开工，再按本索引或 AGENTS 进入单一事实来源；只有追溯时进入 archive。稳定文档按职责归类即可，不为目录整齐额外迁移并制造重定向文件。

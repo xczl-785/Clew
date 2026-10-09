@@ -96,6 +96,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model_probe`以正式生产模型、固定问题与有界工具替身运行独立验证，不绑定仓库或持久化研究Thread；取消与Turn结束仍复用Agent。`model_management`持有一个进行中的验证任务和进程内结果，核对文件版本与认证快照后投影两类结果；不将测试状态写入配置或改变当前模型。
 
+`model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_capabilities`拥有有界只读元数据请求；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。
+
 `model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定DeepSeek与MiMo，专项经genai厂商客户端发请求，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。
 
 `ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。自定义Chat保留完整SSE工具批次；Responses以完整completed output为权威，检查增量一致性并拒绝不完整终态。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。

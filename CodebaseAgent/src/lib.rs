@@ -24,14 +24,15 @@ pub use conversation_catalog::{
     ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,
 };
 pub use history::{
-    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, HistoryError,
-    InMemoryHistory, ProviderCallId,
+    AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,
+    HistoryError, InMemoryHistory, ProviderCallId, ReasoningDialect, ReasoningState,
 };
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
     ModelError, ModelErrorKind, ModelErrorReason, ModelProtocol, ModelRequest, ModelResponse,
-    ModelSample, ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider, TokenUsage,
-    ToolCallBatch, ToolCallBatchError, ToolCallIntent,
+    ModelSample, ProductionModel, ProductionModelConfig, ReasoningDeclaration, ReasoningOptions,
+    ReasoningPolicy, SdkModelConfig, SdkProvider, TokenUsage, ToolCallBatch, ToolCallBatchError,
+    ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

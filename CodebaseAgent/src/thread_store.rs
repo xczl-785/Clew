@@ -179,6 +179,11 @@ pub(crate) enum ThreadEvent {
     },
     FunctionCallBatch {
         calls: Vec<PersistedCall>,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::history::AssistantState::is_empty"
+        )]
+        assistant_state: crate::history::AssistantState,
     },
     FunctionCallOutput {
         call_id: u64,
@@ -187,6 +192,11 @@ pub(crate) enum ThreadEvent {
     },
     AssistantMessage {
         content: String,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::history::AssistantState::is_empty"
+        )]
+        assistant_state: crate::history::AssistantState,
     },
     TurnCompleted,
     TurnFailed {
@@ -426,7 +436,7 @@ impl JsonlThreadStore {
         })
     }
 
-    pub(crate) fn restored_history(&self) -> &InMemoryHistory {
+    pub fn restored_history(&self) -> &InMemoryHistory {
         &self.restored_history
     }
 
@@ -702,7 +712,7 @@ fn unresolved_call_ids(
     let mut resolved = HashSet::new();
     for record in records {
         match &record.event {
-            ThreadEvent::FunctionCallBatch { calls: batch } => {
+            ThreadEvent::FunctionCallBatch { calls: batch, .. } => {
                 for call in batch {
                     if !calls.insert(call.call_id) {
                         return Err(ThreadStoreError::InvalidRecord);

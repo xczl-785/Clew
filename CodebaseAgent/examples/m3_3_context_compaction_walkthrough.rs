@@ -178,7 +178,8 @@ fn history_entry_json(entry: &HistoryEntry) -> Value {
         HistoryEntry::UserMessage(content) => {
             json!({ "kind": "user_message", "content": content })
         }
-        HistoryEntry::AssistantMessage(content) => {
+        HistoryEntry::AssistantMessage(content)
+        | HistoryEntry::AssistantMessageWithState { content, .. } => {
             json!({ "kind": "assistant_message", "content": content })
         }
         HistoryEntry::FunctionCallBatch(batch) => {

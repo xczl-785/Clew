@@ -10,7 +10,9 @@ mod chat;
 mod chat_wire;
 mod configured;
 mod production;
+mod reasoning;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
+pub use reasoning::{ReasoningDeclaration, ReasoningOptions, ReasoningPolicy};
 mod responses;
 
 pub use configured::{
@@ -223,7 +225,9 @@ impl ModelRequest {
                 HistoryEntry::AssistantMessage(content) => {
                     json!({ "kind": "assistant_message", "content": content })
                 }
+                HistoryEntry::AssistantMessageWithState { content, state } => json!({ "kind":"assistant_message", "content":content, "assistant_state":state }),
                 HistoryEntry::FunctionCallBatch(batch) => json!({
+                    "assistant_state":batch.assistant_state(),
                     "kind": "function_call_batch",
                     "calls": batch.calls().iter().map(|call| json!({
                         "call_id": call.id().value(),
@@ -265,6 +269,10 @@ impl ModelRequest {
 pub enum ModelResponse {
     FinalText(String),
     ToolCalls(ToolCallBatch),
+    WithState {
+        reply: Box<ModelResponse>,
+        state: crate::history::AssistantState,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +318,25 @@ impl ModelSample {
 }
 
 impl ModelResponse {
+    pub fn with_state(self, state: crate::history::AssistantState) -> Self {
+        if state.is_empty() {
+            self
+        } else {
+            Self::WithState {
+                reply: Box::new(self),
+                state,
+            }
+        }
+    }
+    pub fn into_assistant_parts(self) -> (Self, crate::history::AssistantState) {
+        match self {
+            Self::WithState { reply, state } => {
+                let (reply, _) = reply.into_assistant_parts();
+                (reply, state)
+            }
+            reply => (reply, crate::history::AssistantState::default()),
+        }
+    }
     pub fn final_text(content: impl Into<String>) -> Self {
         Self::FinalText(content.into())
     }

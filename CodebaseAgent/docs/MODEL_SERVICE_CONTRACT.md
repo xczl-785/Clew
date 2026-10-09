@@ -9,10 +9,19 @@
 - 服务`backend`明确区分`custom`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
-- SDK专项实际经锁定genai厂商适配器，提供官方默认端点、显式认证快照和关闭思考；`base_url`可空使用默认，也可明确指定Token Plan等厂商端点或代理。地址覆盖仍经所选SDK，不改变接入类型。无认证、任意服务参数或Responses组合明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
+- SDK专项实际经锁定genai厂商适配器，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定Token Plan等厂商端点或代理。地址覆盖仍经所选SDK，不改变接入类型。无认证、任意服务参数或SDK+Responses组合明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
 - 默认profile与`--profile`决定启动选择。无有效默认时托管TUI进入选择/修复，非交互入口明确要求默认或profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
 - 主模型和自动压缩默认使用同一已解析profile与接入类型，但分别持有请求实例。模型容量以客户端配置和服务实际窗口一致为条件，估算不冒充精确tokenizer。
+
+## Chat思考控制与能力来源
+
+- profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
+- SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。Responses开启继续明确拒绝。
+- 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
+- 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
+- 含推理状态的同Thread恢复/回切必须通过方言准入。需要回传而历史缺失时不补造空串；拒绝应用保持旧冻结选择，并提示新会话后重新应用。未经实现的方言或Responses不能隐式丢掉推理状态继续请求。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
+- 思考正文可见性不等于实际启用；本轮不增加复杂思考正文展示，不将正文写入低敏感Trace或协议错误提示。
 
 ## 配置提交与恢复
 

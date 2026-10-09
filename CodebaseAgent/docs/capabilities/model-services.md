@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-09（SDK/自定义共存、MiMo类型与凭据隔离、同会话回切，全套336项通过；Token Plan工具/回切真实通过，严格391样本未过）
+- **last_verified**: 2026-10-09（Chat思考策略、状态续接、能力作用域及界面专项通过；全套349项通过、5显式忽略；MiMo Token Plan思考工具与恢复真实通过，DeepSeek元数据未发请求）
 
 ## Current Rules
 
@@ -50,6 +50,12 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 
 **Evidence**: `src/model_probe.rs::tests` — `probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools`, `probe_cancellation_and_outer_deadline_discard_delayed_wire_answers`；`src/model_management.rs::tests` — `probe_result_is_bound_to_frozen_credentials_and_late_versions`, `start_probe_refuses_an_external_change_after_the_shown_version`；`src/tui/model_management.rs::tests` — `probe_keys_dispatch_independent_checks_and_escape_cancels_without_closing`。
 
+### MS-007: 明确声明的Chat思考与状态续接
+
+DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。同方言SDK/custom可切换，不兼容或缺失旧状态的历史拒绝应用；Responses开启仍拒绝。DeepSeek能力读取为有界GET，结果按模型、端点、协议、类型及认证绑定，来源与文档回退明确区分。
+
+**Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、方言与旧历史拒绝、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据、GET认证、取消与期限；`src/model_management.rs::tests::capability_failures_keep_valid_metadata_but_changed_credentials_and_versions_reject_late_results`；`src/tui/model_management.rs::tests::reasoning_controls_offer_only_supported_levels_and_preserve_explicit_drafts`。全套及云端结果另见STATUS与人工测试记录。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -59,11 +65,12 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 | 模型身份展示 | cli-views；F3信息投影 |
 | 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
+| 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
 
 ## Uncertainties
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
 - Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
-- 用户已报告MiMo自定义测试通过，并确认本轮共存及首项调整验收通过；MiMo Token Plan SDK工具与同Thread回切已真实验证，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK当前只有确定性wire证据，未宣称真实云端验收；思考开启与满窗口质量仍未完成。
+- 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤及真实联调样本见[人工测试流程](../model-service-testing.md)，进度只看STATUS。

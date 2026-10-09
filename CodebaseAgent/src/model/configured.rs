@@ -36,6 +36,7 @@ pub struct ConfiguredModelConfig {
     pub(super) max_output_tokens: u32,
     pub(super) extra_body: Value,
     pub(super) protocol: ModelProtocol,
+    pub(super) reasoning: super::ReasoningOptions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,9 +130,23 @@ impl ConfiguredModelConfig {
             max_output_tokens,
             extra_body,
             protocol: ModelProtocol::ChatCompletions,
+            reasoning: Default::default(),
         })
     }
 
+    pub fn with_reasoning(
+        mut self,
+        reasoning: super::ReasoningOptions,
+    ) -> Result<Self, &'static str> {
+        reasoning.validate()?;
+        if self.protocol == ModelProtocol::Responses
+            && (reasoning.policy.may_reason() || reasoning.dialect.is_some())
+        {
+            return Err("Responses reasoning/replay is unsupported");
+        }
+        self.reasoning = reasoning;
+        Ok(self)
+    }
     pub fn model_name(&self) -> &str {
         &self.model_name
     }
@@ -193,6 +208,9 @@ impl Model for ConfiguredModel {
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
+        self.config
+            .reasoning
+            .validate_history(request.history(), !request.tools().is_empty())?;
         if self.config.protocol == ModelProtocol::Responses {
             let body = super::responses::request_body(
                 &request,
@@ -203,13 +221,21 @@ impl Model for ConfiguredModel {
             return super::responses::sample(&self.client, &self.endpoint, &self.config.auth, body)
                 .await;
         }
-        let body = super::chat_wire::request_body(
+        let mut body = super::chat_wire::request_body(
             &request,
             &self.config.model_name,
             self.config.max_output_tokens,
             &self.config.extra_body,
         )?;
-        super::chat_wire::sample(&self.client, &self.endpoint, &self.config.auth, body).await
+        self.config.reasoning.apply_body(&mut body);
+        super::chat_wire::sample_with_reasoning(
+            &self.client,
+            &self.endpoint,
+            &self.config.auth,
+            body,
+            &self.config.reasoning,
+        )
+        .await
     }
 
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {

@@ -8,6 +8,123 @@ mod tests {
         ModelCompactor, ProviderCallId, ToolSpec,
     };
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn sdk_reasoning_effort_state_replay_and_compactor_use_one_frozen_policy() {
+        for (provider, effort) in [
+            (SdkProvider::DeepSeek, Some("low")),
+            (SdkProvider::DeepSeek, Some("high")),
+            (SdkProvider::DeepSeek, Some("max")),
+            (SdkProvider::MimoApi, None),
+            (SdkProvider::MimoTokenPlan, None),
+        ] {
+            let response = complete(
+                json!({"role":"assistant","content":"answer","reasoning_content":"new captured state"}),
+                json!("stop"),
+            );
+            let (url, worker) = mock_json(response.to_string(), 200);
+            let ProductionModelConfig::Sdk(mut config) = config(provider, url) else {
+                panic!()
+            };
+            config.transport = config
+                .transport
+                .with_reasoning(super::super::ReasoningOptions {
+                    dialect: Some(provider.reasoning_dialect()),
+                    policy: super::super::ReasoningPolicy::Enabled {
+                        effort: effort.map(str::to_owned),
+                    },
+                })
+                .unwrap();
+            let original = request();
+            let history = original
+                .history()
+                .iter()
+                .cloned()
+                .map(|entry| match entry {
+                    HistoryEntry::FunctionCallBatch(batch) => {
+                        HistoryEntry::FunctionCallBatch(batch.with_state(crate::AssistantState {
+                            reasoning: Some(crate::ReasoningState {
+                                dialect: provider.reasoning_dialect(),
+                                content: "previous-state".to_owned(),
+                            }),
+                            text: None,
+                        }))
+                    }
+                    entry => entry,
+                })
+                .collect();
+            let request = ModelRequest::new(
+                original.instructions().to_owned(),
+                history,
+                original.tools().to_vec(),
+            );
+            let frozen = ProductionModelConfig::Sdk(config);
+            let sample = ProductionModel::new(frozen.clone())
+                .sample(request.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                sample.into_assistant_parts().1.reasoning.unwrap().content,
+                "new captured state"
+            );
+            let (_, body) = worker.join().unwrap();
+            assert_eq!(body["thinking"]["type"], "enabled");
+            assert_eq!(body["reasoning_effort"].as_str(), effort);
+            assert!(
+                body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|message| message["reasoning_content"] == "previous-state")
+            );
+            let (url,worker) = mock_json(complete(json!({"role":"assistant","content":"summary","reasoning_content":"compactor thinking"}),json!("stop")).to_string(),200);
+            let ProductionModelConfig::Sdk(mut compact) = frozen else {
+                panic!()
+            };
+            compact.transport.base_url = url + "/";
+            let summary =
+                ModelCompactor::new(ProductionModel::new(ProductionModelConfig::Sdk(compact)))
+                    .compact(&request)
+                    .await
+                    .unwrap();
+            assert_eq!(summary, "summary");
+            let (_, body) = worker.join().unwrap();
+            assert_eq!(body["thinking"]["type"], "enabled");
+            assert_eq!(body["reasoning_effort"].as_str(), effort);
+        }
+    }
+    #[tokio::test]
+    async fn enabled_sdk_refuses_missing_required_reasoning_before_returning_any_tools() {
+        for provider in [SdkProvider::DeepSeek, SdkProvider::MimoApi] {
+            let response = complete(
+                json!({"role":"assistant","content":null,"tool_calls":[{"id":"new-call","type":"function","function":{"name":"read_file","arguments":"{}"}}]}),
+                json!("tool_calls"),
+            );
+            let (url, worker) = mock_json(response.to_string(), 200);
+            let ProductionModelConfig::Sdk(mut config) = config(provider, url) else {
+                panic!()
+            };
+            config.transport = config
+                .transport
+                .with_reasoning(super::super::ReasoningOptions {
+                    dialect: Some(provider.reasoning_dialect()),
+                    policy: super::super::ReasoningPolicy::Enabled { effort: None },
+                })
+                .unwrap();
+            let request = ModelRequest::new(
+                "instructions".to_owned(),
+                vec![HistoryEntry::UserMessage("question".to_owned())],
+                request().tools().to_vec(),
+            );
+            assert!(
+                ProductionModel::new(ProductionModelConfig::Sdk(config))
+                    .sample(request)
+                    .await
+                    .is_err()
+            );
+            worker.join().unwrap();
+        }
+    }
     fn config(provider: SdkProvider, url: String) -> ProductionModelConfig {
         ProductionModelConfig::Sdk(
             SdkModelConfig::new(
@@ -71,12 +188,24 @@ mod tests {
             ),
             complete(json!({"role":"assistant","content":"text"}), Value::Null),
             complete(
-                json!({"role":"assistant","content":"text","reasoning_content":"reasoning"}),
+                json!({"role":"assistant","content":"text","thought_signature":"signature"}),
                 json!("stop"),
             ),
         ] {
-            assert!(complete_turn(&body).is_err(), "{body}");
+            assert!(
+                complete_turn(&body, crate::ReasoningDialect::Deepseek).is_err(),
+                "{body}"
+            );
         }
+    }
+
+    #[test]
+    fn sdk_plaintext_reasoning_is_an_assistant_fact_not_an_unsupported_signature() {
+        let body = complete(
+            json!({"role":"assistant","content":"answer","reasoning_content":"private thinking"}),
+            json!("stop"),
+        );
+        assert!(complete_turn(&body, crate::ReasoningDialect::Deepseek).is_ok());
     }
     #[tokio::test]
     async fn sdk_clients_send_frozen_auth_thinking_and_history_ids_and_keep_complete_multi_tool_batch()
@@ -189,6 +318,13 @@ pub enum SdkProvider {
     MimoTokenPlan,
 }
 impl SdkProvider {
+    pub fn reasoning_dialect(self) -> crate::ReasoningDialect {
+        match self {
+            Self::DeepSeek => crate::ReasoningDialect::Deepseek,
+            Self::MimoApi | Self::MimoTokenPlan => crate::ReasoningDialect::Mimo,
+        }
+    }
+
     pub fn endpoint(self) -> &'static str {
         match self {
             Self::DeepSeek => "https://api.deepseek.com/v1/",
@@ -224,6 +360,14 @@ impl SdkModelConfig {
         {
             return Err("SDK only supports thinking.type=disabled");
         }
+        let mut transport = transport;
+        if transport.reasoning.dialect.is_none() {
+            transport.reasoning.dialect = Some(provider.reasoning_dialect());
+        }
+        if transport.reasoning.dialect != Some(provider.reasoning_dialect()) {
+            return Err("SDK reasoning dialect mismatch");
+        }
+        transport.reasoning.validate()?;
         Ok(Self {
             provider,
             transport,
@@ -236,6 +380,27 @@ pub enum ProductionModelConfig {
     Sdk(SdkModelConfig),
 }
 impl ProductionModelConfig {
+    pub fn catalog_target(&self) -> (&str, &ModelAuth) {
+        let transport = match self {
+            Self::Custom(config) => config,
+            Self::Sdk(config) => &config.transport,
+        };
+        (&transport.base_url, &transport.auth)
+    }
+    pub fn validate_history(
+        &self,
+        history: &[crate::HistoryEntry],
+        has_tools: bool,
+    ) -> Result<(), ModelError> {
+        match self {
+            Self::Custom(config) => config.reasoning.validate_history(history, has_tools),
+            Self::Sdk(config) => config
+                .transport
+                .reasoning
+                .validate_history(history, has_tools),
+        }
+    }
+
     pub fn model_name(&self) -> &str {
         match self {
             Self::Custom(config) => config.model_name(),
@@ -283,6 +448,7 @@ impl Model for ProductionModel {
 pub struct SdkModel {
     client: Client,
     target: ModelIden,
+    reasoning: super::ReasoningOptions,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
@@ -303,6 +469,8 @@ impl SdkModel {
             http = http.no_proxy();
         }
         let adapter = config.provider.adapter();
+        let mut extra = json!({});
+        transport.reasoning.apply_body(&mut extra);
         let client = Client::builder()
             .with_reqwest(http.build().expect("SDK HTTP client"))
             .with_adapter_kind(adapter)
@@ -315,12 +483,13 @@ impl SdkModel {
                 ChatOptions::default()
                     .with_capture_raw_body(true)
                     .with_max_tokens(transport.max_output_tokens)
-                    .with_extra_body(json!({"thinking":{"type":"disabled"}})),
+                    .with_extra_body(extra),
             )
             .build();
         Self {
             client,
             target: ModelIden::new(adapter, transport.model_name),
+            reasoning: transport.reasoning,
         }
     }
     async fn sample_with_usage(
@@ -329,6 +498,9 @@ impl SdkModel {
     ) -> Result<ModelSample, ModelError> {
         // Current UI does not stream answer text. Complete SDK responses avoid the
         // 0.6.5 streamer's lossy non-terminal multi-tool delta aggregation.
+        self.reasoning
+            .validate_history(request.history(), !request.tools().is_empty())?;
+        let requested_tools = !request.tools().is_empty();
         let response = self
             .client
             .exec_chat(self.target.clone(), to_genai_request(&request)?, None)
@@ -338,7 +510,12 @@ impl SdkModel {
             .captured_raw_body
             .as_ref()
             .ok_or_else(|| invalid("SDK response lacks captured body"))?;
-        let turn = complete_turn(body)?;
+        let turn = complete_turn(body, self.reasoning.dialect.expect("SDK dialect"))?;
+        self.reasoning.validate_received(
+            &turn.assistant_state,
+            requested_tools,
+            !turn.tool_calls.is_empty(),
+        )?;
         let usage = response
             .usage
             .prompt_tokens
@@ -363,7 +540,10 @@ fn invalid(message: &'static str) -> ModelError {
         message,
     )
 }
-fn complete_turn(body: &Value) -> Result<ProviderTurn, ModelError> {
+fn complete_turn(
+    body: &Value,
+    dialect: crate::ReasoningDialect,
+) -> Result<ProviderTurn, ModelError> {
     let choices = body["choices"]
         .as_array()
         .filter(|choices| choices.len() == 1)
@@ -386,7 +566,6 @@ fn complete_turn(body: &Value) -> Result<ProviderTurn, ModelError> {
         return Err(invalid("SDK response role is not assistant"));
     }
     for field in [
-        "reasoning_content",
         "reasoning",
         "refusal",
         "thought_signature",
@@ -439,7 +618,23 @@ fn complete_turn(body: &Value) -> Result<ProviderTurn, ModelError> {
     {
         return Err(invalid("SDK legacy function_call is unsupported"));
     }
-    Ok(ProviderTurn { text, tool_calls })
+    let reasoning = match message.get("reasoning_content") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(content)) => Some(crate::ReasoningState {
+            dialect,
+            content: content.clone(),
+        }),
+        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
+    };
+    let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
+    Ok(ProviderTurn {
+        text,
+        tool_calls,
+        assistant_state: crate::AssistantState {
+            reasoning,
+            text: assistant_text,
+        },
+    })
 }
 fn sdk_error(error: genai::Error) -> ModelError {
     let (kind, retry) = match error {

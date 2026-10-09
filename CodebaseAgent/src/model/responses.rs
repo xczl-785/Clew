@@ -17,6 +17,13 @@ pub(super) fn request_body(
     max_output: u32,
     extra: &Value,
 ) -> Result<Value, ModelError> {
+    if request.history().iter().any(|entry| {
+        entry
+            .assistant_state()
+            .is_some_and(|state| state.reasoning.is_some())
+    }) {
+        return Err(invalid("Responses cannot replay saved Chat reasoning"));
+    }
     let request = to_genai_request(request)?;
     let mut input = Vec::new();
     for message in request.messages {
@@ -395,6 +402,7 @@ impl ResponseTurn {
             ))
         });
         map_provider_turn(ProviderTurn {
+            assistant_state: Default::default(),
             text,
             tool_calls: calls,
         })

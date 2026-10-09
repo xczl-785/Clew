@@ -15,6 +15,9 @@ use serde_json::{Value, json};
 mod app_config;
 mod config_store;
 mod credentials;
+#[cfg(test)]
+mod live_reasoning_tests;
+mod model_capabilities;
 mod model_management;
 mod model_probe;
 mod model_runtime;

@@ -47,7 +47,7 @@ impl TurnCancellation {
         *self.sender.borrow()
     }
 
-    async fn cancelled(&self) {
+    pub async fn cancelled(&self) {
         let mut receiver = self.sender.subscribe();
         while !*receiver.borrow_and_update() {
             if receiver.changed().await.is_err() {
@@ -816,7 +816,8 @@ where
                         HistoryEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
-                        HistoryEntry::AssistantMessage(content) => {
+                        HistoryEntry::AssistantMessage(content)
+                        | HistoryEntry::AssistantMessageWithState { content, .. } => {
                             RestoredConversationEntry::AssistantMessage {
                                 content: content.clone(),
                                 delivered: true,
@@ -1292,9 +1293,11 @@ where
                 self.token_anchor = Some((usage, estimate));
             }
 
+            let (response, assistant_state) = response.into_assistant_parts();
             match response {
+                ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
-                    return self.complete_turn(turn_id, step_id, content);
+                    return self.complete_turn(turn_id, step_id, content, assistant_state);
                 }
                 ModelResponse::ToolCalls(batch) => {
                     let requested = batch.len();
@@ -1324,7 +1327,7 @@ where
                         ));
                     }
 
-                    self.commit_call_batch(turn_id, step_id, &calls)?;
+                    self.commit_call_batch(turn_id, step_id, &calls, assistant_state)?;
 
                     self.run_tool_batch(turn_id, step_id, &calls, cancellation)
                         .await?;
@@ -1396,6 +1399,7 @@ where
         turn_id: TurnId,
         step_id: StepId,
         content: String,
+        assistant_state: crate::history::AssistantState,
     ) -> Result<FinalAnswer, TurnError> {
         self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
         self.persist_event(
@@ -1403,10 +1407,12 @@ where
             Some(step_id),
             ThreadEvent::AssistantMessage {
                 content: content.clone(),
+                assistant_state: assistant_state.clone(),
             },
         )?;
         self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
-        self.history.append_assistant_message(content.clone());
+        self.history
+            .append_assistant_message_with_state(content.clone(), assistant_state);
         self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
         Ok(FinalAnswer { content })
     }
@@ -1416,11 +1422,12 @@ where
         turn_id: TurnId,
         step_id: StepId,
         calls: &[FunctionCall],
+        assistant_state: crate::history::AssistantState,
     ) -> Result<(), TurnError> {
         let mut updated_history = self.history.clone();
-        if let Err(error) =
-            updated_history.append_call_batch(FunctionCallBatch::new(calls.to_vec()))
-        {
+        if let Err(error) = updated_history.append_call_batch(
+            FunctionCallBatch::new(calls.to_vec()).with_state(assistant_state.clone()),
+        ) {
             return Err(self.fail_for_history(
                 turn_id,
                 step_id,
@@ -1433,6 +1440,7 @@ where
             Some(step_id),
             ThreadEvent::FunctionCallBatch {
                 calls: calls.iter().map(PersistedCall::from_call).collect(),
+                assistant_state,
             },
         )?;
         self.history = updated_history;
@@ -1822,6 +1830,126 @@ mod tests {
     use crate::thread_store::JsonlThreadStore;
     use crate::tools::{ScriptedTool, ToolExecutionRuntime, ToolResult};
 
+    #[tokio::test]
+    async fn reasoning_is_atomic_with_tool_batch_and_final_reply_and_survives_reopen() {
+        use crate::{AssistantState, ReasoningDialect, ReasoningState};
+        let state = |text: &str| AssistantState {
+            reasoning: Some(ReasoningState {
+                dialect: ReasoningDialect::Mimo,
+                content: text.to_owned(),
+            }),
+            text: None,
+        };
+        let store = failing_thread_store(100);
+        let path = store.path().to_path_buf();
+        let model = SequenceModel(VecDeque::from([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("reasoned-call"),
+                "echo",
+                "{}",
+            ))
+            .with_state(state("private tool reasoning")),
+            ModelResponse::final_text("answer").with_state(state("")),
+        ]));
+        let mut agent = Agent::with_tool_executor(
+            model,
+            ScriptedTool::respond_with(ToolResult::success("tool output")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "reasoning-session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("question").await.unwrap().content(),
+            "answer"
+        );
+        assert!(!format!("{:?}", agent.trace_records()).contains("private tool reasoning"));
+        let expected = agent.history.entries().to_vec();
+        assert!(
+            expected
+                .iter()
+                .any(|entry| entry.assistant_state().is_some_and(|state| state
+                    .reasoning
+                    .as_ref()
+                    .is_some_and(|reasoning| reasoning.content == "private tool reasoning")))
+        );
+        drop(agent);
+        let log = fs::read_to_string(&path).unwrap();
+        let batch: serde_json::Value = log
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|record| record["event"] == "function_call_batch")
+            .unwrap();
+        assert_eq!(
+            batch["assistant_state"]["reasoning"]["content"],
+            "private tool reasoning"
+        );
+        let recovered = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(recovered.restored_history().entries(), expected);
+        let mut resumed = Agent::new(
+            OneResponseModel(Some(
+                ModelResponse::final_text("next answer").with_state(state("next reasoning")),
+            )),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "reasoning-resume").unwrap(),
+        )
+        .with_thread_store(recovered)
+        .unwrap();
+        resumed.run_turn("follow-up").await.unwrap();
+        drop(resumed);
+        assert!(
+            JsonlThreadStore::open(path)
+                .unwrap()
+                .restored_history()
+                .entries()
+                .iter()
+                .any(|entry| entry.assistant_state().is_some_and(|state| state
+                    .reasoning
+                    .as_ref()
+                    .is_some_and(|reasoning| reasoning.content.is_empty())))
+        );
+    }
+    #[tokio::test]
+    async fn reasoning_batch_persistence_failure_runs_no_tool_and_records_no_partial_state() {
+        use crate::{AssistantState, ReasoningDialect, ReasoningState};
+        let store = failing_thread_store(2);
+        let path = store.path().to_path_buf();
+        let response = ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("atomic"),
+            "echo",
+            "{}",
+        ))
+        .with_state(AssistantState {
+            reasoning: Some(ReasoningState {
+                dialect: ReasoningDialect::Mimo,
+                content: "must-not-persist".to_owned(),
+            }),
+            text: None,
+        });
+        let mut agent = Agent::with_tool_executor(
+            OneResponseModel(Some(response)),
+            ScriptedTool::respond_with(ToolResult::success("must-not-run")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "reasoning-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|record| matches!(record.event(), TraceEvent::ToolStarted { .. }))
+        );
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("must-not-persist")
+        );
+    }
     struct OneResponseModel(Option<ModelResponse>);
 
     struct SequenceModel(VecDeque<ModelResponse>);

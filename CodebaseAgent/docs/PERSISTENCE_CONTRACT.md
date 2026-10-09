@@ -7,6 +7,9 @@
 以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](capabilities/README.md) 路由，不能用能力文档反向改写本契约：
 
 - 持久 Thread 日志是恢复的事实来源；Session 中的 History 是从持久事实重建的模型可见运行态，ModelRequest 仍是每个 Step 的请求投影。三者不得合并为同一个所有者。
+- 支持的Chat推理状态属于对应助手回复的附属事实，与最终正文或完整FunctionCallBatch在同一持久事件中接受；不作为独立工具或Trace正文。缺失与空字符串保持区别，不为旧回复补造推理内容。批次状态与调用整体校验、持久化成功后才能执行工具；提交失败不只保留其中一半。
+- 恢复按原事件还原附属状态；未提交最终助手消息的状态也不能进入有效模型History。思考关闭不删除已有持久事实；是否可回传由所选兼容方言准入决定，不能通过忽略状态伪装跨协议成功。需要推理历史而旧事实缺失时，在请求前拒绝并提示显式新建会话。
+- 请求容量与规范字节计量包含实际回传的推理内容。checkpoint仍以摘要替代覆盖范围的模型上下文，不制造被压缩回复的推理状态；checkpoint之后的新事实及附属状态照常恢复。思考内容不作为已验证的仓库证据。
 - 恢复已有 Thread 必须创建新的 Session。若旧 Session 仍持有该 Thread 的独占写锁，恢复返回 `ThreadAlreadyActive`；连接仍在运行的 Session 不属于当前范围。
 - `TurnCompleted` 是成功 Turn 的提交标记，`TurnFailed` 是正常失败的终态标记。两者都不存在的旧 Turn 才记为 `Interrupted`；已持久化的未提交 AssistantMessage 留在事实日志和审计视图中，但不进入新的模型 History。
 - 已持久化的 UserMessage、完整 FunctionCall 与真实 FunctionCallOutput 继续作为历史事实使用。只有 Call、没有 Output 时，不自动重新执行工具；恢复者持久化幂等的 `CallOutcomeUnknown`，并在模型投影中生成同一 Call 的错误 Output，明确结果未知且不可作为仓库证据。

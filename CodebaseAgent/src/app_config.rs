@@ -42,6 +42,8 @@ pub(crate) struct ServiceSettings {
     pub auth: Authentication,
     #[serde(default = "empty_body")]
     pub extra_body: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<codebase_agent::ReasoningDeclaration>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -112,6 +114,8 @@ pub(crate) struct ProfileSettings {
     pub model: String,
     #[serde(default = "chat_protocol")]
     pub protocol: String,
+    #[serde(default)]
+    pub reasoning: codebase_agent::ReasoningPolicy,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
     pub output_reserve_tokens: u64,
@@ -145,6 +149,7 @@ pub(crate) struct ResolvedModel {
     pub service_id: String,
     pub model: String,
     protocol: codebase_agent::ModelProtocol,
+    pub reasoning: codebase_agent::ReasoningPolicy,
     service: ServiceSettings,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
@@ -157,11 +162,42 @@ pub(crate) struct ResolvedModel {
 }
 
 impl ResolvedModel {
+    pub fn backend(&self) -> ServiceBackend {
+        self.service.backend
+    }
+    pub fn endpoint(&self) -> &str {
+        self.service.effective_url()
+    }
+    pub fn reasoning_options(&self) -> codebase_agent::ReasoningOptions {
+        if self.protocol == codebase_agent::ModelProtocol::Responses {
+            return codebase_agent::ReasoningOptions {
+                dialect: None,
+                policy: self.reasoning.clone(),
+            };
+        }
+        codebase_agent::ReasoningOptions {
+            dialect: self
+                .service
+                .backend
+                .provider()
+                .map(codebase_agent::SdkProvider::reasoning_dialect)
+                .or_else(|| {
+                    self.service
+                        .reasoning
+                        .as_ref()
+                        .map(|declaration| declaration.dialect)
+                }),
+            policy: self.reasoning.clone(),
+        }
+    }
+
     pub fn same_runtime_settings(&self, other: &Self) -> bool {
         self.profile_name == other.profile_name
             && self.service_id == other.service_id
             && self.model == other.model
             && self.protocol == other.protocol
+            && self.reasoning == other.reasoning
+            && self.service.reasoning == other.service.reasoning
             && self.service.backend == other.service.backend
             && self.service.effective_url() == other.service.effective_url()
             && self.service.auth == other.service.auth
@@ -191,10 +227,11 @@ impl ResolvedModel {
             Authentication::LocalCredential { reference } => format!("本机引用 {reference}"),
         };
         format!(
-            "{}\n服务 {} · {}\n认证：{auth}\n配置窗口 {} · 最大输出 {} · 预留 {} · 压缩阈值 {}",
+            "{}\n服务 {} · {}\n认证：{auth}\n思考策略 {:?}（profile优先，替代服务旧关闭参数；展示独立）\n配置窗口 {} · 最大输出 {} · 预留 {} · 压缩阈值 {}",
             self.identity_with_display_name(display_name),
             self.service_id,
             self.service.effective_url(),
+            self.reasoning,
             self.context_window_tokens,
             self.max_output_tokens,
             self.output_reserve_tokens,
@@ -269,6 +306,11 @@ impl ResolvedModel {
         )
         .map(|config| config.with_protocol(self.protocol))
         .map_err(|error| format!("invalid model configuration: {error:?}"))
+        .and_then(|config| {
+            config
+                .with_reasoning(self.reasoning_options())
+                .map_err(str::to_owned)
+        })
         .and_then(|config| match self.service.backend.provider() {
             None => Ok(codebase_agent::ProductionModelConfig::Custom(config)),
             Some(provider) => codebase_agent::SdkModelConfig::new(provider, config)
@@ -394,6 +436,16 @@ impl AppConfig {
                     ));
                 }
             }
+            if let Some(declaration) = &service.reasoning {
+                if !service.backend.is_custom() {
+                    return Err(format!(
+                        "service {name}: SDK reasoning declaration comes from its provider"
+                    ));
+                }
+                declaration
+                    .validate()
+                    .map_err(|error| format!("service {name}: {error}"))?;
+            }
             let body = service
                 .extra_body
                 .as_object()
@@ -438,6 +490,42 @@ impl AppConfig {
             {
                 return Err(format!(
                     "profile {name}: SDK supports chat_completions only; choose custom for responses"
+                ));
+            }
+            let service = &file.models.services[&profile.service];
+            let dialect = service
+                .backend
+                .provider()
+                .map(codebase_agent::SdkProvider::reasoning_dialect)
+                .or_else(|| {
+                    service
+                        .reasoning
+                        .as_ref()
+                        .map(|declaration| declaration.dialect)
+                });
+            let options = codebase_agent::ReasoningOptions {
+                dialect,
+                policy: profile.reasoning.clone(),
+            };
+            options
+                .validate()
+                .map_err(|error| format!("profile {name}: {error}"))?;
+            if profile.protocol == "responses" && profile.reasoning.may_reason() {
+                return Err(format!(
+                    "profile {name}: Responses reasoning/replay is unsupported"
+                ));
+            }
+            if let Some(effort) = profile.reasoning.effort()
+                && service.backend.is_custom()
+                && !service.reasoning.as_ref().is_some_and(|declaration| {
+                    declaration
+                        .supported_levels
+                        .iter()
+                        .any(|level| level == effort)
+                })
+            {
+                return Err(format!(
+                    "profile {name}: custom effort requires an explicit supported_levels declaration"
                 ));
             }
             if profile.max_output_tokens == 0
@@ -503,6 +591,7 @@ impl AppConfig {
                     _ => unreachable!("profile protocol validated while loading"),
                 },
                 service: self.models.services[&profile.service].clone(),
+                reasoning: profile.reasoning.clone(),
                 context_window_tokens: profile.context_window_tokens,
                 max_output_tokens: profile.max_output_tokens,
                 output_reserve_tokens: profile.output_reserve_tokens,

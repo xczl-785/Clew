@@ -1,0 +1,261 @@
+//! DeepSeek capability lookup: metadata only, bounded and scoped to frozen authentication.
+use crate::app_config::ServiceBackend;
+use crate::model_runtime::ModelSnapshot;
+use codebase_agent::{ModelAuth, TurnCancellation};
+use serde_json::Value;
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CapabilityMetadata {
+    pub levels: Vec<String>,
+    pub default_level: Option<String>,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct CapabilityScope {
+    pub backend: ServiceBackend,
+    pub endpoint: String,
+    pub model: String,
+    pub protocol: codebase_agent::ModelProtocol,
+    pub auth: ModelAuth,
+}
+impl CapabilityScope {
+    pub fn of(snapshot: &ModelSnapshot) -> Self {
+        let (endpoint, auth) = snapshot.config.catalog_target();
+        Self {
+            backend: snapshot.model.backend(),
+            endpoint: endpoint.to_owned(),
+            model: snapshot.model.model.clone(),
+            protocol: snapshot.config.protocol(),
+            auth: auth.clone(),
+        }
+    }
+}
+#[derive(Clone)]
+pub(crate) struct CapabilityView {
+    pub available: bool,
+    pub levels: Vec<String>,
+    pub default_level: Option<String>,
+    pub source: String,
+    pub note: Option<String>,
+    pub model: String,
+    pub backend: ServiceBackend,
+    pub endpoint: String,
+}
+impl CapabilityView {
+    pub fn summary(&self) -> String {
+        if !self.available {
+            return format!("{} · 能力未知", self.source);
+        }
+        format!(
+            "{} · 可用档位：{} · 默认档：{}{}",
+            self.source,
+            if self.levels.is_empty() {
+                "无/未知".to_owned()
+            } else {
+                self.levels.join("/")
+            },
+            self.default_level.as_deref().unwrap_or("未声明"),
+            self.note
+                .as_ref()
+                .map_or(String::new(), |note| format!(" · {note}"))
+        )
+    }
+}
+pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, String> {
+    let item = body["data"]
+        .as_array()
+        .ok_or("元数据缺少data数组")?
+        .iter()
+        .find(|item| item["id"].as_str() == Some(model))
+        .ok_or("元数据没有所选模型")?;
+    let levels = item["effort"]["supported_levels"]
+        .as_array()
+        .ok_or("所选模型缺少effort.supported_levels；保持原有效资料或文档回退")?;
+    if levels.is_empty() || levels.len() > 32 {
+        return Err("effort.supported_levels长度无效".to_owned());
+    }
+    let mut unique = std::collections::HashSet::new();
+    let mut parsed = Vec::new();
+    for level in levels {
+        let level = level
+            .as_str()
+            .filter(|level| {
+                !level.is_empty()
+                    && level.len() <= 32
+                    && level
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+            .ok_or("effort档位格式无效")?;
+        if !unique.insert(level) {
+            return Err("effort档位重复".to_owned());
+        }
+        parsed.push(level.to_owned());
+    }
+    let default_level = match item["effort"].get("default_level") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(level)) if parsed.contains(level) => Some(level.clone()),
+        _ => return Err("effort.default_level不属于supported_levels".to_owned()),
+    };
+    Ok(CapabilityMetadata {
+        levels: parsed,
+        default_level,
+    })
+}
+pub(crate) async fn fetch(
+    snapshot: ModelSnapshot,
+    cancellation: TurnCancellation,
+) -> Result<CapabilityMetadata, String> {
+    fetch_with_deadline(snapshot, cancellation, Duration::from_secs(20)).await
+}
+async fn fetch_with_deadline(
+    snapshot: ModelSnapshot,
+    cancellation: TurnCancellation,
+    deadline: Duration,
+) -> Result<CapabilityMetadata, String> {
+    let (endpoint, auth) = snapshot.config.catalog_target();
+    let url = reqwest::Url::parse(endpoint).map_err(|_| "能力获取URL无效")?;
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(10));
+    if matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    ) {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build().map_err(|_| "能力获取HTTP初始化失败")?;
+    let mut request = client.get(url.join("models").map_err(|_| "能力获取URL无法组合")?);
+    if let ModelAuth::Bearer(key) = auth {
+        request = request.bearer_auth(key);
+    }
+    let fetch = async {
+        let response = request.send().await.map_err(|_| "能力获取网络失败")?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "能力获取HTTP {}；原有效资料保留",
+                response.status().as_u16()
+            ));
+        }
+        let body = response
+            .json::<Value>()
+            .await
+            .map_err(|_| "能力获取JSON无效")?;
+        parse(&body, &snapshot.model.model)
+    };
+    tokio::select! {
+        biased;
+        () = cancellation.cancelled() => Err("能力获取已取消；原有效资料保留".to_owned()),
+        result = tokio::time::timeout(deadline, fetch) => result.map_err(|_| "能力获取超时；原有效资料保留".to_owned())?,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(url: String) -> ModelSnapshot {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"]["backend"] = serde_json::json!("deepseek_sdk");
+        let mut model = crate::app_config::AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        model.model = "metadata-model".to_owned();
+        let config = codebase_agent::ConfiguredModelConfig::new(
+            "metadata-model",
+            url,
+            ModelAuth::Bearer("fake-metadata-key".to_owned()),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            serde_json::json!({}),
+        )
+        .unwrap();
+        ModelSnapshot {
+            model,
+            config: codebase_agent::ProductionModelConfig::Sdk(
+                codebase_agent::SdkModelConfig::new(codebase_agent::SdkProvider::DeepSeek, config)
+                    .unwrap(),
+            ),
+        }
+    }
+    fn server(delay: Duration) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 2048];
+            while !bytes.windows(4).any(|value| value == b"\r\n\r\n") {
+                let count = stream.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                bytes.extend_from_slice(&buffer[..count]);
+            }
+            let headers = String::from_utf8(bytes).unwrap();
+            assert!(headers.starts_with("GET /v1/models "));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fake-metadata-key")
+            );
+            std::thread::sleep(delay);
+            let body = serde_json::json!({"data":[{"id":"metadata-model","effort":{"supported_levels":["max","low"],"default_level":"low"}}]}).to_string();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        });
+        (url, worker)
+    }
+    #[tokio::test]
+    async fn metadata_is_get_only_with_frozen_auth_and_bounded_cancel_and_deadline() {
+        let (url, worker) = server(Duration::ZERO);
+        let metadata = fetch(snapshot(url), TurnCancellation::new()).await.unwrap();
+        assert_eq!(metadata.levels, ["max", "low"]);
+        worker.join().unwrap();
+        for cancel in [true, false] {
+            let (url, worker) = server(Duration::from_millis(160));
+            let token = TurnCancellation::new();
+            if cancel {
+                let cloned = token.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    cloned.cancel();
+                });
+            }
+            let error = fetch_with_deadline(
+                snapshot(url),
+                token,
+                if cancel {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_millis(50)
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(error.contains(if cancel { "取消" } else { "超时" }));
+            worker.join().unwrap();
+        }
+    }
+    #[test]
+    fn metadata_uses_exact_model_effort_fields_and_preserves_order() {
+        let metadata = parse(&serde_json::json!({"data":[{"id":"m","effort":{"supported_levels":["max","low","high"],"default_level":"high"}}]}), "m").unwrap();
+        assert_eq!(metadata.levels, ["max", "low", "high"]);
+        assert_eq!(metadata.default_level.as_deref(), Some("high"));
+        for body in [
+            serde_json::json!({"data":[{"id":"m"}]}),
+            serde_json::json!({"data":[{"id":"m","effort":{"supported_levels":["low","low"]}}]}),
+            serde_json::json!({"data":[{"id":"m","effort":{"supported_levels":["low"],"default_level":"high"}}]}),
+        ] {
+            assert!(parse(&body, "m").is_err());
+        }
+    }
+}

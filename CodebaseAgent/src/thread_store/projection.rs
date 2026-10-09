@@ -135,7 +135,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             ThreadEvent::UserMessage { content } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
             }
-            ThreadEvent::AssistantMessage { content } => {
+            ThreadEvent::AssistantMessage { content, .. } => {
                 let delivered = record.session_id.as_ref().zip(record.turn_id).is_some_and(
                     |(session_id, turn_id)| {
                         completed_turns.contains(&(session_id.clone(), turn_id))
@@ -146,7 +146,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                     delivered,
                 });
             }
-            ThreadEvent::FunctionCallBatch { calls } => {
+            ThreadEvent::FunctionCallBatch { calls, .. } => {
                 for call in calls {
                     let session_id = record.session_id.clone().unwrap_or_default();
                     tool_entries.insert((session_id.clone(), call.call_id), entries.len());
@@ -267,7 +267,10 @@ fn replay_turn(
     for record in records {
         match &record.event {
             ThreadEvent::UserMessage { content } => history.append_user_message(content.clone()),
-            ThreadEvent::FunctionCallBatch { calls } => {
+            ThreadEvent::FunctionCallBatch {
+                calls,
+                assistant_state,
+            } => {
                 let session_id = record
                     .session_id
                     .as_ref()
@@ -290,7 +293,9 @@ fn replay_turn(
                     ));
                 }
                 history
-                    .append_call_batch(FunctionCallBatch::new(restored_calls))
+                    .append_call_batch(
+                        FunctionCallBatch::new(restored_calls).with_state(assistant_state.clone()),
+                    )
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::FunctionCallOutput {
@@ -315,9 +320,11 @@ fn replay_turn(
                     .append_output(output)
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
-            ThreadEvent::AssistantMessage { content } if include_assistant => {
-                history.append_assistant_message(content.clone())
-            }
+            ThreadEvent::AssistantMessage {
+                content,
+                assistant_state,
+            } if include_assistant => history
+                .append_assistant_message_with_state(content.clone(), assistant_state.clone()),
             ThreadEvent::AssistantMessage { .. } => {}
             ThreadEvent::CallOutcomeUnknown {
                 interrupted_session_id,

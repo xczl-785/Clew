@@ -84,7 +84,7 @@ cargo test
 
 日常运行`cargo cba <代码库路径>`。没有默认模型或配置文件损坏时仍可进入界面；按F4（或`/models`）管理模型。列表中`a`添加、`e`编辑、`d`确认移除、`s`设下次启动默认、Enter使用、`c`打开配置管理。添加时在同一表单选择已有服务或新建服务；Tab/↑↓移动字段、←→选择协议/认证、Ctrl+S保存，F6展开高级项。实际上下文窗口须填写；本机密钥遮蔽输入，旧密钥不回填，留空保留引用。
 
-普通表单首项为“接入方式”，打开时焦点在此，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，再按Tab填写后续字段。SDK方式真正经厂商SDK，提供对应默认地址、认证与关闭思考约定，也可明确覆盖端点。MiMo API与Token Plan分别保存地址和凭据，不自动切换或混用认证；自定义填写地址、协议及服务参数。各方式可以分别保存为模型，同时出现在列表中，按Enter同会话切换；列表和F3身份标明实际方式。现有自定义配置保持原类型，未自动改成SDK。
+普通表单首项为“接入方式”，打开时焦点在此，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，再按Tab填写后续字段。SDK方式真正经厂商SDK，提供对应默认地址与认证，思考默认关闭，可按模型设置开启，也可明确覆盖端点。MiMo API与Token Plan分别保存地址和凭据，不自动切换或混用认证；自定义填写地址、协议及服务参数。各方式可以分别保存为模型，同时出现在列表中，按Enter同会话切换；列表和F3身份标明实际方式。现有自定义配置保持原类型，未自动改成SDK。
 
 保存、使用和设默认是独立操作。保存/设默认不切当前模型；首次提问缺凭据时问题保留为草稿，不创建Thread、不退出。活动Turn内拒绝管理/切换，先等待结束或Esc取消并等收尾。表单Esc返回，未保存修改会要求明确放弃；保存失败保留输入，Ctrl+R可确认加载最新文件并保留修改字段，Ctrl+O打开配置文件。配置页提供打开、重载、备份恢复和明确新建空配置，F1查看完整帮助。
 
@@ -96,7 +96,7 @@ cargo test
 $env:DEEPSEEK_API_KEY='你的本地密钥'
 ```
 
-无默认模型时托管界面提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，目前支持关闭思考的文本与函数调用；服务高级选项可选择不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`，只发送所选参数。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；临时选择使用`--profile <name>`。本地none认证无需API key。
+无默认模型时托管界面提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；Responses仍关闭思考。未知自定义服务高级选项可选择不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`，只发送所选参数。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；临时选择使用`--profile <name>`。本地none认证无需API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata

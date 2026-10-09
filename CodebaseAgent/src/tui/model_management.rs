@@ -54,7 +54,7 @@ pub(super) struct ManagementState {
 const LABELS: &[&str] = &[
     "模型显示名称",
     "远端模型 ID",
-    "协议（←→选择；目前仅关闭思考）",
+    "协议（←→；Responses思考仍关闭）",
     "实际上下文窗口 tokens（必填）",
     "服务（←→选择已有或新增）",
     "服务显示名称",
@@ -71,6 +71,11 @@ const LABELS: &[&str] = &[
     "请求期限秒",
     "服务关闭思考参数（←→；只发所选参数）",
     "接入方式（←→选择 custom / SDK）",
+    "思考模式（←→；展示与启用独立）",
+    "思考档位（←→；只列实际支持）",
+    "自定义Chat方言声明（←→；高级）",
+    "自定义effort声明（逗号分隔low/high/max）",
+    "思考能力来源（只读；F7明确刷新）",
 ];
 const PROTOCOLS: &[&str] = &["chat_completions", "responses"];
 const AUTHS: &[&str] = &["无认证", "环境变量 Bearer", "本机受保护密钥"];
@@ -91,12 +96,16 @@ struct ModelForm {
     service_index: usize,
     protocol: usize,
     backend: usize,
+    reasoning_mode: usize,
+    reasoning_effort: Option<String>,
+    custom_dialect: usize,
     auth: usize,
     extra: usize,
     keep_reference: Option<String>,
     affected: Vec<String>,
     original_service: Option<ServiceSettings>,
     original_profile_display: Option<String>,
+    allowed_efforts: Vec<String>,
     original_extra: usize,
     service_baseline: Vec<String>,
     advanced: bool,
@@ -161,6 +170,9 @@ impl ManagementState {
     pub fn refresh(&mut self, view: View) {
         let selected_id = self.view.rows.get(self.selected).map(|row| row.id.clone());
         self.view = view;
+        if let Page::Form(form) = &mut self.page {
+            form.refresh_choices(&self.view);
+        }
         self.selected = selected_id
             .and_then(|id| self.view.rows.iter().position(|row| row.id == id))
             .unwrap_or_else(|| self.selected.min(self.view.rows.len().saturating_sub(1)));
@@ -176,7 +188,7 @@ impl ManagementState {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
         if key.code == KeyCode::Esc && self.view.testing.is_some() {
-            return Action::Command(Command::CancelProbe);
+            return Action::Command(Command::CancelActivity);
         }
         if self.confirmation.is_none() {
             self.confirmation_scroll = 0;
@@ -250,6 +262,15 @@ impl ManagementState {
             return Action::Exit;
         }
         if matches!(self.page, Page::Form(_)) {
+            if key.code == KeyCode::F(7) {
+                if let Page::Form(form) = &self.page {
+                    if let Some(id) = &form.profile_id {
+                        return Action::Command(Command::RefreshCapabilities(id.clone()));
+                    }
+                    self.status = "先保存模型，以保存的接入/端点/模型/凭据明确获取能力".to_owned();
+                }
+                return Action::Continue;
+            }
             if key.code == KeyCode::Esc {
                 if self.dirty() {
                     self.confirmation = Some(Confirmation::Discard);
@@ -307,6 +328,11 @@ impl ManagementState {
                 self.detail_scroll = 0;
             }
             KeyCode::Char('r') => return Action::Command(Command::Reload),
+            KeyCode::Char('m') => {
+                if let Some(row) = self.view.rows.get(self.selected) {
+                    return Action::Command(Command::RefreshCapabilities(row.id.clone()));
+                }
+            }
             KeyCode::Char('t') | KeyCode::Char('g') => {
                 if let Some(row) = self.view.rows.get(self.selected) {
                     return Action::Command(Command::StartProbe {
@@ -474,7 +500,7 @@ impl ManagementState {
         );
         if self.help {
             let text = format!(
-                "当前反馈：{}\n\n列表：↑↓选择 Enter使用 a添加 e编辑 d移除 s设默认 t问答 g工具 c配置 r重载 Esc返回\n表单：Tab/↑↓字段 ←→选项 F6高级 Ctrl+S保存 Ctrl+R加载最新并保留修改 Ctrl+O打开配置 Esc返回\n配置：o打开 r重载 b恢复  n明确新建空配置\n本机密钥遮蔽且不回填；留空保留旧引用。高级服务参数仅发送显式选项；目前不支持开启思考。\n↑↓/PgUp/PgDn滚动 · F1/Esc回原页面",
+                "当前反馈：{}\n\n列表：↑↓选择 Enter使用 a添加 e编辑 d移除 s设默认 t问答 g工具 m能力 c配置 r重载 Esc返回\n表单：Tab/↑↓字段 ←→选项 F6高级 Ctrl+S保存 Ctrl+R加载最新并保留修改 Ctrl+O打开配置 Esc返回\n配置：o打开 r重载 b恢复  n明确新建空配置\n本机密钥遮蔽且不回填；留空保留旧引用。高级服务参数仅发送显式选项；Chat按明确方言支持思考；Responses开启/opaque签名仍拒绝。\n↑↓/PgUp/PgDn滚动 · F1/Esc回原页面",
                 self.status
             );
             draw_scrolled(frame, body, &text, &mut self.detail_scroll);
@@ -551,9 +577,10 @@ impl ManagementState {
                             );
                             frame.render_widget(
                                 Paragraph::new(format!(
-                                    "已保存：{}\n当前运行：{}\n问答：{}\n工具：{}\n{}\nID:{} · {}",
+                                    "已保存：{}\n当前运行：{}\n思考能力：{}\n问答：{}\n工具：{}\n{}\nID:{} · {}",
                                     row.identity,
                                     row.running_identity.as_deref().unwrap_or("未使用此模型"),
+                                    row.capability_summary,
                                     row.text_probe.as_deref().unwrap_or("未测试"),
                                     row.tool_probe.as_deref().unwrap_or("未测试"),
                                     self.view
@@ -615,12 +642,16 @@ impl ModelForm {
             service_index: 0,
             protocol: 0,
             backend: 0,
+            reasoning_mode: 0,
+            reasoning_effort: None,
+            custom_dialect: 0,
             auth: 0,
             extra: 0,
             keep_reference: None,
             affected: Vec::new(),
             original_service: None,
             original_profile_display: None,
+            allowed_efforts: Vec::new(),
             original_extra: 0,
             service_baseline: Vec::new(),
             advanced: false,
@@ -641,6 +672,12 @@ impl ModelForm {
                 .get(&id)
                 .ok_or("模型已被删除，请重载后添加")?;
             form.original_profile_display = profile.display_name.clone();
+            form.reasoning_mode = match profile.reasoning {
+                codebase_agent::ReasoningPolicy::Off => 0,
+                codebase_agent::ReasoningPolicy::ServiceDefault => 1,
+                codebase_agent::ReasoningPolicy::Enabled { .. } => 2,
+            };
+            form.reasoning_effort = profile.reasoning.effort().map(str::to_owned);
             for (index, value) in [
                 (0, profile.display_name.as_deref().unwrap_or(&id).to_owned()),
                 (1, profile.model.clone()),
@@ -667,22 +704,134 @@ impl ModelForm {
         form.refresh_choices(view);
         form.original = form.values();
         form.service_baseline = form.values();
+        form.refresh_choices(view);
+        form.original = form.values();
         Ok(form)
     }
     fn values(&self) -> Vec<String> {
-        self.fields.iter().map(|field| field.text.clone()).collect()
+        self.fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                if index == 23 {
+                    String::new()
+                } else {
+                    field.text.clone()
+                }
+            })
+            .collect()
     }
     fn dirty(&self) -> bool {
         self.values() != self.original
     }
     fn is_choice(&self) -> bool {
-        matches!(self.focus, 2 | 4 | 7 | 17 | 18)
+        matches!(self.focus, 2 | 4 | 7 | 17 | 18 | 19 | 20 | 21 | 23)
     }
 
+    fn reasoning_policy(&self) -> codebase_agent::ReasoningPolicy {
+        match self.reasoning_mode {
+            0 => codebase_agent::ReasoningPolicy::Off,
+            1 => codebase_agent::ReasoningPolicy::ServiceDefault,
+            _ => codebase_agent::ReasoningPolicy::Enabled {
+                effort: self.reasoning_effort.clone(),
+            },
+        }
+    }
+    fn declaration(&self) -> Option<codebase_agent::ReasoningDeclaration> {
+        if self.backend != 0 || self.custom_dialect == 0 {
+            return None;
+        }
+        Some(codebase_agent::ReasoningDeclaration {
+            dialect: if self.custom_dialect == 1 {
+                codebase_agent::ReasoningDialect::Deepseek
+            } else {
+                codebase_agent::ReasoningDialect::Mimo
+            },
+            supported_levels: self.fields[22]
+                .text
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+    fn reasoning_available(&self) -> bool {
+        self.protocol == 0 && (self.backend != 0 || self.custom_dialect != 0)
+    }
+    fn saved_capability<'a>(
+        &self,
+        view: &'a View,
+    ) -> Option<&'a crate::model_capabilities::CapabilityView> {
+        let capability = self
+            .profile_id
+            .as_ref()
+            .and_then(|id| view.capabilities.get(id))?;
+        let backend = [
+            ServiceBackend::Custom,
+            ServiceBackend::DeepseekSdk,
+            ServiceBackend::MimoApiSdk,
+            ServiceBackend::MimoTokenPlanSdk,
+        ][self.backend];
+        let endpoint = if self.fields[6].text.trim().is_empty() {
+            backend
+                .provider()
+                .map_or("", codebase_agent::SdkProvider::endpoint)
+        } else {
+            self.fields[6].text.trim()
+        };
+        let same_service = self
+            .profile_id
+            .as_ref()
+            .and_then(|id| view.document.as_ref()?.models.profiles.get(id))
+            .is_some_and(|profile| Some(&profile.service) == self.service_id.as_ref());
+        (same_service
+            && capability.backend == backend
+            && capability.model == self.fields[1].text.trim()
+            && capability.endpoint.trim_end_matches('/') == endpoint.trim_end_matches('/')
+            && [4, 7, 8, 9].iter().all(|index| {
+                self.fields[*index].text
+                    == self
+                        .service_baseline
+                        .get(*index)
+                        .cloned()
+                        .unwrap_or_default()
+            }))
+        .then_some(capability)
+    }
+    fn reasoning_levels(&self, view: &View) -> Vec<String> {
+        if self.protocol != 0 {
+            return Vec::new();
+        }
+        if self.backend == 1 {
+            if let Some(capability) = self.saved_capability(view) {
+                return capability
+                    .levels
+                    .iter()
+                    .filter(|level| matches!(level.as_str(), "low" | "high" | "max"))
+                    .cloned()
+                    .collect();
+            }
+            return ["low", "high", "max"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        }
+        self.declaration()
+            .filter(|declaration| declaration.dialect == codebase_agent::ReasoningDialect::Deepseek)
+            .map_or(Vec::new(), |declaration| declaration.supported_levels)
+    }
     fn visible_order(&self) -> Vec<usize> {
-        std::iter::once(18)
-            .chain(0..18)
-            .filter(|index| self.advanced || *index < 10 || *index == 18)
+        let has_effort =
+            self.backend == 1 || self.custom_dialect == 1 || self.reasoning_effort.is_some();
+        [18, 0, 1, 19, 20, 23]
+            .into_iter()
+            .chain(2..18)
+            .chain(21..23)
+            .filter(|index| {
+                (*index != 20 || has_effort)
+                    && (self.advanced || matches!(*index, 0..=9 | 18 | 19 | 20 | 23))
+            })
             .collect()
     }
 
@@ -695,10 +844,21 @@ impl ModelForm {
         self.original_service = None;
         self.fields[9].clear();
         self.affected.clear();
+        self.custom_dialect = 0;
+        self.fields[22].clear();
         if let Some(id) = &self.service_id {
             let document = view.document.as_ref().unwrap();
             let service = &document.models.services[id];
             self.original_service = Some(service.clone());
+            if let Some(declaration) = &service.reasoning {
+                self.custom_dialect =
+                    if declaration.dialect == codebase_agent::ReasoningDialect::Deepseek {
+                        1
+                    } else {
+                        2
+                    };
+                self.fields[22] = declaration.supported_levels.join(",").into();
+            }
             self.backend = match service.backend {
                 ServiceBackend::Custom => 0,
                 ServiceBackend::DeepseekSdk => 1,
@@ -752,6 +912,39 @@ impl ModelForm {
         }
     }
     fn refresh_choices(&mut self, view: &View) {
+        self.allowed_efforts = self.reasoning_levels(view);
+        self.fields[19] = ["关闭（显式）", "服务默认（可能开启）", "开启"][self.reasoning_mode]
+            .to_owned()
+            .into();
+        self.fields[20] = self
+            .reasoning_effort
+            .clone()
+            .unwrap_or_else(|| "模型默认档（不发送effort）".to_owned())
+            .into();
+        self.fields[21] = [
+            "未知/不声明",
+            "DeepSeek：thinking.type + reasoning_effort / reasoning_content",
+            "MiMo：thinking.type / reasoning_content（仅启停）",
+        ][self.custom_dialect]
+            .to_owned()
+            .into();
+        let source = match self.backend {
+            1 => self.saved_capability(view).map_or(
+                "DeepSeek官方文档回退（非实时API）；保存后F7刷新".to_owned(),
+                |capability| capability.summary(),
+            ),
+            2 => "MiMo API官方兼容启停；无low/high/max".to_owned(),
+            3 => "MiMo Token Plan独立启停；不共用API发现资料".to_owned(),
+            _ if self.custom_dialect != 0 => {
+                "用户显式声明：固定thinking.type / reasoning_content映射；effort仅声明列表"
+                    .to_owned()
+            }
+            _ => "未知：F6声明自定义Chat兼容方言后可开启；不猜OpenAI兼容能力".to_owned(),
+        };
+        self.fields[23] =
+            format!("{source}；关闭/默认/开启是profile策略，替代旧服务关闭参数；思考正文暂不展示")
+                .into();
+
         self.fields[18] = [
             "custom（自定义）",
             "DeepSeek SDK",
@@ -793,7 +986,7 @@ impl ModelForm {
     fn handle_key(&mut self, key: KeyEvent, view: &View) {
         if key.code == KeyCode::F(6) {
             self.advanced = !self.advanced;
-            if !self.advanced && (10..18).contains(&self.focus) {
+            if !self.advanced && ((10..18).contains(&self.focus) || matches!(self.focus, 21 | 22)) {
                 self.focus = 9;
             }
             return;
@@ -821,6 +1014,27 @@ impl ModelForm {
                     }
                     7 => self.auth = cycle(self.auth, 3, direction),
                     17 => self.extra = cycle(self.extra, 3, direction),
+                    19 => {
+                        self.reasoning_mode = cycle(
+                            self.reasoning_mode,
+                            if self.reasoning_available() { 3 } else { 1 },
+                            direction,
+                        );
+                        if self.reasoning_mode != 2 {
+                            self.reasoning_effort = None;
+                        }
+                    }
+                    20 => {
+                        let mut options = vec![None];
+                        options.extend(self.reasoning_levels(view).into_iter().map(Some));
+                        let index = options
+                            .iter()
+                            .position(|effort| *effort == self.reasoning_effort)
+                            .unwrap_or(0);
+                        self.reasoning_effort =
+                            options[cycle(index, options.len(), direction)].clone();
+                    }
+                    21 => self.custom_dialect = cycle(self.custom_dialect, 3, direction),
                     18 => {
                         self.backend = cycle(self.backend, 4, direction);
                         if self.backend > 0 {
@@ -863,8 +1077,21 @@ impl ModelForm {
             code if !self.is_choice() => self.fields[self.focus].edit_key(code, usize::MAX),
             _ => {}
         }
+        self.refresh_choices(view);
     }
     fn edit(&self, confirm_shared: bool) -> Result<ModelEdit, String> {
+        if self.reasoning_mode != 0 && !self.reasoning_available() {
+            return Err(
+                "思考能力未知或Responses不支持开启；高级/文件明确声明兼容Chat方言，或选择关闭"
+                    .to_owned(),
+            );
+        }
+        if let Some(effort) = &self.reasoning_effort
+            && self.reasoning_mode == 2
+            && !self.allowed_efforts.contains(effort)
+        {
+            return Err("当前接入不支持所选effort；档位未自动替换，请重新选择".to_owned());
+        }
         let text = |index: usize| self.fields[index].text.trim().to_owned();
         let number = |index: usize| {
             text(index)
@@ -914,6 +1141,7 @@ impl ModelForm {
                 service: String::new(),
                 model: text(1),
                 protocol: PROTOCOLS[self.protocol].to_owned(),
+                reasoning: self.reasoning_policy(),
                 context_window_tokens: context,
                 max_output_tokens: max_output,
                 output_reserve_tokens: reserve,
@@ -943,6 +1171,7 @@ impl ModelForm {
                 },
                 base_url: text(6),
                 auth,
+                reasoning: self.declaration(),
                 extra_body: if self.extra == self.original_extra
                     && let Some(service) = &self.original_service
                 {
@@ -964,12 +1193,13 @@ impl ModelForm {
             .iter()
             .enumerate()
             .filter(|(index, field)| {
-                field.text
-                    != if matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18) {
-                        self.service_baseline[*index].clone()
-                    } else {
-                        self.original[*index].clone()
-                    }
+                *index != 23
+                    && field.text
+                        != if matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18 | 21 | 22) {
+                            self.service_baseline[*index].clone()
+                        } else {
+                            self.original[*index].clone()
+                        }
             })
             .map(|(index, field)| (index, field.text.clone()))
             .collect::<Vec<_>>();
@@ -989,7 +1219,7 @@ impl ModelForm {
         } else if self.service_id != latest.service_id
             && changed
                 .iter()
-                .any(|(index, _)| matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18))
+                .any(|(index, _)| matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18 | 21 | 22))
         {
             return Err("模型的服务引用已变化；原草稿保留，请重新选择要编辑的服务".to_owned());
         }
@@ -1001,6 +1231,9 @@ impl ModelForm {
                 7 => latest.auth = self.auth,
                 17 => latest.extra = self.extra,
                 18 => latest.backend = self.backend,
+                19 => latest.reasoning_mode = self.reasoning_mode,
+                20 => latest.reasoning_effort = self.reasoning_effort.clone(),
+                21 => latest.custom_dialect = self.custom_dialect,
                 _ => latest.fields[index] = value.into(),
             }
         }
@@ -1159,7 +1392,7 @@ mod tests {
         state.view.testing = Some("测试中".to_owned());
         assert!(matches!(
             state.handle_key(key(KeyCode::Esc)),
-            Action::Command(Command::CancelProbe)
+            Action::Command(Command::CancelActivity)
         ));
         assert!(matches!(state.handle_key(ctrl('q')), Action::Exit));
     }
@@ -1174,7 +1407,7 @@ mod tests {
         form.handle_key(key(KeyCode::Up), &view);
         assert_eq!(form.focus, 18);
         form.handle_key(key(KeyCode::PageDown), &view);
-        assert_eq!(form.focus, 4);
+        assert_eq!(form.focus, 2);
         form.handle_key(key(KeyCode::PageUp), &view);
         assert_eq!(form.focus, 18);
         form.handle_key(key(KeyCode::F(6)), &view);
@@ -1217,6 +1450,45 @@ mod tests {
         assert!(form.dirty());
     }
 
+    #[test]
+    fn reasoning_controls_offer_only_supported_levels_and_preserve_explicit_drafts() {
+        let view = example();
+        let mut form = ModelForm::new(&view, Some("strata".to_owned())).unwrap();
+        form.focus = 19;
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.reasoning_mode, 0); // Unknown custom cannot silently enable.
+        form.custom_dialect = 1;
+        form.fields[22] = "max,low".to_owned().into();
+        form.refresh_choices(&view);
+        form.handle_key(key(KeyCode::Right), &view);
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.reasoning_mode, 2);
+        form.focus = 20;
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.reasoning_effort.as_deref(), Some("max"));
+        let edit = form.edit(false).unwrap();
+        assert_eq!(edit.profile.reasoning.effort(), Some("max"));
+        assert_eq!(
+            edit.service.reasoning.unwrap().supported_levels,
+            ["max", "low"]
+        );
+        form.backend = 3;
+        form.refresh_choices(&view);
+        assert!(form.edit(false).err().unwrap().contains("不支持"));
+        assert_eq!(form.reasoning_effort.as_deref(), Some("max")); // Never silently change old selection.
+        form.focus = 20;
+        form.handle_key(key(KeyCode::Right), &view);
+        assert!(form.reasoning_effort.is_none());
+        assert!(form.edit(false).unwrap().profile.reasoning.may_reason());
+        form.protocol = 1;
+        form.refresh_choices(&view);
+        assert!(form.edit(false).err().unwrap().contains("Responses"));
+        let mut state = ManagementState::new(view);
+        assert!(matches!(
+            state.handle_key(key(KeyCode::Char('m'))),
+            Action::Command(Command::RefreshCapabilities(_))
+        ));
+    }
     #[test]
     fn add_requires_actual_context_and_cancel_preserves_or_explicitly_discards_draft() {
         let mut state = ManagementState::new(example());
@@ -1357,11 +1629,11 @@ mod tests {
             let text = rendered(&mut state, width, height);
             assert!(text.contains("中文"), "{width}x{height}: {text}");
             state.handle_key(key(KeyCode::F(6)));
-            for _ in 0..17 {
+            for _ in 0..25 {
                 state.handle_key(key(KeyCode::Tab));
             }
             let text = rendered(&mut state, width, height);
-            assert!(text.contains("参数") || text.contains("reasoning"));
+            assert!(text.contains("声明") || text.contains("low/high") || text.contains('▏'));
             state.handle_key(key(KeyCode::F(1)));
             assert!(rendered(&mut state, width, height).contains("当前反馈"));
             state.handle_key(key(KeyCode::Esc));

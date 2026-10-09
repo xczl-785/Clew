@@ -5,6 +5,7 @@ use crate::app_config::{
 };
 use crate::config_store::{ConfigSnapshot, ConfigStore, ConfigVersion};
 use crate::credentials::{CredentialStore, SystemCredentials};
+use crate::model_capabilities::{CapabilityMetadata, CapabilityScope, CapabilityView};
 use crate::model_probe::ProbeKind;
 use crate::model_runtime::ModelSnapshot;
 use codebase_agent::{ProductionModelConfig, TurnCancellation};
@@ -37,7 +38,8 @@ pub(crate) enum Command {
         profile: String,
         kind: ProbeKind,
     },
-    CancelProbe,
+    CancelActivity,
+    RefreshCapabilities(String),
 }
 
 pub(crate) enum Effect {
@@ -58,6 +60,7 @@ pub(crate) struct ModelRow {
     pub pending_update: bool,
     pub running_identity: Option<String>,
     pub settings_summary: String,
+    pub capability_summary: String,
     pub text_probe: Option<String>,
     pub tool_probe: Option<String>,
 }
@@ -75,6 +78,7 @@ pub(crate) struct View {
     pub session_error: Option<String>,
     pub restart_required: bool,
     pub testing: Option<String>,
+    pub capabilities: BTreeMap<String, CapabilityView>,
 }
 
 struct RunningProbe {
@@ -84,6 +88,17 @@ struct RunningProbe {
     config: ProductionModelConfig,
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
+}
+struct CapabilityRecord {
+    scope: CapabilityScope,
+    metadata: CapabilityMetadata,
+}
+struct RunningCapabilities {
+    profile: String,
+    version: ConfigVersion,
+    scope: CapabilityScope,
+    cancellation: TurnCancellation,
+    receiver: tokio::sync::oneshot::Receiver<Result<CapabilityMetadata, String>>,
 }
 struct ProbeRecord {
     version: ConfigVersion,
@@ -104,6 +119,9 @@ pub(crate) struct ModelManagement {
     startup_tool_settings: (usize, usize),
     running_probe: Option<RunningProbe>,
     probe_results: BTreeMap<(String, u8), ProbeRecord>,
+    capability_records: BTreeMap<String, CapabilityRecord>,
+    capability_errors: BTreeMap<String, String>,
+    running_capabilities: Option<RunningCapabilities>,
 }
 
 impl ModelManagement {
@@ -129,6 +147,9 @@ impl ModelManagement {
             startup_tool_settings,
             running_probe: None,
             probe_results: BTreeMap::new(),
+            capability_records: BTreeMap::new(),
+            capability_errors: BTreeMap::new(),
+            running_capabilities: None,
         }
     }
 
@@ -213,7 +234,7 @@ impl ModelManagement {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
         let _ = self.reload_file();
-        let completed = self.collect_probe();
+        let completed = self.collect_probe() | self.collect_capabilities();
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
@@ -246,6 +267,7 @@ impl ModelManagement {
 
     fn view_with_credentials(&self, credentials: &impl CredentialStore) -> View {
         let mut rows = Vec::new();
+        let mut capabilities = BTreeMap::new();
         if let Some(document) = &self.accepted {
             for (id, profile) in &document.models.profiles {
                 let service = &document.models.services[&profile.service];
@@ -264,6 +286,9 @@ impl ModelManagement {
                         }
                     }
                 };
+                let capability = self.capability(id, credentials);
+                let capability_summary = capability.summary();
+                capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
                     id: id.clone(),
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
@@ -291,6 +316,7 @@ impl ModelManagement {
                         .resolve(id)
                         .expect("validated profile")
                         .details_with_display_name(None),
+                    capability_summary,
                     text_probe: self.probe_status(id, ProbeKind::Text, credentials),
                     tool_probe: self.probe_status(id, ProbeKind::Tools, credentials),
                 });
@@ -298,10 +324,16 @@ impl ModelManagement {
         }
 
         View {
+            capabilities,
             testing: self
                 .running_probe
                 .as_ref()
-                .map(|probe| format!("{}：{}（Esc取消）", probe.profile, probe.kind.label())),
+                .map(|probe| format!("{}：{}（Esc取消）", probe.profile, probe.kind.label()))
+                .or_else(|| {
+                    self.running_capabilities
+                        .as_ref()
+                        .map(|job| format!("{}：能力获取（20秒，Esc取消）", job.profile))
+                }),
             version: self.snapshot.version(),
             path: self.store.path().to_owned(),
             document: self.accepted.clone(),
@@ -342,12 +374,15 @@ impl ModelManagement {
         command: Command,
         expected: &ConfigVersion,
     ) -> Result<Effect, String> {
-        if matches!(command, Command::StartProbe { .. }) {
+        if matches!(
+            command,
+            Command::StartProbe { .. } | Command::RefreshCapabilities(_)
+        ) {
             self.poll();
         }
         if !matches!(
             command,
-            Command::Reload | Command::OpenConfig | Command::CancelProbe
+            Command::Reload | Command::OpenConfig | Command::CancelActivity
         ) && &self.snapshot.version() != expected
         {
             return Err("配置版本已变化；保留草稿，请重新加载并确认修改".to_owned());
@@ -361,15 +396,47 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, String> {
         match command {
-            Command::CancelProbe => {
+            Command::CancelActivity => {
                 if let Some(probe) = &self.running_probe {
                     probe.cancellation.cancel();
                 }
+                if let Some(job) = &self.running_capabilities {
+                    job.cancellation.cancel();
+                }
+                Ok(Effect::Opened)
+            }
+            Command::RefreshCapabilities(profile) => {
+                self.poll();
+                if self.running_probe.is_some() || self.running_capabilities.is_some() {
+                    return Err("已有验证/能力获取；先取消或等待".to_owned());
+                }
+                if self.file_error.is_some() {
+                    return Err("文件无效；先修复再获取能力".to_owned());
+                }
+                let model = self.resolve(&profile)?;
+                if model.backend() != crate::app_config::ServiceBackend::DeepseekSdk {
+                    return Err("只有DeepSeek SDK获取effort元数据；MiMo仅声明启停，自定义须明确声明兼容能力".to_owned());
+                }
+                let snapshot = ModelSnapshot::prepare_with_credentials(model, credentials)?;
+                let scope = CapabilityScope::of(&snapshot);
+                let cancellation = TurnCancellation::new();
+                let token = cancellation.clone();
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    let _ = sender.send(crate::model_capabilities::fetch(snapshot, token).await);
+                });
+                self.running_capabilities = Some(RunningCapabilities {
+                    profile,
+                    version: self.snapshot.version(),
+                    scope,
+                    cancellation,
+                    receiver,
+                });
                 Ok(Effect::Opened)
             }
             Command::StartProbe { profile, kind } => {
                 self.poll();
-                if self.running_probe.is_some() {
+                if self.running_probe.is_some() || self.running_capabilities.is_some() {
                     return Err("已有测试；先取消或等待完成".to_owned());
                 }
                 if self.file_error.is_some() {
@@ -545,6 +612,128 @@ impl ModelManagement {
         }
     }
 
+    fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
+        let model = self.resolve(id).expect("accepted model");
+        let (available, levels, default_level, source) = match model.backend() {
+            crate::app_config::ServiceBackend::DeepseekSdk => (
+                true,
+                vec!["low".to_owned(), "high".to_owned(), "max".to_owned()],
+                Some("high".to_owned()),
+                "DeepSeek官方文档回退（非实时API）".to_owned(),
+            ),
+            crate::app_config::ServiceBackend::MimoApiSdk => (
+                true,
+                Vec::new(),
+                None,
+                "MiMo API官方文档：仅启停，无强度档位".to_owned(),
+            ),
+            crate::app_config::ServiceBackend::MimoTokenPlanSdk => (
+                true,
+                Vec::new(),
+                None,
+                "MiMo Token Plan：按MiMo兼容启停，不共用API发现缓存".to_owned(),
+            ),
+            crate::app_config::ServiceBackend::Custom => {
+                let declaration = self.accepted.as_ref().unwrap().models.services
+                    [&model.service_id]
+                    .reasoning
+                    .as_ref();
+                declaration.map_or(
+                    (
+                        false,
+                        Vec::new(),
+                        None,
+                        "未知：自定义Chat须高级/文件声明方言与字段映射".to_owned(),
+                    ),
+                    |declaration| {
+                        (
+                            true,
+                            declaration.supported_levels.clone(),
+                            None,
+                            format!(
+                                "用户声明 {:?}：thinking.type / reasoning_content 回传",
+                                declaration.dialect
+                            ),
+                        )
+                    },
+                )
+            }
+        };
+        let mut view = CapabilityView {
+            available,
+            levels,
+            default_level,
+            source,
+            note: self.capability_errors.get(id).cloned(),
+            model: model.model.clone(),
+            backend: model.backend(),
+            endpoint: model.endpoint().to_owned(),
+        };
+        if let Some(record) = self.capability_records.get(id)
+            && let Ok(config) = model.model_config_with_credentials(credentials)
+        {
+            let snapshot = ModelSnapshot { model, config };
+            if record.scope == CapabilityScope::of(&snapshot) {
+                view.levels = record.metadata.levels.clone();
+                view.default_level = record.metadata.default_level.clone();
+                view.source = "DeepSeek /models实际元数据（作用域已核对）".to_owned();
+            }
+        }
+        view
+    }
+    fn collect_capabilities(&mut self) -> bool {
+        self.collect_capabilities_with_credentials(&SystemCredentials)
+    }
+    fn collect_capabilities_with_credentials(
+        &mut self,
+        credentials: &impl CredentialStore,
+    ) -> bool {
+        let Some(job) = self.running_capabilities.as_mut() else {
+            return false;
+        };
+        let result = match job.receiver.try_recv() {
+            Ok(result) => result,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
+            Err(_) => Err("能力获取未返回结果".to_owned()),
+        };
+        let job = self
+            .running_capabilities
+            .take()
+            .expect("running capabilities");
+        let current = self
+            .resolve(&job.profile)
+            .and_then(|model| ModelSnapshot::prepare_with_credentials(model, credentials))
+            .map(|snapshot| CapabilityScope::of(&snapshot));
+        if job.cancellation.is_cancelled() {
+            self.capability_errors
+                .insert(job.profile, "能力获取已取消，迟到结果未接受".to_owned());
+        } else if job.version != self.snapshot.version()
+            || current.as_ref().ok() != Some(&job.scope)
+        {
+            self.capability_errors.insert(
+                job.profile,
+                "能力获取结果过期；配置/凭据作用域已变化".to_owned(),
+            );
+        } else {
+            match result {
+                Ok(metadata) => {
+                    self.capability_errors.remove(&job.profile);
+                    self.capability_records.insert(
+                        job.profile,
+                        CapabilityRecord {
+                            scope: job.scope,
+                            metadata,
+                        },
+                    );
+                }
+                Err(error) => {
+                    self.capability_errors.insert(job.profile, error);
+                }
+            }
+        }
+        true
+    }
+
     fn probe_status(
         &self,
         id: &str,
@@ -611,6 +800,9 @@ impl Drop for ModelManagement {
     fn drop(&mut self) {
         if let Some(probe) = &self.running_probe {
             probe.cancellation.cancel();
+        }
+        if let Some(job) = &self.running_capabilities {
+            job.cancellation.cancel();
         }
     }
 }
@@ -1105,6 +1297,112 @@ mod tests {
     }
 
     #[test]
+    fn capability_failures_keep_valid_metadata_but_changed_credentials_and_versions_reject_late_results()
+     {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.accepted.clone().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.auth = Authentication::LocalCredential {
+            reference: "metadata-fake".to_owned(),
+        };
+        manager.save_document(&document).unwrap();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("metadata-fake".to_owned(), "fake-A".to_owned());
+        let snapshot = ModelSnapshot::prepare_with_credentials(
+            manager.resolve("deepseek").unwrap(),
+            &credentials,
+        )
+        .unwrap();
+        let scope = CapabilityScope::of(&snapshot);
+        let original = CapabilityMetadata {
+            levels: vec!["max".to_owned(), "low".to_owned()],
+            default_level: Some("low".to_owned()),
+        };
+        manager.capability_records.insert(
+            "deepseek".to_owned(),
+            CapabilityRecord {
+                scope: scope.clone(),
+                metadata: original.clone(),
+            },
+        );
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.running_capabilities = Some(RunningCapabilities {
+            profile: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope: scope.clone(),
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        sender.send(Err("network failure".to_owned())).unwrap();
+        assert!(manager.collect_capabilities_with_credentials(&credentials));
+        let view = manager.view_with_credentials(&credentials);
+        assert_eq!(view.capabilities["deepseek"].levels, ["max", "low"]);
+        assert!(view.capabilities["deepseek"].source.contains("实际元数据"));
+        assert!(
+            view.capabilities["deepseek"]
+                .note
+                .as_ref()
+                .unwrap()
+                .contains("network")
+        );
+        credentials
+            .0
+            .borrow_mut()
+            .insert("metadata-fake".to_owned(), "fake-B".to_owned());
+        assert!(
+            manager.view_with_credentials(&credentials).capabilities["deepseek"]
+                .source
+                .contains("文档回退")
+        );
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.running_capabilities = Some(RunningCapabilities {
+            profile: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        sender
+            .send(Ok(CapabilityMetadata {
+                levels: vec!["high".to_owned()],
+                default_level: None,
+            }))
+            .unwrap();
+        assert!(manager.collect_capabilities_with_credentials(&credentials));
+        assert_eq!(manager.capability_records["deepseek"].metadata, original);
+        assert!(manager.capability_errors["deepseek"].contains("过期"));
+        let snapshot = ModelSnapshot::prepare_with_credentials(
+            manager.resolve("deepseek").unwrap(),
+            &credentials,
+        )
+        .unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.running_capabilities = Some(RunningCapabilities {
+            profile: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope: CapabilityScope::of(&snapshot),
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        document.models.profiles.get_mut("deepseek").unwrap().model = "changed-model".to_owned();
+        manager.save_document(&document).unwrap();
+        sender
+            .send(Ok(CapabilityMetadata {
+                levels: vec!["high".to_owned()],
+                default_level: None,
+            }))
+            .unwrap();
+        manager.collect_capabilities_with_credentials(&credentials);
+        assert_eq!(manager.capability_records["deepseek"].metadata, original);
+        assert!(manager.capability_errors["deepseek"].contains("过期"));
+        assert!(manager.current_id.is_none());
+    }
+    #[test]
     fn probe_result_is_bound_to_frozen_credentials_and_late_versions() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
@@ -1204,7 +1502,7 @@ mod tests {
             receiver,
         });
         sender.send(Ok("late passed".to_owned())).unwrap();
-        manager.execute(Command::CancelProbe).unwrap();
+        manager.execute(Command::CancelActivity).unwrap();
         assert!(cancellation.is_cancelled());
         assert!(manager.collect_probe());
         assert!(
