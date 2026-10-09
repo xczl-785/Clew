@@ -28,14 +28,14 @@ impl std::fmt::Debug for ModelAuth {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfiguredModelConfig {
-    model_name: String,
-    base_url: String,
-    auth: ModelAuth,
-    connect_timeout: Duration,
-    read_timeout: Duration,
-    max_output_tokens: u32,
-    extra_body: Value,
-    protocol: ModelProtocol,
+    pub(super) model_name: String,
+    pub(super) base_url: String,
+    pub(super) auth: ModelAuth,
+    pub(super) connect_timeout: Duration,
+    pub(super) read_timeout: Duration,
+    pub(super) max_output_tokens: u32,
+    pub(super) extra_body: Value,
+    pub(super) protocol: ModelProtocol,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,7 +4,11 @@
 
 ## 界面接入任意兼容服务
 
-在本工程目录运行`cargo cba tests\fixtures\repositories\rust-sample`，F4打开模型管理，`a`添加模型。填写显示名、API根地址、模型ID、实际上下文窗口及认证；DeepSeek、MiMo都走同一表单，不选择厂商专项模式。协议按服务文档选择，通常兼容聊天接口为`chat_completions`；模型ID与窗口按当前账号可用值填写。
+在本工程目录运行`cargo cba tests\fixtures\repositories\rust-sample`，F4打开模型管理，`a`添加模型。打开时首项“接入方式”获得焦点，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，按Tab继续填写显示名、模型ID、实际窗口及认证。SDK使用厂商适配、对应默认地址和关闭思考，允许明确覆盖端点。自定义填写API根地址与Chat/Responses协议；模型ID与窗口按当前账号可用值填写。
+
+MiMo API默认`https://api.xiaomimimo.com/v1/`，Token Plan默认中国端点`https://token-plan-cn.xiaomimimo.com/v1/`。两类分别添加服务，录入对应凭据；其他Token Plan区域按账号页面填写。官方说明两类凭据不能互换，见[MiMo Token Plan快速接入](https://mimo.mi.com/docs/en-US/tokenplan/Token%20Plan/quick-access)。认证失败时修复当前类型，不自动改用另一个端点。
+
+SDK和自定义保存成不同模型，出现在同一列表，Enter切换；当前与默认规则相同。验证时可先分别`t`/`g`测试，再在一个短研究会话按SDK→自定义→SDK切换，检查模型身份、历史标记和文件证据保持。此操作不将临时选择保存为默认，也不意味着开启思考。
 
 认证选择本机凭据并遮蔽输入API key，Windows将其保存在Credential Manager；JSON只存引用。也可选择环境认证并指定启动进程已有变量。已有服务可复用；F6展开高级项，按服务需要选择关闭思考参数。当前Responses固定关闭思考，Chat也未支持思考状态续接。Tab/↑↓移动、←→选择、Ctrl+S保存。
 
@@ -114,3 +118,14 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 2026-10-08补充：Responses应用ask返回391；仓库trace通过5次模型请求完成工具闭环，终态completed。同一隔离持久Thread执行Chat→Responses→Chat，后两次回答正确保留`cedar-391`标记、main→app::run→config::load及文件证据，包含旧工具调用/结果历史。全套测试通过（lib39、bin119通过/1忽略及集成测试），Clippy、fmt、编译及独立只读协议复核通过。
 
 直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。实际TUI手感由用户人工验收。隔离构建时，将上述manualExe改为`target/model-preview/debug/codebase-agent.exe`。
+
+2026-10-09，使用本机已有MiMo Token Plan凭据进行约7个有界请求，SDK实际经genai MiMo适配器，用户配置字节保持不变：
+
+- 默认API端点首次返回认证失败；核对后明确使用Token Plan原端点，不在产品中自动回退或混用两类凭据。
+- Token Plan SDK普通问答已认证并接收完整响应，但未满足严格“全文等于391”的样本条件；保留该失败，不放宽通过规则。
+- Token Plan SDK工具往返通过；同一隔离fixture Thread执行SDK→原自定义→SDK，三个新Session通过，回切联调约14.90秒。
+- 没有适用的MiMo API凭据，API接入仅采用确定性本机wire验证，不宣称真实API验收。DeepSeek SDK真实云端测试未在此样本范围内。
+
+本轮样本验证SDK传输、工具往返与回切，不证明所有问答样本、满窗口或思考模式质量。真实联调是显式忽略测试，普通测试不会调用云端。
+
+同日用户确认本轮验证通过，包含接入方式首项与初始焦点调整；本轮交互验收关闭。后续接入优化范围见[模型管理方案第12节](proposals/model-service-management.md)，思考开启和满窗口质量未因此标记完成。

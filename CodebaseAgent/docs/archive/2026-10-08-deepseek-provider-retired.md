@@ -1,6 +1,6 @@
 # deepseek-provider
 
-本文保存退役前的专项适配记录，仅供历史追溯。2026-10-08按用户要求移除DeepSeek专用包装和旧CLI参数，当前接入与诊断能力归[model-services](../capabilities/model-services.md)。下文入口和证据描述原实现，不是当前操作指南。
+本文保存退役前的专项适配记录，仅供历史追溯。2026-10-08模型管理重整时移除旧DeepSeek包装和CLI。2026-10-09用户澄清：SDK专项与自定义需要共存；专项以新接入类型承载，旧入口不恢复。当前规则与诊断能力归[model-services](../capabilities/model-services.md)。下文入口和证据描述原实现，不是当前操作指南。
 
 ## Quick Read
 

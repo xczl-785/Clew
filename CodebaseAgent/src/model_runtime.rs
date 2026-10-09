@@ -2,19 +2,19 @@
 
 use crate::app_config::{AppConfig, ResolvedModel};
 use codebase_agent::{
-    Agent, ConfiguredModel, ConfiguredModelConfig, ConversationCatalog, JsonlThreadStore,
-    ModelCompactor, ModelRetryPolicy, RepositoryBinding, SessionIdentity, ToolExecutionRuntime,
-    ToolRegistry,
+    Agent, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
+    ProductionModel, ProductionModelConfig, RepositoryBinding, SessionIdentity,
+    ToolExecutionRuntime, ToolRegistry,
 };
 use std::path::{Path, PathBuf};
 
 pub(crate) type ManagedAgent =
-    Agent<ConfiguredModel, ToolRegistry, ModelCompactor<ConfiguredModel>>;
+    Agent<ProductionModel, ToolRegistry, ModelCompactor<ProductionModel>>;
 
 #[derive(Clone)]
 pub(crate) struct ModelSnapshot {
     pub model: ResolvedModel,
-    pub config: ConfiguredModelConfig,
+    pub config: ProductionModelConfig,
 }
 
 #[cfg(test)]
@@ -219,6 +219,189 @@ mod tests {
         assert!(fixture.catalog.list().unwrap().is_empty());
         assert!(runtime.thread_path.is_none());
     }
+
+    #[tokio::test]
+    #[ignore = "Explicit live MiMo check: reads existing local credential, never changes user config"]
+    async fn live_mimo_sdk_custom_probes_and_same_thread_switch() {
+        let run = async {
+            let path = crate::config_store::default_config_path().unwrap();
+            let before = fs::read(&path).unwrap();
+            let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+            let mut document = store.load().unwrap().document.unwrap();
+            let (id, profile) = document
+                .models
+                .profiles
+                .iter()
+                .find(|(_, profile)| profile.model.to_ascii_lowercase().starts_with("mimo"))
+                .map(|(id, profile)| (id.clone(), profile.clone()))
+                .expect("existing MiMo profile");
+            let service_id = profile.service.clone();
+            let service = document.models.services[&service_id].clone();
+            assert!(
+                matches!(
+                    service.auth,
+                    crate::app_config::Authentication::LocalCredential { .. }
+                ),
+                "live test requires existing protected credential"
+            );
+            document.models.profiles.clear();
+            document.models.profiles.insert(id.clone(), profile);
+            document.models.services.clear();
+            document.models.services.insert(service_id.clone(), service);
+            document.models.default_profile = Some(id.clone());
+            document.models.profiles.get_mut(&id).unwrap().protocol = "chat_completions".to_owned();
+            document
+                .models
+                .profiles
+                .get_mut(&id)
+                .unwrap()
+                .max_output_tokens = 2048;
+            document
+                .models
+                .services
+                .get_mut(&service_id)
+                .unwrap()
+                .backend = crate::app_config::ServiceBackend::MimoTokenPlanSdk;
+            document
+                .models
+                .services
+                .get_mut(&service_id)
+                .unwrap()
+                .extra_body = serde_json::json!({"thinking":{"type":"disabled"}});
+            let sdk = AppConfig::from_document(&document)
+                .unwrap()
+                .resolve_model(Some(&id))
+                .unwrap();
+            crate::model_probe::run(
+                ModelSnapshot::prepare(sdk.clone()).unwrap(),
+                crate::model_probe::ProbeKind::Tools,
+                codebase_agent::TurnCancellation::new(),
+            )
+            .await
+            .expect("live SDK tool roundtrip failed (safe diagnostic)");
+            println!("live MiMo SDK tool roundtrip: passed");
+            document
+                .models
+                .services
+                .get_mut(&service_id)
+                .unwrap()
+                .backend = crate::app_config::ServiceBackend::Custom;
+            document
+                .models
+                .profiles
+                .get_mut(&id)
+                .unwrap()
+                .max_output_tokens = 256;
+            let custom = AppConfig::from_document(&document)
+                .unwrap()
+                .resolve_model(Some(&id))
+                .unwrap();
+            let fixture = Fixture::new();
+            let mut runtime = ModelRuntime::new(Some(sdk.clone()));
+            runtime
+                .start_question(&fixture.factory, &fixture.catalog)
+                .unwrap();
+            let original_path = runtime.thread_path.clone();
+            let original_id = runtime.thread_id.clone();
+            for selected in [sdk, custom, runtime.current().unwrap().clone()] {
+                runtime.choose(&fixture.factory, Ok(selected)).unwrap();
+                let mut prepared = runtime.take_prepared().unwrap();
+                let answer = prepared
+                    .agent
+                    .run_turn("这是接入切换测试。不要调用工具，只回答 OK。")
+                    .await
+                    .expect("live same-Thread question failed");
+                assert!(
+                    answer.content().contains("OK"),
+                    "live test expected acknowledgment"
+                );
+                drop(prepared);
+                assert_eq!(runtime.thread_path, original_path);
+                assert_eq!(runtime.thread_id, original_id);
+            }
+            assert_eq!(fixture.catalog.list().unwrap().len(), 1);
+            assert_eq!(fs::read(&path).unwrap(), before);
+            println!(
+                "live MiMo SDK -> custom -> SDK: same Thread, 3 fresh Sessions, user config unchanged"
+            );
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(180), run)
+            .await
+            .expect("live MiMo total 180s deadline exceeded");
+    }
+    #[test]
+    fn sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend() {
+        struct Fake;
+        impl crate::credentials::CredentialStore for Fake {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(Some("frozen-sdk-test-key".to_owned()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let fixture = Fixture::new();
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"]["backend"] = serde_json::json!("deepseek_sdk");
+        document["models"]["services"]["deepseek"]["auth"] =
+            serde_json::json!({"type":"local_credential","reference":"fake-sdk-reference"});
+        let sdk_model = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        let sdk = ModelSnapshot::prepare_with_credentials(sdk_model, &Fake).unwrap();
+        let mut runtime = fixture.active();
+        let path = runtime.thread_path.clone();
+        let id = runtime.thread_id.clone();
+        runtime.selection = Selection::Frozen(sdk.clone());
+        runtime
+            .start_question(&fixture.factory, &fixture.catalog)
+            .unwrap();
+        assert!(matches!(
+            runtime.take_prepared().unwrap().agent.into_model(),
+            ProductionModel::Sdk(_)
+        ));
+        fixture
+            .factory
+            .faults
+            .borrow_mut()
+            .push_back(BuildFault::Assemble);
+        assert!(
+            runtime
+                .choose(&fixture.factory, Ok(fixture.model.clone()))
+                .is_err()
+        );
+        let Selection::Frozen(restored) = &runtime.selection else {
+            panic!("frozen rollback")
+        };
+        assert_eq!(restored.config, sdk.config);
+        assert!(matches!(
+            runtime.take_prepared().unwrap().agent.into_model(),
+            ProductionModel::Sdk(_)
+        ));
+        runtime
+            .choose(&fixture.factory, Ok(fixture.model.clone()))
+            .unwrap();
+        assert!(matches!(
+            runtime.take_prepared().unwrap().agent.into_model(),
+            ProductionModel::Custom(_)
+        ));
+        runtime.selection = Selection::Frozen(sdk);
+        runtime
+            .start_question(&fixture.factory, &fixture.catalog)
+            .unwrap();
+        assert!(matches!(
+            runtime.take_prepared().unwrap().agent.into_model(),
+            ProductionModel::Sdk(_)
+        ));
+        assert_eq!(runtime.thread_path, path);
+        assert_eq!(runtime.thread_id, id);
+        assert_eq!(fixture.catalog.list().unwrap().len(), 1);
+    }
 }
 
 impl ModelSnapshot {
@@ -303,8 +486,8 @@ impl SessionFactory {
         let session_id = crate::new_runtime_id("session");
         let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
             .expect("generated session identity");
-        let model = ConfiguredModel::new(snapshot.config.clone());
-        let compactor = ModelCompactor::new(ConfiguredModel::new(snapshot.config.clone()));
+        let model = ProductionModel::new(snapshot.config.clone());
+        let compactor = ModelCompactor::new(ProductionModel::new(snapshot.config.clone()));
         let limits = crate::execution_limits_for_model(
             &self.startup_settings,
             self.debug_compact,

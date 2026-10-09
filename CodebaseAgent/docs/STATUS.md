@@ -25,15 +25,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-service-management / ready-for-manual-use` |
-| Active | 用户使用新界面接入DeepSeek/MiMo并评价效果 |
-| Recommended action | 启动本机程序，F4添加，Ctrl+S保存，t/g分别测试，Enter使用，s设默认；详见人工测试流程 |
+| State | `model-backends / accepted / refinements-planned` |
+| Active | 无代码实施切片；本轮共存、切换和首项交互已获用户验收 |
+| Recommended action | 下一轮按模型管理方案第12节的接入细化范围选定单一场景推进 |
 | Truth sources | 当前源码与测试；稳定目标见 MISSION，行为见 BEHAVIOR_CONTRACT，责任见 ARCHITECTURE |
 | Downstream target | 界面与文件共用一份应用配置，保存/测试/使用/默认分离，更新与失败可恢复；最终返回DeepSeek/MiMo自定义试用 |
-| Exit condition | 四切片技术验证与本机build已通过；用户实际API与终端体验验收仍待进行 |
-| Open decision | 整体交互目标已接受；用户明确不需旧逻辑兼容，开发数据可重建。只保留新配置保存恢复，不提供旧入口/旧配置迁移；思考模式与满窗口质量仍独立，真实API测试由用户选择 |
+| Exit condition | 本轮技术验证与用户验收已完成；具体云端样本覆盖仍以人工测试记录为准 |
+| Open decision | 后续是同一接入体系的调整、细化与优化：思考开启、容量默认值、交互与显示；思考状态无损续接及满窗口质量仍未完成，不宣称当前可用 |
 
 ## Active
+
+2026-10-09，用户确认本轮验证通过，授权提交并推送。SDK/自定义共存、MiMo API/Token Plan独立接入、接入方式首项与初始焦点调整验收关闭。后续仍在同一接入专题内优化，范围与当前缺口见[方案第12节](proposals/model-service-management.md)，本次只记录计划，不实现思考开启或其他新能力。用户整体验收不扩大此前逐项云端样本的技术证明范围。
+
+2026-10-09，用户授权的SDK/自定义共存与切换技术实现完成，MiMo API与Token Plan按最新指令分开接入。四类backend共用配置、凭据、列表、独立测试与同Thread切换，主推理和压缩使用冻结ProductionModelConfig；genai保持0.6.5，SDK真实经厂商客户端并校验完整JSON，自定义保持原Chat/Responses路径。旧CLI/迁移不恢复，现有用户MiMo自定义配置及凭据未修改。本轮由实施subagent落地、主Agent轻量复核并同步文档。
+
+SDK共存基线证据：`cargo test --locked --quiet`全套336通过、3显式忽略、0失败（lib39、bin163、integration134；忽略项为2个视觉导出及1个单独运行的真实云端样本）。fmt、all-targets Clippy `-D warnings`、build通过。随后按用户要求将接入方式移至表单首项并取得初始焦点，显示与Tab/↑↓/Pg导航共用顺序，F6保留基本字段焦点；相关TUI107通过、2视觉导出忽略，fmt与build通过，本机debug exe更新于2026-10-09 11:18。SDK确定性wire覆盖三类型、认证、终态、完整多工具、History身份及压缩；同Thread回切/失败恢复、基础表单类型选择和MiMo互换凭据保护通过。主Agent完成程序配置路径冒烟及文档链接/diff检查。
+
+MiMo真实样本共约7个短请求：初始API端点不接受Token Plan凭据；改用原Token Plan端点后SDK工具及SDK→custom→SDK同Thread三个Session通过，用户配置字节不变；严格“全文等于391”的问答样本未满足预期，保留失败。API无适用凭据，不宣称真实验收；不再追加云请求。具体操作及证据归[人工测试流程](model-service-testing.md)，持续能力归[模型服务能力](capabilities/model-services.md)。以下2026-10-08记录为已提交管理基线。
 
 2026-10-08，[模型服务管理目标方案](proposals/model-service-management.md)四切片技术实现完成，按用户指定由独立subagent实施、主Agent复核。用户已授权提交并推送本轮变更，随后自行进行真实API测试；实现验证未调用云端模型。配置/凭据事务、界面管理修复、文件接受与确认应用、同Thread失败回退及独立验证均已接线。当前能力与持续回归归[模型服务能力](capabilities/model-services.md)，实际操作归[人工测试流程](model-service-testing.md)。
 
@@ -62,6 +70,10 @@
 ## Deferred
 
 Deferred 不是待办清单。每个主题都必须说明当前为何不做，以及什么事实会使它重新进入 Active。没有启动条件的想法不在本文长期保留。
+
+### 接入功能细化与优化
+
+用户已指定下一专题范围，但尚未进入具体代码切片；延续现有SDK/自定义、配置与运行所有者，不另建接入系统。包括思考模式开启及状态续接、容量默认值与说明、添加/编辑/测试交互、模型身份与状态显示，以及满窗口质量验证。当前缺口与验收关注见[模型管理方案第12节](proposals/model-service-management.md)。下一轮用户给出具体接入场景或启动其中一项时，确定该项的可观察行为和验收后转入Active。
 
 ### 0004-D：同一 Call 的工具自动重试
 
@@ -108,6 +120,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 | 阶段 | 关闭结论与证据 |
 | --- | --- |
+| 模型SDK/自定义共存及首项调整 | 2026-10-09用户确认验收通过；四类接入、MiMo认证边界、同Thread回切与接入首项完成。技术/真实样本见[模型服务能力](capabilities/model-services.md)与[人工测试流程](model-service-testing.md)；后续为同体系接入优化 |
 | 0005 | 实现与逻辑测试完成，整组用户验收通过；配置实现提交 `30ccc0a`，验收关闭提交 `bf1eaee`。证据见 [0005 收束记录](archive/2026-09-29-practice-0005-closure.md) |
 | 0004 | 无界面验收完成；合并的 TUI 验收随 0005 通过，D 仍有条件延期。历史证据见 [0004 收束记录](archive/2026-09-28-practice-0004-closure.md)，联合验收结论见 0005 收束记录 |
 | 0003 与架构治理 | 已完成学习复核和既定整改；历史范围、限制及证据入口见 [阶段关闭事实快照](archive/2026-09-28-closed-stage-facts.md) |

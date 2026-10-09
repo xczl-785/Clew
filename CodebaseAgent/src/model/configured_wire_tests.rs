@@ -10,6 +10,19 @@ use crate::{
 use serde_json::{Value, json};
 
 pub(crate) fn mock(body: String, status: u16) -> (String, thread::JoinHandle<(String, Value)>) {
+    mock_response(body, status, "text/event-stream")
+}
+pub(crate) fn mock_json(
+    body: String,
+    status: u16,
+) -> (String, thread::JoinHandle<(String, Value)>) {
+    mock_response(body, status, "application/json")
+}
+fn mock_response(
+    body: String,
+    status: u16,
+    content_type: &'static str,
+) -> (String, thread::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let worker = thread::spawn(move || {
@@ -42,7 +55,7 @@ pub(crate) fn mock(body: String, status: u16) -> (String, thread::JoinHandle<(St
             bytes.extend_from_slice(&buf[..n]);
         }
         let request = serde_json::from_slice(&bytes[body_offset..body_offset + length]).unwrap();
-        write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         (headers, request)
     });
     (format!("http://{addr}/custom/v1"), worker)

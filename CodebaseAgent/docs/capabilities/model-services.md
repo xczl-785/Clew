@@ -4,19 +4,19 @@
 
 - **id**: `model-services`
 - **name**: 可配置模型服务
-- **summary**: 从单一应用配置管理命名模型profile与独立凭据，向本地或云端Chat/Responses服务发送完整请求。
-- **scope**: 服务/profile配置、none/环境Bearer/Windows本机引用认证、版本提交与恢复、托管TUI管理修复、自动接受与确认应用、冻结运行快照、失败恢复和独立模型验证。
-- **entry_points**: F4、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ConfiguredModel::sample_with_usage`
+- **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，共用测试和同会话切换。
+- **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
+- **entry_points**: F4、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-08（配置提交、管理交互、文件更新、运行恢复与独立验证，全套327项通过；继承双协议与真实Strata证据）
+- **last_verified**: 2026-10-09（SDK/自定义共存、MiMo类型与凭据隔离、同会话回切，全套336项通过；Token Plan工具/回切真实通过，严格391样本未过）
 
 ## Current Rules
 
 ### MS-001: 启动配置决定服务和模型
 
-服务、profile、默认选择及配置时机遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile。
+服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
-**Evidence**: `src/app_config.rs` — `resolve_model`, `validate_auth`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
+**Evidence**: `src/app_config.rs` — `ServiceBackend`, `resolve_model`, `validate_auth`, `sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
 
 ### MS-004: 单一配置提交与独立凭据基础
 
@@ -28,19 +28,21 @@
 
 F4与模型命令进入同一管理界面，添加/编辑复用配置owner；当前选择与默认分离，共享服务密钥也纳入影响确认。表单版本冲突保留草稿，明确重载可重放修改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入修复，未知内容不允许盲覆盖。首次提问缺凭据保留未发送草稿且不创建Thread。停止模型保留原Thread身份和显示视图。
 
-**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、旧表单版本、读取错误、编辑器只读边界；`src/tui/model_management.rs::tests` — 保存失败草稿、重载重放、密钥遮蔽、认证来源、宽窄短窗口；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
+**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、旧表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`；`src/tui/model_management.rs::tests` — 保存失败草稿、重载重放、密钥遮蔽、认证来源、宽窄短窗口、`backend_choice_is_visible_in_basic_form_and_sdk_requires_key_and_uses_its_defaults`；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
 ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses以完整completed output为权威，并核对增量一致性。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见模型服务契约。none认证不发送Authorization，loopback不走系统代理。
 
-**Evidence**: `src/model/configured.rs`、`chat_wire.rs`、`responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块。
+SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态与工具批次一致性校验，避免其流式多工具聚合缺陷。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
+
+**Evidence**: `src/model/configured.rs`、`chat_wire.rs`、`responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块；`production::tests` — SDK实际请求、冻结认证、关闭思考、History身份、完整多工具、压缩、401分类与缺失/矛盾终态。
 
 ### MS-003: 托管TUI空闲切换模型
 
 通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新须确认。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
-**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
+**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
 ### MS-006: 独立问答与工具验证
 
@@ -62,6 +64,6 @@ ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同�
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
 - Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
-- 本轮使用确定性测试与模拟服务验证管理闭环；DeepSeek/MiMo新界面接入效果和终端手感仍由用户人工验收。
+- 用户已报告MiMo自定义测试通过，并确认本轮共存及首项调整验收通过；MiMo Token Plan SDK工具与同Thread回切已真实验证，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK当前只有确定性wire证据，未宣称真实云端验收；思考开启与满窗口质量仍未完成。
 
 运行步骤及真实联调样本见[人工测试流程](../model-service-testing.md)，进度只看STATUS。

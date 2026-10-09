@@ -34,11 +34,56 @@ pub(crate) struct ModelSettings {
 pub(crate) struct ServiceSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "ServiceBackend::is_custom")]
+    pub backend: ServiceBackend,
+    #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub auth: Authentication,
     #[serde(default = "empty_body")]
     pub extra_body: Value,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ServiceBackend {
+    #[default]
+    Custom,
+    DeepseekSdk,
+    MimoApiSdk,
+    MimoTokenPlanSdk,
+}
+impl ServiceBackend {
+    pub fn is_custom(&self) -> bool {
+        *self == Self::Custom
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Custom => "custom",
+            Self::DeepseekSdk => "DeepSeek SDK",
+            Self::MimoApiSdk => "MiMo API SDK",
+            Self::MimoTokenPlanSdk => "MiMo Token Plan SDK",
+        }
+    }
+    pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
+        match self {
+            Self::Custom => None,
+            Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
+            Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
+            Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
+        }
+    }
+}
+impl ServiceSettings {
+    pub fn effective_url(&self) -> &str {
+        if self.base_url.is_empty() {
+            self.backend
+                .provider()
+                .map_or("", codebase_agent::SdkProvider::endpoint)
+        } else {
+            &self.base_url
+        }
+    }
 }
 
 fn empty_body() -> Value {
@@ -117,7 +162,8 @@ impl ResolvedModel {
             && self.service_id == other.service_id
             && self.model == other.model
             && self.protocol == other.protocol
-            && self.service.base_url == other.service.base_url
+            && self.service.backend == other.service.backend
+            && self.service.effective_url() == other.service.effective_url()
             && self.service.auth == other.service.auth
             && self.service.extra_body == other.service.extra_body
             && self.context_window_tokens == other.context_window_tokens
@@ -148,7 +194,7 @@ impl ResolvedModel {
             "{}\n服务 {} · {}\n认证：{auth}\n配置窗口 {} · 最大输出 {} · 预留 {} · 压缩阈值 {}",
             self.identity_with_display_name(display_name),
             self.service_id,
-            self.service.base_url,
+            self.service.effective_url(),
             self.context_window_tokens,
             self.max_output_tokens,
             self.output_reserve_tokens,
@@ -160,7 +206,12 @@ impl ResolvedModel {
             codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
             codebase_agent::ModelProtocol::Responses => "responses",
         };
-        format!("{} · {} · {protocol}", self.display_name, self.model)
+        format!(
+            "{} · {} · {protocol} [{}]",
+            self.display_name,
+            self.model,
+            self.service.backend.label()
+        )
     }
     #[cfg(test)]
     pub(crate) fn validate_auth(&self) -> Result<(), String> {
@@ -199,17 +250,17 @@ impl ResolvedModel {
             }
         }
     }
-    pub(crate) fn model_config(&self) -> Result<codebase_agent::ConfiguredModelConfig, String> {
+    pub(crate) fn model_config(&self) -> Result<codebase_agent::ProductionModelConfig, String> {
         self.model_config_with_credentials(&crate::credentials::SystemCredentials)
     }
     pub(crate) fn model_config_with_credentials(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ConfiguredModelConfig, String> {
+    ) -> Result<codebase_agent::ProductionModelConfig, String> {
         let auth = self.resolve_auth(credentials)?;
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),
-            self.service.base_url.clone(),
+            self.service.effective_url().to_owned(),
             auth,
             Duration::from_secs(self.connect_timeout_seconds),
             Duration::from_secs(self.read_timeout_seconds),
@@ -217,6 +268,13 @@ impl ResolvedModel {
             self.service.extra_body.clone(),
         )
         .map(|config| config.with_protocol(self.protocol))
+        .map_err(|error| format!("invalid model configuration: {error:?}"))
+        .and_then(|config| match self.service.backend.provider() {
+            None => Ok(codebase_agent::ProductionModelConfig::Custom(config)),
+            Some(provider) => codebase_agent::SdkModelConfig::new(provider, config)
+                .map(codebase_agent::ProductionModelConfig::Sdk)
+                .map_err(str::to_owned),
+        })
         .map_err(|error| format!("invalid model configuration: {error:?}"))
     }
     pub(crate) fn timing(&self) -> codebase_agent::ModelRequestTiming {
@@ -300,7 +358,7 @@ impl AppConfig {
                     "service {name}: invalid local credential reference"
                 ));
             }
-            let url = reqwest::Url::parse(&service.base_url)
+            let url = reqwest::Url::parse(service.effective_url())
                 .map_err(|_| format!("service {name}: base_url must be an absolute HTTP URL"))?;
             if name.trim().is_empty()
                 || !matches!(url.scheme(), "http" | "https")
@@ -323,6 +381,18 @@ impl AppConfig {
                     }))
             {
                 return Err(format!("service {name}: invalid auth environment variable"));
+            }
+            if service.backend.provider().is_some() {
+                if matches!(service.auth, Authentication::None) {
+                    return Err(format!("service {name}: SDK requires a key source"));
+                }
+                if service.extra_body != json!({})
+                    && service.extra_body != json!({"thinking":{"type":"disabled"}})
+                {
+                    return Err(format!(
+                        "service {name}: SDK disables thinking; custom service options are unsupported"
+                    ));
+                }
             }
             let body = service
                 .extra_body
@@ -361,6 +431,13 @@ impl AppConfig {
                 return Err(format!(
                     "profile {name}: unsupported protocol {}; use chat_completions or responses",
                     profile.protocol
+                ));
+            }
+            if !file.models.services[&profile.service].backend.is_custom()
+                && profile.protocol != "chat_completions"
+            {
+                return Err(format!(
+                    "profile {name}: SDK supports chat_completions only; choose custom for responses"
                 ));
             }
             if profile.max_output_tokens == 0
@@ -455,6 +532,86 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        assert!(
+            AppConfig::parse(&document.to_string())
+                .unwrap()
+                .resolve_model(Some("strata"))
+                .unwrap()
+                .identity()
+                .contains("custom")
+        );
+        document["models"]["services"]["deepseek"]["backend"] = json!("deepseek_sdk");
+        assert!(
+            AppConfig::parse(&document.to_string())
+                .unwrap()
+                .resolve_model(Some("deepseek"))
+                .unwrap()
+                .identity()
+                .contains("DeepSeek SDK")
+        );
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        assert!(
+            AppConfig::parse(&document.to_string())
+                .err()
+                .unwrap()
+                .contains("SDK")
+        );
+    }
+
+    #[test]
+    fn mimo_api_and_token_plan_have_distinct_defaults_and_frozen_probe_scopes() {
+        struct Fake;
+        impl crate::credentials::CredentialStore for Fake {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(Some("fake-scoped-key".to_owned()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"]["base_url"] = json!("");
+        document["models"]["services"]["deepseek"]["auth"] =
+            json!({"type":"local_credential","reference":"fake-key-ref"});
+        document["models"]["services"]["deepseek"]["backend"] = json!("mimo_api_sdk");
+        let api = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        assert!(
+            api.details_with_display_name(None)
+                .contains(codebase_agent::SdkProvider::MimoApi.endpoint())
+        );
+        document["models"]["services"]["deepseek"]["backend"] = json!("mimo_token_plan_sdk");
+        let plan = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        assert!(plan.identity().contains("MiMo Token Plan SDK"));
+        assert!(
+            plan.details_with_display_name(None)
+                .contains(codebase_agent::SdkProvider::MimoTokenPlan.endpoint())
+        );
+        assert!(!api.same_runtime_settings(&plan));
+        assert_ne!(
+            api.model_config_with_credentials(&Fake).unwrap(),
+            plan.model_config_with_credentials(&Fake).unwrap()
+        );
+        document["models"]["services"]["deepseek"]["base_url"] =
+            json!("https://token-plan-proxy.example/v1");
+        assert!(AppConfig::parse(&document.to_string()).is_ok());
+        document["models"]["services"]["deepseek"]["backend"] = json!("mimo_sdk");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
     fn profile_selection_is_explicit_and_capacity_is_validated() {
         let config = AppConfig::parse(r#"{"models":{"default_profile":"local","services":{"strata":{"base_url":"http://127.0.0.1:8081/v1","auth":{"type":"none"},"extra_body":{"reasoning_effort":"none"}}},"profiles":{"local":{"service":"strata","model":"qwen","protocol":"chat_completions","context_window_tokens":262144,"max_output_tokens":8192,"output_reserve_tokens":8192,"compact_threshold_tokens":200000}}}}"#).unwrap();
         let profile = config.resolve_model(None).unwrap();
@@ -506,7 +663,7 @@ mod tests {
         assert!(local.validate_auth().is_ok());
         assert_eq!(
             local.identity(),
-            "strata · qwen3.8-flash-next-iq2_xs · chat_completions"
+            "strata · qwen3.8-flash-next-iq2_xs · chat_completions [custom]"
         );
     }
 
@@ -518,7 +675,7 @@ mod tests {
         let selected = config.resolve_model(Some("strata")).unwrap();
         assert_eq!(
             selected.identity(),
-            "strata · qwen3.8-flash-next-iq2_xs · responses"
+            "strata · qwen3.8-flash-next-iq2_xs · responses [custom]"
         );
         let main = selected.model_config().unwrap();
         let compact = selected.model_config().unwrap();

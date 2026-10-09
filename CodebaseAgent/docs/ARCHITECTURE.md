@@ -92,11 +92,13 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model_management`拥有管理命令、文件接受状态、表单版本检查和服务影响校验；当前选择字段仅是组合入口发布的投影，删除返回停止效果而不直接切换Agent。`tui/model_management`拥有表单输入、遮蔽、焦点、滚动、未保存与共享修改确认；调用应用命令，不直接写文件或调用凭据设施。管理覆盖在原TUI运行界面内，普通保存/设默认不释放Session；缺配置或坏配置可用独立于Agent的修复界面。模型使用/停止由组合入口处理，历史与共享执行域仍由既有所有者拥有。
 
-`model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。一次解析的认证和配置克隆给主推理与压缩实例，整个Turn保持同一快照；恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
+`model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。快照携带`ProductionModelConfig`及一次解析的认证，克隆给主推理与压缩实例，整个Turn保持同一快照；恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
 
-`model_probe`以正式配置模型、固定问题与有界工具替身运行独立验证，不绑定仓库或持久化研究Thread；取消与Turn结束仍复用Agent。`model_management`持有一个进行中的验证任务和进程内结果，核对文件版本与认证快照后投影两类结果；不将测试状态写入配置或改变当前模型。
+`model_probe`以正式生产模型、固定问题与有界工具替身运行独立验证，不绑定仓库或持久化研究Thread；取消与Turn结束仍复用Agent。`model_management`持有一个进行中的验证任务和进程内结果，核对文件版本与认证快照后投影两类结果；不将测试状态写入配置或改变当前模型。
 
-`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。Chat路径修复锁定SDK同帧多工具丢失；Responses路径以完整completed output为权威，检查增量一致性并拒绝不完整终态，避免SDK部分增量覆盖完整工具批次。这些适配器只拥有传输和协议聚合，不拥有执行、重试或历史真相，也不引入远端会话状态。应用和诊断示例统一使用配置模型，不保留厂商专用包装。认证、容量和协议选择规则见模型服务契约。
+`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定DeepSeek与MiMo，专项经genai厂商客户端发请求，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。
+
+`ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。自定义Chat保留完整SSE工具批次；Responses以完整completed output为权威，检查增量一致性并拒绝不完整终态。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。
 
 确定性 Model 替身属于 `tests/support/` 的测试设施，通过公开 `Model` 契约驱动离线回归；它不由 `src/model/`、公开库导出或生产 composition root 拥有。
 

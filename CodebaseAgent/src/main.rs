@@ -6,8 +6,8 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, ConfiguredModel, ConversationCatalog, FinalAnswer, JsonlThreadStore,
-    ModelCompactor, ModelRetryPolicy, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
+    Agent, AgentLimits, ConversationCatalog, FinalAnswer, JsonlThreadStore, ModelCompactor,
+    ModelRetryPolicy, ProductionModel, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
     TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use serde_json::{Value, json};
@@ -183,8 +183,8 @@ async fn run() -> Result<(), String> {
         };
     let repository_root = repository.root().display().to_string();
     let timing = selected_model.timing();
-    let model = ConfiguredModel::new(model_config.clone());
-    let compactor = ModelCompactor::new(ConfiguredModel::new(model_config));
+    let model = ProductionModel::new(model_config.clone());
+    let compactor = ModelCompactor::new(ProductionModel::new(model_config));
     let tools = ToolRegistry::new(repository);
     let limits = execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
     let session_id = new_runtime_id("session");

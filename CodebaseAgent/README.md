@@ -84,6 +84,8 @@ cargo test
 
 日常运行`cargo cba <代码库路径>`。没有默认模型或配置文件损坏时仍可进入界面；按F4（或`/models`）管理模型。列表中`a`添加、`e`编辑、`d`确认移除、`s`设下次启动默认、Enter使用、`c`打开配置管理。添加时在同一表单选择已有服务或新建服务；Tab/↑↓移动字段、←→选择协议/认证、Ctrl+S保存，F6展开高级项。实际上下文窗口须填写；本机密钥遮蔽输入，旧密钥不回填，留空保留引用。
 
+普通表单首项为“接入方式”，打开时焦点在此，左右选择自定义、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，再按Tab填写后续字段。SDK方式真正经厂商SDK，提供对应默认地址、认证与关闭思考约定，也可明确覆盖端点。MiMo API与Token Plan分别保存地址和凭据，不自动切换或混用认证；自定义填写地址、协议及服务参数。各方式可以分别保存为模型，同时出现在列表中，按Enter同会话切换；列表和F3身份标明实际方式。现有自定义配置保持原类型，未自动改成SDK。
+
 保存、使用和设默认是独立操作。保存/设默认不切当前模型；首次提问缺凭据时问题保留为草稿，不创建Thread、不退出。活动Turn内拒绝管理/切换，先等待结束或Esc取消并等收尾。表单Esc返回，未保存修改会要求明确放弃；保存失败保留输入，Ctrl+R可确认加载最新文件并保留修改字段，Ctrl+O打开配置文件。配置页提供打开、重载、备份恢复和明确新建空配置，F1查看完整帮助。
 
 列表中`t`测试普通问答、`g`测试工具往返，结果分别显示；Esc取消，最长45秒。测试不读取目标仓库、不写研究会话，结果随配置或凭据变化过期。保存未测试配置与直接使用均允许；一次测试仅证明当前样本。
@@ -136,7 +138,7 @@ cargo run -- config restore
 
 `parallel_limit`是批次并行上限，默认2，改成1即串行；`execution_capacity`包含取消后尚未退出的旧工作，省略时为`max(2, parallel_limit)`。两者必须为正整数，执行容量不能小于批次上限。调度参数只在启动生效，托管TUI切换继续共享实际执行容量。坏配置和读取错误在托管界面提供修复，非交互CLI明确失败。
 
-服务/profile的map key是稳定标识，可选`display_name`用于改展示名。认证可选`none`、`bearer_env`（`variable`）或`local_credential`（`reference`）。Windows本机凭据保存在Credential Manager，配置只含引用；其他平台当前使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。
+服务/profile的map key是稳定标识，可选`display_name`用于改展示名。服务`backend`可选`custom`（省略时的值）、`deepseek_sdk`、`mimo_api_sdk`或`mimo_token_plan_sdk`。认证可选`none`、`bearer_env`（`variable`）或`local_credential`（`reference`）；SDK要求密钥来源。Windows本机凭据保存在Credential Manager，配置只含引用；其他平台当前使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。
 
 每个profile使用自身容量。需要快速验收自动压缩时，显式打开调试profile（只向下收紧，不扩大模型窗口）：
 

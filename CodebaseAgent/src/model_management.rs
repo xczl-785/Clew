@@ -7,7 +7,7 @@ use crate::config_store::{ConfigSnapshot, ConfigStore, ConfigVersion};
 use crate::credentials::{CredentialStore, SystemCredentials};
 use crate::model_probe::ProbeKind;
 use crate::model_runtime::ModelSnapshot;
-use codebase_agent::{ConfiguredModelConfig, TurnCancellation};
+use codebase_agent::{ProductionModelConfig, TurnCancellation};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -81,13 +81,13 @@ struct RunningProbe {
     profile: String,
     kind: ProbeKind,
     version: ConfigVersion,
-    config: ConfiguredModelConfig,
+    config: ProductionModelConfig,
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
 }
 struct ProbeRecord {
     version: ConfigVersion,
-    config: ConfiguredModelConfig,
+    config: ProductionModelConfig,
     status: String,
 }
 
@@ -268,10 +268,11 @@ impl ModelManagement {
                     id: id.clone(),
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
                     identity: format!(
-                        "{} · {} · {}",
+                        "{} · {} · {} [{}]",
                         service.display_name.as_deref().unwrap_or(&profile.service),
                         profile.model,
-                        profile.protocol
+                        profile.protocol,
+                        service.backend.label()
                     ),
                     current: self.current_id.as_ref() == Some(id),
                     default: document.models.default_profile.as_ref() == Some(id),
@@ -483,6 +484,17 @@ impl ModelManagement {
                     .profile_id
                     .clone()
                     .unwrap_or_else(|| fresh_id("model", document.models.profiles.keys()));
+                if let Some(previous) = document.models.services.get(&service_id) {
+                    use crate::app_config::ServiceBackend::{MimoApiSdk, MimoTokenPlanSdk};
+                    if matches!(
+                        (previous.backend, edit.service.backend),
+                        (MimoApiSdk, MimoTokenPlanSdk) | (MimoTokenPlanSdk, MimoApiSdk)
+                    ) && previous.auth == edit.service.auth
+                        && edit.secret.is_none()
+                    {
+                        return Err("MiMo API 与 Token Plan 的密钥不通用；草稿保留，请录入新密钥或明确更换认证来源/引用".to_owned());
+                    }
+                }
                 let affected = document
                     .models
                     .profiles
@@ -771,6 +783,51 @@ mod tests {
             !fs::read_to_string(&fixture.path)
                 .unwrap()
                 .contains("fake-replacement")
+        );
+    }
+
+    #[test]
+    fn switching_mimo_api_and_token_plan_requires_an_explicit_new_credential() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.accepted.clone().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::MimoApiSdk;
+        service.base_url = String::new();
+        service.auth = Authentication::LocalCredential {
+            reference: "old-api-key-ref".to_owned(),
+        };
+        manager.save_document(&document).unwrap();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("old-api-key-ref".to_owned(), "fake-api-key".to_owned());
+        let mut draft = edit(&manager, "deepseek");
+        draft.service.backend = crate::app_config::ServiceBackend::MimoTokenPlanSdk;
+        assert!(
+            manager
+                .execute_with_credentials(Command::SaveModel(Box::new(draft)), &credentials)
+                .err()
+                .unwrap()
+                .contains("不通用")
+        );
+        assert_eq!(credentials.0.borrow().len(), 1);
+        let mut draft = edit(&manager, "deepseek");
+        draft.service.backend = crate::app_config::ServiceBackend::MimoTokenPlanSdk;
+        draft.secret = Some("fake-token-plan-key".to_owned());
+        manager
+            .execute_with_credentials(Command::SaveModel(Box::new(draft)), &credentials)
+            .unwrap();
+        assert!(
+            manager.accepted.as_ref().unwrap().models.services["deepseek"].backend
+                == crate::app_config::ServiceBackend::MimoTokenPlanSdk
+        );
+        assert!(
+            manager.accepted.as_ref().unwrap().models.services["deepseek"].auth
+                != Authentication::LocalCredential {
+                    reference: "old-api-key-ref".to_owned()
+                }
         );
     }
 

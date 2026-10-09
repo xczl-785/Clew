@@ -1,7 +1,7 @@
 //! Model-management drafts and navigation. All side effects are application commands.
 
 use super::{InputEditor, theme};
-use crate::app_config::{Authentication, ProfileSettings, ServiceSettings};
+use crate::app_config::{Authentication, ProfileSettings, ServiceBackend, ServiceSettings};
 use crate::model_management::{Command, Effect, ModelEdit, View};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -70,6 +70,7 @@ const LABELS: &[&str] = &[
     "等待提示秒",
     "请求期限秒",
     "服务关闭思考参数（←→；只发所选参数）",
+    "接入方式（←→选择 custom / SDK）",
 ];
 const PROTOCOLS: &[&str] = &["chat_completions", "responses"];
 const AUTHS: &[&str] = &["无认证", "环境变量 Bearer", "本机受保护密钥"];
@@ -89,6 +90,7 @@ struct ModelForm {
     services: Vec<String>,
     service_index: usize,
     protocol: usize,
+    backend: usize,
     auth: usize,
     extra: usize,
     keep_reference: Option<String>,
@@ -605,13 +607,14 @@ impl ModelForm {
         let mut form = Self {
             expected_version: view.version.clone(),
             fields: (0..LABELS.len()).map(|_| InputEditor::default()).collect(),
-            focus: 0,
+            focus: 18,
             original: Vec::new(),
             profile_id: profile_id.clone(),
             service_id: None,
             services: document.models.services.keys().cloned().collect(),
             service_index: 0,
             protocol: 0,
+            backend: 0,
             auth: 0,
             extra: 0,
             keep_reference: None,
@@ -636,7 +639,7 @@ impl ModelForm {
                 .models
                 .profiles
                 .get(&id)
-                .ok_or("显式兼容模型需先导入后编辑")?;
+                .ok_or("模型已被删除，请重载后添加")?;
             form.original_profile_display = profile.display_name.clone();
             for (index, value) in [
                 (0, profile.display_name.as_deref().unwrap_or(&id).to_owned()),
@@ -673,7 +676,14 @@ impl ModelForm {
         self.values() != self.original
     }
     fn is_choice(&self) -> bool {
-        matches!(self.focus, 2 | 4 | 7 | 17)
+        matches!(self.focus, 2 | 4 | 7 | 17 | 18)
+    }
+
+    fn visible_order(&self) -> Vec<usize> {
+        std::iter::once(18)
+            .chain(0..18)
+            .filter(|index| self.advanced || *index < 10 || *index == 18)
+            .collect()
     }
 
     fn load_service(&mut self, view: &View) {
@@ -689,6 +699,12 @@ impl ModelForm {
             let document = view.document.as_ref().unwrap();
             let service = &document.models.services[id];
             self.original_service = Some(service.clone());
+            self.backend = match service.backend {
+                ServiceBackend::Custom => 0,
+                ServiceBackend::DeepseekSdk => 1,
+                ServiceBackend::MimoApiSdk => 2,
+                ServiceBackend::MimoTokenPlanSdk => 3,
+            };
             self.fields[5] = service
                 .display_name
                 .as_deref()
@@ -729,12 +745,21 @@ impl ModelForm {
             for index in [5, 6, 8] {
                 self.fields[index].clear();
             }
+            self.backend = 0;
             self.auth = 0;
             self.extra = 0;
             self.original_extra = 0;
         }
     }
     fn refresh_choices(&mut self, view: &View) {
+        self.fields[18] = [
+            "custom（自定义）",
+            "DeepSeek SDK",
+            "MiMo API SDK",
+            "MiMo Token Plan SDK",
+        ][self.backend]
+            .to_owned()
+            .into();
         self.fields[2] = PROTOCOLS[self.protocol].to_owned().into();
         self.fields[7] = AUTHS[self.auth].to_owned().into();
         self.fields[17] = if self.extra == self.original_extra
@@ -768,25 +793,23 @@ impl ModelForm {
     fn handle_key(&mut self, key: KeyEvent, view: &View) {
         if key.code == KeyCode::F(6) {
             self.advanced = !self.advanced;
-            self.focus = if self.advanced {
-                self.focus
-            } else {
-                self.focus.min(9)
-            };
+            if !self.advanced && (10..18).contains(&self.focus) {
+                self.focus = 9;
+            }
             return;
         }
-        let last = if self.advanced {
-            self.fields.len() - 1
-        } else {
-            9
-        };
+        let visible = self.visible_order();
+        let position = visible
+            .iter()
+            .position(|index| *index == self.focus)
+            .unwrap_or(0);
         match key.code {
             KeyCode::Tab | KeyCode::Down | KeyCode::Enter => {
-                self.focus = (self.focus + 1).min(last)
+                self.focus = visible[(position + 1).min(visible.len() - 1)]
             }
-            KeyCode::BackTab | KeyCode::Up => self.focus = self.focus.saturating_sub(1),
-            KeyCode::PageDown => self.focus = (self.focus + 5).min(last),
-            KeyCode::PageUp => self.focus = self.focus.saturating_sub(5),
+            KeyCode::BackTab | KeyCode::Up => self.focus = visible[position.saturating_sub(1)],
+            KeyCode::PageDown => self.focus = visible[(position + 5).min(visible.len() - 1)],
+            KeyCode::PageUp => self.focus = visible[position.saturating_sub(5)],
             KeyCode::Left | KeyCode::Right if self.is_choice() => {
                 let direction = if key.code == KeyCode::Right { 1 } else { -1 };
                 match self.focus {
@@ -798,6 +821,33 @@ impl ModelForm {
                     }
                     7 => self.auth = cycle(self.auth, 3, direction),
                     17 => self.extra = cycle(self.extra, 3, direction),
+                    18 => {
+                        self.backend = cycle(self.backend, 4, direction);
+                        if self.backend > 0 {
+                            self.protocol = 0;
+                            self.extra = 1;
+                            if self.fields[6].text.trim().is_empty()
+                                || [
+                                    codebase_agent::SdkProvider::DeepSeek.endpoint(),
+                                    codebase_agent::SdkProvider::MimoApi.endpoint(),
+                                    codebase_agent::SdkProvider::MimoTokenPlan.endpoint(),
+                                ]
+                                .contains(&self.fields[6].text.as_str())
+                            {
+                                self.fields[6] = [
+                                    "",
+                                    codebase_agent::SdkProvider::DeepSeek.endpoint(),
+                                    codebase_agent::SdkProvider::MimoApi.endpoint(),
+                                    codebase_agent::SdkProvider::MimoTokenPlan.endpoint(),
+                                ][self.backend]
+                                    .to_owned()
+                                    .into();
+                            }
+                            if self.auth == 0 {
+                                self.auth = 2;
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 self.refresh_choices(view);
@@ -874,6 +924,12 @@ impl ModelForm {
                 request_deadline_seconds: number(16)?,
             },
             service: ServiceSettings {
+                backend: [
+                    ServiceBackend::Custom,
+                    ServiceBackend::DeepseekSdk,
+                    ServiceBackend::MimoApiSdk,
+                    ServiceBackend::MimoTokenPlanSdk,
+                ][self.backend],
                 display_name: if self.original_service.as_ref().is_some_and(|service| {
                     service
                         .display_name
@@ -909,7 +965,7 @@ impl ModelForm {
             .enumerate()
             .filter(|(index, field)| {
                 field.text
-                    != if matches!(*index, 5 | 6 | 7 | 8 | 9 | 17) {
+                    != if matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18) {
                         self.service_baseline[*index].clone()
                     } else {
                         self.original[*index].clone()
@@ -933,7 +989,7 @@ impl ModelForm {
         } else if self.service_id != latest.service_id
             && changed
                 .iter()
-                .any(|(index, _)| matches!(*index, 5 | 6 | 7 | 8 | 9 | 17))
+                .any(|(index, _)| matches!(*index, 5 | 6 | 7 | 8 | 9 | 17 | 18))
         {
             return Err("模型的服务引用已变化；原草稿保留，请重新选择要编辑的服务".to_owned());
         }
@@ -944,6 +1000,7 @@ impl ModelForm {
                 4 => {}
                 7 => latest.auth = self.auth,
                 17 => latest.extra = self.extra,
+                18 => latest.backend = self.backend,
                 _ => latest.fields[index] = value.into(),
             }
         }
@@ -962,10 +1019,8 @@ impl ModelForm {
         }
         let mut lines = Vec::<Line<'static>>::new();
         let mut focus_line = 0;
-        for (index, label) in LABELS.iter().enumerate() {
-            if !self.advanced && index >= 10 {
-                continue;
-            }
+        for (position, index) in self.visible_order().into_iter().enumerate() {
+            let label = LABELS[index];
             if index == self.focus {
                 focus_line = lines.len();
             }
@@ -984,7 +1039,7 @@ impl ModelForm {
             let text = format!(
                 "{}{}. {}\n{}",
                 if index == self.focus { "▶ " } else { "  " },
-                index + 1,
+                position + 1,
                 label,
                 if value.is_empty() {
                     "（未填写）".to_owned()
@@ -1107,6 +1162,59 @@ mod tests {
             Action::Command(Command::CancelProbe)
         ));
         assert!(matches!(state.handle_key(ctrl('q')), Action::Exit));
+    }
+
+    #[test]
+    fn backend_choice_is_visible_in_basic_form_and_sdk_requires_key_and_uses_its_defaults() {
+        let view = example();
+        let mut form = ModelForm::new(&view, None).unwrap();
+        assert_eq!(form.focus, 18);
+        form.handle_key(key(KeyCode::Tab), &view);
+        assert_eq!(form.focus, 0);
+        form.handle_key(key(KeyCode::Up), &view);
+        assert_eq!(form.focus, 18);
+        form.handle_key(key(KeyCode::PageDown), &view);
+        assert_eq!(form.focus, 4);
+        form.handle_key(key(KeyCode::PageUp), &view);
+        assert_eq!(form.focus, 18);
+        form.handle_key(key(KeyCode::F(6)), &view);
+        form.handle_key(key(KeyCode::F(6)), &view);
+        assert_eq!(form.focus, 18);
+        for (width, height) in [(100, 28), (36, 12)] {
+            let mut state = ManagementState::new(example());
+            state.open_form(None);
+            let text = rendered(&mut state, width, height);
+            assert!(text.contains("1. 接入方式"), "{text}");
+            assert!(
+                text.find("接入方式").unwrap() < text.find("模型显示名称").unwrap(),
+                "{text}"
+            );
+            assert!(!text.contains("19. 接入方式"));
+        }
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.backend, 1);
+        assert_eq!(
+            form.fields[6].text,
+            codebase_agent::SdkProvider::DeepSeek.endpoint()
+        );
+        assert_eq!(form.auth, 2);
+        assert_eq!(form.protocol, 0);
+        assert_eq!(form.extra, 1);
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.backend, 2);
+        assert_eq!(
+            form.fields[6].text,
+            codebase_agent::SdkProvider::MimoApi.endpoint()
+        );
+        assert!(form.fields[18].text.contains("MiMo API SDK"));
+        form.handle_key(key(KeyCode::Right), &view);
+        assert_eq!(form.backend, 3);
+        assert_eq!(
+            form.fields[6].text,
+            codebase_agent::SdkProvider::MimoTokenPlan.endpoint()
+        );
+        assert!(form.fields[18].text.contains("MiMo Token Plan SDK"));
+        assert!(form.dirty());
     }
 
     #[test]

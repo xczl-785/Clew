@@ -30,7 +30,8 @@ pub use history::{
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
     ModelError, ModelErrorKind, ModelErrorReason, ModelProtocol, ModelRequest, ModelResponse,
-    ModelSample, TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent,
+    ModelSample, ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider, TokenUsage,
+    ToolCallBatch, ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

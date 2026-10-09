@@ -19,6 +19,13 @@ mod tests {
         responses: Vec<String>,
         wait: Duration,
     ) -> (String, std::thread::JoinHandle<Vec<serde_json::Value>>) {
+        server_with_type(responses, wait, "text/event-stream")
+    }
+    fn server_with_type(
+        responses: Vec<String>,
+        wait: Duration,
+        content_type: &'static str,
+    ) -> (String, std::thread::JoinHandle<Vec<serde_json::Value>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
@@ -59,7 +66,7 @@ mod tests {
                     .push(serde_json::from_slice(&bytes[body_start..body_start + length]).unwrap());
                 std::thread::sleep(wait);
                 let header = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     response.len()
                 );
                 let _ = stream.write_all(header.as_bytes());
@@ -143,11 +150,64 @@ mod tests {
             server.join().unwrap();
         }
     }
+
+    #[tokio::test]
+    async fn sdk_api_and_token_plan_probes_keep_cancellation_and_outer_deadline() {
+        use codebase_agent::{
+            ConfiguredModelConfig, ModelAuth, ProductionModelConfig, SdkModelConfig, SdkProvider,
+        };
+        for provider in [SdkProvider::MimoApi, SdkProvider::MimoTokenPlan] {
+            for cancel in [true, false] {
+                let body = json!({"model":"mimo-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"391"},"finish_reason":"stop"}]}).to_string();
+                let (url, handle) =
+                    server_with_type(vec![body], Duration::from_millis(180), "application/json");
+                let mut selected = snapshot(&url);
+                selected.config = ProductionModelConfig::Sdk(
+                    SdkModelConfig::new(
+                        provider,
+                        ConfiguredModelConfig::new(
+                            "mimo-fixture",
+                            url,
+                            ModelAuth::Bearer("fake-sdk-key".to_owned()),
+                            Duration::from_secs(2),
+                            Duration::from_secs(3),
+                            512,
+                            json!({}),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap(),
+                );
+                let cancellation = TurnCancellation::new();
+                if cancel {
+                    let token = cancellation.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        token.cancel();
+                    });
+                }
+                let result = run_with_deadline(
+                    selected,
+                    ProbeKind::Text,
+                    cancellation,
+                    if cancel {
+                        Duration::from_secs(2)
+                    } else {
+                        Duration::from_millis(60)
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert!(result.contains(if cancel { "取消" } else { "超时" }));
+                handle.join().unwrap();
+            }
+        }
+    }
 }
 
 use crate::model_runtime::ModelSnapshot;
 use codebase_agent::{
-    Agent, AgentLimits, ConfiguredModel, ModelRequestTiming, SessionIdentity, TokenContextPolicy,
+    Agent, AgentLimits, ModelRequestTiming, ProductionModel, SessionIdentity, TokenContextPolicy,
     ToolExecutor, ToolJob, ToolResult, ToolSpec, TurnCancellation, TurnError,
 };
 use serde_json::json;
@@ -237,7 +297,7 @@ async fn run_with_deadline(
     )
     .expect("generated probe identity");
     let mut agent = Agent::with_tool_executor(
-        ConfiguredModel::new(snapshot.config),
+        ProductionModel::new(snapshot.config),
         ProbeTools {
             enabled: kind == ProbeKind::Tools,
             called: called.clone(),

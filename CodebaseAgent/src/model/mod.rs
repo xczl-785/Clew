@@ -9,6 +9,8 @@ use crate::tools::ToolSpec;
 mod chat;
 mod chat_wire;
 mod configured;
+mod production;
+pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
 mod responses;
 
 pub use configured::{
