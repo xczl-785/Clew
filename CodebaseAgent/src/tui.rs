@@ -130,6 +130,7 @@ pub struct ModelListItem {
 }
 
 pub struct TuiMetadata {
+    pub(crate) access_context: crate::access_diagnostics::AccessContext,
     pub thread_id: String,
     pub session_id: String,
     pub repository_root: String,
@@ -1321,6 +1322,7 @@ impl InputEditor {
 }
 
 struct TuiState {
+    access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
     session_id: String,
@@ -1380,6 +1382,7 @@ impl TuiState {
             state.session_id = fresh.session_id;
             state.repository_root = fresh.repository_root;
             state.model_identity = fresh.model_identity;
+            state.access_context = fresh.access_context;
             state.model_presentation = fresh.model_presentation;
             state.model_profiles = fresh.model_profiles;
             state.context_gauge = fresh.context_gauge;
@@ -1546,6 +1549,7 @@ impl TuiState {
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
             model_identity: metadata.model_identity,
+            access_context: metadata.access_context,
             model_presentation: metadata.model_presentation,
             model_profiles: metadata.model_profiles,
             models: None,
@@ -2343,8 +2347,10 @@ impl TuiState {
             }
             Err(error) => {
                 self.activity.finish(RunPhase::Failed);
-                self.conversation
-                    .push(format!("Error\n{}", user_error(&error)));
+                self.conversation.push(format!(
+                    "Error\n{}",
+                    user_error_with_context(&error, self.access_context)
+                ));
                 self.status = "failed; enter another question or inspect the timeline".to_owned();
             }
         }
@@ -4326,10 +4332,23 @@ fn format_recovery_event(event: &ThreadRecoveryEvent) -> String {
     }
 }
 
+#[cfg(test)]
 fn user_error(error: &TurnError) -> String {
+    user_error_with_context(error, crate::access_diagnostics::AccessContext::Generic)
+}
+
+fn user_error_with_context(
+    error: &TurnError,
+    context: crate::access_diagnostics::AccessContext,
+) -> String {
     match error {
         TurnError::Cancelled => "turn cancelled".to_owned(),
-        TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
+        TurnError::Model { kind, facts, .. } => crate::access_diagnostics::format_failure(
+            *kind,
+            *facts,
+            context,
+            crate::access_diagnostics::Operation::Generation,
+        ),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
         TurnError::ContextLimitExceeded {
             limit_bytes,
@@ -4355,6 +4374,43 @@ fn user_error(error: &TurnError) -> String {
         TurnError::SessionUnavailableAfterPersistenceFailure => {
             "session unavailable after thread persistence failure".to_owned()
         }
+    }
+}
+
+#[cfg(test)]
+mod access_feedback_regression {
+    #[test]
+    fn live_turn_uses_explicit_provider_context_and_keeps_http_evidence() {
+        let mut metadata = super::tests::metadata();
+        metadata.access_context = crate::access_diagnostics::AccessContext::Deepseek;
+        let mut state = super::TuiState::new(metadata);
+        let error = codebase_agent::ModelError::new(
+            codebase_agent::ModelErrorKind::RequestRejected,
+            "private-key",
+        )
+        .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(402));
+        state.finish_turn(Err(error.into()));
+        let rendered = state
+            .conversation
+            .messages
+            .iter()
+            .map(|message| message.source.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("HTTP 402"));
+        assert!(rendered.contains("余额"));
+        assert!(!rendered.contains("private-key"));
+    }
+    #[test]
+    fn model_failure_is_actionable_and_never_echoes_raw_diagnostic() {
+        let error = codebase_agent::ModelError::new(
+            codebase_agent::ModelErrorKind::Authentication,
+            "secret-key-and-private-prompt",
+        );
+        let rendered = super::user_error(&error.into());
+        assert!(rendered.contains("认证"), "{rendered}");
+        assert!(rendered.contains("/configure"), "{rendered}");
+        assert!(!rendered.contains("secret-key"));
     }
 }
 
@@ -6001,8 +6057,9 @@ mod tests {
         assert!(super::metadata_text(&state).contains("Model: test-model"));
     }
 
-    fn metadata() -> TuiMetadata {
+    pub(super) fn metadata() -> TuiMetadata {
         TuiMetadata {
+            access_context: Default::default(),
             thread_id: "thread".to_owned(),
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
@@ -7208,6 +7265,7 @@ mod tests {
     #[test]
     fn restored_normal_tool_summaries_do_not_clutter_conversation() {
         let mut metadata = TuiMetadata {
+            access_context: Default::default(),
             thread_id: "thread".to_owned(),
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
@@ -7426,6 +7484,7 @@ mod tests {
     #[test]
     fn recovery_events_are_visible_before_new_turn_events() {
         let state = TuiState::new(TuiMetadata {
+            access_context: Default::default(),
             thread_id: "thread".to_owned(),
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),

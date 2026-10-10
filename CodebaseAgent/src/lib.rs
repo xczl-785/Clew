@@ -29,10 +29,10 @@ pub use history::{
 };
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
-    ModelError, ModelErrorKind, ModelErrorReason, ModelProtocol, ModelRequest, ModelResponse,
-    ModelSample, ProductionModel, ProductionModelConfig, ReasoningDeclaration, ReasoningOptions,
-    ReasoningPolicy, SdkModelConfig, SdkProvider, TokenUsage, ToolCallBatch, ToolCallBatchError,
-    ToolCallIntent,
+    ModelError, ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProtocol, ModelRequest,
+    ModelResponse, ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig,
+    ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider,
+    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

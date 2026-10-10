@@ -12,6 +12,7 @@ use codebase_agent::{
 };
 use serde_json::{Value, json};
 
+mod access_diagnostics;
 mod app_config;
 mod config_store;
 mod credentials;
@@ -221,6 +222,7 @@ async fn run() -> Result<(), String> {
             agent,
             receiver,
             tui::TuiMetadata {
+                access_context: access_diagnostics::AccessContext::from_model(&selected_model),
                 thread_id,
                 session_id,
                 repository_root,
@@ -247,7 +249,13 @@ async fn run() -> Result<(), String> {
         .await;
 
     match arguments.view.as_str() {
-        "ask" => println!("{}", project_ask(result)?),
+        "ask" => println!(
+            "{}",
+            project_ask_with_context(
+                result,
+                access_diagnostics::AccessContext::from_model(&selected_model)
+            )?
+        ),
         "trace" => {
             for line in project_trace(
                 &thread_id,
@@ -324,6 +332,10 @@ async fn run_managed_tui(
                 prepared.agent.with_run_observer(observer),
                 receiver,
                 tui::TuiMetadata {
+                    access_context: runtime
+                        .current()
+                        .map(access_diagnostics::AccessContext::from_model)
+                        .unwrap_or_default(),
                     thread_id: prepared.thread_id,
                     session_id: prepared.session_id,
                     repository_root: repository_root.clone(),
@@ -342,6 +354,10 @@ async fn run_managed_tui(
         } else {
             tui::run_blank(
                 tui::TuiMetadata {
+                    access_context: runtime
+                        .current()
+                        .map(access_diagnostics::AccessContext::from_model)
+                        .unwrap_or_default(),
                     thread_id: runtime.thread_id.clone().unwrap_or_else(|| {
                         if runtime.thread_path.is_some() {
                             "unrecovered".to_owned()
@@ -570,10 +586,37 @@ fn new_runtime_id(prefix: &str) -> String {
     format!("{prefix}-{}-{nanos}", std::process::id())
 }
 
+#[cfg(test)]
 fn project_ask(result: Result<FinalAnswer, TurnError>) -> Result<String, String> {
+    project_ask_with_context(result, access_diagnostics::AccessContext::Generic)
+}
+
+fn project_ask_with_context(
+    result: Result<FinalAnswer, TurnError>,
+    context: access_diagnostics::AccessContext,
+) -> Result<String, String> {
     result
         .map(|answer| answer.content().to_owned())
-        .map_err(user_error)
+        .map_err(|error| user_error_with_context(error, context))
+}
+
+#[cfg(test)]
+#[test]
+fn ask_diagnostic_matches_live_generation_and_ignores_raw_error_text() {
+    let error = codebase_agent::ModelError::new(
+        codebase_agent::ModelErrorKind::Authentication,
+        "fake-secret-and-prompt",
+    )
+    .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(401));
+    let text = project_ask_with_context(
+        Err(error.into()),
+        access_diagnostics::AccessContext::MimoTokenPlan,
+    )
+    .unwrap_err();
+    assert!(text.contains("模型请求失败"));
+    assert!(text.contains("HTTP 401"));
+    assert!(text.contains("配对"));
+    assert!(!text.contains("fake-secret"));
 }
 
 fn project_trace(
@@ -800,10 +843,15 @@ fn run_config_command(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn user_error(error: TurnError) -> String {
+fn user_error_with_context(error: TurnError, context: access_diagnostics::AccessContext) -> String {
     match error {
         TurnError::Cancelled => "turn cancelled".to_owned(),
-        TurnError::Model { kind, .. } => format!("model failed: {kind:?}"),
+        TurnError::Model { kind, facts, .. } => access_diagnostics::format_failure(
+            kind,
+            facts,
+            context,
+            access_diagnostics::Operation::Generation,
+        ),
         TurnError::History(_) => "internal history consistency failure".to_owned(),
         TurnError::ContextLimitExceeded {
             limit_bytes,

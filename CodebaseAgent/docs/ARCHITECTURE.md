@@ -98,6 +98,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model_probe`提供正式生产模型的固定问题探针；当前配置入口仅使用Custom草稿测试，不绑定仓库或持久化研究Thread，取消与Turn结束复用Agent。`model_management`持有草稿验证任务及进程内结果，`ProbeProvider`携带草稿revision，核对文件版本与认证快照；新key只在内存中准备模型，不提前写凭据。界面修改或取消使草稿结果失效，不将测试状态写入配置或改变当前模型。旧已保存profile的测试任务、结果投影和高级能力刷新入口退役，思考选项仍依据有效配置与SDK目录元数据派生。
 
+`model/failure_facts`表达有界HTTP状态和稳定transport类别，适配器将其附在现有`ModelError`；Agent保留至实时`TurnError`，不改变kind/reason、重试或持久失败事实。应用层`access_diagnostics`仅根据这些安全事实、操作类型及已确认官方接入作用域生成提示，不保存raw endpoint/body/message；SDK覆盖地址与Custom使用通用语义。TUI作用域由真实运行模型发布，草稿探针由冻结snapshot取得，目录由冻结CatalogScope取得，不从identity或模型名字猜厂商。页面只呈现提示，配置事务、模型资料补全和自动修复不归此模块。
+
 `model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动按显式profile、显式默认、最后有效工作profile的顺序，并恢复该模型有效偏好；last与偏好同批提交，普通current发布不写。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
 
 `model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定DeepSeek与MiMo，专项经genai厂商客户端发请求，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。

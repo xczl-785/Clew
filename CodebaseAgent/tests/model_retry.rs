@@ -16,6 +16,30 @@ fn retry_policy() -> ModelRetryPolicy {
     ModelRetryPolicy::new(3, Duration::from_secs(1)).unwrap()
 }
 
+#[tokio::test]
+async fn safe_facts_reach_turn_error_without_changing_trace_or_history() {
+    use codebase_agent::ModelFailureFacts;
+    let model = ScriptedModel::fail_with(
+        ModelError::new(ModelErrorKind::RequestRejected, "safe HTTP failure")
+            .with_facts(ModelFailureFacts::HttpStatus(402)),
+    );
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("facts-thread", "facts-session").unwrap(),
+    );
+    assert!(matches!(
+        agent.run_turn("question").await,
+        Err(TurnError::Model {
+            kind: ModelErrorKind::RequestRejected,
+            facts: Some(ModelFailureFacts::HttpStatus(402)),
+            ..
+        })
+    ));
+    assert!(!format!("{:?}", agent.trace_records()).contains("402"));
+    assert_eq!(agent.into_parts().2.entries().len(), 1);
+}
+
 #[test]
 fn retry_policy_requires_positive_bounds_and_a_total_request_deadline() {
     assert_eq!(
@@ -109,7 +133,8 @@ async fn retry_exhaustion_stops_after_three_attempts_and_one_failed_turn() {
         agent.run_turn("question").await,
         Err(TurnError::Model {
             kind: ModelErrorKind::RateLimited,
-            diagnostic: "temporary 429".to_owned()
+            diagnostic: "temporary 429".to_owned(),
+            facts: None,
         })
     );
     assert_eq!(

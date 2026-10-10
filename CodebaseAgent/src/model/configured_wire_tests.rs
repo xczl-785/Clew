@@ -161,13 +161,18 @@ async fn classifies_actual_stream_http_failures_and_retryability() {
         (429, ModelErrorKind::RateLimited, true),
         (503, ModelErrorKind::Unavailable, true),
     ] {
-        let (url, worker) = mock("{\"error\":\"service diagnostic\"}".into(), status);
+        let (url, worker) = mock("{\"error\":\"private-body-fake-key\"}".into(), status);
         let error = model(url, ModelAuth::None)
             .sample(request())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), expected);
+        assert_eq!(
+            error.facts(),
+            Some(crate::ModelFailureFacts::HttpStatus(status))
+        );
         assert_eq!(error.is_retryable(), retryable);
+        assert!(!format!("{error:?}").contains("private-body-fake-key"));
         worker.join().unwrap();
     }
 }

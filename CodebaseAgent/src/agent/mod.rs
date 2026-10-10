@@ -4,8 +4,8 @@ use crate::history::{
     InMemoryHistory, ProviderCallId,
 };
 use crate::model::{
-    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
-    TokenUsage,
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelRequest,
+    ModelResponse, ModelSample, TokenUsage,
 };
 use crate::thread_store::{
     JsonlThreadStore, PersistedCall, ThreadDisplayEntry, ThreadEvent, ThreadStoreError,
@@ -346,6 +346,7 @@ pub enum TurnError {
     Model {
         kind: ModelErrorKind,
         diagnostic: String,
+        facts: Option<ModelFailureFacts>,
     },
     History(HistoryError),
     ContextLimitExceeded {
@@ -613,8 +614,13 @@ impl TraceRecord {
 
 impl From<ModelError> for TurnError {
     fn from(error: ModelError) -> Self {
+        let facts = error.facts();
         let (kind, _, diagnostic) = error.into_parts();
-        Self::Model { kind, diagnostic }
+        Self::Model {
+            kind,
+            diagnostic,
+            facts,
+        }
     }
 }
 
@@ -1270,6 +1276,7 @@ where
             let sample = match model_result {
                 Ok(sample) => sample,
                 Err(error) => {
+                    let facts = error.facts();
                     let (kind, reason, diagnostic) = error.into_parts();
                     self.record_trace(
                         turn_id,
@@ -1284,7 +1291,11 @@ where
                             kind: TurnFailureKind::Model,
                         },
                     );
-                    return Err(TurnError::Model { kind, diagnostic });
+                    return Err(TurnError::Model {
+                        kind,
+                        diagnostic,
+                        facts,
+                    });
                 }
             };
 

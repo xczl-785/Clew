@@ -1,8 +1,11 @@
 //! Endpoint model catalogs, independent of complete runnable profiles.
+use crate::access_diagnostics::{AccessContext, Operation, format_failure};
 use crate::app_config::{Authentication, ServiceBackend, ServiceSettings};
 use crate::credentials::CredentialStore;
 use crate::model_capabilities::CapabilityMetadata;
-use codebase_agent::{ModelAuth, TurnCancellation};
+use codebase_agent::{
+    ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation,
+};
 use serde_json::Value;
 use std::time::Duration;
 #[derive(Clone, PartialEq)]
@@ -111,6 +114,13 @@ pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
 ) -> Result<Vec<CatalogModel>, String> {
+    let context = AccessContext::new(scope.backend, &scope.endpoint);
+    let failure = |kind, facts| {
+        format!(
+            "{}；已有资料保留",
+            format_failure(kind, facts, context, Operation::Catalog)
+        )
+    };
     let url = reqwest::Url::parse(&format!("{}/", scope.endpoint.trim_end_matches('/')))
         .map_err(|_| "目录URL无效")?;
     let mut builder = reqwest::Client::builder()
@@ -128,21 +138,94 @@ pub(crate) async fn fetch(
         request = request.bearer_auth(key);
     }
     let fetch = async {
-        let response = request.send().await.map_err(|_| "目录网络失败")?;
+        let response = request.send().await.map_err(|error| {
+            let transport = ModelTransportKind::from_reqwest(&error);
+            failure(
+                ModelErrorKind::Unavailable,
+                Some(ModelFailureFacts::Transport(transport)),
+            )
+        })?;
         if !response.status().is_success() {
-            return Err(format!(
-                "目录HTTP {}；已有资料保留",
-                response.status().as_u16()
-            ));
+            let status = response.status().as_u16();
+            let kind = match status {
+                401 | 403 => ModelErrorKind::Authentication,
+                429 => ModelErrorKind::RateLimited,
+                400..=499 => ModelErrorKind::RequestRejected,
+                _ => ModelErrorKind::Unavailable,
+            };
+            return Err(failure(kind, Some(ModelFailureFacts::HttpStatus(status))));
         }
-        let body = response.json::<Value>().await.map_err(|_| "目录JSON无效")?;
-        parse(&body)
+        let body = response.json::<Value>().await.map_err(|error| {
+            if error.is_timeout() {
+                failure(
+                    ModelErrorKind::DeadlineExceeded,
+                    Some(ModelFailureFacts::Transport(ModelTransportKind::Timeout)),
+                )
+            } else {
+                failure(ModelErrorKind::InvalidResponse, None)
+            }
+        })?;
+        parse(&body).map_err(|error| format!("获取模型目录失败：{error}；已有资料保留"))
     };
-    tokio::select! { biased; ()=cancellation.cancelled()=>Err("目录获取已取消；原资料保留".to_owned()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|"目录获取超时；原资料保留".to_owned())? }
+    tokio::select! { biased; ()=cancellation.cancelled()=>Err("目录获取已取消；原资料保留".to_owned()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|failure(ModelErrorKind::DeadlineExceeded, None))? }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn catalog_http_failure_preserves_status_and_safe_repair_guidance() {
+        use std::io::{Read, Write};
+        for status in [401, 404, 429, 503] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+            let worker = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let count = stream.read(&mut buffer).unwrap();
+                    assert!(count > 0);
+                    request.extend_from_slice(&buffer[..count]);
+                }
+                let body = r#"{"error":{"message":"fake-secret user-question http://user:pass@host/?key=secret"}}"#;
+                write!(stream, "HTTP/1.1 {status} Failure\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let error = fetch(
+                CatalogScope {
+                    backend: ServiceBackend::MimoTokenPlanSdk,
+                    endpoint,
+                    auth_source: Authentication::None,
+                    auth: ModelAuth::None,
+                },
+                TurnCancellation::new(),
+            )
+            .await
+            .err()
+            .expect("HTTP failure");
+            worker.join().unwrap();
+            assert!(error.contains(&format!("HTTP {status}")), "{error}");
+            assert!(error.contains("目录") && error.contains("获取"), "{error}");
+            assert!(
+                !error.contains("fake-secret")
+                    && !error.contains("user-question")
+                    && !error.contains("user:pass"),
+                "{error}"
+            );
+            assert!(
+                !error.contains("套餐额度"),
+                "覆盖地址不能套官方语义：{error}"
+            );
+            if status == 404 {
+                assert!(
+                    error.contains("地址") && !error.contains("失败：模型不存在"),
+                    "{error}"
+                );
+            }
+        }
+    }
     #[tokio::test]
     async fn compatible_catalog_wire_is_get_only_and_does_not_need_a_profile() {
         use std::io::{Read, Write};

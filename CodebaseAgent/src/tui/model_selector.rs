@@ -129,6 +129,19 @@ impl Selector {
             })
     }
     fn catalog_notice(&self) -> Option<String> {
+        if let Some(row) = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            && let Some(error) = self
+                .view
+                .catalogs
+                .get(&row.service_id)
+                .and_then(|catalog| catalog.error.as_ref())
+        {
+            return Some(format!("{}：{error}", row.service_label));
+        }
         let (id, label) = self.missing_sdk()?;
         Some(if let Some(catalog) = self.view.catalogs.get(&id) {
             if catalog.loading {
@@ -577,6 +590,24 @@ mod tests {
     }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    #[test]
+    fn existing_service_models_still_expose_catalog_failure_without_unavailable_retry() {
+        let mut view = view();
+        let row = view
+            .rows
+            .iter()
+            .find(|row| row.service_id == "deepseek")
+            .unwrap();
+        let id = row.id.clone();
+        view.catalogs.get_mut("deepseek").unwrap().error =
+            Some("模型目录获取失败：HTTP 401；已有资料保留".to_owned());
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some(id);
+        let notice = selector.catalog_notice().unwrap();
+        assert!(notice.contains("HTTP 401") && notice.contains("已有资料保留"));
+        assert!(!notice.contains("F5"));
+        assert!(matches!(selector.key(key(KeyCode::F(5))), Action::Continue));
     }
     #[test]
     fn model_picker_ignores_configuration_shortcut_and_renders_clean_details() {

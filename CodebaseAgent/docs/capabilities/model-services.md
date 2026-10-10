@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-10（模型/配置解耦：全套384通过/6显式忽略，bin203通过；正式构建无警告，格式/差异及独立链路核对通过，入口隔离、文件修复草稿与Unicode省略有确定性回归；实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-10（接入安全诊断E1/E2：全套397通过/6显式忽略，lib50、bin212；正式构建无警告，格式/差异及独立链路核对通过；末尾提示/目录投影聚焦4通过。实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -70,6 +70,12 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 **启动恢复补充证据**: `startup_restores_last_success_without_default_but_explicit_and_default_have_priority`，无默认重启、明确选择优先、删除last不任选。
 
+### MS-010: 接入操作的安全错误提示
+
+SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI/ask、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器可显示选中已有模型服务的后台目录失败，不增加刷新或配置跳转。配置错误类型/共享确认属于后续E3。
+
+**Evidence**: `src/model/failure_facts.rs` — 网络安全事实；`src/model/production.rs::tests::sdk_wire_http_facts_preserve_classification_and_do_not_expose_error_bodies`；`tests/model_retry.rs::safe_facts_reach_turn_error_without_changing_trace_or_history`；Custom/Responses wire事实回归；`src/access_diagnostics.rs::tests` — 官方作用域、HTTP歧义、目录404；`src/tui.rs::access_feedback_regression` — 实际实时错误投影；`src/model_probe.rs::tests::draft_http_failure_keeps_status_and_does_not_expose_body_or_guess_model_missing`；`src/model_catalog.rs::tests::catalog_http_failure_preserves_status_and_safe_repair_guidance`；`src/tui/model_selector.rs::tests::existing_service_models_still_expose_catalog_failure_without_unavailable_retry`；`src/main.rs::ask_diagnostic_matches_live_generation_and_ignores_raw_error_text`。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -79,6 +85,7 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 | 模型身份展示 | cli-views；F3信息投影 |
 | 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
+| 错误事实、官方作用域和用户提示 | MS-010；SDK/custom/目录wire、原retry、Agent/Trace/History、TUI/ask/probe |
 | 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
 
 ## Uncertainties

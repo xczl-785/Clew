@@ -95,7 +95,8 @@ pub(super) async fn sample(
             ModelError::transient(kind, diagnostic)
         } else {
             ModelError::new(kind, diagnostic)
-        });
+        }
+        .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
     let mut decoder = SseDecoder::default();
     let mut turn = ResponseTurn::default();

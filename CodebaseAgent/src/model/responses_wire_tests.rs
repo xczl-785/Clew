@@ -199,12 +199,17 @@ async fn responses_bearer_and_http_errors_follow_existing_classification() {
         (429, crate::ModelErrorKind::RateLimited, true),
         (503, crate::ModelErrorKind::Unavailable, true),
     ] {
-        let (url, worker) = mock("{}".into(), status);
+        let (url, worker) = mock("private-response-fake-key".into(), status);
         let error = model(url, ModelAuth::Bearer("test-token".into()))
             .sample(request())
             .await
             .unwrap_err();
         assert_eq!(error.kind(), kind);
+        assert_eq!(
+            error.facts(),
+            Some(crate::ModelFailureFacts::HttpStatus(status))
+        );
+        assert!(!format!("{error:?}").contains("private-response-fake-key"));
         assert_eq!(error.is_retryable(), retryable);
         assert!(
             worker

@@ -6,17 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-access / ready-for-next-slice` |
-| Active | 模型选择/Provider配置解耦已由用户验收；当前盘点后续接入工作 |
-| Recommended action | 从Deferred接入细化中选定下一单一主题，优先错误反馈与修复引导 |
+| State | `access-diagnostics-e1-e2 / complete` |
+| Active | 安全错误事实贯通与当前厂商提示已交付，用户授权提交推送 |
+| Recommended action | 继续错误反馈E3配置结果类型与共享确认，再独立推进模型资料M1/M2 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | 下一实施主题待用户选择；不自动执行Deferred |
+| Open decision | 无阻塞设计问题；未进行真实厂商调用，不将本地fixture当账号实测 |
 
 ## Active
 
-用户已验收模型选择/Provider配置解耦：两入口分别闭环回对话，旧F2/F3向导、裸管理列表、参数表单及专属后台链路移除；文件修复保留Provider草稿，详情按独立字段与列宽省略。保存事务、SDK后台目录/F5、Custom草稿测试及既有配置语义继续有效。当前仅盘点接入后续工作，未启动下一实现主题。
+用户已验收模型选择/Provider配置解耦并已提交推送`bf37d02`，随后授权探索并开始推进前两个接入主题。本轮只完成错误反馈E1/E2：SDK、Custom Chat/Responses的安全HTTP/transport事实贯通ModelError到实时TurnError，正式TUI/ask、Custom草稿和目录使用统一操作提示。精确官方SDK作用域采用当前厂商语义，Custom及覆盖地址保守；目录失败保留资料，已有模型的选中服务也能看到后台错误。诊断不解析、保存或透传错误body/message及未知code，不改变重试、取消、期限、391标准、History/Trace或配置事务。
 
-前一轮Provider配置及文字颜色已提交推送（`ac21cbb`、`7dcd768`）。解耦切片独立审查核对入口可达性、共享事务和后台作用域；`cargo test --locked --quiet`全套384通过、0失败、6忽略（其中bin203通过、6忽略），`cargo check --locked --quiet`无警告，格式与差异检查通过。新增入口隔离、文件修复草稿/确认、Unicode详情列宽省略及SDK目录effort作用域回归；旧事务证据转向SaveProvider和ModelChoice真实入口。用户已确认通过并授权提交推送；未调用真实云API。
+探索依据分别归[接入诊断方案](proposals/model-access-diagnostics.md)及[模型资料方案](proposals/model-catalog-enrichment.md)，已落地E1/E2规则与证据归对应契约/能力文档。E3配置结果类型与共享确认仍未实施；M1适用性、M2上限/预算、M3刷新与M4字段冲突继续作为后续独立切片。当前不混入资料补全、真实厂商验证、协议扩展、重试调整或满窗口质量。
+
+技术验证：`cargo test --locked --quiet`全套397通过、0失败、6忽略（lib50、bin212），正式构建无警告，格式和差异检查通过。独立审查事实→Agent→实时提示、官方作用域、草稿冻结及目录保留链路；末尾提示措辞和已有服务目录投影聚焦4项通过。测试覆盖SDK HTTP矩阵、Custom/Responses、transport脱敏、实际Agent事实/Trace/History、TUI、ask、草稿和目录本地wire。没有真实云API调用，用户已授权将前轮调研和本轮实现分主题提交推送。
 
 用户终端反馈后的独立呈现调整：Custom字段标题、测试/保存按钮和快捷键提示使用白色正文；输入占位与默认容量提示保留灰色。仅调整颜色，Provider聚焦回归11通过、1忽略。
 

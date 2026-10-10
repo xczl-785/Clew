@@ -47,6 +47,7 @@ async fn request_deadline_fails_the_turn_after_recording_the_wait_threshold() {
         Err(TurnError::Model {
             kind: ModelErrorKind::DeadlineExceeded,
             diagnostic: "model request exceeded the 300000 ms harness deadline".to_owned(),
+            facts: None,
         })
     );
     assert!(agent.trace_records().iter().any(|record| {

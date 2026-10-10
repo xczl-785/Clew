@@ -118,6 +118,41 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn draft_http_failure_keeps_status_and_does_not_expose_body_or_guess_model_missing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = [0u8; 4096];
+            stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"message":"fake-key private prompt https://user:secret@example.test/?token=hidden"}}"#;
+            let reply = format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        let rendered = run(snapshot(&url), ProbeKind::Text, TurnCancellation::new())
+            .await
+            .unwrap_err();
+        server.join().unwrap();
+        assert!(rendered.contains("连接测试失败"), "{rendered}");
+        assert!(rendered.contains("HTTP 404"), "{rendered}");
+        assert!(rendered.contains("模型 ID"));
+        for secret in [
+            "fake-key",
+            "private prompt",
+            "secret",
+            "hidden",
+            "example.test",
+        ] {
+            assert!(!rendered.contains(secret), "{rendered}");
+        }
+    }
+    #[tokio::test]
     async fn probe_cancellation_and_outer_deadline_discard_delayed_wire_answers() {
         assert_eq!(PROBE_DEADLINE, Duration::from_secs(45));
         for cancel in [true, false] {
@@ -281,6 +316,7 @@ async fn run_with_deadline(
     deadline: Duration,
 ) -> Result<String, String> {
     let called = Arc::new(AtomicBool::new(false));
+    let access_context = crate::access_diagnostics::AccessContext::from_model(&snapshot.model);
     let limits = AgentLimits::new(1, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES)
         .expect("positive probe limits")
         .with_token_context(
@@ -344,9 +380,14 @@ async fn run_with_deadline(
             }
         }
         Err(TurnError::Cancelled) => Err("测试已取消；服务端是否停止未确认".to_owned()),
-        Err(TurnError::Model { kind, .. }) => Err(format!(
-            "模型测试失败：{kind:?}；检查协议、认证和服务关闭思考参数"
-        )),
+        Err(TurnError::Model { kind, facts, .. }) => {
+            Err(crate::access_diagnostics::format_failure(
+                kind,
+                facts,
+                access_context,
+                crate::access_diagnostics::Operation::DraftProbe,
+            ))
+        }
         Err(
             TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
         ) => Err("测试请求超出配置容量；编辑实际窗口/输出预留".to_owned()),

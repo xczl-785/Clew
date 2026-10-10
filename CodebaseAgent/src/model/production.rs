@@ -295,7 +295,37 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(error.kind(), kind);
+            assert_eq!(
+                error.facts(),
+                (status != 200).then_some(crate::ModelFailureFacts::HttpStatus(status))
+            );
             assert!(!format!("{error:?}").contains("sdk-fake-frozen-key"));
+            worker.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn sdk_wire_http_facts_preserve_classification_and_do_not_expose_error_bodies() {
+        for (status, kind, retryable) in [
+            (402, ModelErrorKind::RequestRejected, false),
+            (403, ModelErrorKind::Authentication, false),
+            (421, ModelErrorKind::RequestRejected, false),
+            (429, ModelErrorKind::RateLimited, true),
+            (503, ModelErrorKind::Unavailable, true),
+        ] {
+            let (url, worker) =
+                mock_json("<html>private SDK key and message</html>".into(), status);
+            let error = ProductionModel::new(config(SdkProvider::MimoApi, url))
+                .sample(request())
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.is_retryable(), retryable);
+            assert_eq!(
+                error.facts(),
+                Some(crate::ModelFailureFacts::HttpStatus(status))
+            );
+            assert!(!format!("{error:?}").contains("private SDK"));
             worker.join().unwrap();
         }
     }
@@ -637,6 +667,22 @@ fn complete_turn(
     })
 }
 fn sdk_error(error: genai::Error) -> ModelError {
+    let facts = match &error {
+        genai::Error::HttpError { status, .. } => {
+            Some(super::ModelFailureFacts::HttpStatus(status.as_u16()))
+        }
+        genai::Error::WebModelCall { webc_error, .. }
+        | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
+            genai::webc::Error::ResponseFailedStatus { status, .. } => {
+                Some(super::ModelFailureFacts::HttpStatus(status.as_u16()))
+            }
+            genai::webc::Error::Reqwest(error) => Some(super::ModelFailureFacts::Transport(
+                super::ModelTransportKind::from_reqwest(error),
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
     let (kind, retry) = match error {
         genai::Error::HttpError { status, .. } => match status.as_u16() {
             401 | 403 => (ModelErrorKind::Authentication, false),
@@ -667,9 +713,13 @@ fn sdk_error(error: genai::Error) -> ModelError {
         },
         _ => (ModelErrorKind::InvalidResponse, false),
     };
-    if retry {
+    let result = if retry {
         ModelError::transient(kind, "SDK provider request failed")
     } else {
         ModelError::new(kind, "SDK provider request failed")
+    };
+    match facts {
+        Some(facts) => result.with_facts(facts),
+        None => result,
     }
 }

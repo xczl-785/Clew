@@ -9,6 +9,8 @@ use crate::tools::ToolSpec;
 mod chat;
 mod chat_wire;
 mod configured;
+mod failure_facts;
+pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
 mod production;
 mod reasoning;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
@@ -51,6 +53,7 @@ pub struct ModelError {
     reason: Option<ModelErrorReason>,
     diagnostic: String,
     transient: bool,
+    facts: Option<ModelFailureFacts>,
 }
 
 impl ModelError {
@@ -60,6 +63,7 @@ impl ModelError {
             reason: None,
             diagnostic: diagnostic.into(),
             transient: false,
+            facts: None,
         }
     }
 
@@ -73,6 +77,7 @@ impl ModelError {
             reason: Some(reason),
             diagnostic: diagnostic.into(),
             transient: false,
+            facts: None,
         }
     }
 
@@ -82,7 +87,17 @@ impl ModelError {
             reason: None,
             diagnostic: diagnostic.into(),
             transient: true,
+            facts: None,
         }
+    }
+
+    pub fn facts(&self) -> Option<ModelFailureFacts> {
+        self.facts
+    }
+
+    pub fn with_facts(mut self, facts: ModelFailureFacts) -> Self {
+        self.facts = Some(facts);
+        self
     }
 
     pub(crate) fn is_retryable(&self) -> bool {

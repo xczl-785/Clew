@@ -98,7 +98,8 @@ pub(super) async fn sample_with_reasoning(
             ModelError::transient(kind, diagnostic)
         } else {
             ModelError::new(kind, diagnostic)
-        });
+        }
+        .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
     let mut decoder = SseDecoder::default();
     let mut turn = StreamTurn::default();
@@ -123,7 +124,9 @@ pub(super) fn transport_error(error: reqwest::Error) -> ModelError {
     } else {
         ModelErrorKind::Unavailable
     };
-    ModelError::transient(kind, error.to_string())
+    let fact = super::ModelTransportKind::from_reqwest(&error);
+    ModelError::transient(kind, fact.diagnostic())
+        .with_facts(super::ModelFailureFacts::Transport(fact))
 }
 
 fn invalid(diagnostic: impl Into<String>) -> ModelError {
