@@ -18,6 +18,8 @@
 
 技术验证完成：`cargo test --bin codebase-agent --quiet`为214通过、0失败、7忽略；Provider最终聚焦测试11通过、0失败、1视觉导出忽略；格式与差异检查通过。9份TestBackend字符网格覆盖Provider/API key/Custom在120×40、40×20、22×5下的呈现；独立代码与渲染核对通过，稳定证据见模型服务能力MS-005/006/008。未调用真实云API，宿主终端实际体验待验收。
 
+用户终端反馈后的独立呈现调整：Custom字段标题、测试/保存按钮和快捷键提示使用白色正文；输入占位与默认容量提示保留灰色。仅调整颜色，Provider聚焦回归11通过、1忽略。
+
 ### 已确认方向与范围
 
 - DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK和Custom并存，API/Token Plan端点及凭据独立；不恢复旧CLI/provider/env-file导入。

@@ -631,7 +631,19 @@ impl Configuration {
             _ => "Enter编辑 · Esc返回",
         };
         frame.render_widget(
-            Paragraph::new(format!("{hints}\n{status}")).style(Style::default().fg(theme::MUTED)),
+            Paragraph::new(vec![
+                Line::styled(
+                    hints,
+                    Style::default().fg(
+                        if matches!(&self.page, Page::Form(form) if form.custom()) {
+                            theme::TEXT
+                        } else {
+                            theme::MUTED
+                        },
+                    ),
+                ),
+                Line::styled(status, Style::default().fg(theme::MUTED)),
+            ]),
             footer,
         );
     }
@@ -928,7 +940,7 @@ impl Form {
             let line = index * 3;
             if line >= offset && line - offset < area.height as usize {
                 frame.render_widget(
-                    Paragraph::new(*label).style(Style::default().fg(theme::MUTED)),
+                    Paragraph::new(*label).style(Style::default().fg(theme::TEXT)),
                     Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1),
                 );
             }
@@ -975,17 +987,17 @@ impl Form {
             self.regions.extend([(7, test), (8, save)]);
             frame.render_widget(
                 Paragraph::new("[ 测试连接 ]").style(if self.focus == 7 || self.hover == Some(7) {
-                    Style::default().bg(theme::SELECTED)
+                    Style::default().fg(theme::TEXT).bg(theme::SELECTED)
                 } else {
-                    Style::default().fg(theme::ACCENT)
+                    Style::default().fg(theme::TEXT)
                 }),
                 test,
             );
             frame.render_widget(
                 Paragraph::new("[ 保存 ]").style(if self.focus == 8 || self.hover == Some(8) {
-                    Style::default().bg(theme::SELECTED)
+                    Style::default().fg(theme::TEXT).bg(theme::SELECTED)
                 } else {
-                    Style::default().fg(theme::ACCENT)
+                    Style::default().fg(theme::TEXT)
                 }),
                 save,
             );
