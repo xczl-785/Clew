@@ -63,6 +63,91 @@ impl ConfigStore {
         self.check_write_boundary()
     }
 
+    pub fn load_model_memory(&self) -> Result<Option<Vec<u8>>, String> {
+        let path = self.auxiliary(".model-memory.json");
+        if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 8 * 1024 * 1024) {
+            return Err("模型记忆缓存过大，未采用".to_owned());
+        }
+        read_optional(&path).map_err(|_| "模型记忆缓存读取失败，配置仍可使用".to_owned())
+    }
+    pub fn save_model_memory(
+        &self,
+        base: &ConfigSnapshot,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if !base.readable {
+            return Err("配置尚未成功读取，模型记忆未写入".to_owned());
+        }
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("模型记忆缓存超过大小限制".to_owned());
+        }
+        self.check_memory_boundary()?;
+        fs::create_dir_all(
+            self.path
+                .parent()
+                .ok_or("configuration path needs a parent")?,
+        )
+        .map_err(|_| "cannot create model memory directory")?;
+        self.check_memory_boundary()?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.auxiliary(".lock"))
+            .map_err(|_| "cannot open model memory coordination lock")?;
+        lock.try_lock()
+            .map_err(|_| "configuration/model memory is being saved by another instance")?;
+        let check = || -> Result<(), String> {
+            self.check_memory_boundary()?;
+            if read_optional(&self.path)? != base.version {
+                return Err("configuration changed before model memory save".to_owned());
+            }
+            if self.load_model_memory()?.as_deref() != expected {
+                return Err(
+                    "model memory changed in another instance; cached result was not overwritten"
+                        .to_owned(),
+                );
+            }
+            Ok(())
+        };
+        check()?;
+        let temporary = self.auxiliary(".model-memory.tmp");
+        match fs::remove_file(&temporary) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err("cannot recover model memory temporary file".to_owned()),
+        }
+        write_new_temporary(&temporary, bytes)?;
+        let result =
+            check().and_then(|()| replace_file(&temporary, &self.auxiliary(".model-memory.json")));
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
+    }
+    fn check_memory_boundary(&self) -> Result<(), String> {
+        self.check_write_boundary()?;
+        for suffix in [".model-memory.json", ".model-memory.tmp"] {
+            let path = self.auxiliary(suffix);
+            let resolved = resolve_path(&path)?;
+            if self
+                .repository
+                .as_ref()
+                .is_some_and(|root| resolved.starts_with(root))
+            {
+                return Err(
+                    "model memory writes inside the bound repository are forbidden".to_owned(),
+                );
+            }
+            if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+                return Err("model memory paths cannot be symbolic links".to_owned());
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(&self) -> Result<ConfigSnapshot, String> {
         let version = read_optional(&self.path)?;
         let document = decode(version.as_deref().unwrap_or(b"{}"));
@@ -408,6 +493,36 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    #[test]
+    fn model_memory_commit_is_separate_conflict_checked_and_readonly_guarded() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let base = store.load().unwrap();
+        store.save_model_memory(&base, None, b"first").unwrap();
+        assert!(!store.path().exists());
+        assert_eq!(store.load_model_memory().unwrap().unwrap(), b"first");
+        assert!(
+            store
+                .save_model_memory(&base, None, b"lost-update")
+                .is_err()
+        );
+        fs::write(store.path(), b"{}").unwrap();
+        assert!(
+            store
+                .save_model_memory(&base, Some(b"first"), b"stale-config")
+                .is_err()
+        );
+        let repo = fixture.0.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let bound = ConfigStore::new(repo.join("new/config.json"), Some(&repo)).unwrap();
+        let snapshot = bound.load().unwrap();
+        assert!(
+            bound
+                .save_model_memory(&snapshot, None, b"forbidden")
+                .is_err()
+        );
+        assert_eq!(fs::read_dir(repo).unwrap().count(), 0);
     }
     #[derive(Default)]
     struct FakeCredentials {

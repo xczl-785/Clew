@@ -236,7 +236,7 @@ impl Selector {
                 }
                 self.list.select(selected);
                 frame.render_stateful_widget(List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),body,&mut self.list);
-                if area.height>2 { frame.render_widget(Paragraph::new(self.status.as_str()).wrap(Wrap { trim:false }),Rect::new(area.x,area.bottom().saturating_sub(1),area.width,1)); }
+                if area.height>2 { frame.render_widget(Paragraph::new(if self.status.is_empty(){self.view.memory_notice.as_deref().unwrap_or("")}else{self.status.as_str()}).wrap(Wrap { trim:false }),Rect::new(area.x,area.bottom().saturating_sub(1),area.width,1)); }
             },
             Page::Thinking { label,options,selected,.. } => {
                 let header=Rect::new(area.x,area.y,area.width,area.height.min(4));

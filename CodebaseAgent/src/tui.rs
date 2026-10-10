@@ -613,7 +613,7 @@ fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContex
     } else if changed && state.running {
         Some("配置列表已更新；本轮保持原快照".to_owned())
     } else {
-        None
+        view.memory_notice.clone()
     };
     if let Some(overlay) = state.management.as_mut() {
         overlay.refresh(view);

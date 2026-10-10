@@ -20,6 +20,7 @@ mod live_reasoning_tests;
 mod model_capabilities;
 mod model_catalog;
 mod model_management;
+mod model_memory;
 mod model_probe;
 mod model_runtime;
 mod tui;
@@ -387,6 +388,9 @@ async fn run_managed_tui(
                 };
                 match result {
                     Ok(()) => {
+                        if let Some(snapshot) = runtime.snapshot() {
+                            management.lock().unwrap().remember_selection(snapshot);
+                        }
                         if choice.new_thread {
                             preferences.new_selection_conversation();
                         }

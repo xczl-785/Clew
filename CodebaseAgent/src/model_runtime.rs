@@ -681,6 +681,12 @@ impl ModelRuntime {
     pub fn ready(&self) -> bool {
         matches!(self.selection, Selection::Frozen(_)) && self.error.is_none()
     }
+    pub fn snapshot(&self) -> Option<&ModelSnapshot> {
+        match &self.selection {
+            Selection::Frozen(snapshot) => Some(snapshot),
+            _ => None,
+        }
+    }
     pub fn take_prepared(&mut self) -> Option<PreparedSession> {
         self.prepared.take()
     }

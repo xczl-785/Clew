@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-09（日常选择器/接入向导/目录补全；全套356通过、5显式忽略，fmt/all-targets Clippy/build通过。本轮无云请求；以前真实思考样本另见人工测试记录）
+- **last_verified**: 2026-10-09（跨重启思考偏好/目录记忆；全套360通过、5显式忽略，最终bin179通过/5忽略，fmt/all-targets Clippy/build通过。本轮无云请求；以前真实思考样本另见人工测试记录）
 
 ## Current Rules
 
@@ -40,7 +40,7 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 
 ### MS-003: 托管TUI空闲切换模型
 
-通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在成功发布当前后记忆，不改启动默认。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
+通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在root选择成功后记忆并跨重启恢复，不改启动默认或文件原reasoning。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
 **Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
@@ -61,6 +61,12 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 `/configure`或选择器F2进入按接入管理的向导，无需完整profile即可按端点获取目录。rich字段采用实际值，id-only不造窗口；首次选择模型补全必要容量，目录缺项保留已配模型。已配置、当前/启动默认与实际问答/工具结果独立显示；profile可见性提交回原选择器。
 
 **Evidence**: `model_catalog::tests` — rich/id-only解析、真实本机GET路径及认证；`model_management::tests::catalog_failure_keeps_cache_and_cancellation_key_endpoint_version_reject_late_results`；`working_thinking_is_committed_only_with_current_and_never_changes_startup_default`；`tui/model_selector::tests`；`tui/model_management::tests::configure_is_service_first_and_catalog_completion_requires_real_capacity`。
+
+### MS-009: 跨重启模型接入记忆
+
+成功思考选择与接入目录保存到独立、可重建sidecar。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
+
+**Evidence**: `config_store::tests::model_memory_commit_is_separate_conflict_checked_and_readonly_guarded`；`model_management::tests::memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity`（临时文件/fake凭据，含取消、失败、原reasoning修改、配置字节不变）；`memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection`。持久文件检查不含fake明文key/认证引用或ModelAuth。
 
 ## Impact Surface
 

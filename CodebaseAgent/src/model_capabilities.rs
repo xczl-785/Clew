@@ -5,7 +5,7 @@ use codebase_agent::{ModelAuth, TurnCancellation};
 use serde_json::Value;
 use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CapabilityMetadata {
     pub levels: Vec<String>,
     pub default_level: Option<String>,

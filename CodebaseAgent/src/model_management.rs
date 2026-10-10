@@ -108,6 +108,7 @@ pub(crate) struct View {
     pub testing: Option<String>,
     pub capabilities: BTreeMap<String, CapabilityView>,
     pub catalogs: BTreeMap<String, crate::model_catalog::CatalogView>,
+    pub memory_notice: Option<String>,
 }
 
 struct RunningProbe {
@@ -117,10 +118,6 @@ struct RunningProbe {
     config: ProductionModelConfig,
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
-}
-struct CatalogRecord {
-    scope: crate::model_catalog::CatalogScope,
-    models: Vec<crate::model_catalog::CatalogModel>,
 }
 struct CatalogJob {
     service: String,
@@ -152,10 +149,11 @@ pub(crate) struct ModelManagement {
     snapshot: ConfigSnapshot,
     accepted: Option<ConfigFile>,
     file_error: Option<String>,
-    catalog_records: BTreeMap<String, CatalogRecord>,
+    memory: crate::model_memory::ModelMemory,
+    memory_bytes: Option<Vec<u8>>,
+    memory_notice: Option<String>,
     catalog_errors: BTreeMap<String, String>,
     catalog_job: Option<CatalogJob>,
-    working_preferences: BTreeMap<String, codebase_agent::ReasoningPolicy>,
     current_id: Option<String>, // Projection only. The composition root publishes accepted changes.
     current_model: Option<ResolvedModel>,
     current_ready: bool,
@@ -179,15 +177,36 @@ impl ModelManagement {
             .map_or((2, 2), |config| {
                 (config.parallel_tools(), config.execution_capacity())
             });
+        let (memory_bytes, mut memory_notice) = match store.load_model_memory() {
+            Ok(bytes) => (bytes, None),
+            Err(error) => (None, Some(error)),
+        };
+        let restored = memory_bytes
+            .as_deref()
+            .map(crate::model_memory::ModelMemory::decode)
+            .transpose();
+        let memory = match restored {
+            Ok(Some(memory)) => memory,
+            Ok(None) => crate::model_memory::ModelMemory::empty().unwrap_or_else(|error| {
+                memory_notice = Some(error);
+                crate::model_memory::ModelMemory::unavailable()
+            }),
+            Err(error) => {
+                memory_notice = Some(error);
+                crate::model_memory::ModelMemory::empty()
+                    .unwrap_or_else(|_| crate::model_memory::ModelMemory::unavailable())
+            }
+        };
         Self {
             store,
             snapshot,
             accepted,
             file_error,
-            catalog_records: BTreeMap::new(),
+            memory,
+            memory_bytes,
+            memory_notice,
             catalog_errors: BTreeMap::new(),
             catalog_job: None,
-            working_preferences: BTreeMap::new(),
             current_id: None,
             current_model: None,
             current_ready: false,
@@ -212,7 +231,7 @@ impl ModelManagement {
 
     pub fn selection(&self, explicit: Option<&str>) -> Result<Option<ResolvedModel>, String> {
         if let Some(name) = explicit {
-            return self.resolve(name).map(Some);
+            return self.resolve_working(name).map(Some);
         }
         let Some(document) = &self.accepted else {
             return Ok(None);
@@ -221,7 +240,7 @@ impl ModelManagement {
             .models
             .default_profile
             .as_deref()
-            .map(|name| self.resolve(name))
+            .map(|name| self.resolve_working(name))
             .transpose()
     }
 
@@ -246,10 +265,6 @@ impl ModelManagement {
         ready: bool,
         session_error: Option<&str>,
     ) {
-        if let Some(model) = model {
-            self.working_preferences
-                .insert(model.profile_name.clone(), model.reasoning.clone());
-        }
         self.current_id = model.map(|model| model.profile_name.clone());
         self.current_model = model.cloned();
         self.current_ready = ready;
@@ -287,12 +302,74 @@ impl ModelManagement {
             .resolve_model(Some(&choice.profile))
             .map(|model| crate::apply_debug_model(model, self.debug_compact))
     }
+    fn remembered_policy(
+        &self,
+        id: &str,
+        credentials: &impl CredentialStore,
+    ) -> Option<codebase_agent::ReasoningPolicy> {
+        let stored = self.memory.preferences.get(id)?;
+        let model = self.resolve(id).ok()?;
+        let auth = model.access_settings().0.resolve_auth(credentials).ok()?;
+        if stored.scope
+            != self
+                .memory
+                .preference_scope(self.store.path(), &model, &auth, &model.reasoning)
+        {
+            return None;
+        }
+        let mut document = self.accepted.clone()?;
+        document.models.profiles.get_mut(id)?.reasoning = stored.policy.clone();
+        AppConfig::from_document(&document).ok()?;
+        if let Some(effort) = stored.policy.effort()
+            && !self
+                .capability(id, credentials)
+                .levels
+                .iter()
+                .any(|level| level == effort)
+        {
+            return None;
+        }
+        Some(stored.policy.clone())
+    }
     fn resolve_working(&self, id: &str) -> Result<ResolvedModel, String> {
         let mut model = self.resolve(id)?;
-        if let Some(policy) = self.working_preferences.get(id) {
-            model.reasoning = policy.clone();
+        if let Some(policy) = self.remembered_policy(id, &SystemCredentials) {
+            model.reasoning = policy;
         }
         Ok(model)
+    }
+    pub fn remember_selection(&mut self, snapshot: &ModelSnapshot) {
+        let Some(configured_policy) = self
+            .accepted
+            .as_ref()
+            .and_then(|document| document.models.profiles.get(&snapshot.model.profile_name))
+            .map(|profile| &profile.reasoning)
+        else {
+            return;
+        };
+        let scope = self.memory.preference_scope(
+            self.store.path(),
+            &snapshot.model,
+            snapshot.config.catalog_target().1,
+            configured_policy,
+        );
+        self.memory.preferences.insert(
+            snapshot.model.profile_name.clone(),
+            crate::model_memory::Preference {
+                scope,
+                policy: snapshot.model.reasoning.clone(),
+            },
+        );
+        self.persist_memory();
+    }
+    fn persist_memory(&mut self) {
+        let result = self.memory.encode().and_then(|bytes| {
+            self.store
+                .save_model_memory(&self.snapshot, self.memory_bytes.as_deref(), &bytes)?;
+            self.memory_bytes = Some(bytes);
+            Ok(())
+        });
+        self.memory_notice=result.err().map(|_|"模型记忆未保存（文件冲突、路径保护或写入失败）；模型仍可使用，重启后可能需重新选择/发现".to_owned());
     }
 
     pub fn resolve_at(
@@ -378,9 +455,7 @@ impl ModelManagement {
                         .unwrap_or_else(|| profile.service.clone()),
                     service_id: profile.service.clone(),
                     working_reasoning: self
-                        .working_preferences
-                        .get(id)
-                        .cloned()
+                        .remembered_policy(id, credentials)
                         .unwrap_or_else(|| profile.reasoning.clone()),
                     reasoning_available,
                     identity: format!(
@@ -418,16 +493,17 @@ impl ModelManagement {
         if let Some(document) = &self.accepted {
             for (id, service) in &document.models.services {
                 let scope = crate::model_catalog::CatalogScope::of(service, credentials).ok();
-                let record = self
-                    .catalog_records
-                    .get(id)
-                    .filter(|record| scope.as_ref() == Some(&record.scope));
+                let record = self.memory.catalogs.get(id).filter(|record| {
+                    scope.as_ref().is_some_and(|scope| {
+                        record.scope == self.memory.catalog_scope(self.store.path(), id, scope)
+                    })
+                });
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
                         models: record.map_or(Vec::new(), |record| record.models.clone()),
                         source: if record.is_some() {
-                            "端点实际目录（认证/地址作用域已核对）"
+                            "端点目录缓存（可跨重启；认证/地址作用域已核对）"
                         } else {
                             "尚未发现；已有模型来自用户配置"
                         }
@@ -444,6 +520,7 @@ impl ModelManagement {
         View {
             capabilities,
             catalogs,
+            memory_notice: self.memory_notice.clone(),
             testing: self
                 .running_probe
                 .as_ref()
@@ -905,13 +982,13 @@ impl ModelManagement {
             match result {
                 Ok(models) => {
                     self.catalog_errors.remove(&job.service);
-                    self.catalog_records.insert(
-                        job.service,
-                        CatalogRecord {
-                            scope: job.scope,
-                            models,
-                        },
-                    );
+                    let scope =
+                        self.memory
+                            .catalog_scope(self.store.path(), &job.service, &job.scope);
+                    self.memory
+                        .catalogs
+                        .insert(job.service, crate::model_memory::Catalog { scope, models });
+                    self.persist_memory();
                 }
                 Err(error) => {
                     self.catalog_errors.insert(job.service, error);
@@ -983,9 +1060,15 @@ impl ModelManagement {
             .and_then(|document| document.models.services.get(&model.service_id))
             && let Ok(scope) = crate::model_catalog::CatalogScope::of(service, credentials)
             && let Some(record) = self
-                .catalog_records
+                .memory
+                .catalogs
                 .get(&model.service_id)
-                .filter(|record| record.scope == scope)
+                .filter(|record| {
+                    record.scope
+                        == self
+                            .memory
+                            .catalog_scope(self.store.path(), &model.service_id, &scope)
+                })
             && let Some(metadata) = record
                 .models
                 .iter()
@@ -1217,6 +1300,268 @@ mod tests {
             confirm_shared: false,
         }
     }
+    #[test]
+    fn memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("memory-ref".to_owned(), "fake-memory-secret-123".to_owned());
+        let mut manager = fixture.management();
+        let mut document = manager.accepted.clone().unwrap();
+        let service = document.models.services.get_mut("strata").unwrap();
+        service.auth = Authentication::LocalCredential {
+            reference: "memory-ref".to_owned(),
+        };
+        service.reasoning = Some(codebase_agent::ReasoningDeclaration {
+            dialect: codebase_agent::ReasoningDialect::Mimo,
+            supported_levels: Vec::new(),
+        });
+        manager.save_document(&document).unwrap();
+        let config_bytes = fs::read(&fixture.path).unwrap();
+        let mut model = manager.resolve("strata").unwrap();
+        model.reasoning = codebase_agent::ReasoningPolicy::Enabled { effort: None };
+        let snapshot =
+            ModelSnapshot::prepare_with_credentials(model.clone(), &credentials).unwrap();
+        manager.remember_selection(&snapshot);
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["strata"],
+            &credentials,
+        )
+        .unwrap();
+        let models=crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"cached-after-restart","context_length":131072,"max_output_tokens":8192}]})).unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.catalog_job = Some(CatalogJob {
+            service: "strata".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        sender.send(Ok(models)).ok();
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        let bytes = manager.store.load_model_memory().unwrap().unwrap();
+        let encoded = String::from_utf8(bytes.clone()).unwrap();
+        assert!(
+            !encoded.contains("fake-memory-secret-123")
+                && !encoded.contains("memory-ref")
+                && !encoded.contains("Bearer")
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), config_bytes);
+        drop(manager);
+        let mut restarted = fixture.management();
+        assert_eq!(
+            restarted.remembered_policy("strata", &credentials),
+            Some(model.reasoning.clone())
+        );
+        assert_eq!(
+            restarted.view_with_credentials(&credentials).catalogs["strata"].models[0].id,
+            "cached-after-restart"
+        );
+        restarted.publish_current(
+            Some(&restarted.resolve("strata").unwrap()),
+            false,
+            Some("mock assembly failure"),
+        );
+        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        let failed = ModelChoice {
+            profile: "strata".to_owned(),
+            version: restarted.snapshot.version(),
+            reasoning: codebase_agent::ReasoningPolicy::Enabled {
+                effort: Some("high".to_owned()),
+            },
+            new_thread: false,
+        };
+        assert!(restarted.resolve_choice(&failed).is_err());
+        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["strata"],
+            &credentials,
+        )
+        .unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let cancellation = TurnCancellation::new();
+        cancellation.cancel();
+        restarted.catalog_job = Some(CatalogJob {
+            service: "strata".to_owned(),
+            version: restarted.snapshot.version(),
+            scope,
+            cancellation,
+            receiver,
+        });
+        sender.send(Ok(Vec::new())).ok();
+        assert!(restarted.collect_catalog_with_credentials(&credentials));
+        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        credentials
+            .0
+            .borrow_mut()
+            .insert("memory-ref".to_owned(), "rotated-fake-key".to_owned());
+        assert!(
+            restarted
+                .remembered_policy("strata", &credentials)
+                .is_none()
+        );
+        assert!(
+            restarted.view_with_credentials(&credentials).catalogs["strata"]
+                .models
+                .is_empty()
+        );
+        credentials
+            .0
+            .borrow_mut()
+            .insert("memory-ref".to_owned(), "fake-memory-secret-123".to_owned());
+        for variant in 0..6 {
+            let mut changed = document.clone();
+            match variant {
+                0 => changed
+                    .models
+                    .services
+                    .get_mut("strata")
+                    .unwrap()
+                    .base_url
+                    .push_str("/other"),
+                1 => {
+                    changed.models.services.get_mut("strata").unwrap().backend =
+                        crate::app_config::ServiceBackend::MimoTokenPlanSdk
+                }
+                2 => changed
+                    .models
+                    .profiles
+                    .get_mut("strata")
+                    .unwrap()
+                    .model
+                    .push_str("-other"),
+                3 => {
+                    let profile = changed.models.profiles.remove("strata").unwrap();
+                    changed
+                        .models
+                        .profiles
+                        .insert("renamed-profile".to_owned(), profile);
+                }
+                4 => {
+                    let service = changed.models.services.remove("strata").unwrap();
+                    changed
+                        .models
+                        .services
+                        .insert("renamed-service".to_owned(), service);
+                    for profile in changed.models.profiles.values_mut() {
+                        if profile.service == "strata" {
+                            profile.service = "renamed-service".to_owned();
+                        }
+                    }
+                }
+                _ => {
+                    changed.models.profiles.get_mut("strata").unwrap().reasoning =
+                        codebase_agent::ReasoningPolicy::ServiceDefault
+                }
+            }
+            if variant == 1 {
+                changed.models.services.get_mut("strata").unwrap().reasoning = None;
+                changed
+                    .models
+                    .services
+                    .get_mut("strata")
+                    .unwrap()
+                    .extra_body = serde_json::json!({});
+                for profile in changed
+                    .models
+                    .profiles
+                    .values_mut()
+                    .filter(|profile| profile.service == "strata")
+                {
+                    profile.protocol = "chat_completions".to_owned();
+                }
+            }
+            let mut candidate = fixture.management();
+            candidate.save_document(&changed).unwrap();
+            assert!(
+                candidate
+                    .remembered_policy(
+                        if variant == 3 {
+                            "renamed-profile"
+                        } else {
+                            "strata"
+                        },
+                        &credentials
+                    )
+                    .is_none()
+            );
+            candidate.save_document(&document).unwrap();
+        }
+        let other = Fixture::new(Some(std::str::from_utf8(&config_bytes).unwrap()));
+        let other_store = ConfigStore::new(&other.path, None).unwrap();
+        other_store
+            .save_model_memory(&other_store.load().unwrap(), None, &bytes)
+            .unwrap();
+        assert!(
+            other
+                .management()
+                .remembered_policy("strata", &credentials)
+                .is_none()
+        );
+        let mut renamed = document.clone();
+        renamed
+            .models
+            .profiles
+            .get_mut("strata")
+            .unwrap()
+            .display_name = Some("新展示名".to_owned());
+        renamed
+            .models
+            .services
+            .get_mut("strata")
+            .unwrap()
+            .display_name = Some("新接入名称".to_owned());
+        let mut candidate = fixture.management();
+        candidate.save_document(&renamed).unwrap();
+        assert_eq!(
+            candidate.remembered_policy("strata", &credentials),
+            Some(model.reasoning)
+        );
+    }
+    #[test]
+    fn memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let manager = fixture.management();
+        let config = fs::read(&fixture.path).unwrap();
+        manager
+            .store
+            .save_model_memory(&manager.snapshot, None, b"broken cache")
+            .unwrap();
+        drop(manager);
+        let mut manager = fixture.management();
+        assert!(
+            manager
+                .view()
+                .memory_notice
+                .as_deref()
+                .unwrap()
+                .contains("损坏")
+        );
+        let snapshot = ModelSnapshot::prepare_with_credentials(
+            manager.resolve("strata").unwrap(),
+            &FakeCredentials::default(),
+        )
+        .unwrap();
+        manager.remember_selection(&snapshot);
+        assert!(manager.memory_notice.is_none());
+        assert_eq!(fs::read(&fixture.path).unwrap(), config);
+        fs::write(
+            fixture.path.with_file_name("config.json.model-memory.json"),
+            b"another instance changed cache",
+        )
+        .unwrap();
+        manager.remember_selection(&snapshot);
+        assert!(manager.memory_notice.as_deref().unwrap().contains("未保存"));
+        assert!(manager.resolve("strata").is_ok());
+        assert_eq!(fs::read(&fixture.path).unwrap(), config);
+        let bound = ConfigStore::new(&fixture.path, Some(&fixture.directory)).unwrap();
+        let mut readonly = ModelManagement::new(bound, manager.snapshot.clone());
+        readonly.remember_selection(&snapshot);
+        assert!(readonly.memory_notice.is_some());
+        assert!(readonly.resolve("strata").is_ok());
+    }
 
     #[test]
     fn working_thinking_is_committed_only_with_current_and_never_changes_startup_default() {
@@ -1248,7 +1593,11 @@ mod tests {
             new_thread: false,
         };
         let model = manager.resolve_choice(&choice).unwrap();
-        assert!(!manager.working_preferences.contains_key("strata"));
+        assert!(!manager.memory.preferences.contains_key("strata"));
+        let snapshot =
+            ModelSnapshot::prepare_with_credentials(model.clone(), &FakeCredentials::default())
+                .unwrap();
+        manager.remember_selection(&snapshot);
         manager.publish_current(Some(&model), false, None);
         assert_eq!(
             manager
@@ -1289,10 +1638,12 @@ mod tests {
             &serde_json::json!({"data":[{"id":"cached","context_length":90000}]}),
         )
         .unwrap();
-        manager.catalog_records.insert(
+        manager.memory.catalogs.insert(
             "strata".to_owned(),
-            CatalogRecord {
-                scope: scope.clone(),
+            crate::model_memory::Catalog {
+                scope: manager
+                    .memory
+                    .catalog_scope(manager.store.path(), "strata", &scope),
                 models: models.clone(),
             },
         );
@@ -1329,7 +1680,7 @@ mod tests {
                 })
                 .ok();
             assert!(manager.collect_catalog_with_credentials(&credentials));
-            assert_eq!(manager.catalog_records["strata"].models[0].id, "cached");
+            assert_eq!(manager.memory.catalogs["strata"].models[0].id, "cached");
             assert!(manager.catalog_errors.contains_key("strata"));
         }
         assert_eq!(

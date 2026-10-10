@@ -191,6 +191,9 @@ impl ResolvedModel {
     pub fn endpoint(&self) -> &str {
         self.service.effective_url()
     }
+    pub(crate) fn access_settings(&self) -> (&ServiceSettings, codebase_agent::ModelProtocol) {
+        (&self.service, self.protocol)
+    }
     pub fn reasoning_options(&self) -> codebase_agent::ReasoningOptions {
         if self.protocol == codebase_agent::ModelProtocol::Responses {
             return codebase_agent::ReasoningOptions {

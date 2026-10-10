@@ -25,7 +25,7 @@ impl CatalogScope {
         })
     }
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CatalogModel {
     pub id: String,
     pub label: String,
