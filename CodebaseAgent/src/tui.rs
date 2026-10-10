@@ -9,6 +9,7 @@ use codebase_agent::{
     RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
     ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
 };
+use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
@@ -316,8 +317,10 @@ where
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     refresh_configuration(&mut state, managed, false);
+    let mut search_cursor = false;
 
     loop {
+        update_search_cursor(terminal, &state, &mut search_cursor);
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
@@ -461,6 +464,23 @@ pub async fn run_blank(
 
 type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 
+fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
+    let desired = state
+        .management
+        .as_ref()
+        .is_some_and(model_management::ManagementState::search_focused);
+    if desired != *active {
+        // Cursor styling is optional on legacy terminals; editing still uses the native cursor.
+        let style = if desired {
+            SetCursorStyle::BlinkingBar
+        } else {
+            SetCursorStyle::DefaultUserShape
+        };
+        let _ = execute!(terminal.backend_mut(), style);
+        *active = desired;
+    }
+}
+
 fn initialize_terminal() -> Result<TuiTerminal, String> {
     enable_raw_mode().map_err(|error| format!("failed to enable terminal raw mode: {error}"))?;
     let mut stdout = io::stdout();
@@ -481,7 +501,11 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
 }
 
 fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) -> Result<T, String> {
-    let _ = execute!(terminal.backend_mut(), DisableBracketedPaste);
+    let _ = execute!(
+        terminal.backend_mut(),
+        DisableBracketedPaste,
+        SetCursorStyle::DefaultUserShape
+    );
     let screen_result = execute!(
         terminal.backend_mut(),
         DisableMouseCapture,
@@ -510,7 +534,9 @@ async fn run_blank_loop(
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     refresh_configuration(&mut state, Some(managed), false);
+    let mut search_cursor = false;
     loop {
+        update_search_cursor(terminal, &state, &mut search_cursor);
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
@@ -1923,6 +1949,13 @@ impl TuiState {
                 UiAction::Continue
             }
             Event::Key(key) => self.handle_key(key),
+            Event::Mouse(mouse) if self.management.is_some() => {
+                self.scroll_drag = None;
+                match self.management.as_mut().unwrap().handle_mouse(mouse) {
+                    model_management::Action::Select(choice) => UiAction::SelectModel(choice),
+                    _ => UiAction::Continue,
+                }
+            }
             Event::Mouse(mouse) => {
                 self.handle_mouse(mouse);
                 UiAction::Continue
@@ -4384,6 +4417,74 @@ mod tests {
         let view = crate::model_management::ModelManagement::new(store, snapshot).view();
         std::fs::remove_file(path).unwrap();
         view
+    }
+
+    #[test]
+    fn model_modal_routes_paste_hover_wheel_and_click_without_touching_background() {
+        let mut state = state();
+        state.input = "background draft".to_owned().into();
+        let mut view = modal_view();
+        for row in &mut view.rows {
+            row.unavailable = None;
+            row.reasoning_available = false;
+        }
+        let mut target = view
+            .rows
+            .iter()
+            .find(|row| row.id == "strata-coder")
+            .unwrap_or(&view.rows[0])
+            .clone();
+        target.label = "OnlyClickableModel".to_owned();
+        view.rows = vec![target.clone()];
+        state.management = Some(super::model_management::ManagementState::selection(view));
+        state.handle_event(Event::Paste(target.label.clone()));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let (x, y) = (0..30)
+            .find_map(|y| {
+                let line = (0..100)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>();
+                if !line.contains(&target.label)
+                    || !(0..100).any(|x| buffer[(x, y)].bg == super::theme::SELECTED)
+                {
+                    return None;
+                }
+                (0..100)
+                    .find(|&x| {
+                        buffer[(x, y)].symbol() == "✓"
+                            || buffer[(x, y)].symbol()
+                                == target.label.chars().next().unwrap().to_string()
+                    })
+                    .map(|x| (x, y))
+            })
+            .expect("filtered model row remains visible");
+        let event = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        assert!(matches!(
+            state.handle_event(event(MouseEventKind::Moved)),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_event(event(MouseEventKind::ScrollDown)),
+            UiAction::Continue
+        ));
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let UiAction::SelectModel(choice) =
+            state.handle_event(event(MouseEventKind::Down(MouseButton::Left)))
+        else {
+            panic!("click must propagate model choice")
+        };
+        assert_eq!(choice.profile, target.id);
+        assert_eq!(state.input.text, "background draft");
+        assert!(!state.running);
     }
 
     #[test]

@@ -146,6 +146,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
 
+工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。实现：`tui/model_selector.rs`的`mouse`/`draw_search`、管理页事件转发及TUI光标样式切换；证据：`search_draw_exposes_native_cursor_and_edits_immediately`、`mouse_uses_rendered_scrolled_rows_and_hover_never_applies`、`single_line_viewport_scrolls_past_service_heading_and_arrows_still_move_candidates`、`long_unicode_search_keeps_cursor_visible_and_paste_is_single_line`、`mouse_model_then_thinking_matches_keyboard_application_and_unavailable_stays_open`及`model_modal_routes_paste_hover_wheel_and_click_without_touching_background`。光标闪烁由支持相应指令的宿主终端执行，真实终端体验待验收。
+
 在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
@@ -158,6 +160,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 - tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
 
 ## Impact Surface
+
+模型搜索字段回归：`search_matches_model_and_connection_names_without_protocol_details`验证仅模型/接入显示名称参与匹配，协议字段不导致误匹配，大小写、清空及可见性规则保持。
 
 | Change area | Recheck |
 | --- | --- |

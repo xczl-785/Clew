@@ -3,12 +3,13 @@
 use super::{InputEditor, theme};
 use crate::model_management::{ModelChoice, View};
 use codebase_agent::ReasoningPolicy;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
     style::Style,
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(super) enum Action {
     Continue,
     Close,
@@ -29,6 +30,12 @@ enum Page {
         message: String,
     },
 }
+#[derive(Clone, PartialEq, Eq)]
+enum RowTarget {
+    Model(String),
+    Thinking(usize),
+}
+
 pub(super) struct Selector {
     view: View,
     page: Page,
@@ -36,6 +43,10 @@ pub(super) struct Selector {
     query: InputEditor,
     list: ListState,
     status: String,
+    list_area: Rect,
+    visible_rows: Vec<Option<RowTarget>>,
+    rendered_rows: Vec<Option<RowTarget>>,
+    hovered: Option<RowTarget>,
 }
 impl Selector {
     pub fn new(view: View) -> Self {
@@ -52,6 +63,10 @@ impl Selector {
             query: InputEditor::default(),
             list: ListState::default(),
             status: String::new(),
+            list_area: Rect::default(),
+            visible_rows: Vec::new(),
+            rendered_rows: Vec::new(),
+            hovered: None,
         }
     }
     pub fn refresh(&mut self, view: View) {
@@ -72,7 +87,7 @@ impl Selector {
             .iter()
             .filter(|row| {
                 row.visible
-                    && format!("{} {} {}", row.service_label, row.label, row.identity)
+                    && format!("{} {}", row.service_label, row.label)
                         .to_lowercase()
                         .contains(&query)
             })
@@ -85,7 +100,118 @@ impl Selector {
     pub fn failed(&mut self, choice: ModelChoice, message: String) {
         self.page = Page::Problem { choice, message };
     }
+    pub fn search_focused(&self) -> bool {
+        matches!(self.page, Page::Models)
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.search_focused() {
+            self.query.insert(&text.replace(['\r', '\n'], ""));
+            self.query_changed();
+        }
+    }
+
+    fn query_changed(&mut self) {
+        self.selected_id = self.filtered().first().map(|row| row.id.clone());
+        self.list = ListState::default();
+        self.hovered = None;
+        self.visible_rows.clear();
+    }
+
+    pub fn mouse(&mut self, mouse: MouseEvent) -> Action {
+        let inside = self.list_area.contains((mouse.column, mouse.row).into());
+        let target = if inside {
+            self.visible_rows
+                .get(usize::from(mouse.row - self.list_area.y))
+                .cloned()
+                .flatten()
+        } else {
+            None
+        };
+        match mouse.kind {
+            MouseEventKind::Moved => self.hovered = target,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
+                let height = usize::from(self.list_area.height);
+                if height == 0 || self.rendered_rows.is_empty() {
+                    return Action::Continue;
+                }
+                let maximum = self.rendered_rows.len().saturating_sub(height);
+                let mut offset = if mouse.kind == MouseEventKind::ScrollUp {
+                    self.list.offset().saturating_sub(1)
+                } else {
+                    self.list.offset().saturating_add(1).min(maximum)
+                };
+                if !self.rendered_rows[offset..(offset + height).min(self.rendered_rows.len())]
+                    .iter()
+                    .any(Option::is_some)
+                {
+                    // A one-line viewport must skip a group title instead of getting
+                    // pinned to the previous model by ListState's selection visibility.
+                    offset = if mouse.kind == MouseEventKind::ScrollUp {
+                        self.rendered_rows[..offset]
+                            .iter()
+                            .rposition(Option::is_some)
+                            .unwrap_or(offset)
+                    } else {
+                        self.rendered_rows[offset..]
+                            .iter()
+                            .position(Option::is_some)
+                            .map_or(offset, |index| (offset + index).min(maximum))
+                    };
+                }
+                *self.list.offset_mut() = offset;
+                self.hovered = None;
+                // Ratatui keeps the selected item visible. Move the candidate only when
+                // scrolling takes it out of view; wheel motion never accepts a choice.
+                let current = match &self.page {
+                    Page::Models => self.selected_id.clone().map(RowTarget::Model),
+                    Page::Thinking { selected, .. } => Some(RowTarget::Thinking(*selected)),
+                    Page::Problem { .. } => None,
+                };
+                let visible =
+                    &self.rendered_rows[offset..(offset + height).min(self.rendered_rows.len())];
+                if !visible.iter().any(|row| row.as_ref() == current.as_ref()) {
+                    let target = if mouse.kind == MouseEventKind::ScrollUp {
+                        visible.iter().rev().find_map(Clone::clone)
+                    } else {
+                        visible.iter().find_map(Clone::clone)
+                    };
+                    match target {
+                        Some(RowTarget::Model(id)) => self.selected_id = Some(id),
+                        Some(RowTarget::Thinking(index)) => {
+                            if let Page::Thinking { selected, .. } = &mut self.page {
+                                *selected = index;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                self.visible_rows.clear();
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                match target {
+                    Some(RowTarget::Model(id)) if self.search_focused() => {
+                        self.selected_id = Some(id)
+                    }
+                    Some(RowTarget::Thinking(index)) => {
+                        if let Page::Thinking { selected, .. } = &mut self.page {
+                            *selected = index;
+                        } else {
+                            return Action::Continue;
+                        }
+                    }
+                    _ => return Action::Continue,
+                }
+                return self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            }
+            _ => {}
+        }
+        Action::Continue
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Action {
+        self.hovered = None;
+        self.visible_rows.clear();
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c'))
         {
@@ -127,6 +253,7 @@ impl Selector {
                         return Action::Close;
                     }
                     self.query.clear();
+                    self.query_changed();
                 }
                 KeyCode::Up | KeyCode::Down => {
                     let rows = self.filtered();
@@ -185,6 +312,7 @@ impl Selector {
                             .iter()
                             .position(|policy| *policy == choice.reasoning)
                             .unwrap_or(0);
+                        self.list = ListState::default();
                         self.page = Page::Thinking {
                             choice,
                             options,
@@ -207,11 +335,19 @@ impl Selector {
                 }
                 KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.query.insert(&ch.to_string());
-                    self.selected_id = self.filtered().first().map(|row| row.id.clone());
+                    self.query_changed();
                 }
-                KeyCode::Backspace => {
-                    self.query.edit_key(KeyCode::Backspace, usize::MAX);
-                    self.selected_id = self.filtered().first().map(|row| row.id.clone());
+                KeyCode::Backspace
+                | KeyCode::Delete
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End => {
+                    let old = self.query.text.clone();
+                    self.query.edit_key(key.code, usize::MAX);
+                    if self.query.text != old {
+                        self.query_changed();
+                    }
                 }
                 _ => {}
             },
@@ -238,14 +374,17 @@ impl Selector {
         }
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        self.visible_rows.clear();
+        self.list_area = Rect::default();
         match &self.page {
             Page::Models => {
                 let header = Rect::new(area.x, area.y, area.width, area.height.min(if area.height >= 7 { 2 } else { 1 }));
-                frame.render_widget(Paragraph::new(format!("搜索：{}", if self.query.text.is_empty() { "输入模型或接入名称…" } else { &self.query.text })).style(Style::default().fg(if self.query.text.is_empty() { theme::MUTED } else { theme::TEXT })), header);
+                draw_search(frame, header, &self.query);
                 let footer_height = area.height.saturating_sub(header.height).min(if area.height >= 7 { 3 } else { 1 });
                 let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
                 let rows = self.filtered();
                 let mut items = Vec::new();
+                let mut targets = Vec::new();
                 let mut group = None;
                 let mut selected = None;
                 let mut detail = String::new();
@@ -254,17 +393,24 @@ impl Selector {
                         let same_name = self.view.rows.iter().any(|other| other.service_label == row.service_label && other.service_id != row.service_id);
                         let title = if same_name { format!("{} [{}]", row.service_label, row.service_id) } else { row.service_label.clone() };
                         items.push(ListItem::new(format!("── {title} ──")).style(Style::default().fg(theme::ACCENT)));
+                        targets.push(None);
                         group = Some(row.service_id.clone());
                     }
                     if Some(&row.id) == self.selected_id.as_ref() {
                         selected = Some(items.len());
                         detail = row.identity.clone();
                     }
-                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.unavailable.is_some() { " [缺凭据]" } else if row.current { " [当前]" } else { "" })));
+                    let target = RowTarget::Model(row.id.clone());
+                    let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
+                    targets.push(Some(target));
+                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.unavailable.is_some() { " [缺凭据]" } else if row.current { " [当前]" } else { "" })).style(style));
                 }
                 if items.is_empty() { items.push(ListItem::new("没有匹配模型；F2配置接入").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);
                 frame.render_stateful_widget(List::new(items).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                self.list_area = body;
+                self.rendered_rows = targets;
+                self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
                 let notice = if self.status.is_empty() { self.view.memory_notice.as_deref().unwrap_or("") } else { &self.status };
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
                 let hints = "↑↓选择 · Enter继续 · F2配置 · Esc返回";
@@ -277,13 +423,63 @@ impl Selector {
                 let footer_height = area.height.saturating_sub(header.height).min(1);
                 let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
                 self.list.select(Some(*selected));
-                frame.render_stateful_widget(List::new(options.iter().map(|policy| ListItem::new(format!("  {}", policy_label(policy)))).collect::<Vec<_>>()).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                frame.render_stateful_widget(List::new(options.iter().enumerate().map(|(index, policy)| {
+                    let style = if self.hovered == Some(RowTarget::Thinking(index)) { Style::default().bg(theme::SELECTED) } else { Style::default() };
+                    ListItem::new(format!("  {}", policy_label(policy))).style(style)
+                }).collect::<Vec<_>>()).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                self.list_area = body;
+                self.rendered_rows = (0..options.len()).map(|index| Some(RowTarget::Thinking(index))).collect();
+                self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
                 frame.render_widget(Paragraph::new(if area.width >= 50 { "↑↓选择 · Enter使用并回对话 · Esc返回模型" } else { "↑↓选择 · Enter使用 · Esc返回" }).style(Style::default().fg(theme::MUTED)), Rect::new(area.x, body.bottom(), area.width, footer_height));
             }
             Page::Problem { message, .. } => frame.render_widget(Paragraph::new(format!("无法在当前历史中使用，原工作模型保持。\n{message}\n\nEnter/Esc返回选择 · n明确在新对话使用")).wrap(Wrap { trim: false }), area),
         }
     }
 }
+// Keep the editing cursor inside a single visible row; measure terminal columns, not UTF-8 bytes.
+fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let prefix = "搜索：";
+    let prefix_width = prefix
+        .width()
+        .min(usize::from(area.width.saturating_sub(1)));
+    frame.render_widget(
+        Paragraph::new(prefix).style(Style::default().fg(theme::MUTED)),
+        Rect::new(area.x, area.y, prefix_width as u16, 1),
+    );
+    let width = usize::from(area.width) - prefix_width;
+    let cursor_column = query.text[..query.cursor_byte].width();
+    let minimum_start = cursor_column.saturating_sub(width.saturating_sub(1));
+    let mut start_byte = 0;
+    let mut start_column = 0;
+    for (byte, ch) in query.text.char_indices() {
+        if start_column >= minimum_start {
+            break;
+        }
+        start_column += UnicodeWidthChar::width(ch).unwrap_or(0);
+        start_byte = byte + ch.len_utf8();
+    }
+    let text = if query.text.is_empty() {
+        "输入模型或接入名称…"
+    } else {
+        &query.text[start_byte..]
+    };
+    frame.render_widget(
+        Paragraph::new(text).style(Style::default().fg(if query.text.is_empty() {
+            theme::MUTED
+        } else {
+            theme::TEXT
+        })),
+        Rect::new(area.x + prefix_width as u16, area.y, width as u16, 1),
+    );
+    frame.set_cursor_position((
+        area.x + prefix_width as u16 + cursor_column.saturating_sub(start_column) as u16,
+        area.y,
+    ));
+}
+
 fn policy_label(policy: &ReasoningPolicy) -> String {
     match policy {
         ReasoningPolicy::Off => "关闭".to_owned(),
@@ -314,6 +510,259 @@ mod tests {
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
+    #[test]
+    fn search_matches_model_and_connection_names_without_protocol_details() {
+        let mut view = view();
+        let template = view.rows[0].clone();
+        view.rows = ["deepseek-flash", "deepseek-v4-pro", "hidden-flash"]
+            .into_iter()
+            .map(|name| {
+                let mut row = template.clone();
+                row.id = name.to_owned();
+                row.label = name.to_owned();
+                row.service_label = "deepseek sdk".to_owned();
+                row.identity = format!("deepseek sdk · {name} · chat_completions [DeepSeek SDK]");
+                row.visible = name != "hidden-flash";
+                row
+            })
+            .collect();
+        let mut selector = Selector::new(view);
+        selector.key(key(KeyCode::Char('a')));
+        assert_eq!(
+            selector
+                .filtered()
+                .iter()
+                .map(|row| row.label.as_str())
+                .collect::<Vec<_>>(),
+            ["deepseek-flash"]
+        );
+        selector.key(key(KeyCode::Esc));
+        selector.paste("chat_completions");
+        assert!(selector.filtered().is_empty());
+        selector.key(key(KeyCode::Esc));
+        selector.paste("SDK");
+        assert_eq!(selector.filtered().len(), 2);
+        selector.key(key(KeyCode::Esc));
+        assert_eq!(selector.filtered().len(), 2);
+        assert!(selector.filtered().iter().all(|row| row.visible));
+    }
+    #[test]
+    fn search_draw_exposes_native_cursor_and_edits_immediately() {
+        use ratatui::backend::Backend;
+        let mut selector = Selector::new(view());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        assert_eq!(
+            terminal.backend_mut().get_cursor_position().unwrap(),
+            (6, 0).into()
+        );
+        for ch in "strata".chars() {
+            selector.key(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(selector.filtered().len(), 2);
+        selector.key(key(KeyCode::Home));
+        selector.key(key(KeyCode::Delete));
+        assert_eq!(selector.query.text, "trata");
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn many_models() -> View {
+        let mut view = view();
+        let template = view.rows[0].clone();
+        view.rows = (0..30)
+            .map(|index| {
+                let mut row = template.clone();
+                row.id = format!("model-{index:02}");
+                row.label = format!("Model {index:02}");
+                row.service_label = if index < 15 { "First" } else { "Second" }.to_owned();
+                row.service_id = row.service_label.clone();
+                row.reasoning_available = false;
+                row.current = false;
+                row
+            })
+            .collect();
+        view
+    }
+
+    #[test]
+    fn mouse_uses_rendered_scrolled_rows_and_hover_never_applies() {
+        let mut selector = Selector::new(many_models());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
+        let render = |terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+                      selector: &mut Selector| {
+            terminal
+                .draw(|frame| selector.draw(frame, Rect::new(3, 1, 70, 10)))
+                .unwrap();
+        };
+        render(&mut terminal, &mut selector);
+        let first = selector.selected_id.clone();
+        let x = selector.list_area.x;
+        let y = selector.list_area.y;
+        assert!(matches!(
+            selector.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y)),
+            Action::Continue
+        ));
+        assert_eq!(selector.selected_id, first); // group title is not selectable
+        assert!(matches!(
+            selector.mouse(mouse(MouseEventKind::Moved, x, y + 2)),
+            Action::Continue
+        ));
+        assert_eq!(selector.selected_id, first);
+        render(&mut terminal, &mut selector);
+        assert_eq!(terminal.backend().buffer()[(x, y + 2)].bg, theme::SELECTED);
+        selector.mouse(mouse(MouseEventKind::Moved, 0, 0));
+        render(&mut terminal, &mut selector);
+        assert_ne!(terminal.backend().buffer()[(x, y + 2)].bg, theme::SELECTED);
+        selector.mouse(mouse(MouseEventKind::ScrollDown, x, y));
+        render(&mut terminal, &mut selector);
+        assert_eq!(
+            selector.list.offset(),
+            1,
+            "first wheel moves viewport immediately"
+        );
+        for _ in 0..19 {
+            selector.mouse(mouse(MouseEventKind::ScrollDown, x, y));
+            render(&mut terminal, &mut selector);
+        }
+        assert_eq!(selector.list.offset(), 20);
+        assert!(selector.list.offset() > 0);
+        let index = selector
+            .visible_rows
+            .iter()
+            .position(Option::is_some)
+            .unwrap();
+        let Some(RowTarget::Model(expected)) = selector.visible_rows[index].clone() else {
+            panic!()
+        };
+        let Action::Use(choice) = selector.mouse(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            x,
+            y + index as u16,
+        )) else {
+            panic!("click follows Enter")
+        };
+        assert_eq!(choice.profile, expected);
+        selector.paste("Model 29");
+        render(&mut terminal, &mut selector);
+        assert_eq!(selector.filtered().len(), 1);
+        assert!(
+            matches!(selector.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y + 1)), Action::Use(choice) if choice.profile == "model-29")
+        );
+        let before = selector.selected_id.clone();
+        selector.mouse(mouse(MouseEventKind::ScrollUp, 0, 0));
+        assert_eq!(selector.selected_id, before); // background remains isolated
+    }
+
+    #[test]
+    fn single_line_viewport_scrolls_past_service_heading_and_arrows_still_move_candidates() {
+        let mut selector = Selector::new(many_models());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 5)).unwrap();
+        for _ in 0..20 {
+            terminal
+                .draw(|frame| selector.draw(frame, Rect::new(2, 1, 45, 3)))
+                .unwrap();
+            let old_offset = selector.list.offset();
+            selector.mouse(mouse(
+                MouseEventKind::ScrollDown,
+                selector.list_area.x,
+                selector.list_area.y,
+            ));
+            terminal
+                .draw(|frame| selector.draw(frame, Rect::new(2, 1, 45, 3)))
+                .unwrap();
+            assert!(selector.list.offset() > old_offset);
+            assert!(matches!(
+                selector.visible_rows.first(),
+                Some(Some(RowTarget::Model(_)))
+            ));
+        }
+        let before = selector.selected_id.clone().unwrap();
+        selector.key(key(KeyCode::Up));
+        assert!(selector.selected_id.as_ref().unwrap() < &before);
+    }
+
+    #[test]
+    fn long_unicode_search_keeps_cursor_visible_and_paste_is_single_line() {
+        use ratatui::backend::Backend;
+        let mut selector = Selector::new(view());
+        selector.paste("中文中文中文中文\r\n模型");
+        assert!(!selector.query.text.contains('\n'));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(18, 10)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, Rect::new(2, 1, 14, 8)))
+            .unwrap();
+        let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+        assert_eq!(cursor, (14, 1).into());
+        assert_eq!(terminal.backend().buffer()[(12, 1)].symbol(), "型");
+        selector.key(key(KeyCode::Home));
+        terminal
+            .draw(|frame| selector.draw(frame, Rect::new(2, 1, 14, 8)))
+            .unwrap();
+        assert_eq!(
+            terminal.backend_mut().get_cursor_position().unwrap(),
+            (8, 1).into()
+        );
+        assert_eq!(terminal.backend().buffer()[(8, 1)].symbol(), "中");
+    }
+
+    #[test]
+    fn mouse_model_then_thinking_matches_keyboard_application_and_unavailable_stays_open() {
+        let mut view = many_models();
+        view.rows.truncate(2);
+        view.rows[0].reasoning_available = true;
+        view.rows[1].unavailable = Some("credential missing".to_owned());
+        let mut selector = Selector::new(view);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let x = selector.list_area.x;
+        let y = selector.list_area.y;
+        assert!(matches!(
+            selector.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y + 2)),
+            Action::Continue
+        ));
+        assert!(matches!(selector.page, Page::Models));
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        assert!(matches!(
+            selector.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y + 1)),
+            Action::Continue
+        ));
+        assert!(matches!(selector.page, Page::Thinking { .. }));
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let y = selector.list_area.y;
+        assert!(matches!(
+            selector.mouse(mouse(MouseEventKind::Moved, x, y + 1)),
+            Action::Continue
+        ));
+        let Action::Use(choice) =
+            selector.mouse(mouse(MouseEventKind::Down(MouseButton::Left), x, y + 1))
+        else {
+            panic!()
+        };
+        assert_eq!(choice.profile, "model-00");
+        assert_eq!(choice.reasoning, ReasoningPolicy::ServiceDefault);
+    }
+
     #[test]
     fn same_named_connections_render_separate_stable_service_groups() {
         let mut view = view();

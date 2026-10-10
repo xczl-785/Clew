@@ -251,7 +251,24 @@ impl ManagementState {
             .unwrap_or_else(|| self.selected.min(self.view.rows.len().saturating_sub(1)));
     }
 
+    pub fn search_focused(&self) -> bool {
+        self.selector
+            .as_ref()
+            .is_some_and(super::model_selector::Selector::search_focused)
+    }
+
+    pub fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Action {
+        match self.selector.as_mut().map(|selector| selector.mouse(mouse)) {
+            Some(super::model_selector::Action::Use(choice)) => Action::Select(choice),
+            _ => Action::Continue,
+        }
+    }
+
     pub fn paste(&mut self, text: &str) {
+        if let Some(selector) = &mut self.selector {
+            selector.paste(text);
+            return;
+        }
         if let Some(configuration) = &mut self.configuration
             && !matches!(self.page, Page::Form(_))
         {
