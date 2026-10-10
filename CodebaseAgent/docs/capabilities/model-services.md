@@ -4,11 +4,11 @@
 
 - **id**: `model-services`
 - **name**: 可配置模型服务
-- **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，共用测试和同会话切换。
+- **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，Provider配置与模型选择独立，支持Custom草稿测试和同会话切换。
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-10（Provider配置入口：bin测试214通过/7显式忽略，格式/差异检查及9份宽窄短TestBackend渲染独立核对通过；本轮实际体验验收见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-10（模型/配置解耦：全套384通过/6显式忽略，bin203通过；正式构建无警告，格式/差异及独立链路核对通过，入口隔离、文件修复草稿与Unicode省略有确定性回归；实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -26,9 +26,9 @@
 
 ### MS-005: 托管模型管理与修复
 
-F4与模型命令进入同一工作选择器，Provider配置与选择分离，添加/编辑复用配置owner；当前选择与默认分离，共享服务密钥也纳入影响确认。新旧表单版本冲突保留草稿，明确重载可重放修改字段并采用最新未改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入文件修复，未知内容不允许盲覆盖。首次提问缺凭据保留未发送草稿且不创建Thread。停止模型保留原Thread身份和显示视图。
+F4与模型命令进入同一工作选择器，Provider配置与选择分离，不通过F2/F3互相跳转或打开旧向导；当前选择与文件默认分离，共享服务密钥也纳入影响确认。Provider表单版本冲突保留草稿，明确重载可重放修改字段并采用最新未改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入独立文件修复子页，未知内容不允许盲覆盖，返回保持Provider草稿。首次提问缺凭据保留未发送草稿且不创建Thread。旧高级表单、裸管理列表和专属命令退役，文件中的高级设置继续有效。
 
-**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、旧表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`、`provider_save_updates_custom_target_and_preserves_other_profiles`、`provider_target_and_failed_secret_save_leave_all_configuration_untouched`；`src/tui/provider_configuration.rs::tests` — `explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`、`sdk_form_has_only_masked_key_and_retains_legacy_service_fields`；`src/tui/model_management.rs::tests` — 原高级参数表单失败/重载/遮蔽回归；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
+**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`、`provider_save_updates_custom_target_and_preserves_other_profiles`、`provider_target_and_failed_secret_save_leave_all_configuration_untouched`；`src/tui/provider_configuration.rs::tests` — `explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`、`sdk_form_has_only_masked_key_and_retains_legacy_service_fields`；`src/tui/model_management.rs::tests` — `overlay_shortcuts_and_provider_esc_do_not_cross_into_selection`、`file_repair_returns_to_the_same_draft_and_exit_checks_unsaved_input`、`file_repair_confirmation_and_mouse_preserve_parent_and_cancel_before_return`；`src/tui/config_files.rs::tests` — 恢复/新建确认及取消；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
@@ -42,23 +42,23 @@ SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态�
 
 通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在root选择成功后记忆并跨重启恢复，不改启动默认或文件原reasoning。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
-**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_management.rs::tests` — `apply_confirmation_freezes_its_version_and_background_refresh_keeps_selected_stable_id`；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
+**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_selector.rs::tests` — 版本化模型/思考选择、取消保持旧选择、详情列宽省略；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
-### MS-006: 独立问答与工具验证
+### MS-006: Custom草稿连接验证
 
-验证作用域、期限、取消与结果有效性遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。管理owner记录已保存profile的普通问答/工具结果，以及带revision的Custom草稿连接结果；测试不改变当前模型、默认或研究Thread。新key在草稿探针中只存在内存，认证准备仅冻结一次。
+验证作用域、期限、取消与结果有效性遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。管理owner记录带revision的Custom草稿连接结果；旧已保存profile的问答/工具测试任务及结果投影退役。测试不改变当前模型、默认或研究Thread。新key在草稿探针中只存在内存，认证准备仅冻结一次。工具调用的协议能力仍由正式请求与wire测试覆盖。
 
-**Evidence**: `src/model_probe.rs::tests` — `probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools`, `probe_cancellation_and_outer_deadline_discard_delayed_wire_answers`；`src/model_management.rs::tests` — `probe_result_is_bound_to_frozen_credentials_and_late_versions`, `start_probe_refuses_an_external_change_after_the_shown_version`、`draft_probe_uses_ephemeral_key_and_leaves_configuration_and_credentials_untouched`、`draft_probe_freezes_credentials_once_and_binds_scope_to_the_wire_key`、`draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_change`；`src/tui/provider_configuration.rs::tests` — `custom_buttons_dispatch_draft_probe_and_save_with_unique_revisions`、`configured_check_stays_green_when_selected_and_old_probe_result_is_hidden`。
+**Evidence**: `src/model_probe.rs::tests` — `probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools`, `probe_cancellation_and_outer_deadline_discard_delayed_wire_answers`；`src/model_management.rs::tests` — `draft_probe_refuses_external_file_change_before_network_start`、`draft_probe_uses_ephemeral_key_and_leaves_configuration_and_credentials_untouched`、`draft_probe_freezes_credentials_once_and_binds_scope_to_the_wire_key`、`draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_change`；`src/tui/provider_configuration.rs::tests` — `custom_buttons_dispatch_draft_probe_and_save_with_unique_revisions`、`configured_check_stays_green_when_selected_and_old_probe_result_is_hidden`。
 
 ### MS-007: 明确声明的Chat思考与状态续接
 
-DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。同方言SDK/custom可切换，不兼容或缺失旧状态的历史拒绝应用；Responses开启仍拒绝。DeepSeek能力读取为有界GET，结果按模型、端点、协议、类型及认证绑定，来源与文档回退明确区分。
+DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。同方言SDK/custom可切换，不兼容或缺失旧状态的历史拒绝应用；Responses开启仍拒绝。思考选项由有效配置、同作用域SDK目录的effort元数据或标明来源的官方回退派生，旧高级能力刷新任务移除。
 
-**Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、方言与旧历史拒绝、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据、GET认证、取消与期限；`src/model_management.rs::tests::capability_failures_keep_valid_metadata_but_changed_credentials_and_versions_reject_late_results`；`src/tui/model_management.rs::tests::reasoning_controls_offer_only_supported_levels_and_preserve_explicit_drafts`。全套及云端结果另见STATUS与人工测试记录。
+**Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、方言与旧历史拒绝、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据及测试专用wire探测；`src/model_catalog.rs::tests` — 目录元数据、认证和期限；`src/model_management.rs::tests::sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels` — 目录优先级、旧偏好档位与凭据轮换；`src/tui/model_selector.rs::tests` — 实际思考选择与确认应用。全套及云端结果另见STATUS与人工测试记录。
 
 ### MS-008: Provider配置与后台目录补全
 
-`/configure`或选择器F2打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。保存成功直接关闭回对话，不进入目录或发布工作选择。后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。高级目录/参数操作由F3明确进入，普通流程不经过该页。默认值不冒充服务实际容量。
+`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。保存或关闭直接回对话，不进入目录或发布工作选择。后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。旧高级目录/参数向导移除，高级参数通过配置文件设置。默认值不冒充服务实际容量。
 
 **Evidence**: `src/model_management.rs::tests` — `sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`、`sdk_provider_save_runs_background_directory_and_adds_profiles_without_apply`、`explicit_sdk_directory_retry_adds_profiles_without_configuration_overlay`及目录过期回归；`src/tui/provider_configuration.rs::tests` — `custom_capacity_defaults_are_empty_placeholders_and_numbers_override`、`multiprofile_custom_requires_explicit_target_and_keeps_all_choices`、`provider_wheel_moves_viewport_immediately_and_form_background_is_inert`；`src/tui.rs::tests::provider_modal_routes_custom_mouse_buttons_to_management_commands`；`src/tui/model_selector.rs` — F5发现命令及提示回归。
 

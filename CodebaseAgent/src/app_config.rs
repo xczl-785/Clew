@@ -258,24 +258,6 @@ impl ResolvedModel {
         model.identity()
     }
 
-    pub fn details_with_display_name(&self, display_name: Option<&str>) -> String {
-        let auth = match &self.service.auth {
-            Authentication::None => "无认证".to_owned(),
-            Authentication::BearerEnv { variable } => format!("环境变量 {variable}"),
-            Authentication::LocalCredential { reference } => format!("本机引用 {reference}"),
-        };
-        format!(
-            "{}\n服务 {} · {}\n认证：{auth}\n思考策略 {:?}（profile优先，替代服务旧关闭参数；展示独立）\n配置窗口 {} · 最大输出 {} · 预留 {} · 压缩阈值 {}",
-            self.identity_with_display_name(display_name),
-            self.service_id,
-            self.service.effective_url(),
-            self.reasoning,
-            self.context_window_tokens,
-            self.max_output_tokens,
-            self.output_reserve_tokens,
-            self.compact_threshold_tokens
-        )
-    }
     pub(crate) fn identity(&self) -> String {
         let protocol = match self.protocol {
             codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
@@ -712,9 +694,9 @@ mod tests {
             .unwrap()
             .resolve_model(Some("deepseek"))
             .unwrap();
-        assert!(
-            api.details_with_display_name(None)
-                .contains(codebase_agent::SdkProvider::MimoApi.endpoint())
+        assert_eq!(
+            api.endpoint(),
+            codebase_agent::SdkProvider::MimoApi.endpoint()
         );
         document["models"]["services"]["deepseek"]["backend"] = json!("mimo_token_plan_sdk");
         let plan = AppConfig::parse(&document.to_string())
@@ -722,9 +704,9 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         assert!(plan.identity().contains("MiMo Token Plan SDK"));
-        assert!(
-            plan.details_with_display_name(None)
-                .contains(codebase_agent::SdkProvider::MimoTokenPlan.endpoint())
+        assert_eq!(
+            plan.endpoint(),
+            codebase_agent::SdkProvider::MimoTokenPlan.endpoint()
         );
         assert!(!api.same_runtime_settings(&plan));
         assert_ne!(

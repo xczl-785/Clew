@@ -294,7 +294,7 @@ async fn run_managed_tui(
     let mut initial_status = runtime
         .current()
         .is_none()
-        .then(|| "未选择模型；F4选择，F2配置接入".to_owned());
+        .then(|| "未选择模型；F4选择，/configure配置接入".to_owned());
     let mut preferences = tui::TuiPreferences::default();
 
     loop {
@@ -405,18 +405,6 @@ async fn run_managed_tui(
                     }
                 }
             }
-            tui::TuiOutcome::ApplyModel { profile, version } => {
-                let candidate = management.lock().unwrap().resolve_at(&profile, &version);
-                match runtime.choose(&factory, candidate) {
-                    Ok(()) => {
-                        initial_status = Some(format!(
-                            "当前模型已应用：{}",
-                            runtime.current().expect("committed selection").identity()
-                        ))
-                    }
-                    Err(error) => initial_status = Some(error),
-                }
-            }
             tui::TuiOutcome::SwitchModel(profile) => {
                 let candidate = {
                     let mut management = management.lock().unwrap();
@@ -432,11 +420,6 @@ async fn run_managed_tui(
                     }
                     Err(error) => initial_status = Some(error),
                 }
-            }
-            tui::TuiOutcome::StopModel => {
-                runtime.stop();
-                initial_status =
-                    Some("模型已停止使用；同Thread历史和草稿保留，F4选择模型继续".to_owned());
             }
             tui::TuiOutcome::SwitchConversation(path) => {
                 if let Err(error) = runtime.switch_thread(&factory, path) {

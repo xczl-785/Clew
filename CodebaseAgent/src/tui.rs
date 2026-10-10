@@ -45,13 +45,13 @@ mod theme {
     pub const SELECTED: Color = Color::Rgb(27, 43, 53);
 }
 
+mod config_files;
 mod conversation;
 mod markdown;
 mod modal;
 mod model_management;
 mod model_selector;
 mod provider_configuration;
-mod service_configuration;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
@@ -149,11 +149,6 @@ pub enum TuiOutcome {
     StartConversation(String),
     SwitchConversation(PathBuf),
     SwitchModel(String),
-    ApplyModel {
-        profile: String,
-        version: crate::config_store::ConfigVersion,
-    },
-    StopModel,
     SelectModel(crate::model_management::ModelChoice),
 }
 
@@ -347,22 +342,14 @@ where
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
-            UiAction::ApplyModel { profile, version } => {
-                preferences.model_switch_view = Some(Box::new(state));
-                return Ok(TuiOutcome::ApplyModel { profile, version });
-            }
+
             UiAction::SelectModel(choice) => {
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
             }
             UiAction::OpenManagement => open_management(&mut state, managed),
             UiAction::OpenConfiguration => open_configuration(&mut state, managed),
-            UiAction::Management(command) => {
-                if execute_management(&mut state, managed, command) {
-                    preferences.model_switch_view = Some(Box::new(state));
-                    return Ok(TuiOutcome::StopModel);
-                }
-            }
+            UiAction::Management(command) => execute_management(&mut state, managed, command),
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
             UiAction::DeleteConversation(path) => {
                 if let Some(managed) = managed {
@@ -559,22 +546,14 @@ async fn run_blank_loop(
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
-            UiAction::ApplyModel { profile, version } => {
-                preferences.model_switch_view = Some(Box::new(state));
-                return Ok(TuiOutcome::ApplyModel { profile, version });
-            }
+
             UiAction::SelectModel(choice) => {
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
             }
             UiAction::OpenManagement => open_management(&mut state, Some(managed)),
             UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
-            UiAction::Management(command) => {
-                if execute_management(&mut state, Some(managed), command) {
-                    preferences.model_switch_view = Some(Box::new(state));
-                    return Ok(TuiOutcome::StopModel);
-                }
-            }
+            UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
             UiAction::DeleteConversation(path) => match managed.catalog.delete(&path, None) {
                 Ok(()) => {
@@ -654,9 +633,9 @@ fn execute_management(
     state: &mut TuiState,
     managed: Option<&ManagedTuiContext>,
     command: crate::model_management::Command,
-) -> bool {
+) {
     let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
-        return false;
+        return;
     };
     let Some(overlay) = state.management.as_mut() else {
         if matches!(command, crate::model_management::Command::CancelActivity) {
@@ -664,23 +643,17 @@ fn execute_management(
             let version = controller.view().version;
             let _ = controller.execute_at(command, &version);
         }
-        return false;
+        return;
     };
     let mut controller = controller.lock().unwrap();
     let result = controller.execute_at(command, &overlay.view.version);
-    let stopped = matches!(result, Ok(crate::model_management::Effect::Stopped));
     overlay.receive(controller.view(), result);
-    if let Some(command) = overlay.take_command() {
-        let result = controller.execute_at(command, &overlay.view.version);
-        overlay.receive(controller.view(), result);
-    }
     let close = overlay.take_close();
     drop(controller);
     if close {
         state.management = None;
     }
     refresh_configuration(state, managed, false);
-    stopped
 }
 
 fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
@@ -858,10 +831,6 @@ enum UiAction {
     NewConversation,
     SwitchConversation(PathBuf),
     SwitchModel(String),
-    ApplyModel {
-        profile: String,
-        version: crate::config_store::ConfigVersion,
-    },
     OpenManagement,
     OpenConfiguration,
     Management(crate::model_management::Command),
@@ -1663,9 +1632,6 @@ impl TuiState {
                     UiAction::Continue
                 }
                 model_management::Action::Exit => UiAction::Exit,
-                model_management::Action::Use(profile, version) => {
-                    UiAction::ApplyModel { profile, version }
-                }
                 model_management::Action::Command(command) => UiAction::Management(command),
                 model_management::Action::Select(choice) => UiAction::SelectModel(choice),
             };
@@ -4555,32 +4521,6 @@ mod tests {
     }
 
     #[test]
-    fn short_configuration_catalog_reserves_a_row_for_the_selected_model() {
-        let mut state = state();
-        state.management = Some(super::model_management::ManagementState::configuration(
-            modal_view(),
-        ));
-        state
-            .management
-            .as_mut()
-            .unwrap()
-            .handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE));
-        state
-            .management
-            .as_mut()
-            .unwrap()
-            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let mut terminal = Terminal::new(TestBackend::new(22, 5)).unwrap();
-        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
-        let buffer = terminal.backend().buffer();
-        let row = (0..22).map(|x| buffer[(x, 2)].symbol()).collect::<String>();
-        assert!(
-            row.contains("deepseek"),
-            "selected model must remain visible: {row}"
-        );
-    }
-
-    #[test]
     fn narrow_contact_modal_keeps_save_feedback_visible_below_hints() {
         let mut state = state();
         state.management = Some(super::model_management::ManagementState::configuration(
@@ -4673,7 +4613,12 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         for (width, height) in [(120, 40), (40, 20), (22, 5)] {
             for page in [
-                "models", "thinking", "services", "contact", "catalog", "files",
+                "models",
+                "thinking",
+                "providers",
+                "api-key",
+                "custom",
+                "files",
             ] {
                 let mut state = state();
                 state.input = "UNSENT DRAFT".to_owned().into();
@@ -4688,14 +4633,19 @@ mod tests {
                     super::model_management::ManagementState::configuration(view)
                 });
                 let management = state.management.as_mut().unwrap();
-                let code = match page {
-                    "thinking" | "catalog" => Some(KeyCode::Enter),
-                    "contact" => Some(KeyCode::Char('a')),
-                    "files" => Some(KeyCode::Char('c')),
-                    _ => None,
-                };
-                if let Some(code) = code {
-                    management.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+                match page {
+                    "thinking" | "api-key" => {
+                        management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                    "custom" => {
+                        management.paste("custom");
+                        management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                    "files" => {
+                        management
+                            .handle_key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+                    }
+                    _ => {}
                 }
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();

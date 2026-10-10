@@ -37,8 +37,6 @@ pub(crate) struct CatalogModel {
 }
 #[derive(Clone)]
 pub(crate) struct CatalogView {
-    pub models: Vec<CatalogModel>,
-    pub source: String,
     pub error: Option<String>,
     pub loading: bool,
 }

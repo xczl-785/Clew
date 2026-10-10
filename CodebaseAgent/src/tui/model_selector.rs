@@ -13,7 +13,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 pub(super) enum Action {
     Continue,
     Close,
-    Configure,
     Use(ModelChoice),
     Exit,
     Command(crate::model_management::Command),
@@ -260,9 +259,6 @@ impl Selector {
         {
             return Action::Exit;
         }
-        if key.code == KeyCode::F(2) {
-            return Action::Configure;
-        }
         if key.code == KeyCode::F(5) && matches!(self.page, Page::Models) {
             if let Some((id, _)) = self.missing_sdk() {
                 if self.view.catalogs.get(&id).is_some_and(|c| c.loading) {
@@ -328,11 +324,11 @@ impl Selector {
                         .find(|row| Some(&row.id) == self.selected_id.as_ref())
                         .cloned()
                     else {
-                        self.status = "没有匹配模型；F2配置接入".to_owned();
+                        self.status = "没有匹配模型".to_owned();
                         return Action::Continue;
                     };
                     if let Some(error) = row.unavailable {
-                        self.status = format!("{error}；F2配置修复");
+                        self.status = error;
                         return Action::Continue;
                     }
                     let choice = ModelChoice {
@@ -373,7 +369,7 @@ impl Selector {
                             label: format!(
                                 "{} · {}\n{}",
                                 row.service_label,
-                                row.identity,
+                                model_detail(&self.view, &row),
                                 capability
                                     .map_or("能力未知".to_owned(), |capability| capability
                                         .summary())
@@ -451,14 +447,14 @@ impl Selector {
                     }
                     if Some(&row.id) == self.selected_id.as_ref() {
                         selected = Some(items.len());
-                        detail = row.identity.clone();
+                        detail = super::truncate_columns(&model_detail(&self.view, row), area.width);
                     }
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
                     targets.push(Some(target));
                     items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.unavailable.is_some() { " [缺凭据]" } else if row.current { " [当前]" } else { "" })).style(style));
                 }
-                if items.is_empty() { items.push(ListItem::new("没有匹配模型；F2配置接入").style(Style::default().fg(theme::MUTED))); }
+                if items.is_empty() { items.push(ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);
                 frame.render_stateful_widget(List::new(items).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
                 self.list_area = body;
@@ -467,7 +463,7 @@ impl Selector {
                 let catalog_notice = self.catalog_notice();
                 let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).unwrap_or("") } else { &self.status };
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints = if self.missing_sdk().is_some() { "↑↓选择 · Enter继续 · F2配置 · F5获取模型 · Esc返回" } else { "↑↓选择 · Enter继续 · F2配置 · Esc返回" };
+                let hints = if self.missing_sdk().is_some() { "↑↓选择 · Enter继续 · F5获取模型 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
                 let footer_text = if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
                 frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
             }
@@ -542,6 +538,16 @@ pub(super) fn draw_search_with_hint(
     ));
 }
 
+fn model_detail(view: &View, row: &crate::model_management::ModelRow) -> String {
+    let protocol = view
+        .document
+        .as_ref()
+        .and_then(|d| d.models.profiles.get(&row.id))
+        .map(|p| p.protocol.as_str())
+        .unwrap_or("未知协议");
+    format!("{} · {} · {protocol}", row.service_label, row.label)
+}
+
 fn policy_label(policy: &ReasoningPolicy) -> String {
     match policy {
         ReasoningPolicy::Off => "关闭".to_owned(),
@@ -571,6 +577,76 @@ mod tests {
     }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    #[test]
+    fn model_picker_ignores_configuration_shortcut_and_renders_clean_details() {
+        let mut view = view();
+        view.rows.truncate(1);
+        view.rows[0].service_label = "自定义厂商".to_owned();
+        view.rows[0].label = "模型名字".to_owned();
+        let mut selector = Selector::new(view);
+        assert!(matches!(selector.key(key(KeyCode::F(2))), Action::Continue));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                text.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            text.push('\n');
+        }
+        assert!(text.contains("自定义厂商 · 模型名字 · chat_completions"));
+        assert!(!text.contains("F2"));
+    }
+    #[test]
+    fn model_details_ellipsize_by_display_columns_and_use_explicit_protocol() {
+        let mut view = view();
+        view.rows.truncate(1);
+        let id = view.rows[0].id.clone();
+        view.rows[0].service_label = "厂商名称中文".to_owned();
+        view.rows[0].label = "模型名称很长很长".to_owned();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .profiles
+            .get_mut(&id)
+            .unwrap()
+            .protocol = "responses".to_owned();
+        let detail = model_detail(&view, &view.rows[0]);
+        assert_eq!(detail, "厂商名称中文 · 模型名称很长很长 · responses");
+        for width in [0, 1, 2, 8, 21, 80] {
+            let clipped = super::super::truncate_columns(&detail, width);
+            assert!(clipped.width() <= usize::from(width));
+            if width > 0 && detail.width() > usize::from(width) {
+                assert!(clipped.ends_with('…'));
+            }
+        }
+        let mut selector = Selector::new(view);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut rendered = String::new();
+        let mut x = 0;
+        while x < 21 {
+            let symbol = buffer[(x, 17)].symbol();
+            rendered.push_str(symbol);
+            x += symbol.width().max(1) as u16;
+        }
+        assert_eq!(
+            rendered.trim_end(),
+            super::super::truncate_columns(&detail, 21)
+        );
     }
     #[test]
     fn sdk_without_profiles_offers_explicit_retry_and_reports_failure() {
@@ -613,7 +689,6 @@ mod tests {
                 row.id = name.to_owned();
                 row.label = name.to_owned();
                 row.service_label = "deepseek sdk".to_owned();
-                row.identity = format!("deepseek sdk · {name} · chat_completions [DeepSeek SDK]");
                 row.visible = name != "hidden-flash";
                 row
             })

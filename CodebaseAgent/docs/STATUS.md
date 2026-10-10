@@ -6,17 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `provider-configuration / awaiting-acceptance` |
-| Active | Provider配置入口的分类与精简流程；实现及技术验证完成 |
-| Recommended action | 验收Provider分类、SDK密钥、Custom默认容量/测试及保存回对话；其他功能调整另选主题 |
+| State | `model-access / ready-for-next-slice` |
+| Active | 模型选择/Provider配置解耦已由用户验收；当前盘点后续接入工作 |
+| Recommended action | 从Deferred接入细化中选定下一单一主题，优先错误反馈与修复引导 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | 无阻塞设计决定；真实终端体验待用户验收，不自动执行Deferred |
+| Open decision | 下一实施主题待用户选择；不自动执行Deferred |
 
 ## Active
 
-当前主题：`/configure`直接显示SDK与Custom分类的Provider入口，已配置项尾部显示绿色勾选；SDK仅API key，Custom精简表单包含协议、模型ID及容量，并提供不保存的草稿连接测试。保存成功直接回对话，不进入目录或选择模型。用户已确认容量留空使用默认，最新上下文为256k(262144)、最大输出4k(4096)，空框显示灰色提示，仅接受纯数字覆盖。SDK后台目录补齐由应用manager负责，已有模型/认证/默认不静默覆盖；完整语义见模型服务契约。各次修改围绕一个明确主题，本轮不修无关业务缺陷、不调用真实云API。
+用户已验收模型选择/Provider配置解耦：两入口分别闭环回对话，旧F2/F3向导、裸管理列表、参数表单及专属后台链路移除；文件修复保留Provider草稿，详情按独立字段与列宽省略。保存事务、SDK后台目录/F5、Custom草稿测试及既有配置语义继续有效。当前仅盘点接入后续工作，未启动下一实现主题。
 
-技术验证完成：`cargo test --bin codebase-agent --quiet`为214通过、0失败、7忽略；Provider最终聚焦测试11通过、0失败、1视觉导出忽略；格式与差异检查通过。9份TestBackend字符网格覆盖Provider/API key/Custom在120×40、40×20、22×5下的呈现；独立代码与渲染核对通过，稳定证据见模型服务能力MS-005/006/008。未调用真实云API，宿主终端实际体验待验收。
+前一轮Provider配置及文字颜色已提交推送（`ac21cbb`、`7dcd768`）。解耦切片独立审查核对入口可达性、共享事务和后台作用域；`cargo test --locked --quiet`全套384通过、0失败、6忽略（其中bin203通过、6忽略），`cargo check --locked --quiet`无警告，格式与差异检查通过。新增入口隔离、文件修复草稿/确认、Unicode详情列宽省略及SDK目录effort作用域回归；旧事务证据转向SaveProvider和ModelChoice真实入口。用户已确认通过并授权提交推送；未调用真实云API。
 
 用户终端反馈后的独立呈现调整：Custom字段标题、测试/保存按钮和快捷键提示使用白色正文；输入占位与默认容量提示保留灰色。仅调整颜色，Provider聚焦回归11通过、1忽略。
 

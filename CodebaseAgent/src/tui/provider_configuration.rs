@@ -1,5 +1,11 @@
 //! Provider setup UI. Drafts and hit regions belong here; persistence and probes do not.
-use super::service_configuration::Action;
+pub(super) enum Action {
+    Continue,
+    Done,
+    Exit,
+    Files,
+    Command(crate::model_management::Command),
+}
 use super::{InputEditor, theme};
 use crate::app_config::{Authentication, ProfileSettings, ServiceBackend, ServiceSettings};
 use crate::model_management::{
@@ -28,7 +34,6 @@ enum Page {
     Providers,
     Form(Box<Form>),
     Profiles(String),
-    Advanced(super::service_configuration::Configuration),
 }
 pub(super) struct Configuration {
     view: View,
@@ -81,20 +86,9 @@ impl Configuration {
         }
     }
     pub fn refresh(&mut self, view: View) {
-        if let Page::Advanced(page) = &mut self.page {
-            page.refresh(view.clone());
-        }
         self.view = view;
     }
-    pub fn receive(&mut self, view: View, result: &Result<Effect, String>) -> Option<Command> {
-        if let Page::Advanced(page) = &mut self.page {
-            self.view = view.clone();
-            let command = page.receive(view, result);
-            if page.finished(result) {
-                self.page = Page::Providers;
-            }
-            return command;
-        }
+    pub fn receive(&mut self, view: View, result: &Result<Effect, String>) {
         self.view = view;
         if self.reload_draft {
             self.reload_draft = false;
@@ -119,16 +113,9 @@ impl Configuration {
             }
             _ => {}
         }
-        None
     }
     pub fn finished(&self, _result: &Result<Effect, String>) -> bool {
         self.finished
-    }
-    pub fn profile_saved(&mut self, view: View, service: String) {
-        if let Page::Advanced(page) = &mut self.page {
-            page.profile_saved(view.clone(), service);
-        }
-        self.view = view;
     }
     pub fn search_focused(&self) -> bool {
         matches!(self.page, Page::Providers)
@@ -251,7 +238,6 @@ impl Configuration {
                 self.list = ListState::default();
             }
             Page::Form(form) => form.paste(text),
-            Page::Advanced(page) => page.paste(text),
             _ => {}
         }
     }
@@ -281,15 +267,6 @@ impl Configuration {
         }
         self.hover = None;
         match &mut self.page {
-            Page::Advanced(page) => {
-                let action = page.key(key);
-                if matches!(action, Action::Done) {
-                    self.page = Page::Providers;
-                    self.selected = 0;
-                    return Action::Continue;
-                }
-                return action;
-            }
             Page::Providers => match key.code {
                 KeyCode::Esc if !self.query.text.is_empty() => {
                     self.query.clear();
@@ -302,11 +279,6 @@ impl Configuration {
                         (self.selected + 1).min(self.providers().len().saturating_sub(1))
                 }
                 KeyCode::Enter => self.open(),
-                KeyCode::F(3) => {
-                    self.page = Page::Advanced(super::service_configuration::Configuration::new(
-                        self.view.clone(),
-                    ));
-                }
                 KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.query.insert(&ch.to_string());
                     self.selected = 0;
@@ -489,17 +461,9 @@ impl Configuration {
             Page::Profiles(_) => ("选择要配置的模型", 76, 20),
             Page::Form(form) if form.custom() => ("自定义模型服务", 88, 28),
             Page::Form(_) => ("API key", 68, 10),
-            Page::Advanced(page) => {
-                let (_, width, height) = page.presentation();
-                ("高级模型配置", width, height)
-            }
         }
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        if let Page::Advanced(page) = &mut self.page {
-            page.draw(frame, area);
-            return;
-        }
         let footer_height = if area.height >= 4 { 2 } else { 0 };
         let body = Rect::new(
             area.x,
@@ -600,7 +564,6 @@ impl Configuration {
                 );
             }
             Page::Form(form) => form.draw(frame, body),
-            _ => {}
         }
         let status = if let Page::Form(form) = &self.page {
             if !form.input_notice.is_empty() {
@@ -623,7 +586,7 @@ impl Configuration {
             &self.status
         };
         let hints = match &self.page {
-            Page::Providers => "↑↓选择 · Enter配置 · F3高级管理 · Ctrl+O文件 · Esc返回",
+            Page::Providers => "↑↓选择 · Enter配置 · Ctrl+O文件 · Esc返回",
             Page::Form(form) if form.custom() => {
                 "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
             }
@@ -1319,12 +1282,12 @@ mod tests {
         }
     }
     #[test]
-    fn advanced_navigation_returns_to_provider_list_without_working_selection() {
+    fn provider_list_ignores_removed_advanced_shortcut() {
         let mut config = Configuration::new(view());
-        config.key(key(KeyCode::F(3)));
-        assert!(matches!(config.page, Page::Advanced(_)));
-        assert!(matches!(config.key(key(KeyCode::Esc)), Action::Continue));
+        assert!(matches!(config.key(key(KeyCode::F(3))), Action::Continue));
         assert!(matches!(config.page, Page::Providers));
+        assert!(!text(&draw(&mut config, 76, 20)).contains("F3"));
+        assert!(matches!(config.key(key(KeyCode::Esc)), Action::Done));
     }
     #[test]
     fn provider_wheel_moves_viewport_immediately_and_form_background_is_inert() {

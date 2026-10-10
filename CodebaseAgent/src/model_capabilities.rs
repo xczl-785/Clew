@@ -1,34 +1,16 @@
-//! DeepSeek capability lookup: metadata only, bounded and scoped to frozen authentication.
-use crate::app_config::ServiceBackend;
+//! Reasoning metadata shared by the model catalog and selector.
+#[cfg(test)]
 use crate::model_runtime::ModelSnapshot;
+#[cfg(test)]
 use codebase_agent::{ModelAuth, TurnCancellation};
 use serde_json::Value;
+#[cfg(test)]
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CapabilityMetadata {
     pub levels: Vec<String>,
     pub default_level: Option<String>,
-}
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct CapabilityScope {
-    pub backend: ServiceBackend,
-    pub endpoint: String,
-    pub model: String,
-    pub protocol: codebase_agent::ModelProtocol,
-    pub auth: ModelAuth,
-}
-impl CapabilityScope {
-    pub fn of(snapshot: &ModelSnapshot) -> Self {
-        let (endpoint, auth) = snapshot.config.catalog_target();
-        Self {
-            backend: snapshot.model.backend(),
-            endpoint: endpoint.to_owned(),
-            model: snapshot.model.model.clone(),
-            protocol: snapshot.config.protocol(),
-            auth: auth.clone(),
-        }
-    }
 }
 #[derive(Clone)]
 pub(crate) struct CapabilityView {
@@ -37,9 +19,6 @@ pub(crate) struct CapabilityView {
     pub default_level: Option<String>,
     pub source: String,
     pub note: Option<String>,
-    pub model: String,
-    pub backend: ServiceBackend,
-    pub endpoint: String,
 }
 impl CapabilityView {
     pub fn summary(&self) -> String {
@@ -102,12 +81,14 @@ pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, Str
         default_level,
     })
 }
+#[cfg(test)]
 pub(crate) async fn fetch(
     snapshot: ModelSnapshot,
     cancellation: TurnCancellation,
 ) -> Result<CapabilityMetadata, String> {
     fetch_with_deadline(snapshot, cancellation, Duration::from_secs(20)).await
 }
+#[cfg(test)]
 async fn fetch_with_deadline(
     snapshot: ModelSnapshot,
     cancellation: TurnCancellation,

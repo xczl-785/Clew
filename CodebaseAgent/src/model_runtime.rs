@@ -708,19 +708,13 @@ impl ModelRuntime {
         Ok(())
     }
 
-    pub fn stop(&mut self) {
-        self.prepared = None;
-        self.selection = Selection::None;
-        self.error = None;
-    }
-
     pub fn start_question(
         &mut self,
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
     ) -> Result<(), String> {
         let snapshot = match &self.selection {
-            Selection::None => return Err("未选择模型；F4添加或选择模型".to_owned()),
+            Selection::None => return Err("未选择模型；F4选择模型，/configure配置接入".to_owned()),
             Selection::Unprepared(model) => ModelSnapshot::prepare(model.clone())?,
             Selection::Frozen(snapshot) => snapshot.clone(),
         };
