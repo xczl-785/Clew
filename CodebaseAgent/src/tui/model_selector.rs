@@ -16,6 +16,7 @@ pub(super) enum Action {
     Configure,
     Use(ModelChoice),
     Exit,
+    Command(crate::model_management::Command),
 }
 enum Page {
     Models,
@@ -99,6 +100,48 @@ impl Selector {
     }
     pub fn failed(&mut self, choice: ModelChoice, message: String) {
         self.page = Page::Problem { choice, message };
+    }
+    pub fn receive(
+        &mut self,
+        view: View,
+        result: &Result<crate::model_management::Effect, String>,
+    ) {
+        self.refresh(view);
+        self.status = result.as_ref().err().cloned().unwrap_or_default();
+    }
+    fn missing_sdk(&self) -> Option<(String, String)> {
+        let document = self.view.document.as_ref()?;
+        document
+            .models
+            .services
+            .iter()
+            .find(|(id, service)| {
+                !service.backend.is_custom()
+                    && !document.models.profiles.values().any(|p| &p.service == *id)
+            })
+            .map(|(id, service)| {
+                (
+                    id.clone(),
+                    service
+                        .display_name
+                        .clone()
+                        .unwrap_or_else(|| service.backend.label().to_owned()),
+                )
+            })
+    }
+    fn catalog_notice(&self) -> Option<String> {
+        let (id, label) = self.missing_sdk()?;
+        Some(if let Some(catalog) = self.view.catalogs.get(&id) {
+            if catalog.loading {
+                format!("{label}：正在获取模型…")
+            } else if let Some(error) = &catalog.error {
+                format!("{label}：{error}；F5重试")
+            } else {
+                format!("{label}：暂无可选模型；F5获取")
+            }
+        } else {
+            format!("{label}：尚未获取模型；F5获取")
+        })
     }
     pub fn search_focused(&self) -> bool {
         matches!(self.page, Page::Models)
@@ -219,6 +262,16 @@ impl Selector {
         }
         if key.code == KeyCode::F(2) {
             return Action::Configure;
+        }
+        if key.code == KeyCode::F(5) && matches!(self.page, Page::Models) {
+            if let Some((id, _)) = self.missing_sdk() {
+                if self.view.catalogs.get(&id).is_some_and(|c| c.loading) {
+                    return Action::Continue;
+                }
+                self.status.clear();
+                return Action::Command(crate::model_management::Command::DiscoverService(id));
+            }
+            return Action::Continue;
         }
         match &mut self.page {
             Page::Thinking {
@@ -411,9 +464,10 @@ impl Selector {
                 self.list_area = body;
                 self.rendered_rows = targets;
                 self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
-                let notice = if self.status.is_empty() { self.view.memory_notice.as_deref().unwrap_or("") } else { &self.status };
+                let catalog_notice = self.catalog_notice();
+                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).unwrap_or("") } else { &self.status };
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints = "↑↓选择 · Enter继续 · F2配置 · Esc返回";
+                let hints = if self.missing_sdk().is_some() { "↑↓选择 · Enter继续 · F2配置 · F5获取模型 · Esc返回" } else { "↑↓选择 · Enter继续 · F2配置 · Esc返回" };
                 let footer_text = if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
                 frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
             }
@@ -437,7 +491,15 @@ impl Selector {
     }
 }
 // Keep the editing cursor inside a single visible row; measure terminal columns, not UTF-8 bytes.
-fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) {
+pub(super) fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) {
+    draw_search_with_hint(frame, area, query, "输入模型或接入名称…");
+}
+pub(super) fn draw_search_with_hint(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    query: &InputEditor,
+    placeholder: &str,
+) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -462,7 +524,7 @@ fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) 
         start_byte = byte + ch.len_utf8();
     }
     let text = if query.text.is_empty() {
-        "输入模型或接入名称…"
+        placeholder
     } else {
         &query.text[start_byte..]
     };
@@ -509,6 +571,36 @@ mod tests {
     }
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    #[test]
+    fn sdk_without_profiles_offers_explicit_retry_and_reports_failure() {
+        let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        document.models.profiles.clear();
+        let id = document.models.services.keys().next().unwrap().clone();
+        document.models.services.get_mut(&id).unwrap().backend =
+            crate::app_config::ServiceBackend::DeepseekSdk;
+        view.rows.clear();
+        let mut selector = Selector::new(view.clone());
+        assert!(
+            matches!(selector.key(key(KeyCode::F(5))),Action::Command(crate::model_management::Command::DiscoverService(service)) if service==id)
+        );
+        assert!(selector.catalog_notice().unwrap().contains("F5"));
+        selector.receive(view, &Err("目录获取失败".to_owned()));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        assert!(text.contains("F5"));
+        assert!(selector.status.contains("目录获取失败"));
     }
     #[test]
     fn search_matches_model_and_connection_names_without_protocol_details() {

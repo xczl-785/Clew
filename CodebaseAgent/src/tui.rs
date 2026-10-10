@@ -50,6 +50,7 @@ mod markdown;
 mod modal;
 mod model_management;
 mod model_selector;
+mod provider_configuration;
 mod service_configuration;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
@@ -658,6 +659,11 @@ fn execute_management(
         return false;
     };
     let Some(overlay) = state.management.as_mut() else {
+        if matches!(command, crate::model_management::Command::CancelActivity) {
+            let mut controller = controller.lock().unwrap();
+            let version = controller.view().version;
+            let _ = controller.execute_at(command, &version);
+        }
         return false;
     };
     let mut controller = controller.lock().unwrap();
@@ -668,7 +674,11 @@ fn execute_management(
         let result = controller.execute_at(command, &overlay.view.version);
         overlay.receive(controller.view(), result);
     }
+    let close = overlay.take_close();
     drop(controller);
+    if close {
+        state.management = None;
+    }
     refresh_configuration(state, managed, false);
     stopped
 }
@@ -1953,6 +1963,7 @@ impl TuiState {
                 self.scroll_drag = None;
                 match self.management.as_mut().unwrap().handle_mouse(mouse) {
                     model_management::Action::Select(choice) => UiAction::SelectModel(choice),
+                    model_management::Action::Command(command) => UiAction::Management(command),
                     _ => UiAction::Continue,
                 }
             }
@@ -4514,7 +4525,7 @@ mod tests {
                 }
                 assert!(
                     text.contains(if configure {
-                        "配置接入"
+                        "配置模型服务"
                     } else {
                         "选择工作模型"
                     }),
@@ -4553,6 +4564,11 @@ mod tests {
             .management
             .as_mut()
             .unwrap()
+            .handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE));
+        state
+            .management
+            .as_mut()
+            .unwrap()
             .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let mut terminal = Terminal::new(TestBackend::new(22, 5)).unwrap();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -4571,7 +4587,7 @@ mod tests {
             modal_view(),
         ));
         let management = state.management.as_mut().unwrap();
-        management.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -4584,10 +4600,70 @@ mod tests {
             .collect::<String>()
             .replace(' ', "");
         assert!(
-            text.contains("填写用户可识别的接入名称"),
+            text.contains("请输入APIkey"),
             "save feedback must remain visible: {text}"
         );
-        assert!(text.contains("Enter保存Esc返"));
+        assert!(text.contains("Enter提交"));
+    }
+
+    #[test]
+    fn provider_modal_routes_custom_mouse_buttons_to_management_commands() {
+        let mut state = state();
+        state.input = "background draft".to_owned().into();
+        state.management = Some(super::model_management::ManagementState::configuration(
+            modal_view(),
+        ));
+        state.handle_event(Event::Paste("custom".to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        for (value, tabs) in [
+            ("Provider", 1),
+            ("https://example.invalid/v1/", 2),
+            ("model", 4),
+        ] {
+            state.handle_event(Event::Paste(value.to_owned()));
+            for _ in 0..tabs {
+                state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+            }
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let find = |symbol: &str| {
+            let buffer = terminal.backend().buffer();
+            (0..40)
+                .find_map(|y| {
+                    (2..120)
+                        .find(|&x| {
+                            buffer[(x, y)].symbol() == symbol && buffer[(x - 2, y)].symbol() == "["
+                        })
+                        .map(|x| (x, y))
+                })
+                .unwrap()
+        };
+        let (test_x, test_y) = find("测");
+        let (save_x, save_y) = find("保");
+        let click = |x, y| {
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        assert!(matches!(
+            state.handle_event(click(test_x, test_y)),
+            UiAction::Management(crate::model_management::Command::ProbeProvider { .. })
+        ));
+        assert!(matches!(
+            state.handle_event(click(save_x, save_y)),
+            UiAction::Management(crate::model_management::Command::SaveProvider(_))
+        ));
+        assert_eq!(state.input.text, "background draft");
+        let management = state.management.as_mut().unwrap();
+        management.receive(
+            modal_view(),
+            Ok(crate::model_management::Effect::ProviderSaved),
+        );
+        assert!(management.take_close());
     }
 
     #[test]

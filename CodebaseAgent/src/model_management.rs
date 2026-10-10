@@ -37,7 +37,24 @@ pub(crate) struct ModelEdit {
     pub confirm_shared: bool,
 }
 
+pub(crate) const DEFAULT_CONTEXT_TOKENS: u64 = 262_144;
+pub(crate) const DEFAULT_OUTPUT_TOKENS: u64 = 4096;
+pub(crate) struct ProviderEdit {
+    pub service: ServiceEdit,
+    pub model: Option<(Option<String>, ProfileSettings)>,
+}
+#[derive(Clone)]
+pub(crate) struct DraftProbeView {
+    pub revision: u64,
+    pub running: bool,
+    pub result: Option<String>,
+}
 pub(crate) enum Command {
+    SaveProvider(Box<ProviderEdit>),
+    ProbeProvider {
+        edit: Box<ProviderEdit>,
+        revision: u64,
+    },
     SaveModel(Box<ModelEdit>),
     SaveService(Box<ServiceEdit>),
     DiscoverService(String),
@@ -70,6 +87,7 @@ pub(crate) enum Effect {
     Reloaded,
     Opened,
     ServiceSaved(String),
+    ProviderSaved,
 }
 
 #[derive(Clone)]
@@ -107,6 +125,7 @@ pub(crate) struct View {
     pub session_error: Option<String>,
     pub restart_required: bool,
     pub testing: Option<String>,
+    pub draft_probe: Option<DraftProbeView>,
     pub capabilities: BTreeMap<String, CapabilityView>,
     pub catalogs: BTreeMap<String, crate::model_catalog::CatalogView>,
     pub memory_notice: Option<String>,
@@ -120,7 +139,17 @@ struct RunningProbe {
     cancellation: TurnCancellation,
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
 }
+struct DraftProbeJob {
+    auth_service: ServiceSettings,
+    auth: codebase_agent::ModelAuth,
+    draft_secret: bool,
+    revision: u64,
+    version: ConfigVersion,
+    cancellation: TurnCancellation,
+    receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
+}
 struct CatalogJob {
+    populate: bool,
     service: String,
     version: ConfigVersion,
     scope: crate::model_catalog::CatalogScope,
@@ -155,6 +184,9 @@ pub(crate) struct ModelManagement {
     memory_notice: Option<String>,
     catalog_errors: BTreeMap<String, String>,
     catalog_job: Option<CatalogJob>,
+    background_catalogs: Vec<CatalogJob>,
+    draft_probe: Option<DraftProbeView>,
+    draft_probe_job: Option<DraftProbeJob>,
     current_id: Option<String>, // Projection only. The composition root publishes accepted changes.
     current_model: Option<ResolvedModel>,
     current_ready: bool,
@@ -208,6 +240,9 @@ impl ModelManagement {
             memory_notice,
             catalog_errors: BTreeMap::new(),
             catalog_job: None,
+            background_catalogs: Vec::new(),
+            draft_probe: None,
+            draft_probe_job: None,
             current_id: None,
             current_model: None,
             current_ready: false,
@@ -407,7 +442,10 @@ impl ModelManagement {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
         let _ = self.reload_file();
-        let completed = self.collect_probe() | self.collect_capabilities() | self.collect_catalog();
+        let completed = self.collect_draft_probe()
+            | self.collect_probe()
+            | self.collect_capabilities()
+            | self.collect_catalog();
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
@@ -531,7 +569,11 @@ impl ModelManagement {
                         loading: self
                             .catalog_job
                             .as_ref()
-                            .is_some_and(|job| job.service == *id),
+                            .is_some_and(|job| job.service == *id)
+                            || self
+                                .background_catalogs
+                                .iter()
+                                .any(|job| job.service == *id),
                     },
                 );
             }
@@ -539,6 +581,7 @@ impl ModelManagement {
         View {
             capabilities,
             catalogs,
+            draft_probe: self.draft_probe.clone(),
             memory_notice: self.memory_notice.clone(),
             testing: self
                 .running_probe
@@ -609,6 +652,7 @@ impl ModelManagement {
         if matches!(
             command,
             Command::StartProbe { .. }
+                | Command::ProbeProvider { .. }
                 | Command::RefreshCapabilities(_)
                 | Command::DiscoverService(_)
         ) {
@@ -630,6 +674,84 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, String> {
         match command {
+            Command::SaveProvider(edit) => {
+                self.cancel_draft_probe();
+                self.validate_provider_target(&edit)?;
+                let ProviderEdit { service, model } = *edit;
+                if let Some((profile_id, profile)) = model {
+                    self.execute_with_credentials(
+                        Command::SaveModel(Box::new(ModelEdit {
+                            expected_version: service.expected_version,
+                            profile_id,
+                            service_id: service.id,
+                            profile,
+                            service: service.service,
+                            secret: service.secret,
+                            confirm_shared: service.confirm_shared,
+                        })),
+                        credentials,
+                    )?;
+                } else {
+                    let effect = self.execute_with_credentials(
+                        Command::SaveService(Box::new(service)),
+                        credentials,
+                    )?;
+                    if let Effect::ServiceSaved(id) = effect {
+                        // Preparation runs independently of the configuration overlay.
+                        if let Err(error) = self.start_background_catalog(&id, credentials) {
+                            self.catalog_errors.insert(id, error);
+                        }
+                    }
+                }
+                Ok(Effect::ProviderSaved)
+            }
+            Command::ProbeProvider { edit, revision } => {
+                self.reload_file()?;
+                self.validate_provider_target(&edit)?;
+                if edit.service.expected_version != self.snapshot.version() {
+                    return Err("配置版本已变化；测试未启动".to_owned());
+                }
+                let (mut document, profile_id) = self.provider_draft_document(&edit)?;
+                let service_id = document.models.profiles[&profile_id].service.clone();
+                let draft_credentials = DraftCredentials {
+                    credentials,
+                    secret: edit.service.secret.as_deref(),
+                };
+                if edit.service.secret.is_some() {
+                    document.models.services.get_mut(&service_id).unwrap().auth =
+                        Authentication::LocalCredential {
+                            reference: "draft-probe".to_owned(),
+                        };
+                }
+                let model =
+                    AppConfig::from_document(&document)?.resolve_model(Some(&profile_id))?;
+                let auth_service = document.models.services[&service_id].clone();
+                let snapshot = ModelSnapshot::prepare_with_credentials(model, &draft_credentials)?;
+                let auth = snapshot.config.catalog_target().1.clone();
+                self.cancel_draft_probe();
+                let cancellation = TurnCancellation::new();
+                let token = cancellation.clone();
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                tokio::spawn(async move {
+                    let _ = sender
+                        .send(crate::model_probe::run(snapshot, ProbeKind::Text, token).await);
+                });
+                self.draft_probe_job = Some(DraftProbeJob {
+                    auth_service,
+                    auth,
+                    draft_secret: edit.service.secret.is_some(),
+                    revision,
+                    version: self.snapshot.version(),
+                    cancellation,
+                    receiver,
+                });
+                self.draft_probe = Some(DraftProbeView {
+                    revision,
+                    running: true,
+                    result: None,
+                });
+                Ok(Effect::Opened)
+            }
             Command::SaveService(edit) => {
                 if edit.expected_version != self.snapshot.version() {
                     return Err("接入表单版本冲突；草稿保留".to_owned());
@@ -710,6 +832,7 @@ impl ModelManagement {
                     let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
                 });
                 self.catalog_job = Some(CatalogJob {
+                    populate: !service.backend.is_custom(),
                     service: id,
                     version: self.snapshot.version(),
                     scope,
@@ -764,6 +887,7 @@ impl ModelManagement {
                 })
             }
             Command::CancelActivity => {
+                self.cancel_draft_probe();
                 if let Some(probe) = &self.running_probe {
                     probe.cancellation.cancel();
                 }
@@ -989,15 +1113,33 @@ impl ModelManagement {
         self.collect_catalog_with_credentials(&SystemCredentials)
     }
     fn collect_catalog_with_credentials(&mut self, credentials: &impl CredentialStore) -> bool {
-        let Some(job) = self.catalog_job.as_mut() else {
-            return false;
-        };
+        let mut completed = false;
+        if let Some(job) = self.catalog_job.take() {
+            match self.finish_catalog_job(job, credentials) {
+                Ok(()) => completed = true,
+                Err(job) => self.catalog_job = Some(job),
+            }
+        }
+        let jobs = std::mem::take(&mut self.background_catalogs);
+        for job in jobs {
+            match self.finish_catalog_job(job, credentials) {
+                Ok(()) => completed = true,
+                Err(job) => self.background_catalogs.push(job),
+            }
+        }
+        completed
+    }
+
+    fn finish_catalog_job(
+        &mut self,
+        mut job: CatalogJob,
+        credentials: &impl CredentialStore,
+    ) -> Result<(), CatalogJob> {
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
-            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return Err(job),
             Err(_) => Err("目录未返回结果".to_owned()),
         };
-        let job = self.catalog_job.take().unwrap();
         let current = self
             .accepted
             .as_ref()
@@ -1012,6 +1154,12 @@ impl ModelManagement {
         } else {
             match result {
                 Ok(models) => {
+                    if job.populate {
+                        if let Err(error) = self.populate_sdk_profiles(&job.service, &models) {
+                            self.catalog_errors.insert(job.service, error);
+                            return Ok(());
+                        }
+                    }
                     self.catalog_errors.remove(&job.service);
                     let scope =
                         self.memory
@@ -1026,7 +1174,7 @@ impl ModelManagement {
                 }
             }
         }
-        true
+        Ok(())
     }
     fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
         let model = self.resolve(id).expect("accepted model");
@@ -1238,8 +1386,193 @@ impl ModelManagement {
     }
 }
 
+/// A draft key is resolved entirely in memory; tests cannot create stored credentials.
+struct DraftCredentials<'a, C> {
+    credentials: &'a C,
+    secret: Option<&'a str>,
+}
+impl<C: CredentialStore> CredentialStore for DraftCredentials<'_, C> {
+    fn read(&self, reference: &str) -> Result<Option<String>, String> {
+        if reference == "draft-probe" && self.secret.is_some() {
+            Ok(self.secret.map(str::to_owned))
+        } else {
+            self.credentials.read(reference)
+        }
+    }
+    fn create(&self, _: &str) -> Result<String, String> {
+        Err("草稿测试禁止写入凭据".to_owned())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("草稿测试禁止删除凭据".to_owned())
+    }
+}
+
+impl ModelManagement {
+    fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), String> {
+        if let Some((Some(profile_id), _)) = &edit.model {
+            let document = self.document()?;
+            let old = document
+                .models
+                .profiles
+                .get(profile_id)
+                .ok_or("编辑模型已移除")?;
+            if edit.service.id.as_deref() != Some(old.service.as_str()) {
+                return Err("模型不属于当前接入；草稿保留".to_owned());
+            }
+        }
+        if edit.service.secret.is_some()
+            && !matches!(
+                edit.service.service.auth,
+                Authentication::LocalCredential { .. }
+            )
+        {
+            return Err("密钥输入仅用于本机认证".to_owned());
+        }
+        if edit.model.is_some() != edit.service.service.backend.is_custom() {
+            return Err("Custom必须配置模型；SDK仅配置接入".to_owned());
+        }
+        Ok(())
+    }
+    fn provider_draft_document(&self, edit: &ProviderEdit) -> Result<(ConfigFile, String), String> {
+        let mut document = self.document()?;
+        let (profile_id, mut profile) = edit.model.clone().ok_or("SDK不提供草稿模型测试")?;
+        let service_id = edit
+            .service
+            .id
+            .clone()
+            .unwrap_or_else(|| fresh_id("service", document.models.services.keys()));
+        let profile_id =
+            profile_id.unwrap_or_else(|| fresh_id("model", document.models.profiles.keys()));
+        profile.service = service_id.clone();
+        document
+            .models
+            .services
+            .insert(service_id, edit.service.service.clone());
+        document.models.profiles.insert(profile_id.clone(), profile);
+        Ok((document, profile_id))
+    }
+    fn cancel_draft_probe(&mut self) {
+        if let Some(job) = self.draft_probe_job.take() {
+            job.cancellation.cancel();
+        }
+        self.draft_probe = None;
+    }
+    fn collect_draft_probe(&mut self) -> bool {
+        self.collect_draft_probe_with_credentials(&SystemCredentials)
+    }
+    fn collect_draft_probe_with_credentials(&mut self, credentials: &impl CredentialStore) -> bool {
+        let Some(job) = self.draft_probe_job.as_mut() else {
+            return false;
+        };
+        let result = match job.receiver.try_recv() {
+            Ok(result) => result,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
+            Err(_) => Err("测试未返回结果".to_owned()),
+        };
+        let job = self.draft_probe_job.take().unwrap();
+        let result = if job.cancellation.is_cancelled() {
+            Err("测试已取消，迟到结果未接受".to_owned())
+        } else if job.version != self.snapshot.version()
+            || (!job.draft_secret
+                && job.auth_service.resolve_auth(credentials).ok().as_ref() != Some(&job.auth))
+        {
+            Err("配置或凭据已变化，测试结果过期".to_owned())
+        } else {
+            result
+        };
+        self.draft_probe = Some(DraftProbeView {
+            revision: job.revision,
+            running: false,
+            result: Some(result.unwrap_or_else(|error| error)),
+        });
+        true
+    }
+    fn start_background_catalog(
+        &mut self,
+        id: &str,
+        credentials: &impl CredentialStore,
+    ) -> Result<(), String> {
+        let document = self.document()?;
+        let service = document.models.services.get(id).ok_or("接入已移除")?;
+        let scope = crate::model_catalog::CatalogScope::of(service, credentials)?;
+        // Configuration saves remain available outside a running TUI / Tokio runtime.
+        let runtime =
+            tokio::runtime::Handle::try_current().map_err(|_| "模型目录待获取；在/models中重试")?;
+        let cancellation = TurnCancellation::new();
+        let token = cancellation.clone();
+        let captured = scope.clone();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        runtime.spawn(async move {
+            let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
+        });
+        for job in self
+            .background_catalogs
+            .iter()
+            .filter(|job| job.service == id)
+        {
+            job.cancellation.cancel();
+        }
+        self.background_catalogs.retain(|job| job.service != id);
+        self.background_catalogs.push(CatalogJob {
+            populate: true,
+            service: id.to_owned(),
+            version: self.snapshot.version(),
+            scope,
+            cancellation,
+            receiver,
+        });
+        Ok(())
+    }
+    fn populate_sdk_profiles(
+        &mut self,
+        service: &str,
+        models: &[crate::model_catalog::CatalogModel],
+    ) -> Result<(), String> {
+        let mut document = self.document()?;
+        let before = document.models.profiles.len();
+        for model in models {
+            if document
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.service == service && profile.model == model.id)
+            {
+                continue;
+            }
+            let context = model.context.unwrap_or(DEFAULT_CONTEXT_TOKENS);
+            let output = model.output.unwrap_or(DEFAULT_OUTPUT_TOKENS);
+            let profile = ProfileSettings {
+                visible: true,
+                display_name: Some(model.label.clone()),
+                service: service.to_owned(),
+                model: model.id.clone(),
+                protocol: "chat_completions".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+                context_window_tokens: context,
+                max_output_tokens: output,
+                output_reserve_tokens: output,
+                compact_threshold_tokens: context.saturating_sub(output).saturating_mul(4) / 5,
+                connect_timeout_seconds: 15,
+                read_timeout_seconds: 300,
+                wait_notice_seconds: 30,
+                request_deadline_seconds: 300,
+            };
+            let id = fresh_id("model", document.models.profiles.keys());
+            document.models.profiles.insert(id, profile);
+        }
+        if document.models.profiles.len() != before {
+            self.save_document(&document)?;
+        }
+        Ok(())
+    }
+}
+
 impl Drop for ModelManagement {
     fn drop(&mut self) {
+        self.cancel_draft_probe();
+        for job in &self.background_catalogs {
+            job.cancellation.cancel();
+        }
         if let Some(probe) = &self.running_probe {
             probe.cancellation.cancel();
         }
@@ -1331,6 +1664,568 @@ mod tests {
             confirm_shared: false,
         }
     }
+
+    #[test]
+    fn provider_save_updates_custom_target_and_preserves_other_profiles() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let original = manager.document().unwrap();
+        let old = edit(&manager, "strata");
+        let mut profile = old.profile;
+        profile.model = "updated-model".to_owned();
+        let effect = manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: old.expected_version,
+                        id: old.service_id,
+                        service: old.service,
+                        secret: None,
+                        confirm_shared: false,
+                    },
+                    model: Some((old.profile_id, profile)),
+                })),
+                &FakeCredentials::default(),
+            )
+            .ok();
+        assert!(matches!(effect, Some(Effect::ProviderSaved)));
+        let saved = manager.document().unwrap();
+        assert_eq!(saved.models.profiles["strata"].model, "updated-model");
+        assert_eq!(
+            saved.models.default_profile,
+            original.models.default_profile
+        );
+        assert!(saved.models.profiles["deepseek"] == original.models.profiles["deepseek"]);
+        assert!(manager.current_id.is_none());
+    }
+
+    fn provider_edit(manager: &ModelManagement) -> ProviderEdit {
+        let old = edit(manager, "strata");
+        ProviderEdit {
+            service: ServiceEdit {
+                expected_version: old.expected_version,
+                id: old.service_id,
+                service: old.service,
+                secret: None,
+                confirm_shared: false,
+            },
+            model: Some((old.profile_id, old.profile)),
+        }
+    }
+
+    #[test]
+    fn provider_target_and_failed_secret_save_leave_all_configuration_untouched() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = fs::read(&fixture.path).unwrap();
+        let credentials = FakeCredentials::default();
+        let mut draft = provider_edit(&manager);
+        draft.model.as_mut().unwrap().0 = Some("deepseek".to_owned());
+        assert!(
+            manager
+                .execute_with_credentials(Command::SaveProvider(Box::new(draft)), &credentials)
+                .is_err()
+        );
+        let mut draft = provider_edit(&manager);
+        draft.service.secret = Some("ephemeral-fake-key".to_owned());
+        draft.service.service.auth = Authentication::LocalCredential {
+            reference: "pending".to_owned(),
+        };
+        draft.model.as_mut().unwrap().1.max_output_tokens = 0;
+        assert!(
+            manager
+                .execute_with_credentials(Command::SaveProvider(Box::new(draft)), &credentials)
+                .is_err()
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), before);
+        assert!(credentials.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id": before.models.profiles["deepseek"].model, "context_length":999999, "max_output_tokens":1},
+            {"id":"catalog-metadata","context_length":131072,"max_output_tokens":8192},
+            {"id":"catalog-defaults"}
+        ]})).unwrap();
+        let service = before.models.profiles["deepseek"].service.clone();
+        manager.populate_sdk_profiles(&service, &models).unwrap();
+        let after = manager.document().unwrap();
+        assert!(after.models.profiles["deepseek"] == before.models.profiles["deepseek"]);
+        assert_eq!(after.models.default_profile, before.models.default_profile);
+        let metadata = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.model == "catalog-metadata")
+            .unwrap();
+        assert_eq!(
+            (metadata.context_window_tokens, metadata.max_output_tokens),
+            (131072, 8192)
+        );
+        let defaults = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.model == "catalog-defaults")
+            .unwrap();
+        assert_eq!(
+            (defaults.context_window_tokens, defaults.max_output_tokens),
+            (262144, 4096)
+        );
+        assert_eq!(defaults.compact_threshold_tokens, (262144 - 4096) * 4 / 5);
+        assert_eq!(metadata.compact_threshold_tokens, (131072 - 8192) * 4 / 5);
+        assert!(defaults.visible);
+        assert_eq!(defaults.reasoning, codebase_agent::ReasoningPolicy::Off);
+        assert!(manager.current_id.is_none());
+        let bytes = fs::read(&fixture.path).unwrap();
+        let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":100,"max_output_tokens":200}]})).unwrap();
+        assert!(manager.populate_sdk_profiles(&service, &invalid).is_err());
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+    }
+
+    fn local_response(
+        body: String,
+        content_type: &'static str,
+    ) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            loop {
+                let mut buffer = [0; 4096];
+                let count = stream.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                bytes.extend_from_slice(&buffer[..count]);
+                if let Some(offset) = bytes.windows(4).position(|v| v == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&bytes[..offset]);
+                    let length = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if bytes.len() >= offset + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            String::from_utf8(bytes).unwrap()
+        });
+        (url, handle)
+    }
+
+    #[tokio::test]
+    async fn draft_probe_uses_ephemeral_key_and_leaves_configuration_and_credentials_untouched() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = fs::read(&fixture.path).unwrap();
+        let credentials = FakeCredentials::default();
+        let answer = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({"choices":[{"index":0,"delta":{"content":"391"},"finish_reason":"stop"}]})
+        );
+        let (url, server) = local_response(answer, "text/event-stream");
+        let mut draft = provider_edit(&manager);
+        draft.service.service.base_url = url;
+        draft.service.service.auth = Authentication::LocalCredential {
+            reference: "pending".to_owned(),
+        };
+        draft.service.secret = Some("only-memory-key".to_owned());
+        assert!(
+            manager
+                .execute_with_credentials(
+                    Command::ProbeProvider {
+                        edit: Box::new(draft),
+                        revision: 42
+                    },
+                    &credentials
+                )
+                .is_ok()
+        );
+        assert!(manager.view().draft_probe.unwrap().running);
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if manager.collect_draft_probe_with_credentials(&credentials) {
+                break;
+            }
+        }
+        let result = manager.view().draft_probe.unwrap();
+        assert_eq!(result.revision, 42);
+        assert!(!result.running);
+        assert!(
+            result.result.as_deref().unwrap().contains("通过"),
+            "{:?}",
+            result.result
+        );
+        let request = server.join().unwrap();
+        assert!(request.contains("only-memory-key"));
+        assert!(!request.contains("read_file"));
+        assert_eq!(fs::read(&fixture.path).unwrap(), before);
+        assert!(credentials.0.borrow().is_empty());
+        assert!(manager.current_id.is_none());
+        manager.execute(Command::CancelActivity).unwrap();
+        assert!(manager.view().draft_probe.is_none());
+    }
+
+    #[tokio::test]
+    async fn sdk_provider_save_runs_background_directory_and_adds_profiles_without_apply() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let (url, server) = local_response(
+            serde_json::json!({"data":[{"id":"real-directory-id"}]}).to_string(),
+            "application/json",
+        );
+        let mut service = manager.document().unwrap().models.services["deepseek"].clone();
+        service.base_url = url;
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.auth = Authentication::LocalCredential {
+            reference: "pending".to_owned(),
+        };
+        assert!(matches!(
+            manager
+                .execute_with_credentials(
+                    Command::SaveProvider(Box::new(ProviderEdit {
+                        service: ServiceEdit {
+                            expected_version: manager.snapshot.version(),
+                            id: Some("deepseek".to_owned()),
+                            service,
+                            secret: Some("sdk-fake-key".to_owned()),
+                            confirm_shared: true
+                        },
+                        model: None,
+                    })),
+                    &credentials
+                )
+                .unwrap(),
+            Effect::ProviderSaved
+        ));
+        assert!(manager.view_with_credentials(&credentials).catalogs["deepseek"].loading);
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if manager.collect_catalog_with_credentials(&credentials) {
+                break;
+            }
+        }
+        assert!(server.join().unwrap().starts_with("GET /v1/models"));
+        assert!(
+            manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|p| p.model == "real-directory-id")
+        );
+        assert!(manager.current_id.is_none());
+    }
+
+    #[test]
+    fn draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_change() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        for change in ["cancel", "version", "credential"] {
+            let mut service = manager.document().unwrap().models.services["strata"].clone();
+            service.auth = Authentication::LocalCredential {
+                reference: "probe-scope".to_owned(),
+            };
+            credentials
+                .0
+                .borrow_mut()
+                .insert("probe-scope".to_owned(), "captured-key".to_owned());
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            sender.send(Ok("测试通过".to_owned())).unwrap();
+            manager.draft_probe = Some(DraftProbeView {
+                revision: 99,
+                running: true,
+                result: None,
+            });
+            manager.draft_probe_job = Some(DraftProbeJob {
+                auth_service: service,
+                auth: codebase_agent::ModelAuth::Bearer("captured-key".to_owned()),
+                draft_secret: false,
+                revision: 99,
+                version: manager.snapshot.version(),
+                cancellation: TurnCancellation::new(),
+                receiver,
+            });
+            match change {
+                "cancel" => {
+                    manager.execute(Command::CancelActivity).unwrap();
+                    assert!(manager.draft_probe.is_none());
+                    assert!(!manager.collect_draft_probe_with_credentials(&credentials));
+                }
+                "version" => {
+                    let mut document = manager.document().unwrap();
+                    document
+                        .models
+                        .profiles
+                        .get_mut("strata")
+                        .unwrap()
+                        .display_name = Some("new name".to_owned());
+                    manager.save_document(&document).unwrap();
+                    assert!(manager.collect_draft_probe_with_credentials(&credentials));
+                    assert!(
+                        manager
+                            .draft_probe
+                            .as_ref()
+                            .unwrap()
+                            .result
+                            .as_deref()
+                            .unwrap()
+                            .contains("过期")
+                    );
+                }
+                _ => {
+                    credentials
+                        .0
+                        .borrow_mut()
+                        .insert("probe-scope".to_owned(), "replacement-key".to_owned());
+                    assert!(manager.collect_draft_probe_with_credentials(&credentials));
+                    assert!(
+                        manager
+                            .draft_probe
+                            .as_ref()
+                            .unwrap()
+                            .result
+                            .as_deref()
+                            .unwrap()
+                            .contains("过期")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn background_sdk_directory_rejects_stale_version_and_preserves_saved_service() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.auth = Authentication::LocalCredential {
+            reference: "sdk-scope".to_owned(),
+        };
+        credentials
+            .0
+            .borrow_mut()
+            .insert("sdk-scope".to_owned(), "fake-key".to_owned());
+        manager.save_document(&document).unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["deepseek"],
+            &credentials,
+        )
+        .unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        sender
+            .send(Ok(crate::model_catalog::parse(
+                &serde_json::json!({"data":[{"id":"late-directory-model"}]}),
+            )
+            .unwrap()))
+            .ok()
+            .unwrap();
+        manager.background_catalogs.push(CatalogJob {
+            populate: true,
+            service: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        document
+            .models
+            .profiles
+            .get_mut("strata")
+            .unwrap()
+            .display_name = Some("outside-update".to_owned());
+        manager.save_document(&document).unwrap();
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|p| p.model == "late-directory-model")
+        );
+        assert!(manager.catalog_errors["deepseek"].contains("过期"));
+        assert!(
+            manager.document().unwrap().models.services["deepseek"]
+                == document.models.services["deepseek"]
+        );
+    }
+
+    #[tokio::test]
+    async fn draft_probe_freezes_credentials_once_and_binds_scope_to_the_wire_key() {
+        struct RotatingCredentials(std::cell::Cell<u32>);
+        impl CredentialStore for RotatingCredentials {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                let count = self.0.get() + 1;
+                self.0.set(count);
+                Ok(Some(format!("wire-key-{count}")))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                panic!("probe must not persist");
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                panic!("probe must not persist");
+            }
+        }
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = RotatingCredentials(std::cell::Cell::new(0));
+        let answer = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({"choices":[{"index":0,"delta":{"content":"391"},"finish_reason":"stop"}]})
+        );
+        let (url, server) = local_response(answer, "text/event-stream");
+        let mut draft = provider_edit(&manager);
+        draft.service.service.base_url = url;
+        draft.service.service.auth = Authentication::LocalCredential {
+            reference: "rotating".to_owned(),
+        };
+        manager
+            .execute_with_credentials(
+                Command::ProbeProvider {
+                    edit: Box::new(draft),
+                    revision: 10,
+                },
+                &credentials,
+            )
+            .unwrap();
+        assert_eq!(credentials.0.get(), 1);
+        assert!(
+            manager.draft_probe_job.as_ref().unwrap().auth
+                == codebase_agent::ModelAuth::Bearer("wire-key-1".to_owned())
+        );
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if manager.collect_draft_probe_with_credentials(&credentials) {
+                break;
+            }
+        }
+        assert!(server.join().unwrap().contains("wire-key-1"));
+        assert!(
+            manager
+                .draft_probe
+                .as_ref()
+                .unwrap()
+                .result
+                .as_deref()
+                .unwrap()
+                .contains("过期")
+        );
+    }
+
+    #[test]
+    fn draft_probe_refuses_external_file_change_before_network_start() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let draft = provider_edit(&manager);
+        let mut changed = manager.document().unwrap();
+        changed
+            .models
+            .profiles
+            .get_mut("strata")
+            .unwrap()
+            .display_name = Some("external change".to_owned());
+        fs::write(&fixture.path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        assert!(
+            manager
+                .execute_with_credentials(
+                    Command::ProbeProvider {
+                        edit: Box::new(draft),
+                        revision: 5
+                    },
+                    &FakeCredentials::default()
+                )
+                .is_err()
+        );
+        assert!(manager.draft_probe_job.is_none());
+    }
+
+    #[tokio::test]
+    async fn explicit_sdk_directory_retry_adds_profiles_without_configuration_overlay() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let (url, server) = local_response(
+            serde_json::json!({"data":[{"id":"retry-real-model"}]}).to_string(),
+            "application/json",
+        );
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url = url;
+        service.auth = Authentication::LocalCredential {
+            reference: "retry-key".to_owned(),
+        };
+        credentials
+            .0
+            .borrow_mut()
+            .insert("retry-key".to_owned(), "fake-sdk-key".to_owned());
+        document
+            .models
+            .profiles
+            .retain(|_, profile| profile.service != "deepseek");
+        document.models.default_profile = None;
+        manager.save_document(&document).unwrap();
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.service == "deepseek")
+        );
+        manager
+            .execute_with_credentials(
+                Command::DiscoverService("deepseek".to_owned()),
+                &credentials,
+            )
+            .unwrap();
+        assert!(manager.catalog_job.as_ref().unwrap().populate);
+        for _ in 0..100 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if manager.collect_catalog_with_credentials(&credentials) {
+                break;
+            }
+        }
+        assert!(server.join().unwrap().starts_with("GET /v1/models"));
+        assert!(
+            manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "retry-real-model")
+        );
+        assert!(manager.current_id.is_none());
+        assert!(manager.document().unwrap().models.default_profile.is_none());
+    }
+
     #[test]
     fn startup_restores_last_success_without_default_but_explicit_and_default_have_priority() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
@@ -1405,6 +2300,7 @@ mod tests {
         let models=crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"cached-after-restart","context_length":131072,"max_output_tokens":8192}]})).unwrap();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         manager.catalog_job = Some(CatalogJob {
+            populate: false,
             service: "strata".to_owned(),
             version: manager.snapshot.version(),
             scope,
@@ -1456,6 +2352,7 @@ mod tests {
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         restarted.catalog_job = Some(CatalogJob {
+            populate: false,
             service: "strata".to_owned(),
             version: restarted.snapshot.version(),
             scope,
@@ -1738,6 +2635,7 @@ mod tests {
                 }
             }
             manager.catalog_job = Some(CatalogJob {
+                populate: false,
                 service: "strata".to_owned(),
                 version,
                 scope: captured,

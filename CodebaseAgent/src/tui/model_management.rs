@@ -42,7 +42,7 @@ enum Page {
 pub(super) struct ManagementState {
     pub view: View,
     selector: Option<super::model_selector::Selector>,
-    configuration: Option<super::service_configuration::Configuration>,
+    configuration: Option<super::provider_configuration::Configuration>,
     selector_return: Option<super::model_selector::Selector>,
     profile_service: Option<String>,
     pending_command: Option<Command>,
@@ -55,6 +55,7 @@ pub(super) struct ManagementState {
     rebase_on_reload: bool,
     help: bool,
     confirmation_scroll: u16,
+    close_pending: bool,
 }
 
 const LABELS: &[&str] = &[
@@ -144,12 +145,13 @@ impl ManagementState {
             rebase_on_reload: false,
             help: false,
             confirmation_scroll: 0,
+            close_pending: false,
         }
     }
 
     pub fn configuration(view: View) -> Self {
         let mut state = Self::new(view.clone());
-        state.configuration = Some(super::service_configuration::Configuration::new(view));
+        state.configuration = Some(super::provider_configuration::Configuration::new(view));
         state
     }
     fn return_selection(&mut self) {
@@ -167,6 +169,9 @@ impl ManagementState {
     pub fn take_command(&mut self) -> Option<Command> {
         self.pending_command.take()
     }
+    pub fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.close_pending)
+    }
     pub fn selection(view: View) -> Self {
         let mut state = Self::new(view.clone());
         state.selector = Some(super::model_selector::Selector::new(view));
@@ -183,6 +188,10 @@ impl ManagementState {
     }
     pub fn receive(&mut self, view: View, result: Result<Effect, String>) {
         self.view = view;
+        if let Some(selector) = &mut self.selector {
+            selector.receive(self.view.clone(), &result);
+            return;
+        }
         if let Some(configuration) = &mut self.configuration {
             if matches!(self.page, Page::Form(_)) {
                 if matches!(&result, Ok(Effect::Saved)) {
@@ -199,7 +208,7 @@ impl ManagementState {
             if !matches!(self.page, Page::Config) {
                 self.pending_command = configuration.receive(self.view.clone(), &result);
                 if configuration.finished(&result) {
-                    self.return_selection();
+                    self.close_pending = true;
                 }
                 return;
             }
@@ -255,11 +264,23 @@ impl ManagementState {
         self.selector
             .as_ref()
             .is_some_and(super::model_selector::Selector::search_focused)
+            || self
+                .configuration
+                .as_ref()
+                .is_some_and(super::provider_configuration::Configuration::search_focused)
     }
 
     pub fn handle_mouse(&mut self, mouse: crossterm::event::MouseEvent) -> Action {
+        if let Some(configuration) = &mut self.configuration {
+            return match configuration.mouse(mouse) {
+                super::service_configuration::Action::Command(command) => Action::Command(command),
+                super::service_configuration::Action::Done => Action::Close,
+                _ => Action::Continue,
+            };
+        }
         match self.selector.as_mut().map(|selector| selector.mouse(mouse)) {
             Some(super::model_selector::Action::Use(choice)) => Action::Select(choice),
+            Some(super::model_selector::Action::Command(command)) => Action::Command(command),
             _ => Action::Continue,
         }
     }
@@ -289,9 +310,10 @@ impl ManagementState {
                 super::model_selector::Action::Close => Action::Close,
                 super::model_selector::Action::Exit => Action::Exit,
                 super::model_selector::Action::Use(choice) => Action::Select(choice),
+                super::model_selector::Action::Command(command) => Action::Command(command),
                 super::model_selector::Action::Configure => {
                     self.selector_return = self.selector.take();
-                    self.configuration = Some(super::service_configuration::Configuration::new(
+                    self.configuration = Some(super::provider_configuration::Configuration::new(
                         self.view.clone(),
                     ));
                     self.page = Page::List;
@@ -1597,15 +1619,15 @@ mod tests {
         view(include_str!("../../config.example.json"))
     }
     #[test]
-    fn configure_is_service_first_and_catalog_completion_requires_real_capacity() {
+    fn configure_is_provider_first_and_catalog_completion_requires_real_capacity() {
         let original = example();
         let mut state = ManagementState::selection(original.clone());
         state.handle_key(key(KeyCode::F(2)));
         assert!(state.configuration.is_some() && state.selector.is_none());
-        state.handle_key(key(KeyCode::Char('a')));
-        for (width, height) in [(100, 30), (24, 18), (24, 7)] {
-            assert!(rendered(&mut state, width, height).contains("接入方式"));
-        }
+        assert!(rendered(&mut state, 100, 30).contains("SDK"));
+        assert!(rendered(&mut state, 100, 30).contains("Custom"));
+        state.handle_key(key(KeyCode::Enter));
+        assert!(rendered(&mut state, 100, 30).contains("API key"));
         state.handle_key(key(KeyCode::Esc));
         state.handle_key(key(KeyCode::Esc));
         assert!(state.selector.is_some());

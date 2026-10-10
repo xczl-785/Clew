@@ -6,21 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `model-access / accepted` |
-| Active | Provider配置入口的分类与精简流程；需求核对中，尚未实施 |
-| Recommended action | 确认SDK密钥保存后的去向，再实施本主题；其他功能调整另选主题 |
+| State | `provider-configuration / awaiting-acceptance` |
+| Active | Provider配置入口的分类与精简流程；实现及技术验证完成 |
+| Recommended action | 验收Provider分类、SDK密钥、Custom默认容量/测试及保存回对话；其他功能调整另选主题 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | SDK密钥保存后返回Provider列表或继续模型目录；不自动执行Deferred |
+| Open decision | 无阻塞设计决定；真实终端体验待用户验收，不自动执行Deferred |
 
 ## Active
 
-用户提出下一主题：`/configure`直接显示SDK与Custom分类的Provider入口，已配置项尾部显示绿色勾选；SDK进入仅API key的弹窗，Custom保留用户命名的接入及精简自定义表单。当前仅核对需求，不提前修改业务流程。各次修改围绕一个明确主题，业务功能与纯呈现调整分别推进；本轮不进行真实API验证。
+当前主题：`/configure`直接显示SDK与Custom分类的Provider入口，已配置项尾部显示绿色勾选；SDK仅API key，Custom精简表单包含协议、模型ID及容量，并提供不保存的草稿连接测试。保存成功直接回对话，不进入目录或选择模型。用户已确认容量留空使用默认，最新上下文为256k(262144)、最大输出4k(4096)，空框显示灰色提示，仅接受纯数字覆盖。SDK后台目录补齐由应用manager负责，已有模型/认证/默认不静默覆盖；完整语义见模型服务契约。各次修改围绕一个明确主题，本轮不修无关业务缺陷、不调用真实云API。
 
-上一主题“弹窗呈现”已按用户要求独立提交为`af9ac95`。其技术验证为TUI测试116通过、0失败、3忽略，格式及差异检查通过；TestBackend覆盖120×40、40×20、22×5六类页面。本轮交互验证独立记录，不把上一主题的通过结果作为本轮证据。
-
-上一主题“即时交互”技术验证为TUI测试122通过、0失败、3忽略，独立核对通过；用户反馈除随后搜索误匹配外其他均正常。即时交互与搜索修复已获用户提交并推送指令。
-
-搜索修复已完成并独立核对：截图场景回归先失败再通过，输入a仅保留deepseek-flash；协议字段不命中、接入名称大小写匹配、清空和可见性规则均有测试。selector测试9通过，TUI测试123通过、0失败、3忽略；格式与差异检查通过。用户已转入下一优化主题。
+技术验证完成：`cargo test --bin codebase-agent --quiet`为214通过、0失败、7忽略；Provider最终聚焦测试11通过、0失败、1视觉导出忽略；格式与差异检查通过。9份TestBackend字符网格覆盖Provider/API key/Custom在120×40、40×20、22×5下的呈现；独立代码与渲染核对通过，稳定证据见模型服务能力MS-005/006/008。未调用真实云API，宿主终端实际体验待验收。
 
 ### 已确认方向与范围
 
@@ -97,6 +93,7 @@ Deferred是带启动条件的候选，不是自动任务队列；具体顺序仍
 
 | 阶段 | 关闭结论与证据 |
 | --- | --- |
+| 模型弹窗呈现、即时交互与搜索字段 | 用户已转入Provider配置主题；独立提交`af9ac95`、`f6a522b`已推送。当前界面回归由cli-views及模型服务能力记录，不把此前技术通过视为新主题验收 |
 | 模型接入、跨重启记忆与启动/布局 | 用户已验收，最后产品提交`7db041e`。当前能力见[模型服务能力](capabilities/model-services.md)，阶段与真实样本见[验收归档](archive/2026-10-10-model-access-closure.md) |
 | 0005 | 实现与逻辑测试完成，整组用户验收通过；配置实现提交 `30ccc0a`，验收关闭提交 `bf1eaee`。证据见 [0005 收束记录](archive/2026-09-29-practice-0005-closure.md) |
 | 0004 | 无界面验收完成；合并的 TUI 验收随 0005 通过，D 仍有条件延期。历史证据见 [0004 收束记录](archive/2026-09-28-practice-0004-closure.md)，联合验收结论见 0005 收束记录 |

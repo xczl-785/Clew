@@ -1,0 +1,1496 @@
+//! Provider setup UI. Drafts and hit regions belong here; persistence and probes do not.
+use super::service_configuration::Action;
+use super::{InputEditor, theme};
+use crate::app_config::{Authentication, ProfileSettings, ServiceBackend, ServiceSettings};
+use crate::model_management::{
+    Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, Effect, ProviderEdit, ServiceEdit, View,
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{
+    layout::Rect,
+    style::Style,
+    text::{Line, Span},
+    widgets::{List, ListItem, ListState, Paragraph},
+};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[derive(Clone)]
+struct Provider {
+    id: Option<String>,
+    label: String,
+    backend: ServiceBackend,
+}
+enum Page {
+    Providers,
+    Form(Box<Form>),
+    Profiles(String),
+    Advanced(super::service_configuration::Configuration),
+}
+pub(super) struct Configuration {
+    view: View,
+    page: Page,
+    query: InputEditor,
+    selected: usize,
+    list: ListState,
+    list_area: Rect,
+    targets: Vec<Option<usize>>,
+    rendered_targets: Vec<Option<usize>>,
+    hover: Option<usize>,
+    draw_area: Rect,
+    status: String,
+    finished: bool,
+    reload_draft: bool,
+}
+struct Form {
+    service_id: Option<String>,
+    profile_id: Option<String>,
+    version: crate::config_store::ConfigVersion,
+    service: ServiceSettings,
+    profile: Option<ProfileSettings>,
+    fields: Vec<InputEditor>,
+    protocol: usize,
+    focus: usize,
+    original: Vec<String>,
+    confirm_shared: bool,
+    discard: bool,
+    revision: u64,
+    regions: Vec<(usize, Rect)>,
+    input_notice: String,
+    hover: Option<usize>,
+}
+impl Configuration {
+    pub fn new(view: View) -> Self {
+        Self {
+            view,
+            page: Page::Providers,
+            query: InputEditor::default(),
+            selected: 0,
+            list: ListState::default(),
+            list_area: Rect::default(),
+            targets: Vec::new(),
+            rendered_targets: Vec::new(),
+            hover: None,
+            draw_area: Rect::default(),
+            status: String::new(),
+            finished: false,
+            reload_draft: false,
+        }
+    }
+    pub fn refresh(&mut self, view: View) {
+        if let Page::Advanced(page) = &mut self.page {
+            page.refresh(view.clone());
+        }
+        self.view = view;
+    }
+    pub fn receive(&mut self, view: View, result: &Result<Effect, String>) -> Option<Command> {
+        if let Page::Advanced(page) = &mut self.page {
+            self.view = view.clone();
+            let command = page.receive(view, result);
+            if page.finished(result) {
+                self.page = Page::Providers;
+            }
+            return command;
+        }
+        self.view = view;
+        if self.reload_draft {
+            self.reload_draft = false;
+            if matches!(result, Ok(Effect::Reloaded))
+                && let Page::Form(form) = &mut self.page
+            {
+                self.status = match form.rebase(&self.view) {
+                    Ok(()) => "已重载，保留修改字段；请复核后保存".to_owned(),
+                    Err(error) => error,
+                };
+            }
+        }
+        match result {
+            Ok(Effect::ProviderSaved) => self.finished = true,
+            Err(error) => {
+                self.status = error.clone();
+                if error.contains("共享")
+                    && let Page::Form(form) = &mut self.page
+                {
+                    form.confirm_shared = true;
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+    pub fn finished(&self, _result: &Result<Effect, String>) -> bool {
+        self.finished
+    }
+    pub fn profile_saved(&mut self, view: View, service: String) {
+        if let Page::Advanced(page) = &mut self.page {
+            page.profile_saved(view.clone(), service);
+        }
+        self.view = view;
+    }
+    pub fn search_focused(&self) -> bool {
+        matches!(self.page, Page::Providers)
+            || matches!(&self.page, Page::Form(form) if form.focus < 7 && form.focus != 4)
+    }
+    fn providers(&self) -> Vec<Provider> {
+        let mut rows = Vec::new();
+        for backend in [
+            ServiceBackend::DeepseekSdk,
+            ServiceBackend::MimoApiSdk,
+            ServiceBackend::MimoTokenPlanSdk,
+        ] {
+            let existing = self
+                .view
+                .document
+                .as_ref()
+                .map(|d| {
+                    d.models
+                        .services
+                        .iter()
+                        .filter(|(_, s)| s.backend == backend)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if existing.is_empty() {
+                rows.push(Provider {
+                    id: None,
+                    label: backend.label().to_owned(),
+                    backend,
+                });
+            } else {
+                for (id, s) in existing {
+                    rows.push(Provider {
+                        id: Some(id.clone()),
+                        label: s
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| backend.label().to_owned()),
+                        backend,
+                    });
+                }
+            }
+        }
+        rows.push(Provider {
+            id: None,
+            label: "custom".to_owned(),
+            backend: ServiceBackend::Custom,
+        });
+        if let Some(d) = &self.view.document {
+            for (id, s) in &d.models.services {
+                if s.backend == ServiceBackend::Custom {
+                    rows.push(Provider {
+                        id: Some(id.clone()),
+                        label: s.display_name.clone().unwrap_or_else(|| id.clone()),
+                        backend: s.backend,
+                    });
+                }
+            }
+        }
+        let query = self.query.text.to_lowercase();
+        rows.into_iter()
+            .filter(|r| r.label.to_lowercase().contains(&query))
+            .collect()
+    }
+    fn profiles(&self, service: &str) -> Vec<(String, String)> {
+        self.view
+            .document
+            .as_ref()
+            .map(|d| {
+                d.models
+                    .profiles
+                    .iter()
+                    .filter(|(_, p)| p.service == service)
+                    .map(|(id, p)| {
+                        (
+                            id.clone(),
+                            p.display_name.clone().unwrap_or_else(|| p.model.clone()),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    fn open(&mut self) {
+        if let Some(row) = self.providers().get(self.selected).cloned() {
+            let profiles = row
+                .id
+                .as_deref()
+                .map(|id| self.profiles(id))
+                .unwrap_or_default();
+            if row.backend == ServiceBackend::Custom && profiles.len() > 1 {
+                self.page = Page::Profiles(row.id.unwrap());
+                self.selected = 0;
+            } else {
+                self.open_form(
+                    row.id,
+                    row.backend,
+                    profiles.first().map(|(id, _)| id.clone()),
+                );
+            }
+            self.status.clear();
+            self.list = ListState::default();
+            self.hover = None;
+        }
+    }
+    fn open_form(&mut self, id: Option<String>, backend: ServiceBackend, profile: Option<String>) {
+        self.page = Page::Form(Box::new(Form::new(
+            &self.view,
+            id,
+            backend,
+            profile,
+            next_revision(),
+        )));
+    }
+    pub fn paste(&mut self, text: &str) {
+        match &mut self.page {
+            Page::Providers => {
+                self.query.insert(&text.replace(['\r', '\n'], ""));
+                self.selected = 0;
+                self.list = ListState::default();
+            }
+            Page::Form(form) => form.paste(text),
+            Page::Advanced(page) => page.paste(text),
+            _ => {}
+        }
+    }
+    pub fn key(&mut self, key: KeyEvent) -> Action {
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('r')
+            && matches!(self.page, Page::Form(_))
+        {
+            self.reload_draft = true;
+            return Action::Command(Command::Reload);
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c'))
+        {
+            if let Page::Form(form) = &mut self.page
+                && form.dirty()
+                && !form.discard
+            {
+                form.discard = true;
+                self.status = "再次Ctrl+Q放弃草稿并退出；其他键继续编辑".to_owned();
+                return Action::Continue;
+            }
+            return Action::Exit;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
+            return Action::Files;
+        }
+        self.hover = None;
+        match &mut self.page {
+            Page::Advanced(page) => {
+                let action = page.key(key);
+                if matches!(action, Action::Done) {
+                    self.page = Page::Providers;
+                    self.selected = 0;
+                    return Action::Continue;
+                }
+                return action;
+            }
+            Page::Providers => match key.code {
+                KeyCode::Esc if !self.query.text.is_empty() => {
+                    self.query.clear();
+                    self.selected = 0;
+                }
+                KeyCode::Esc => return Action::Done,
+                KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+                KeyCode::Down => {
+                    self.selected =
+                        (self.selected + 1).min(self.providers().len().saturating_sub(1))
+                }
+                KeyCode::Enter => self.open(),
+                KeyCode::F(3) => {
+                    self.page = Page::Advanced(super::service_configuration::Configuration::new(
+                        self.view.clone(),
+                    ));
+                }
+                KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.query.insert(&ch.to_string());
+                    self.selected = 0;
+                    self.list = ListState::default();
+                }
+                code => {
+                    self.query.edit_key(code, usize::MAX);
+                    self.selected = 0;
+                }
+            },
+            Page::Profiles(service) => {
+                let service = service.clone();
+                let profiles = self.profiles(&service);
+                match key.code {
+                    KeyCode::Esc => {
+                        self.page = Page::Providers;
+                        self.selected = 0;
+                    }
+                    KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+                    KeyCode::Down => self.selected = (self.selected + 1).min(profiles.len()),
+                    KeyCode::Enter => self.open_form(
+                        Some(service),
+                        ServiceBackend::Custom,
+                        profiles.get(self.selected).map(|(id, _)| id.clone()),
+                    ),
+                    _ => {}
+                }
+            }
+            Page::Form(form) => {
+                if key.code == KeyCode::Esc {
+                    if form.dirty() && !form.discard {
+                        form.discard = true;
+                        self.status = "再次Esc放弃草稿；其他键继续编辑".to_owned();
+                    } else {
+                        self.page = Page::Providers;
+                        self.selected = 0;
+                        self.status.clear();
+                        return Action::Command(Command::CancelActivity);
+                    }
+                    return Action::Continue;
+                }
+                form.discard = false;
+                if key.code == KeyCode::Enter
+                    || (key.modifiers.contains(KeyModifiers::CONTROL)
+                        && key.code == KeyCode::Char('s'))
+                {
+                    if form.focus < 7 && form.custom() && key.code == KeyCode::Enter {
+                        form.focus += 1;
+                        return Action::Continue;
+                    }
+                    match form.edit() {
+                        Ok(edit) => {
+                            return Action::Command(
+                                if form.custom() && form.focus == 7 && key.code == KeyCode::Enter {
+                                    Command::ProbeProvider {
+                                        edit: Box::new(edit),
+                                        revision: form.revision,
+                                    }
+                                } else {
+                                    Command::SaveProvider(Box::new(edit))
+                                },
+                            );
+                        }
+                        Err(error) => self.status = error,
+                    }
+                } else {
+                    form.key(key);
+                }
+            }
+        }
+        Action::Continue
+    }
+    pub fn mouse(&mut self, mouse: MouseEvent) -> Action {
+        if let Page::Form(form) = &mut self.page {
+            if matches!(
+                mouse.kind,
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+            ) && form.custom()
+                && self.draw_area.contains((mouse.column, mouse.row).into())
+            {
+                form.focus = if mouse.kind == MouseEventKind::ScrollDown {
+                    (form.focus + 1).min(8)
+                } else {
+                    form.focus.saturating_sub(1)
+                };
+                return Action::Continue;
+            }
+            if mouse.kind == MouseEventKind::Moved {
+                form.hover = form
+                    .regions
+                    .iter()
+                    .find(|(_, a)| a.contains((mouse.column, mouse.row).into()))
+                    .map(|(index, _)| *index);
+            }
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && let Some((index, _)) = form
+                    .regions
+                    .iter()
+                    .find(|(_, a)| a.contains((mouse.column, mouse.row).into()))
+            {
+                form.focus = *index;
+                if *index >= 7 {
+                    return self.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                }
+            }
+            return Action::Continue;
+        }
+        if !matches!(self.page, Page::Providers) {
+            return Action::Continue;
+        }
+        let inside = self.list_area.contains((mouse.column, mouse.row).into());
+        let target = if inside {
+            self.targets
+                .get(usize::from(mouse.row - self.list_area.y))
+                .copied()
+                .flatten()
+        } else {
+            None
+        };
+        match mouse.kind {
+            MouseEventKind::Moved => self.hover = target,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
+                let height = usize::from(self.list_area.height);
+                if height == 0 || self.rendered_targets.is_empty() {
+                    return Action::Continue;
+                }
+                let maximum = self.rendered_targets.len().saturating_sub(height);
+                let mut offset = if mouse.kind == MouseEventKind::ScrollUp {
+                    self.list.offset().saturating_sub(1)
+                } else {
+                    (self.list.offset() + 1).min(maximum)
+                };
+                if !self.rendered_targets
+                    [offset..(offset + height).min(self.rendered_targets.len())]
+                    .iter()
+                    .any(Option::is_some)
+                {
+                    offset = if mouse.kind == MouseEventKind::ScrollUp {
+                        self.rendered_targets[..offset]
+                            .iter()
+                            .rposition(Option::is_some)
+                            .unwrap_or(offset)
+                    } else {
+                        self.rendered_targets[offset..]
+                            .iter()
+                            .position(Option::is_some)
+                            .map_or(offset, |index| (offset + index).min(maximum))
+                    };
+                }
+                *self.list.offset_mut() = offset;
+                let visible = &self.rendered_targets
+                    [offset..(offset + height).min(self.rendered_targets.len())];
+                if !visible.iter().any(|target| *target == Some(self.selected)) {
+                    if let Some(selected) = if mouse.kind == MouseEventKind::ScrollUp {
+                        visible.iter().rev().find_map(|r| *r)
+                    } else {
+                        visible.iter().find_map(|r| *r)
+                    } {
+                        self.selected = selected;
+                    }
+                }
+                self.targets.clear();
+                self.hover = None;
+            }
+            MouseEventKind::Down(MouseButton::Left) if target.is_some() => {
+                self.selected = target.unwrap();
+                self.open();
+            }
+            _ => {}
+        }
+        Action::Continue
+    }
+    pub fn presentation(&self) -> (&'static str, u16, u16) {
+        match &self.page {
+            Page::Providers => (
+                "配置模型服务",
+                76,
+                (self.providers().len() + 12).clamp(16, 26) as u16,
+            ),
+            Page::Profiles(_) => ("选择要配置的模型", 76, 20),
+            Page::Form(form) if form.custom() => ("自定义模型服务", 88, 28),
+            Page::Form(_) => ("API key", 68, 10),
+            Page::Advanced(page) => {
+                let (_, width, height) = page.presentation();
+                ("高级模型配置", width, height)
+            }
+        }
+    }
+    pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        if let Page::Advanced(page) = &mut self.page {
+            page.draw(frame, area);
+            return;
+        }
+        let footer_height = if area.height >= 4 { 2 } else { 0 };
+        let body = Rect::new(
+            area.x,
+            area.y,
+            area.width,
+            area.height.saturating_sub(footer_height),
+        );
+        let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
+        self.draw_area = body;
+        match &mut self.page {
+            Page::Providers => {
+                let header = Rect::new(
+                    body.x,
+                    body.y,
+                    body.width,
+                    if body.height >= 3 { 2 } else { 0 },
+                );
+                super::model_selector::draw_search_with_hint(
+                    frame,
+                    header,
+                    &self.query,
+                    "输入服务名称…",
+                );
+                let list_area = Rect::new(
+                    body.x,
+                    header.bottom(),
+                    body.width,
+                    body.height.saturating_sub(header.height),
+                );
+                let mut items = Vec::new();
+                let mut targets = Vec::new();
+                let mut group = None;
+                let mut selected = None;
+                for (index, row) in self.providers().iter().enumerate() {
+                    let category = if row.backend == ServiceBackend::Custom {
+                        "Custom"
+                    } else {
+                        "SDK"
+                    };
+                    if group != Some(category) && list_area.height > 1 {
+                        items.push(
+                            ListItem::new(category).style(Style::default().fg(theme::ACCENT)),
+                        );
+                        targets.push(None);
+                        group = Some(category);
+                    }
+                    if index == self.selected {
+                        selected = Some(items.len());
+                    }
+                    items.push(
+                        ListItem::new(Line::from(vec![
+                            Span::raw(format!("  {}", row.label)),
+                            Span::styled(
+                                if row.id.is_some() { "  ✓" } else { "" },
+                                Style::default().fg(theme::SUCCESS),
+                            ),
+                        ]))
+                        .style(if self.hover == Some(index) {
+                            Style::default().bg(theme::SELECTED)
+                        } else {
+                            Style::default()
+                        }),
+                    );
+                    targets.push(Some(index));
+                }
+                if items.is_empty() {
+                    items.push(ListItem::new("没有匹配的服务"));
+                }
+                self.list.select(selected);
+                frame.render_stateful_widget(
+                    List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),
+                    list_area,
+                    &mut self.list,
+                );
+                self.list_area = list_area;
+                self.rendered_targets = targets;
+                self.targets = self
+                    .rendered_targets
+                    .iter()
+                    .copied()
+                    .skip(self.list.offset())
+                    .take(list_area.height as usize)
+                    .collect();
+            }
+            Page::Profiles(service) => {
+                let service = service.clone();
+                let mut labels = self
+                    .profiles(&service)
+                    .into_iter()
+                    .map(|(_, label)| label)
+                    .collect::<Vec<_>>();
+                labels.push("添加模型".to_owned());
+                self.list.select(Some(self.selected));
+                frame.render_stateful_widget(
+                    List::new(labels).highlight_style(Style::default().bg(theme::SELECTED)),
+                    body,
+                    &mut self.list,
+                );
+            }
+            Page::Form(form) => form.draw(frame, body),
+            _ => {}
+        }
+        let status = if let Page::Form(form) = &self.page {
+            if !form.input_notice.is_empty() {
+                form.input_notice.as_str()
+            } else {
+                self.view
+                    .draft_probe
+                    .as_ref()
+                    .filter(|p| p.revision == form.revision)
+                    .map(|p| {
+                        p.result.as_deref().unwrap_or(if p.running {
+                            "正在测试连接…"
+                        } else {
+                            ""
+                        })
+                    })
+                    .unwrap_or(&self.status)
+            }
+        } else {
+            &self.status
+        };
+        let hints = match &self.page {
+            Page::Providers => "↑↓选择 · Enter配置 · F3高级管理 · Ctrl+O文件 · Esc返回",
+            Page::Form(form) if form.custom() => {
+                "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
+            }
+            Page::Form(_) => "Enter提交 · Esc返回",
+            _ => "Enter编辑 · Esc返回",
+        };
+        frame.render_widget(
+            Paragraph::new(format!("{hints}\n{status}")).style(Style::default().fg(theme::MUTED)),
+            footer,
+        );
+    }
+}
+impl Form {
+    fn new(
+        view: &View,
+        id: Option<String>,
+        backend: ServiceBackend,
+        profile_id: Option<String>,
+        revision: u64,
+    ) -> Self {
+        let service = id
+            .as_ref()
+            .and_then(|id| view.document.as_ref()?.models.services.get(id))
+            .cloned()
+            .unwrap_or(ServiceSettings {
+                display_name: Some(backend.label().to_owned()),
+                backend,
+                base_url: String::new(),
+                auth: Authentication::None,
+                extra_body: serde_json::json!({}),
+                reasoning: None,
+            });
+        let profile = profile_id
+            .as_ref()
+            .and_then(|id| view.document.as_ref()?.models.profiles.get(id))
+            .cloned();
+        let mut fields = (0..7).map(|_| InputEditor::default()).collect::<Vec<_>>();
+        if id.is_some() {
+            fields[0] = service
+                .display_name
+                .clone()
+                .unwrap_or_else(|| id.clone().unwrap())
+                .into();
+        }
+        fields[1] = service.base_url.clone().into();
+        let protocol = if profile.as_ref().is_some_and(|p| p.protocol == "responses") {
+            1
+        } else {
+            0
+        };
+        if let Some(p) = &profile {
+            fields[3] = p.model.clone().into();
+            fields[5] = p.context_window_tokens.to_string().into();
+            fields[6] = p.max_output_tokens.to_string().into();
+        }
+        let mut form = Self {
+            service_id: id,
+            profile_id,
+            version: view.version.clone(),
+            service,
+            profile,
+            fields,
+            protocol,
+            focus: if backend == ServiceBackend::Custom {
+                0
+            } else {
+                2
+            },
+            original: Vec::new(),
+            confirm_shared: false,
+            discard: false,
+            revision,
+            regions: Vec::new(),
+            input_notice: String::new(),
+            hover: None,
+        };
+        form.original = form.values();
+        form
+    }
+    fn custom(&self) -> bool {
+        self.service.backend == ServiceBackend::Custom
+    }
+    fn values(&self) -> Vec<String> {
+        let mut values = self
+            .fields
+            .iter()
+            .map(|f| f.text.clone())
+            .collect::<Vec<_>>();
+        values.push(self.protocol.to_string());
+        values
+    }
+    fn dirty(&self) -> bool {
+        self.original != self.values()
+    }
+    fn rebase(&mut self, view: &View) -> Result<(), String> {
+        let document = view.document.as_ref().ok_or("配置未成功读取，草稿保留")?;
+        if let Some(id) = &self.service_id {
+            let service = document
+                .models
+                .services
+                .get(id)
+                .ok_or("接入已删除，草稿保留；请重新添加")?;
+            if service.backend != self.service.backend {
+                return Err("接入类型已变化，草稿保留；请重新打开该接入".to_owned());
+            }
+        }
+        if self
+            .profile_id
+            .as_ref()
+            .is_some_and(|id| !document.models.profiles.contains_key(id))
+        {
+            return Err("模型已删除，草稿保留；请重新添加".to_owned());
+        }
+        let mut latest = Self::new(
+            view,
+            self.service_id.clone(),
+            self.service.backend,
+            self.profile_id.clone(),
+            next_revision(),
+        );
+        for index in 0..self.fields.len() {
+            if self.fields[index].text != self.original[index] {
+                latest.fields[index] = std::mem::take(&mut self.fields[index]);
+            }
+        }
+        if self.protocol.to_string() != *self.original.last().unwrap() {
+            latest.protocol = self.protocol;
+        }
+        latest.focus = self.focus;
+        *self = latest;
+        Ok(())
+    }
+    fn paste(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if self.focus >= 7 || self.focus == 4 {
+            return;
+        }
+        if matches!(self.focus, 5 | 6) {
+            // Reject invalid paste as a whole: silently stripping a minus sign or suffix
+            // would change the value the user actually entered.
+            if !text.bytes().all(|b| b.is_ascii_digit()) {
+                self.input_notice = "容量只接受纯数字（0–9）".to_owned();
+                return;
+            }
+            self.fields[self.focus].insert(text);
+        } else {
+            self.fields[self.focus].insert(&text.replace(['\r', '\n'], ""));
+        }
+        self.input_notice.clear();
+        self.revision = next_revision();
+    }
+    fn key(&mut self, key: KeyEvent) {
+        self.hover = None;
+        let before = self.values();
+        match key.code {
+            KeyCode::Tab | KeyCode::Down if self.custom() => self.focus = (self.focus + 1) % 9,
+            KeyCode::BackTab | KeyCode::Up if self.custom() => self.focus = (self.focus + 8) % 9,
+            KeyCode::Left | KeyCode::Right if self.focus == 4 => self.protocol = 1 - self.protocol,
+            KeyCode::Char(ch)
+                if self.focus < 7
+                    && self.focus != 4
+                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                if !matches!(self.focus, 5 | 6) || ch.is_ascii_digit() {
+                    self.fields[self.focus].insert(&ch.to_string());
+                }
+            }
+            code if self.focus < 7 && self.focus != 4 => {
+                self.fields[self.focus].edit_key(code, usize::MAX)
+            }
+            _ => {}
+        }
+        if before != self.values() {
+            self.input_notice.clear();
+            self.revision = next_revision();
+        }
+    }
+    fn edit(&self) -> Result<ProviderEdit, String> {
+        let mut service = self.service.clone();
+        let secret = (!self.fields[2].text.is_empty()).then(|| self.fields[2].text.clone());
+        if secret.is_some() {
+            service.auth = Authentication::LocalCredential {
+                reference: "pending-new-key".to_owned(),
+            };
+        } else if !self.custom() && matches!(service.auth, Authentication::None) {
+            return Err("请输入API key".to_owned());
+        }
+        // Empty input retains an existing local or environment reference. It never
+        // interprets a variable name as an API key or changes authentication source.
+        let model = if self.custom() {
+            let text = |i: usize| self.fields[i].text.trim().to_owned();
+            if text(0).is_empty() {
+                return Err("请输入接入名称".to_owned());
+            }
+            if text(3).is_empty() {
+                return Err("请输入远端模型ID".to_owned());
+            }
+            if self.service_id.is_none() || self.fields[0].text != self.original[0] {
+                service.display_name = Some(text(0));
+            }
+            service.base_url = text(1);
+            let number = |i: usize, default: u64| -> Result<u64, String> {
+                let raw = &self.fields[i].text;
+                if raw.is_empty() {
+                    return Ok(default);
+                }
+                if !raw.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err("容量只接受纯数字".to_owned());
+                }
+                raw.parse::<u64>().map_err(|_| "容量数值过大".to_owned())
+            };
+            let context = number(5, DEFAULT_CONTEXT_TOKENS)?;
+            let output = number(6, DEFAULT_OUTPUT_TOKENS)?;
+            if output == 0 || context <= output {
+                return Err("上下文长度必须大于最大输出长度，且两者都大于0".to_owned());
+            }
+            let mut profile = self.profile.clone().unwrap_or(ProfileSettings {
+                visible: true,
+                display_name: Some(text(3)),
+                service: String::new(),
+                model: String::new(),
+                protocol: "chat_completions".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+                context_window_tokens: context,
+                max_output_tokens: output,
+                output_reserve_tokens: output,
+                compact_threshold_tokens: threshold(context - output),
+                connect_timeout_seconds: 15,
+                read_timeout_seconds: 300,
+                wait_notice_seconds: 30,
+                request_deadline_seconds: 300,
+            });
+            profile.model = text(3);
+            profile.protocol = if self.protocol == 0 {
+                "chat_completions"
+            } else {
+                "responses"
+            }
+            .to_owned();
+            if profile.context_window_tokens != context || profile.max_output_tokens != output {
+                // Preserve explicit advanced values while they remain valid. Only
+                // adjust dependent budgets that the new basic capacities invalidate.
+                if profile.output_reserve_tokens < output {
+                    profile.output_reserve_tokens = output;
+                }
+                if profile.output_reserve_tokens >= context {
+                    return Err("上下文不足以保留已有输出预留；请从高级管理调整".to_owned());
+                }
+                if profile.compact_threshold_tokens > context - profile.output_reserve_tokens {
+                    profile.compact_threshold_tokens =
+                        threshold(context - profile.output_reserve_tokens);
+                }
+            }
+            profile.context_window_tokens = context;
+            profile.max_output_tokens = output;
+            Some((self.profile_id.clone(), profile))
+        } else {
+            None
+        };
+        Ok(ProviderEdit {
+            service: ServiceEdit {
+                expected_version: self.version.clone(),
+                id: self.service_id.clone(),
+                service,
+                secret,
+                confirm_shared: self.confirm_shared,
+            },
+            model,
+        })
+    }
+    fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        self.regions.clear();
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        if !self.custom() {
+            let input = Rect::new(area.x, area.y, area.width, 1);
+            self.regions.push((2, input));
+            self.draw_input(frame, input, 2, "API key", true);
+            return;
+        }
+        let labels = [
+            "接入名称",
+            "API根地址",
+            "API key（可选）",
+            "远端模型ID",
+            "接口协议",
+            "上下文长度",
+            "最大输出长度",
+        ];
+        // Each field has one label row and one input row. Scrolling follows focus
+        // in small terminals so the active field and cursor remain visible.
+        let logical_focus = if self.focus < 7 {
+            self.focus * 3 + 1
+        } else {
+            21
+        };
+        let offset = logical_focus.saturating_sub(usize::from(area.height).saturating_sub(1));
+        for (index, label) in labels.iter().enumerate() {
+            let line = index * 3;
+            if line >= offset && line - offset < area.height as usize {
+                frame.render_widget(
+                    Paragraph::new(*label).style(Style::default().fg(theme::MUTED)),
+                    Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1),
+                );
+            }
+            let line = line + 1;
+            if line < offset || line - offset >= area.height as usize {
+                continue;
+            }
+            let input = Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1);
+            self.regions.push((index, input));
+            if index == 4 {
+                frame.render_widget(
+                    Paragraph::new(if self.protocol == 0 {
+                        "Chat Completions"
+                    } else {
+                        "Responses"
+                    })
+                    .style(if self.focus == 4 {
+                        Style::default().bg(theme::SELECTED)
+                    } else {
+                        Style::default()
+                    }),
+                    input,
+                );
+            } else {
+                self.draw_input(
+                    frame,
+                    input,
+                    index,
+                    match index {
+                        5 => "默认256k",
+                        6 => "默认4k",
+                        2 => "API key",
+                        _ => "",
+                    },
+                    index == 2,
+                );
+            }
+        }
+        if 21 >= offset && 21 - offset < area.height as usize {
+            let y = area.y + (21 - offset) as u16;
+            let width = area.width.min(16);
+            let test = Rect::new(area.x, y, width, 1);
+            let save = Rect::new(area.x + width, y, area.width.saturating_sub(width), 1);
+            self.regions.extend([(7, test), (8, save)]);
+            frame.render_widget(
+                Paragraph::new("[ 测试连接 ]").style(if self.focus == 7 || self.hover == Some(7) {
+                    Style::default().bg(theme::SELECTED)
+                } else {
+                    Style::default().fg(theme::ACCENT)
+                }),
+                test,
+            );
+            frame.render_widget(
+                Paragraph::new("[ 保存 ]").style(if self.focus == 8 || self.hover == Some(8) {
+                    Style::default().bg(theme::SELECTED)
+                } else {
+                    Style::default().fg(theme::ACCENT)
+                }),
+                save,
+            );
+        }
+    }
+    fn draw_input(
+        &self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        index: usize,
+        placeholder: &str,
+        secret: bool,
+    ) {
+        let field = &self.fields[index];
+        let text = if field.text.is_empty() {
+            placeholder.to_owned()
+        } else if secret {
+            "•".repeat(field.text.chars().count())
+        } else {
+            field.text.clone()
+        };
+        let cursor = if secret {
+            field.text[..field.cursor_byte].chars().count()
+        } else {
+            field.text[..field.cursor_byte].width()
+        };
+        let minimum = cursor.saturating_sub(area.width.saturating_sub(1) as usize);
+        let mut start = 0;
+        let mut byte = 0;
+        if !field.text.is_empty() {
+            for (offset, ch) in text.char_indices() {
+                if start >= minimum {
+                    break;
+                }
+                start += UnicodeWidthChar::width(ch).unwrap_or(0);
+                byte = offset + ch.len_utf8();
+            }
+        }
+        let displayed = &text[byte..];
+        frame.render_widget(
+            Paragraph::new(displayed).style(Style::default().fg(if field.text.is_empty() {
+                theme::MUTED
+            } else {
+                theme::TEXT
+            })),
+            area,
+        );
+        if self.focus == index {
+            frame.set_cursor_position((
+                area.x + (cursor - start).min(area.width.saturating_sub(1) as usize) as u16,
+                area.y,
+            ));
+        }
+    }
+}
+fn threshold(budget: u64) -> u64 {
+    budget / 5 * 4 + budget % 5 * 4 / 5
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn view() -> View {
+        let path = std::env::temp_dir().join(crate::new_runtime_id("provider-ui"));
+        std::fs::write(&path, include_str!("../../config.example.json")).unwrap();
+        let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+        let snapshot = store.load().unwrap();
+        let view = crate::model_management::ModelManagement::new(store, snapshot).view();
+        std::fs::remove_file(path).unwrap();
+        view
+    }
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    fn draw(
+        config: &mut Configuration,
+        width: u16,
+        height: u16,
+    ) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| config.draw(frame, frame.area()))
+            .unwrap();
+        terminal
+    }
+    fn text(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                text.push_str(symbol);
+                x += UnicodeWidthStr::width(symbol).max(1) as u16;
+            }
+            text.push('\n');
+        }
+        text
+    }
+    fn custom() -> Form {
+        let mut form = Form::new(&view(), None, ServiceBackend::Custom, None, next_revision());
+        form.fields[0] = "My provider".to_owned().into();
+        form.fields[1] = "https://example.invalid/v1/".to_owned().into();
+        form.fields[3] = "model-a".to_owned().into();
+        form
+    }
+    #[test]
+    fn custom_capacity_defaults_are_empty_placeholders_and_numbers_override() {
+        let mut form = custom();
+        assert!(form.fields[5].text.is_empty() && form.fields[6].text.is_empty());
+        let edit = form.edit().unwrap();
+        let profile = edit.model.unwrap().1;
+        assert_eq!(
+            (profile.context_window_tokens, profile.max_output_tokens),
+            (262144, 4096)
+        );
+        form.focus = 5;
+        form.paste("65536");
+        assert_eq!(
+            form.edit().unwrap().model.unwrap().1.context_window_tokens,
+            65536
+        );
+        for invalid in ["256k", "-100", "+100", "1.2", " 100", "１００", "10\n"] {
+            let before = form.fields[5].text.clone();
+            form.paste(invalid);
+            assert_eq!(form.fields[5].text, before);
+            assert!(form.input_notice.contains("纯数字"));
+        }
+        let before = form.fields[5].text.clone();
+        form.key(key(KeyCode::Char('k')));
+        assert_eq!(form.fields[5].text, before);
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        let rendered = text(&draw(&mut config, 88, 26));
+        assert!(rendered.contains("默认256k") && rendered.contains("默认4k"));
+    }
+    #[test]
+    fn editing_preserves_existing_capacity_authentication_and_hidden_settings() {
+        let view = view();
+        let (id, profile) = view
+            .document
+            .as_ref()
+            .unwrap()
+            .models
+            .profiles
+            .iter()
+            .next()
+            .unwrap();
+        let form = Form::new(
+            &view,
+            Some(profile.service.clone()),
+            ServiceBackend::Custom,
+            Some(id.clone()),
+            next_revision(),
+        );
+        let edit = form.edit().unwrap();
+        assert_eq!(edit.model.as_ref().unwrap().0.as_ref(), Some(id));
+        assert!(&edit.model.unwrap().1 == profile);
+        assert!(
+            edit.service.service
+                == view.document.as_ref().unwrap().models.services[&profile.service]
+        );
+        assert!(edit.service.secret.is_none());
+    }
+    #[test]
+    fn provider_search_mouse_and_keyboard_select_exact_entries() {
+        let mut config = Configuration::new(view());
+        let mut terminal = draw(&mut config, 76, 20);
+        assert!(text(&terminal).contains("SDK") && text(&terminal).contains("Custom"));
+        config.paste("MiMo");
+        assert_eq!(config.providers().len(), 2);
+        terminal = draw(&mut config, 76, 20);
+        use ratatui::backend::Backend;
+        assert!(terminal.backend_mut().get_cursor_position().unwrap().x < 76);
+        let point = (config.list_area.x, config.list_area.y + 1);
+        let mouse = |kind| MouseEvent {
+            kind,
+            column: point.0,
+            row: point.1,
+            modifiers: KeyModifiers::NONE,
+        };
+        config.mouse(mouse(MouseEventKind::Moved));
+        assert_eq!(config.hover, Some(0));
+        assert!(matches!(config.page, Page::Providers));
+        config.mouse(mouse(MouseEventKind::ScrollDown));
+        assert_eq!(config.selected, 0); // All filtered rows fit; scrolling has no effect.
+        draw(&mut config, 76, 20);
+        config.mouse(mouse(MouseEventKind::Down(MouseButton::Left)));
+        let Page::Form(form) = &config.page else {
+            panic!("click opens key form")
+        };
+        assert!(form.service.backend == ServiceBackend::MimoApiSdk);
+        assert_eq!(form.focus, 2);
+        assert!(text(&draw(&mut config, 68, 6)).contains("API key"));
+    }
+    #[test]
+    fn custom_buttons_dispatch_draft_probe_and_save_with_unique_revisions() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        draw(&mut config, 88, 26);
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        let revision = form.revision;
+        let test = form.regions.iter().find(|(id, _)| *id == 7).unwrap().1;
+        let save = form.regions.iter().find(|(id, _)| *id == 8).unwrap().1;
+        let click = |a: Rect| MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: a.x,
+            row: a.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(
+            matches!(config.mouse(click(test)),Action::Command(Command::ProbeProvider{revision:r,..}) if r==revision)
+        );
+        assert!(matches!(
+            config.mouse(click(save)),
+            Action::Command(Command::SaveProvider(_))
+        ));
+        let Page::Form(form) = &mut config.page else {
+            unreachable!()
+        };
+        form.focus = 0;
+        form.key(key(KeyCode::Char('x')));
+        assert_ne!(form.revision, revision);
+        assert_ne!(custom().revision, revision);
+        config.receive(view(), &Ok(Effect::ProviderSaved));
+        assert!(config.finished(&Ok(Effect::ProviderSaved)));
+    }
+    #[test]
+    fn sdk_form_has_only_masked_key_and_retains_legacy_service_fields() {
+        let mut view = view();
+        let service = view
+            .document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .values_mut()
+            .next()
+            .unwrap();
+        service.backend = ServiceBackend::DeepseekSdk;
+        let id = view
+            .document
+            .as_ref()
+            .unwrap()
+            .models
+            .services
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        let original = view.document.as_ref().unwrap().models.services[&id].clone();
+        let mut form = Form::new(
+            &view,
+            Some(id),
+            ServiceBackend::DeepseekSdk,
+            None,
+            next_revision(),
+        );
+        form.paste("masked-test-key");
+        let edit = form.edit().unwrap();
+        assert_eq!(edit.service.service.base_url, original.base_url);
+        assert_eq!(edit.service.service.extra_body, original.extra_body);
+        assert!(edit.model.is_none());
+        let mut config = Configuration::new(view);
+        config.page = Page::Form(Box::new(form));
+        let rendered = text(&draw(&mut config, 68, 6));
+        assert!(!rendered.contains("masked-test-key") && !rendered.contains("接口协议"));
+    }
+    #[test]
+    fn multiprofile_custom_requires_explicit_target_and_keeps_all_choices() {
+        let mut view = view();
+        let d = view.document.as_mut().unwrap();
+        let template = d.models.profiles.values().next().unwrap().clone();
+        d.models
+            .profiles
+            .insert("other-profile".to_owned(), template.clone());
+        let mut config = Configuration::new(view);
+        let id = template.service;
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|r| r.id.as_ref() == Some(&id))
+            .unwrap();
+        config.open();
+        assert!(matches!(config.page, Page::Profiles(_)));
+        let choices = config.profiles(&id);
+        assert!(choices.len() > 1);
+        config.selected = choices.len();
+        config.key(key(KeyCode::Enter));
+        let Page::Form(form) = config.page else {
+            unreachable!()
+        };
+        assert!(form.profile_id.is_none() && form.fields[3].text.is_empty());
+    }
+    #[test]
+    fn huge_numeric_capacity_never_panics_and_short_forms_keep_cursor_visible() {
+        let mut form = custom();
+        form.focus = 5;
+        form.paste(&u64::MAX.to_string());
+        assert!(form.edit().is_ok());
+        form.fields[5].clear();
+        form.paste("18446744073709551616");
+        assert!(form.edit().is_err());
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        for focus in 0..7 {
+            if focus == 4 {
+                continue;
+            }
+            if let Page::Form(form) = &mut config.page {
+                form.focus = focus;
+            }
+            let mut terminal = draw(&mut config, 22, 3);
+            use ratatui::backend::Backend;
+            let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+            assert!(cursor.x < 22 && cursor.y < 3);
+        }
+    }
+    #[test]
+    fn advanced_navigation_returns_to_provider_list_without_working_selection() {
+        let mut config = Configuration::new(view());
+        config.key(key(KeyCode::F(3)));
+        assert!(matches!(config.page, Page::Advanced(_)));
+        assert!(matches!(config.key(key(KeyCode::Esc)), Action::Continue));
+        assert!(matches!(config.page, Page::Providers));
+    }
+    #[test]
+    fn provider_wheel_moves_viewport_immediately_and_form_background_is_inert() {
+        let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        let template = document.models.services.values().next().unwrap().clone();
+        for i in 0..30 {
+            let mut service = template.clone();
+            service.display_name = Some(format!("Custom {i:02}"));
+            document
+                .models
+                .services
+                .insert(format!("custom-{i}"), service);
+        }
+        let mut config = Configuration::new(view);
+        draw(&mut config, 76, 10);
+        let area = config.list_area;
+        config.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: area.x,
+            row: area.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(config.list.offset(), 1);
+        draw(&mut config, 76, 10);
+        assert_eq!(config.list.offset(), 1);
+        config.page = Page::Form(Box::new(custom()));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        terminal
+            .draw(|frame| config.draw(frame, Rect::new(10, 5, 80, 20)))
+            .unwrap();
+        let wheel = |column, row| MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        config.mouse(wheel(0, 0));
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.focus, 0);
+        config.mouse(wheel(10, 5));
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.focus, 1);
+    }
+    #[test]
+    fn explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings() {
+        let old = view();
+        let (profile_id, profile) = old
+            .document
+            .as_ref()
+            .unwrap()
+            .models
+            .profiles
+            .iter()
+            .next()
+            .unwrap();
+        let id = profile.service.clone();
+        let profile_id = profile_id.clone();
+        let mut config = Configuration::new(old.clone());
+        config.open_form(
+            Some(id.clone()),
+            ServiceBackend::Custom,
+            Some(profile_id.clone()),
+        );
+        if let Page::Form(form) = &mut config.page {
+            form.fields[0] = "Edited name".to_owned().into();
+            form.fields[2] = "ephemeral-key".to_owned().into();
+        }
+        let mut document = old.document.clone().unwrap();
+        document
+            .models
+            .profiles
+            .get_mut(&profile_id)
+            .unwrap()
+            .context_window_tokens = 1048576;
+        document
+            .models
+            .profiles
+            .get_mut(&profile_id)
+            .unwrap()
+            .read_timeout_seconds = 111;
+        let path = std::env::temp_dir().join(crate::new_runtime_id("provider-rebase"));
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+        let snapshot = store.load().unwrap();
+        let newest = crate::model_management::ModelManagement::new(store, snapshot).view();
+        std::fs::remove_file(path).unwrap();
+        assert_ne!(old.version, newest.version);
+        config.refresh(newest.clone());
+        if let Page::Form(form) = &config.page {
+            assert_eq!(form.version, old.version);
+        } else {
+            unreachable!()
+        }
+        config.receive(newest.clone(), &Err("配置版本变化，草稿保留".to_owned()));
+        assert!(matches!(
+            config.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+            Action::Command(Command::Reload)
+        ));
+        config.receive(newest.clone(), &Ok(Effect::Reloaded));
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.version, newest.version);
+        assert_eq!(form.fields[0].text, "Edited name");
+        assert_eq!(form.fields[2].text, "ephemeral-key");
+        assert_eq!(form.fields[5].text, "1048576");
+        assert_eq!(
+            form.edit().unwrap().model.unwrap().1.read_timeout_seconds,
+            111
+        );
+    }
+    #[test]
+    fn configured_check_stays_green_when_selected_and_old_probe_result_is_hidden() {
+        let mut config = Configuration::new(view());
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|p| p.id.is_some())
+            .unwrap();
+        let terminal = draw(&mut config, 76, 20);
+        let check = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .find(|c| c.symbol() == "✓")
+            .unwrap();
+        assert_eq!(check.fg, theme::SUCCESS);
+        let mut form = custom();
+        let revision = form.revision;
+        form.focus = 0;
+        form.key(key(KeyCode::Char('x')));
+        config.page = Page::Form(Box::new(form));
+        config.view.draft_probe = Some(crate::model_management::DraftProbeView {
+            revision,
+            running: false,
+            result: Some("STALE-SUCCESS".to_owned()),
+        });
+        assert!(!text(&draw(&mut config, 88, 26)).contains("STALE-SUCCESS"));
+    }
+    #[test]
+    #[ignore = "exports provider modal TestBackend buffers for reference review"]
+    fn export_provider_renderings() {
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/provider-review");
+        std::fs::create_dir_all(&directory).unwrap();
+        for (width, height) in [(120, 40), (40, 20), (22, 5)] {
+            for page in ["providers", "api-key", "custom"] {
+                let mut config = Configuration::new(view());
+                if page == "api-key" {
+                    config.open_form(None, ServiceBackend::DeepseekSdk, None);
+                }
+                if page == "custom" {
+                    config.page = Page::Form(Box::new(custom()));
+                }
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                        .unwrap();
+                terminal
+                    .draw(|frame| {
+                        let (title, w, h) = config.presentation();
+                        let area = super::super::modal::area(frame.area(), w, h);
+                        let inner = super::super::modal::panel(frame, area, title);
+                        config.draw(frame, inner);
+                    })
+                    .unwrap();
+                std::fs::write(
+                    directory.join(format!("{page}-{width}x{height}.txt")),
+                    text(&terminal),
+                )
+                .unwrap();
+            }
+        }
+    }
+}
