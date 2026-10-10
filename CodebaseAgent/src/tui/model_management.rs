@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
 use serde_json::json;
 
 pub(super) enum Action {
@@ -589,38 +589,42 @@ impl ManagementState {
 
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
         if let Some(selector) = &mut self.selector {
-            selector.draw(frame, frame.area());
+            let (title, width, height) = selector.presentation();
+            let area = super::modal::area(frame.area(), width, height);
+            let inner = super::modal::panel(frame, area, title);
+            selector.draw(frame, inner);
             return;
         }
         if let Some(configuration) = &mut self.configuration
             && matches!(self.page, Page::List)
         {
-            configuration.draw(frame, frame.area());
+            let (title, width, height) = configuration.presentation();
+            let area = super::modal::area(frame.area(), width, height);
+            let inner = super::modal::panel(frame, area, title);
+            configuration.draw(frame, inner);
             return;
         }
-        let screen = frame.area();
-        let area = Rect::new(screen.x, screen.y, screen.width, screen.height);
-        frame.render_widget(Clear, area);
-        let block = Block::default()
-            .title("模型管理 · F1帮助 · 保存/使用/默认独立")
-            .borders(Borders::ALL)
-            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL));
-        let inner = if screen.height <= 7 {
-            frame.render_widget(
-                Paragraph::new("模型管理 F1帮助").style(Style::default().fg(theme::ACCENT)),
-                Rect::new(area.x, area.y, area.width, 1),
-            );
-            Rect::new(
-                area.x,
-                area.y.saturating_add(1),
-                area.width,
-                area.height.saturating_sub(1),
-            )
+        let title = if self.help {
+            "模型管理帮助"
+        } else if self.confirmation.is_some() {
+            "确认操作"
         } else {
-            let inner = block.inner(area);
-            frame.render_widget(block, area);
-            inner
+            match self.page {
+                Page::Form(_) => "模型参数",
+                Page::Config => "配置文件",
+                Page::List => "模型管理",
+            }
         };
+        let area = super::modal::area(
+            frame.area(),
+            94,
+            if matches!(self.page, Page::Form(_)) || self.help {
+                30
+            } else {
+                20
+            },
+        );
+        let inner = super::modal::panel(frame, area, title);
         if inner.height == 0 || inner.width == 0 {
             return;
         }

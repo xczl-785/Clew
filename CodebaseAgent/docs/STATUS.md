@@ -7,14 +7,16 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `model-access / accepted` |
-| Active | 无产品实施切片；模型接入主线与最新启动/布局均已验收 |
-| Recommended action | 选择下一接入切片；建议先细化错误反馈与修复引导，尚未获得实施授权 |
+| Active | 管理界面弹窗呈现；仅调整布局与视觉，业务功能保持既有语义 |
+| Recommended action | 验收弹窗呈现的实际体验；其他功能调整另选主题 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | 具体下一项、目标接入和可观察验收尚待用户选择；不自动执行Deferred |
+| Open decision | 弹窗体验待用户验收；后续业务主题尚待选择，不自动执行Deferred |
 
 ## Active
 
-没有正在推进的产品任务。本轮仅整理文档，不启动接入功能或真实API验证。
+当前切片仅调整`/models`/F4的模型与思考选择，以及`/configure`管理页的弹窗呈现：保留并弱化对话背景、居中布局、统一标题/内边距及宽窄短终端适配。原搜索、按键、配置保存、测试、默认设置、选择应用与返回语义保持；新增搜索/滚轮及已知业务缺陷均不纳入本切片。模型接入主线此前验收仍有效，本轮不进行真实API验证。
+
+技术验证完成：`cargo test --bin codebase-agent tui:: --quiet`为116通过、0失败、3忽略；`cargo fmt -- --check`和`git diff --check`通过。TestBackend已导出120×40、40×20、22×5下六类页面共18份字符网格，独立审查后修正窄页提示挤压状态及极短目录列表不可见问题。真实终端体验待用户验收，不将离线渲染视为整体验收。
 
 ### 已确认方向与范围
 

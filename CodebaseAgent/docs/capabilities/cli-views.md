@@ -144,6 +144,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ### CV-010: Managed conversations remain outside the workspace
 
+模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
+
 在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。

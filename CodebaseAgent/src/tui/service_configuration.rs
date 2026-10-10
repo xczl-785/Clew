@@ -351,6 +351,26 @@ impl Configuration {
         }
         Action::Continue
     }
+    pub fn presentation(&self) -> (&'static str, u16, u16) {
+        match &self.page {
+            Page::Services => (
+                "配置接入",
+                76,
+                self.services().len().saturating_add(9).clamp(12, 24) as u16,
+            ),
+            Page::Contact(contact) => ("接入设置", 88, if contact.advanced { 30 } else { 24 }),
+            Page::Models(id) => (
+                "配置可见模型",
+                94,
+                self.models(id)
+                    .len()
+                    .saturating_mul(3)
+                    .saturating_add(12)
+                    .clamp(16, 30) as u16,
+            ),
+            Page::Delete(_) => ("删除接入", 76, 12),
+        }
+    }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
         let footer = Rect::new(
             area.x,
@@ -372,23 +392,47 @@ impl Configuration {
                 }).collect::<Vec<_>>();
                 self.list.select(Some(self.selected));
                 frame.render_stateful_widget(List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),body,&mut self.list);
-                frame.render_widget(Paragraph::new(format!("配置接入 · a新增 e编辑 Enter模型 r发现 d删除 c文件 Esc选择器\n{}",self.status)).wrap(Wrap {trim:false}),footer);
+                draw_footer(frame, footer, "配置接入 · a新增 e编辑 Enter模型 r发现 d删除 c文件 Esc选择器", "a新增 Enter模型 Esc返", &self.status);
             },
-            Page::Contact(contact)=>{contact.draw(frame,body);frame.render_widget(Paragraph::new(format!("Tab/↑↓字段 ←→选择 Enter/Ctrl+S保存并发现 F6高级 Esc返回\n{}",self.status)).wrap(Wrap {trim:false}),footer);},
+            Page::Contact(contact)=>{contact.draw(frame,body);draw_footer(frame, footer, "Tab/↑↓字段 ←→选择 Enter/Ctrl+S保存并发现 F6高级 Esc返回", "Tab字段 Enter保存 Esc返", &self.status);},
             Page::Models(id)=>{
                 let catalog=self.view.catalogs.get(id);
-                let title=Rect::new(body.x,body.y,body.width,body.height.min(3));
+                let title=Rect::new(body.x,body.y,body.width,body.height.saturating_sub(1).min(3));
                 frame.render_widget(Paragraph::new(format!("{}\n{}\n{}",self.view.document.as_ref().and_then(|document|document.models.services.get(id)).and_then(|service|service.display_name.as_deref()).unwrap_or(id),catalog.map_or("尚未发现；a手动添加".to_owned(),|catalog|format!("{}{}",catalog.source,if catalog.loading {" · 正在获取"}else{""})),catalog.and_then(|catalog|catalog.error.as_deref()).unwrap_or("目录暂缺不删除用户已配模型"))).wrap(Wrap {trim:false}),title);
                 let rows=self.models(id);
-                let items=rows.iter().map(|(model,profile,visible)|{let state=profile.as_ref().and_then(|id|self.view.rows.iter().find(|row|row.id==*id));let checks=state.map_or("未配置，不能测试".to_owned(),|row|format!("{}{}；问答：{}；工具：{}",if row.current{"[当前]"}else{""},if row.default{"[启动默认]"}else{""},row.text_probe.as_deref().unwrap_or("未测试"),row.tool_probe.as_deref().unwrap_or("未测试")));ListItem::new(format!("{} {} · {}{} · 窗口{} / 输出{}\n  来源：{}；{}\n  {}",if *visible{"[✓]"}else{"[ ]"},model.label,model.id,if profile.is_some(){" [已配置]"}else{" [仅发现]"},model.context.map_or("必填".to_owned(),|value|value.to_string()),model.output.map_or("必填".to_owned(),|value|value.to_string()),model.context_source,model.output_source,checks))}).collect::<Vec<_>>();
+                let items=rows.iter().map(|(model,profile,visible)|{let state=profile.as_ref().and_then(|id|self.view.rows.iter().find(|row|row.id==*id));let checks=state.map_or("未配置，不能测试".to_owned(),|row|format!("{}{}；问答：{}；工具：{}",if row.current{"[当前]"}else{""},if row.default{"[启动默认]"}else{""},row.text_probe.as_deref().unwrap_or("未测试"),row.tool_probe.as_deref().unwrap_or("未测试")));let text=format!("{} {} · {}{} · 窗口{} / 输出{}\n  来源：{}；{}\n  {}",if *visible{"[✓]"}else{"[ ]"},model.label,model.id,if profile.is_some(){" [已配置]"}else{" [仅发现]"},model.context.map_or("必填".to_owned(),|value|value.to_string()),model.output.map_or("必填".to_owned(),|value|value.to_string()),model.context_source,model.output_source,checks);ListItem::new(if body.height.saturating_sub(title.height) < 3 { text.lines().next().unwrap_or("").to_owned() } else { text })}).collect::<Vec<_>>();
                 self.list.select(Some(self.selected));
                 frame.render_stateful_widget(List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),Rect::new(body.x,title.bottom(),body.width,body.height.saturating_sub(title.height)),&mut self.list);
-                frame.render_widget(Paragraph::new(format!("Enter/空格可见 · a手动 p参数 r刷新 s启动默认 t/g测试 f保存完成 Esc接入\n{}",self.status)).wrap(Wrap {trim:false}),footer);
+                draw_footer(frame, footer, "Enter/空格可见 · a手动 p参数 r刷新 s启动默认 t/g测试 f保存完成 Esc接入", "Enter选 f完成 Esc返", &self.status);
             },
             Page::Delete(id)=>frame.render_widget(Paragraph::new(format!("删除接入 {id} 及其引用模型？当前模型将停止，默认引用清空，原会话保留。\nEnter确认 · Esc返回")).wrap(Wrap {trim:false}),body),
         }
     }
 }
+fn draw_footer(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    hints: &str,
+    compact: &str,
+    status: &str,
+) {
+    if area.height == 0 {
+        return;
+    }
+    let hint = if area.width >= 74 { hints } else { compact };
+    let text = if area.height >= 2 {
+        format!("{hint}\n{status}")
+    } else if !status.is_empty() {
+        status.to_owned()
+    } else {
+        hint.to_owned()
+    };
+    frame.render_widget(
+        Paragraph::new(text).style(Style::default().fg(theme::MUTED)),
+        area,
+    );
+}
+
 impl Contact {
     fn new(view: &View, id: Option<String>) -> Self {
         let mut form = Self {

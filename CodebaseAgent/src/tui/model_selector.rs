@@ -218,34 +218,69 @@ impl Selector {
         }
         Action::Continue
     }
+    pub fn presentation(&self) -> (&'static str, u16, u16) {
+        match &self.page {
+            Page::Models => {
+                let rows = self.filtered();
+                let groups = rows
+                    .iter()
+                    .map(|row| &row.service_id)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
+                (
+                    "选择工作模型",
+                    80,
+                    (rows.len() + groups + 11).min(26) as u16,
+                )
+            }
+            Page::Thinking { options, .. } => ("选择思考", 80, (options.len() + 10) as u16),
+            Page::Problem { .. } => ("模型选择反馈", 80, 16),
+        }
+    }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
         match &self.page {
             Page::Models => {
-                let header=Rect::new(area.x,area.y,area.width,area.height.min(2));
-                frame.render_widget(Paragraph::new(format!("选择工作模型 · 搜索：{}\n输入筛选 · Enter选择 · F2配置 · Esc返回",self.query.text)).wrap(Wrap { trim:false }),header);
-                let body=Rect::new(area.x,header.bottom(),area.width,area.height.saturating_sub(header.height+1));
-                let rows=self.filtered(); let mut items=Vec::new(); let mut group=None; let mut selected=None;
+                let header = Rect::new(area.x, area.y, area.width, area.height.min(if area.height >= 7 { 2 } else { 1 }));
+                frame.render_widget(Paragraph::new(format!("搜索：{}", if self.query.text.is_empty() { "输入模型或接入名称…" } else { &self.query.text })).style(Style::default().fg(if self.query.text.is_empty() { theme::MUTED } else { theme::TEXT })), header);
+                let footer_height = area.height.saturating_sub(header.height).min(if area.height >= 7 { 3 } else { 1 });
+                let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
+                let rows = self.filtered();
+                let mut items = Vec::new();
+                let mut group = None;
+                let mut selected = None;
+                let mut detail = String::new();
                 for row in rows {
-                    if group.as_ref()!=Some(&row.service_id) {
-                        let same_name=self.view.rows.iter().any(|other|other.service_label==row.service_label&&other.service_id!=row.service_id);
-                        let title=if same_name {format!("{} [{}]",row.service_label,row.service_id)}else{row.service_label.clone()};
-                        items.push(ListItem::new(format!("── {title} ──")));group=Some(row.service_id.clone());
+                    if group.as_ref() != Some(&row.service_id) {
+                        let same_name = self.view.rows.iter().any(|other| other.service_label == row.service_label && other.service_id != row.service_id);
+                        let title = if same_name { format!("{} [{}]", row.service_label, row.service_id) } else { row.service_label.clone() };
+                        items.push(ListItem::new(format!("── {title} ──")).style(Style::default().fg(theme::ACCENT)));
+                        group = Some(row.service_id.clone());
                     }
-                    if Some(&row.id)==self.selected_id.as_ref() { selected=Some(items.len()); }
-                    items.push(ListItem::new(format!("{} {} · {}{}",if row.current {"[当前]"}else{"  "},row.label,row.identity,if row.unavailable.is_some() {" [缺凭据]"}else{""})));
+                    if Some(&row.id) == self.selected_id.as_ref() {
+                        selected = Some(items.len());
+                        detail = row.identity.clone();
+                    }
+                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.unavailable.is_some() { " [缺凭据]" } else if row.current { " [当前]" } else { "" })));
                 }
+                if items.is_empty() { items.push(ListItem::new("没有匹配模型；F2配置接入").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);
-                frame.render_stateful_widget(List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),body,&mut self.list);
-                if area.height>2 { frame.render_widget(Paragraph::new(if self.status.is_empty(){self.view.memory_notice.as_deref().unwrap_or("")}else{self.status.as_str()}).wrap(Wrap { trim:false }),Rect::new(area.x,area.bottom().saturating_sub(1),area.width,1)); }
-            },
-            Page::Thinking { label,options,selected,.. } => {
-                let header=Rect::new(area.x,area.y,area.width,area.height.min(4));
-                frame.render_widget(Paragraph::new(format!("{label}\n选择思考 · Enter使用并回对话 · Esc返回模型")).wrap(Wrap { trim:false }),header);
-                let body=Rect::new(area.x,header.bottom(),area.width,area.height.saturating_sub(header.height));
+                frame.render_stateful_widget(List::new(items).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                let notice = if self.status.is_empty() { self.view.memory_notice.as_deref().unwrap_or("") } else { &self.status };
+                let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
+                let hints = "↑↓选择 · Enter继续 · F2配置 · Esc返回";
+                let footer_text = if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
+                frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
+            }
+            Page::Thinking { label, options, selected, .. } => {
+                let header = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(2).min(3));
+                frame.render_widget(Paragraph::new(label.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(theme::MUTED)), header);
+                let footer_height = area.height.saturating_sub(header.height).min(1);
+                let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
                 self.list.select(Some(*selected));
-                frame.render_stateful_widget(List::new(options.iter().map(|policy|ListItem::new(policy_label(policy))).collect::<Vec<_>>()).highlight_style(Style::default().bg(theme::SELECTED)),body,&mut self.list);
-            },
-            Page::Problem { message,.. } => frame.render_widget(Paragraph::new(format!("无法在当前历史中使用，原工作模型保持。\n{message}\n\nEnter/Esc返回选择 · n明确在新对话使用")).wrap(Wrap { trim:false }),area),
+                frame.render_stateful_widget(List::new(options.iter().map(|policy| ListItem::new(format!("  {}", policy_label(policy)))).collect::<Vec<_>>()).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                frame.render_widget(Paragraph::new(if area.width >= 50 { "↑↓选择 · Enter使用并回对话 · Esc返回模型" } else { "↑↓选择 · Enter使用 · Esc返回" }).style(Style::default().fg(theme::MUTED)), Rect::new(area.x, body.bottom(), area.width, footer_height));
+            }
+            Page::Problem { message, .. } => frame.render_widget(Paragraph::new(format!("无法在当前历史中使用，原工作模型保持。\n{message}\n\nEnter/Esc返回选择 · n明确在新对话使用")).wrap(Wrap { trim: false }), area),
         }
     }
 }

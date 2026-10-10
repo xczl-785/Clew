@@ -46,6 +46,7 @@ mod theme {
 
 mod conversation;
 mod markdown;
+mod modal;
 mod model_management;
 mod model_selector;
 mod service_configuration;
@@ -2672,10 +2673,6 @@ fn help_height(terminal_height: u16) -> u16 {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    if let Some(management) = state.management.as_mut() {
-        management.draw(frame);
-        return;
-    }
     state.input_region = Rect::default();
     state.observation_toggle = Rect::default();
     state.observation_auto = Rect::default();
@@ -2684,6 +2681,10 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         state.update_regions();
         state.scroll_drag = None;
         frame.render_widget(Paragraph::new("Resize terminal (min 12 x 9)"), frame.area());
+        if let Some(management) = state.management.as_mut() {
+            modal::dim(frame);
+            management.draw(frame);
+        }
         return;
     }
     frame.render_widget(
@@ -2718,6 +2719,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     draw_input(frame, sections[3], state);
     draw_help(frame, sections[4], state);
     if let Some(management) = state.management.as_mut() {
+        modal::dim(frame);
         management.draw(frame);
     } else if state.models.is_some() {
         draw_models(frame, state);
@@ -4048,7 +4050,12 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
             );
         }
     }
-    if !state.running && state.focus == Focus::Input && area.width >= 7 && area.height >= 3 {
+    if !state.running
+        && state.management.is_none()
+        && state.focus == Focus::Input
+        && area.width >= 7
+        && area.height >= 3
+    {
         frame.set_cursor_position((
             area.x + 4 + (cursor_column as u16).min(width),
             area.y + 1 + (cursor_row - state.input.viewport_row) as u16,
@@ -4367,6 +4374,172 @@ mod tests {
 
     fn state() -> TuiState {
         TuiState::new(metadata())
+    }
+
+    fn modal_view() -> crate::model_management::View {
+        let path = std::env::temp_dir().join(crate::new_runtime_id("modal-render"));
+        std::fs::write(&path, include_str!("../config.example.json")).unwrap();
+        let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+        let snapshot = store.load().unwrap();
+        let view = crate::model_management::ModelManagement::new(store, snapshot).view();
+        std::fs::remove_file(path).unwrap();
+        view
+    }
+
+    #[test]
+    fn management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes() {
+        for (width, height) in [(120, 40), (40, 20), (22, 5)] {
+            for configure in [false, true] {
+                let mut state = state();
+                state.input = "UNSENT DRAFT".to_owned().into();
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let background = terminal.backend().buffer().clone();
+                state.management = Some(if configure {
+                    super::model_management::ManagementState::configuration(modal_view())
+                } else {
+                    super::model_management::ManagementState::selection(modal_view())
+                });
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let buffer = terminal.backend().buffer();
+                let mut text = String::new();
+                for y in 0..height {
+                    let mut x = 0;
+                    while x < width {
+                        let symbol = buffer[(x, y)].symbol();
+                        text.push_str(symbol);
+                        x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
+                    }
+                }
+                assert!(
+                    text.contains(if configure {
+                        "配置接入"
+                    } else {
+                        "选择工作模型"
+                    }),
+                    "{width}x{height}: {text}"
+                );
+                assert_eq!(state.input.text, "UNSENT DRAFT");
+                if width == 120 {
+                    let mut visible_background = 0;
+                    for y in 0..height {
+                        for x in 0..width {
+                            if x < 20 || x >= 100 {
+                                assert_eq!(buffer[(x, y)].symbol(), background[(x, y)].symbol());
+                                if buffer[(x, y)].symbol() != " " {
+                                    assert_eq!(buffer[(x, y)].fg, super::theme::LINE);
+                                    visible_background += 1;
+                                }
+                            }
+                        }
+                    }
+                    assert!(
+                        visible_background > 0,
+                        "dialog must retain the surrounding conversation shell"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_configuration_catalog_reserves_a_row_for_the_selected_model() {
+        let mut state = state();
+        state.management = Some(super::model_management::ManagementState::configuration(
+            modal_view(),
+        ));
+        state
+            .management
+            .as_mut()
+            .unwrap()
+            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let mut terminal = Terminal::new(TestBackend::new(22, 5)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = (0..22).map(|x| buffer[(x, 2)].symbol()).collect::<String>();
+        assert!(
+            row.contains("deepseek"),
+            "selected model must remain visible: {row}"
+        );
+    }
+
+    #[test]
+    fn narrow_contact_modal_keeps_save_feedback_visible_below_hints() {
+        let mut state = state();
+        state.management = Some(super::model_management::ManagementState::configuration(
+            modal_view(),
+        ));
+        let management = state.management.as_mut().unwrap();
+        management.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>()
+            .replace(' ', "");
+        assert!(
+            text.contains("填写用户可识别的接入名称"),
+            "save feedback must remain visible: {text}"
+        );
+        assert!(text.contains("Enter保存Esc返"));
+    }
+
+    #[test]
+    #[ignore = "exports real modal TestBackend buffers for presentation review"]
+    fn export_modal_text_renderings() {
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tmp/modal-review");
+        std::fs::create_dir_all(&directory).unwrap();
+        for (width, height) in [(120, 40), (40, 20), (22, 5)] {
+            for page in [
+                "models", "thinking", "services", "contact", "catalog", "files",
+            ] {
+                let mut state = state();
+                state.input = "UNSENT DRAFT".to_owned().into();
+                let mut view = modal_view();
+                for row in &mut view.rows {
+                    row.unavailable = None;
+                    row.reasoning_available = true;
+                }
+                state.management = Some(if matches!(page, "models" | "thinking") {
+                    super::model_management::ManagementState::selection(view)
+                } else {
+                    super::model_management::ManagementState::configuration(view)
+                });
+                let management = state.management.as_mut().unwrap();
+                let code = match page {
+                    "thinking" | "catalog" => Some(KeyCode::Enter),
+                    "contact" => Some(KeyCode::Char('a')),
+                    "files" => Some(KeyCode::Char('c')),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    management.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+                }
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let buffer = terminal.backend().buffer();
+                let text = (0..height)
+                    .map(|y| {
+                        let mut row = String::new();
+                        let mut x = 0;
+                        while x < width {
+                            let symbol = buffer[(x, y)].symbol();
+                            row.push_str(symbol);
+                            x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                std::fs::write(directory.join(format!("{page}-{width}x{height}.txt")), text)
+                    .unwrap();
+            }
+        }
     }
 
     #[test]
