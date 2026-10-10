@@ -1,8 +1,8 @@
 # 可配置模型服务：目标架构与工作量评估
 
-本文记录上一轮双协议接入方案。服务管理与入口已由[模型服务管理方案](model-service-management.md)演进；旧DeepSeek包装与兼容参数按用户要求退役，当前操作以模型服务契约和README为准。
+本文为2026-10-07接入评估的历史来源，方案选择及对应实施已结束，仅供追溯。后续管理、思考与交互已演进；旧DeepSeek包装与兼容参数按用户要求退役。当前规则见[模型服务契约](../MODEL_SERVICE_CONTRACT.md)，操作见[人工流程](../model-service-testing.md)，剩余项见[STATUS](../STATUS.md)，验收见[归档](../archive/2026-10-10-model-access-closure.md)。
 
-状态：用户已接受渐进实施方案，当前按Chat接入→模型选择体验→Responses推进，具体实现与验证以STATUS及源码为准。依据：2026-10-07源码、锁定genai 0.6.5、用户提供的Strata接入文档及本地健康检查。用户负责使用体验、需求与最终验收，Agent负责架构、实现与逻辑验证；有影响使用行为的取舍以具体场景沟通，不要求用户复述内部机制。本主题独立于interaction-redesign。
+当时的交付顺序为Chat接入→模型选择体验→Responses，以下“当前”“保留兼容”及工时均描述该评估基线，不是新任务或兼容门禁。依据：2026-10-07源码、锁定genai 0.6.5、用户提供的Strata接入文档及本地健康检查。本主题独立于interaction-redesign。
 
 ## 目标与使用体验
 

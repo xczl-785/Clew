@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-10（无默认恢复last及局部状态布局；全套362通过、5显式忽略，fmt/all-targets Clippy/build通过，独立UI轻核对通过。本轮无云请求；以前真实样本另见人工测试记录）
+- **last_verified**: 2026-10-10（无默认恢复last：全套362通过/5显式忽略；后续单行布局TUI85通过/1视觉导出忽略，fmt/Clippy/build和独立UI核对通过，用户验收。本轮无云请求；以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -87,4 +87,4 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 - Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
-运行步骤及真实联调样本见[人工测试流程](../model-service-testing.md)，进度只看STATUS。
+运行步骤见[人工测试流程](../model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。

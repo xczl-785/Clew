@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-07（代码高亮、事件摘要、命令说明的二进制/相关集成回归及TestBackend渲染；新增实际终端效果待用户验收）
+- **last_verified**: 2026-10-10（托管启动恢复与单行容量布局：362项基线、单行布局TUI85通过/1视觉导出忽略，导出及独立UI核对通过，用户验收；其他独立UI任务的阶段状态仍由其本地入口管理）
 
 ## Entries
 
@@ -128,7 +128,7 @@ Agent回答（含恢复回答）正文使用pulldown-cmark的Markdown投影：�
 
 多行输入超出显示高度时，在卡片底部显示可见行范围及总显示行数；草稿和光标编辑语义不变。会话弹窗分离标题与操作提示，标明当前/不可恢复记录，空列表提供返回提示；工具详情的身份、工具及参数/结果标题使用不同强调，错误结果标题使用错误色。验证：`tables_align_unicode_and_stack_without_losing_values_or_anchors`、`nested_table_keeps_links_and_empty_code_rows_keep_panel_background`、`overflowing_input_reports_visible_rows_without_changing_draft`及既有会话/详情/历史阅读测试。
 
-TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输入容量、自动压缩阈值、容量百分比及 `estimated/hybrid` 来源。压缩生命周期事件只改变展示状态为接近阈值、压缩中、失败或压缩后的新估算；接近或达到阈值时另行说明自动压缩将在阈值执行，并明确 `/new` 创建空白会话。TUI 不访问 History 重新计量，也不拥有压缩决策。
+TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前token、输入容量与百分比，窄屏缩短；F3提供自动压缩阈值、`estimated/hybrid`来源及详细提示。压缩生命周期事件改变接近阈值、压缩中、失败或压缩后新估算的展示状态，`/new`创建空白会话。TUI不访问History重新计量，也不拥有压缩决策。
 
 问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
 
@@ -148,7 +148,7 @@ TUI header 常驻投影最近一次 `ContextTokensMeasured`：当前 token、输
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。容量最顶行、右侧独立模型名称/思考、完整身份F3；`capacity_is_topmost_and_typed_model_reasoning_is_right_without_identity_repetition`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为接入向导与目录补全，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
+无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为接入向导与目录补全，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`

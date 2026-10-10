@@ -35,9 +35,12 @@ CodebaseAgent/
 │  ├─ TURN_CONTROL_CONTRACT.md
 │  ├─ PERSISTENCE_CONTRACT.md
 │  ├─ REPOSITORY_CONTRACT.md
+│  ├─ MODEL_SERVICE_CONTRACT.md
 │  ├─ INTERFACE_CONTRACT.md
 │  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
+│  ├─ model-service-testing.md # 当前接入操作与人工测试
+│  ├─ proposals/           # 已结束的接入评估与外部校准来源
 │  ├─ capabilities/         # 已实现能力及回归证据
 │  ├─ archive/              # 阶段总结、旧计划与验证快照
 │  └─ CODEX_RELATIONSHIP.md
@@ -182,7 +185,7 @@ TUI 操作：
 - Turn 运行中按 `Esc` 请求取消；已提交的结果保留，取消收尾后可继续提问。
 - `Ctrl+C` 退出 TUI；若 Turn 尚未结束，持久 Thread 下次打开时按中断恢复，不伪造已完成取消。
 
-顶部状态区在首次模型请求前显示等待容量测量；之后常驻显示当前 token、可用输入容量、自动压缩阈值、容量百分比、`Estimated/Hybrid` 来源及接近阈值或压缩状态。接近阈值时会说明自动压缩将在阈值执行，并明确 `/new` 会创建空白会话。该区域只显示计数和状态，不展示模型上下文正文。
+顶部只有一行：左侧工程名称、中间容量、右侧观察控件。首次请求前显示未测量，测量后显示当前token、可用输入容量与百分比，窄屏缩短不换行；接近阈值或压缩时使用警戒状态。F3提供压缩阈值、`Estimated/Hybrid`来源与详细提示。这里不展示模型上下文正文，`/new`创建空白会话。
 
 从 `/sessions` 恢复旧会话时，模型使用最近有效 checkpoint 摘要及其后事实重建上下文；没有 checkpoint 时使用完整有效历史。Conversation 显示可滚动的持久时间线，包括旧 Session 消息、checkpoint 分割线和恢复状态；可浏览的旧消息不因此重新进入模型上下文。界面显示模型可见 History 条目数、新 SessionId 和本次恢复动作，Conversation 不显示 checkpoint 摘要正文或工具输出正文。
 

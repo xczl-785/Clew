@@ -4,7 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
-| `model-services` | 单一配置管理SDK专项与自定义模型，支持验证、运行更新及同会话切换 | F4、`--config`、`--profile`、`ProductionModel::sample_with_usage` | `agent-runtime`调度，`cli-views`展示 | [model-services.md](model-services.md) |
+| `model-services` | SDK/Custom共存，独立选择与接入配置、目录补全、思考续接及跨重启记忆 | F4、`/models`、`/configure`、`--config`、`--profile`、`ProductionModel::sample_with_usage` | `agent-runtime`调度，`cli-views`展示 | [model-services.md](model-services.md) |
 | `agent-runtime` | 确定性执行 Model—Tool 循环与批次内有界工具并行，组装并约束供应商无关 ModelRequest，并维护 Call/Output 因果、上下文容量边界、生命周期 Trace 和进程内实时观察投影 | `Agent::run_turn`、`Model::sample`、`Agent::with_run_observer` | 使用 `bounded-repository-access` 执行获准工具；将提交事实交给 `durable-thread-recovery`；由 `cli-views` 展示结果 | [agent-runtime.md](agent-runtime.md) |
 | `bounded-repository-access` | 将所有文件操作约束在绑定仓库内，提供四个有界只读工具及文件发现分页 | `RepositoryBinding::new`、`ToolRegistry::execute` | 由 `agent-runtime` 调度；`durable-thread-recovery` 复用绑定并在恢复时复验 | [bounded-repository-access.md](bounded-repository-access.md) |
 | `durable-thread-recovery` | 将完整 Turn 追加为持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |

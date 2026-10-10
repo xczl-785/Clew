@@ -1,6 +1,6 @@
 # 本地模型接入与人工测试流程
 
-本文记录本地模型使用流程和真实验证；实现状态由[STATUS](STATUS.md)管理，字段见`config.example.json`，协议边界见[模型服务契约](MODEL_SERVICE_CONTRACT.md)。
+本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](STATUS.md)，字段见[`config.example.json`](../config.example.json)，协议边界见[模型服务契约](MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见[验收归档](archive/2026-10-10-model-access-closure.md#真实服务样本原文)。
 
 ## 界面接入任意兼容服务
 
@@ -21,10 +21,6 @@
 资料文件为所选配置旁的`<配置文件>.model-memory.json`，仅存模型资料、偏好和无明文认证的作用域指纹，可删除重建。损坏/写冲突/路径保护会提示，配置和模型仍可用；坏缓存后一次成功选择或发现可重建。不要为人工测试破坏真实配置、凭据或研究Thread；采用独立`--config`文件。问答/工具结果没有新增跨重启保存。
 
 profile文件思考可写`{"mode":"off"}`、`{"mode":"service_default"}`或`{"mode":"enabled","effort":"high"}`，省略仍关闭。DeepSeek实际low/high/max与端点获取来源可见；MiMo仅启停，自定义必须明确方言和effort声明。日常选择不改文件思考或启动默认；思考正文目前用于保存与回传，未独立展示。SDK/自定义实际模式和协议由F3身份核实。
-
-## 2026-10-09 Chat思考技术样本
-
-MiMo Token Plan共3次短生成请求、9.07秒：SDK开启思考的工具往返，以及同方言自定义Chat恢复后续问通过；工具助手的思考状态已持久保存。测试使用隔离会话，用户配置字节保持不变，未修改原凭据或会话。没有MiMo API请求，也没有追加严格391质量样本。DeepSeek测试未取得可用凭据，因此没有发出/models查询；能力来源保留官方声明，不宣称真实元数据获取或DeepSeek生成验收。这些样本不替代终端交互与满窗口质量验收。
 
 ## 清理与准备
 
@@ -109,29 +105,7 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 独立测试结束后退出程序，以日常用户级配置启动（或明确选择原`--config`）；日常配置没有被修改。其余临时配置可保留便于复测；模型权重与原会话均不应删除。
 
-## 已取得的真实服务证据
 
-2026-10-07，使用本机服务、未发送Authorization：
+## 记录新的接入验证
 
-- health：status ok、max_context262144、指定Qwen模型、api_key false。
-- Chat普通请求：reasoning_effort none，max_tokens64，返回391、finish_reason stop、usage，约1.52秒。
-- Chat SSE工具调用：返回read_file、JSON参数path=src/main.rs、调用ID、finish_reason tool_calls、usage及[DONE]，约6.22秒。
-- Responses直接普通请求返回391/status completed/usage，约0.3秒；SSE工具探测返回function_call及response.completed完整output，约3.45秒。
-- 阶段1修复后应用端trace：真实仓库工具闭环完成，包含模型请求、工具入队/执行/结果提交及turn_completed，终态completed。ask样本正确给出main→app::run→config::load，引用src/main.rs:7和src/app.rs:3。
-- 启动级profile来回切换：本地Strata→DeepSeek→本地Strata，三个ask请求均返回391；DeepSeek仅使用本地已有环境配置，临时运行目录中的凭据副本在验证后立即删除，未提交或回显密钥。此证据验证profile路由，不代替TUI菜单交互验证。
-- 阶段2确定性会话回切：同一Thread创建3个Session，12条旧用户/工具/回答事实保留，共享执行runtime完成计数1→2→3；UI测试验证草稿、历史锚点、当前选择no-op/不可用/运行拒绝及fresh计量。118项bin回归、模型专项与宽窄短窗独立复核通过。实际TUI手感仍由用户人工验收。
-
-2026-10-08补充：Responses应用ask返回391；仓库trace通过5次模型请求完成工具闭环，终态completed。同一隔离持久Thread执行Chat→Responses→Chat，后两次回答正确保留`cedar-391`标记、main→app::run→config::load及文件证据，包含旧工具调用/结果历史。全套测试通过（lib39、bin119通过/1忽略及集成测试），Clippy、fmt、编译及独立只读协议复核通过。
-
-直接API探测和应用端验证分别记录；以上等待时间只表示本次样本，未进行256K满窗口质量测试。实际TUI手感由用户人工验收。隔离构建时，将上述manualExe改为`target/model-preview/debug/codebase-agent.exe`。
-
-2026-10-09，使用本机已有MiMo Token Plan凭据进行约7个有界请求，SDK实际经genai MiMo适配器，用户配置字节保持不变：
-
-- 默认API端点首次返回认证失败；核对后明确使用Token Plan原端点，不在产品中自动回退或混用两类凭据。
-- Token Plan SDK普通问答已认证并接收完整响应，但未满足严格“全文等于391”的样本条件；保留该失败，不放宽通过规则。
-- Token Plan SDK工具往返通过；同一隔离fixture Thread执行SDK→原自定义→SDK，三个新Session通过，回切联调约14.90秒。
-- 没有适用的MiMo API凭据，API接入仅采用确定性本机wire验证，不宣称真实API验收。DeepSeek SDK真实云端测试未在此样本范围内。
-
-本轮样本验证SDK传输、工具往返与回切，不证明所有问答样本、满窗口或思考模式质量。真实联调是显式忽略测试，普通测试不会调用云端。
-
-同日用户确认本轮验证通过，包含接入方式首项与初始焦点调整；本轮交互验收关闭。后续接入优化范围见[模型管理方案第12节](proposals/model-service-management.md)，思考开启和满窗口质量未因此标记完成。
+按接入方式、实际端点、模型ID、协议、思考设置分别记录目录字段、问答、工具往返、切换及重启结果；记录失败分类与实际覆盖范围，不记录密钥或思考正文。成功取得目录不等于生成或工具成功。接入专题不以满窗口或压缩质量测试为前置；结束的样本归archive，不继续累积在本操作文档。
