@@ -103,10 +103,14 @@ impl Selector {
     pub fn receive(
         &mut self,
         view: View,
-        result: &Result<crate::model_management::Effect, String>,
+        result: &Result<crate::model_management::Effect, crate::model_management::ManagementError>,
     ) {
         self.refresh(view);
-        self.status = result.as_ref().err().cloned().unwrap_or_default();
+        self.status = result
+            .as_ref()
+            .err()
+            .map(ToString::to_string)
+            .unwrap_or_default();
     }
     fn missing_sdk(&self) -> Option<(String, String)> {
         let document = self.view.document.as_ref()?;
@@ -693,7 +697,13 @@ mod tests {
             matches!(selector.key(key(KeyCode::F(5))),Action::Command(crate::model_management::Command::DiscoverService(service)) if service==id)
         );
         assert!(selector.catalog_notice().unwrap().contains("F5"));
-        selector.receive(view, &Err("目录获取失败".to_owned()));
+        selector.receive(
+            view,
+            &Err(crate::model_management::ManagementError::Failure {
+                kind: crate::model_management::ManagementErrorKind::InvalidConfiguration,
+                message: "目录获取失败".to_owned(),
+            }),
+        );
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
         terminal

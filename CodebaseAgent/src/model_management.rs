@@ -3,7 +3,9 @@
 use crate::app_config::{
     AppConfig, Authentication, ConfigFile, ProfileSettings, ResolvedModel, ServiceSettings,
 };
-use crate::config_store::{ConfigSnapshot, ConfigStore, ConfigVersion};
+use crate::config_store::{
+    ConfigSnapshot, ConfigStore, ConfigStoreError, ConfigStoreErrorKind, ConfigVersion,
+};
 use crate::credentials::{CredentialStore, SystemCredentials};
 use crate::model_capabilities::CapabilityView;
 use crate::model_probe::ProbeKind;
@@ -11,6 +13,70 @@ use crate::model_runtime::ModelSnapshot;
 use codebase_agent::TurnCancellation;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ManagementErrorKind {
+    SharedConfirmation,
+    VersionConflict,
+    InvalidConfiguration,
+    UnreadableConfiguration,
+    CredentialStorage,
+    CredentialPreparation,
+    ConfigurationWrite,
+    WriteProtected,
+    Busy,
+    BackupUnavailable,
+    EditorUnavailable,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ManagementError {
+    SharedConfirmation {
+        affected: Vec<String>,
+    },
+    Failure {
+        kind: ManagementErrorKind,
+        message: String,
+    },
+}
+impl ManagementError {
+    fn failure(kind: ManagementErrorKind, message: impl Into<String>) -> Self {
+        Self::Failure {
+            kind,
+            message: message.into(),
+        }
+    }
+    pub fn kind(&self) -> ManagementErrorKind {
+        match self {
+            Self::SharedConfirmation { .. } => ManagementErrorKind::SharedConfirmation,
+            Self::Failure { kind, .. } => *kind,
+        }
+    }
+}
+impl std::fmt::Display for ManagementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SharedConfirmation { affected } => {
+                write!(f, "共享接入修改影响：{}；请确认后保存", affected.join("、"))
+            }
+            Self::Failure { message, .. } => write!(f, "{message}"),
+        }
+    }
+}
+impl From<ConfigStoreError> for ManagementError {
+    fn from(error: ConfigStoreError) -> Self {
+        let kind = match error.kind {
+            ConfigStoreErrorKind::InvalidConfiguration => ManagementErrorKind::InvalidConfiguration,
+            ConfigStoreErrorKind::Unreadable => ManagementErrorKind::UnreadableConfiguration,
+            ConfigStoreErrorKind::VersionConflict => ManagementErrorKind::VersionConflict,
+            ConfigStoreErrorKind::Busy => ManagementErrorKind::Busy,
+            ConfigStoreErrorKind::WriteProtected => ManagementErrorKind::WriteProtected,
+            ConfigStoreErrorKind::CredentialStorage => ManagementErrorKind::CredentialStorage,
+            ConfigStoreErrorKind::WriteFailed => ManagementErrorKind::ConfigurationWrite,
+            ConfigStoreErrorKind::BackupUnavailable => ManagementErrorKind::BackupUnavailable,
+        };
+        Self::failure(kind, error.to_string())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelChoice {
@@ -372,14 +438,15 @@ impl ModelManagement {
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
-    fn reload_file(&mut self) -> Result<(), String> {
+    fn reload_file(&mut self) -> Result<(), ManagementError> {
         let snapshot = match self.store.load() {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 self.file_error = Some(error.clone());
                 self.snapshot = ConfigSnapshot::unreadable(error.clone());
-                return Err(format!(
-                    "文件读取失败，旧有效设置保留；成功重新加载前禁止提交：{error}"
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::UnreadableConfiguration,
+                    "配置文件无法读取；旧有效设置和草稿保留，成功重新加载前禁止提交",
                 ));
             }
         };
@@ -389,8 +456,11 @@ impl ModelManagement {
         }
         self.snapshot = snapshot;
         self.file_error = error;
-        if let Some(error) = &self.file_error {
-            return Err(format!("文件未接受；旧有效设置保留：{error}"));
+        if self.file_error.is_some() {
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "配置文件内容无效；旧有效设置和草稿保留，请修复后重新加载",
+            ));
         }
         Ok(())
     }
@@ -416,7 +486,7 @@ impl ModelManagement {
                         match credentials.read(reference) {
                             Ok(Some(key)) if !key.trim().is_empty() => None,
                             Ok(_) => Some("缺少本机凭据；编辑服务补充密钥".to_owned()),
-                            Err(error) => Some(error),
+                            Err(_) => Some("本机凭据读取失败；检查系统凭据存储".to_owned()),
                         }
                     }
                 };
@@ -484,7 +554,11 @@ impl ModelManagement {
             document: self.accepted.clone(),
             rows,
             file_error: self.file_error.clone(),
-            write_error: self.store.ensure_writable().err(),
+            write_error: self
+                .store
+                .ensure_writable()
+                .err()
+                .map(|error| error.to_string()),
             current_identity: self.current_identity(),
             current_presentation: self.current_model.as_ref().map(|model| {
                 let mut presentation = model.presentation();
@@ -522,7 +596,7 @@ impl ModelManagement {
         })
     }
 
-    pub fn execute(&mut self, command: Command) -> Result<Effect, String> {
+    pub fn execute(&mut self, command: Command) -> Result<Effect, ManagementError> {
         self.execute_with_credentials(command, &SystemCredentials)
     }
 
@@ -530,7 +604,7 @@ impl ModelManagement {
         &mut self,
         command: Command,
         expected: &ConfigVersion,
-    ) -> Result<Effect, String> {
+    ) -> Result<Effect, ManagementError> {
         if matches!(
             command,
             Command::ProbeProvider { .. } | Command::DiscoverService(_)
@@ -542,7 +616,10 @@ impl ModelManagement {
             Command::Reload | Command::OpenConfig | Command::CancelActivity
         ) && &self.snapshot.version() != expected
         {
-            return Err("配置版本已变化；保留草稿，请重新加载并确认修改".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::VersionConflict,
+                "配置版本已变化；保留草稿，请重新加载并确认修改",
+            ));
         }
         self.execute(command)
     }
@@ -551,7 +628,7 @@ impl ModelManagement {
         &mut self,
         command: Command,
         credentials: &impl CredentialStore,
-    ) -> Result<Effect, String> {
+    ) -> Result<Effect, ManagementError> {
         match command {
             Command::SaveProvider(edit) => {
                 self.cancel_draft_probe();
@@ -583,7 +660,10 @@ impl ModelManagement {
                 self.reload_file()?;
                 self.validate_provider_target(&edit)?;
                 if edit.service.expected_version != self.snapshot.version() {
-                    return Err("配置版本已变化；测试未启动".to_owned());
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::VersionConflict,
+                        "配置版本已变化；测试未启动",
+                    ));
                 }
                 let (mut document, profile_id) = self.provider_draft_document(&edit)?;
                 let service_id = document.models.profiles[&profile_id].service.clone();
@@ -597,10 +677,28 @@ impl ModelManagement {
                             reference: "draft-probe".to_owned(),
                         };
                 }
-                let model =
-                    AppConfig::from_document(&document)?.resolve_model(Some(&profile_id))?;
+                let model = AppConfig::from_document(&document)
+                    .map_err(|_| {
+                        ManagementError::failure(
+                            ManagementErrorKind::InvalidConfiguration,
+                            "配置字段无效；检查协议、地址和容量",
+                        )
+                    })?
+                    .resolve_model(Some(&profile_id))
+                    .map_err(|_| {
+                        ManagementError::failure(
+                            ManagementErrorKind::InvalidConfiguration,
+                            "模型配置无效；检查模型名称和协议",
+                        )
+                    })?;
                 let auth_service = document.models.services[&service_id].clone();
-                let snapshot = ModelSnapshot::prepare_with_credentials(model, &draft_credentials)?;
+                let snapshot = ModelSnapshot::prepare_with_credentials(model, &draft_credentials)
+                    .map_err(|_| {
+                    ManagementError::failure(
+                        ManagementErrorKind::CredentialPreparation,
+                        "测试准备失败；检查认证来源、环境变量或本机凭据，测试未启动",
+                    )
+                })?;
                 let auth = snapshot.config.catalog_target().1.clone();
                 self.cancel_draft_probe();
                 let cancellation = TurnCancellation::new();
@@ -629,11 +727,30 @@ impl ModelManagement {
             Command::DiscoverService(id) => {
                 self.poll();
                 if self.catalog_job.is_some() {
-                    return Err("已有获取/验证；先取消或等待".to_owned());
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::Busy,
+                        "已有获取/验证；先取消或等待",
+                    ));
                 }
-                let document = self.document()?;
-                let service = document.models.services.get(&id).ok_or("接入已移除")?;
-                let scope = crate::model_catalog::CatalogScope::of(service, credentials)?;
+                let document = self.document().map_err(|_| {
+                    ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "配置文件无效；先修复、恢复或明确新建配置",
+                    )
+                })?;
+                let service = document.models.services.get(&id).ok_or_else(|| {
+                    ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "接入已移除；重新加载后再操作",
+                    )
+                })?;
+                let scope =
+                    crate::model_catalog::CatalogScope::of(service, credentials).map_err(|_| {
+                        ManagementError::failure(
+                            ManagementErrorKind::CredentialPreparation,
+                            "目录准备失败；检查接入地址和认证来源，获取未启动",
+                        )
+                    })?;
                 let cancellation = TurnCancellation::new();
                 let token = cancellation.clone();
                 let captured = scope.clone();
@@ -684,10 +801,12 @@ impl ModelManagement {
                 };
                 #[cfg(all(unix, not(target_os = "macos")))]
                 let mut editor = std::process::Command::new("xdg-open");
-                editor
-                    .arg(self.store.path())
-                    .spawn()
-                    .map_err(|_| "无法打开系统编辑器；可按显示位置自行查看")?;
+                editor.arg(self.store.path()).spawn().map_err(|_| {
+                    ManagementError::failure(
+                        ManagementErrorKind::EditorUnavailable,
+                        "无法打开系统编辑器；可按显示位置自行查看",
+                    )
+                })?;
                 Ok(Effect::Opened)
             }
         }
@@ -697,16 +816,27 @@ impl ModelManagement {
         &mut self,
         edit: ServiceEdit,
         credentials: &impl CredentialStore,
-    ) -> Result<String, String> {
+    ) -> Result<String, ManagementError> {
         if edit.expected_version != self.snapshot.version() {
-            return Err("接入表单版本冲突；草稿保留".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::VersionConflict,
+                "接入表单版本冲突；草稿保留",
+            ));
         }
         if edit.secret.is_some()
             && !matches!(edit.service.auth, Authentication::LocalCredential { .. })
         {
-            return Err("密钥输入仅用于本机认证".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "密钥输入仅用于本机认证",
+            ));
         }
-        let mut document = self.document()?;
+        let mut document = self.document().map_err(|_| {
+            ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "配置文件无效；先修复、恢复或明确新建配置",
+            )
+        })?;
         let id = edit
             .id
             .clone()
@@ -719,7 +849,10 @@ impl ModelManagement {
             ) && old.auth == edit.service.auth
                 && edit.secret.is_none()
             {
-                return Err("MiMo API与Token Plan密钥不通用；请明确更换认证或新密钥".to_owned());
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "MiMo API与Token Plan密钥不通用；请明确更换认证或新密钥",
+                ));
             }
             let affected = document
                 .models
@@ -732,10 +865,9 @@ impl ModelManagement {
                 && (old != &edit.service || edit.secret.is_some())
                 && !edit.confirm_shared
             {
-                return Err(format!(
-                    "共享接入修改影响：{}；确认后保存",
-                    affected.join("、")
-                ));
+                return Err(ManagementError::SharedConfirmation {
+                    affected: affected.into_iter().map(str::to_owned).collect(),
+                });
             }
         }
         document
@@ -756,16 +888,27 @@ impl ModelManagement {
         &mut self,
         edit: ModelEdit,
         credentials: &impl CredentialStore,
-    ) -> Result<(), String> {
+    ) -> Result<(), ManagementError> {
         if edit.expected_version != self.snapshot.version() {
-            return Err("表单打开后配置版本已变化；草稿保留，请重新加载并确认修改".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::VersionConflict,
+                "表单打开后配置版本已变化；草稿保留，请重新加载并确认修改",
+            ));
         }
         if edit.secret.is_some()
             && !matches!(edit.service.auth, Authentication::LocalCredential { .. })
         {
-            return Err("密钥输入只适用于本机认证；更换来源后不保存残留密钥".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "密钥输入只适用于本机认证；更换来源后不保存残留密钥",
+            ));
         }
-        let mut document = self.document()?;
+        let mut document = self.document().map_err(|_| {
+            ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "配置文件无效；先修复、恢复或明确新建配置",
+            )
+        })?;
         let service_id = edit
             .service_id
             .clone()
@@ -782,7 +925,10 @@ impl ModelManagement {
             ) && previous.auth == edit.service.auth
                 && edit.secret.is_none()
             {
-                return Err("MiMo API 与 Token Plan 的密钥不通用；草稿保留，请录入新密钥或明确更换认证来源/引用".to_owned());
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "MiMo API 与 Token Plan 的密钥不通用；草稿保留，请录入新密钥或明确更换认证来源/引用",
+                ));
             }
         }
         let affected = document
@@ -799,17 +945,19 @@ impl ModelManagement {
                 || edit.secret.is_some())
             && !edit.confirm_shared
         {
-            return Err(format!(
-                "共享服务修改影响：{}；请确认后保存",
-                affected.join("、")
-            ));
+            return Err(ManagementError::SharedConfirmation {
+                affected: affected.into_iter().map(str::to_owned).collect(),
+            });
         }
         if edit
             .profile_id
             .as_ref()
             .is_some_and(|id| !document.models.profiles.contains_key(id))
         {
-            return Err("编辑模型已被移除；重新加载后再添加".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "编辑模型已被移除；重新加载后再添加",
+            ));
         }
         let mut profile = edit.profile.clone();
         profile.service = service_id.clone();
@@ -988,7 +1136,10 @@ impl ModelManagement {
             .ok_or_else(|| "配置文件无效；先修复、恢复或明确新建配置".to_owned())
     }
     fn save_document(&mut self, document: &ConfigFile) -> Result<(), String> {
-        let saved = self.store.save(&self.snapshot, document)?;
+        let saved = self
+            .store
+            .save(&self.snapshot, document)
+            .map_err(|error| error.to_string())?;
         self.accept(saved);
         Ok(())
     }
@@ -1021,16 +1172,25 @@ impl<C: CredentialStore> CredentialStore for DraftCredentials<'_, C> {
 }
 
 impl ModelManagement {
-    fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), String> {
+    fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), ManagementError> {
         if let Some((Some(profile_id), _)) = &edit.model {
-            let document = self.document()?;
-            let old = document
-                .models
-                .profiles
-                .get(profile_id)
-                .ok_or("编辑模型已移除")?;
+            let document = self.document().map_err(|_| {
+                ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "配置文件无效；先修复、恢复或明确新建配置",
+                )
+            })?;
+            let old = document.models.profiles.get(profile_id).ok_or_else(|| {
+                ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "编辑模型已移除",
+                )
+            })?;
             if edit.service.id.as_deref() != Some(old.service.as_str()) {
-                return Err("模型不属于当前接入；草稿保留".to_owned());
+                return Err(ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    "模型不属于当前接入；草稿保留",
+                ));
             }
         }
         if edit.service.secret.is_some()
@@ -1039,16 +1199,35 @@ impl ModelManagement {
                 Authentication::LocalCredential { .. }
             )
         {
-            return Err("密钥输入仅用于本机认证".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "密钥输入仅用于本机认证",
+            ));
         }
         if edit.model.is_some() != edit.service.service.backend.is_custom() {
-            return Err("Custom必须配置模型；SDK仅配置接入".to_owned());
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "Custom必须配置模型；SDK仅配置接入",
+            ));
         }
         Ok(())
     }
-    fn provider_draft_document(&self, edit: &ProviderEdit) -> Result<(ConfigFile, String), String> {
-        let mut document = self.document()?;
-        let (profile_id, mut profile) = edit.model.clone().ok_or("SDK不提供草稿模型测试")?;
+    fn provider_draft_document(
+        &self,
+        edit: &ProviderEdit,
+    ) -> Result<(ConfigFile, String), ManagementError> {
+        let mut document = self.document().map_err(|_| {
+            ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "配置文件无效；先修复、恢复或明确新建配置",
+            )
+        })?;
+        let (profile_id, mut profile) = edit.model.clone().ok_or_else(|| {
+            ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                "SDK不提供草稿模型测试",
+            )
+        })?;
         let service_id = edit
             .service
             .id
@@ -1107,7 +1286,9 @@ impl ModelManagement {
     ) -> Result<(), String> {
         let document = self.document()?;
         let service = document.models.services.get(id).ok_or("接入已移除")?;
-        let scope = crate::model_catalog::CatalogScope::of(service, credentials)?;
+        let scope = crate::model_catalog::CatalogScope::of(service, credentials).map_err(|_| {
+            "目录准备失败；接入已保存，请检查地址和认证后在/models中重试".to_owned()
+        })?;
         // Configuration saves remain available outside a running TUI / Tokio runtime.
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| "模型目录待获取；在/models中重试")?;
@@ -1209,6 +1390,94 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn invalid_save_and_reload_have_typed_causes_and_preserve_accepted_configuration() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let bytes = fs::read(&fixture.path).unwrap();
+        let mut draft = edit(&manager, "strata");
+        draft.profile.context_window_tokens = 0;
+        let error = manager
+            .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ManagementErrorKind::InvalidConfiguration);
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        fs::write(&fixture.path, b"broken").unwrap();
+        assert_eq!(
+            manager.execute(Command::Reload).err().unwrap().kind(),
+            ManagementErrorKind::InvalidConfiguration
+        );
+        assert!(manager.resolve("strata").is_ok());
+        fs::remove_file(&fixture.path).unwrap();
+        fs::create_dir(&fixture.path).unwrap();
+        assert_eq!(
+            manager.execute(Command::Reload).err().unwrap().kind(),
+            ManagementErrorKind::UnreadableConfiguration
+        );
+        assert!(manager.resolve("strata").is_ok());
+        fs::remove_dir(&fixture.path).unwrap();
+    }
+
+    #[test]
+    fn sdk_save_success_is_separate_from_safe_catalog_preparation_failure() {
+        struct BrokenRead;
+        impl CredentialStore for BrokenRead {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Err("shared raw fake-secret reason".to_owned())
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                Ok("local-reference".to_owned())
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut draft = edit(&manager, "deepseek");
+        draft.secret = Some("fake-secret".to_owned());
+        draft.service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        draft.service.auth = Authentication::LocalCredential {
+            reference: String::new(),
+        };
+        draft.confirm_shared = true;
+        let mut provider = provider_from_model(draft);
+        provider.model = None;
+        assert!(matches!(
+            manager
+                .execute_with_credentials(Command::SaveProvider(Box::new(provider)), &BrokenRead),
+            Ok(Effect::ProviderSaved)
+        ));
+        assert!(
+            manager.accepted.as_ref().unwrap().models.services["deepseek"].auth
+                == Authentication::LocalCredential {
+                    reference: "local-reference".to_owned()
+                }
+        );
+        let view = manager.view_with_credentials(&BrokenRead);
+        assert!(
+            view.catalogs["deepseek"]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("已保存")
+        );
+        assert!(
+            !view.catalogs["deepseek"]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("fake-secret")
+        );
+        assert!(!view.rows.iter().any(|row| {
+            row.unavailable
+                .as_deref()
+                .is_some_and(|text| text.contains("fake-secret"))
+        }));
+        assert!(manager.current_id.is_none());
+    }
     use std::fs;
 
     struct Fixture {
@@ -2423,7 +2692,8 @@ mod tests {
                 )
                 .err()
                 .unwrap()
-                .contains("共享服务")
+                .kind()
+                == ManagementErrorKind::SharedConfirmation
         );
         assert_eq!(credentials.0.borrow().len(), 1);
         let mut draft = edit(&manager, "strata");
@@ -2469,7 +2739,8 @@ mod tests {
                 .execute_with_credentials(Command::SaveProvider(Box::new(provider)), &credentials)
                 .err()
                 .unwrap()
-                .contains("不通用")
+                .kind()
+                == ManagementErrorKind::InvalidConfiguration
         );
         assert_eq!(credentials.0.borrow().len(), 1);
         let mut draft = edit(&manager, "deepseek");
@@ -2508,7 +2779,8 @@ mod tests {
                 .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
                 .err()
                 .unwrap()
-                .contains("版本已变化")
+                .kind()
+                == ManagementErrorKind::VersionConflict
         );
         assert_eq!(fs::read_to_string(&fixture.path).unwrap(), external);
         let mut draft = edit(&manager, "strata");
@@ -2521,7 +2793,8 @@ mod tests {
                 .execute(Command::SaveProvider(Box::new(provider_from_model(draft))))
                 .err()
                 .unwrap()
-                .contains("仅用于本机认证")
+                .kind()
+                == ManagementErrorKind::InvalidConfiguration
         );
         assert_eq!(fs::read_to_string(&fixture.path).unwrap(), external);
     }
@@ -2540,11 +2813,8 @@ mod tests {
         let store = ConfigStore::new(&fixture.path, Some(&fixture.directory)).unwrap();
         let mut manager = ModelManagement::new(store, fixture.management().snapshot.clone());
         assert!(
-            manager
-                .execute(Command::OpenConfig)
-                .err()
-                .unwrap()
-                .contains("bound repository")
+            manager.execute(Command::OpenConfig).err().unwrap().kind()
+                == ManagementErrorKind::WriteProtected
         );
         assert_eq!(
             fs::read_to_string(&fixture.path).unwrap(),

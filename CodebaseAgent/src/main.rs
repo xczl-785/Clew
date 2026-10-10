@@ -835,7 +835,9 @@ fn run_config_command(arguments: &[String]) -> Result<(), String> {
         println!("{}", store.path().display());
         return Ok(());
     }
-    store.restore(&store.load()?)?;
+    store
+        .restore(&store.load()?)
+        .map_err(|error| error.to_string())?;
     println!(
         "application configuration restored: {}",
         store.path().display()

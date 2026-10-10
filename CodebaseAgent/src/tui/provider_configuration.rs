@@ -9,7 +9,8 @@ pub(super) enum Action {
 use super::{InputEditor, theme};
 use crate::app_config::{Authentication, ProfileSettings, ServiceBackend, ServiceSettings};
 use crate::model_management::{
-    Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, Effect, ProviderEdit, ServiceEdit, View,
+    Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, Effect, ManagementError,
+    ManagementErrorKind, ProviderEdit, ServiceEdit, View,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -49,6 +50,10 @@ pub(super) struct Configuration {
     status: String,
     finished: bool,
     reload_draft: bool,
+    failure_revision: Option<u64>,
+    feedback_area: Rect,
+    feedback_scroll: u16,
+    feedback_max_scroll: u16,
 }
 struct Form {
     service_id: Option<String>,
@@ -83,12 +88,16 @@ impl Configuration {
             status: String::new(),
             finished: false,
             reload_draft: false,
+            failure_revision: None,
+            feedback_area: Rect::default(),
+            feedback_scroll: 0,
+            feedback_max_scroll: 0,
         }
     }
     pub fn refresh(&mut self, view: View) {
         self.view = view;
     }
-    pub fn receive(&mut self, view: View, result: &Result<Effect, String>) {
+    pub fn receive(&mut self, view: View, result: &Result<Effect, ManagementError>) {
         self.view = view;
         if self.reload_draft {
             self.reload_draft = false;
@@ -104,8 +113,23 @@ impl Configuration {
         match result {
             Ok(Effect::ProviderSaved) => self.finished = true,
             Err(error) => {
-                self.status = error.clone();
-                if error.contains("共享")
+                self.status = match error {
+                    ManagementError::SharedConfirmation { affected } => format!(
+                        "本次尚未保存；共享接入修改影响 {} 个模型，确认后再次保存：\n{}",
+                        affected.len(),
+                        affected.join("\n")
+                    ),
+                    _ if error.kind() == ManagementErrorKind::VersionConflict => {
+                        format!("{error}；Ctrl+R重新加载，保留修改字段后复核")
+                    }
+                    _ => error.to_string(),
+                };
+                self.feedback_scroll = 0;
+                self.failure_revision = match &self.page {
+                    Page::Form(form) => Some(form.revision),
+                    _ => None,
+                };
+                if matches!(error, ManagementError::SharedConfirmation { .. })
                     && let Page::Form(form) = &mut self.page
                 {
                     form.confirm_shared = true;
@@ -114,7 +138,7 @@ impl Configuration {
             _ => {}
         }
     }
-    pub fn finished(&self, _result: &Result<Effect, String>) -> bool {
+    pub fn finished(&self, _result: &Result<Effect, ManagementError>) -> bool {
         self.finished
     }
     pub fn search_focused(&self) -> bool {
@@ -240,8 +264,29 @@ impl Configuration {
             Page::Form(form) => form.paste(text),
             _ => {}
         }
+        self.clear_modified_failure();
+    }
+    fn clear_modified_failure(&mut self) {
+        if self.failure_revision.is_some()
+            && matches!(&self.page, Page::Form(form) if Some(form.revision) != self.failure_revision)
+        {
+            self.failure_revision = None;
+            self.status.clear();
+            self.feedback_scroll = 0;
+            self.feedback_max_scroll = 0;
+        }
     }
     pub fn key(&mut self, key: KeyEvent) -> Action {
+        if self.feedback_max_scroll > 0 && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
+            self.feedback_scroll = if key.code == KeyCode::PageUp {
+                self.feedback_scroll.saturating_sub(1)
+            } else {
+                self.feedback_scroll
+                    .saturating_add(1)
+                    .min(self.feedback_max_scroll)
+            };
+            return Action::Continue;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && key.code == KeyCode::Char('r')
             && matches!(self.page, Page::Form(_))
@@ -349,9 +394,27 @@ impl Configuration {
                 }
             }
         }
+        self.clear_modified_failure();
         Action::Continue
     }
     pub fn mouse(&mut self, mouse: MouseEvent) -> Action {
+        if self
+            .feedback_area
+            .contains((mouse.column, mouse.row).into())
+            && matches!(
+                mouse.kind,
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+            )
+        {
+            self.feedback_scroll = if mouse.kind == MouseEventKind::ScrollUp {
+                self.feedback_scroll.saturating_sub(1)
+            } else {
+                self.feedback_scroll
+                    .saturating_add(1)
+                    .min(self.feedback_max_scroll)
+            };
+            return Action::Continue;
+        }
         if let Page::Form(form) = &mut self.page {
             if matches!(
                 mouse.kind,
@@ -464,7 +527,13 @@ impl Configuration {
         }
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        let footer_height = if area.height >= 4 { 2 } else { 0 };
+        let status = self.feedback().to_owned();
+        let status_lines = super::wrap_conversation(&status, area.width);
+        let footer_height = if area.height >= 4 {
+            (status_lines.len() + 1).min(usize::from((area.height / 3).max(2))) as u16
+        } else {
+            0
+        };
         let body = Rect::new(
             area.x,
             area.y,
@@ -565,7 +634,51 @@ impl Configuration {
             }
             Page::Form(form) => form.draw(frame, body),
         }
-        let status = if let Page::Form(form) = &self.page {
+        let hints = match &self.page {
+            Page::Providers => "↑↓选择 · Enter配置 · Ctrl+O文件 · Esc返回",
+            Page::Form(form) if form.custom() => {
+                "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
+            }
+            Page::Form(_) => "Enter提交 · Esc返回",
+            _ => "Enter编辑 · Esc返回",
+        };
+        self.feedback_area = Rect::new(
+            footer.x,
+            footer.y.saturating_add(1),
+            footer.width,
+            footer.height.saturating_sub(1),
+        );
+        self.feedback_max_scroll = status_lines
+            .len()
+            .saturating_sub(usize::from(self.feedback_area.height))
+            .min(usize::from(u16::MAX)) as u16;
+        self.feedback_scroll = self.feedback_scroll.min(self.feedback_max_scroll);
+        let hints = if self.feedback_max_scroll > 0 {
+            format!("PgUp/PgDn滚动反馈 · {hints}")
+        } else {
+            hints.to_owned()
+        };
+        let hint_color = if matches!(&self.page, Page::Form(form) if form.custom()) {
+            theme::TEXT
+        } else {
+            theme::MUTED
+        };
+        frame.render_widget(
+            Paragraph::new(hints).style(Style::default().fg(hint_color)),
+            Rect::new(footer.x, footer.y, footer.width, footer.height.min(1)),
+        );
+        frame.render_widget(
+            Paragraph::new(status_lines.join("\n"))
+                .style(Style::default().fg(theme::MUTED))
+                .scroll((self.feedback_scroll, 0)),
+            self.feedback_area,
+        );
+    }
+    fn feedback(&self) -> &str {
+        if let Page::Form(form) = &self.page {
+            if self.failure_revision == Some(form.revision) {
+                return &self.status;
+            }
             if !form.input_notice.is_empty() {
                 form.input_notice.as_str()
             } else {
@@ -584,31 +697,7 @@ impl Configuration {
             }
         } else {
             &self.status
-        };
-        let hints = match &self.page {
-            Page::Providers => "↑↓选择 · Enter配置 · Ctrl+O文件 · Esc返回",
-            Page::Form(form) if form.custom() => {
-                "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
-            }
-            Page::Form(_) => "Enter提交 · Esc返回",
-            _ => "Enter编辑 · Esc返回",
-        };
-        frame.render_widget(
-            Paragraph::new(vec![
-                Line::styled(
-                    hints,
-                    Style::default().fg(
-                        if matches!(&self.page, Page::Form(form) if form.custom()) {
-                            theme::TEXT
-                        } else {
-                            theme::MUTED
-                        },
-                    ),
-                ),
-                Line::styled(status, Style::default().fg(theme::MUTED)),
-            ]),
-            footer,
-        );
+        }
     }
 }
 impl Form {
@@ -847,7 +936,7 @@ impl Form {
                     profile.output_reserve_tokens = output;
                 }
                 if profile.output_reserve_tokens >= context {
-                    return Err("上下文不足以保留已有输出预留；请从高级管理调整".to_owned());
+                    return Err("上下文不足以保留已有输出预留；Ctrl+O打开配置文件调整".to_owned());
                 }
                 if profile.compact_threshold_tokens > context - profile.output_reserve_tokens {
                     profile.compact_threshold_tokens =
@@ -1066,6 +1155,160 @@ mod tests {
         form.fields[1] = "https://example.invalid/v1/".to_owned().into();
         form.fields[3] = "model-a".to_owned().into();
         form
+    }
+    #[test]
+    fn ordinary_shared_word_error_never_grants_shared_confirmation() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        config.receive(
+            view(),
+            &Err(ManagementError::Failure {
+                kind: ManagementErrorKind::InvalidConfiguration,
+                message: "共享目录写入失败".to_owned(),
+            }),
+        );
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert!(!form.confirm_shared);
+        assert!(!form.edit().unwrap().service.confirm_shared);
+        assert!(config.status.contains("共享目录写入失败"));
+    }
+    #[test]
+    fn typed_shared_confirmation_lists_affected_models_without_closing() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        config.receive(
+            view(),
+            &Err(
+                crate::model_management::ManagementError::SharedConfirmation {
+                    affected: vec!["model-a".to_owned(), "model-b".to_owned()],
+                },
+            ),
+        );
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert!(form.edit().unwrap().service.confirm_shared);
+        assert!(!config.finished);
+        let rendered = text(&draw(&mut config, 88, 26));
+        assert!(rendered.contains("model-a") && rendered.contains("model-b"));
+    }
+    #[test]
+    fn configuration_failures_keep_draft_and_give_operation_specific_guidance() {
+        use crate::model_management::{ManagementError, ManagementErrorKind};
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        config.receive(
+            view(),
+            &Err(ManagementError::Failure {
+                kind: ManagementErrorKind::VersionConflict,
+                message: "配置版本变化".to_owned(),
+            }),
+        );
+        assert!(config.status.contains("Ctrl+R"));
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.fields[0].text, "My provider");
+        assert!(!config.finished);
+        for kind in [
+            ManagementErrorKind::InvalidConfiguration,
+            ManagementErrorKind::CredentialStorage,
+            ManagementErrorKind::ConfigurationWrite,
+        ] {
+            config.receive(
+                view(),
+                &Err(ManagementError::Failure {
+                    kind,
+                    message: "失败".to_owned(),
+                }),
+            );
+            assert!(!config.status.contains("Ctrl+R"));
+            assert!(!config.finished);
+        }
+    }
+    #[test]
+    fn shared_feedback_scrolls_all_affected_items_without_moving_form_focus() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        let affected = (0..24).map(|i| format!("affected-model-{i:02}")).collect();
+        config.receive(
+            view(),
+            &Err(ManagementError::SharedConfirmation { affected }),
+        );
+        draw(&mut config, 44, 18);
+        assert!(config.feedback_max_scroll > 0);
+        for _ in 0..100 {
+            config.key(key(KeyCode::PageDown));
+        }
+        assert!(text(&draw(&mut config, 44, 18)).contains("affected-model-23"));
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.focus, 0);
+        let region = config.feedback_area;
+        config.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: region.x,
+            row: region.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(config.feedback_scroll, config.feedback_max_scroll - 1);
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.focus, 0);
+        for (width, height) in [(22, 5), (44, 18), (88, 26)] {
+            let mut terminal = draw(&mut config, width, height);
+            use ratatui::backend::Backend;
+            let cursor = terminal.backend_mut().get_cursor_position().unwrap();
+            assert!(cursor.x < width && cursor.y < height);
+        }
+        config.page = Page::Form(Box::new(Form::new(
+            &view(),
+            None,
+            ServiceBackend::DeepseekSdk,
+            None,
+            next_revision(),
+        )));
+        config.receive(
+            view(),
+            &Err(ManagementError::SharedConfirmation {
+                affected: (0..8).map(|i| format!("sdk-affected-{i}")).collect(),
+            }),
+        );
+        draw(&mut config, 64, 8);
+        for _ in 0..100 {
+            config.key(key(KeyCode::PageDown));
+        }
+        assert!(text(&draw(&mut config, 64, 8)).contains("sdk-affected-7"));
+    }
+    #[test]
+    fn save_failure_overrides_probe_only_until_actual_draft_change() {
+        let mut config = Configuration::new(view());
+        let form = custom();
+        let revision = form.revision;
+        config.page = Page::Form(Box::new(form));
+        let mut latest = view();
+        latest.draft_probe = Some(crate::model_management::DraftProbeView {
+            revision,
+            running: false,
+            result: Some("测试成功".to_owned()),
+        });
+        config.receive(
+            latest,
+            &Err(ManagementError::Failure {
+                kind: ManagementErrorKind::ConfigurationWrite,
+                message: "文件写入失败".to_owned(),
+            }),
+        );
+        assert!(config.feedback().contains("文件写入失败"));
+        config.key(key(KeyCode::Tab));
+        assert!(config.feedback().contains("文件写入失败"));
+        config.paste("edited");
+        assert!(config.status.is_empty());
+        assert!(!config.feedback().contains("测试成功"));
     }
     #[test]
     fn custom_capacity_defaults_are_empty_placeholders_and_numbers_override() {
@@ -1387,7 +1630,13 @@ mod tests {
         } else {
             unreachable!()
         }
-        config.receive(newest.clone(), &Err("配置版本变化，草稿保留".to_owned()));
+        config.receive(
+            newest.clone(),
+            &Err(ManagementError::Failure {
+                kind: ManagementErrorKind::VersionConflict,
+                message: "配置版本变化，草稿保留".to_owned(),
+            }),
+        );
         assert!(matches!(
             config.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
             Action::Command(Command::Reload)

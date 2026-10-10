@@ -7,6 +7,63 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigStoreErrorKind {
+    InvalidConfiguration,
+    Unreadable,
+    VersionConflict,
+    Busy,
+    WriteProtected,
+    CredentialStorage,
+    WriteFailed,
+    BackupUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConfigStoreError {
+    pub kind: ConfigStoreErrorKind,
+    pub cleanup_failed: bool,
+}
+impl ConfigStoreError {
+    fn new(kind: ConfigStoreErrorKind) -> Self {
+        Self {
+            kind,
+            cleanup_failed: false,
+        }
+    }
+}
+impl std::fmt::Display for ConfigStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self.kind {
+            ConfigStoreErrorKind::InvalidConfiguration => {
+                "配置字段无效；检查字段、模型协议及容量，草稿保留"
+            }
+            ConfigStoreErrorKind::Unreadable => "配置文件无法读取；成功重新加载前不能提交或恢复",
+            ConfigStoreErrorKind::VersionConflict => {
+                "配置版本已变化；草稿保留，请重新加载并确认修改"
+            }
+            ConfigStoreErrorKind::Busy => "另一个实例正在保存配置；等待完成后重试",
+            ConfigStoreErrorKind::WriteProtected => {
+                "配置路径受限或无法确认安全写入边界；检查文件位置和符号链接，使用仓库外的配置文件"
+            }
+            ConfigStoreErrorKind::CredentialStorage => {
+                "本机凭据写入失败；检查系统凭据存储，配置未保存，草稿保留"
+            }
+            ConfigStoreErrorKind::WriteFailed => {
+                "配置文件写入失败；检查目录权限和磁盘空间，原配置保留"
+            }
+            ConfigStoreErrorKind::BackupUnavailable => {
+                "没有可恢复的有效备份；检查配置文件或明确新建"
+            }
+        };
+        write!(f, "{message}")?;
+        if self.cleanup_failed {
+            write!(f, "；新凭据清理失败，未引用凭据可能仍留在本机存储")?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ConfigSnapshot {
     version: Option<Vec<u8>>,
@@ -59,7 +116,7 @@ impl ConfigStore {
         &self.path
     }
 
-    pub fn ensure_writable(&self) -> Result<(), String> {
+    pub fn ensure_writable(&self) -> Result<(), ConfigStoreError> {
         self.check_write_boundary()
     }
 
@@ -128,7 +185,8 @@ impl ConfigStore {
         result
     }
     fn check_memory_boundary(&self) -> Result<(), String> {
-        self.check_write_boundary()?;
+        self.check_write_boundary()
+            .map_err(|error| error.to_string())?;
         for suffix in [".model-memory.json", ".model-memory.tmp"] {
             let path = self.auxiliary(suffix);
             let resolved = resolve_path(&path)?;
@@ -162,18 +220,21 @@ impl ConfigStore {
         &self,
         base: &ConfigSnapshot,
         document: &ConfigFile,
-    ) -> Result<ConfigSnapshot, String> {
-        AppConfig::from_document(document)?;
-        let mut bytes =
-            serde_json::to_vec_pretty(document).map_err(|_| "cannot encode application config")?;
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        AppConfig::from_document(document)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
+        let mut bytes = serde_json::to_vec_pretty(document)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
         bytes.push(b'\n');
         self.commit(base, bytes)
     }
 
-    pub fn restore(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, String> {
-        let bytes = read_optional(&self.auxiliary(".bak"))?
-            .ok_or_else(|| "no application config backup is available".to_owned())?;
-        decode(&bytes)?;
+    pub fn restore(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, ConfigStoreError> {
+        let bytes = read_optional(&self.auxiliary(".bak"))
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?
+            .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
+        decode(&bytes)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
         self.commit(base, bytes)
     }
 
@@ -186,13 +247,15 @@ impl ConfigStore {
         service_id: &str,
         secret: &str,
         credentials: &impl CredentialStore,
-    ) -> Result<ConfigSnapshot, String> {
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
         let service = document
             .models
             .services
             .get_mut(service_id)
-            .ok_or_else(|| "unknown service for local credential".to_owned())?;
-        let reference = credentials.create(secret)?;
+            .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
+        let reference = credentials
+            .create(secret)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::CredentialStorage))?;
         service.auth = Authentication::LocalCredential {
             reference: reference.clone(),
         };
@@ -209,7 +272,7 @@ impl ConfigStore {
         PathBuf::from(path)
     }
 
-    fn check_write_boundary(&self) -> Result<(), String> {
+    fn check_write_boundary(&self) -> Result<(), ConfigStoreError> {
         for path in [
             self.path.clone(),
             self.auxiliary(".lock"),
@@ -219,36 +282,37 @@ impl ConfigStore {
             self.auxiliary(".rejected"),
             self.auxiliary(".rejected.tmp"),
         ] {
-            let resolved = resolve_path(&path)?;
+            let resolved = resolve_path(&path)
+                .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteProtected))?;
             if self
                 .repository
                 .as_ref()
                 .is_some_and(|root| resolved.starts_with(root))
             {
-                return Err(
-                    "application config writes inside the bound repository are forbidden"
-                        .to_owned(),
-                );
+                return Err(ConfigStoreError::new(ConfigStoreErrorKind::WriteProtected));
             }
             if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-                return Err(
-                    "application config auxiliary paths cannot be symbolic links".to_owned(),
-                );
+                return Err(ConfigStoreError::new(ConfigStoreErrorKind::WriteProtected));
             }
         }
         Ok(())
     }
 
-    fn commit(&self, base: &ConfigSnapshot, bytes: Vec<u8>) -> Result<ConfigSnapshot, String> {
+    fn commit(
+        &self,
+        base: &ConfigSnapshot,
+        bytes: Vec<u8>,
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
         if !base.readable {
-            return Err("配置上次读取失败；成功重新加载前不能提交或恢复".to_owned());
+            return Err(ConfigStoreError::new(ConfigStoreErrorKind::Unreadable));
         }
         self.check_write_boundary()?; // Reject before creating directories, lock or temporary files.
         let parent = self
             .path
             .parent()
-            .ok_or_else(|| "configuration path needs a parent".to_owned())?;
-        fs::create_dir_all(parent).map_err(|_| "cannot create application config directory")?;
+            .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
+        fs::create_dir_all(parent)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
         self.check_write_boundary()?;
         let lock = OpenOptions::new()
             .read(true)
@@ -256,11 +320,18 @@ impl ConfigStore {
             .create(true)
             .truncate(false)
             .open(self.auxiliary(".lock"))
-            .map_err(|_| "cannot open application config lock")?;
-        lock.try_lock()
-            .map_err(|_| "application config is being saved by another instance")?;
-        if read_optional(&self.path)? != base.version {
-            return Err("application config changed externally; reload before saving".to_owned());
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
+        lock.try_lock().map_err(|error| {
+            ConfigStoreError::new(match error {
+                std::fs::TryLockError::WouldBlock => ConfigStoreErrorKind::Busy,
+                std::fs::TryLockError::Error(_) => ConfigStoreErrorKind::WriteFailed,
+            })
+        })?;
+        if read_optional(&self.path)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::Unreadable))?
+            != base.version
+        {
+            return Err(ConfigStoreError::new(ConfigStoreErrorKind::VersionConflict));
         }
         self.check_write_boundary()?;
         // The lock proves no cooperating save still owns these exact scratch files.
@@ -268,11 +339,12 @@ impl ConfigStore {
             match fs::remove_file(self.auxiliary(suffix)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(_) => return Err("cannot recover application config temporary file".to_owned()),
+                Err(_) => return Err(ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed)),
             }
         }
         let temporary = self.auxiliary(".tmp");
-        write_new_temporary(&temporary, &bytes)?;
+        write_new_temporary(&temporary, &bytes)
+            .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
         let result = (|| {
             if let Some(previous) = &base.version {
                 // Never replace a valid recovery backup with a malformed current file.
@@ -283,21 +355,25 @@ impl ConfigStore {
                 };
                 let backup = self.auxiliary(suffix);
                 let backup_temporary = self.auxiliary(&format!("{suffix}.tmp"));
-                write_new_temporary(&backup_temporary, previous)?;
+                write_new_temporary(&backup_temporary, previous)
+                    .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
                 let replacement = replace_file(&backup_temporary, &backup);
                 if replacement.is_err() {
                     let _ = fs::remove_file(&backup_temporary);
                 }
-                replacement?;
+                replacement
+                    .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
             }
             // External editors do not honor the lock; narrow but cannot eliminate their race.
-            if read_optional(&self.path)? != base.version {
-                return Err(
-                    "application config changed externally; reload before saving".to_owned(),
-                );
+            if read_optional(&self.path)
+                .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::Unreadable))?
+                != base.version
+            {
+                return Err(ConfigStoreError::new(ConfigStoreErrorKind::VersionConflict));
             }
             self.check_write_boundary()?;
             replace_file(&temporary, &self.path)
+                .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
@@ -312,22 +388,19 @@ impl ConfigStore {
 }
 
 fn rollback_credentials(
-    result: Result<ConfigSnapshot, String>,
+    result: Result<ConfigSnapshot, ConfigStoreError>,
     references: &[String],
     credentials: &impl CredentialStore,
-) -> Result<ConfigSnapshot, String> {
+) -> Result<ConfigSnapshot, ConfigStoreError> {
     let mut cleanup_failed = false;
     for reference in references {
         if credentials.delete(reference).is_err() {
             cleanup_failed = true;
         }
     }
-    result.map_err(|error| {
-        if cleanup_failed {
-            format!("{error}; unreferenced local credential cleanup failed")
-        } else {
-            error
-        }
+    result.map_err(|mut error| {
+        error.cleanup_failed = cleanup_failed;
+        error
     })
 }
 
@@ -473,6 +546,108 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
+    #[test]
+    fn commit_failures_have_typed_causes_and_keep_disk_untouched() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let unreadable = ConfigSnapshot::unreadable("secret raw read reason".to_owned());
+        let error = store
+            .save(&unreadable, &ConfigFile::default())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind, ConfigStoreErrorKind::Unreadable);
+        assert!(!error.to_string().contains("secret"));
+        let base = store.load().unwrap();
+        fs::write(store.path(), b"{}").unwrap();
+        let error = store.save(&base, &ConfigFile::default()).err().unwrap();
+        assert_eq!(error.kind, ConfigStoreErrorKind::VersionConflict);
+        assert_eq!(fs::read(store.path()).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn credential_failures_are_safe_and_cleanup_keeps_primary_cause() {
+        struct BrokenCredentials {
+            create_fails: bool,
+        }
+        impl CredentialStore for BrokenCredentials {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                if self.create_fails {
+                    Err("共享 fake-secret raw platform reason".to_owned())
+                } else {
+                    Ok("new-reference".to_owned())
+                }
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                Err("fake-secret cleanup reason".to_owned())
+            }
+        }
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        fs::write(store.path(), include_str!("../config.example.json")).unwrap();
+        let base = store.load().unwrap();
+        let document = base.document.as_ref().unwrap().clone();
+        let error = store
+            .save_with_secret(
+                &base,
+                document.clone(),
+                "deepseek",
+                "fake-secret",
+                &BrokenCredentials { create_fails: true },
+            )
+            .err()
+            .unwrap();
+        assert_eq!(error.kind, ConfigStoreErrorKind::CredentialStorage);
+        assert!(!format!("{error:?} {error}").contains("fake-secret"));
+        assert!(!error.cleanup_failed);
+        fs::write(store.path(), b"{}").unwrap();
+        let error = store
+            .save_with_secret(
+                &base,
+                document,
+                "deepseek",
+                "fake-secret",
+                &BrokenCredentials {
+                    create_fails: false,
+                },
+            )
+            .err()
+            .unwrap();
+        assert_eq!(error.kind, ConfigStoreErrorKind::VersionConflict);
+        assert!(error.cleanup_failed);
+        assert!(!format!("{error:?} {error}").contains("fake-secret"));
+        assert_eq!(fs::read(store.path()).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn recovery_failures_are_backup_errors_and_blocked_write_is_write_failure() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let base = store.load().unwrap();
+        assert_eq!(
+            store.restore(&base).err().unwrap().kind,
+            ConfigStoreErrorKind::BackupUnavailable
+        );
+        fs::write(store.auxiliary(".bak"), b"invalid-backup").unwrap();
+        assert_eq!(
+            store.restore(&base).err().unwrap().kind,
+            ConfigStoreErrorKind::BackupUnavailable
+        );
+        fs::remove_file(store.auxiliary(".bak")).unwrap();
+        fs::create_dir(store.auxiliary(".lock")).unwrap();
+        assert_eq!(
+            store
+                .save(&base, &ConfigFile::default())
+                .err()
+                .unwrap()
+                .kind,
+            ConfigStoreErrorKind::WriteFailed
+        );
+        assert!(!store.path().exists());
+    }
+
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
@@ -571,7 +746,8 @@ mod tests {
                 .save(&unreadable, &ConfigFile::default())
                 .err()
                 .unwrap()
-                .contains("重新加载")
+                .kind
+                == ConfigStoreErrorKind::Unreadable
         );
         assert!(!store.path().exists());
         assert!(!store.auxiliary(".lock").exists());
@@ -631,11 +807,8 @@ mod tests {
         let document = snapshot.document.as_ref().unwrap();
         fs::write(store.path(), b"{\"tools\":{\"parallel_limit\":1}}").unwrap();
         assert!(
-            store
-                .save(&snapshot, document)
-                .err()
-                .unwrap()
-                .contains("changed externally")
+            store.save(&snapshot, document).err().unwrap().kind
+                == ConfigStoreErrorKind::VersionConflict
         );
         let snapshot = store.load().unwrap();
         let lock = OpenOptions::new()
@@ -651,7 +824,8 @@ mod tests {
                 .save(&snapshot, snapshot.document.as_ref().unwrap())
                 .err()
                 .unwrap()
-                .contains("another instance")
+                .kind
+                == ConfigStoreErrorKind::Busy
         );
         drop(lock);
         assert!(!store.auxiliary(".tmp").exists());
@@ -703,7 +877,8 @@ mod tests {
                     .save(&snapshot, snapshot.document.as_ref().unwrap())
                     .err()
                     .unwrap()
-                    .contains("bound repository")
+                    .kind
+                    == ConfigStoreErrorKind::WriteProtected
             );
         }
         assert_eq!(fs::read_dir(repo).unwrap().count(), 0);
@@ -728,8 +903,8 @@ mod tests {
             .save_with_secret(&base, document, "deepseek", "new-fake-secret", &credentials)
             .err()
             .unwrap();
-        assert!(error.contains("changed externally"));
-        assert!(!error.contains("fake-secret"));
+        assert!(error.kind == ConfigStoreErrorKind::VersionConflict);
+        assert!(!error.to_string().contains("fake-secret"));
         assert_eq!(
             credentials.read(&old_ref).unwrap().as_deref(),
             Some("old-fake-secret")
@@ -775,7 +950,8 @@ mod tests {
                 .save(&base, base.document.as_ref().unwrap())
                 .err()
                 .unwrap()
-                .contains("bound repository")
+                .kind
+                == ConfigStoreErrorKind::WriteProtected
         );
         assert_eq!(fs::read_dir(&repo).unwrap().count(), 0);
         let store = fixture.store();
@@ -792,7 +968,8 @@ mod tests {
                 .save(&base, base.document.as_ref().unwrap())
                 .err()
                 .unwrap()
-                .contains("bound repository")
+                .kind
+                == ConfigStoreErrorKind::WriteProtected
         );
         assert_eq!(fs::read(inside).unwrap(), b"unchanged");
         assert!(!store.path().exists());

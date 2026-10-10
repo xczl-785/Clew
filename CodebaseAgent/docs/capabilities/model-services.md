@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-10（接入安全诊断E1/E2：全套397通过/6显式忽略，lib50、bin212；正式构建无警告，格式/差异及独立链路核对通过；末尾提示/目录投影聚焦4通过。实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-10（配置反馈E3：串行全套408通过/6显式忽略，lib50、bin223；正式构建无警告，格式/差异及独立事务/界面核对通过。默认并发恢复fixture遇锁后串行复核通过，未改该测试；实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -72,9 +72,13 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 ### MS-010: 接入操作的安全错误提示
 
-SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI/ask、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器可显示选中已有模型服务的后台目录失败，不增加刷新或配置跳转。配置错误类型/共享确认属于后续E3。
+SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI/ask、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器可显示选中已有模型服务的后台目录失败，不增加刷新或配置跳转。
+
+配置提交/恢复在实际producer生成typed类别，共享确认携带影响项，不由文案猜测。冲突保留草稿并提示Provider的Ctrl+R或文件页的r；凭据存储、落盘、读取、锁和备份问题分别解释。清理失败附加告警保留主要类别；SDK保存和目录失败继续独立。同草稿保存错误优先于旧测试，实际修改后恢复revision过滤；长影响列表页内可滚动。已有确认在修改字段后仍保留的业务规则未变，后续独立修正候选见STATUS。
 
 **Evidence**: `src/model/failure_facts.rs` — 网络安全事实；`src/model/production.rs::tests::sdk_wire_http_facts_preserve_classification_and_do_not_expose_error_bodies`；`tests/model_retry.rs::safe_facts_reach_turn_error_without_changing_trace_or_history`；Custom/Responses wire事实回归；`src/access_diagnostics.rs::tests` — 官方作用域、HTTP歧义、目录404；`src/tui.rs::access_feedback_regression` — 实际实时错误投影；`src/model_probe.rs::tests::draft_http_failure_keeps_status_and_does_not_expose_body_or_guess_model_missing`；`src/model_catalog.rs::tests::catalog_http_failure_preserves_status_and_safe_repair_guidance`；`src/tui/model_selector.rs::tests::existing_service_models_still_expose_catalog_failure_without_unavailable_retry`；`src/main.rs::ask_diagnostic_matches_live_generation_and_ignores_raw_error_text`。
+
+**配置反馈证据**：`config_store::tests::commit_failures_have_typed_causes_and_keep_disk_untouched`、`credential_failures_are_safe_and_cleanup_keeps_primary_cause`、`recovery_failures_are_backup_errors_and_blocked_write_is_write_failure`；`model_management::tests::invalid_save_and_reload_have_typed_causes_and_preserve_accepted_configuration`、`sdk_save_success_is_separate_from_safe_catalog_preparation_failure`；`tui/provider_configuration::tests::ordinary_shared_word_error_never_grants_shared_confirmation`、`typed_shared_confirmation_lists_affected_models_without_closing`、`shared_feedback_scrolls_all_affected_items_without_moving_form_focus`、`save_failure_overrides_probe_only_until_actual_draft_change`；文件页操作提示、确认及既有事务/作用域回归。
 
 ## Impact Surface
 

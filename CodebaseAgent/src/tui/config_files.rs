@@ -1,6 +1,6 @@
 //! File repair subpage; the parent retains the provider draft.
 use super::theme;
-use crate::model_management::{Command, Effect, View};
+use crate::model_management::{Command, Effect, ManagementError, ManagementErrorKind, View};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, style::Style, widgets::Paragraph};
 pub(super) enum Action {
@@ -28,12 +28,16 @@ impl Files {
             status: String::new(),
         }
     }
-    pub fn receive(&mut self, result: &Result<Effect, String>) {
+    pub fn receive(&mut self, result: &Result<Effect, ManagementError>) {
         self.status = match result {
-            Err(error) => error.clone(),
+            Err(error) if error.kind() == ManagementErrorKind::VersionConflict => {
+                format!("{error}；r重新加载后复核")
+            }
+            Err(error) => error.to_string(),
             Ok(Effect::Opened) => "已打开文件；保存后r重新加载".to_owned(),
             Ok(_) => "配置已加载；当前工作模型保持不变".to_owned(),
         };
+        self.scroll = 0;
     }
     pub fn key(&mut self, key: KeyEvent) -> Action {
         if key.modifiers.contains(KeyModifiers::CONTROL)
@@ -116,7 +120,8 @@ impl Files {
                     .to_owned()
             }
             None => format!(
-                "唯一配置文件：\n{}\n\n{}\n{}\n\no打开系统编辑器（保存后r重载）\nr重新加载 · b恢复备份\nn明确新建空配置 · Esc返回\n↑↓/PgUp/PgDn滚动",
+                "{}\n\n唯一配置文件：\n{}\n\n{}\n{}\n\no打开系统编辑器（保存后r重载）\nr重新加载 · b恢复备份\nn明确新建空配置 · Esc返回\n↑↓/PgUp/PgDn滚动",
+                self.status,
                 view.path.display(),
                 view.file_error.as_deref().unwrap_or("文件结构已接受"),
                 view.write_error
@@ -143,8 +148,7 @@ impl Files {
             "o打开 · r重载 · b恢复 · n新建 · Esc返回"
         };
         frame.render_widget(
-            Paragraph::new(format!("{}\n{hint}", self.status))
-                .style(Style::default().fg(theme::TEXT)),
+            Paragraph::new(hint).style(Style::default().fg(theme::TEXT)),
             Rect::new(inner.x, body.bottom(), inner.width, footer_height),
         );
     }
@@ -154,6 +158,23 @@ mod tests {
     use super::*;
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+    #[test]
+    fn file_conflict_uses_file_reload_and_keeps_destructive_confirmation() {
+        let mut files = Files::new();
+        files.key(key(KeyCode::Char('b')));
+        files.receive(&Err(ManagementError::Failure {
+            kind: ManagementErrorKind::VersionConflict,
+            message: "配置版本变化".to_owned(),
+        }));
+        assert!(files.status.contains("r重新加载"));
+        assert!(!files.status.contains("Ctrl+R"));
+        assert!(matches!(files.confirmation, Some(Confirmation::Restore)));
+        files.key(key(KeyCode::Esc));
+        assert!(matches!(
+            files.key(key(KeyCode::Char('r'))),
+            Action::Command(Command::Reload)
+        ));
     }
     #[test]
     fn destructive_file_commands_require_confirmation_and_esc_only_cancels() {

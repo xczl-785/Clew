@@ -6,19 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `access-diagnostics-e1-e2 / complete` |
-| Active | 安全错误事实贯通与当前厂商提示已交付，用户授权提交推送 |
-| Recommended action | 继续错误反馈E3配置结果类型与共享确认，再独立推进模型资料M1/M2 |
+| State | `access-diagnostics-e3 / complete` |
+| Active | E3提交结果类型与反馈边界整理已交付，用户授权全部提交推送 |
+| Recommended action | 下一独立主题为模型资料M1/M2；共享确认草稿范围仍留作单独业务修正 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
 | Open decision | 无阻塞设计问题；未进行真实厂商调用，不将本地fixture当账号实测 |
 
 ## Active
 
-用户已验收模型选择/Provider配置解耦并已提交推送`bf37d02`，随后授权探索并开始推进前两个接入主题。本轮只完成错误反馈E1/E2：SDK、Custom Chat/Responses的安全HTTP/transport事实贯通ModelError到实时TurnError，正式TUI/ask、Custom草稿和目录使用统一操作提示。精确官方SDK作用域采用当前厂商语义，Custom及覆盖地址保守；目录失败保留资料，已有模型的选中服务也能看到后台错误。诊断不解析、保存或透传错误body/message及未知code，不改变重试、取消、期限、391标准、History/Trace或配置事务。
+E1/E2已提交推送`0d52213`，调研方案已提交`172021d`；用户要求继续。本轮只整理E3：提交producer返回可信类别，共享确认不由字符串触发；版本冲突、字段校验、凭据存储、配置写入与文件修复分开提示。保存失败反馈不得被旧probe遮蔽，长影响列表需可阅读；保留原事务顺序、锁/版本/回滚及下一次保存确认行为，不新增页面或自动配置跳转。
 
-探索依据分别归[接入诊断方案](proposals/model-access-diagnostics.md)及[模型资料方案](proposals/model-catalog-enrichment.md)，已落地E1/E2规则与证据归对应契约/能力文档。E3配置结果类型与共享确认仍未实施；M1适用性、M2上限/预算、M3刷新与M4字段冲突继续作为后续独立切片。当前不混入资料补全、真实厂商验证、协议扩展、重试调整或满窗口质量。
+探索依据分别归[接入诊断方案](proposals/model-access-diagnostics.md)及[模型资料方案](proposals/model-catalog-enrichment.md)，已落地规则与证据归对应契约/能力文档。M1适用性、M2上限/预算、M3刷新与M4字段冲突继续作为后续独立切片。当前不混入资料补全、真实厂商验证、协议扩展、重试调整或满窗口质量。
 
-技术验证：`cargo test --locked --quiet`全套397通过、0失败、6忽略（lib50、bin212），正式构建无警告，格式和差异检查通过。独立审查事实→Agent→实时提示、官方作用域、草稿冻结及目录保留链路；末尾提示措辞和已有服务目录投影聚焦4项通过。测试覆盖SDK HTTP矩阵、Custom/Responses、transport脱敏、实际Agent事实/Trace/History、TUI、ask、草稿和目录本地wire。没有真实云API调用，用户已授权将前轮调研和本轮实现分主题提交推送。
+E3验证：`cargo test --locked --quiet -- --test-threads=1`全套408通过、0失败、6忽略（lib50、bin223），正式构建无警告，格式/差异检查通过。默认并发全套中未修改的恢复fixture曾出现ThreadAlreadyActive，串行复核通过；不修改无关恢复测试。配置producer/rollback、安全消息、共享文案误判、页内滚动、错误遮蔽、文件操作指引和保存/发现分离有回归；独立代码核对通过。用户已授权将E3全部提交推送，没有真实云API调用。
 
 用户终端反馈后的独立呈现调整：Custom字段标题、测试/保存按钮和快捷键提示使用白色正文；输入占位与默认容量提示保留灰色。仅调整颜色，Provider聚焦回归11通过、1忽略。
 
@@ -47,6 +47,10 @@ Deferred是带启动条件的候选，不是自动任务队列；具体顺序仍
 | 有明确接入需要时 | 扩展思考协议或厂商 | 当前DeepSeek/MiMo兼容Chat可用，Responses仍关闭；签名、加密状态及独立预算未实现 | 新接口状态能保存、恢复、回传后才开放选项，不因SDK枚举存在即宣称支持 |
 
 最近使用排序、收藏属于可选体验增强，不是已批准未完成项。长上下文及压缩质量另属专题，当前不推进。旧方案与校准保留历史来源，不从其中的早期“未实现”推导最新待办。
+
+### 共享确认的草稿范围
+
+本轮核查发现：现有表单收到共享确认后，继续编辑字段不会清除`confirm_shared`，明确重载才会清除。E3只去除文案驱动控制并改善反馈，不借此改变既有确认规则。后续可将“确认绑定提交草稿，修改后需重新确认”作为独立业务修正主题，先固定受影响范围和验收，再实施。
 
 ### 其他实践候选（当前接入范围外）
 

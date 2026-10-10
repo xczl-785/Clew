@@ -1,5 +1,5 @@
 //! Mutually exclusive model selection and provider configuration overlays.
-use crate::model_management::{Command, Effect, ModelChoice, View};
+use crate::model_management::{Command, Effect, ManagementError, ModelChoice, View};
 use crossterm::event::{KeyEvent, MouseEvent};
 pub(super) enum Action {
     Continue,
@@ -46,7 +46,7 @@ impl ManagementState {
     pub fn take_close(&mut self) -> bool {
         std::mem::take(&mut self.close_pending)
     }
-    pub fn receive(&mut self, view: View, result: Result<Effect, String>) {
+    pub fn receive(&mut self, view: View, result: Result<Effect, ManagementError>) {
         self.view = view;
         match &mut self.page {
             Page::Selector(selector) => selector.receive(self.view.clone(), &result),
