@@ -48,6 +48,7 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
+- 顶部仅一行：品牌/仓库在左，容量/压缩状态居中，观察控制在右；窄屏缩短容量文字与观察按钮，不换行。日常状态条右侧只显示独立名称与实际思考策略（关闭/默认/开启或真实effort），不得拆解identity字符串或重复协议/backend。详细身份保留F3。窄屏按列宽裁剪名称并保护策略/观察点击区域，不改变事实计量或最小终端尺寸。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
 - `Ctrl+Q` 只在没有运行中 Turn 时退出；`Ctrl+C` 可在运行中退出 TUI，不伪造取消终态，未完成的持久 Turn 下次打开时按中断恢复。TUI不包含Provider token流、代码编辑器或Shell；模型管理仅可按显式操作打开应用配置的系统编辑器。取消不改变自动压缩的事实所有权，TUI只投影Agent已发布的状态。
@@ -56,7 +57,7 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 
 应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`默认2；`tools.execution_capacity`默认max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管TUI在会话循环外持有共享执行域。
 
-- 无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
+- 托管启动按显式profile→显式默认→作用域有效的最后成功工作模型选择，思考偏好沿原规则恢复；失败/取消/current投影发布不更新最后选择，不回退到任意服务。无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
 - 模型管理、SDK/自定义接入、默认/当前分离、表单保存与坏配置修复遵循[模型服务契约](MODEL_SERVICE_CONTRACT.md)。F4或`/models`为日常选择器，按接入名称分组、搜索，模型→实际思考→Enter直接回对话，不另弹普通切换确认；Esc逐级返回保持旧选择。`/configure`或选择器F2为接入方式→名称/认证/地址→目录→可见模型→完成的配置流程，完成回原选择器。列表和当前身份区分实际方式，目录来源、已配状态与实际测试结果分别显示。没有模型或配置读取失败不要求先装配Agent；非交互入口不自动转入TUI。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
 - 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
 - `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 进入新的空白态。`/models`、`/model`及`/configure`也为本地命令，不进入模型History。

@@ -88,6 +88,8 @@
 
 Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
+`app_config::ModelPresentation`以独立名称与typed思考策略表达界面投影；root/manager发布真实当前实例投影，TUI不拆身份字符串。顶部容量继续来自现有ContextGauge，短身份放状态条右侧，诊断身份保留在F3，观察控件使用同一绘制坐标处理点击。
+
 应用层`app_config`拥有可序列化服务/profile文档、选择与校验；`config_store`拥有唯一选定文件的读取版本、跨实例写锁、提交和备份恢复。`credentials`是认证存取边界，Windows实现直接复用Credential Manager；环境来源与本机引用独立，不定义厂商流程。新密钥提交由配置所有者协调，失败仅清理新引用，不覆盖旧密钥。配置所有者不持有Agent或Thread，界面通过应用命令编辑同一文档。
 
 `model_management`拥有管理命令、文件接受状态、表单版本检查和服务影响校验；当前选择字段仅是组合入口发布的投影，删除返回停止效果而不直接切换Agent。`tui/model_selector`拥有日常搜索、分组、模型/思考选择及版本化候选；`tui/service_configuration`拥有接入首项向导、目录可见性草稿与完成返回；`tui/model_management`承接模型参数、文件修复、遮蔽、焦点、滚动、未保存与共享修改确认，连接两个流程；调用应用命令，不直接写文件或调用凭据设施。管理覆盖在原TUI运行界面内，普通保存/设默认不释放Session；缺配置或坏配置可用独立于Agent的修复界面。模型使用/停止由组合入口处理，历史与共享执行域仍由既有所有者拥有。
@@ -96,7 +98,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model_probe`以正式生产模型、固定问题与有界工具替身运行独立验证，不绑定仓库或持久化研究Thread；取消与Turn结束仍复用Agent。`model_management`持有一个进行中的验证任务和进程内结果，核对文件版本与认证快照后投影两类结果；不将测试状态写入配置或改变当前模型。
 
-`model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动仍按默认profile，并恢复该模型有效偏好。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
+`model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动按显式profile、显式默认、最后有效工作profile的顺序，并恢复该模型有效偏好；last与偏好同批提交，普通current发布不写。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
 
 `model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定DeepSeek与MiMo，专项经genai厂商客户端发请求，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。
 

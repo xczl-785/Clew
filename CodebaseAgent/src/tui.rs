@@ -22,7 +22,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::{FutureExt, Stream, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Padding, Paragraph};
@@ -131,6 +131,7 @@ pub struct TuiMetadata {
     pub session_id: String,
     pub repository_root: String,
     pub model_identity: String,
+    pub model_presentation: Option<crate::app_config::ModelPresentation>,
     pub model_profiles: Vec<ModelListItem>,
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
@@ -589,6 +590,7 @@ fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContex
         .current_identity
         .clone()
         .unwrap_or_else(|| "未选择模型".to_owned());
+    state.model_presentation = view.current_presentation.clone();
     state.configuration_notice = if let Some(error) = &view.session_error {
         Some(format!("恢复失败：{error}"))
     } else if view.current_invalid {
@@ -1318,6 +1320,7 @@ struct TuiState {
     session_id: String,
     repository_root: String,
     model_identity: String,
+    model_presentation: Option<crate::app_config::ModelPresentation>,
     model_profiles: Vec<ModelListItem>,
     models: Option<ModelPopup>,
     management: Option<model_management::ManagementState>,
@@ -1371,6 +1374,7 @@ impl TuiState {
             state.session_id = fresh.session_id;
             state.repository_root = fresh.repository_root;
             state.model_identity = fresh.model_identity;
+            state.model_presentation = fresh.model_presentation;
             state.model_profiles = fresh.model_profiles;
             state.context_gauge = fresh.context_gauge;
             state.status = fresh.status;
@@ -1536,6 +1540,7 @@ impl TuiState {
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
             model_identity: metadata.model_identity,
+            model_presentation: metadata.model_presentation,
             model_profiles: metadata.model_profiles,
             models: None,
             management: None,
@@ -2699,7 +2704,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area().height.saturating_sub(6 + help_lines).max(1),
     )) as u16;
     let sections = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(1),
         Constraint::Length(input_lines + 2),
@@ -3014,6 +3019,30 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState)
         Block::default().style(Style::default().bg(theme::BACKGROUND)),
         area,
     );
+    if area.height == 0 {
+        return;
+    }
+    let columns = Layout::horizontal([
+        Constraint::Percentage(33),
+        Constraint::Percentage(34),
+        Constraint::Percentage(33),
+    ])
+    .split(Rect::new(area.x, area.y, area.width, 1));
+    let context = context_summary(state, columns[1].width);
+    let context_color = if state
+        .context_gauge
+        .is_some_and(|gauge| gauge.phase != ContextGaugePhase::Normal)
+    {
+        theme::WARNING
+    } else {
+        theme::MUTED
+    };
+    frame.render_widget(
+        Paragraph::new(context)
+            .alignment(Alignment::Center)
+            .style(Style::default().fg(context_color)),
+        columns[1],
+    );
     let mode = match state.observation_mode {
         ObservationMode::Auto => "自动",
         ObservationMode::Hidden => "隐藏",
@@ -3022,7 +3051,7 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState)
     let controls = format!("[观察:{mode} F2]");
     let controls_width = controls.width() as u16;
     let control_space = controls_width + 9;
-    let brand_width = area.width.saturating_sub(control_space + 3);
+    let brand_width = columns[0].width.saturating_sub(2);
     let short = state
         .repository_root
         .trim_end_matches(['/', '\\'])
@@ -3040,9 +3069,9 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState)
                 .fg(theme::ACCENT)
                 .add_modifier(Modifier::BOLD),
         ),
-        Rect::new(area.x + 2, area.y, brand_width, 1),
+        Rect::new(columns[0].x + 2, area.y, brand_width, 1),
     );
-    if area.width >= control_space + 2 {
+    if columns[2].width >= control_space + 2 {
         state.observation_toggle =
             Rect::new(area.right() - control_space - 1, area.y, controls_width, 1);
         state.observation_auto = Rect::new(area.right() - 7, area.y, 6, 1);
@@ -3053,6 +3082,12 @@ fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState)
         frame.render_widget(
             Paragraph::new("[自动]").style(Style::default().fg(theme::MUTED)),
             state.observation_auto,
+        );
+    } else if columns[2].width >= 5 {
+        state.observation_toggle = Rect::new(area.right() - 5, area.y, 4, 1);
+        frame.render_widget(
+            Paragraph::new("[F2]").style(Style::default().fg(theme::ACCENT)),
+            state.observation_toggle,
         );
     }
 }
@@ -3083,6 +3118,73 @@ fn metadata_text(state: &TuiState) -> String {
     )
 }
 
+fn context_summary(state: &TuiState, width: u16) -> String {
+    state
+        .context_gauge
+        .map(|gauge| {
+            let percentage =
+                100.0 * gauge.tokens as f64 / gauge.input_capacity_tokens.max(1) as f64;
+            let values = format!(
+                "Context {} / {} | {percentage:.1}%",
+                format_tokens(gauge.tokens),
+                format_tokens(gauge.input_capacity_tokens)
+            );
+            let phase = match gauge.phase {
+                ContextGaugePhase::Normal => {
+                    return [
+                        values,
+                        format!("Context {percentage:.1}%"),
+                        format!("{percentage:.1}%"),
+                    ]
+                    .into_iter()
+                    .find(|text| text.width() <= usize::from(width))
+                    .unwrap_or_else(|| format!("{percentage:.0}%"));
+                }
+                ContextGaugePhase::Approaching => "接近阈值",
+                ContextGaugePhase::AtThreshold => "达到阈值",
+                ContextGaugePhase::Compacting => "压缩中",
+                ContextGaugePhase::CompactionFailed => "压缩失败",
+            };
+            [
+                format!("{phase} | {values}"),
+                values,
+                format!("{phase} | {percentage:.1}%"),
+                phase.to_owned(),
+            ]
+            .into_iter()
+            .find(|text| text.width() <= usize::from(width))
+            .unwrap_or_else(|| phase.to_owned())
+        })
+        .unwrap_or_else(|| "Context: 未测量".to_owned())
+}
+
+fn compact_model_label(
+    presentation: Option<&crate::app_config::ModelPresentation>,
+    width: u16,
+) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let Some(model) = presentation else {
+        return truncate_columns("未选模型", width);
+    };
+    let policy = match &model.reasoning {
+        codebase_agent::ReasoningPolicy::Off => "思考关".to_owned(),
+        codebase_agent::ReasoningPolicy::ServiceDefault => "思考默认".to_owned(),
+        codebase_agent::ReasoningPolicy::Enabled { effort: None } => "思考开".to_owned(),
+        codebase_agent::ReasoningPolicy::Enabled {
+            effort: Some(effort),
+        } => format!("思考{effort}"),
+    };
+    if usize::from(width) <= policy.width() + 3 {
+        return truncate_columns(&policy, width);
+    }
+    format!(
+        "{} · {policy}",
+        truncate_columns(&model.name, width.saturating_sub(policy.width() as u16 + 3))
+    )
+}
+
 fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     if area.height >= 2
         && let Some(notice) = &state.configuration_notice
@@ -3105,50 +3207,19 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         } else {
             theme::SUCCESS
         };
-    let context = state
-        .context_gauge
-        .map(|gauge| {
-            let percentage =
-                100.0 * gauge.tokens as f64 / gauge.input_capacity_tokens.max(1) as f64;
-            let values = format!(
-                "Context {} / {} | {percentage:.1}%",
-                format_tokens(gauge.tokens),
-                format_tokens(gauge.input_capacity_tokens)
-            );
-            let phase = match gauge.phase {
-                ContextGaugePhase::Normal => return values,
-                ContextGaugePhase::Approaching => "接近阈值",
-                ContextGaugePhase::AtThreshold => "达到阈值",
-                ContextGaugePhase::Compacting => "压缩中",
-                ContextGaugePhase::CompactionFailed => "压缩失败",
-            };
-            [
-                format!("{phase} | {values}"),
-                format!("{phase} | {percentage:.1}%"),
-                phase.to_owned(),
-            ]
-            .into_iter()
-            .find(|text| text.width() <= usize::from(context_budget))
-            .unwrap_or_else(|| phase.to_owned())
-        })
-        .unwrap_or_else(|| "上下文：未测量".to_owned());
+    let model = compact_model_label(
+        state.model_presentation.as_ref(),
+        context_budget.max(14).min(area.width.saturating_sub(4)),
+    );
     let width =
-        (context.width() as u16).min(context_budget.max(17).min(area.width.saturating_sub(4)));
+        (model.width() as u16).min(context_budget.max(14).min(area.width.saturating_sub(4)));
     let left = area.width.saturating_sub(width + 5);
     frame.render_widget(
         Paragraph::new(state.activity_label()).style(Style::default().fg(color)),
         Rect::new(area.x + 2, text_y, left, 1),
     );
-    let context_color = if state
-        .context_gauge
-        .is_some_and(|g| g.phase != ContextGaugePhase::Normal)
-    {
-        theme::WARNING
-    } else {
-        theme::MUTED
-    };
     frame.render_widget(
-        Paragraph::new(context).style(Style::default().fg(context_color)),
+        Paragraph::new(model).style(Style::default().fg(theme::MUTED)),
         Rect::new(area.right().saturating_sub(width + 2), text_y, width, 1),
     );
 }
@@ -4457,11 +4528,14 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
         terminal.draw(|frame| draw(frame, state)).unwrap();
         let mut text = String::new();
-        let mut x = 0;
-        while x < width {
-            let symbol = terminal.backend().buffer()[(x, state.input_region.y - 1)].symbol();
-            text.push_str(symbol);
-            x += symbol.width().max(1) as u16;
+        for y in [0, state.input_region.y - 1] {
+            let mut x = 0;
+            while x < width {
+                let symbol = terminal.backend().buffer()[(x, y)].symbol();
+                text.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            text.push('\n');
         }
         text
     }
@@ -4482,6 +4556,65 @@ mod tests {
             terminal.get_cursor_position().unwrap().y,
             state.input_region.bottom() - 2
         );
+    }
+    #[test]
+    fn header_is_one_row_with_centered_capacity_and_right_model_reasoning() {
+        use unicode_width::UnicodeWidthStr;
+        for (width, height) in [(100, 30), (40, 15), (24, 9), (12, 9)] {
+            let mut state = state();
+            state.model_identity = "opaque / vendor / protocol [SDK]".to_owned();
+            state.model_presentation = Some(crate::app_config::ModelPresentation {
+                name: "deepseek-flash".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Enabled {
+                    effort: Some("high".to_owned()),
+                },
+            });
+            state.status = "模型已切换".to_owned();
+            state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
+                tokens: 18400,
+                input_capacity_tokens: 936000,
+                threshold_tokens: 800000,
+                source: ContextTokenSource::Hybrid,
+            });
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let row = |y: u16| {
+                let mut text = String::new();
+                let mut x = 0;
+                while x < width {
+                    let symbol = terminal.backend().buffer()[(x, y)].symbol();
+                    text.push_str(symbol);
+                    x += symbol.width().max(1) as u16;
+                }
+                text
+            };
+            assert!(row(0).contains('%'));
+            if width == 100 {
+                let header = row(0);
+                assert!(header.contains("CodebaseAgent") && header.contains("Context"));
+                let start = header.find("Context").unwrap();
+                let end = header.find("2.0%").unwrap() + 4;
+                assert!((start + end).abs_diff(usize::from(width)) <= 2);
+                assert!(!row(1).contains("CodebaseAgent") && !row(1).contains("Context"));
+            }
+            let status = row(state.input_region.y - 1);
+            assert!(
+                !status.contains("Context")
+                    && !status.contains("vendor")
+                    && !status.contains("SDK")
+            );
+            if width == 100 {
+                assert!(status.contains("deepseek-flash") && status.contains("思考high"));
+                assert!(status.find("deepseek-flash").unwrap() > 50);
+            }
+            if state.observation_toggle.width > 0 {
+                assert_eq!(state.observation_toggle.y, 0);
+                if state.observation_auto.width > 0 {
+                    assert!(state.observation_toggle.right() < state.observation_auto.x);
+                    assert!(state.observation_auto.right() <= width);
+                }
+            }
+        }
     }
 
     #[test]
@@ -5188,13 +5321,15 @@ mod tests {
     #[ignore = "exports actual TestBackend cells for visual review"]
     fn export_reference_renderings() {
         use ratatui::style::Color;
-        let output = std::path::Path::new("tmp/interaction-reference/p4a");
+        let output = std::path::Path::new("tmp/interaction-reference/startup-header");
         std::fs::create_dir_all(output).unwrap();
         for (name, width, height) in [
             ("wide", 150, 40),
             ("ordinary", 100, 34),
             ("narrow", 85, 34),
             ("empty", 100, 30),
+            ("startup-selected", 100, 30),
+            ("header-short", 24, 9),
             ("running", 150, 36),
             ("failure", 100, 30),
             ("metadata", 150, 40),
@@ -5236,6 +5371,12 @@ mod tests {
             ("models-short-detail", 24, 9),
         ] {
             let mut state = state();
+            state.model_presentation = Some(crate::app_config::ModelPresentation {
+                name: "deepseek-flash".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Enabled {
+                    effort: Some("high".to_owned()),
+                },
+            });
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
             state.status = "completed; enter another question".to_owned();
             state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
@@ -5244,7 +5385,7 @@ mod tests {
                 threshold_tokens: 800000,
                 source: ContextTokenSource::Hybrid,
             });
-            if name != "empty" {
+            if !matches!(name, "empty" | "startup-selected" | "header-short") {
                 state.conversation = vec![
                     "You\n介绍一下这个程序，入口在哪里？".to_owned(),
                     "Agent\n这是一个小型 Rust 二进制示例工程。\n\n程序从 src/main.rs 的 main 函数开始执行。\n它读取配置，初始化运行环境，然后进入交互循环。\n\n目录结构\nCargo.toml  — 工程配置\nsrc/main.rs — 程序入口\n\n接下来可以继续查看入口调用的函数。".to_owned(),
@@ -5282,6 +5423,9 @@ mod tests {
                 state.session_id = "not-started".to_owned();
                 state.status = "ready".to_owned();
                 state.context_gauge = None;
+                if name == "empty" {
+                    state.model_presentation = None;
+                }
             }
             if name == "narrow" {
                 state.observation_mode = super::ObservationMode::Open;
@@ -5563,6 +5707,10 @@ mod tests {
             session_id: "session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_presentation: Some(crate::app_config::ModelPresentation {
+                name: "test-model".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+            }),
             model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
@@ -5901,7 +6049,7 @@ mod tests {
         assert_eq!(state.regions.conversation, Rect::default());
         assert_eq!(
             state.regions.timeline,
-            Rect::new(0, 5, 90, state.body_area.height - 3)
+            Rect::new(0, 4, 90, state.body_area.height - 3)
         );
         assert_eq!(state.conversation_scroll.offset(), offset);
         render_at(&mut state, 60, 20);
@@ -5926,14 +6074,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 6);
+        assert_eq!(state.regions.detail.height, 7);
         state.detail_scroll.set_dimensions(100, 8);
         state.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 6);
+        assert_eq!(state.regions.timeline.height, 7);
     }
 
     #[test]
@@ -6764,6 +6912,10 @@ mod tests {
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_presentation: Some(crate::app_config::ModelPresentation {
+                name: "test-model".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+            }),
             model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
@@ -6978,6 +7130,10 @@ mod tests {
             session_id: "new-session".to_owned(),
             repository_root: "repo".to_owned(),
             model_identity: "test-model".to_owned(),
+            model_presentation: Some(crate::app_config::ModelPresentation {
+                name: "test-model".to_owned(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+            }),
             model_profiles: Vec::new(),
             restored_session: Some(RestoredSessionView {
                 history_entries: 3,

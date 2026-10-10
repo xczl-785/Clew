@@ -102,6 +102,7 @@ pub(crate) struct View {
     pub file_error: Option<String>,
     pub write_error: Option<String>,
     pub current_identity: Option<String>,
+    pub current_presentation: Option<crate::app_config::ModelPresentation>,
     pub current_invalid: bool,
     pub session_error: Option<String>,
     pub restart_required: bool,
@@ -236,12 +237,26 @@ impl ModelManagement {
         let Some(document) = &self.accepted else {
             return Ok(None);
         };
-        document
-            .models
-            .default_profile
-            .as_deref()
-            .map(|name| self.resolve_working(name))
-            .transpose()
+        if let Some(name) = document.models.default_profile.as_deref() {
+            return self.resolve_working(name).map(Some);
+        }
+        let Some(last) = &self.memory.last_selection else {
+            return Ok(None);
+        };
+        let Ok(model) = self.resolve(&last.profile) else {
+            return Ok(None);
+        };
+        let Ok(auth) = model.access_settings().0.resolve_auth(&SystemCredentials) else {
+            return Ok(None);
+        };
+        if last.scope
+            != self
+                .memory
+                .preference_scope(self.store.path(), &model, &auth, &model.reasoning)
+        {
+            return Ok(None);
+        }
+        self.resolve_working(&last.profile).map(Some)
     }
 
     pub fn resolve(&self, id: &str) -> Result<ResolvedModel, String> {
@@ -353,6 +368,10 @@ impl ModelManagement {
             snapshot.config.catalog_target().1,
             configured_policy,
         );
+        self.memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: snapshot.model.profile_name.clone(),
+            scope: scope.clone(),
+        });
         self.memory.preferences.insert(
             snapshot.model.profile_name.clone(),
             crate::model_memory::Preference {
@@ -542,6 +561,18 @@ impl ModelManagement {
             file_error: self.file_error.clone(),
             write_error: self.store.ensure_writable().err(),
             current_identity: self.current_identity(),
+            current_presentation: self.current_model.as_ref().map(|model| {
+                let mut presentation = model.presentation();
+                if let Some(display) = self
+                    .accepted
+                    .as_ref()
+                    .and_then(|document| document.models.profiles.get(&model.profile_name))
+                    .and_then(|profile| profile.display_name.as_ref())
+                {
+                    presentation.name = display.clone();
+                }
+                presentation
+            }),
             current_invalid: self.current_id.is_some() && self.can_submit().is_err(),
             session_error: self.session_error.clone(),
             restart_required: self.config().is_ok_and(|config| {
@@ -1299,6 +1330,47 @@ mod tests {
             secret: None,
             confirm_shared: false,
         }
+    }
+    #[test]
+    fn startup_restores_last_success_without_default_but_explicit_and_default_have_priority() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.accepted.clone().unwrap();
+        document.models.default_profile = None;
+        manager.save_document(&document).unwrap();
+        assert!(manager.selection(None).unwrap().is_none());
+        let snapshot = ModelSnapshot::prepare_with_credentials(
+            manager.resolve("strata").unwrap(),
+            &FakeCredentials::default(),
+        )
+        .unwrap();
+        manager.remember_selection(&snapshot);
+        let bytes = fs::read(&fixture.path).unwrap();
+        drop(manager);
+        let mut restored = fixture.management();
+        assert_eq!(
+            restored.selection(None).unwrap().unwrap().profile_name,
+            "strata"
+        );
+        assert_eq!(
+            restored
+                .selection(Some("deepseek"))
+                .unwrap()
+                .unwrap()
+                .profile_name,
+            "deepseek"
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
+        restored
+            .execute(Command::SetDefault("deepseek".to_owned()))
+            .unwrap();
+        assert_eq!(
+            restored.selection(None).unwrap().unwrap().profile_name,
+            "deepseek"
+        );
+        document.models.profiles.remove("strata");
+        restored.save_document(&document).unwrap();
+        assert!(restored.selection(None).unwrap().is_none());
     }
     #[test]
     fn memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity() {

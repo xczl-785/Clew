@@ -82,7 +82,7 @@ cargo test
 
 ### 托管 TUI
 
-日常运行`cargo cba <代码库路径>`。F4或`/models`打开工作模型选择器：按用户接入名称分组，可直接输入搜索；Enter选择模型，再选实际可用思考选项，Enter直接使用并回原对话。无思考能力时跳过该页，Esc逐级返回且不改变旧选择。每模型成功使用的思考偏好跨重启记忆，不改启动默认或profile文件中的思考设置；新对话沿用工作模型，恢复旧会话不会自动改模型。历史不兼容时可返回选择或按`n`明确在新对话使用。
+日常运行`cargo cba <代码库路径>`。F4或`/models`打开工作模型选择器：按用户接入名称分组，可直接输入搜索；Enter选择模型，再选实际可用思考选项，Enter直接使用并回原对话。无思考能力时跳过该页，Esc逐级返回且不改变旧选择。每模型成功使用的思考偏好跨重启记忆，不改启动默认或profile文件中的思考设置；日常状态右侧只显示名称与思考，容量在顶部，完整身份由F3查看；新对话沿用工作模型，恢复旧会话不会自动改模型。历史不兼容时可返回选择或按`n`明确在新对话使用。
 
 `/configure`或选择器F2进入独立接入配置。接入列表`a`新增，首项选择custom、DeepSeek SDK、MiMo API SDK或MiMo Token Plan SDK，再填用户接入名称、认证和地址；Tab/↑↓移动、←→选择，Enter或Ctrl+S保存接入并获取目录。无需先填写完整模型。密钥默认遮蔽，旧密钥不回填，空输入保留原引用；SDK提供默认端点并允许明确覆盖，MiMo API与Token Plan分别保存凭据，不混用。
 
@@ -98,7 +98,7 @@ cargo test
 $env:DEEPSEEK_API_KEY='你的本地密钥'
 ```
 
-无默认模型时托管界面提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；Responses仍关闭思考。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明在接入F6高级字段配置。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
+托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；Responses仍关闭思考。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明在接入F6高级字段配置。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata
@@ -107,7 +107,7 @@ cargo run -- ask --profile strata --repo D:\path\to\repository "请读取代码�
 
 模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一运行快照。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整接入、测试及来回切换步骤见[人工测试流程](docs/model-service-testing.md)。
 
-托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项配置已变化时重新选择并Enter应用，不增加二次确认；缺少凭据会显示原因。选择只在本进程保持，重启按配置默认值；显式`tui`入口使用`--profile`重启选择。
+托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项配置已变化时重新选择并Enter应用，不增加二次确认；缺少凭据会显示原因。重启优先显式profile/启动默认，二者未设时恢复最后成功工作模型；显式`tui`入口使用`--profile`重启选择。
 
 从本工程运行时，用 `--repo` 指定只读目标仓库：
 
@@ -119,7 +119,7 @@ cargo cba D:\path\to\repository
 
 应用默认读取固定用户级文件，Windows为`$env:LOCALAPPDATA\CodebaseAgent\config.json`。运行`cargo run -- config path`查看绝对位置；文件不存在时不会创建或改写。可以复制模板到该位置，或通过`--config <文件>`选择独立文件。不会根据启动目录或`--repo`搜索配置，也不合并多份文件。
 
-思考偏好与目录写入所选配置旁的`<配置文件>.model-memory.json`，可删除重建，不是第二份设置；`--config`文件各自隔离。缓存不含明文凭据，地址、类型、认证、模型身份或文件思考策略变化时旧资料不采用；改显示名保留同一稳定身份。缓存损坏或保存失败会提示，模型与配置仍可使用，失效偏好回到配置值。
+最后成功工作模型、思考偏好与目录写入所选配置旁的`<配置文件>.model-memory.json`，可删除重建，不是第二份设置；`--config`文件各自隔离。缓存不含明文凭据，地址、类型、认证、模型身份或文件思考策略变化时旧资料不采用；改显示名保留同一稳定身份。缓存损坏或保存失败会提示，模型与配置仍可使用，失效偏好回到配置值。
 
 文件改坏时可以在配置页或CLI明确恢复上一次有效备份：
 

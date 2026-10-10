@@ -225,6 +225,7 @@ async fn run() -> Result<(), String> {
                 session_id,
                 repository_root,
                 model_identity: selected_model.identity(),
+                model_presentation: Some(selected_model.presentation()),
                 model_profiles: Vec::new(),
                 restored_session,
                 recovery_events,
@@ -293,7 +294,7 @@ async fn run_managed_tui(
     let mut initial_status = runtime
         .current()
         .is_none()
-        .then(|| "没有可用默认模型；F4添加、选择或修复模型配置".to_owned());
+        .then(|| "未选择模型；F4选择，F2配置接入".to_owned());
     let mut preferences = tui::TuiPreferences::default();
 
     loop {
@@ -327,6 +328,7 @@ async fn run_managed_tui(
                     session_id: prepared.session_id,
                     repository_root: repository_root.clone(),
                     model_identity,
+                    model_presentation: runtime.current().map(|model| model.presentation()),
                     model_profiles,
                     restored_session,
                     recovery_events: prepared.recovery_events,
@@ -350,6 +352,7 @@ async fn run_managed_tui(
                     session_id: "not-started".to_owned(),
                     repository_root: repository_root.clone(),
                     model_identity,
+                    model_presentation: runtime.current().map(|model| model.presentation()),
                     model_profiles,
                     restored_session: None,
                     recovery_events: Vec::new(),
@@ -394,10 +397,7 @@ async fn run_managed_tui(
                         if choice.new_thread {
                             preferences.new_selection_conversation();
                         }
-                        initial_status = Some(format!(
-                            "当前工作模型：{}",
-                            runtime.current().unwrap().identity()
-                        ));
+                        initial_status = Some("模型已切换".to_owned());
                     }
                     Err(error) => {
                         preferences.selection_failed(choice, error.clone());

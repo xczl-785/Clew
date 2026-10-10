@@ -16,6 +16,14 @@ pub(crate) struct ModelMemory {
     salt: Vec<u8>,
     pub preferences: BTreeMap<String, Preference>,
     pub catalogs: BTreeMap<String, Catalog>,
+    #[serde(default)]
+    pub last_selection: Option<LastSelection>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LastSelection {
+    pub profile: String,
+    pub scope: String,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +44,7 @@ impl ModelMemory {
             salt: Vec::new(),
             preferences: BTreeMap::new(),
             catalogs: BTreeMap::new(),
+            last_selection: None,
         }
     }
     pub fn empty() -> Result<Self, String> {
@@ -48,6 +57,7 @@ impl ModelMemory {
             salt,
             preferences: BTreeMap::new(),
             catalogs: BTreeMap::new(),
+            last_selection: None,
         })
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {

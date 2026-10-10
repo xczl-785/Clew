@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-09（跨重启思考偏好/目录记忆；全套360通过、5显式忽略，最终bin179通过/5忽略，fmt/all-targets Clippy/build通过。本轮无云请求；以前真实思考样本另见人工测试记录）
+- **last_verified**: 2026-10-10（无默认恢复last及局部状态布局；全套362通过、5显式忽略，fmt/all-targets Clippy/build通过，独立UI轻核对通过。本轮无云请求；以前真实样本另见人工测试记录）
 
 ## Current Rules
 
@@ -64,9 +64,11 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 ### MS-009: 跨重启模型接入记忆
 
-成功思考选择与接入目录保存到独立、可重建sidecar。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
+最后成功工作模型、思考选择与接入目录保存到独立、可重建sidecar；托管启动explicit→default→有效last，既有思考恢复规则不变。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
 
 **Evidence**: `config_store::tests::model_memory_commit_is_separate_conflict_checked_and_readonly_guarded`；`model_management::tests::memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity`（临时文件/fake凭据，含取消、失败、原reasoning修改、配置字节不变）；`memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection`。持久文件检查不含fake明文key/认证引用或ModelAuth。
+
+**启动恢复补充证据**: `startup_restores_last_success_without_default_but_explicit_and_default_have_priority`，无默认重启、明确选择优先、删除last不任选。
 
 ## Impact Surface
 

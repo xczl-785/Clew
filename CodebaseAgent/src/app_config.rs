@@ -165,6 +165,12 @@ fn wait_notice() -> u64 {
     30
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelPresentation {
+    pub name: String,
+    pub reasoning: codebase_agent::ReasoningPolicy,
+}
+
 #[derive(Clone)]
 pub(crate) struct ResolvedModel {
     pub profile_name: String,
@@ -185,6 +191,12 @@ pub(crate) struct ResolvedModel {
 }
 
 impl ResolvedModel {
+    pub fn presentation(&self) -> ModelPresentation {
+        ModelPresentation {
+            name: self.display_name.clone(),
+            reasoning: self.reasoning.clone(),
+        }
+    }
     pub fn backend(&self) -> ServiceBackend {
         self.service.backend
     }
