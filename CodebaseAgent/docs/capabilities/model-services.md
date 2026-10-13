@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-13（模型资料M3刷新：串行全套433通过/6显式忽略，lib50、bin248；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-13（模型资料M4字段隔离：串行全套443通过/6显式忽略，lib50、bin258；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -96,6 +96,14 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 **Evidence**: `model_management::tests::explicit_existing_sdk_refresh_gets_new_members_without_changing_working_settings`、`own_catalog_population_does_not_expire_other_completed_or_pending_services`、`owned_version_advance_does_not_override_changed_credentials_or_old_success_time`、`sdk_save_replaces_same_service_foreground_refresh_with_one_background_job`、`snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_profiles`、`external_file_change_cannot_be_rebased_as_owned_catalog_population`、`bad_or_unreadable_config_never_accepts_refresh_or_repairs_it_implicitly`；原目录失败/取消/作用域回归；`model_metadata::tests::old_catalog_cache_preserves_preferences_and_last_selection`；`tui::model_selector::tests` — 刷新目标、重复获取、时间、旧cache、时钟倒退、来源/错误优先级与小窗口。
 
+### MS-013: 可选字段隔离与来源差异
+
+模型数组及ID错误仍拒绝整份目录；坏容量、模态、展示名和effort只隔离相应字段，保留有效模型/字段。alias有效值一致时保留、冲突时未知；坏默认不丢有效档位，默认缺乏有效档位可核验时未确认。坏模态未知，不当不支持；合法上下文1保留事实并跳过该自动工作模型，全部成员容量不足时明确提示原因。
+
+缺失字段仍可精确官网补缺，损坏/冲突后的未知字段不自动补成可信资料。合法目录与官网不同采用目录，只派生提示；实际问题以有界类别缓存，不含错误原值，官网差异不写回实际缓存。旧cache缺issues仍读取last和偏好，问题范围/重复/类别校验保持。所选模型问题可PgUp/PgDn逐条查看，不改模型或搜索；正常高度保留预算、问题及时间，错误优先。
+
+**Evidence**: `model_catalog::tests::optional_catalog_damage_does_not_discard_valid_members_or_fields`、`all_capacity_aliases_are_checked_and_invalid_values_do_not_mask_valid_ones`、`identity_and_array_failures_still_reject_whole_directory`及标签/partial effort回归；`model_metadata::tests::damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual`；`model_memory::tests` — 问题往返、旧字段省略/偏好、无界/重复/派生差异拒收；`model_management::tests::partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_fields`、`all_insufficient_directory_is_cached_and_reported_without_creating_profiles`及原身份失败/作用域/时间保护；`tui::model_selector::tests::field_issues_cycle_without_editing_search_or_model_and_keep_time_visible`、`missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added`。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -109,6 +117,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
 | 目录适用性、资料补缺或新profile预算 | MS-011、MS-007、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
+| 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
 
 ## Uncertainties
 

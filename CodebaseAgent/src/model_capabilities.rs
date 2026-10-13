@@ -40,6 +40,7 @@ impl CapabilityView {
         )
     }
 }
+#[cfg(test)]
 pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, String> {
     let item = body["data"]
         .as_array()
@@ -80,6 +81,81 @@ pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, Str
         levels: parsed,
         default_level,
     })
+}
+pub(crate) fn parse_catalog_effort(
+    item: &Value,
+    issues: &mut Vec<crate::model_catalog::FieldIssue>,
+) -> Option<CapabilityMetadata> {
+    use crate::model_catalog::{CatalogField, FieldIssueKind, add_issue};
+    let effort = item.get("effort").filter(|value| !value.is_null())?;
+    let Some(effort) = effort.as_object() else {
+        add_issue(issues, CatalogField::EffortLevels, FieldIssueKind::Invalid);
+        return None;
+    };
+    let levels = effort
+        .get("supported_levels")
+        .filter(|value| !value.is_null());
+    let parsed = levels.and_then(|value| {
+        let levels = value
+            .as_array()
+            .filter(|levels| !levels.is_empty() && levels.len() <= 32)?;
+        let mut unique = std::collections::HashSet::new();
+        let mut parsed = Vec::new();
+        for level in levels {
+            let level = level.as_str().filter(|level| valid_level(level))?;
+            if !unique.insert(level) {
+                return None;
+            }
+            parsed.push(level.to_owned());
+        }
+        Some(parsed)
+    });
+    if levels.is_some() && parsed.is_none() {
+        add_issue(issues, CatalogField::EffortLevels, FieldIssueKind::Invalid);
+    }
+    let default_level = match effort.get("default_level").filter(|value| !value.is_null()) {
+        None => None,
+        Some(value) => {
+            let level = value.as_str().filter(|level| valid_level(level));
+            if let Some(level) = level
+                && parsed
+                    .as_ref()
+                    .is_some_and(|levels| levels.iter().any(|candidate| candidate == level))
+            {
+                Some(level.to_owned())
+            } else {
+                // A syntactically valid default without declared levels cannot
+                // establish its membership; it remains unknown without a false conflict.
+                if level.is_none()
+                    || parsed.as_ref().is_some_and(|levels| {
+                        !levels
+                            .iter()
+                            .any(|candidate| Some(candidate.as_str()) == level)
+                    })
+                {
+                    add_issue(issues, CatalogField::EffortDefault, FieldIssueKind::Invalid);
+                } else if parsed.is_none() {
+                    add_issue(
+                        issues,
+                        CatalogField::EffortDefault,
+                        FieldIssueKind::Unverifiable,
+                    );
+                }
+                None
+            }
+        }
+    };
+    parsed.map(|levels| CapabilityMetadata {
+        levels,
+        default_level,
+    })
+}
+fn valid_level(level: &str) -> bool {
+    !level.is_empty()
+        && level.len() <= 32
+        && level
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 #[cfg(test)]
 pub(crate) async fn fetch(

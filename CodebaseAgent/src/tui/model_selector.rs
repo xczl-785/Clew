@@ -47,6 +47,7 @@ pub(super) struct Selector {
     visible_rows: Vec<Option<RowTarget>>,
     rendered_rows: Vec<Option<RowTarget>>,
     hovered: Option<RowTarget>,
+    issue_index: usize,
 }
 impl Selector {
     pub fn new(view: View) -> Self {
@@ -67,9 +68,17 @@ impl Selector {
             visible_rows: Vec::new(),
             rendered_rows: Vec::new(),
             hovered: None,
+            issue_index: 0,
         }
     }
     pub fn refresh(&mut self, view: View) {
+        let previous_id = self.selected_id.clone();
+        let previous_issues = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            .map(|row| row.field_issues.clone());
         self.view = view;
         if !self
             .filtered()
@@ -77,6 +86,17 @@ impl Selector {
             .any(|row| Some(&row.id) == self.selected_id.as_ref())
         {
             self.selected_id = self.filtered().first().map(|row| row.id.clone());
+        }
+        let current_issues = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            .map(|row| &row.field_issues);
+        if previous_id != self.selected_id || previous_issues.as_ref() != current_issues {
+            self.issue_index = 0;
+        } else {
+            self.issue_index %= current_issues.map_or(1, |issues| issues.len().max(1));
         }
     }
     fn filtered(&self) -> Vec<&crate::model_management::ModelRow> {
@@ -150,6 +170,24 @@ impl Selector {
             return Some((row.service_id.clone(), row.service_label.clone()));
         }
         self.missing_sdk()
+    }
+    fn issue_notice(&self) -> Option<String> {
+        let row = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())?;
+        let issues = &row.field_issues;
+        if issues.is_empty() {
+            return None;
+        }
+        let index = self.issue_index % issues.len();
+        Some(format!(
+            "资料问题 {}/{}：{} · PgUp/PgDn查看",
+            index + 1,
+            issues.len(),
+            issues[index].summary()
+        ))
     }
     fn catalog_lifecycle(&self) -> Option<String> {
         let selected = self
@@ -243,6 +281,11 @@ impl Selector {
                 format!("{label}：正在获取模型…")
             } else if let Some(error) = &catalog.error {
                 format!("{label}：{error}；F5重试")
+            } else if catalog.insufficient_models > 0 {
+                format!(
+                    "{label}：{}个模型上下文容量不足，未加入工作列表；F5刷新",
+                    catalog.insufficient_models
+                )
             } else {
                 format!("{label}：暂无可选模型；F5获取")
             }
@@ -263,6 +306,7 @@ impl Selector {
 
     fn query_changed(&mut self) {
         self.selected_id = self.filtered().first().map(|row| row.id.clone());
+        self.issue_index = 0;
         self.list = ListState::default();
         self.hovered = None;
         self.visible_rows.clear();
@@ -327,7 +371,12 @@ impl Selector {
                         visible.iter().find_map(Clone::clone)
                     };
                     match target {
-                        Some(RowTarget::Model(id)) => self.selected_id = Some(id),
+                        Some(RowTarget::Model(id)) => {
+                            if self.selected_id.as_ref() != Some(&id) {
+                                self.issue_index = 0;
+                            }
+                            self.selected_id = Some(id);
+                        }
                         Some(RowTarget::Thinking(index)) => {
                             if let Page::Thinking { selected, .. } = &mut self.page {
                                 *selected = index;
@@ -341,6 +390,9 @@ impl Selector {
             MouseEventKind::Down(MouseButton::Left) => {
                 match target {
                     Some(RowTarget::Model(id)) if self.search_focused() => {
+                        if self.selected_id.as_ref() != Some(&id) {
+                            self.issue_index = 0;
+                        }
                         self.selected_id = Some(id)
                     }
                     Some(RowTarget::Thinking(index)) => {
@@ -412,7 +464,23 @@ impl Selector {
                     self.query.clear();
                     self.query_changed();
                 }
+                KeyCode::PageUp | KeyCode::PageDown => {
+                    let count = self
+                        .view
+                        .rows
+                        .iter()
+                        .find(|row| Some(&row.id) == self.selected_id.as_ref())
+                        .map_or(0, |row| row.field_issues.len());
+                    if count > 0 {
+                        self.issue_index = if key.code == KeyCode::PageDown {
+                            (self.issue_index % count + 1) % count
+                        } else {
+                            (self.issue_index % count + count - 1) % count
+                        };
+                    }
+                }
                 KeyCode::Up | KeyCode::Down => {
+                    self.issue_index = 0;
                     let rows = self.filtered();
                     let position = rows
                         .iter()
@@ -537,8 +605,10 @@ impl Selector {
             Page::Models => {
                 let header = Rect::new(area.x, area.y, area.width, area.height.min(if area.height >= 7 { 2 } else { 1 }));
                 draw_search(frame, header, &self.query);
+                let field_notice = self.issue_notice();
                 let lifecycle = self.catalog_lifecycle();
-                let footer_height = area.height.saturating_sub(header.height).min(if lifecycle.is_some() && area.height >= 8 { 4 } else if area.height >= 7 { 3 } else { 1 });
+                let evidence_line = field_notice.as_deref().or(lifecycle.as_deref());
+                let footer_height = area.height.saturating_sub(header.height).min(if lifecycle.is_some() && field_notice.is_some() && area.height >= 9 { 5 } else if evidence_line.is_some() && area.height >= 8 { 4 } else if area.height >= 7 { 3 } else { 1 });
                 let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
                 let rows = self.filtered();
                 let mut items = Vec::new();
@@ -571,11 +641,11 @@ impl Selector {
                 self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
                 let catalog_notice = self.catalog_notice();
                 let budget_notice = self.view.rows.iter().find(|row| Some(&row.id) == self.selected_id.as_ref()).and_then(|row| self.view.document.as_ref()?.models.profiles.get(&row.id).map(|profile| row.capacity.summary(profile)));
-                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
+                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(if footer_height < 4 { field_notice.as_deref() } else { None }).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
                 let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
                 let hints = if self.refresh_target().is_some() { "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
-                let footer_text = if footer_height >= 4 { format!("{detail}\n{notice}\n{}\n{hints}", super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width)) } else if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
+                let footer_text = if footer_height >= 5 { format!("{detail}\n{notice}\n{}\n{}\n{hints}", super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width), super::truncate_columns(field_notice.as_deref().unwrap_or(""), area.width)) } else if footer_height >= 4 { format!("{detail}\n{notice}\n{}\n{hints}", super::truncate_columns(evidence_line.unwrap_or(""), area.width)) } else if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
                 frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
             }
             Page::Thinking { label, options, selected, .. } => {
@@ -693,6 +763,98 @@ fn policy_label(policy: &ReasoningPolicy) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added() {
+        let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        document.models.profiles.clear();
+        document.models.default_profile = None;
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        view.rows.clear();
+        view.catalogs
+            .get_mut("deepseek")
+            .unwrap()
+            .insufficient_models = 2;
+        let selector = Selector::new(view);
+        let notice = selector.catalog_notice().unwrap();
+        assert!(notice.contains("2个模型上下文容量不足"));
+        assert!(notice.contains("未加入工作列表"));
+        assert!(notice.contains("F5"));
+    }
+    #[test]
+    fn field_issues_cycle_without_editing_search_or_model_and_keep_time_visible() {
+        use crate::model_catalog::{CatalogField, FieldIssue, FieldIssueKind};
+        fn visible_text(buffer: &ratatui::buffer::Buffer) -> String {
+            let mut text = String::new();
+            for y in 0..buffer.area.height {
+                let mut x = 0;
+                while x < buffer.area.width {
+                    let symbol = buffer[(x, y)].symbol();
+                    text.push_str(symbol);
+                    x += symbol.width().max(1) as u16;
+                }
+                text.push('\n');
+            }
+            text
+        }
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        view.rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap()
+            .field_issues = vec![
+            FieldIssue {
+                field: CatalogField::Context,
+                kind: FieldIssueKind::Invalid,
+            },
+            FieldIssue {
+                field: CatalogField::Output,
+                kind: FieldIssueKind::Conflict,
+            },
+        ];
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".to_owned());
+        let cursor = selector.query.cursor_byte;
+        assert!(selector.issue_notice().unwrap().contains("1/2"));
+        assert!(matches!(
+            selector.key(key(KeyCode::PageDown)),
+            Action::Continue
+        ));
+        assert!(selector.issue_notice().unwrap().contains("2/2"));
+        assert_eq!(selector.selected_id.as_deref(), Some("deepseek"));
+        assert_eq!(selector.query.cursor_byte, cursor);
+        assert!(selector.search_focused());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let text = visible_text(terminal.backend().buffer());
+        assert!(text.contains("目录更新时间未知"));
+        assert!(text.contains("资料问题 2/2"));
+        assert!(text.contains("预算 上下文"));
+        selector.key(key(KeyCode::Down));
+        selector.key(key(KeyCode::Up));
+        assert!(selector.issue_notice().unwrap().contains("1/2"));
+        selector.status = "目录失败；旧资料保留".to_owned();
+        let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 5)).unwrap();
+        tiny.draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        assert!(visible_text(tiny.backend().buffer()).contains("目录失败"));
+    }
+    #[test]
     fn selected_sdk_and_missing_service_notices_keep_refresh_target_and_time_ownership() {
         let mut view = view();
         let document = view.document.as_mut().unwrap();
@@ -711,6 +873,7 @@ mod tests {
         view.catalogs.insert(
             "missing".to_owned(),
             crate::model_catalog::CatalogView {
+                insufficient_models: 0,
                 error: None,
                 loading: false,
                 updated_at_unix_seconds: Some(123),

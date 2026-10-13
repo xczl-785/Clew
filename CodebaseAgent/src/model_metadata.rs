@@ -105,17 +105,33 @@ pub(crate) fn project(
     };
     if let Some((states, url)) = reference {
         let source = format!("官方文档回退（非实时API；核对2026-10-13）：{url}");
-        for ((field, protocol_field), supported) in [
-            (&mut result.text_input, false),
-            (&mut result.text_output, false),
-            (&mut result.tools, true),
-            (&mut result.thinking, true),
-            (&mut result.chat, true),
+        for ((field, protocol_field, catalog_field), supported) in [
+            (
+                &mut result.text_input,
+                false,
+                Some(crate::model_catalog::CatalogField::InputModalities),
+            ),
+            (
+                &mut result.text_output,
+                false,
+                Some(crate::model_catalog::CatalogField::OutputModalities),
+            ),
+            (&mut result.tools, true, None),
+            (
+                &mut result.thinking,
+                true,
+                Some(crate::model_catalog::CatalogField::EffortLevels),
+            ),
+            (&mut result.chat, true, None),
         ]
         .into_iter()
         .zip(states)
         {
-            if field.state == Support::Unknown && supported != Support::Unknown {
+            if field.state == Support::Unknown
+                && supported != Support::Unknown
+                && !catalog_field
+                    .is_some_and(|field| actual.is_some_and(|model| model.has_issue(field)))
+            {
                 let field_source = if protocol_field
                     && states[0] == Support::Supported
                     && states[1] == Support::Supported
@@ -137,7 +153,7 @@ pub(crate) fn project(
     {
         result.thinking = Evidence::new(
             if effort.levels.is_empty() {
-                Support::Unsupported
+                Support::Unknown
             } else {
                 Support::Supported
             },
@@ -147,9 +163,150 @@ pub(crate) fn project(
     result
 }
 
+pub(crate) fn reference_effort(
+    service: &ServiceSettings,
+    id: &str,
+) -> Option<crate::model_capabilities::CapabilityMetadata> {
+    if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Deepseek
+        && project(service, id, None).thinking.state == Support::Supported
+    {
+        Some(crate::model_capabilities::CapabilityMetadata {
+            levels: vec!["low".to_owned(), "high".to_owned(), "max".to_owned()],
+            default_level: Some("high".to_owned()),
+        })
+    } else {
+        None
+    }
+}
+
+pub(crate) fn field_issues(
+    service: &ServiceSettings,
+    id: &str,
+    actual: Option<&CatalogModel>,
+) -> Vec<crate::model_catalog::FieldIssue> {
+    use crate::model_catalog::{CatalogField, FieldIssueKind, add_issue};
+    let Some(actual) = actual else {
+        return Vec::new();
+    };
+    let mut issues = actual.issues.clone();
+    let reference = project(service, id, None);
+    for (field, actual, official) in [
+        (
+            CatalogField::InputModalities,
+            &actual.metadata.text_input,
+            &reference.text_input,
+        ),
+        (
+            CatalogField::OutputModalities,
+            &actual.metadata.text_output,
+            &reference.text_output,
+        ),
+    ] {
+        if actual.state != Support::Unknown
+            && official.state != Support::Unknown
+            && actual.state != official.state
+        {
+            add_issue(&mut issues, field, FieldIssueKind::ReferenceDifference);
+        }
+    }
+    let limits = crate::model_budget::capacity(service, id, None);
+    for (field, actual, official) in [
+        (CatalogField::Context, actual.context, limits.context),
+        (CatalogField::Output, actual.output, limits.output),
+    ] {
+        if let (Some(actual), Some(official)) = (actual, official)
+            && actual != official
+        {
+            add_issue(&mut issues, field, FieldIssueKind::ReferenceDifference);
+        }
+    }
+    if let Some(effort) = &actual.effort
+        && let Some(official) = reference_effort(service, id)
+    {
+        let actual_levels = effort
+            .levels
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let official_levels = official
+            .levels
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        if actual_levels != official_levels {
+            add_issue(
+                &mut issues,
+                CatalogField::EffortLevels,
+                FieldIssueKind::ReferenceDifference,
+            );
+        }
+        if let (Some(actual), Some(official)) = (&effort.default_level, &official.default_level)
+            && actual != official
+        {
+            add_issue(
+                &mut issues,
+                CatalogField::EffortDefault,
+                FieldIssueKind::ReferenceDifference,
+            );
+        }
+    }
+    issues
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual() {
+        use crate::model_catalog::{CatalogField, FieldIssueKind};
+        let config =
+            crate::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let mut service = config
+            .resolve_model(Some("deepseek"))
+            .unwrap()
+            .access_settings()
+            .0
+            .clone();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        let catalog = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"deepseek-flash","context_window":"fake-secret","max_output_tokens":8192,"input_modalities":["text",3],"effort":{"supported_levels":[]}},
+            {"id":"deepseek-v4-pro","context_window":8192,"input_modalities":["audio"],"effort":{"supported_levels":["low"],"default_level":"low"}}
+        ]})).unwrap();
+        let broken = project(&service, &catalog[0].id, Some(&catalog[0]));
+        assert_eq!(broken.text_input.state, Support::Unknown);
+        assert_eq!(broken.text_output.state, Support::Supported);
+        assert_eq!(broken.tools.state, Support::Supported);
+        assert_eq!(broken.thinking.state, Support::Unknown);
+        let capacity = crate::model_budget::capacity(&service, &catalog[0].id, Some(&catalog[0]));
+        assert!(capacity.context.is_none());
+        assert_eq!(capacity.output, Some(8192));
+        let actual = project(&service, &catalog[1].id, Some(&catalog[1]));
+        assert_eq!(actual.text_input.state, Support::Unsupported);
+        let issues = field_issues(&service, &catalog[1].id, Some(&catalog[1]));
+        for field in [
+            CatalogField::Context,
+            CatalogField::InputModalities,
+            CatalogField::EffortLevels,
+            CatalogField::EffortDefault,
+        ] {
+            assert!(issues.contains(&crate::model_catalog::FieldIssue {
+                field,
+                kind: FieldIssueKind::ReferenceDifference
+            }));
+        }
+        assert!(catalog[1].issues.is_empty());
+        assert_eq!(
+            crate::model_budget::capacity(&service, &catalog[1].id, Some(&catalog[1])).context,
+            Some(8192)
+        );
+        service.base_url = "https://proxy.example/v1".to_owned();
+        assert!(field_issues(&service, &catalog[1].id, Some(&catalog[1])).is_empty());
+        assert_eq!(
+            project(&service, &catalog[0].id, Some(&catalog[0]))
+                .text_output
+                .state,
+            Support::Unknown
+        );
+    }
     #[test]
     fn exact_reference_and_actual_modalities_keep_unknown_and_overrides_honest() {
         let document =
@@ -241,6 +398,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("metadata");
+        old["catalogs"]["service"]["models"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("issues");
         old["catalogs"]["service"]
             .as_object_mut()
             .unwrap()
@@ -248,6 +409,7 @@ mod tests {
         let decoded =
             crate::model_memory::ModelMemory::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!(decoded.preferences.len(), 1);
+        assert!(decoded.catalogs["service"].models[0].issues.is_empty());
         assert!(
             decoded.catalogs["service"]
                 .updated_at_unix_seconds

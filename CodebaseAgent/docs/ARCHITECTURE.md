@@ -114,6 +114,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 目录资料更新时间由管理owner在成功接受同作用域快照时生成，`model_memory::Catalog`以可缺失字段持久化，界面仅呈现相对时间；旧cache不补造时刻。目录完成任务在同一owned队列中接受，只有成功补profile事务可返回自己的前后版本，传播到同原版本的未完成任务；外部重载与凭据/端点变化不能产生这种推进。选择器决定SDK刷新目标，获取任务不依赖弹窗存活，同服务被新配置取代时取消旧任务。
 
+`model_catalog`拥有身份失败与字段问题的区分、有界`CatalogField`/`FieldIssueKind`及alias、模态、展示名校验；`model_capabilities`拥有partial effort的档位/默认校验。实际问题附在目录并缓存，损坏字段只阻断对应官网补缺；`model_metadata`派生实际与精确官网参考的差异，复用单一effort参考，不把差异写回实际资料。管理层保护旧profile，只跳过不可初始化成员；选择器逐项呈现问题及目录时间，不持有另一份模型资料或业务配置。
+
 ### `src/history/`
 
 拥有：

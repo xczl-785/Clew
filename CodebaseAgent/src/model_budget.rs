@@ -41,11 +41,17 @@ pub(crate) fn capacity(
     };
     if let Some((context, output, url)) = official {
         let source = format!("官方参考（核对2026-10-13；非实时API）：{url}");
-        if facts.context.is_none() {
+        if facts.context.is_none()
+            && !actual
+                .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::Context))
+        {
             facts.context = Some(context);
             facts.context_source = source.clone();
         }
-        if facts.output.is_none() {
+        if facts.output.is_none()
+            && !actual
+                .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::Output))
+        {
             facts.output = Some(output);
             facts.output_source = source;
         }

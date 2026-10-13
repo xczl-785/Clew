@@ -76,6 +76,20 @@ impl ModelMemory {
             if catalog.models.len() > 10000
                 || catalog.models.iter().any(|model| {
                     model.id.trim().is_empty()
+                        || model.id.chars().any(char::is_control)
+                        || model.issues.len() > crate::model_catalog::MAX_FIELD_ISSUES
+                        || model.issues.iter().enumerate().any(|(index, issue)| {
+                            model.issues[..index].contains(issue)
+                                || (issue.kind
+                                    == crate::model_catalog::FieldIssueKind::InsufficientCapacity
+                                    && issue.field != crate::model_catalog::CatalogField::Context)
+                                || (issue.kind
+                                    == crate::model_catalog::FieldIssueKind::Unverifiable
+                                    && issue.field
+                                        != crate::model_catalog::CatalogField::EffortDefault)
+                                || issue.kind
+                                    == crate::model_catalog::FieldIssueKind::ReferenceDifference
+                        })
                         || model.context == Some(0)
                         || model.output == Some(0)
                 })
@@ -152,5 +166,60 @@ impl ModelMemory {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+}
+#[cfg(test)]
+mod field_issue_tests {
+    use super::*;
+    #[test]
+    fn issues_survive_round_trip_and_cache_rejects_unbounded_or_duplicate_issues() {
+        use crate::model_catalog::{CatalogField, FieldIssue, FieldIssueKind, MAX_FIELD_ISSUES};
+        let mut memory = ModelMemory::empty().unwrap();
+        memory.preferences.insert(
+            "p".to_owned(),
+            Preference {
+                scope: "scope".to_owned(),
+                policy: ReasoningPolicy::Off,
+            },
+        );
+        memory.last_selection = Some(LastSelection {
+            profile: "p".to_owned(),
+            scope: "scope".to_owned(),
+        });
+        memory.catalogs.insert(
+            "s".to_owned(),
+            Catalog {
+                scope: "scope".to_owned(),
+                updated_at_unix_seconds: Some(123),
+                models: crate::model_catalog::parse(
+                    &serde_json::json!({"data":[{"id":"m","context_window":false}]}),
+                )
+                .unwrap(),
+            },
+        );
+        let decoded = ModelMemory::decode(&memory.encode().unwrap()).unwrap();
+        assert_eq!(
+            decoded.catalogs["s"].models[0].issues,
+            [FieldIssue {
+                field: CatalogField::Context,
+                kind: FieldIssueKind::Invalid
+            }]
+        );
+        assert_eq!(decoded.catalogs["s"].updated_at_unix_seconds, Some(123));
+        assert_eq!(decoded.preferences.len(), 1);
+        assert_eq!(decoded.last_selection.unwrap().profile, "p");
+        let original: serde_json::Value =
+            serde_json::from_slice(&memory.encode().unwrap()).unwrap();
+        for count in [2, MAX_FIELD_ISSUES + 1] {
+            let mut corrupt = original.clone();
+            corrupt["catalogs"]["s"]["models"][0]["issues"] = serde_json::json!(vec![
+                FieldIssue {
+                    field: CatalogField::Context,
+                    kind: FieldIssueKind::Invalid
+                };
+                count
+            ]);
+            assert!(ModelMemory::decode(&serde_json::to_vec(&corrupt).unwrap()).is_err());
+        }
     }
 }

@@ -150,6 +150,7 @@ pub(crate) struct ModelRow {
     pub unavailable: Option<String>,
     pub metadata: crate::model_metadata::ModelMetadata,
     pub capacity: crate::model_budget::CapacityFacts,
+    pub field_issues: Vec<crate::model_catalog::FieldIssue>,
     pub pending_update: bool,
 }
 
@@ -503,6 +504,11 @@ impl ModelManagement {
                     capability.available && profile.protocol == "chat_completions";
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
+                    field_issues: crate::model_metadata::field_issues(
+                        service,
+                        &profile.model,
+                        self.catalog_model(id, credentials),
+                    ),
                     capacity: crate::model_budget::capacity(
                         service,
                         &profile.model,
@@ -545,6 +551,24 @@ impl ModelManagement {
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
+                        insufficient_models: crate::model_catalog::CatalogScope::of(
+                            service,
+                            credentials,
+                        )
+                        .ok()
+                        .and_then(|scope| {
+                            self.memory.catalogs.get(id).filter(|record| {
+                                record.scope
+                                    == self.memory.catalog_scope(self.store.path(), id, &scope)
+                            })
+                        })
+                        .map_or(0, |record| {
+                            record
+                                .models
+                                .iter()
+                                .filter(|model| model.context == Some(1))
+                                .count()
+                        }),
                         updated_at_unix_seconds: crate::model_catalog::CatalogScope::of(
                             service,
                             credentials,
@@ -1178,12 +1202,13 @@ impl ModelManagement {
             note: None,
         };
         if view.available
-            && matches!(model.model.as_str(), "deepseek-flash" | "deepseek-v4-pro")
-            && crate::access_diagnostics::AccessContext::from_model(&model)
-                == crate::access_diagnostics::AccessContext::Deepseek
+            && let Some(reference) = crate::model_metadata::reference_effort(
+                &self.accepted.as_ref().unwrap().models.services[&model.service_id],
+                &model.model,
+            )
         {
-            view.levels = vec!["low".to_owned(), "high".to_owned(), "max".to_owned()];
-            view.default_level = Some("high".to_owned());
+            view.levels = reference.levels;
+            view.default_level = reference.default_level;
         }
         if let Some(actual) = self.catalog_model(id, credentials)
             && let Some(effort) = &actual.effort
@@ -1192,6 +1217,12 @@ impl ModelManagement {
             view.levels = effort.levels.clone();
             view.default_level = effort.default_level.clone();
             view.source = "当前端点目录实际effort（认证/地址作用域已核对）".to_owned();
+        }
+        if self
+            .catalog_model(id, credentials)
+            .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
+        {
+            view.default_level = None;
         }
         if model.backend() == crate::app_config::ServiceBackend::Custom {
             let declaration = self.accepted.as_ref().unwrap().models.services[&model.service_id]
@@ -1440,6 +1471,9 @@ impl ModelManagement {
                 &model.id,
                 Some(model),
             );
+            if capacity.context.is_some_and(|context| context < 2) {
+                continue;
+            }
             let budget = crate::model_budget::initial_sdk(
                 &document.models.services[service],
                 &model.id,
@@ -1500,6 +1534,201 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    #[test]
+    fn all_insufficient_directory_is_cached_and_reported_without_creating_profiles() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("small-key".to_owned(), "fake-small-key".to_owned());
+        let mut document = manager.document().unwrap();
+        document.models.profiles.clear();
+        document.models.default_profile = None;
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        service.auth = Authentication::LocalCredential {
+            reference: "small-key".to_owned(),
+        };
+        manager.save_document(&document).unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["deepseek"],
+            &credentials,
+        )
+        .unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.catalog_job = Some(CatalogJob {
+            populate: true,
+            service: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        sender.send(crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"small-one","context_window":1},{"id":"small-two","context_window":1}]}))).ok();
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(manager.document().unwrap().models.profiles.is_empty());
+        assert_eq!(manager.memory.catalogs["deepseek"].models.len(), 2);
+        assert_eq!(
+            manager.view_with_credentials(&credentials).catalogs["deepseek"].insufficient_models,
+            2
+        );
+        credentials
+            .0
+            .borrow_mut()
+            .insert("small-key".to_owned(), "fake-rotated".to_owned());
+        assert_eq!(
+            manager.view_with_credentials(&credentials).catalogs["deepseek"].insufficient_models,
+            0
+        );
+    }
+    #[test]
+    fn partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_fields() {
+        use crate::model_catalog::{CatalogField, FieldIssueKind};
+        fn refresh(
+            manager: &mut ModelManagement,
+            credentials: &FakeCredentials,
+            body: serde_json::Value,
+        ) {
+            let scope = crate::model_catalog::CatalogScope::of(
+                &manager.document().unwrap().models.services["deepseek"],
+                credentials,
+            )
+            .unwrap();
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            manager.catalog_job = Some(CatalogJob {
+                populate: true,
+                service: "deepseek".to_owned(),
+                version: manager.snapshot.version(),
+                scope,
+                cancellation: TurnCancellation::new(),
+                receiver,
+            });
+            sender.send(crate::model_catalog::parse(&body)).ok();
+            assert!(manager.collect_catalog_with_credentials(credentials));
+        }
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("partial-key".to_owned(), "fake-key".to_owned());
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        service.auth = Authentication::LocalCredential {
+            reference: "partial-key".to_owned(),
+        };
+        document.models.profiles.get_mut("deepseek").unwrap().model = "deepseek-flash".to_owned();
+        manager.save_document(&document).unwrap();
+        let active = manager.resolve("deepseek").unwrap();
+        manager.publish_current(Some(&active), true, None);
+        let before = manager.document().unwrap();
+        refresh(
+            &mut manager,
+            &credentials,
+            serde_json::json!({"data":[
+                {"id":"deepseek-flash","effort":{"supported_levels":["low"],"default_level":"wrong"}},
+                {"id":"broken-new","context_window":"fake-secret","output_token_limit":4096},
+                {"id":"too-small","context_window":1},
+                {"id":"valid-new","context_window":90000}
+            ]}),
+        );
+        let after = manager.document().unwrap();
+        assert!(after.models.profiles["deepseek"] == before.models.profiles["deepseek"]);
+        assert_eq!(after.models.default_profile, before.models.default_profile);
+        assert!(
+            after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "broken-new")
+        );
+        assert!(
+            after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "valid-new")
+        );
+        assert!(
+            !after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "too-small")
+        );
+        assert_eq!(manager.memory.catalogs["deepseek"].models.len(), 4);
+        let capability = manager.capability("deepseek", &credentials);
+        assert_eq!(capability.levels, ["low"]);
+        assert!(capability.default_level.is_none());
+        assert!(
+            manager
+                .current_model
+                .as_ref()
+                .unwrap()
+                .same_runtime_settings(&active)
+        );
+        assert!(
+            !serde_json::to_string(&manager.memory.catalogs["deepseek"])
+                .unwrap()
+                .contains("fake-secret")
+        );
+        refresh(
+            &mut manager,
+            &credentials,
+            serde_json::json!({"data":[{"id":"deepseek-flash","effort":{"default_level":"low"}}]}),
+        );
+        let capability = manager.capability("deepseek", &credentials);
+        assert!(capability.available);
+        assert_eq!(capability.levels, ["low", "high", "max"]);
+        assert!(capability.default_level.is_none());
+        let model = &manager.memory.catalogs["deepseek"].models[0];
+        assert!(model.issues.contains(&crate::model_catalog::FieldIssue {
+            field: CatalogField::EffortDefault,
+            kind: FieldIssueKind::Unverifiable
+        }));
+        refresh(
+            &mut manager,
+            &credentials,
+            serde_json::json!({"data":[{"id":"deepseek-flash"}]}),
+        );
+        assert!(
+            manager.memory.catalogs["deepseek"].models[0]
+                .issues
+                .is_empty()
+        );
+        assert_eq!(
+            manager
+                .capability("deepseek", &credentials)
+                .default_level
+                .as_deref(),
+            Some("high")
+        );
+        let success_time = manager.memory.catalogs["deepseek"].updated_at_unix_seconds;
+        refresh(
+            &mut manager,
+            &credentials,
+            serde_json::json!({"data":[{"id":"duplicate"},{"id":"duplicate"}]}),
+        );
+        assert_eq!(
+            manager.memory.catalogs["deepseek"].models[0].id,
+            "deepseek-flash"
+        );
+        assert_eq!(
+            manager.memory.catalogs["deepseek"].updated_at_unix_seconds,
+            success_time
+        );
+        assert!(manager.catalog_errors["deepseek"].contains("重复"));
+        assert!(
+            manager.document().unwrap().models.profiles["deepseek"]
+                == before.models.profiles["deepseek"]
+        );
+    }
 
     #[test]
     fn own_catalog_population_does_not_expire_other_completed_or_pending_services() {
@@ -2508,7 +2737,16 @@ mod tests {
         assert!(manager.current_id.is_none());
         let bytes = fs::read(&fixture.path).unwrap();
         let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":1,"max_output_tokens":200}]})).unwrap();
-        assert!(manager.populate_sdk_profiles(&service, &invalid).is_err());
+        assert!(manager.populate_sdk_profiles(&service, &invalid).is_ok());
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "invalid")
+        );
         assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
     }
 
