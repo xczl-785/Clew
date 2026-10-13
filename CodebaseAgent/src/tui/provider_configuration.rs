@@ -827,6 +827,7 @@ impl Form {
         if self.focus >= 7 || self.focus == 4 {
             return;
         }
+        let before = self.fields[self.focus].text.clone();
         if matches!(self.focus, 5 | 6) {
             // Reject invalid paste as a whole: silently stripping a minus sign or suffix
             // would change the value the user actually entered.
@@ -839,7 +840,9 @@ impl Form {
             self.fields[self.focus].insert(&text.replace(['\r', '\n'], ""));
         }
         self.input_notice.clear();
-        self.revision = next_revision();
+        if before != self.fields[self.focus].text {
+            self.changed();
+        }
     }
     fn key(&mut self, key: KeyEvent) {
         self.hover = None;
@@ -863,9 +866,13 @@ impl Form {
             _ => {}
         }
         if before != self.values() {
-            self.input_notice.clear();
-            self.revision = next_revision();
+            self.changed();
         }
+    }
+    fn changed(&mut self) {
+        self.input_notice.clear();
+        self.confirm_shared = false;
+        self.revision = next_revision();
     }
     fn edit(&self) -> Result<ProviderEdit, String> {
         let mut service = self.service.clone();
@@ -1195,6 +1202,225 @@ mod tests {
         assert!(rendered.contains("model-a") && rendered.contains("model-b"));
     }
     #[test]
+    fn shared_confirmation_is_invalidated_by_keyboard_paste_and_protocol_edits() {
+        for field in [0, 1, 2, 3, 5, 6] {
+            for paste in [false, true] {
+                let mut config = Configuration::new(view());
+                let mut form = custom();
+                form.fields[5] = "262144".to_owned().into();
+                form.fields[6] = "4096".to_owned().into();
+                form.focus = field;
+                config.page = Page::Form(Box::new(form));
+                config.receive(
+                    view(),
+                    &Err(ManagementError::SharedConfirmation {
+                        affected: vec!["model-b".to_owned()],
+                    }),
+                );
+                if paste {
+                    config.paste("1");
+                } else {
+                    config.key(key(KeyCode::Char('1')));
+                }
+                let Action::Command(Command::SaveProvider(edit)) =
+                    config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+                else {
+                    panic!("valid edited draft must dispatch save");
+                };
+                assert!(!edit.service.confirm_shared, "field {field}, paste {paste}");
+                assert!(config.status.is_empty());
+            }
+        }
+        for backend in [ServiceBackend::Custom, ServiceBackend::DeepseekSdk] {
+            let mut config = Configuration::new(view());
+            let mut form = if backend == ServiceBackend::Custom {
+                custom()
+            } else {
+                let mut form = Form::new(&view(), None, backend, None, next_revision());
+                form.paste("fake-key");
+                form
+            };
+            form.focus = if backend == ServiceBackend::Custom {
+                4
+            } else {
+                2
+            };
+            config.page = Page::Form(Box::new(form));
+            config.receive(
+                view(),
+                &Err(ManagementError::SharedConfirmation {
+                    affected: vec!["model-b".to_owned()],
+                }),
+            );
+            config.key(key(if backend == ServiceBackend::Custom {
+                KeyCode::Right
+            } else {
+                KeyCode::Backspace
+            }));
+            let Action::Command(Command::SaveProvider(edit)) =
+                config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+            else {
+                panic!("valid edited draft must dispatch save");
+            };
+            assert!(!edit.service.confirm_shared);
+        }
+    }
+    #[test]
+    fn shared_confirmation_survives_navigation_and_unchanged_input() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        config.receive(
+            view(),
+            &Err(ManagementError::SharedConfirmation {
+                affected: vec!["model-b".to_owned()],
+            }),
+        );
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        let revision = form.revision;
+        config.paste("\r\n");
+        for code in [
+            KeyCode::Left,
+            KeyCode::Home,
+            KeyCode::Backspace,
+            KeyCode::Tab,
+        ] {
+            config.key(key(code));
+        }
+        if let Page::Form(form) = &mut config.page {
+            form.focus = 5;
+        }
+        config.key(key(KeyCode::Char('x')));
+        config.paste("-1k");
+        config.paste("");
+        let Action::Command(Command::SaveProvider(edit)) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("unchanged valid draft must dispatch save");
+        };
+        assert!(edit.service.confirm_shared);
+        let Page::Form(form) = &config.page else {
+            unreachable!()
+        };
+        assert_eq!(form.revision, revision);
+        assert!(config.feedback().contains("model-b"));
+        config.receive(
+            view(),
+            &Err(ManagementError::Failure {
+                kind: ManagementErrorKind::ConfigurationWrite,
+                message: "文件写入失败".to_owned(),
+            }),
+        );
+        let Action::Command(Command::SaveProvider(edit)) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("unchanged retry must dispatch save");
+        };
+        assert!(edit.service.confirm_shared);
+    }
+    #[test]
+    fn shared_confirmation_after_edit_requires_prompt_before_persisting() {
+        let path = std::env::temp_dir().join(crate::new_runtime_id("shared-draft"));
+        let original = include_str!("../../config.example.json");
+        std::fs::write(&path, original).unwrap();
+        let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut manager = crate::model_management::ModelManagement::new(store, snapshot);
+        let mut config = Configuration::new(manager.view());
+        config.open_form(
+            Some("strata".to_owned()),
+            ServiceBackend::Custom,
+            Some("strata".to_owned()),
+        );
+        if let Page::Form(form) = &mut config.page {
+            form.focus = 1;
+        }
+        config.paste("/first");
+        for suffix in [Some("/second"), None] {
+            let Action::Command(command) =
+                config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+            else {
+                panic!("save must dispatch");
+            };
+            let result = manager.execute_at(command, &config.view.version);
+            assert!(matches!(
+                &result,
+                Err(ManagementError::SharedConfirmation { affected })
+                    if affected == &["qwen3.8-flash-next-iq2_xs".to_owned()]
+            ));
+            config.receive(manager.view(), &result);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            if let Some(suffix) = suffix {
+                config.paste(suffix);
+            }
+        }
+        let mut external = manager.view().document.unwrap();
+        external.models.profiles.insert(
+            "extra".to_owned(),
+            external.models.profiles["strata"].clone(),
+        );
+        let external_bytes = serde_json::to_vec_pretty(&external).unwrap();
+        std::fs::write(&path, &external_bytes).unwrap();
+        manager.execute(Command::Reload).unwrap();
+        config.refresh(manager.view());
+        let Action::Command(command) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("stale form must dispatch save for version rejection");
+        };
+        let result = manager.execute_at(command, &config.view.version);
+        assert_eq!(
+            result.as_ref().err().unwrap().kind(),
+            ManagementErrorKind::VersionConflict
+        );
+        config.receive(manager.view(), &result);
+        assert_eq!(std::fs::read(&path).unwrap(), external_bytes);
+        let Action::Command(command) =
+            config.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL))
+        else {
+            panic!("explicit reload must dispatch");
+        };
+        let result = manager.execute_at(command, &config.view.version);
+        assert!(matches!(result, Ok(Effect::Reloaded)));
+        config.receive(manager.view(), &result);
+        let Action::Command(command) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("rebased draft must request confirmation for new impact");
+        };
+        let result = manager.execute_at(command, &config.view.version);
+        assert!(matches!(
+            &result,
+            Err(ManagementError::SharedConfirmation { affected }) if affected.len() == 2
+        ));
+        config.receive(manager.view(), &result);
+        assert_eq!(std::fs::read(&path).unwrap(), external_bytes);
+        let Action::Command(command) =
+            config.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL))
+        else {
+            panic!("unchanged second save must dispatch");
+        };
+        let result = manager.execute_at(command, &config.view.version);
+        assert!(matches!(result, Ok(Effect::ProviderSaved)));
+        config.receive(manager.view(), &result);
+        assert!(config.finished);
+        let document = manager.view().document.unwrap();
+        assert!(
+            document.models.services["strata"]
+                .base_url
+                .ends_with("/first/second")
+        );
+        assert_eq!(document.models.profiles.len(), 4);
+        assert_eq!(document.models.default_profile.as_deref(), Some("deepseek"));
+        for suffix in ["", ".bak", ".lock"] {
+            let file = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+            if file.exists() {
+                std::fs::remove_file(file).unwrap();
+            }
+        }
+    }
+    #[test]
     fn configuration_failures_keep_draft_and_give_operation_specific_guidance() {
         use crate::model_management::{ManagementError, ManagementErrorKind};
         let mut config = Configuration::new(view());
@@ -1247,6 +1473,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(form.focus, 0);
+        assert!(form.edit().unwrap().service.confirm_shared);
         let region = config.feedback_area;
         config.mouse(MouseEvent {
             kind: MouseEventKind::ScrollUp,
@@ -1603,6 +1830,7 @@ mod tests {
         if let Page::Form(form) = &mut config.page {
             form.fields[0] = "Edited name".to_owned().into();
             form.fields[2] = "ephemeral-key".to_owned().into();
+            form.confirm_shared = true;
         }
         let mut document = old.document.clone().unwrap();
         document
@@ -1649,6 +1877,7 @@ mod tests {
         assert_eq!(form.fields[0].text, "Edited name");
         assert_eq!(form.fields[2].text, "ephemeral-key");
         assert_eq!(form.fields[5].text, "1048576");
+        assert!(!form.edit().unwrap().service.confirm_shared);
         assert_eq!(
             form.edit().unwrap().model.unwrap().1.read_timeout_seconds,
             111

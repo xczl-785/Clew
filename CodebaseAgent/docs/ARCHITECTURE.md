@@ -100,7 +100,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model/failure_facts`表达有界HTTP状态和稳定transport类别，适配器将其附在现有`ModelError`；Agent保留至实时`TurnError`，不改变kind/reason、重试或持久失败事实。应用层`access_diagnostics`仅根据这些安全事实、操作类型及已确认官方接入作用域生成提示，不保存raw endpoint/body/message；SDK覆盖地址与Custom使用通用语义。TUI作用域由真实运行模型发布，草稿探针由冻结snapshot取得，目录由冻结CatalogScope取得，不从identity或模型名字猜厂商。页面只呈现提示，配置事务、模型资料补全和自动修复不归此模块。
 
-`config_store`在配置提交和恢复的真实失败点生成`ConfigStoreError`，保持原锁、版本、备份与凭据回滚顺序，附加清理失败标记。`model_management`将其映射为`ManagementError`；共享确认以独立variant表达本次提交被确认前置条件拒绝，其他失败携带可信类别与安全消息，不用字符串反推类型。Provider及文件页按各自操作追加修复提示，Provider用草稿revision管理保存失败的展示优先级和页内反馈滚动。只读load/path及可重建资料边界按需保留原String接口，不为形式统一重写全部存储层。
+`config_store`在配置提交和恢复的真实失败点生成`ConfigStoreError`，保持原锁、版本、备份与凭据回滚顺序，附加清理失败标记。`model_management`将其映射为`ManagementError`；共享确认以独立variant表达本次提交被确认前置条件拒绝，其他失败携带可信类别与安全消息，不用字符串反推类型。Provider及文件页按各自操作追加修复提示，Provider用草稿revision管理保存失败的展示优先级和页内反馈滚动。`provider_configuration::Form`统一登记实际编辑，同步清除共享确认并推进revision；影响模型计算与配置版本检查仍归管理owner。只读load/path及可重建资料边界按需保留原String接口，不为形式统一重写全部存储层。
 
 `model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动按显式profile、显式默认、最后有效工作profile的顺序，并恢复该模型有效偏好；last与偏好同批提交，普通current发布不写。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
 
