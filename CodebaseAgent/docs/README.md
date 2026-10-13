@@ -35,7 +35,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | 稳定规则（global-asset） | MISSION、WORKFLOW、行为契约总入口及各主题契约、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
 | 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
 | 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；Active 只容纳单一当前切片，Deferred 必须有启动条件，Closed 只保留结论与证据入口，不持续累积流水 |
-| 接入探索与实施方案 | [错误诊断](proposals/model-access-diagnostics.md)、[目录资料补全](proposals/model-catalog-enrichment.md) | 当前适配厂商的证据、建议边界与验收场景；不是已实现能力或第二份进度。实施状态只看STATUS，落地后规则回所属契约，方案转历史依据 |
+| 接入方案依据（ended-lifecycle-asset） | [错误诊断](proposals/model-access-diagnostics.md)、[目录资料补全](proposals/model-catalog-enrichment.md) | 保留分片设计、调查日期与验收来源，traceback-only；不作为当前实施计划或能力说明。当前规则查契约、证据查capabilities，未启动候选及其条件只看STATUS的Deferred |
 | 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
 | 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |
 | 操作（global-asset） | model-service-testing | 当前用户流程与人工验收方法；不维护历史样本或下一轮任务 |
