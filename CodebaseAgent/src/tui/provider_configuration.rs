@@ -148,6 +148,7 @@ impl Configuration {
     fn providers(&self) -> Vec<Provider> {
         let mut rows = Vec::new();
         for backend in [
+            ServiceBackend::OpenaiSdk,
             ServiceBackend::DeepseekSdk,
             ServiceBackend::MimoApiSdk,
             ServiceBackend::MimoTokenPlanSdk,
@@ -1595,6 +1596,25 @@ mod tests {
         );
         assert!(edit.service.secret.is_none());
     }
+    #[test]
+    fn openai_sdk_entry_uses_existing_key_form_without_custom_fields() {
+        let mut config = Configuration::new(view());
+        config.paste("OpenAI");
+        assert_eq!(config.providers().len(), 1);
+        assert!(config.providers()[0].backend == ServiceBackend::OpenaiSdk);
+        config.key(key(KeyCode::Enter));
+        let Page::Form(form) = &mut config.page else {
+            panic!("SDK key form")
+        };
+        assert!(!form.custom());
+        assert_eq!(form.focus, 2);
+        form.paste("fake-openai-key");
+        let edit = form.edit().unwrap();
+        assert!(edit.service.service.backend == ServiceBackend::OpenaiSdk);
+        assert_eq!(edit.service.secret.as_deref(), Some("fake-openai-key"));
+        assert!(edit.model.is_none());
+    }
+
     #[test]
     fn provider_search_mouse_and_keyboard_select_exact_entries() {
         let mut config = Configuration::new(view());

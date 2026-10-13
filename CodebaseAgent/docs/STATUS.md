@@ -6,21 +6,25 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `shared-confirmation / implemented` |
-| Active | 共享确认草稿范围修正及技术验证完成，待用户体验复核；没有启动其他开发或云端验证 |
-| Recommended action | 体验确认后关闭本切片；接入实测与能力扩展仍需用户选择具体范围后启动 |
+| State | `openai-api / implemented-awaiting-user-validation` |
+| Active | 用户授权普通OpenAI API SDK接入；本轮离线实现和验证，key由用户之后本地填写 |
+| Recommended action | 主Agent轻量核对已完成；用户之后在/configure选择OpenAI API SDK并填写API key及自行选择真实调用范围，Responses思考与SIWC继续延期 |
 | Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | 无阻塞设计问题，待用户体验复核；本轮没有真实API调用 |
+| Open decision | API密钥由用户之后在/configure填写；本轮不读取/创建/使用真实key、不调用付费API。SIWC尚未启动实现。共享确认提交ef909d9已完成，GitHub因认证账号邮箱未验证拒绝推送 |
 
 ## Active
 
-本轮只修正共享确认范围：收到共享影响提示后，确认绑定当前待保存草稿；任何实际字段或协议变化使其失效，焦点、光标、滚动及无效输入不失效。显式重载清除确认，外部配置变化继续由原版本检查阻止保存。不启动云端验证或新协议/厂商实现。
+本轮实施普通OpenAI API接入：复用已有第三方Rust SDK genai 0.6.5的OpenAIResp adapter，不新增Node运行时或Agent框架；默认Responses，沿既有关闭思考和本地完整History的边界。正常路径验证模型目录、函数工具、结果回传、usage与Thread恢复；失败路径核对认证/HTTP、未完成终态；边界路径拒绝未知及不透明状态，保护已有profile和认证作用域。用户明确“先做，key我之后填”，只用离线HTTP替身验证。
 
-技术验证：新增三项回归在修复前复现旧缺陷，修复后Provider配置19通过/1忽略；`cargo test --locked --quiet -- --test-threads=1`全套446通过、0失败、6忽略。`cargo check --locked --all-targets`无警告，`cargo fmt --all -- --check`及差异检查通过。`cargo clippy --locked --all-targets -- -D warnings`因8处既有问题失败（`model_management`的大错误类型、条件与map查询，Provider旧滚动分支，`model_probe`测试未处理读取长度，TUI测试范围判断）；报错位置已核对与HEAD一致，本轮未修改这些代码，不宣称严格Clippy通过。能力与回归入口归MS-010。
+实现与本地验证完成：OpenAI聚焦8通过；模型相关35通过、管理相关45通过、Provider配置20通过/1忽略；全套离线串行454通过、0失败、6忽略（lib54，bin265通过/6忽略），cargo check --offline --all-targets无警告，格式/差异检查通过。严格Clippy仍因8处未修改既有问题失败；不扩大到无关修复。主Agent静态核对协议/认证边界、完整终态处理及工具循环与Thread恢复测试，未发现阻断问题。能力入口归MS-014，用户已授权提交推送；未做真实API或用户体验验收。
+
+SIWC已完成静态调查，调查记录单独维护，未进入实现；其账号连接、承载路线与完整Responses思考不属于本轮API机械接入。
+
+上一切片共享确认已实现并提交ef909d9，用户随后转入SIWC调查；未单独记录体验复核。提交推送已获授权，但GitHub返回403并要求验证当前认证账号邮箱；完成邮箱验证后可重试正常推送，不改写提交。共享确认回归入口归MS-010：Provider配置19通过/1忽略，全套446通过、0失败、6忽略；cargo check全目标无警告、格式与差异检查通过。严格Clippy因8处与HEAD一致的既有问题失败，不宣称严格检查通过。
 
 ### 已确认方向与范围
 
-- DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK和Custom并存，API/Token Plan端点及凭据独立；不恢复旧CLI/provider/env-file导入。
+- OpenAI API SDK、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK和Custom并存，API/Token Plan端点及凭据独立；OpenAI固定Responses/Off，不恢复旧CLI/provider/env-file导入。
 - `/models`及F4负责模型→思考→使用；`/configure`独立管理接入。文件与界面使用同一配置，缓存不是第二份设置。
 - 自动发现按实际端点能力划分，不假设SDK必有完整资料，也不强制Custom全部手填；已配置、发现成功与实际测试成功分别判断。
 - Chat思考按真实支持提供选项；当前覆盖DeepSeek/MiMo兼容方言。Responses思考、其他厂商签名/加密状态或预算需独立选择，不隐式丢状态。
@@ -31,7 +35,9 @@
 
 ## Deferred
 
-共享确认草稿范围已由用户选择进入Active。剩余接入候选分别是现有API接入的专项实测与按需能力扩展；长上下文/压缩质量/性能专题继续延期。Deferred包含带启动条件的验证或扩展候选，不代表已有具体需求、已承诺实施的任务队列；此前“优先真实厂商验证”的建议不构成启动决定。每次启动只推进一个明确主题。
+共享确认草稿范围已实现；用户已启动普通OpenAI API SDK接入，SIWC仅已调查并继续延期。现有API接入的专项实测及其他按需扩展仍保留为候选，长上下文/压缩质量/性能专题继续延期。Deferred包含带启动条件的验证或扩展候选，不代表已有具体需求、已承诺实施的任务队列；此前“优先真实厂商验证”的建议不构成启动决定。每次启动只推进一个明确主题。
+
+- SIWC接入：调查已完成，用户认为当前不急于开工；待明确启动后选择承载路线、订阅授权流程、Responses思考与输出预算语义，不随API接入自动实施。
 
 ### 接入验证与按需扩展候选
 

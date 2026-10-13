@@ -101,7 +101,7 @@ Custom分类的`custom`入口新增自定义接入，已有项显示用户名称
 $env:DEEPSEEK_API_KEY='你的本地密钥'
 ```
 
-托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；Responses仍关闭思考。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
+托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；Responses仍关闭思考。`/configure`中的OpenAI API SDK使用普通API key、Responses和已有genai Rust SDK，支持代码工具及本地会话恢复；它不使用ChatGPT订阅登录。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata

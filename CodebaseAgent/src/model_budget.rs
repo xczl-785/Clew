@@ -24,6 +24,16 @@ pub(crate) fn capacity(
         AccessContext::new(service.backend, service.effective_url()),
         id,
     ) {
+        (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-5.4",
+        )),
+        (AccessContext::Openai, "gpt-4.1" | "gpt-4.1-2025-04-14") => Some((
+            1_047_576,
+            32_768,
+            "https://developers.openai.com/api/docs/models/gpt-4.1",
+        )),
         (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
             1_048_576,
             393_216,

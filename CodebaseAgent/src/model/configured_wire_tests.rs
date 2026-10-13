@@ -25,40 +25,61 @@ fn mock_response(
 ) -> (String, thread::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || serve_response(&listener, body, status, content_type));
+    (format!("http://{addr}/custom/v1"), worker)
+}
+
+pub(crate) fn mock_json_sequence(
+    bodies: Vec<Value>,
+) -> (String, thread::JoinHandle<Vec<(String, Value)>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
     let worker = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        let mut bytes = Vec::new();
-        let mut buf = [0; 4096];
-        let (headers, body_offset, length) = loop {
-            let n = stream.read(&mut buf).unwrap();
-            assert!(n > 0);
-            bytes.extend_from_slice(&buf[..n]);
-            if let Some(pos) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
-                let headers = String::from_utf8(bytes[..pos].to_vec()).unwrap();
-                let length = headers
-                    .lines()
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        name.eq_ignore_ascii_case("content-length")
-                            .then(|| value.trim().parse::<usize>().unwrap())
-                    })
-                    .unwrap();
-                break (headers, pos + 4, length);
-            }
-        };
-        while bytes.len() < body_offset + length {
-            let n = stream.read(&mut buf).unwrap();
-            assert!(n > 0);
-            bytes.extend_from_slice(&buf[..n]);
-        }
-        let request = serde_json::from_slice(&bytes[body_offset..body_offset + length]).unwrap();
-        write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-        (headers, request)
+        bodies
+            .into_iter()
+            .map(|body| serve_response(&listener, body.to_string(), 200, "application/json"))
+            .collect()
     });
     (format!("http://{addr}/custom/v1"), worker)
+}
+
+fn serve_response(
+    listener: &TcpListener,
+    body: String,
+    status: u16,
+    content_type: &str,
+) -> (String, Value) {
+    let (mut stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut buf = [0; 4096];
+    let (headers, body_offset, length) = loop {
+        let n = stream.read(&mut buf).unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&buf[..n]);
+        if let Some(pos) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
+            let headers = String::from_utf8(bytes[..pos].to_vec()).unwrap();
+            let length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap();
+            break (headers, pos + 4, length);
+        }
+    };
+    while bytes.len() < body_offset + length {
+        let n = stream.read(&mut buf).unwrap();
+        assert!(n > 0);
+        bytes.extend_from_slice(&buf[..n]);
+    }
+    let request = serde_json::from_slice(&bytes[body_offset..body_offset + length]).unwrap();
+    write!(stream, "HTTP/1.1 {status} mock\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    (headers, request)
 }
 
 fn model(url: String, auth: ModelAuth) -> ConfiguredModel {

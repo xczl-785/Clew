@@ -31,10 +31,27 @@ pub(crate) struct ModelMetadata {
     pub tools: Evidence,
     pub thinking: Evidence,
     pub chat: Evidence,
+    pub responses: Evidence,
 }
 impl ModelMetadata {
+    fn protocol(&self, protocol: &str) -> &Evidence {
+        if protocol == "responses" {
+            &self.responses
+        } else {
+            &self.chat
+        }
+    }
+    #[cfg(test)]
     pub fn applicability(&self) -> Support {
-        let fields = [&self.text_input, &self.text_output, &self.tools, &self.chat];
+        self.applicability_for("chat_completions")
+    }
+    pub fn applicability_for(&self, protocol: &str) -> Support {
+        let fields = [
+            &self.text_input,
+            &self.text_output,
+            &self.tools,
+            self.protocol(protocol),
+        ];
         if fields
             .iter()
             .any(|field| field.state == Support::Unsupported)
@@ -46,12 +63,23 @@ impl ModelMetadata {
             Support::Unknown
         }
     }
+    #[cfg(test)]
     pub fn refusal(&self) -> Option<String> {
+        self.refusal_for("chat_completions")
+    }
+    pub fn refusal_for(&self, protocol: &str) -> Option<String> {
         [
             (&self.text_input, "文本输入"),
             (&self.text_output, "文本输出"),
             (&self.tools, "函数工具"),
-            (&self.chat, "Chat协议"),
+            (
+                self.protocol(protocol),
+                if protocol == "responses" {
+                    "Responses协议"
+                } else {
+                    "Chat协议"
+                },
+            ),
         ]
         .into_iter()
         .find(|(field, _)| field.state == Support::Unsupported)
@@ -75,6 +103,24 @@ pub(crate) fn project(
         .unwrap_or_default();
     let context = AccessContext::new(service.backend, service.effective_url());
     let reference = match (context, id) {
+        (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://developers.openai.com/api/docs/models/gpt-5.4",
+        )),
+        (AccessContext::Openai, "gpt-4.1" | "gpt-4.1-2025-04-14") => Some((
+            [Supported, Supported, Supported, Unsupported, Supported],
+            "https://developers.openai.com/api/docs/models/gpt-4.1",
+        )),
+        (AccessContext::Openai, "text-embedding-3-small") => Some((
+            [
+                Supported,
+                Unsupported,
+                Unsupported,
+                Unsupported,
+                Unsupported,
+            ],
+            "https://developers.openai.com/api/docs/models/text-embedding-3-small",
+        )),
         (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
             [Supported, Supported, Supported, Supported, Supported],
             "https://api-docs.deepseek.com/quick_start/pricing/",
@@ -122,7 +168,15 @@ pub(crate) fn project(
                 true,
                 Some(crate::model_catalog::CatalogField::EffortLevels),
             ),
-            (&mut result.chat, true, None),
+            (
+                if context == AccessContext::Openai {
+                    &mut result.responses
+                } else {
+                    &mut result.chat
+                },
+                true,
+                None,
+            ),
         ]
         .into_iter()
         .zip(states)
@@ -366,6 +420,41 @@ mod tests {
         assert_eq!(projected.thinking.state, Support::Supported);
         assert_eq!(projected.tools.state, Support::Unknown);
         assert!(projected.refusal().is_none());
+    }
+
+    #[test]
+    fn openai_evidence_is_protocol_specific_exact_and_endpoint_scoped() {
+        let config: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models.services["deepseek"].clone();
+        service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        service.base_url.clear();
+        let known = project(&service, "gpt-5.4", None);
+        assert_eq!(known.applicability_for("responses"), Support::Supported);
+        assert_eq!(known.applicability(), Support::Unknown);
+        assert_eq!(
+            project(&service, "gpt-4.1", None).thinking.state,
+            Support::Unsupported
+        );
+        assert!(
+            project(&service, "text-embedding-3-small", None)
+                .refusal_for("responses")
+                .is_some()
+        );
+        assert_eq!(
+            project(&service, "gpt-future", None).applicability_for("responses"),
+            Support::Unknown
+        );
+        service.base_url = "https://proxy.example/v1/".to_owned();
+        assert_eq!(
+            project(&service, "gpt-5.4", None).applicability_for("responses"),
+            Support::Unknown
+        );
+        let old: ModelMetadata = serde_json::from_value(
+            serde_json::json!({"chat":{"state":"Supported","source":"old cache"}}),
+        )
+        .unwrap();
+        assert_eq!(old.responses.state, Support::Unknown);
     }
 
     #[test]

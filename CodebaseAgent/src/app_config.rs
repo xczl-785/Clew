@@ -51,6 +51,7 @@ pub(crate) struct ServiceSettings {
 pub(crate) enum ServiceBackend {
     #[default]
     Custom,
+    OpenaiSdk,
     DeepseekSdk,
     MimoApiSdk,
     MimoTokenPlanSdk,
@@ -61,6 +62,7 @@ impl ServiceBackend {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::OpenaiSdk => "OpenAI API SDK",
             Self::Custom => "custom",
             Self::DeepseekSdk => "DeepSeek SDK",
             Self::MimoApiSdk => "MiMo API SDK",
@@ -69,6 +71,7 @@ impl ServiceBackend {
     }
     pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
         match self {
+            Self::OpenaiSdk => Some(codebase_agent::SdkProvider::OpenAI),
             Self::Custom => None,
             Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
             Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
@@ -218,7 +221,7 @@ impl ResolvedModel {
                 .service
                 .backend
                 .provider()
-                .map(codebase_agent::SdkProvider::reasoning_dialect)
+                .and_then(codebase_agent::SdkProvider::reasoning_dialect)
                 .or_else(|| {
                     self.service
                         .reasoning
@@ -455,6 +458,11 @@ impl AppConfig {
                         "service {name}: SDK disables thinking; custom service options are unsupported"
                     ));
                 }
+                if service.backend == ServiceBackend::OpenaiSdk && service.extra_body != json!({}) {
+                    return Err(format!(
+                        "service {name}: OpenAI SDK does not accept custom service options"
+                    ));
+                }
             }
             if let Some(declaration) = &service.reasoning {
                 if !service.backend.is_custom() {
@@ -505,18 +513,19 @@ impl AppConfig {
                     profile.protocol
                 ));
             }
-            if !file.models.services[&profile.service].backend.is_custom()
-                && profile.protocol != "chat_completions"
+            if let Some(provider) = file.models.services[&profile.service].backend.provider()
+                && (profile.protocol == "responses")
+                    != (provider.protocol() == codebase_agent::ModelProtocol::Responses)
             {
                 return Err(format!(
-                    "profile {name}: SDK supports chat_completions only; choose custom for responses"
+                    "profile {name}: SDK protocol does not match its provider"
                 ));
             }
             let service = &file.models.services[&profile.service];
             let dialect = service
                 .backend
                 .provider()
-                .map(codebase_agent::SdkProvider::reasoning_dialect)
+                .and_then(codebase_agent::SdkProvider::reasoning_dialect)
                 .or_else(|| {
                     service
                         .reasoning
@@ -639,6 +648,32 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
+        document["models"]["services"]["deepseek"]["base_url"] = json!("");
+        document["models"]["services"]["deepseek"]["extra_body"] = json!({});
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        document["models"]["profiles"]["deepseek"]["model"] = json!("gpt-5.4");
+        let model = AppConfig::parse(&document.to_string())
+            .unwrap()
+            .resolve_model(Some("deepseek"))
+            .unwrap();
+        assert_eq!(model.endpoint(), "https://api.openai.com/v1/");
+        assert!(model.identity().contains("responses"));
+        assert_eq!(model.reasoning_options().dialect, None);
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"service_default"});
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
+        document["models"]["services"]["deepseek"]["auth"] = json!({"type":"none"});
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
 
     #[test]
     fn sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend() {

@@ -10,6 +10,217 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
+    async fn openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session() {
+        use crate::{
+            Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolRegistry,
+        };
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "codebase-openai-sdk-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("repository")).unwrap();
+        std::fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
+        let binding = RepositoryBinding::new(root.join("repository")).unwrap();
+        let log = root.join("thread.jsonl");
+        let (url, worker) = super::super::configured::wire_tests::mock_json_sequence(vec![
+            responses_complete(json!([
+                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
+                {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
+            ])),
+            responses_complete(
+                json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"main.rs:1 contains main"}]}]),
+            ),
+            responses_complete(
+                json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered answer"}]}]),
+            ),
+        ]);
+        let frozen = config(SdkProvider::OpenAI, url);
+        let mut agent = Agent::with_tool_executor(
+            ProductionModel::new(frozen.clone()),
+            ToolRegistry::new(binding.clone()),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("sdk-thread", "first-session").unwrap(),
+        )
+        .with_thread_store(JsonlThreadStore::create(&log, "sdk-thread", &binding).unwrap())
+        .unwrap();
+        agent.run_turn("read main.rs").await.unwrap();
+        drop(agent);
+        let mut restored = Agent::with_tool_executor(
+            ProductionModel::new(frozen.clone()),
+            ToolRegistry::new(binding),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("sdk-thread", "second-session").unwrap(),
+        )
+        .with_thread_store(JsonlThreadStore::open(&log).unwrap())
+        .unwrap();
+        restored.run_turn("continue").await.unwrap();
+        drop(restored);
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        for (_, body) in &requests {
+            assert_eq!(body["store"], false);
+            assert!(body.get("previous_response_id").is_none());
+            assert_eq!(body["tools"].as_array().unwrap().len(), 4);
+        }
+        for (_, body) in &requests[1..] {
+            let input = body["input"].as_array().unwrap();
+            assert!(
+                input
+                    .iter()
+                    .any(|item| item["type"] == "function_call" && item["call_id"] == "wire-read")
+            );
+            assert!(
+                input
+                    .iter()
+                    .any(|item| item["type"] == "function_call_output"
+                        && item["call_id"] == "wire-read"
+                        && item["output"].as_str().unwrap().contains("fn main()"))
+            );
+            assert!(input.iter().any(|item| item["role"] == "assistant"
+                && item["content"][0]["text"] == "reading the source"));
+        }
+        let persisted = std::fs::read_to_string(&log).unwrap();
+        assert!(!persisted.contains("sdk-fake-frozen-key"));
+        assert!(persisted.contains("wire-read"));
+        assert_eq!(
+            std::fs::read_to_string(root.join("repository/main.rs")).unwrap(),
+            "fn main() {}\n"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        let (url, worker) = mock_json(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"compact summary"}]}])).to_string(), 200);
+        assert_eq!(
+            ModelCompactor::new(ProductionModel::new(config(SdkProvider::OpenAI, url)))
+                .compact(&request())
+                .await
+                .unwrap(),
+            "compact summary"
+        );
+        let (_, compact) = worker.join().unwrap();
+        assert!(
+            compact
+                .get("tools")
+                .is_none_or(|tools| tools.as_array().unwrap().is_empty())
+        );
+        assert_eq!(compact["reasoning"]["effort"], "none");
+    }
+
+    fn responses_complete(output: Value) -> Value {
+        json!({"id":"resp-test","model":"gpt-5.4","status":"completed","output":output,"usage":{"input_tokens":123,"output_tokens":11}})
+    }
+
+    #[tokio::test]
+    async fn openai_sdk_preserves_tool_batches_wire_ids_usage_and_stateless_budget() {
+        let output = json!([
+            {"type":"function_call","status":"completed","call_id":"first","name":"read_file","arguments":"{\"path\":\"main.rs\"}"},
+            {"type":"function_call","status":"completed","call_id":"second","name":"list_files","arguments":"{}"}
+        ]);
+        let (url, worker) = mock_json(responses_complete(output).to_string(), 200);
+        let frozen = config(SdkProvider::OpenAI, url);
+        assert_eq!(frozen.protocol(), ModelProtocol::Responses);
+        assert!(!format!("{frozen:?}").contains("sdk-fake-frozen-key"));
+        let (response, usage) = ProductionModel::new(frozen)
+            .sample_with_usage(request())
+            .await
+            .unwrap()
+            .into_parts();
+        let ModelResponse::ToolCalls(batch) = response else {
+            panic!("complete tools")
+        };
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch.intents()[1].provider_call_id().as_str(), "second");
+        assert_eq!(usage.unwrap().input_tokens(), 123);
+        let (headers, body) = worker.join().unwrap();
+        assert!(headers.starts_with("POST /custom/v1/responses HTTP/1.1"));
+        assert!(
+            headers
+                .to_lowercase()
+                .contains("authorization: bearer sdk-fake-frozen-key")
+        );
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], false);
+        assert_eq!(body["max_output_tokens"], 512);
+        assert_eq!(body["reasoning"]["effort"], "none");
+        assert_eq!(body["instructions"], "instructions");
+        assert_eq!(body["tools"][0]["type"], "function");
+        assert_eq!(body["tools"][0]["name"], "read_file");
+        assert!(body["thinking"].is_null());
+        assert!(
+            body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["type"] == "function_call_output"
+                    && item["call_id"] == "previous-provider-id")
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_sdk_non_reasoning_model_omits_reasoning_parameters() {
+        let (url, worker) = mock_json(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}])).to_string(), 200);
+        let ProductionModelConfig::Sdk(mut config) = config(SdkProvider::OpenAI, url) else {
+            panic!()
+        };
+        config.transport.model_name = "gpt-4.1".to_owned();
+        assert_eq!(
+            ProductionModel::new(ProductionModelConfig::Sdk(config))
+                .sample(request())
+                .await
+                .unwrap(),
+            ModelResponse::final_text("answer")
+        );
+        let (_, body) = worker.join().unwrap();
+        assert!(body.get("reasoning").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[tokio::test]
+    async fn openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically() {
+        for output in [
+            json!([{"type":"function_call","call_id":"call","name":"read_file","arguments":"{}","status":"in_progress"}]),
+            json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]},{"type":"reasoning","encrypted_content":"private-state","summary":[]}]),
+            json!([{"type":"web_search_call"}]),
+            json!([{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"private refusal"}]}]),
+        ] {
+            let (url, worker) = mock_json(responses_complete(output).to_string(), 200);
+            let error = ProductionModel::new(config(SdkProvider::OpenAI, url))
+                .sample(request())
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+            assert!(!format!("{error:?}").contains("private-state"));
+            worker.join().unwrap();
+        }
+        for status in ["incomplete", "failed", "in_progress"] {
+            let mut body = responses_complete(json!([]));
+            body["status"] = json!(status);
+            let (url, worker) = mock_json(body.to_string(), 200);
+            assert!(
+                ProductionModel::new(config(SdkProvider::OpenAI, url))
+                    .sample(request())
+                    .await
+                    .is_err()
+            );
+            worker.join().unwrap();
+        }
+        let (url, worker) = mock_json(json!({"error":{"message":"private-key"}}).to_string(), 401);
+        let error = ProductionModel::new(config(SdkProvider::OpenAI, url))
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::Authentication);
+        assert_eq!(
+            error.facts(),
+            Some(crate::ModelFailureFacts::HttpStatus(401))
+        );
+        assert!(!format!("{error:?}").contains("private-key"));
+        worker.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn sdk_reasoning_effort_state_replay_and_compactor_use_one_frozen_policy() {
         for (provider, effort) in [
             (SdkProvider::DeepSeek, Some("low")),
@@ -29,7 +240,7 @@ mod tests {
             config.transport = config
                 .transport
                 .with_reasoning(super::super::ReasoningOptions {
-                    dialect: Some(provider.reasoning_dialect()),
+                    dialect: provider.reasoning_dialect(),
                     policy: super::super::ReasoningPolicy::Enabled {
                         effort: effort.map(str::to_owned),
                     },
@@ -44,7 +255,7 @@ mod tests {
                     HistoryEntry::FunctionCallBatch(batch) => {
                         HistoryEntry::FunctionCallBatch(batch.with_state(crate::AssistantState {
                             reasoning: Some(crate::ReasoningState {
-                                dialect: provider.reasoning_dialect(),
+                                dialect: provider.reasoning_dialect().unwrap(),
                                 content: "previous-state".to_owned(),
                             }),
                             text: None,
@@ -107,7 +318,7 @@ mod tests {
             config.transport = config
                 .transport
                 .with_reasoning(super::super::ReasoningOptions {
-                    dialect: Some(provider.reasoning_dialect()),
+                    dialect: provider.reasoning_dialect(),
                     policy: super::super::ReasoningPolicy::Enabled { effort: None },
                 })
                 .unwrap();
@@ -138,7 +349,8 @@ mod tests {
                     512,
                     json!({}),
                 )
-                .unwrap(),
+                .unwrap()
+                .with_protocol(provider.protocol()),
             )
             .unwrap(),
         )
@@ -343,20 +555,30 @@ use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SdkProvider {
+    OpenAI,
     DeepSeek,
     MimoApi,
     MimoTokenPlan,
 }
 impl SdkProvider {
-    pub fn reasoning_dialect(self) -> crate::ReasoningDialect {
+    pub fn reasoning_dialect(self) -> Option<crate::ReasoningDialect> {
         match self {
-            Self::DeepSeek => crate::ReasoningDialect::Deepseek,
-            Self::MimoApi | Self::MimoTokenPlan => crate::ReasoningDialect::Mimo,
+            Self::OpenAI => None,
+            Self::DeepSeek => Some(crate::ReasoningDialect::Deepseek),
+            Self::MimoApi | Self::MimoTokenPlan => Some(crate::ReasoningDialect::Mimo),
+        }
+    }
+
+    pub fn protocol(self) -> ModelProtocol {
+        match self {
+            Self::OpenAI => ModelProtocol::Responses,
+            _ => ModelProtocol::ChatCompletions,
         }
     }
 
     pub fn endpoint(self) -> &'static str {
         match self {
+            Self::OpenAI => "https://api.openai.com/v1/",
             Self::DeepSeek => "https://api.deepseek.com/v1/",
             Self::MimoApi => "https://api.xiaomimimo.com/v1/",
             Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
@@ -364,6 +586,7 @@ impl SdkProvider {
     }
     fn adapter(self) -> AdapterKind {
         match self {
+            Self::OpenAI => AdapterKind::OpenAIResp,
             Self::DeepSeek => AdapterKind::DeepSeek,
             Self::MimoApi | Self::MimoTokenPlan => AdapterKind::Mimo,
         }
@@ -379,11 +602,14 @@ impl SdkModelConfig {
         provider: SdkProvider,
         transport: ConfiguredModelConfig,
     ) -> Result<Self, &'static str> {
-        if transport.protocol != ModelProtocol::ChatCompletions {
-            return Err("SDK only supports chat_completions");
+        if transport.protocol != provider.protocol() {
+            return Err("SDK protocol does not match its provider");
         }
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
+        }
+        if provider == SdkProvider::OpenAI && transport.extra_body != json!({}) {
+            return Err("OpenAI SDK does not accept custom service options");
         }
         if transport.extra_body != json!({})
             && transport.extra_body != json!({"thinking":{"type":"disabled"}})
@@ -392,10 +618,13 @@ impl SdkModelConfig {
         }
         let mut transport = transport;
         if transport.reasoning.dialect.is_none() {
-            transport.reasoning.dialect = Some(provider.reasoning_dialect());
+            transport.reasoning.dialect = provider.reasoning_dialect();
         }
-        if transport.reasoning.dialect != Some(provider.reasoning_dialect()) {
+        if transport.reasoning.dialect != provider.reasoning_dialect() {
             return Err("SDK reasoning dialect mismatch");
+        }
+        if provider == SdkProvider::OpenAI && transport.reasoning.policy.may_reason() {
+            return Err("OpenAI Responses reasoning/replay is unsupported");
         }
         transport.reasoning.validate()?;
         Ok(Self {
@@ -440,7 +669,7 @@ impl ProductionModelConfig {
     pub fn protocol(&self) -> ModelProtocol {
         match self {
             Self::Custom(config) => config.protocol(),
-            Self::Sdk(_) => ModelProtocol::ChatCompletions,
+            Self::Sdk(config) => config.transport.protocol(),
         }
     }
 }
@@ -479,6 +708,7 @@ pub struct SdkModel {
     client: Client,
     target: ModelIden,
     reasoning: super::ReasoningOptions,
+    protocol: ModelProtocol,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
@@ -500,7 +730,21 @@ impl SdkModel {
         }
         let adapter = config.provider.adapter();
         let mut extra = json!({});
-        transport.reasoning.apply_body(&mut extra);
+        if transport.protocol == ModelProtocol::Responses {
+            // Exact documented non-reasoning models need no reasoning control.
+            // Unknown IDs still require explicit Off rather than silently using
+            // the server's (possibly reasoning-enabled) default.
+            extra = if matches!(
+                transport.model_name.as_str(),
+                "gpt-4.1" | "gpt-4.1-2025-04-14"
+            ) {
+                json!({"store":false})
+            } else {
+                json!({"reasoning":{"effort":"none"},"store":false})
+            };
+        } else {
+            transport.reasoning.apply_body(&mut extra);
+        }
         let client = Client::builder()
             .with_reqwest(http.build().expect("SDK HTTP client"))
             .with_adapter_kind(adapter)
@@ -520,6 +764,7 @@ impl SdkModel {
             client,
             target: ModelIden::new(adapter, transport.model_name),
             reasoning: transport.reasoning,
+            protocol: transport.protocol,
         }
     }
     async fn sample_with_usage(
@@ -540,6 +785,9 @@ impl SdkModel {
             .captured_raw_body
             .as_ref()
             .ok_or_else(|| invalid("SDK response lacks captured body"))?;
+        if self.protocol == ModelProtocol::Responses {
+            return super::responses::complete_response(body);
+        }
         let turn = complete_turn(body, self.reasoning.dialect.expect("SDK dialect"))?;
         self.reasoning.validate_received(
             &turn.assistant_state,

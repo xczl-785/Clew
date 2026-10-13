@@ -16,6 +16,16 @@
 
 配置反馈检查：在独立测试配置触发外部版本冲突，表单应保留输入并提示Ctrl+R；文件页冲突提示r。真正共享修改列受影响模型总数和各项，PgUp/PgDn或反馈区滚轮可滚到底，不改变字段焦点。收到影响提示后编辑字段或协议，再次保存应重新提示，未修改时再次保存才提交；导航、滚动、无变化或被拒绝输入不撤销确认。同一草稿保存失败后可重试；外部配置新增受影响模型后旧表单仍拒绝保存，Ctrl+R重载后重新提示新影响范围。保存失败优先于旧测试结果，实际修改后仍排除旧revision。缺失/损坏备份提示备份不可用；凭据写入、配置写入和清理失败通过fake存储回归验证，不故意破坏真实凭据或用户配置。SDK资料刷新检查见下文。
 
+## OpenAI普通API接入
+
+1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。
+2. 保存后后台读取实际`/models`，再用F4选择本账号提供的文本函数工具模型。新profile默认Responses/Off；GPT-5.4、GPT-4.1及已核对快照有精确官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
+3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。原Chat思考历史不能交给此接入丢状态续问，须明确新会话。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；本轮实现只运行离线替身，未验证真实key。
+
+OpenAI接入复用第三方Rust SDK genai 0.6.5；[官方SDK列表](https://developers.openai.com/api/docs/libraries)没有官方Rust SDK。首轮不提供Responses思考；GPT-5.4显式发送`reasoning.effort=none`，精确GPT-4.1无思考模型省略该参数。其他ID不保证接受none；服务器拒绝或返回未支持状态时明确失败，不切换协议或偷偷启用默认思考。初始输出8192为客户端预算，不冒充服务默认。模型与容量依据见[GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)；工具协议依据见[Responses迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
+
+离线入口：`cargo test --offline --lib openai_sdk`、`cargo test --offline --bin codebase-agent openai`。这些验证正式SDK请求、真实本地只读工具闭环、原子拒绝未知/不透明响应、完整助手伴随文本、持久恢复、usage、压缩实例、目录预算保护及密钥表单，不需要真实密钥。
+
 ## 跨重启记忆检查
 
 选择模型/思考并Enter成功使用后退出，再打开同一配置来源：启动依次采用`--profile`、显式启动默认、最后成功工作模型，各模型思考选项恢复有效偏好。特别检查默认为空时成功选择后重启仍恢复；取消或失败不替换last，删除/作用域失效last不任选其他服务。先前获取的目录无需刷新即可打开；缺失SDK模型时F5明确重试。取消选择或切换失败后重启，偏好不应更新。只改显示名称仍是同一身份；改变模型ID、服务稳定ID、端点、接入类型、认证或文件原思考设置，旧资料不得误用。

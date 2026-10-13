@@ -631,7 +631,7 @@ impl Selector {
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
                     targets.push(Some(target));
-                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.metadata.refusal().is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability() == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability() == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
+                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.metadata.refusal_for(&row.protocol).is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
                 }
                 if items.is_empty() { items.push(ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);

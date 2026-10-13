@@ -5,10 +5,10 @@
 - **id**: `model-services`
 - **name**: 可配置模型服务
 - **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，Provider配置与模型选择独立，支持Custom草稿测试和同会话切换。
-- **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
+- **scope**: 自定义Chat/Responses、OpenAI API SDK、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-13（模型资料M4字段隔离：串行全套443通过/6显式忽略，lib50、bin258；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-13（OpenAI API SDK：串行离线全套454通过/0失败/6显式忽略，lib54、bin265通过/6忽略；cargo check全目标无警告，fmt/diff检查通过。严格Clippy仍因8处未修改既有问题失败。实际API与用户体验复核见STATUS，未调用真实云API；以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -104,12 +104,21 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 **Evidence**: `model_catalog::tests::optional_catalog_damage_does_not_discard_valid_members_or_fields`、`all_capacity_aliases_are_checked_and_invalid_values_do_not_mask_valid_ones`、`identity_and_array_failures_still_reject_whole_directory`及标签/partial effort回归；`model_metadata::tests::damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual`；`model_memory::tests` — 问题往返、旧字段省略/偏好、无界/重复/派生差异拒收；`model_management::tests::partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_fields`、`all_insufficient_directory_is_cached_and_reported_without_creating_profiles`及原身份失败/作用域/时间保护；`tui::model_selector::tests::field_issues_cycle_without_editing_search_or_model_and_keep_time_visible`、`missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added`。
 
+### MS-014: OpenAI API SDK与Responses工具恢复
+
+`/configure`提供OpenAI API SDK的现有密钥表单，普通API认证与订阅登录分开。锁定第三方genai的OpenAIResp adapter拥有单次请求，主模型/压缩仍用同一冻结配置；目录补缺profile采用Responses/Off，应用不换默认或当前模型。精确官网资料与未知三态、旧预算保护和认证/端点缓存作用域沿既有规则。
+
+完整原始JSON校验成功终态与全部output，不用SDK删掉未知项后的视图替代事实；不完整、拒绝、未知及加密状态原子失败。函数工具、结果身份、usage和工具前助手文字完整回传，Thread恢复仍重建本地历史，不依赖服务端存储。GPT-4.1精确无思考模型省略思考参数，其他ID要求none且不保证服务器接受；Responses思考不开放。
+
+**Evidence**: `production::tests::openai_sdk_preserves_tool_batches_wire_ids_usage_and_stateless_budget`、`openai_sdk_non_reasoning_model_omits_reasoning_parameters`、`openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically`、`openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session`；`app_config::tests::openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary`；`model_management::tests::openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings`；`model_metadata::tests::openai_evidence_is_protocol_specific_exact_and_endpoint_scoped`；`tui::provider_configuration::tests::openai_sdk_entry_uses_existing_key_form_without_custom_fields`。
+
 ## Impact Surface
 
 | 修改 | 回归 |
 | --- | --- |
 | 配置、选择或启动装配 | MS-001；CLI、managed空白/恢复及token容量 |
 | 请求、认证、SSE或工具身份 | MS-002；wire与model/tools核心循环 |
+| OpenAI SDK、Responses配置或协议适用性 | MS-014、MS-002、MS-011；正式工具/恢复、完整raw终态、Off参数、目录/预算、旧cache和密钥表单 |
 | 模型身份展示 | cli-views；F3信息投影 |
 | 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
@@ -123,6 +132,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
 - Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
+- OpenAI API SDK本轮仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。SIWC单独延期。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。

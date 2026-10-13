@@ -143,6 +143,7 @@ pub(crate) struct ModelRow {
     pub label: String,
     pub service_label: String,
     pub service_id: String,
+    pub protocol: String,
     pub working_reasoning: codebase_agent::ReasoningPolicy,
     pub reasoning_available: bool,
     pub identity: String,
@@ -348,16 +349,16 @@ impl ModelManagement {
         if self.snapshot.version() != choice.version {
             return Err("选择期间配置已变化；重新选择，不应用过期地址/凭据".to_owned());
         }
-        let metadata = self.metadata(&choice.profile, &SystemCredentials);
-        if let Some(error) = metadata.refusal() {
-            return Err(error);
-        }
         let mut document = self.document()?;
         let profile = document
             .models
             .profiles
             .get_mut(&choice.profile)
             .ok_or("所选模型已移除")?;
+        let metadata = self.metadata(&choice.profile, &SystemCredentials);
+        if let Some(error) = metadata.refusal_for(&profile.protocol) {
+            return Err(error);
+        }
         profile.reasoning = choice.reasoning.clone();
         AppConfig::from_document(&document)?
             .resolve_model(Some(&choice.profile))
@@ -498,7 +499,7 @@ impl ModelManagement {
                     }
                 };
                 let metadata = self.metadata(id, credentials);
-                let unavailable = unavailable.or_else(|| metadata.refusal());
+                let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
                 let capability = self.capability(id, credentials);
                 let reasoning_available =
                     capability.available && profile.protocol == "chat_completions";
@@ -522,6 +523,7 @@ impl ModelManagement {
                         .clone()
                         .unwrap_or_else(|| profile.service.clone()),
                     service_id: profile.service.clone(),
+                    protocol: profile.protocol.clone(),
                     working_reasoning: self
                         .remembered_policy(id, credentials)
                         .unwrap_or_else(|| profile.reasoning.clone()),
@@ -1453,7 +1455,15 @@ impl ModelManagement {
                 &model.id,
                 Some(model),
             )
-            .refusal()
+            .refusal_for(
+                if document.models.services[service].backend
+                    == crate::app_config::ServiceBackend::OpenaiSdk
+                {
+                    "responses"
+                } else {
+                    "chat_completions"
+                },
+            )
             .is_some()
             {
                 continue;
@@ -1484,7 +1494,13 @@ impl ModelManagement {
                 display_name: Some(model.label.clone()),
                 service: service.to_owned(),
                 model: model.id.clone(),
-                protocol: "chat_completions".to_owned(),
+                protocol: if document.models.services[service].backend
+                    == crate::app_config::ServiceBackend::OpenaiSdk
+                {
+                    "responses".to_owned()
+                } else {
+                    "chat_completions".to_owned()
+                },
                 reasoning: codebase_agent::ReasoningPolicy::Off,
                 context_window_tokens: budget.context,
                 max_output_tokens: budget.output,
@@ -2639,6 +2655,68 @@ mod tests {
         );
         assert_eq!(fs::read(&fixture.path).unwrap(), before);
         assert!(credentials.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        service.base_url.clear();
+        service.extra_body = serde_json::json!({});
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.protocol = "responses".to_owned();
+        profile.model = "gpt-5.4".to_owned();
+        manager.save_document(&document).unwrap();
+        let before = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"gpt-5.4", "context_window":8192},
+            {"id":"gpt-4.1"},
+            {"id":"text-embedding-3-small"},
+            {"id":"unknown-openai-model"},
+            {"id":"audio-only", "input_modalities":["audio"]}
+        ]}))
+        .unwrap();
+        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        let after = manager.document().unwrap();
+        assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
+        assert_eq!(before.models.default_profile, after.models.default_profile);
+        assert!(
+            !after
+                .models
+                .profiles
+                .values()
+                .any(|p| matches!(p.model.as_str(), "text-embedding-3-small" | "audio-only"))
+        );
+        let added = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.model == "gpt-4.1")
+            .unwrap();
+        assert_eq!(added.protocol, "responses");
+        assert_eq!(added.context_window_tokens, 1_047_576);
+        assert_eq!(added.max_output_tokens, 8192);
+        assert_eq!(added.reasoning, codebase_agent::ReasoningPolicy::Off);
+        let unknown = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.model == "unknown-openai-model")
+            .unwrap();
+        assert_eq!(unknown.protocol, "responses");
+        assert_eq!(unknown.context_window_tokens, 262144);
+        assert_eq!(
+            crate::model_metadata::project(
+                &after.models.services["deepseek"],
+                &unknown.model,
+                None
+            )
+            .applicability_for("responses"),
+            crate::model_metadata::Support::Unknown
+        );
     }
 
     #[test]

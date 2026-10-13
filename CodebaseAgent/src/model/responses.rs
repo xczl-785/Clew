@@ -68,6 +68,23 @@ pub(super) fn request_body(
     Ok(body)
 }
 
+/// SDK Responses output is validated from the complete wire body, not the
+/// SDK's normalized view, which omits unsupported reasoning/output items.
+pub(super) fn complete_response(response: &Value) -> Result<ModelSample, ModelError> {
+    if response["status"].as_str() != Some("completed")
+        || response["id"].as_str().is_none_or(str::is_empty)
+        || response.get("error").is_some_and(|error| !error.is_null())
+        || response
+            .get("incomplete_details")
+            .is_some_and(|details| !details.is_null())
+    {
+        return Err(invalid(
+            "SDK Responses lacks a successful complete terminal response",
+        ));
+    }
+    ResponseTurn::default().complete(response)
+}
+
 pub(super) async fn sample(
     client: &reqwest::Client,
     endpoint: &str,
@@ -402,8 +419,12 @@ impl ResponseTurn {
                 usage["output_tokens"].as_u64().unwrap_or(0),
             ))
         });
+        let assistant_text = (!calls.is_empty() && !text.is_empty()).then(|| text.clone());
         map_provider_turn(ProviderTurn {
-            assistant_state: Default::default(),
+            assistant_state: crate::AssistantState {
+                reasoning: None,
+                text: assistant_text,
+            },
             text,
             tool_calls: calls,
         })

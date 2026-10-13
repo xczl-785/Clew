@@ -7,6 +7,7 @@ use codebase_agent::{ModelErrorKind, ModelFailureFacts, ModelTransportKind};
 pub(crate) enum AccessContext {
     #[default]
     Generic,
+    Openai,
     Deepseek,
     MimoApi,
     MimoTokenPlan,
@@ -33,6 +34,7 @@ impl AccessContext {
             return Self::Generic;
         }
         match backend {
+            ServiceBackend::OpenaiSdk => Self::Openai,
             ServiceBackend::DeepseekSdk => Self::Deepseek,
             ServiceBackend::MimoApiSdk => Self::MimoApi,
             ServiceBackend::MimoTokenPlanSdk => Self::MimoTokenPlan,
