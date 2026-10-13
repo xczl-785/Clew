@@ -132,19 +132,110 @@ impl Selector {
                 )
             })
     }
+    fn refresh_target(&self) -> Option<(String, String)> {
+        if let Some(row) = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            && self
+                .view
+                .document
+                .as_ref()?
+                .models
+                .services
+                .get(&row.service_id)
+                .is_some_and(|service| !service.backend.is_custom())
+        {
+            return Some((row.service_id.clone(), row.service_label.clone()));
+        }
+        self.missing_sdk()
+    }
+    fn catalog_lifecycle(&self) -> Option<String> {
+        let selected = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref());
+        if selected.is_some_and(|row| {
+            self.view
+                .document
+                .as_ref()
+                .and_then(|document| document.models.services.get(&row.service_id))
+                .is_some_and(|service| service.backend.is_custom())
+        }) {
+            return None;
+        }
+        let (id, label) = self.refresh_target()?;
+        let updated = self
+            .view
+            .catalogs
+            .get(&id)
+            .and_then(|catalog| catalog.updated_at_unix_seconds);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs());
+        let time = catalog_age(updated, now);
+        let official = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            .is_some_and(|row| {
+                row.capacity.context_source.contains("2026-10-13")
+                    || row.capacity.output_source.contains("2026-10-13")
+                    || [
+                        &row.metadata.text_input,
+                        &row.metadata.text_output,
+                        &row.metadata.tools,
+                        &row.metadata.thinking,
+                        &row.metadata.chat,
+                    ]
+                    .iter()
+                    .any(|field| field.source.contains("2026-10-13"))
+            });
+        let time = if selected.is_none() {
+            format!("{label}：{time}")
+        } else {
+            time
+        };
+        Some(if official {
+            format!("{time} · 官网核对2026-10-13")
+        } else {
+            time
+        })
+    }
     fn catalog_notice(&self) -> Option<String> {
         if let Some(row) = self
             .view
             .rows
             .iter()
             .find(|row| Some(&row.id) == self.selected_id.as_ref())
-            && let Some(error) = self
-                .view
-                .catalogs
-                .get(&row.service_id)
-                .and_then(|catalog| catalog.error.as_ref())
+            && let Some(catalog) = self.view.catalogs.get(&row.service_id)
         {
-            return Some(format!("{}：{error}", row.service_label));
+            if catalog.loading {
+                return Some(format!("{}：正在刷新模型资料…", row.service_label));
+            }
+            if let Some(error) = &catalog.error {
+                let retry = self
+                    .refresh_target()
+                    .is_some_and(|(id, _)| id == row.service_id);
+                return Some(format!(
+                    "{}：{error}{}",
+                    row.service_label,
+                    if retry { "；F5刷新" } else { "" }
+                ));
+            }
+            if self
+                .view
+                .document
+                .as_ref()
+                .and_then(|document| document.models.services.get(&row.service_id))
+                .is_some_and(|service| !service.backend.is_custom())
+            {
+                return None;
+            }
         }
         let (id, label) = self.missing_sdk()?;
         Some(if let Some(catalog) = self.view.catalogs.get(&id) {
@@ -277,7 +368,7 @@ impl Selector {
             return Action::Exit;
         }
         if key.code == KeyCode::F(5) && matches!(self.page, Page::Models) {
-            if let Some((id, _)) = self.missing_sdk() {
+            if let Some((id, _)) = self.refresh_target() {
                 if self.view.catalogs.get(&id).is_some_and(|c| c.loading) {
                     return Action::Continue;
                 }
@@ -446,7 +537,8 @@ impl Selector {
             Page::Models => {
                 let header = Rect::new(area.x, area.y, area.width, area.height.min(if area.height >= 7 { 2 } else { 1 }));
                 draw_search(frame, header, &self.query);
-                let footer_height = area.height.saturating_sub(header.height).min(if area.height >= 7 { 3 } else { 1 });
+                let lifecycle = self.catalog_lifecycle();
+                let footer_height = area.height.saturating_sub(header.height).min(if lifecycle.is_some() && area.height >= 8 { 4 } else if area.height >= 7 { 3 } else { 1 });
                 let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
                 let rows = self.filtered();
                 let mut items = Vec::new();
@@ -482,8 +574,8 @@ impl Selector {
                 let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
                 let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints = if self.missing_sdk().is_some() { "↑↓选择 · Enter继续 · F5获取模型 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
-                let footer_text = if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
+                let hints = if self.refresh_target().is_some() { "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
+                let footer_text = if footer_height >= 4 { format!("{detail}\n{notice}\n{}\n{hints}", super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width)) } else if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
                 frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
             }
             Page::Thinking { label, options, selected, .. } => {
@@ -505,6 +597,25 @@ impl Selector {
         }
     }
 }
+fn catalog_age(updated: Option<u64>, now: Option<u64>) -> String {
+    let Some(updated) = updated else {
+        return "目录更新时间未知".to_owned();
+    };
+    let Some(age) = now.and_then(|now| now.checked_sub(updated)) else {
+        return "目录时间无法比较（本机时钟变化）".to_owned();
+    };
+    let age = if age < 60 {
+        format!("{age}秒")
+    } else if age < 3600 {
+        format!("{}分钟", age / 60)
+    } else if age < 86400 {
+        format!("{}小时", age / 3600)
+    } else {
+        format!("{}天", age / 86400)
+    };
+    format!("目录更新于{age}前")
+}
+
 // Keep the editing cursor inside a single visible row; measure terminal columns, not UTF-8 bytes.
 pub(super) fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) {
     draw_search_with_hint(frame, area, query, "输入模型或接入名称…");
@@ -581,6 +692,134 @@ fn policy_label(policy: &ReasoningPolicy) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_sdk_and_missing_service_notices_keep_refresh_target_and_time_ownership() {
+        let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        let mut missing = document.models.services["deepseek"].clone();
+        missing.display_name = Some("MissingSDK".to_owned());
+        document
+            .models
+            .services
+            .insert("missing".to_owned(), missing);
+        view.catalogs.insert(
+            "missing".to_owned(),
+            crate::model_catalog::CatalogView {
+                error: None,
+                loading: false,
+                updated_at_unix_seconds: Some(123),
+            },
+        );
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".to_owned());
+        assert!(selector.catalog_notice().is_none());
+        assert_eq!(selector.refresh_target().unwrap().0, "deepseek");
+        assert!(selector.catalog_lifecycle().unwrap().contains("时间未知"));
+        selector.selected_id = Some("strata".to_owned());
+        assert!(selector.catalog_notice().unwrap().contains("MissingSDK"));
+        assert!(selector.catalog_lifecycle().is_none());
+        assert_eq!(selector.refresh_target().unwrap().0, "missing");
+    }
+
+    #[test]
+    fn directory_acceptance_age_does_not_fake_remote_or_legacy_time() {
+        assert!(catalog_age(None, Some(123)).contains("时间未知"));
+        assert!(catalog_age(Some(130), Some(123)).contains("时钟变化"));
+        assert!(catalog_age(Some(100), Some(125)).contains("25秒"));
+        assert!(catalog_age(Some(100), Some(220)).contains("2分钟"));
+        assert!(catalog_age(Some(100), Some(7300)).contains("2小时"));
+    }
+
+    #[test]
+    fn sdk_footer_keeps_details_budget_update_time_and_error_priority() {
+        fn visible_text(buffer: &ratatui::buffer::Buffer) -> String {
+            let mut text = String::new();
+            for y in 0..buffer.area.height {
+                let mut x = 0;
+                while x < buffer.area.width {
+                    let symbol = buffer[(x, y)].symbol();
+                    text.push_str(symbol);
+                    x += symbol.width().max(1) as u16;
+                }
+                text.push('\n');
+            }
+            text
+        }
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        view.catalogs
+            .get_mut("deepseek")
+            .unwrap()
+            .updated_at_unix_seconds = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                - 120,
+        );
+        view.rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap()
+            .capacity
+            .context_source = "官方参考2026-10-13".to_owned();
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".to_owned());
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let text = visible_text(terminal.backend().buffer());
+        assert!(text.contains("chat_completions"));
+        assert!(text.contains("预算 上下文"));
+        assert!(text.contains("目录更新于2分钟前"));
+        assert!(text.contains("官网核对2026-10-13"));
+        assert!(text.contains("F5刷新资料"));
+        selector.status = "刷新失败；旧资料保留".to_owned();
+        let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 5)).unwrap();
+        tiny.draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let text = visible_text(tiny.backend().buffer());
+        assert!(text.contains("刷新失败"));
+        assert!(!text.contains("目录更新于"));
+    }
+    #[test]
+    fn existing_sdk_selection_refreshes_its_service_and_loading_prevents_duplicate() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".to_owned());
+        assert!(
+            matches!(selector.key(key(KeyCode::F(5))), Action::Command(crate::model_management::Command::DiscoverService(id)) if id == "deepseek")
+        );
+        selector.view.catalogs.get_mut("deepseek").unwrap().loading = true;
+        assert!(matches!(selector.key(key(KeyCode::F(5))), Action::Continue));
+        assert!(selector.catalog_notice().unwrap().contains("正在刷新"));
+        selector.selected_id = Some("strata".to_owned());
+        assert!(selector.catalog_notice().is_none());
+        assert!(matches!(selector.key(key(KeyCode::F(5))), Action::Continue));
+    }
     fn view() -> View {
         let path = std::env::temp_dir().join(crate::new_runtime_id("selector-test"));
         std::fs::write(&path, include_str!("../../config.example.json")).unwrap();

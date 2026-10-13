@@ -541,10 +541,22 @@ impl ModelManagement {
 
         let mut catalogs = BTreeMap::new();
         if let Some(document) = &self.accepted {
-            for id in document.models.services.keys() {
+            for (id, service) in &document.models.services {
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
+                        updated_at_unix_seconds: crate::model_catalog::CatalogScope::of(
+                            service,
+                            credentials,
+                        )
+                        .ok()
+                        .and_then(|scope| {
+                            self.memory.catalogs.get(id).filter(|record| {
+                                record.scope
+                                    == self.memory.catalog_scope(self.store.path(), id, &scope)
+                            })
+                        })
+                        .and_then(|record| record.updated_at_unix_seconds),
                         error: self.catalog_errors.get(id).cloned(),
                         loading: self
                             .catalog_job
@@ -740,7 +752,12 @@ impl ModelManagement {
             }
             Command::DiscoverService(id) => {
                 self.poll();
-                if self.catalog_job.is_some() {
+                if self.file_error.is_some() {
+                    self.reload_file()?;
+                }
+                if self.catalog_job.is_some()
+                    || self.background_catalogs.iter().any(|job| job.service == id)
+                {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::Busy,
                         "已有获取/验证；先取消或等待",
@@ -999,18 +1016,39 @@ impl ModelManagement {
         self.collect_catalog_with_credentials(&SystemCredentials)
     }
     fn collect_catalog_with_credentials(&mut self, credentials: &impl CredentialStore) -> bool {
-        let mut completed = false;
+        // Process one owned queue so an accepted population write can advance
+        // only jobs captured against that exact prior version, including pending jobs.
+        let mut queued = std::collections::VecDeque::new();
         if let Some(job) = self.catalog_job.take() {
+            queued.push_back((true, job));
+        }
+        queued.extend(
+            std::mem::take(&mut self.background_catalogs)
+                .into_iter()
+                .map(|job| (false, job)),
+        );
+        let mut pending: Vec<(bool, CatalogJob)> = Vec::new();
+        let mut completed = false;
+        while let Some((foreground, job)) = queued.pop_front() {
             match self.finish_catalog_job(job, credentials) {
-                Ok(()) => completed = true,
-                Err(job) => self.catalog_job = Some(job),
+                Ok(advance) => {
+                    completed = true;
+                    if let Some((before, after)) = advance {
+                        for (_, job) in queued.iter_mut().chain(pending.iter_mut()) {
+                            if job.version == before {
+                                job.version = after.clone();
+                            }
+                        }
+                    }
+                }
+                Err(job) => pending.push((foreground, job)),
             }
         }
-        let jobs = std::mem::take(&mut self.background_catalogs);
-        for job in jobs {
-            match self.finish_catalog_job(job, credentials) {
-                Ok(()) => completed = true,
-                Err(job) => self.background_catalogs.push(job),
+        for (foreground, job) in pending {
+            if foreground {
+                self.catalog_job = Some(job);
+            } else {
+                self.background_catalogs.push(job);
             }
         }
         completed
@@ -1020,12 +1058,22 @@ impl ModelManagement {
         &mut self,
         mut job: CatalogJob,
         credentials: &impl CredentialStore,
-    ) -> Result<(), CatalogJob> {
+    ) -> Result<Option<(ConfigVersion, ConfigVersion)>, CatalogJob> {
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return Err(job),
             Err(_) => Err("目录未返回结果".to_owned()),
         };
+        // Re-read before accepting a completed result. This change is external
+        // and must never be propagated as an owned population version advance.
+        if self.reload_file().is_err() {
+            self.catalog_errors.insert(
+                job.service,
+                "配置文件当前不可用；目录结果未接受，已有资料保留".to_owned(),
+            );
+            return Ok(None);
+        }
+        let mut advance = None;
         let current = self
             .accepted
             .as_ref()
@@ -1041,18 +1089,31 @@ impl ModelManagement {
             match result {
                 Ok(models) => {
                     if job.populate {
+                        let before = self.snapshot.version();
                         if let Err(error) = self.populate_sdk_profiles(&job.service, &models) {
                             self.catalog_errors.insert(job.service, error);
-                            return Ok(());
+                            return Ok(None);
+                        }
+                        let after = self.snapshot.version();
+                        if after != before {
+                            advance = Some((before, after));
                         }
                     }
                     self.catalog_errors.remove(&job.service);
                     let scope =
                         self.memory
                             .catalog_scope(self.store.path(), &job.service, &job.scope);
-                    self.memory
-                        .catalogs
-                        .insert(job.service, crate::model_memory::Catalog { scope, models });
+                    self.memory.catalogs.insert(
+                        job.service,
+                        crate::model_memory::Catalog {
+                            updated_at_unix_seconds: std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .ok()
+                                .map(|duration| duration.as_secs()),
+                            scope,
+                            models,
+                        },
+                    );
                     self.persist_memory();
                 }
                 Err(error) => {
@@ -1060,7 +1121,7 @@ impl ModelManagement {
                 }
             }
         }
-        Ok(())
+        Ok(advance)
     }
     fn catalog_model(
         &self,
@@ -1306,6 +1367,23 @@ impl ModelManagement {
         id: &str,
         credentials: &impl CredentialStore,
     ) -> Result<(), String> {
+        if self
+            .catalog_job
+            .as_ref()
+            .is_some_and(|job| job.service == id)
+        {
+            if let Some(job) = self.catalog_job.take() {
+                job.cancellation.cancel();
+            }
+        }
+        for job in self
+            .background_catalogs
+            .iter()
+            .filter(|job| job.service == id)
+        {
+            job.cancellation.cancel();
+        }
+        self.background_catalogs.retain(|job| job.service != id);
         let document = self.document()?;
         let service = document.models.services.get(id).ok_or("接入已移除")?;
         let scope = crate::model_catalog::CatalogScope::of(service, credentials).map_err(|_| {
@@ -1321,14 +1399,6 @@ impl ModelManagement {
         runtime.spawn(async move {
             let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
         });
-        for job in self
-            .background_catalogs
-            .iter()
-            .filter(|job| job.service == id)
-        {
-            job.cancellation.cancel();
-        }
-        self.background_catalogs.retain(|job| job.service != id);
         self.background_catalogs.push(CatalogJob {
             populate: true,
             service: id.to_owned(),
@@ -1430,6 +1500,496 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn own_catalog_population_does_not_expire_other_completed_or_pending_services() {
+        for second_ready in [true, false] {
+            let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+            let mut manager = fixture.management();
+            let credentials = FakeCredentials::default();
+            let mut document = manager.document().unwrap();
+            for (id, backend) in [
+                ("deepseek", crate::app_config::ServiceBackend::DeepseekSdk),
+                ("strata", crate::app_config::ServiceBackend::MimoApiSdk),
+            ] {
+                let service = document.models.services.get_mut(id).unwrap();
+                service.backend = backend;
+                service.extra_body = serde_json::json!({});
+                service.auth = Authentication::LocalCredential {
+                    reference: id.to_owned(),
+                };
+                credentials
+                    .0
+                    .borrow_mut()
+                    .insert(id.to_owned(), format!("fake-{id}"));
+            }
+            document.models.profiles.remove("strata-responses");
+            manager.save_document(&document).unwrap();
+            let mut second_sender = None;
+            for (index, service) in ["deepseek", "strata"].into_iter().enumerate() {
+                let scope = crate::model_catalog::CatalogScope::of(
+                    &document.models.services[service],
+                    &credentials,
+                )
+                .unwrap();
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                manager.background_catalogs.push(CatalogJob {
+                    populate: true,
+                    service: service.to_owned(),
+                    version: manager.snapshot.version(),
+                    scope,
+                    cancellation: TurnCancellation::new(),
+                    receiver,
+                });
+                if index == 1 && !second_ready {
+                    second_sender = Some(sender);
+                } else {
+                    sender
+                        .send(crate::model_catalog::parse(
+                            &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
+                        ))
+                        .ok();
+                }
+            }
+            assert!(manager.collect_catalog_with_credentials(&credentials));
+            if let Some(sender) = second_sender {
+                sender
+                    .send(crate::model_catalog::parse(
+                        &serde_json::json!({"data":[{"id":"new-strata"}]}),
+                    ))
+                    .ok();
+                assert!(manager.collect_catalog_with_credentials(&credentials));
+            }
+            let after = manager.document().unwrap();
+            assert!(
+                after
+                    .models
+                    .profiles
+                    .values()
+                    .any(|profile| profile.model == "new-deepseek")
+            );
+            assert!(
+                after
+                    .models
+                    .profiles
+                    .values()
+                    .any(|profile| profile.model == "new-strata")
+            );
+            assert!(manager.catalog_errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn owned_version_advance_does_not_override_changed_credentials_or_old_success_time() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let mut document = manager.document().unwrap();
+        document.models.services.get_mut("deepseek").unwrap().auth =
+            Authentication::LocalCredential {
+                reference: "first-key".to_owned(),
+            };
+        credentials
+            .0
+            .borrow_mut()
+            .insert("first-key".to_owned(), "fake-first".to_owned());
+        for (id, backend) in [
+            ("deepseek", crate::app_config::ServiceBackend::DeepseekSdk),
+            ("strata", crate::app_config::ServiceBackend::MimoApiSdk),
+        ] {
+            let service = document.models.services.get_mut(id).unwrap();
+            service.backend = backend;
+            service.extra_body = serde_json::json!({});
+        }
+        document.models.services.get_mut("strata").unwrap().auth =
+            Authentication::LocalCredential {
+                reference: "key-scope".to_owned(),
+            };
+        credentials
+            .0
+            .borrow_mut()
+            .insert("key-scope".to_owned(), "fake-before".to_owned());
+        document.models.profiles.remove("strata-responses");
+        manager.save_document(&document).unwrap();
+        for service in ["deepseek", "strata"] {
+            let scope = crate::model_catalog::CatalogScope::of(
+                &document.models.services[service],
+                &credentials,
+            )
+            .unwrap();
+            if service == "strata" {
+                manager.memory.catalogs.insert(
+                    service.to_owned(),
+                    crate::model_memory::Catalog {
+                        scope: manager
+                            .memory
+                            .catalog_scope(manager.store.path(), service, &scope),
+                        models: crate::model_catalog::parse(
+                            &serde_json::json!({"data":[{"id":"old"}]}),
+                        )
+                        .unwrap(),
+                        updated_at_unix_seconds: Some(123),
+                    },
+                );
+            }
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            manager.background_catalogs.push(CatalogJob {
+                populate: true,
+                service: service.to_owned(),
+                version: manager.snapshot.version(),
+                scope,
+                cancellation: TurnCancellation::new(),
+                receiver,
+            });
+            sender
+                .send(crate::model_catalog::parse(
+                    &serde_json::json!({"data":[{"id":format!("new-{service}")}]}),
+                ))
+                .ok();
+        }
+        credentials
+            .0
+            .borrow_mut()
+            .insert("key-scope".to_owned(), "fake-after".to_owned());
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(
+            manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "new-deepseek")
+        );
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "new-strata")
+        );
+        assert_eq!(
+            manager.memory.catalogs["strata"].updated_at_unix_seconds,
+            Some(123)
+        );
+        assert_eq!(manager.memory.catalogs["strata"].models[0].id, "old");
+        assert!(manager.catalog_errors["strata"].contains("过期"));
+        assert!(
+            manager.view_with_credentials(&credentials).catalogs["strata"]
+                .updated_at_unix_seconds
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn sdk_save_replaces_same_service_foreground_refresh_with_one_background_job() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url = "http://127.0.0.1:9/v1".to_owned();
+        service.auth = Authentication::LocalCredential {
+            reference: "replace-fixture".to_owned(),
+        };
+        credentials
+            .0
+            .borrow_mut()
+            .insert("replace-fixture".to_owned(), "fake-replace-key".to_owned());
+        manager.save_document(&document).unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["deepseek"],
+            &credentials,
+        )
+        .unwrap();
+        let token = TurnCancellation::new();
+        let (_sender, receiver) = tokio::sync::oneshot::channel();
+        manager.catalog_job = Some(CatalogJob {
+            populate: true,
+            service: "deepseek".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: token.clone(),
+            receiver,
+        });
+        assert_eq!(
+            manager
+                .execute_with_credentials(
+                    Command::DiscoverService("deepseek".to_owned()),
+                    &credentials
+                )
+                .err()
+                .unwrap()
+                .kind(),
+            ManagementErrorKind::Busy
+        );
+        let service = document.models.services["deepseek"].clone();
+        manager
+            .execute_with_credentials(
+                Command::SaveProvider(Box::new(ProviderEdit {
+                    service: ServiceEdit {
+                        expected_version: manager.snapshot.version(),
+                        id: Some("deepseek".to_owned()),
+                        service,
+                        secret: None,
+                        confirm_shared: true,
+                    },
+                    model: None,
+                })),
+                &credentials,
+            )
+            .unwrap();
+        assert!(token.is_cancelled());
+        assert!(manager.catalog_job.is_none());
+        assert_eq!(manager.background_catalogs.len(), 1);
+        assert_eq!(manager.background_catalogs[0].service, "deepseek");
+        assert_eq!(
+            manager
+                .execute_with_credentials(
+                    Command::DiscoverService("deepseek".to_owned()),
+                    &credentials
+                )
+                .err()
+                .unwrap()
+                .kind(),
+            ManagementErrorKind::Busy
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_existing_sdk_refresh_gets_new_members_without_changing_working_settings() {
+        let (endpoint, worker) = local_response(r#"{"data":[{"id":"new-refreshed-text","context_window":1048576,"max_output_tokens":131072}]}"#.to_owned(), "application/json");
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::MimoApiSdk;
+        service.base_url = endpoint;
+        service.auth = Authentication::LocalCredential {
+            reference: "refresh-fixture".to_owned(),
+        };
+        document
+            .models
+            .profiles
+            .get_mut("deepseek")
+            .unwrap()
+            .visible = false;
+        manager.save_document(&document).unwrap();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("refresh-fixture".to_owned(), "fake-refresh-key".to_owned());
+        let active = manager.resolve("deepseek").unwrap();
+        manager.publish_current(Some(&active), true, None);
+        let before = manager.document().unwrap();
+        manager
+            .execute_with_credentials(
+                Command::DiscoverService("deepseek".to_owned()),
+                &credentials,
+            )
+            .unwrap();
+        assert_eq!(
+            manager
+                .execute_with_credentials(
+                    Command::DiscoverService("deepseek".to_owned()),
+                    &credentials
+                )
+                .err()
+                .unwrap()
+                .kind(),
+            ManagementErrorKind::Busy
+        );
+        for _ in 0..100 {
+            if manager.collect_catalog_with_credentials(&credentials) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let request = worker.join().unwrap();
+        assert!(request.starts_with("GET /v1/models "));
+        let after = manager.document().unwrap();
+        assert!(after.models.profiles["deepseek"] == before.models.profiles["deepseek"]);
+        assert_eq!(after.models.default_profile, before.models.default_profile);
+        assert!(
+            after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "new-refreshed-text")
+        );
+        assert!(
+            manager
+                .current_model
+                .as_ref()
+                .unwrap()
+                .same_runtime_settings(&active)
+        );
+        assert_eq!(manager.current_id.as_deref(), Some("deepseek"));
+        assert!(
+            manager.memory.catalogs["deepseek"]
+                .updated_at_unix_seconds
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_profiles() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let before = manager.document().unwrap();
+        for data in [
+            serde_json::json!([{"id":"refreshed","context_window":90000,"effort":{"supported_levels":["low"]}}]),
+            serde_json::json!([{"id":"refreshed"}]),
+            serde_json::json!([]),
+        ] {
+            let scope = crate::model_catalog::CatalogScope::of(
+                &before.models.services["strata"],
+                &credentials,
+            )
+            .unwrap();
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            manager.catalog_job = Some(CatalogJob {
+                populate: true,
+                service: "strata".to_owned(),
+                version: manager.snapshot.version(),
+                scope,
+                cancellation: TurnCancellation::new(),
+                receiver,
+            });
+            sender
+                .send(crate::model_catalog::parse(
+                    &serde_json::json!({"data":data}),
+                ))
+                .ok();
+            assert!(manager.collect_catalog_with_credentials(&credentials));
+            let catalog = &manager.memory.catalogs["strata"];
+            assert!(catalog.updated_at_unix_seconds.is_some());
+            if data.as_array().unwrap().len() == 1 && data[0].get("context_window").is_none() {
+                assert!(catalog.models[0].context.is_none());
+                assert!(catalog.models[0].effort.is_none());
+            }
+            if data.as_array().unwrap().is_empty() {
+                assert!(catalog.models.is_empty());
+            }
+            let after = manager.document().unwrap();
+            for (id, profile) in &before.models.profiles {
+                assert!(after.models.profiles[id] == *profile);
+            }
+            assert_eq!(after.models.default_profile, before.models.default_profile);
+            assert!(
+                after
+                    .models
+                    .profiles
+                    .values()
+                    .any(|profile| profile.model == "refreshed")
+            );
+        }
+    }
+
+    #[test]
+    fn external_file_change_cannot_be_rebased_as_owned_catalog_population() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        let document = manager.document().unwrap();
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["strata"],
+            &credentials,
+        )
+        .unwrap();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        manager.background_catalogs.push(CatalogJob {
+            populate: true,
+            service: "strata".to_owned(),
+            version: manager.snapshot.version(),
+            scope,
+            cancellation: TurnCancellation::new(),
+            receiver,
+        });
+        let mut external = document.clone();
+        external
+            .models
+            .profiles
+            .get_mut("strata")
+            .unwrap()
+            .display_name = Some("external edit".to_owned());
+        fs::write(&fixture.path, serde_json::to_vec(&external).unwrap()).unwrap();
+        sender
+            .send(crate::model_catalog::parse(
+                &serde_json::json!({"data":[{"id":"late-model"}]}),
+            ))
+            .ok();
+        assert!(manager.collect_catalog_with_credentials(&credentials));
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "late-model")
+        );
+        assert!(manager.memory.catalogs.get("strata").is_none());
+        assert!(manager.catalog_errors["strata"].contains("过期"));
+    }
+
+    #[test]
+    fn bad_or_unreadable_config_never_accepts_refresh_or_repairs_it_implicitly() {
+        for unreadable in [false, true] {
+            let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+            let mut manager = fixture.management();
+            let credentials = FakeCredentials::default();
+            let document = manager.document().unwrap();
+            let scope = crate::model_catalog::CatalogScope::of(
+                &document.models.services["strata"],
+                &credentials,
+            )
+            .unwrap();
+            if unreadable {
+                fs::remove_file(&fixture.path).unwrap();
+                fs::create_dir(&fixture.path).unwrap();
+            } else {
+                fs::write(&fixture.path, b"broken-json").unwrap();
+            }
+            assert!(manager.reload_file().is_err());
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            manager.catalog_job = Some(CatalogJob {
+                populate: true,
+                service: "strata".to_owned(),
+                version: manager.snapshot.version(),
+                scope,
+                cancellation: TurnCancellation::new(),
+                receiver,
+            });
+            sender
+                .send(crate::model_catalog::parse(
+                    &serde_json::json!({"data":[{"id":"late-model"}]}),
+                ))
+                .ok();
+            assert!(manager.collect_catalog_with_credentials(&credentials));
+            assert!(manager.memory.catalogs.get("strata").is_none());
+            assert!(manager.catalog_errors["strata"].contains("不可用"));
+            assert!(
+                manager
+                    .execute_with_credentials(
+                        Command::DiscoverService("strata".to_owned()),
+                        &credentials
+                    )
+                    .is_err()
+            );
+            if unreadable {
+                assert!(fixture.path.is_dir());
+                fs::remove_dir(&fixture.path).unwrap();
+            } else {
+                assert_eq!(fs::read(&fixture.path).unwrap(), b"broken-json");
+            }
+        }
+    }
 
     #[test]
     fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration() {
@@ -1550,6 +2110,7 @@ mod tests {
         manager.memory.catalogs.insert(
             "deepseek".to_owned(),
             crate::model_memory::Catalog {
+                updated_at_unix_seconds: None,
                 scope: manager
                     .memory
                     .catalog_scope(manager.store.path(), "deepseek", &scope),
@@ -2803,6 +3364,7 @@ mod tests {
         manager.memory.catalogs.insert(
             "deepseek".to_owned(),
             crate::model_memory::Catalog {
+                updated_at_unix_seconds: None,
                 scope: manager
                     .memory
                     .catalog_scope(manager.store.path(), "deepseek", &scope),
@@ -2845,6 +3407,7 @@ mod tests {
         manager.memory.catalogs.insert(
             "strata".to_owned(),
             crate::model_memory::Catalog {
+                updated_at_unix_seconds: Some(123),
                 scope: manager
                     .memory
                     .catalog_scope(manager.store.path(), "strata", &scope),
@@ -2885,6 +3448,10 @@ mod tests {
             assert!(manager.collect_catalog_with_credentials(&credentials));
             assert_eq!(manager.memory.catalogs["strata"].models[0].id, "cached");
             assert!(manager.catalog_errors.contains_key("strata"));
+            assert_eq!(
+                manager.memory.catalogs["strata"].updated_at_unix_seconds,
+                Some(123)
+            );
         }
         assert_eq!(
             manager.memory.catalogs["strata"].models[0].context,

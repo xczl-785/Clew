@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-13（模型资料M1/M2及SDK默认范围纠正：串行全套422通过/6显式忽略，lib50、bin237；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-13（模型资料M3刷新：串行全套433通过/6显式忽略，lib50、bin248；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -72,7 +72,7 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 ### MS-010: 接入操作的安全错误提示
 
-SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI/ask、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器可显示选中已有模型服务的后台目录失败，不增加刷新或配置跳转。
+SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI/ask、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器显示选中已有模型服务的后台目录失败，SDK资料的显式重试见MS-012，不跳转配置。
 
 配置提交/恢复在实际producer生成typed类别，共享确认携带影响项，不由文案猜测。冲突保留草稿并提示Provider的Ctrl+R或文件页的r；凭据存储、落盘、读取、锁和备份问题分别解释。清理失败附加告警保留主要类别；SDK保存和目录失败继续独立。同草稿保存错误优先于旧测试，实际修改后恢复revision过滤；长影响列表页内可滚动。已有确认在修改字段后仍保留的业务规则未变，后续独立修正候选见STATUS。
 
@@ -88,6 +88,14 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 **Evidence**: `model_metadata::tests` — 精确资料、覆盖端点、音频字段证据、真实旧sidecar兼容；`model_catalog::tests::catalog_display_name_does_not_replace_execution_id`；`model_management::tests::mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration`、`modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running`、`sdk_initial_budgets_use_limits_without_overwriting_existing_defaults`、`sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`；`model_budget::tests` — 实际字段优先、精确容量、未知/较小/不可能容量；`tui::model_selector::tests::capacity_notice_distinguishes_sources_and_never_overrides_errors` — 来源、错误优先级和窄窗口。
 
+### MS-012: SDK资料显式刷新与成功时间
+
+选中已有SDK模型可F5刷新所属服务，Custom不增加刷新入口，缺模型SDK仍可显式获取。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。成功快照记录客户端接受时间；失败、取消、配置/凭据/端点变化保留旧资料与时间。旧cache缺时间保持未知、last和偏好保留；相对时间与官网核对日期分开显示，时钟倒退不伪装刚更新，小窗口仍优先错误。
+
+刷新只补适用/未知的新成员，不改旧预算、可见性、默认或当前模型；成功空目录不删profile，新快照缺字段不沿用旧字段冒充本次资料。完成时重读文件，坏/不可读配置拒收且不隐式修复。多服务队列仅传播自身成功补profile事务的版本推进，外部修改与认证/地址保护继续有效；Provider草稿版本不推进。
+
+**Evidence**: `model_management::tests::explicit_existing_sdk_refresh_gets_new_members_without_changing_working_settings`、`own_catalog_population_does_not_expire_other_completed_or_pending_services`、`owned_version_advance_does_not_override_changed_credentials_or_old_success_time`、`sdk_save_replaces_same_service_foreground_refresh_with_one_background_job`、`snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_profiles`、`external_file_change_cannot_be_rebased_as_owned_catalog_population`、`bad_or_unreadable_config_never_accepts_refresh_or_repairs_it_implicitly`；原目录失败/取消/作用域回归；`model_metadata::tests::old_catalog_cache_preserves_preferences_and_last_selection`；`tui::model_selector::tests` — 刷新目标、重复获取、时间、旧cache、时钟倒退、来源/错误优先级与小窗口。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -100,6 +108,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | 错误事实、官方作用域和用户提示 | MS-010；SDK/custom/目录wire、原retry、Agent/Trace/History、TUI/ask/probe |
 | 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
 | 目录适用性、资料补缺或新profile预算 | MS-011、MS-007、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
+| SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 
 ## Uncertainties
 

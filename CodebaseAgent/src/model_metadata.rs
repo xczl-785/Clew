@@ -228,6 +228,7 @@ mod tests {
         memory.catalogs.insert(
             "service".to_owned(),
             crate::model_memory::Catalog {
+                updated_at_unix_seconds: None,
                 scope: "scope".to_owned(),
                 models: crate::model_catalog::parse(
                     &serde_json::json!({"data":[{"id":"old-model"}]}),
@@ -240,9 +241,18 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("metadata");
+        old["catalogs"]["service"]
+            .as_object_mut()
+            .unwrap()
+            .remove("updated_at_unix_seconds");
         let decoded =
             crate::model_memory::ModelMemory::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!(decoded.preferences.len(), 1);
+        assert!(
+            decoded.catalogs["service"]
+                .updated_at_unix_seconds
+                .is_none()
+        );
         assert_eq!(decoded.last_selection.unwrap().profile, "profile");
         assert_eq!(
             decoded.catalogs["service"].models[0]

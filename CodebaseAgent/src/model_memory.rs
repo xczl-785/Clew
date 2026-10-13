@@ -36,6 +36,8 @@ pub(crate) struct Preference {
 pub(crate) struct Catalog {
     pub scope: String,
     pub models: Vec<CatalogModel>,
+    #[serde(default)]
+    pub updated_at_unix_seconds: Option<u64>,
 }
 impl ModelMemory {
     pub fn unavailable() -> Self {

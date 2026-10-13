@@ -44,6 +44,7 @@ pub(crate) struct CatalogModel {
 pub(crate) struct CatalogView {
     pub error: Option<String>,
     pub loading: bool,
+    pub updated_at_unix_seconds: Option<u64>,
 }
 pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
     let data = body
