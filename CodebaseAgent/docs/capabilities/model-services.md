@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-10（配置反馈E3：串行全套408通过/6显式忽略，lib50、bin223；正式构建无警告，格式/差异及独立事务/界面核对通过。默认并发恢复fixture遇锁后串行复核通过，未改该测试；实际终端验收见STATUS，未调用真实云API。以前真实样本见验收归档）
+- **last_verified**: 2026-10-13（模型资料M1/M2及SDK默认范围纠正：串行全套422通过/6显式忽略，lib50、bin237；正式构建无警告，格式/差异及独立审阅通过。实际终端复核见STATUS，未调用真实云API。以前真实样本见验收归档）
 
 ## Current Rules
 
@@ -80,6 +80,14 @@ SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agen
 
 **配置反馈证据**：`config_store::tests::commit_failures_have_typed_causes_and_keep_disk_untouched`、`credential_failures_are_safe_and_cleanup_keeps_primary_cause`、`recovery_failures_are_backup_errors_and_blocked_write_is_write_failure`；`model_management::tests::invalid_save_and_reload_have_typed_causes_and_preserve_accepted_configuration`、`sdk_save_success_is_separate_from_safe_catalog_preparation_failure`；`tui/provider_configuration::tests::ordinary_shared_word_error_never_grants_shared_confirmation`、`typed_shared_confirmation_lists_affected_models_without_closing`、`shared_feedback_scrolls_all_affected_items_without_moving_form_focus`、`save_failure_overrides_probe_only_until_actual_draft_change`；文件页操作提示、确认及既有事务/作用域回归。
 
+### MS-011: 模型适用性与预算资料
+
+目录身份只用id，name/display_name用于展示；实际模态、effort按认证/地址作用域读取，三态资料分别表达文本输入/输出、工具、思考和Chat。精确官方SDK端点/ID的官网资料补缺并记录来源，不给Custom或代理推定厂商保证，不生成未发现权限。明确音频任务保留完整目录但不自动补工作profile；未知ID仍可选并标记，已有不适用profile保留并拒绝新候选，不强停当前实例。旧cache缺metadata仍读取last与偏好。
+
+SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按已知限制收窄；资料不足采用262144/8192客户端兜底。Custom的256k/4k不套SDK，服务最大输出不直接当请求默认。输出预留与压缩阈值保持合法；已有profile始终保护，包括恰等于默认的用户值。选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
+
+**Evidence**: `model_metadata::tests` — 精确资料、覆盖端点、音频字段证据、真实旧sidecar兼容；`model_catalog::tests::catalog_display_name_does_not_replace_execution_id`；`model_management::tests::mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration`、`modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running`、`sdk_initial_budgets_use_limits_without_overwriting_existing_defaults`、`sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`；`model_budget::tests` — 实际字段优先、精确容量、未知/较小/不可能容量；`tui::model_selector::tests::capacity_notice_distinguishes_sources_and_never_overrides_errors` — 来源、错误优先级和窄窗口。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -91,6 +99,7 @@ SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agen
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
 | 错误事实、官方作用域和用户提示 | MS-010；SDK/custom/目录wire、原retry、Agent/Trace/History、TUI/ask/probe |
 | 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
+| 目录适用性、资料补缺或新profile预算 | MS-011、MS-007、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 
 ## Uncertainties
 

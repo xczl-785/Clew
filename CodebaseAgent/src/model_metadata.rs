@@ -1,0 +1,254 @@
+//! Field-level model evidence; official references never grant catalog membership.
+use crate::access_diagnostics::AccessContext;
+use crate::app_config::ServiceSettings;
+use crate::model_catalog::CatalogModel;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Support {
+    Supported,
+    Unsupported,
+    #[default]
+    Unknown,
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Evidence {
+    pub state: Support,
+    pub source: String,
+}
+impl Evidence {
+    pub fn new(state: Support, source: impl Into<String>) -> Self {
+        Self {
+            state,
+            source: source.into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct ModelMetadata {
+    pub text_input: Evidence,
+    pub text_output: Evidence,
+    pub tools: Evidence,
+    pub thinking: Evidence,
+    pub chat: Evidence,
+}
+impl ModelMetadata {
+    pub fn applicability(&self) -> Support {
+        let fields = [&self.text_input, &self.text_output, &self.tools, &self.chat];
+        if fields
+            .iter()
+            .any(|field| field.state == Support::Unsupported)
+        {
+            Support::Unsupported
+        } else if fields.iter().all(|field| field.state == Support::Supported) {
+            Support::Supported
+        } else {
+            Support::Unknown
+        }
+    }
+    pub fn refusal(&self) -> Option<String> {
+        [
+            (&self.text_input, "文本输入"),
+            (&self.text_output, "文本输出"),
+            (&self.tools, "函数工具"),
+            (&self.chat, "Chat协议"),
+        ]
+        .into_iter()
+        .find(|(field, _)| field.state == Support::Unsupported)
+        .map(|(field, name)| {
+            format!(
+                "模型不适用于当前文本Agent：不支持{name}（{}）",
+                field.source
+            )
+        })
+    }
+}
+
+pub(crate) fn project(
+    service: &ServiceSettings,
+    id: &str,
+    actual: Option<&CatalogModel>,
+) -> ModelMetadata {
+    use Support::{Supported, Unknown, Unsupported};
+    let mut result = actual
+        .map(|model| model.metadata.clone())
+        .unwrap_or_default();
+    let context = AccessContext::new(service.backend, service.effective_url());
+    let reference = match (context, id) {
+        (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://api-docs.deepseek.com/quick_start/pricing/",
+        )),
+        (
+            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
+            "mimo-v2.6-pro"
+            | "mimo-v2.6-flash"
+            | "mimo-v2.6-pro-ultraspeed"
+            | "mimo-v2.5"
+            | "mimo-v2.5-pro",
+        ) => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://mimo.mi.com/docs/en-US/quick-start/summary/model",
+        )),
+        (AccessContext::MimoApi | AccessContext::MimoTokenPlan, "mimo-v2.5-asr") => Some((
+            [Unsupported, Supported, Unknown, Unknown, Supported],
+            "https://mimo.mi.com/docs/en-US/api/audio/Speech-Recognition",
+        )),
+        (
+            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
+            "mimo-v2.5-tts" | "mimo-v2.5-tts-voiceclone" | "mimo-v2.5-tts-voicedesign",
+        ) => Some((
+            [Supported, Unsupported, Unknown, Unknown, Supported],
+            "https://mimo.mi.com/docs/en-US/quick-start/summary/model",
+        )),
+        _ => None,
+    };
+    if let Some((states, url)) = reference {
+        let source = format!("官方文档回退（非实时API；核对2026-10-13）：{url}");
+        for ((field, protocol_field), supported) in [
+            (&mut result.text_input, false),
+            (&mut result.text_output, false),
+            (&mut result.tools, true),
+            (&mut result.thinking, true),
+            (&mut result.chat, true),
+        ]
+        .into_iter()
+        .zip(states)
+        {
+            if field.state == Support::Unknown && supported != Support::Unknown {
+                let field_source = if protocol_field
+                    && states[0] == Support::Supported
+                    && states[1] == Support::Supported
+                    && matches!(
+                        context,
+                        AccessContext::MimoApi | AccessContext::MimoTokenPlan
+                    ) {
+                    "官方文档回退（非实时API；核对2026-10-13）：https://mimo.mi.com/docs/en-US/api/chat/openai-api".to_owned()
+                } else {
+                    source.clone()
+                };
+                *field = Evidence::new(supported, field_source);
+            }
+        }
+    }
+    // Effort is current endpoint evidence, including previously unknown model IDs.
+    if let Some(model) = actual
+        && let Some(effort) = &model.effort
+    {
+        result.thinking = Evidence::new(
+            if effort.levels.is_empty() {
+                Support::Unsupported
+            } else {
+                Support::Supported
+            },
+            "当前端点目录/effort",
+        );
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_reference_and_actual_modalities_keep_unknown_and_overrides_honest() {
+        let document =
+            crate::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let model = document.resolve_model(Some("deepseek")).unwrap();
+        let mut service = model.access_settings().0.clone();
+        service.base_url.clear();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        assert_eq!(
+            project(&service, "deepseek-flash", None).applicability(),
+            Support::Supported
+        );
+        assert_eq!(
+            project(&service, "deepseek-future", None).applicability(),
+            Support::Unknown
+        );
+        let actual = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"deepseek-flash", "input_modalities":["audio"],"output_modalities":["text"]}]})).unwrap();
+        assert_eq!(
+            project(&service, "deepseek-flash", Some(&actual[0])).applicability(),
+            Support::Unsupported
+        );
+        service.backend = crate::app_config::ServiceBackend::Custom;
+        assert_eq!(
+            project(&service, "deepseek-flash", None).applicability(),
+            Support::Unknown
+        );
+    }
+
+    #[test]
+    fn endpoint_override_and_audio_evidence_are_field_specific() {
+        let config =
+            crate::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let model = config.resolve_model(Some("deepseek")).unwrap();
+        let mut service = model.access_settings().0.clone();
+        service.backend = crate::app_config::ServiceBackend::MimoTokenPlanSdk;
+        service.base_url.clear();
+        let asr = project(&service, "mimo-v2.5-asr", None);
+        assert_eq!(asr.text_input.state, Support::Unsupported);
+        assert_eq!(asr.text_output.state, Support::Supported);
+        assert_eq!(asr.chat.state, Support::Supported);
+        assert_eq!(asr.tools.state, Support::Unknown);
+        assert_eq!(asr.thinking.state, Support::Unknown);
+        assert!(asr.refusal().is_some());
+        let tts = project(&service, "mimo-v2.5-tts", None);
+        assert_eq!(tts.text_input.state, Support::Supported);
+        assert_eq!(tts.text_output.state, Support::Unsupported);
+        assert_eq!(tts.tools.state, Support::Unknown);
+        assert_eq!(tts.thinking.state, Support::Unknown);
+        service.base_url = "https://proxy.example/v1".to_owned();
+        assert_eq!(
+            project(&service, "mimo-v2.5-asr", None).applicability(),
+            Support::Unknown
+        );
+        let actual = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"new-id", "input_modalities":["text","image"],"output_modalities":["text"],"effort":{"supported_levels":["low"],"default_level":"low"}}]})).unwrap();
+        let projected = project(&service, "new-id", Some(&actual[0]));
+        assert_eq!(projected.text_input.state, Support::Supported);
+        assert_eq!(projected.thinking.state, Support::Supported);
+        assert_eq!(projected.tools.state, Support::Unknown);
+        assert!(projected.refusal().is_none());
+    }
+
+    #[test]
+    fn old_catalog_cache_preserves_preferences_and_last_selection() {
+        let mut memory = crate::model_memory::ModelMemory::empty().unwrap();
+        memory.preferences.insert(
+            "profile".to_owned(),
+            crate::model_memory::Preference {
+                scope: "scope".to_owned(),
+                policy: codebase_agent::ReasoningPolicy::Off,
+            },
+        );
+        memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: "profile".to_owned(),
+            scope: "scope".to_owned(),
+        });
+        memory.catalogs.insert(
+            "service".to_owned(),
+            crate::model_memory::Catalog {
+                scope: "scope".to_owned(),
+                models: crate::model_catalog::parse(
+                    &serde_json::json!({"data":[{"id":"old-model"}]}),
+                )
+                .unwrap(),
+            },
+        );
+        let mut old: serde_json::Value = serde_json::from_slice(&memory.encode().unwrap()).unwrap();
+        old["catalogs"]["service"]["models"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("metadata");
+        let decoded =
+            crate::model_memory::ModelMemory::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(decoded.preferences.len(), 1);
+        assert_eq!(decoded.last_selection.unwrap().profile, "profile");
+        assert_eq!(
+            decoded.catalogs["service"].models[0]
+                .metadata
+                .applicability(),
+            Support::Unknown
+        );
+    }
+}

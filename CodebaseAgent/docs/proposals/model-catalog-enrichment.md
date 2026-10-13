@@ -1,6 +1,6 @@
 # 模型发现与资料补全
 
-本文是当前已适配接入的探索和实施方案，不表示资料补全功能已落地。当前实施状态与顺序只看[STATUS](../STATUS.md)；已有规则归[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。源码基线为`bf37d02`，官方资料核对日期为2026-10-10。错误反馈由[独立方案](model-access-diagnostics.md)拥有，不合并实施主题。
+本文是当前已适配接入的探索和实施方案；实施状态与顺序只看[STATUS](../STATUS.md)，已落地规则归[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。初始源码基线为`bf37d02`，官方资料于2026-10-13重新核对。错误反馈由[独立方案](model-access-diagnostics.md)拥有，不合并实施主题。
 
 ## 目标和范围
 
@@ -8,7 +8,7 @@
 
 关键区分：目录成员不等于当前Agent适用模型；协议URL不等于支持文本输入和函数工具；服务上限不等于每次请求预算；官方提供模型不等于当前套餐有权限。
 
-## 当前链路和缺口
+## 初始探索时的链路和缺口
 
 `保存SDK → 冻结CatalogScope → GET /models → parse → 补缺失profile → 保存配置与目录记忆 → 选择器`
 
@@ -31,7 +31,17 @@
 | MiMo Token Plan | 官方配置给出1048576/131072，独立key和区域端点 | 复用资料不复用权限；实际可发现成员必须来自本套餐作用域或用户明确配置 |
 | Custom | 端点可能只有ID或没有目录；现有显式协议、模型和用户容量 | 不因模型名或类似字段继承厂商能力；缺资料保留未知，256k/4k仍是预算默认 |
 
-来源：[DeepSeek目录](https://api-docs.deepseek.com/api/list-models/)、[DeepSeek模型说明](https://api-docs.deepseek.com/quick_start/pricing/)、[MiMo目录](https://mimo.mi.com/docs/en-US/api/model/list-models)、[MiMo模型表](https://mimo.mi.com/docs/en-US/quick-start/model)、[MiMo Chat](https://mimo.mi.com/docs/en-US/api/chat)、[MiMo Token Plan配置](https://mimo.mi.com/docs/tokenplan/integration/opencode)。这些数字是官方资料示例/声明，不能替代当前账号实际响应，更不是客户端应使用的输出默认值。
+来源：[DeepSeek目录](https://api-docs.deepseek.com/api/list-models/)、[DeepSeek模型说明](https://api-docs.deepseek.com/quick_start/pricing/)、[MiMo目录](https://mimo.mi.com/docs/en-US/api/model/list-models)、[MiMo模型表](https://mimo.mi.com/docs/en-US/quick-start/summary/model)、[MiMo Chat](https://mimo.mi.com/docs/en-US/api/chat/openai-api)、[MiMo Token Plan配置](https://mimo.mi.com/docs/en-US/tokenplan/integration/opencode)。这些数字是官方资料示例/声明，不能替代当前账号实际响应，更不是客户端应使用的输出默认值。
+
+### 2026-10-13复核与后续约束
+
+- DeepSeek目录包含模态和effort，但`api_capabilities`没有声明函数工具布尔字段；工具支持只用精确模型的官方证据补缺，不借Anthropic字段引入协议。
+- MiMo目录只声明基础身份字段，不能由目录URL推定文本用途。Chat资料列出五个文本ID；`max_completion_tokens`同时覆盖思考与可见输出。服务器自己的输出默认不能替代客户端4k预算。
+- Token Plan个人版与团队版成员不同；静态模型表只补资料，不生成套餐权限或未发现成员。见[套餐FAQ](https://mimo.mi.com/docs/zh-CN/quick-start/faq/token-plan/Plans%26Pricing)。
+- MiMo公告2026-10-14 18:00（UTC+8）开始路由旧v2.5/pro，10月21日10:00停用旧ID。资料仅作带日期说明，不自动迁移用户配置。见[退役公告](https://mimo.mi.com/docs/zh-CN/updates/deprecate)。
+- 英文模型表与中文表/退役公告对v2.5-pro图像能力存在冲突；只补共同确认的文本能力。见[中文模型表](https://mimo.mi.com/docs/zh-CN/quick-start/summary/model)。搜索索引曾保留旧公告，时效判断以直接页面及核对日期为依据。
+- 两家目录规范未承诺快照版本、获取时间、分页、TTL、ETag或304；这不证明服务器不会提供HTTP缓存头。M3先做用户显式GET刷新及本地获取时间，不引入依赖未证实行为的缓存框架。
+- M4的字段级问题隔离是客户端策略；身份错误仍整份失败，可选资料问题与用户预算分开。缺字段不能拿旧资料伪装成本次返回。
 
 MiMo ASR也使用Chat Completions路径，但要求音频输入，证明仅检查URL不足以确定当前Harness适用性；见[ASR接口](https://mimo.mi.com/docs/en-US/api/audio/Speech-Recognition)。API与Token Plan凭据和端点不能混用，区域以账号配置为准，见[接入FAQ](https://mimo.mi.com/docs/en-US/quick-start/faq/api-integration)和[Token Plan区域](https://mimo.mi.com/docs/en-US/tokenplan/Token%20Plan/subscription)。不自动探测其他区域。
 
@@ -63,11 +73,15 @@ MiMo ASR也使用Chat Completions路径，但要求音频输入，证明仅检�
 ### 上限与预算
 
 - 上下文上限、单次服务输出上限是能力事实；上下文预算、每次请求输出、预留和阈值是用户设置。
-- 保留用户认可的初始256k/4k预算。不将目录最大输出393216/131072直接变成每次请求输出和预留；新profile的具体初始化规则需在容量切片固定，至少不能越过已知较小服务上限。
+- Custom留空采用用户认可的256k/4k预算，这组值不扩展成SDK统一默认。SDK上下文采用可靠模型窗口，输出默认与服务最大输出分别判断，不能仅凭最大值决定每次请求预算。
 - 旧profile没有来源字段，一律当作用户持有设置保护；值恰好等于256k也不能推断用户没有显式填写。
 - 刷新只更新资料和补缺失成员，不覆盖既有设置。若需要让用户采用新建议，未来提供可检查的显式动作，不能静默迁移。
 - 容量资料须注明参数语义；MiMo的`max_completion_tokens`包含思考和最终答案，不把两者预算相加当作额外服务额度。仅补资料和初始化规则，不在本主题改造思考协议。
 - 元数据缺失可以保留初始预算，但要注明预算未获服务上限证明；资料冲突或非法数值不能伪装成官方默认。
+
+M2初始化规则按用户纠正的范围固定为：SDK上下文使用可靠窗口；新profile为思考Off，输出采用精确官方非思考默认，受实际输出上限与上下文减1约束。DeepSeek默认8192，MiMo v2.6文本/v2.5-pro默认131072、v2.5默认32768，依据[DeepSeek Chat](https://api-docs.deepseek.com/api/create-chat-completion/)和[MiMo Chat](https://mimo.mi.com/docs/en-US/api/chat/openai-api)。资料不明/覆盖地址采用262144/8192客户端兜底，不冒充服务默认；Custom仍256k/4k。预留等于输出，压缩阈值取剩余输入预算的80%（至少1）。小于2的上下文不能生成合法文本profile；已有profile不迁移，不按值相等推测来源。选择思考模式不自动改显式输出预算。
+
+MiMo精确数值补缺暂只用于v2.6-pro/flash，依据官方配置1048576/131072。其他文本模型的1M/128K没有统一单位定义，不自动换算为精确容量。DeepSeek只对当前精确Flash/Pro ID补官网示例上限；当前端点有效字段始终优先。
 
 ### 刷新和失败
 
@@ -82,7 +96,7 @@ MiMo ASR也使用Chat Completions路径，但要求音频输入，证明仅检�
 | 切片 | 范围 | 完成条件 | 工作量 |
 | --- | --- | --- | --- |
 | M1 当前模型资料和适用性 | DeepSeek name/模态，MiMo精确官方模型资料；模型级工具/思考证据 | 音频任务不再误补Chat工作profile，未知模型不消失，Custom不被猜厂商 | 中 |
-| M2 上限和运行预算分离 | 新profile初始化，来源投影，旧值保护 | 保留用户4k输出，明确服务上限与运行预算，所有容量约束仍满足 | 中 |
+| M2 上限和运行预算分离 | SDK模型窗口/默认输出、来源投影、旧值保护 | Custom默认不套SDK，服务上限与运行预算分开，所有容量约束仍满足 | 中 |
 | M3 刷新及资料生命周期 | 已有SDK模型可刷新选定服务；时间/版本和兼容缓存 | 更新新成员/effort但不覆盖设置，失败与作用域变化保留安全边界 | 小～中 |
 | M4 缺字段与冲突 | 有界字段issue、身份失败和资料冲突区分 | 坏可选字段不被伪装为真实能力，其他有效成员可恢复使用 | 小～中 |
 
@@ -92,14 +106,14 @@ MiMo ASR也使用Chat Completions路径，但要求音频输入，证明仅检�
 
 - MiMo官方混合目录：文本成员和完整目录均保留，ASR/TTS不自动生成工作profile；ASR有Chat URL仍不代表文本适用。
 - 新未知ID不被删除，不因mimo/deepseek前缀获得工具或思考能力；文本+图像输入模型不被错误排除。
-- DeepSeek展示采用name，执行仍用id；context/max_output/effort正确归一化，用户4k请求输出不被大上限覆盖。
+- DeepSeek展示采用name，执行仍用id；context/max_output/effort正确归一化，SDK采用真实窗口与明确默认输出，Custom仍有256k/4k留空默认。
 - 相同模型跨API/Token Plan/区域/凭据不共用目录权限；覆盖地址不被当作官网端点。
 - Custom明确配置同名模型保持自己的容量和声明；显式用户256k与旧默认同值时也不覆盖。
 - 已有profile刷新出现新模型/effort时可更新资料；失败、取消、迟到、缓存损坏不替换当前工作选择或删profile。
 - 模型公告退役仅提供信息，不自动迁移；多服务后台结果相互影响保持版本保护。
 - 空目录和非法字段分别测试，重复ID仍拒绝；未来字段及旧缓存按兼容缺失处理。
 
-现有测试可复用目录GET/真实ID、rich/id-only解析、SDK元数据/默认补齐、缓存损坏/作用域、`sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels`及用户配置保留。新的适用性、来源和预算初始化仍需要确定性fixture；本轮没有修改生产代码或执行账号实测。
+验收复用目录GET/真实ID、rich/id-only解析、SDK元数据/默认补齐、缓存损坏/作用域、`sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels`及用户配置保留。M1/M2新增确定性fixture覆盖适用性、字段来源、预算初始化与旧值保护，证据见[模型服务能力](../capabilities/model-services.md)。外部调查没有执行账号实测；M3刷新与M4容错仍须独立实现和验证。
 
 ## 潜在扩展约束和未知
 

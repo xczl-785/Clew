@@ -37,6 +37,8 @@ pub(crate) struct CatalogModel {
     pub effort: Option<CapabilityMetadata>,
     pub context_source: String,
     pub output_source: String,
+    #[serde(default)]
+    pub metadata: crate::model_metadata::ModelMetadata,
 }
 #[derive(Clone)]
 pub(crate) struct CatalogView {
@@ -57,7 +59,6 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
     for item in data {
         let id = item["id"]
             .as_str()
-            .or_else(|| item["name"].as_str())
             .filter(|id| !id.trim().is_empty() && id.len() <= 512)
             .ok_or("目录模型缺少有效ID")?;
         if !seen.insert(id) {
@@ -76,7 +77,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
                     return Ok((Some(number), format!("目录{path}")));
                 }
             }
-            Ok((None, "未提供；须手动填写".to_owned()))
+            Ok((None, "未提供；服务上限未确认".to_owned()))
         };
         let (context, context_source) = number(&[
             "/context_length",
@@ -100,15 +101,52 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
         };
         models.push(CatalogModel {
             id: id.to_owned(),
-            label: item["display_name"].as_str().unwrap_or(id).to_owned(),
+            label: item["display_name"]
+                .as_str()
+                .or_else(|| item["name"].as_str())
+                .unwrap_or(id)
+                .to_owned(),
             context,
             output,
             effort,
             context_source,
             output_source,
+            metadata: crate::model_metadata::ModelMetadata {
+                text_input: modality(item, "input_modalities")?,
+                text_output: modality(item, "output_modalities")?,
+                ..Default::default()
+            },
         });
     }
     Ok(models)
+}
+fn modality(item: &Value, field: &str) -> Result<crate::model_metadata::Evidence, String> {
+    use crate::model_metadata::{Evidence, Support};
+    let Some(value) = item.get(field).filter(|value| !value.is_null()) else {
+        return Ok(Evidence::default());
+    };
+    let modalities = value
+        .as_array()
+        .filter(|values| values.len() <= 64)
+        .ok_or_else(|| format!("目录{field}无效"))?;
+    if modalities.iter().any(|value| {
+        value
+            .as_str()
+            .is_none_or(|value| value.is_empty() || value.len() > 64)
+    }) {
+        return Err(format!("目录{field}无效"));
+    }
+    Ok(Evidence::new(
+        if modalities
+            .iter()
+            .any(|value| value.as_str() == Some("text"))
+        {
+            Support::Supported
+        } else {
+            Support::Unsupported
+        },
+        format!("当前端点目录/{field}"),
+    ))
 }
 pub(crate) async fn fetch(
     scope: CatalogScope,
@@ -172,6 +210,15 @@ pub(crate) async fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog_display_name_does_not_replace_execution_id() {
+        let models =
+            parse(&serde_json::json!({"data":[{"id":"deepseek-flash","name":"DeepSeek Flash"}]}))
+                .unwrap();
+        assert_eq!(models[0].id, "deepseek-flash");
+        assert_eq!(models[0].label, "DeepSeek Flash");
+        assert!(parse(&serde_json::json!({"data":[{"name":"DeepSeek Flash"}]})).is_err());
+    }
     #[tokio::test]
     async fn catalog_http_failure_preserves_status_and_safe_repair_guidance() {
         use std::io::{Read, Write};

@@ -110,6 +110,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 确定性 Model 替身属于 `tests/support/` 的测试设施，通过公开 `Model` 契约驱动离线回归；它不由 `src/model/`、公开库导出或生产 composition root 拥有。
 
+`model_metadata`拥有字段级三态证据及当前文本Agent适用性投影：实际资料留在目录，精确官方SDK端点/ID的资料只补缺，来源带URL和核对日期，不制造发现成员或账号权限。管理层用投影决定是否补缺工作profile以及拒绝新候选；当前运行实例仍归运行owner，不因资料变化强停。`model_budget`拥有服务容量资料投影与新profile初始预算规则；上限不直接写成请求预算，旧profile不迁移。选择器只呈现预算/上限和各自来源，保留原三字段详情及错误优先级。
+
 ### `src/history/`
 
 拥有：

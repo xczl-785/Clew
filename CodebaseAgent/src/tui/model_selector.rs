@@ -469,7 +469,7 @@ impl Selector {
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
                     targets.push(Some(target));
-                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.unavailable.is_some() { " [缺凭据]" } else if row.current { " [当前]" } else { "" })).style(style));
+                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.metadata.refusal().is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability() == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability() == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
                 }
                 if items.is_empty() { items.push(ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);
@@ -478,7 +478,9 @@ impl Selector {
                 self.rendered_rows = targets;
                 self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
                 let catalog_notice = self.catalog_notice();
-                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).unwrap_or("") } else { &self.status };
+                let budget_notice = self.view.rows.iter().find(|row| Some(&row.id) == self.selected_id.as_ref()).and_then(|row| self.view.document.as_ref()?.models.profiles.get(&row.id).map(|profile| row.capacity.summary(profile)));
+                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
+                let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
                 let hints = if self.missing_sdk().is_some() { "↑↓选择 · Enter继续 · F5获取模型 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
                 let footer_text = if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
@@ -638,8 +640,76 @@ mod tests {
             text.push('\n');
         }
         assert!(text.contains("自定义厂商 · 模型名字 · chat_completions"));
+        assert!(text.contains("预算 上下文"));
+        assert!(text.contains("上限 未确认/未确认"));
         assert!(!text.contains("F2"));
     }
+    #[test]
+    fn capacity_notice_distinguishes_sources_and_never_overrides_errors() {
+        fn line(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+            let mut result = String::new();
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                result.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            result.trim_end().to_owned()
+        }
+        let mut view = view();
+        view.rows.truncate(1);
+        let id = view.rows[0].id.clone();
+        let profile = view
+            .document
+            .as_mut()
+            .unwrap()
+            .models
+            .profiles
+            .get_mut(&id)
+            .unwrap();
+        profile.context_window_tokens = 262144;
+        profile.max_output_tokens = 4096;
+        view.rows[0].capacity = crate::model_budget::CapacityFacts {
+            context: Some(1048576),
+            output: Some(131072),
+            context_source: "目录/context_window".to_owned(),
+            output_source: "官方参考（核对2026-10-13）：https://example.test".to_owned(),
+        };
+        let mut selector = Selector::new(view);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let notice = line(terminal.backend().buffer(), 18);
+        assert!(notice.contains("预算 上下文256k/输出4k"));
+        assert!(notice.contains("上限 1024k(目录)/128k(官网参考)"));
+        let mut narrow =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 20)).unwrap();
+        narrow
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        assert!(line(narrow.backend().buffer(), 18).ends_with('…'));
+        selector.status = "操作失败；原配置保留".to_owned();
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        assert_eq!(
+            line(terminal.backend().buffer(), 18),
+            "操作失败；原配置保留"
+        );
+        selector.status.clear();
+        let service = selector.view.rows[0].service_id.clone();
+        selector.view.catalogs.get_mut(&service).unwrap().error =
+            Some("目录失败；已有资料保留".to_owned());
+        terminal
+            .draw(|frame| selector.draw(frame, frame.area()))
+            .unwrap();
+        let notice = line(terminal.backend().buffer(), 18);
+        assert!(notice.contains("目录失败；已有资料保留"));
+        assert!(!notice.contains("预算"));
+    }
+
     #[test]
     fn model_details_ellipsize_by_display_columns_and_use_explicit_protocol() {
         let mut view = view();

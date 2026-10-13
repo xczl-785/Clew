@@ -148,6 +148,8 @@ pub(crate) struct ModelRow {
     pub identity: String,
     pub current: bool,
     pub unavailable: Option<String>,
+    pub metadata: crate::model_metadata::ModelMetadata,
+    pub capacity: crate::model_budget::CapacityFacts,
     pub pending_update: bool,
 }
 
@@ -345,6 +347,10 @@ impl ModelManagement {
         if self.snapshot.version() != choice.version {
             return Err("选择期间配置已变化；重新选择，不应用过期地址/凭据".to_owned());
         }
+        let metadata = self.metadata(&choice.profile, &SystemCredentials);
+        if let Some(error) = metadata.refusal() {
+            return Err(error);
+        }
         let mut document = self.document()?;
         let profile = document
             .models
@@ -490,11 +496,18 @@ impl ModelManagement {
                         }
                     }
                 };
+                let metadata = self.metadata(id, credentials);
+                let unavailable = unavailable.or_else(|| metadata.refusal());
                 let capability = self.capability(id, credentials);
                 let reasoning_available =
                     capability.available && profile.protocol == "chat_completions";
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
+                    capacity: crate::model_budget::capacity(
+                        service,
+                        &profile.model,
+                        self.catalog_model(id, credentials),
+                    ),
                     id: id.clone(),
                     visible: profile.visible,
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
@@ -516,6 +529,7 @@ impl ModelManagement {
                     ),
                     current: self.current_id.as_ref() == Some(id),
                     unavailable,
+                    metadata,
                     pending_update: self.current_id.as_ref() == Some(id)
                         && self.current_model.as_ref().is_some_and(|active| {
                             self.resolve_working(id)
@@ -1048,85 +1062,93 @@ impl ModelManagement {
         }
         Ok(())
     }
-    fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
-        let model = self.resolve(id).expect("accepted model");
-        let (available, levels, default_level, source) = match model.backend() {
-            crate::app_config::ServiceBackend::DeepseekSdk => (
-                true,
-                vec!["low".to_owned(), "high".to_owned(), "max".to_owned()],
-                Some("high".to_owned()),
-                "DeepSeek官方文档回退（非实时API）".to_owned(),
-            ),
-            crate::app_config::ServiceBackend::MimoApiSdk => (
-                true,
-                Vec::new(),
-                None,
-                "MiMo API官方文档：仅启停，无强度档位".to_owned(),
-            ),
-            crate::app_config::ServiceBackend::MimoTokenPlanSdk => (
-                true,
-                Vec::new(),
-                None,
-                "MiMo Token Plan：按MiMo兼容启停，不共用API发现缓存".to_owned(),
-            ),
-            crate::app_config::ServiceBackend::Custom => {
-                let declaration = self.accepted.as_ref().unwrap().models.services
-                    [&model.service_id]
-                    .reasoning
-                    .as_ref();
-                declaration.map_or(
-                    (
-                        false,
-                        Vec::new(),
-                        None,
-                        "未知：自定义Chat须在配置文件声明方言与字段映射".to_owned(),
-                    ),
-                    |declaration| {
-                        (
-                            true,
-                            declaration.supported_levels.clone(),
-                            None,
-                            format!(
-                                "用户声明 {:?}：thinking.type / reasoning_content 回传",
-                                declaration.dialect
-                            ),
-                        )
-                    },
-                )
-            }
+    fn catalog_model(
+        &self,
+        id: &str,
+        credentials: &impl CredentialStore,
+    ) -> Option<&crate::model_catalog::CatalogModel> {
+        let document = self.accepted.as_ref()?;
+        let profile = document.models.profiles.get(id)?;
+        let service = document.models.services.get(&profile.service)?;
+        let scope = crate::model_catalog::CatalogScope::of(service, credentials).ok()?;
+        self.memory
+            .catalogs
+            .get(&profile.service)
+            .filter(|record| {
+                record.scope
+                    == self
+                        .memory
+                        .catalog_scope(self.store.path(), &profile.service, &scope)
+            })?
+            .models
+            .iter()
+            .find(|item| item.id == profile.model)
+    }
+    fn metadata(
+        &self,
+        id: &str,
+        credentials: &impl CredentialStore,
+    ) -> crate::model_metadata::ModelMetadata {
+        let Some(document) = &self.accepted else {
+            return Default::default();
         };
+        let Some(profile) = document.models.profiles.get(id) else {
+            return Default::default();
+        };
+        crate::model_metadata::project(
+            &document.models.services[&profile.service],
+            &profile.model,
+            self.catalog_model(id, credentials),
+        )
+    }
+    fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
+        use crate::model_metadata::Support;
+        let model = self.resolve(id).expect("accepted model");
+        let metadata = self.metadata(id, credentials);
         let mut view = CapabilityView {
-            available,
-            levels,
-            default_level,
-            source,
+            available: metadata.thinking.state == Support::Supported,
+            levels: Vec::new(),
+            default_level: None,
+            source: if metadata.thinking.source.is_empty() {
+                "未知：模型思考能力未确认".to_owned()
+            } else {
+                metadata.thinking.source.clone()
+            },
             note: None,
         };
-        if let Some(service) = self
-            .accepted
-            .as_ref()
-            .and_then(|document| document.models.services.get(&model.service_id))
-            && let Ok(scope) = crate::model_catalog::CatalogScope::of(service, credentials)
-            && let Some(record) = self
-                .memory
-                .catalogs
-                .get(&model.service_id)
-                .filter(|record| {
-                    record.scope
-                        == self
-                            .memory
-                            .catalog_scope(self.store.path(), &model.service_id, &scope)
-                })
-            && let Some(metadata) = record
-                .models
-                .iter()
-                .find(|item| item.id == model.model)
-                .and_then(|item| item.effort.as_ref())
-            && view.available
+        if view.available
+            && matches!(model.model.as_str(), "deepseek-flash" | "deepseek-v4-pro")
+            && crate::access_diagnostics::AccessContext::from_model(&model)
+                == crate::access_diagnostics::AccessContext::Deepseek
         {
-            view.levels = metadata.levels.clone();
-            view.default_level = metadata.default_level.clone();
+            view.levels = vec!["low".to_owned(), "high".to_owned(), "max".to_owned()];
+            view.default_level = Some("high".to_owned());
+        }
+        if let Some(actual) = self.catalog_model(id, credentials)
+            && let Some(effort) = &actual.effort
+        {
+            view.available = !effort.levels.is_empty();
+            view.levels = effort.levels.clone();
+            view.default_level = effort.default_level.clone();
             view.source = "当前端点目录实际effort（认证/地址作用域已核对）".to_owned();
+        }
+        if model.backend() == crate::app_config::ServiceBackend::Custom {
+            let declaration = self.accepted.as_ref().unwrap().models.services[&model.service_id]
+                .reasoning
+                .as_ref();
+            if let Some(declaration) = declaration {
+                view.available = true;
+                view.levels = declaration.supported_levels.clone();
+                view.default_level = None;
+                view.source = format!(
+                    "用户声明 {:?}：thinking.type / reasoning_content 回传",
+                    declaration.dialect
+                );
+            } else {
+                // Metadata does not supply the custom wire dialect needed for execution.
+                view.available = false;
+                view.source = "未知：自定义Chat须在配置文件声明方言与字段映射".to_owned();
+            }
         }
         view
     }
@@ -1325,6 +1347,16 @@ impl ModelManagement {
         let mut document = self.document()?;
         let before = document.models.profiles.len();
         for model in models {
+            if crate::model_metadata::project(
+                &document.models.services[service],
+                &model.id,
+                Some(model),
+            )
+            .refusal()
+            .is_some()
+            {
+                continue;
+            }
             if document
                 .models
                 .profiles
@@ -1333,8 +1365,16 @@ impl ModelManagement {
             {
                 continue;
             }
-            let context = model.context.unwrap_or(DEFAULT_CONTEXT_TOKENS);
-            let output = model.output.unwrap_or(DEFAULT_OUTPUT_TOKENS);
+            let capacity = crate::model_budget::capacity(
+                &document.models.services[service],
+                &model.id,
+                Some(model),
+            );
+            let budget = crate::model_budget::initial_sdk(
+                &document.models.services[service],
+                &model.id,
+                &capacity,
+            )?;
             let profile = ProfileSettings {
                 visible: true,
                 display_name: Some(model.label.clone()),
@@ -1342,10 +1382,10 @@ impl ModelManagement {
                 model: model.id.clone(),
                 protocol: "chat_completions".to_owned(),
                 reasoning: codebase_agent::ReasoningPolicy::Off,
-                context_window_tokens: context,
-                max_output_tokens: output,
-                output_reserve_tokens: output,
-                compact_threshold_tokens: context.saturating_sub(output).saturating_mul(4) / 5,
+                context_window_tokens: budget.context,
+                max_output_tokens: budget.output,
+                output_reserve_tokens: budget.output,
+                compact_threshold_tokens: budget.compact_threshold,
                 connect_timeout_seconds: 15,
                 read_timeout_seconds: 300,
                 wait_notice_seconds: 30,
@@ -1390,6 +1430,183 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::MimoApiSdk;
+        service.base_url.clear();
+        service.auth = Authentication::LocalCredential {
+            reference: "m1-fixture".to_owned(),
+        };
+        document.models.profiles.get_mut("deepseek").unwrap().model = "mimo-v2.5-asr".to_owned();
+        manager.save_document(&document).unwrap();
+        let original = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"mimo-v2.6-flash"}, {"id":"mimo-v2.5-asr"},
+            {"id":"mimo-v2.5-tts"}, {"id":"future-model"}
+        ]}))
+        .unwrap();
+        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        let after = manager.document().unwrap();
+        assert!(after.models.profiles["deepseek"] == original.models.profiles["deepseek"]);
+        assert_eq!(
+            after.models.default_profile,
+            original.models.default_profile
+        );
+        assert!(
+            after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "future-model")
+        );
+        assert!(
+            after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "mimo-v2.6-flash")
+        );
+        assert!(
+            !after
+                .models
+                .profiles
+                .values()
+                .any(|profile| profile.model == "mimo-v2.5-tts")
+        );
+        assert_eq!(models.len(), 4);
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("m1-fixture".to_owned(), "fake-m1-key".to_owned());
+        let view = manager.view_with_credentials(&credentials);
+        let audio = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
+        assert!(audio.visible);
+        assert!(audio.unavailable.as_deref().unwrap().contains("文本输入"));
+        assert!(!audio.reasoning_available);
+        let unknown = view
+            .rows
+            .iter()
+            .find(|row| row.label == "future-model")
+            .unwrap();
+        assert_eq!(
+            unknown.metadata.applicability(),
+            crate::model_metadata::Support::Unknown
+        );
+        assert!(!unknown.reasoning_available);
+        assert!(unknown.unavailable.is_none());
+        let selected = manager
+            .resolve_choice(&ModelChoice {
+                profile: unknown.id.clone(),
+                version: view.version.clone(),
+                reasoning: codebase_agent::ReasoningPolicy::Off,
+                new_thread: false,
+            })
+            .unwrap();
+        assert_eq!(selected.model, "future-model");
+        assert!(
+            manager
+                .resolve_choice(&ModelChoice {
+                    profile: "deepseek".to_owned(),
+                    version: view.version,
+                    reasoning: codebase_agent::ReasoningPolicy::Off,
+                    new_thread: false
+                })
+                .err()
+                .unwrap()
+                .contains("文本输入")
+        );
+    }
+
+    #[test]
+    fn modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.auth = Authentication::LocalCredential {
+            reference: "m1-scope".to_owned(),
+        };
+        service.backend = crate::app_config::ServiceBackend::MimoApiSdk;
+        service.base_url = "https://proxy.example/v1".to_owned();
+        document.models.profiles.get_mut("deepseek").unwrap().model = "mimo-v2.6-flash".to_owned();
+        manager.save_document(&document).unwrap();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("m1-scope".to_owned(), "fake-key-1".to_owned());
+        let scope = crate::model_catalog::CatalogScope::of(
+            &document.models.services["deepseek"],
+            &credentials,
+        )
+        .unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"mimo-v2.6-flash","input_modalities":["audio"],"output_modalities":["text"]}]})).unwrap();
+        manager.memory.catalogs.insert(
+            "deepseek".to_owned(),
+            crate::model_memory::Catalog {
+                scope: manager
+                    .memory
+                    .catalog_scope(manager.store.path(), "deepseek", &scope),
+                models,
+            },
+        );
+        assert!(
+            manager
+                .metadata("deepseek", &credentials)
+                .refusal()
+                .is_some()
+        );
+        let active = manager.resolve("deepseek").unwrap();
+        manager.publish_current(Some(&active), true, None);
+        assert!(manager.can_submit().is_ok());
+        credentials
+            .0
+            .borrow_mut()
+            .insert("m1-scope".to_owned(), "fake-key-2".to_owned());
+        assert_eq!(
+            manager.metadata("deepseek", &credentials).applicability(),
+            crate::model_metadata::Support::Unknown
+        );
+        credentials
+            .0
+            .borrow_mut()
+            .insert("m1-scope".to_owned(), "fake-key-1".to_owned());
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .base_url = "https://another-proxy.example/v1".to_owned();
+        manager.save_document(&document).unwrap();
+        assert_eq!(
+            manager.metadata("deepseek", &credentials).applicability(),
+            crate::model_metadata::Support::Unknown
+        );
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .base_url = "https://proxy.example/v1".to_owned();
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::Custom;
+        manager.save_document(&document).unwrap();
+        assert_eq!(
+            manager.metadata("deepseek", &credentials).applicability(),
+            crate::model_metadata::Support::Unknown
+        );
+        assert!(manager.can_submit().is_ok());
+    }
 
     #[test]
     fn invalid_save_and_reload_have_typed_causes_and_preserve_accepted_configuration() {
@@ -1635,6 +1852,60 @@ mod tests {
     }
 
     #[test]
+    fn sdk_initial_budgets_use_limits_without_overwriting_existing_defaults() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        // The old profile's default-looking values remain user-owned.
+        let old = document.models.profiles.get_mut("deepseek").unwrap();
+        old.context_window_tokens = DEFAULT_CONTEXT_TOKENS;
+        old.max_output_tokens = DEFAULT_OUTPUT_TOKENS;
+        old.output_reserve_tokens = DEFAULT_OUTPUT_TOKENS;
+        old.compact_threshold_tokens = (DEFAULT_CONTEXT_TOKENS - DEFAULT_OUTPUT_TOKENS) * 4 / 5;
+        manager.save_document(&document).unwrap();
+        let before = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":before.models.profiles["deepseek"].model, "context_window":8192, "max_output_tokens":2048},
+            {"id":"deepseek-flash"},
+            {"id":"small-text", "context_window":8192, "max_output_tokens":2048},
+            {"id":"large-text", "context_window":1048576, "max_output_tokens":393216}
+        ]})).unwrap();
+        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        let after = manager.document().unwrap();
+        assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
+        assert_eq!(before.models.default_profile, after.models.default_profile);
+        for (id, context, output) in [
+            ("deepseek-flash", 1_048_576, 8192),
+            ("small-text", 8192, 2048),
+            ("large-text", 1_048_576, 8192),
+        ] {
+            let profile = after
+                .models
+                .profiles
+                .values()
+                .find(|p| p.model == id)
+                .unwrap();
+            assert_eq!(
+                (profile.context_window_tokens, profile.max_output_tokens),
+                (context, output)
+            );
+            assert_eq!(profile.output_reserve_tokens, output);
+            assert_eq!(profile.compact_threshold_tokens, (context - output) * 4 / 5);
+        }
+        let row = manager
+            .view()
+            .rows
+            .into_iter()
+            .find(|row| row.label == "deepseek-flash")
+            .unwrap();
+        assert_eq!(row.capacity.context, Some(1048576));
+        assert!(row.capacity.context_source.contains("官方参考"));
+    }
+
+    #[test]
     fn sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
@@ -1667,15 +1938,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             (defaults.context_window_tokens, defaults.max_output_tokens),
-            (262144, 4096)
+            (262144, 8192)
         );
-        assert_eq!(defaults.compact_threshold_tokens, (262144 - 4096) * 4 / 5);
+        assert_eq!(defaults.compact_threshold_tokens, (262144 - 8192) * 4 / 5);
         assert_eq!(metadata.compact_threshold_tokens, (131072 - 8192) * 4 / 5);
         assert!(defaults.visible);
         assert_eq!(defaults.reasoning, codebase_agent::ReasoningPolicy::Off);
         assert!(manager.current_id.is_none());
         let bytes = fs::read(&fixture.path).unwrap();
-        let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":100,"max_output_tokens":200}]})).unwrap();
+        let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":1,"max_output_tokens":200}]})).unwrap();
         assert!(manager.populate_sdk_profiles(&service, &invalid).is_err());
         assert_eq!(fs::read(&fixture.path).unwrap(), bytes);
     }
@@ -2505,6 +2776,8 @@ mod tests {
         service.auth = Authentication::LocalCredential {
             reference: "sdk-key".to_owned(),
         };
+        service.base_url.clear();
+        document.models.profiles.get_mut("deepseek").unwrap().model = "deepseek-flash".to_owned();
         manager.save_document(&document).unwrap();
         let mut model = manager.resolve("deepseek").unwrap();
         model.reasoning = codebase_agent::ReasoningPolicy::Enabled {

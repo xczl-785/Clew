@@ -1,0 +1,292 @@
+//! Initial runtime budgets, distinct from a service's capacity limits.
+
+#[derive(Clone, Default)]
+pub(crate) struct CapacityFacts {
+    pub context: Option<u64>,
+    pub output: Option<u64>,
+    pub context_source: String,
+    pub output_source: String,
+}
+
+pub(crate) fn capacity(
+    service: &crate::app_config::ServiceSettings,
+    id: &str,
+    actual: Option<&crate::model_catalog::CatalogModel>,
+) -> CapacityFacts {
+    use crate::access_diagnostics::AccessContext;
+    let mut facts = actual.map_or_else(CapacityFacts::default, |model| CapacityFacts {
+        context: model.context,
+        output: model.output,
+        context_source: model.context_source.clone(),
+        output_source: model.output_source.clone(),
+    });
+    let official = match (
+        AccessContext::new(service.backend, service.effective_url()),
+        id,
+    ) {
+        (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => Some((
+            1_048_576,
+            393_216,
+            "https://api-docs.deepseek.com/api/list-models/",
+        )),
+        (
+            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
+            "mimo-v2.6-pro" | "mimo-v2.6-flash",
+        ) => Some((
+            1_048_576,
+            131_072,
+            "https://mimo.mi.com/docs/en-US/tokenplan/integration/opencode",
+        )),
+        _ => None,
+    };
+    if let Some((context, output, url)) = official {
+        let source = format!("官方参考（核对2026-10-13；非实时API）：{url}");
+        if facts.context.is_none() {
+            facts.context = Some(context);
+            facts.context_source = source.clone();
+        }
+        if facts.output.is_none() {
+            facts.output = Some(output);
+            facts.output_source = source;
+        }
+    }
+    facts
+}
+
+impl CapacityFacts {
+    pub fn summary(&self, profile: &crate::app_config::ProfileSettings) -> String {
+        fn tokens(value: u64) -> String {
+            if value.is_multiple_of(1024) {
+                format!("{}k", value / 1024)
+            } else {
+                value.to_string()
+            }
+        }
+        fn limit(value: Option<u64>, source: &str) -> String {
+            value.map_or_else(
+                || "未确认".to_owned(),
+                |value| {
+                    format!(
+                        "{}({})",
+                        tokens(value),
+                        if source.starts_with("目录") {
+                            "目录"
+                        } else {
+                            "官网参考"
+                        }
+                    )
+                },
+            )
+        }
+        format!(
+            "预算 上下文{}/输出{} · 上限 {}/{}",
+            tokens(profile.context_window_tokens),
+            tokens(profile.max_output_tokens),
+            limit(self.context, &self.context_source),
+            limit(self.output, &self.output_source),
+        )
+    }
+}
+
+pub(crate) struct InitialBudget {
+    pub context: u64,
+    pub output: u64,
+    pub compact_threshold: u64,
+}
+
+// SDK fallbacks are independent client policy, not Custom form defaults.
+const SDK_FALLBACK_CONTEXT_TOKENS: u64 = 262_144;
+const SDK_FALLBACK_OUTPUT_TOKENS: u64 = 8192;
+
+pub(crate) fn initial_sdk(
+    service: &crate::app_config::ServiceSettings,
+    id: &str,
+    capacity: &CapacityFacts,
+) -> Result<InitialBudget, String> {
+    use crate::access_diagnostics::AccessContext;
+    // New SDK profiles start with ReasoningOff. These are documented request
+    // defaults, distinct from the capacity ceiling (verified 2026-10-13):
+    // https://api-docs.deepseek.com/api/create-chat-completion/
+    // https://mimo.mi.com/docs/en-US/api/chat/openai-api
+    let output_default = match (
+        AccessContext::new(service.backend, service.effective_url()),
+        id,
+    ) {
+        (AccessContext::Deepseek, "deepseek-flash" | "deepseek-v4-pro") => 8192,
+        (
+            AccessContext::MimoApi | AccessContext::MimoTokenPlan,
+            "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed" | "mimo-v2.5-pro",
+        ) => 131_072,
+        (AccessContext::MimoApi | AccessContext::MimoTokenPlan, "mimo-v2.5") => 32_768,
+        _ => SDK_FALLBACK_OUTPUT_TOKENS,
+    };
+    let context = capacity.context.unwrap_or(SDK_FALLBACK_CONTEXT_TOKENS);
+    if context < 2 || capacity.output == Some(0) {
+        return Err("服务容量不足以初始化文本模型预算；已有配置保留".to_owned());
+    }
+    let output = output_default
+        .min(capacity.output.unwrap_or(output_default))
+        .min(context - 1);
+    let available = u128::from(context - output);
+    Ok(InitialBudget {
+        context,
+        output,
+        compact_threshold: ((available * 4 / 5) as u64).max(1),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sdk_service(
+        backend: crate::app_config::ServiceBackend,
+    ) -> crate::app_config::ServiceSettings {
+        let config =
+            crate::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let mut service = config
+            .resolve_model(Some("deepseek"))
+            .unwrap()
+            .access_settings()
+            .0
+            .clone();
+        service.backend = backend;
+        service.base_url.clear();
+        service
+    }
+    fn initial(context: Option<u64>, output: Option<u64>) -> Result<InitialBudget, String> {
+        initial_sdk(
+            &sdk_service(crate::app_config::ServiceBackend::DeepseekSdk),
+            "deepseek-flash",
+            &CapacityFacts {
+                context,
+                output,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn capacity_uses_exact_scoped_references_and_preserves_endpoint_fields() {
+        let config =
+            crate::app_config::AppConfig::parse(include_str!("../config.example.json")).unwrap();
+        let model = config.resolve_model(Some("deepseek")).unwrap();
+        let mut service = model.access_settings().0.clone();
+        service.base_url.clear();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        let official = capacity(&service, "deepseek-flash", None);
+        assert_eq!(
+            (official.context, official.output),
+            (Some(1_048_576), Some(393_216))
+        );
+        let catalog = crate::model_catalog::parse(&serde_json::json!({"data":[{
+            "id":"deepseek-flash", "context_window":8192
+        }]}))
+        .unwrap();
+        let mixed = capacity(&service, "deepseek-flash", Some(&catalog[0]));
+        assert_eq!(mixed.context, Some(8192));
+        assert!(mixed.context_source.starts_with("目录"));
+        assert!(mixed.output_source.contains("2026-10-13"));
+        assert!(
+            capacity(&service, "deepseek-future", None)
+                .context
+                .is_none()
+        );
+        service.base_url = "https://proxy.example/v1".to_owned();
+        assert!(capacity(&service, "deepseek-flash", None).context.is_none());
+        service.backend = crate::app_config::ServiceBackend::Custom;
+        service.base_url = "https://api.deepseek.com".to_owned();
+        assert!(capacity(&service, "deepseek-flash", None).output.is_none());
+        service.backend = crate::app_config::ServiceBackend::MimoApiSdk;
+        service.base_url.clear();
+        assert_eq!(
+            capacity(&service, "mimo-v2.6-pro", None).context,
+            Some(1_048_576)
+        );
+        assert!(capacity(&service, "mimo-v2.5-pro", None).context.is_none());
+    }
+
+    #[test]
+    fn sdk_uses_full_context_and_explicit_request_default() {
+        let budget = initial(Some(1_048_576), Some(393_216)).unwrap();
+        assert_eq!((budget.context, budget.output), (1_048_576, 8192));
+        assert_eq!(budget.compact_threshold, (1_048_576 - 8192) * 4 / 5);
+    }
+
+    #[test]
+    fn missing_limits_keep_defaults_and_small_limits_constrain_them() {
+        let unknown = initial(None, None).unwrap();
+        assert_eq!((unknown.context, unknown.output), (262_144, 8192));
+        let small = initial(Some(8192), Some(2048)).unwrap();
+        assert_eq!((small.context, small.output), (8192, 2048));
+        assert_eq!(small.compact_threshold, (8192 - 2048) * 4 / 5);
+    }
+
+    #[test]
+    fn output_leaves_input_space_and_impossible_limits_fail() {
+        for context in [2, 3, 100, 4096] {
+            let budget = initial(Some(context), Some(8192)).unwrap();
+            assert!(budget.output < budget.context);
+            codebase_agent::TokenContextPolicy::new(
+                budget.context,
+                budget.output,
+                budget.compact_threshold,
+            )
+            .unwrap();
+        }
+        assert!(initial(Some(1), None).is_err());
+        assert!(initial(Some(0), None).is_err());
+        assert!(initial(None, Some(0)).is_err());
+    }
+
+    #[test]
+    fn sdk_defaults_follow_exact_model_and_endpoint_not_service_output_maximum() {
+        use crate::app_config::ServiceBackend;
+        let deepseek = sdk_service(ServiceBackend::DeepseekSdk);
+        let facts = capacity(&deepseek, "deepseek-flash", None);
+        let budget = initial_sdk(&deepseek, "deepseek-flash", &facts).unwrap();
+        assert_eq!((budget.context, budget.output), (1_048_576, 8192));
+        for backend in [ServiceBackend::MimoApiSdk, ServiceBackend::MimoTokenPlanSdk] {
+            let service = sdk_service(backend);
+            for (id, output) in [
+                ("mimo-v2.6-flash", 131_072),
+                ("mimo-v2.6-pro", 131_072),
+                ("mimo-v2.6-pro-ultraspeed", 131_072),
+                ("mimo-v2.5-pro", 131_072),
+                ("mimo-v2.5", 32_768),
+                ("mimo-unknown", 8192),
+            ] {
+                let facts = CapacityFacts {
+                    context: Some(2_000_000),
+                    output: Some(393_216),
+                    ..Default::default()
+                };
+                let budget = initial_sdk(&service, id, &facts).unwrap();
+                assert_eq!((budget.context, budget.output), (2_000_000, output));
+            }
+            let mut override_service = service;
+            override_service.base_url = "https://proxy.example/v1".to_owned();
+            let unknown = capacity(&override_service, "mimo-v2.6-pro", None);
+            let budget = initial_sdk(&override_service, "mimo-v2.6-pro", &unknown).unwrap();
+            assert_eq!((budget.context, budget.output), (262_144, 8192));
+            assert!(unknown.context.is_none() && unknown.output.is_none());
+        }
+    }
+
+    #[test]
+    fn actual_capacity_bounds_default_and_large_context_does_not_overflow() {
+        let service = sdk_service(crate::app_config::ServiceBackend::MimoApiSdk);
+        let facts = CapacityFacts {
+            context: Some(1_048_576),
+            output: Some(4096),
+            ..Default::default()
+        };
+        let budget = initial_sdk(&service, "mimo-v2.6-pro", &facts).unwrap();
+        assert_eq!((budget.context, budget.output), (1_048_576, 4096));
+        let budget = initial(Some(u64::MAX), None).unwrap();
+        assert_eq!(budget.context, u64::MAX);
+        assert_eq!(
+            budget.compact_threshold,
+            ((u128::from(u64::MAX - 8192) * 4) / 5) as u64
+        );
+    }
+}
