@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-14（SIWC生产接入：全套离线515通过/0失败/6忽略，lib87、bin280通过/6忽略；最终check/build无警告，fmt/diff通过，库及Responses严格Clippy通过，全目标严格Clippy仍8项既有问题。真实账号及用户体验未验收，步骤见人工测试流程）
+- **last_verified**: 2026-10-14（正式独立SIWC协议库接入：完整workspace离线回归通过/6忽略；最后queued修正后协议库5项、SIWC26项通过；严格workspace库与独立库全目标Clippy通过，构建及fmt/diff通过。用户确认修复后验证通过，步骤见人工测试流程）
 
 ## Current Rules
 
@@ -122,6 +122,10 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../INTERFACE_CONTRACT.md)。配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
 
+流式处理直接调用[正式独立协议库](../../crates/siwc-protocol/README.md)的原ResponseSession及严格native入口，空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off不再承载SIWC分支。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
+
+**Stream evidence**: `crates/siwc-protocol/tests/native_session.rs` — 原Reducer空终态保留工具、raw有序项/usage、queued、缺项/重复/矛盾与错误脱敏；`src/model/siwc/stream.rs` — 直接Session调用与领域准入；`src/model/siwc/tests.rs::actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state` — 原实测格式的工具执行/回传/重开；`tests/responses_state.rs::nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay` — 合法空字段无损保留。
+
 **Evidence**: `src/siwc_auth.rs` — `SiwcConnection::begin_login`、`access_token`、`disconnect`；`src/siwc_auth/oidc.rs` — `verify`；`src/siwc_auth/tests.rs` — `siwc_cancelled_lease_wait_keeps_completed_rotation_and_serializes_other_connection`、账号签名/身份/权限与真实loopback/DPAPI场景；`src/model/siwc/tests.rs` — `actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire`、`actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_retry`、`actual_http_token_threshold_summarizes_and_capacity_rejects_before_network`；`src/app_config.rs::tests::siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api`；`src/model_catalog.rs::tests::siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort`；`src/tui/siwc_configuration.rs::tests` — 未验证编号隐藏、缺邮箱身份标签及登录动作；`src/siwc_auth/tests.rs` — discovery403和初次取消不产生可选账号、断开注册保留；manager/controller/selector账号回归；`tests/cli_views.rs::siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxiliary_files`覆盖实际ask及resume入口的零辅助写入。
 
 ## Impact Surface
@@ -145,7 +149,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
 - 普通API/Custom Responses仍限定关闭思考；SIWC支持受限原生reasoning/message/function_call状态，其他输出类型明确拒绝，不宣称所有模型兼容。
-- OpenAI API SDK仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。SIWC的真实OAuth、账号目录及线上模型未验收；首版使用本地摘要建立新上下文，远端压缩Deferred。
+- OpenAI API SDK仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。用户已反馈SIWC真实登录通过，首次线上协议错误已离线复现/修复，用户确认修复后验证通过，进度归STATUS；首版使用本地摘要建立新上下文，远端压缩Deferred。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。

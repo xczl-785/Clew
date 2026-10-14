@@ -7,6 +7,8 @@ use crate::siwc_auth::{AuthErrorKind, SiwcConnection};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
+mod stream;
+
 pub const SIWC_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 
 #[derive(Clone)]
@@ -236,7 +238,7 @@ async fn send_native(
         .with_facts(super::ModelFailureFacts::HttpStatus(status)));
     }
     let mut decoder = super::chat_wire::SseDecoder::default();
-    let mut turn = super::responses::ResponseTurn::native(scope);
+    let mut turn = stream::Stream::new(scope);
     while let Some(chunk) = response
         .chunk()
         .await
@@ -248,10 +250,11 @@ async fn send_native(
             }
         }
     }
+    turn.finish()?;
     Err(ModelError::with_reason(
         ModelErrorKind::InvalidResponse,
-        ModelErrorReason::MissingTerminalEvent,
-        "SIWC stream ended without response.completed",
+        ModelErrorReason::EmptyResponse,
+        "SIWC stream returned no accepted reply",
     ))
 }
 
@@ -301,12 +304,13 @@ pub(super) fn structured_failure(body: &Value) -> Option<ModelError> {
 
 #[cfg(test)]
 fn complete_native(response: &serde_json::Value) -> Result<super::ModelSample, super::ModelError> {
-    super::responses::ResponseTurn::native(crate::ResponsesReplayScope {
+    stream::Stream::new(crate::ResponsesReplayScope {
         connection: "offline".to_owned(),
         endpoint: "https://api.openai.com/v1/responses".to_owned(),
         model: "m".to_owned(),
     })
-    .complete(response)
+    .push(&serde_json::json!({"type":"response.completed","response":response}).to_string())
+    .map(|sample| sample.expect("successful terminal produces a sample"))
 }
 
 #[cfg(test)]
@@ -358,12 +362,16 @@ mod tests {
             json!({"type":"response.output_item.done","output_index":0,"item":item}),
             json!({"type":"response.completed","response":response}),
         ];
-        let mut turn = super::super::responses::ResponseTurn::native(scope.clone());
+        let mut turn = super::stream::Stream::new(scope.clone());
         for event in &events[..5] {
             assert!(turn.push(&event.to_string()).unwrap().is_none());
         }
         assert!(turn.push(&events[5].to_string()).unwrap().is_some());
         for mutation in ["identity", "summary", "encrypted", "response_id"] {
+            let mut turn = super::stream::Stream::new(scope.clone());
+            for event in &events[..5] {
+                turn.push(&event.to_string()).unwrap();
+            }
             let mut terminal = response.clone();
             match mutation {
                 "identity" => terminal["output"][0]["id"] = json!("changed"),
@@ -376,7 +384,7 @@ mod tests {
                     .is_err()
             );
         }
-        let mut turn = super::super::responses::ResponseTurn::native(scope);
+        let mut turn = super::stream::Stream::new(scope);
         let error = turn
             .push(&json!({"type":"opaque-private-server-error"}).to_string())
             .unwrap_err();

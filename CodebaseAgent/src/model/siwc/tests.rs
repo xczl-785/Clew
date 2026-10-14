@@ -85,6 +85,70 @@ fn limits() -> AgentLimits {
     AgentLimits::new(2, 1024 * 1024).unwrap()
 }
 
+fn streamed_reply(mut response: Value) -> String {
+    let mut wire = sse(json!({"type":"response.created","response":{"id":response["id"]}}));
+    for (index, item) in response["output"].as_array().unwrap().iter().enumerate() {
+        wire.push_str(&sse(
+            json!({"type":"response.output_item.added","output_index":index,"item":item}),
+        ));
+        wire.push_str(&sse(
+            json!({"type":"response.output_item.done","output_index":index,"item":item}),
+        ));
+    }
+    response["output"] = json!([]);
+    wire.push_str(&terminal(response));
+    wire
+}
+
+#[tokio::test]
+async fn actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state() {
+    let case = Case::new();
+    let config = case.config();
+    let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        streamed_reply(tool_reply()),
+        streamed_reply(final_reply("answer", "done")),
+        streamed_reply(final_reply("next", "followup")),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("streamed"),
+    )
+    .with_thread_store(case.store())
+    .unwrap();
+    assert_eq!(agent.run_turn("read").await.unwrap().content(), "done");
+    drop(agent);
+    let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    let mut resumed = Agent::with_tool_executor(
+        model(config, url),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("resumed"),
+    )
+    .with_thread_store(recovered)
+    .unwrap();
+    assert_eq!(
+        resumed.run_turn("next").await.unwrap().content(),
+        "followup"
+    );
+    drop(resumed);
+    let requests = worker.join().unwrap();
+    assert_eq!(
+        &requests[1].1["input"].as_array().unwrap()[1..6],
+        tool_reply()["output"].as_array().unwrap()
+    );
+    assert_eq!(requests[1].1["input"][6]["call_id"], "a");
+    assert_eq!(requests[1].1["input"][7]["call_id"], "b");
+    assert!(
+        requests[2].1["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["encrypted_content"] == "answer-encrypted")
+    );
+}
+
 #[tokio::test]
 async fn actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire() {
     let case = Case::new();

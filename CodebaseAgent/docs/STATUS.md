@@ -6,23 +6,25 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `siwc / awaiting-user-validation` |
-| Active | 用户实测发现登录准备请求403及随机空连接；公共代理兼容和账号列表修复完成，等待重新验证登录 |
-| Recommended action | 重启后用cargo cba再试Continue with ChatGPT；授权准备公开请求已实机200/JSON，程序已更新，真实登录及模型调用仍由用户验证 |
+| State | `siwc / user-validated` |
+| Active | 用户确认修复后验证通过；生产流直接使用正式独立Rust模块，旧解析器SIWC分支和临时日志代码/文件已清理，离线回归和层级核对通过；本轮收尾，无新活动实现切片 |
+| Recommended action | 本轮接入完成并休整，后续工作待用户选择；不自动启动Deferred |
 | Truth sources | [连接与使用提案](proposals/siwc-connection-plan.md)、独立模块与对照测试、行为重建记录；CodebaseAgent生产契约仍由MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT及ARCHITECTURE拥有 |
-| Open decision | 首版按用户选择采用本地摘要建立新模型上下文，远端压缩Deferred；账号/模型切换的不兼容状态仍拒绝。用户认可空闲时断开、本地输出预留与必要思考状态；套餐背景不代替权限和实时目录。用户自行进行真实登录与模型体验验证；API接入fee026a待真实验收，GitHub邮箱未验证导致403，fee026a与ef909d9待推送；未读取真实凭据、登录或调用模型 |
+| Open decision | 首版按用户选择采用本地摘要建立新模型上下文，远端压缩Deferred；账号/模型切换的不兼容状态仍拒绝。用户认可空闲时断开、本地输出预留与必要思考状态；套餐背景不代替权限和实时目录。SIWC修复后用户已确认验证通过；API接入fee026a待真实验收。既有接入及代理修复已提交推送f901fc1；Agent未读取真实凭据、登录或调用模型 |
 
 ## Active
 
-SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线技术验收通过。采用用户确认的本地摘要方案：完整合法历史生成摘要、显式建立新模型上下文，在同一Agent Turn继续；旧事实及真实Output保留，远端压缩Deferred。实际OAuth、共享额度和模型体验由用户在交付后验证，当前没有使用真实账号。
+SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线技术验收通过。采用用户确认的本地摘要方案：完整合法历史生成摘要、显式建立新模型上下文，在同一Agent Turn继续；旧事实及真实Output保留，远端压缩Deferred。用户已确认修复后实测通过，Agent未使用真实账号。
+
+2026-10-14模型实测修正：用户登录成功，GPT-6.1-Sol/medium对“你好”失败。临时脱敏日志确认HTTP200，流已发送output_item.done，completed.status=completed但output=[]；生产复用的旧解析器误要求终态重复完整output。独立Rust模块原ResponseSession已支持此格式，问题属于生产适配遗漏。按用户决定正式提升responses/js_json核心为`crates/siwc-protocol`，调用原Reducer，新增严格native入口保留有序raw事实与一致性校验；未知/未完成/矛盾状态仍不能执行工具。旧Responses-Off解析器SIWC分支已删除，临时日志代码、文件与调试回归已清理。空终态真实本地HTTP工具循环、持久化与重开回归已先红后绿；nullable phase/空logprobs领域准入与queued元数据另有聚焦回归。完整workspace离线回归通过（6忽略），最后等价静态整理及queued补齐后协议库5项、SIWC26项通过；严格workspace库Clippy、独立库全目标Clippy和构建通过。用户随后确认修复后验证通过，完成本轮接入验收。
 
 2026-10-14登录实测修正：用户截图显示浏览器未打开、授权准备失败与随机空连接。复现Rust默认公开discovery403，系统HTTP客户端通过已有分协议代理200；统一HTTP入口正确解析Windows手动代理后，Rust无需临时配置即200/JSON。授权、SDK/Custom模型、目录/能力与草稿测试采用同入口，标准环境代理及NO_PROXY优先，系统绕过仅作用于系统路由。本地服务直连保留，不硬编码端口、不修改系统设置。初次失败/取消的代数记录仍保留，但未经验证的attempt不再列为账号，编号标为连接编号；HTTP拒绝显示实际状态，不宣称整个授权服务宕机。
 
-最终回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](capabilities/model-services.md)，用户步骤归[SIWC人工测试](model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
+前次代理修复基线回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](capabilities/model-services.md)，用户步骤归[SIWC人工测试](model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
 
-此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。生产接入根据行为基线和官方SIWC协议提炼适配，复用工程已有Responses/SSE与Agent，不将整个实验框架移入应用、也不从`.scratch`建立源码依赖。实验入口及结果归[行为基线](proposals/siwc-port-behavior.md)、[实验README](../.scratch/siwc-port-lab/README.md)和[验证快照](../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
+此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。正式协议库直接提升已验证Responses/js_json核心，源码核对确认js_json一致、Responses仅新增take_events；不从`.scratch`建立源码依赖，冻结实验不改。模块原认证/重试/实验驱动不进入生产，应用保留已确认的请求、OAuth身份/轮换和History/工具职责。正式入口见[协议库README](../crates/siwc-protocol/README.md)，层级归ARCHITECTURE；实验结果仍归[行为基线](proposals/siwc-port-behavior.md)和[验证快照](../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
 
-普通OpenAI API接入fee026a和共享确认ef909d9已提交但尚未推送：GitHub返回403并要求验证认证账号邮箱，完成验证后可重试正常推送，不改写提交。普通API仍需用户自行填key实测；本轮SIWC不要求API key。不把离线技术通过视为真实账号或用户体验验收。
+普通OpenAI API接入fee026a、共享确认ef909d9及SIWC接入/代理修复f901fc1已推送master。此前GitHub邮箱验证403已不再阻止本次推送。普通API仍需用户自行填key实测；本轮SIWC不要求API key。不把离线技术通过视为真实账号或用户体验验收。
 
 ### 已确认方向与范围
 
@@ -37,7 +39,7 @@ SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线
 
 ## Deferred
 
-共享确认与普通OpenAI API SDK已实现；SIWC独立转换、模块整理及S0a已技术验收，生产接入技术完成，Current等待用户实际验证。远端压缩延期；现有API接入的专项实测、其他按需扩展及长上下文/压缩质量/性能专题继续保留为候选。Deferred包含带启动条件的验证或扩展候选，不代表已承诺实施的任务队列；每次启动只推进一个明确主题。
+共享确认与普通OpenAI API SDK已实现；SIWC独立转换、模块整理及S0a已技术验收，生产接入已获用户验证通过。远端压缩延期；现有API接入的专项实测、其他按需扩展及长上下文/压缩质量/性能专题继续保留为候选。Deferred包含带启动条件的验证或扩展候选，不代表已承诺实施的任务队列；每次启动只推进一个明确主题。
 
 - 远端原生压缩：用户选择延期，当前接入不探测或依赖`compaction_trigger`、`/responses/compact`及原生压缩窗口。启动条件为用户明确选择该扩展，或本地摘要在真实长任务暴露值得处理的质量/容量问题且所选提供商已有可核验通道依据；届时独立定义原生replacement窗口、checkpoint与恢复，不要求DeepSeek/MiMo等具备同一能力。
 

@@ -1,0 +1,9 @@
+{
+  "pi_revision": "7d75a0e3eb273dff753d49c066ea29fbe7b3b6f6",
+  "origin": "previously validated independent Rust port; 174 frozen comparisons",
+  "promoted_sources": {
+    "responses.rs": "c18ab29bb46d2ca8b94c70d6940f5ecc37455155b7cb02fc60da66101c792ffb",
+    "js_json.rs": "921b4378e8ddeeb15dc6072d83fd58c8e2def56d580a02bb91cb42168311e430"
+  },
+  "production_extension": "native session retains ordered raw provider facts with strict completion checks; original ResponseSession reducer is called directly"
+}

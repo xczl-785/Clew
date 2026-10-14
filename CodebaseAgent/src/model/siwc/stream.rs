@@ -1,0 +1,51 @@
+//! Thin bridge from the independent protocol session to application History facts.
+use super::{ModelError, ModelErrorKind, ModelErrorReason, ModelSample, ResponsesReplayScope};
+use serde_json::Value;
+
+pub(super) struct Stream {
+    scope: ResponsesReplayScope,
+    session: siwc_protocol::native::Session,
+}
+impl Stream {
+    pub(super) fn new(scope: ResponsesReplayScope) -> Self {
+        let session = siwc_protocol::native::Session::new(&scope.model);
+        Self { scope, session }
+    }
+    pub(super) fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
+        if let Ok(event) = serde_json::from_str::<Value>(data)
+            && matches!(
+                event["type"].as_str(),
+                Some("response.failed" | "response.incomplete" | "error")
+            )
+            && let Some(error) = super::structured_failure(&event)
+        {
+            return Err(error);
+        }
+        let Some(response) = self.session.push(data).map_err(protocol_error)? else {
+            return Ok(None);
+        };
+        let usage = response.get("usage").and_then(|usage| {
+            Some(super::super::TokenUsage::new(
+                usage["input_tokens"].as_u64()?,
+                usage["output_tokens"].as_u64().unwrap_or(0),
+            ))
+        });
+        let reply = super::super::accept_responses_reply(self.scope.clone(), response)?;
+        Ok(Some(ModelSample::new(reply, usage)))
+    }
+    pub(super) fn finish(&self) -> Result<(), ModelError> {
+        self.session.finish().map_err(protocol_error)
+    }
+}
+fn protocol_error(error: siwc_protocol::native::Error) -> ModelError {
+    let (reason, diagnostic) = match error {
+        siwc_protocol::native::Error::MissingTerminal => (
+            ModelErrorReason::MissingTerminalEvent,
+            "SIWC stream ended without response.completed".to_owned(),
+        ),
+        siwc_protocol::native::Error::Invalid(message) => {
+            (ModelErrorReason::ProviderResponseParse, message)
+        }
+    };
+    ModelError::with_reason(ModelErrorKind::InvalidResponse, reason, diagnostic)
+}

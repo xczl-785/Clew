@@ -5,11 +5,18 @@ The SIWC investigation and independent equivalence experiment reference
 especially `packages/ai/src/api/openai-responses.ts` and
 `packages/ai/src/api/openai-responses-shared.ts`.
 
-Production `src/model/siwc.rs` implements the application-owned contract derived
-from that behavior investigation and the public OpenAI SIWC protocol. It reuses
-CodebaseAgent's Responses state validation and SSE machinery. It does not depend
-on or embed the complete experimental port, Pi application, or OpenAI DevKit.
-The frozen experimental source and its own notices remain in the local lab.
+Production `src/model/siwc.rs` calls the promoted Rust library in
+`crates/siwc-protocol`. Its `responses.rs` and `js_json.rs` are taken from the
+previously verified independent port; source hashes and production extensions
+are recorded in that library's SOURCE.json and README. Pi's ResponseSession
+remains the reducer; native wire guards retain application-compatible raw facts.
+The library includes Pi and partial-json MIT notices in its LICENSES directory.
+CodebaseAgent retains its own authentication, transport, tool execution and
+history policy. It does not run Pi's application or embed OpenAI DevKit.
+
+Partial JSON parsing may derive from partial-json 0.1.7, copyright 2023 Promplate
+Dev Team, MIT. The full notice is in
+`crates/siwc-protocol/LICENSES/partial-json.txt`.
 
 Upstream license notice:
 

@@ -124,10 +124,9 @@ impl ResponsesReplyState {
                     if item["role"] != "assistant" {
                         return Err("invalid Responses message role");
                     }
-                    if item
-                        .get("phase")
-                        .is_some_and(|v| !matches!(v.as_str(), Some("commentary" | "final_answer")))
-                    {
+                    if item.get("phase").is_some_and(|v| {
+                        !v.is_null() && !matches!(v.as_str(), Some("commentary" | "final_answer"))
+                    }) {
                         return Err("unsupported Responses message phase");
                     }
                     text_parts(&item["content"], "output_text", true)?;
@@ -181,7 +180,7 @@ impl ResponsesReplyState {
         let phased = self
             .output
             .iter()
-            .any(|item| item["type"] == "message" && item.get("phase").is_some());
+            .any(|item| item["type"] == "message" && item["phase"].is_string());
         self.output
             .iter()
             .filter(|item| {
@@ -229,7 +228,8 @@ fn text_parts(value: &Value, kind: &str, annotations: bool) -> Result<(), &'stat
         if part["type"] != kind
             || !part["text"].is_string()
             || object.keys().any(|key| {
-                !(matches!(key.as_str(), "type" | "text") || annotations && key == "annotations")
+                !(matches!(key.as_str(), "type" | "text")
+                    || annotations && matches!(key.as_str(), "annotations" | "logprobs"))
             })
         {
             return Err("unsupported Responses content part");
@@ -241,6 +241,12 @@ fn text_parts(value: &Value, kind: &str, annotations: bool) -> Result<(), &'stat
                 .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
         {
             return Err("unsupported Responses annotations");
+        }
+        if part
+            .get("logprobs")
+            .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
+        {
+            return Err("unsupported Responses probability metadata");
         }
     }
     Ok(())

@@ -31,6 +31,26 @@ fn scope() -> ResponsesReplayScope {
         model: "thinking-model".to_owned(),
     }
 }
+
+#[test]
+fn nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay() {
+    let output = json!([{"type":"message","id":"m","role":"assistant","status":"completed","phase":null,"content":[{"type":"output_text","text":"answer","annotations":[],"logprobs":[]}]}]);
+    let reply = accept_responses_reply(
+        scope(),
+        json!({"id":"reply","status":"completed","output":output}),
+    )
+    .unwrap();
+    let (reply, state) = reply.into_assistant_parts();
+    let ModelResponse::FinalText(content) = reply else {
+        panic!("final answer")
+    };
+    assert_eq!(content, "answer");
+    let history = [HistoryEntry::AssistantMessageWithState { content, state }];
+    assert_eq!(
+        replay_responses_history(&scope(), &history).unwrap(),
+        output.as_array().unwrap().clone()
+    );
+}
 fn native_reply() -> serde_json::Value {
     json!({"id":"response-1","status":"completed","output":[
         {"type":"reasoning","id":"r1","summary":[],"encrypted_content":"opaque-secret"},
