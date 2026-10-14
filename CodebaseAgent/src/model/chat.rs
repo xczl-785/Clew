@@ -63,6 +63,16 @@ fn estimate_text_tokens(text: &str) -> u64 {
 }
 
 pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
+    if request.history().iter().any(|entry| {
+        entry
+            .assistant_state()
+            .is_some_and(|state| state.responses.is_some())
+    }) {
+        return Err(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "Chat conversion cannot replay ordered Responses state",
+        ));
+    }
     let mut messages = Vec::with_capacity(request.history().len());
     let mut calls = HashMap::<CallId, (ProviderCallId, String)>::new();
     let mut compaction_summary = None;

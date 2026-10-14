@@ -14,6 +14,7 @@ pub(crate) struct CatalogScope {
     pub endpoint: String,
     pub auth_source: Authentication,
     pub auth: ModelAuth,
+    pub accounts_root: Option<std::path::PathBuf>,
 }
 impl CatalogScope {
     pub fn of(
@@ -24,8 +25,24 @@ impl CatalogScope {
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
             auth_source: service.auth.clone(),
-            auth: service.resolve_auth(credentials)?,
+            auth: if service.backend == ServiceBackend::ChatgptSiwc {
+                ModelAuth::None
+            } else {
+                service.resolve_auth(credentials)?
+            },
+            accounts_root: None,
         })
+    }
+    pub fn of_at(
+        service: &ServiceSettings,
+        credentials: &impl CredentialStore,
+        root: std::path::PathBuf,
+    ) -> Result<Self, String> {
+        let mut scope = Self::of(service, credentials)?;
+        if service.backend == ServiceBackend::ChatgptSiwc {
+            scope.accounts_root = Some(root);
+        }
+        Ok(scope)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -193,6 +210,47 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
     }
     Ok(models)
 }
+/// SIWC is an account catalog: membership and display ordering come from `models`.
+pub(crate) fn parse_siwc(body: &Value) -> Result<Vec<CatalogModel>, String> {
+    let models = body["models"]
+        .as_array()
+        .ok_or("ChatGPT目录缺少models数组")?;
+    if models.len() > 10000 {
+        return Err("ChatGPT目录超过10000个模型".to_owned());
+    }
+    let mut projected = Vec::new();
+    for item in models.iter().filter(|item| item["visibility"] == "list") {
+        let mut item = item.clone();
+        let slug = item["slug"]
+            .as_str()
+            .ok_or("ChatGPT目录缺少slug")?
+            .to_owned();
+        item["id"] = Value::String(slug);
+        // Some catalogs use Codex model-list metadata names. Preserve the actual
+        // values and validate them with the same bounded capability parser.
+        if item.get("effort").is_none() {
+            if let Some(levels) = item
+                .get("supported_reasoning_levels")
+                .and_then(Value::as_array)
+            {
+                let levels = levels
+                    .iter()
+                    .map(|level| {
+                        level
+                            .as_str()
+                            .map(Value::from)
+                            .unwrap_or_else(|| level["effort"].clone())
+                    })
+                    .collect::<Vec<_>>();
+                item["effort"] = serde_json::json!({"supported_levels":levels,"default_level":item["default_reasoning_level"]});
+            } else if let Some(levels) = item.get("supported_reasoning_efforts").cloned() {
+                item["effort"] = serde_json::json!({"supported_levels":levels,"default_level":item["default_reasoning_effort"]});
+            }
+        }
+        projected.push(item);
+    }
+    parse(&serde_json::json!({"data":projected}))
+}
 impl CatalogModel {
     pub fn has_issue(&self, field: CatalogField) -> bool {
         self.issues.iter().any(|issue| issue.field == field)
@@ -304,7 +362,7 @@ pub(crate) async fn fetch(
     };
     let url = reqwest::Url::parse(&format!("{}/", scope.endpoint.trim_end_matches('/')))
         .map_err(|_| "目录URL无效")?;
-    let mut builder = reqwest::Client::builder()
+    let mut builder = codebase_agent::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
     if matches!(
@@ -314,11 +372,27 @@ pub(crate) async fn fetch(
         builder = builder.no_proxy();
     }
     let client = builder.build().map_err(|_| "目录HTTP初始化失败")?;
-    let mut request = client.get(url.join("models").map_err(|_| "目录URL无法组合")?);
-    if let ModelAuth::Bearer(key) = &scope.auth {
-        request = request.bearer_auth(key);
-    }
     let fetch = async {
+        let mut request = client.get(url.join("models").map_err(|_| "目录URL无法组合")?);
+        if scope.backend == ServiceBackend::ChatgptSiwc {
+            let Authentication::SiwcAccount { registration } = &scope.auth_source else {
+                return Err("ChatGPT目录缺少账号注册".to_owned());
+            };
+            let connection = codebase_agent::siwc_auth::SiwcConnection::new(
+                scope
+                    .accounts_root
+                    .clone()
+                    .ok_or("ChatGPT目录缺少账号存储路径")?,
+                registration.clone(),
+            )
+            .map_err(|e| e.to_string())?;
+            request =
+                request.bearer_auth(connection.access_token().await.map_err(|_| {
+                    "ChatGPT账号需登录或开放共享额度；/configure 管理账号".to_owned()
+                })?);
+        } else if let ModelAuth::Bearer(key) = &scope.auth {
+            request = request.bearer_auth(key);
+        }
         let response = request.send().await.map_err(|error| {
             let transport = ModelTransportKind::from_reqwest(&error);
             failure(
@@ -346,13 +420,35 @@ pub(crate) async fn fetch(
                 failure(ModelErrorKind::InvalidResponse, None)
             }
         })?;
-        parse(&body).map_err(|error| format!("获取模型目录失败：{error}；已有资料保留"))
+        if scope.backend == ServiceBackend::ChatgptSiwc {
+            parse_siwc(&body)
+        } else {
+            parse(&body)
+        }
+        .map_err(|error| format!("获取模型目录失败：{error}；已有资料保留"))
     };
     tokio::select! { biased; ()=cancellation.cancelled()=>Err("目录获取已取消；原资料保留".to_owned()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|failure(ModelErrorKind::DeadlineExceeded, None))? }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort() {
+        let models = parse_siwc(&serde_json::json!({"models":[
+            {"slug":"second","display_name":"Second","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"default_reasoning_level":"low"},
+            {"slug":"hidden","visibility":"hidden"},
+            {"slug":"first","id":"wrong-id","display_name":"First","visibility":"list"}
+        ]})).unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["second", "first"]
+        );
+        assert_eq!(models[0].label, "Second");
+        assert_eq!(models[0].effort.as_ref().unwrap().levels, ["low", "high"]);
+        assert!(models[1].effort.is_none());
+        assert!(parse_siwc(&serde_json::json!({"data":[{"id":"api-model"}]})).is_err());
+        assert!(parse_siwc(&serde_json::json!({"models":[{"slug":"m","visibility":"list"},{"slug":"m","visibility":"list"}]})).is_err());
+    }
     #[test]
     fn optional_catalog_damage_does_not_discard_valid_members_or_fields() {
         let models = parse(&serde_json::json!({"data":[
@@ -540,6 +636,7 @@ mod tests {
                     endpoint,
                     auth_source: Authentication::None,
                     auth: ModelAuth::None,
+                    accounts_root: None,
                 },
                 TurnCancellation::new(),
             )
@@ -607,6 +704,7 @@ mod tests {
                 variable: "fake".to_owned(),
             },
             auth: ModelAuth::Bearer("fake-catalog-key".to_owned()),
+            accounts_root: None,
         };
         let models = fetch(scope, TurnCancellation::new()).await.unwrap();
         assert_eq!(models[0].id, "only-id");

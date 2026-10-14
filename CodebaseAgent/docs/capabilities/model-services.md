@@ -5,10 +5,10 @@
 - **id**: `model-services`
 - **name**: 可配置模型服务
 - **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，Provider配置与模型选择独立，支持Custom草稿测试和同会话切换。
-- **scope**: 自定义Chat/Responses、OpenAI API SDK、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
+- **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-13（OpenAI API SDK：串行离线全套454通过/0失败/6显式忽略，lib54、bin265通过/6忽略；cargo check全目标无警告，fmt/diff检查通过。严格Clippy仍因8处未修改既有问题失败。实际API与用户体验复核见STATUS，未调用真实云API；以前真实样本见验收归档）
+- **last_verified**: 2026-10-14（SIWC生产接入：全套离线515通过/0失败/6忽略，lib87、bin280通过/6忽略；最终check/build无警告，fmt/diff通过，库及Responses严格Clippy通过，全目标严格Clippy仍8项既有问题。真实账号及用户体验未验收，步骤见人工测试流程）
 
 ## Current Rules
 
@@ -32,11 +32,11 @@ F4与模型命令进入同一工作选择器，Provider配置与选择分离，�
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
-ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses以完整completed output为权威，并核对增量一致性。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见模型服务契约。none认证不发送Authorization，loopback不走系统代理。
+ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses以完整completed output为权威，并核对增量一致性。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见模型服务契约。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
 
 SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态与工具批次一致性校验，避免其流式多工具聚合缺陷。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
 
-**Evidence**: `src/model/configured.rs`、`chat_wire.rs`、`responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块；`production::tests` — SDK实际请求、冻结认证、关闭思考、History身份、完整多工具、压缩、401分类与缺失/矛盾终态。
+**Evidence**: `src/http_client.rs::tests` — 分协议、环境覆盖、系统及NO_PROXY绕过与真实HTTP/CONNECT回归；`src/model/configured.rs`、`chat_wire.rs`、`responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块；`production::tests` — SDK实际请求、冻结认证、关闭思考、History身份、完整多工具、压缩、401分类与缺失/矛盾终态。
 
 ### MS-003: 托管TUI空闲切换模型
 
@@ -112,18 +112,31 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 **Evidence**: `production::tests::openai_sdk_preserves_tool_batches_wire_ids_usage_and_stateless_budget`、`openai_sdk_non_reasoning_model_omits_reasoning_parameters`、`openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically`、`openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session`；`app_config::tests::openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary`；`model_management::tests::openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings`；`model_metadata::tests::openai_evidence_is_protocol_specific_exact_and_endpoint_scoped`；`tui::provider_configuration::tests::openai_sdk_entry_uses_existing_key_form_without_custom_fields`。
 
+### MS-015: Responses有序状态与显式新上下文摘要
+
+原生状态准入与回放规则归[模型服务契约](../MODEL_SERVICE_CONTRACT.md#responses有序状态基础)，持久恢复与显式摘要边界归[持久恢复契约](../PERSISTENCE_CONTRACT.md)。SIWC复用该准入；普通Chat、Custom Responses-Off及OpenAI API SDK不能隐式丢掉状态。摘要从完整合法输入生成，仅明确支持的新上下文模型/Compactor可安装`model_context=new_context`并在原Turn继续；旧状态和真实工具事实仍可审计，工具不重放。
+
+**Evidence**: `src/history/responses.rs` — `ResponsesReplyState`；`src/model/responses_state.rs` — `accept_responses_reply`、`replay_responses_history`；`src/thread_store.rs` — `compact_new_model_context`；`tests/responses_state.rs` — 原生有序状态、真实工具/重开、错配零执行、未交付final保护、`local_summary_explicitly_starts_new_context_and_continues_the_same_turn`；`src/model/siwc/tests.rs` — `actual_http_summary_starts_new_context_then_continues_original_turn`、`actual_http_summary_failure_keeps_native_facts_and_installs_no_checkpoint`、`actual_http_cancel_during_summary_preserves_outputs_without_a_checkpoint`。
+
+### MS-016: ChatGPT账号授权与生产模型接入
+
+账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../INTERFACE_CONTRACT.md)。配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
+
+**Evidence**: `src/siwc_auth.rs` — `SiwcConnection::begin_login`、`access_token`、`disconnect`；`src/siwc_auth/oidc.rs` — `verify`；`src/siwc_auth/tests.rs` — `siwc_cancelled_lease_wait_keeps_completed_rotation_and_serializes_other_connection`、账号签名/身份/权限与真实loopback/DPAPI场景；`src/model/siwc/tests.rs` — `actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire`、`actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_retry`、`actual_http_token_threshold_summarizes_and_capacity_rejects_before_network`；`src/app_config.rs::tests::siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api`；`src/model_catalog.rs::tests::siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort`；`src/tui/siwc_configuration.rs::tests` — 未验证编号隐藏、缺邮箱身份标签及登录动作；`src/siwc_auth/tests.rs` — discovery403和初次取消不产生可选账号、断开注册保留；manager/controller/selector账号回归；`tests/cli_views.rs::siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxiliary_files`覆盖实际ask及resume入口的零辅助写入。
+
 ## Impact Surface
 
 | 修改 | 回归 |
 | --- | --- |
 | 配置、选择或启动装配 | MS-001；CLI、managed空白/恢复及token容量 |
-| 请求、认证、SSE或工具身份 | MS-002；wire与model/tools核心循环 |
+| 请求、认证、SSE或工具身份 | MS-002、MS-016；wire与model/tools核心循环 |
 | OpenAI SDK、Responses配置或协议适用性 | MS-014、MS-002、MS-011；正式工具/恢复、完整raw终态、Off参数、目录/预算、旧cache和密钥表单 |
 | 模型身份展示 | cli-views；F3信息投影 |
 | 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
 | 错误事实、官方作用域和用户提示 | MS-010；SDK/custom/目录wire、原retry、Agent/Trace/History、TUI/ask/probe |
 | 思考策略、能力元数据或附属状态 | MS-007；SDK/custom捕获回传、工具前拒绝、原子持久恢复、容量与表单来源 |
+| Responses原生状态、接受/回放与压缩保护 | MS-015、MS-007、MS-014；顺序/ID/phase/namespace、批次对应、嵌套与空final、整批持久、重开、旧后端零网络、旧checkpoint拒绝 |
 | 目录适用性、资料补缺或新profile预算 | MS-011、MS-007、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 | 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
@@ -131,8 +144,8 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 ## Uncertainties
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
-- Responses首版限定关闭思考的文本及函数调用；其他输出类型明确拒绝，不宣称所有模型兼容。
-- OpenAI API SDK本轮仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。SIWC单独延期。
+- 普通API/Custom Responses仍限定关闭思考；SIWC支持受限原生reasoning/message/function_call状态，其他输出类型明确拒绝，不宣称所有模型兼容。
+- OpenAI API SDK仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。SIWC的真实OAuth、账号目录及线上模型未验收；首版使用本地摘要建立新上下文，远端压缩Deferred。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。

@@ -118,6 +118,8 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 
 checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Output 已持久化、下一 Step 尚未采样时自动追加。摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。自动路径先持久化 checkpoint、再替换 Agent 运行态 History；恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History。此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
 
+Responses新上下文摘要通过`compact_new_model_context`提交显式`model_context=new_context`；字段缺失的旧checkpoint保持原语义，不能用它覆盖Responses状态。准入和恢复边界由[持久恢复契约](../PERSISTENCE_CONTRACT.md)拥有；回归见`tests/responses_state.rs::local_summary_explicitly_starts_new_context_and_continues_the_same_turn`及`src/model/siwc/tests.rs`的真实HTTP摘要/失败/取消场景。
+
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`; `src/thread_store/projection.rs` — `ensure_valid_checkpoint`, `restore_history`
 - tests: `tests/m3_3_context_compaction.rs` — `checkpoint_replaces_prior_model_history_without_deleting_durable_facts`, `empty_compaction_summary_is_rejected_without_appending_a_record`, `forged_checkpoint_boundary_is_rejected_instead_of_hiding_unvalidated_facts`; `tests/m3_4_auto_compaction.rs` — `tool_follow_up_is_compacted_persisted_and_sampled_in_the_same_turn`

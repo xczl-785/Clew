@@ -38,6 +38,7 @@ mod tests {
                 content: "saved state".repeat(100),
             }),
             text: None,
+            responses: None,
         };
         let saved = HistoryEntry::FunctionCallBatch(call.with_state(state.clone()));
         assert!(
@@ -241,6 +242,14 @@ impl ReasoningOptions {
         has_tools: bool,
     ) -> Result<(), ModelError> {
         for entry in history {
+            if entry
+                .assistant_state()
+                .is_some_and(|state| state.responses.is_some())
+            {
+                return Err(replay_error(
+                    "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread",
+                ));
+            }
             if let Some(reasoning) = entry
                 .assistant_state()
                 .and_then(|state| state.reasoning.as_ref())
@@ -278,6 +287,11 @@ impl ReasoningOptions {
         requested_tools: bool,
         returned_tools: bool,
     ) -> Result<(), ModelError> {
+        if state.responses.is_some() {
+            return Err(received_error(
+                "this backend cannot accept ordered Responses state",
+            ));
+        }
         if state.reasoning.is_some() && self.dialect.is_none() {
             return Err(received_error("received undeclared custom reasoning state"));
         }

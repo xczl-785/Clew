@@ -964,6 +964,33 @@ where
                         .is_some_and(|threshold| request_bytes >= threshold),
                 };
             if should_auto_compact {
+                let establishes_new_context = self.model.supports_new_context_compaction()
+                    && self.compactor.establishes_new_model_context();
+                // A fresh context has no usage anchor. Compare like-for-like wire capacity
+                // proxies, not the old hybrid usage against the fresh conservative estimate.
+                let efficacy_before_tokens = if establishes_new_context {
+                    self.model.estimate_request_tokens(&request)
+                } else {
+                    request_tokens
+                };
+                // The existing trace field has no metric/source tag: do not label that proxy
+                // as the old context's hybrid token count. Bytes still report the real reduction.
+                let request_tokens = if establishes_new_context {
+                    None
+                } else {
+                    request_tokens
+                };
+                if request.history().iter().any(|entry| {
+                    entry
+                        .assistant_state()
+                        .is_some_and(|state| state.responses.is_some())
+                }) && !(self.model.supports_new_context_compaction()
+                    && self.compactor.establishes_new_model_context())
+                {
+                    return Err(self.fail_compaction(turn_id, TurnFailureKind::Compaction, TurnError::CompactionFailed {
+                        error: CompactionError::Failed("ordered Responses state requires chain-preserving compaction; no checkpoint written".to_owned()),
+                    }));
+                }
                 self.record_trace(
                     turn_id,
                     None,
@@ -1052,7 +1079,7 @@ where
                 let compacted_bytes = compacted_request.encoded_size_bytes();
                 let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
                 if let (Some(before_tokens), Some(after_tokens)) =
-                    (request_tokens, compacted_tokens)
+                    (efficacy_before_tokens, compacted_tokens)
                     && after_tokens >= before_tokens
                 {
                     self.record_compaction_failed(
@@ -1153,7 +1180,13 @@ where
                         },
                     ));
                 };
-                let receipt = match thread_store.compact(summary.clone()) {
+                let receipt = match if self.model.supports_new_context_compaction()
+                    && self.compactor.establishes_new_model_context()
+                {
+                    thread_store.compact_new_model_context(summary.clone())
+                } else {
+                    thread_store.compact(summary.clone())
+                } {
                     Ok(receipt) => receipt,
                     Err(error) => {
                         self.persistence_failed = true;
@@ -1304,7 +1337,31 @@ where
                 self.token_anchor = Some((usage, estimate));
             }
 
-            let (response, assistant_state) = response.into_assistant_parts();
+            let (response, assistant_state) =
+                match crate::model::normalize_responses_reply(response) {
+                    Ok(parts) => parts,
+                    Err(error) => {
+                        let (kind, reason, diagnostic) = error.into_parts();
+                        self.record_trace(
+                            turn_id,
+                            Some(step_id),
+                            TraceEvent::ModelFailed { kind, reason },
+                        );
+                        self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
+                        self.record_trace(
+                            turn_id,
+                            None,
+                            TraceEvent::TurnFailed {
+                                kind: TurnFailureKind::Model,
+                            },
+                        );
+                        return Err(TurnError::Model {
+                            kind,
+                            diagnostic,
+                            facts: None,
+                        });
+                    }
+                };
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
@@ -1850,6 +1907,7 @@ mod tests {
                 content: text.to_owned(),
             }),
             text: None,
+            responses: None,
         };
         let store = failing_thread_store(100);
         let path = store.path().to_path_buf();
@@ -1936,6 +1994,7 @@ mod tests {
                 content: "must-not-persist".to_owned(),
             }),
             text: None,
+            responses: None,
         });
         let mut agent = Agent::with_tool_executor(
             OneResponseModel(Some(response)),
@@ -1962,6 +2021,110 @@ mod tests {
         );
     }
     struct OneResponseModel(Option<ModelResponse>);
+
+    fn responses_final() -> ModelResponse {
+        crate::accept_responses_reply(crate::ResponsesReplayScope { connection: "offline".to_owned(), endpoint: "https://example.invalid/responses".to_owned(), model: "m".to_owned() }, serde_json::json!({"id":"r","status":"completed","output":[{"id":"m","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]}]})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn responses_uncommitted_final_reopen_cannot_write_an_unreadable_checkpoint() {
+        let store = failing_thread_store(3);
+        let path = store.path().to_path_buf();
+        let mut agent = Agent::new(
+            OneResponseModel(Some(responses_final())),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "responses-final-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        drop(agent);
+        let mut recovered = JsonlThreadStore::open(&path).unwrap();
+        assert!(
+            recovered
+                .restored_history()
+                .entries()
+                .iter()
+                .all(|entry| entry.assistant_state().is_none())
+        );
+        assert!(matches!(
+            recovered.compact("unsafe"),
+            Err(crate::ThreadStoreError::ResponsesCompactionUnsupported)
+        ));
+        drop(recovered);
+        assert!(JsonlThreadStore::open(path).is_ok());
+    }
+
+    #[tokio::test]
+    async fn responses_uncommitted_final_mixed_state_is_rejected_during_recovery() {
+        let store = failing_thread_store(3);
+        let path = store.path().to_path_buf();
+        let mut agent = Agent::new(
+            OneResponseModel(Some(responses_final())),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "responses-mixed-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        drop(agent);
+        let records: Vec<String> = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut record: serde_json::Value = serde_json::from_str(line).unwrap();
+                if record["event"] == "assistant_message" {
+                    record["assistant_state"]["reasoning"] =
+                        serde_json::json!({"dialect":"mimo","content":"forged"});
+                }
+                record.to_string()
+            })
+            .collect();
+        fs::write(&path, records.join("\n") + "\n").unwrap();
+        assert!(JsonlThreadStore::open(path).is_err());
+    }
+
+    #[tokio::test]
+    async fn responses_batch_persistence_failure_runs_no_tool_and_records_no_partial_state() {
+        let store = failing_thread_store(2);
+        let path = store.path().to_path_buf();
+        let response = crate::accept_responses_reply(
+            crate::ResponsesReplayScope { connection: "offline".to_owned(), endpoint: "https://example.invalid/responses".to_owned(), model: "thinking-model".to_owned() },
+            serde_json::json!({"id":"reply","status":"completed","output":[
+                {"type":"reasoning","id":"r","summary":[],"encrypted_content":"must-not-persist-responses"},
+                {"type":"function_call","id":"f","call_id":"a","name":"echo","arguments":"{}"}
+            ]}),
+        ).unwrap();
+        let mut agent = Agent::with_tool_executor(
+            OneResponseModel(Some(response)),
+            ScriptedTool::respond_with(ToolResult::success("must-not-run")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "responses-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(
+            !agent
+                .trace_records()
+                .iter()
+                .any(|record| matches!(record.event(), TraceEvent::ToolStarted { .. }))
+        );
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("must-not-persist-responses")
+        );
+    }
 
     struct SequenceModel(VecDeque<ModelResponse>);
 

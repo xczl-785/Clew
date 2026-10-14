@@ -172,7 +172,7 @@ async fn fetch_with_deadline(
 ) -> Result<CapabilityMetadata, String> {
     let (endpoint, auth) = snapshot.config.catalog_target();
     let url = reqwest::Url::parse(endpoint).map_err(|_| "能力获取URL无效")?;
-    let mut builder = reqwest::Client::builder()
+    let mut builder = codebase_agent::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
     if matches!(

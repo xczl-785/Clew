@@ -26,6 +26,7 @@ mod model_memory;
 mod model_metadata;
 mod model_probe;
 mod model_runtime;
+mod siwc_management;
 mod tui;
 
 const MODEL_RETRY_ATTEMPTS: u8 = 3;
@@ -154,7 +155,24 @@ async fn run() -> Result<(), String> {
         )
     })?;
     let app_config = app_config::AppConfig::from_document(&document)?;
-    let mut selected_model = resolve_model_selection(&app_config, &arguments)?;
+    let mut selected_model = resolve_model_selection(&app_config, &arguments)?
+        .with_accounts_root(siwc_management::accounts_root(config_store.path()));
+    if selected_model.backend() == app_config::ServiceBackend::ChatgptSiwc {
+        if let Some(path) = &arguments.resume_path {
+            let inspection = JsonlThreadStore::inspect(path)
+                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+            config_store::ConfigStore::new(
+                config_store.path(),
+                Some(inspection.repository().root()),
+            )?
+            .ensure_writable()
+            .map_err(|error| error.to_string())?;
+        } else {
+            config_store
+                .ensure_writable()
+                .map_err(|error| error.to_string())?;
+        }
+    }
     selected_model = apply_debug_model(selected_model, arguments.debug_compact);
     let model_config = selected_model.model_config()?;
 

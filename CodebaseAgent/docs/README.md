@@ -35,6 +35,9 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | 稳定规则（global-asset） | MISSION、WORKFLOW、行为契约总入口及各主题契约、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
 | 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
 | 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；Active 只容纳单一当前切片，Deferred 必须有启动条件，Closed 只保留结论与证据入口，不持续累积流水 |
+| 接入调查依据（proposal-asset） | [SIWC兼容性调查](proposals/siwc-integration.md) | 官方SDK与协议证据、现有不兼容点及架构建议；不是当前能力或已接受方案，启停和方案选择只看STATUS |
+| 接入设计提案（proposal-asset） | [SIWC连接与使用方案](proposals/siwc-connection-plan.md) | 用户交互、连接生命周期、变更责任和实施切片；待确认语义不自动成为生产契约，当前动作只看STATUS |
+| 隔离实验行为基线（proposal-asset） | [SIWC跨语言行为基线](proposals/siwc-port-behavior.md) | 固定Pi抽离边界、可观察语义、对照验收与差异；不代替生产契约，当前动作仍归STATUS |
 | 接入方案依据（ended-lifecycle-asset） | [错误诊断](proposals/model-access-diagnostics.md)、[目录资料补全](proposals/model-catalog-enrichment.md) | 保留分片设计、调查日期与验收来源，traceback-only；不作为当前实施计划或能力说明。当前规则查契约、证据查capabilities，未启动候选及其条件只看STATUS的Deferred |
 | 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
 | 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |

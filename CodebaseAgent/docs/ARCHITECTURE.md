@@ -74,6 +74,10 @@
 
 ### `src/model/`
 
+SIWC生产适配由`src/model/siwc.rs`拥有请求与流终态准入，复用`responses_state`的有序输入/输出契约；不运行外部Agent application，也不依赖`.scratch`。`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行令牌轮换。应用`src/siwc_management.rs`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料；网络不放入渲染循环。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token。
+
+`src/http_client.rs`拥有公共HTTP代理配置，所有生产授权/模型/目录客户端使用同一构造入口；Windows系统设置和环境变量只在客户端创建时读取，不写进模型配置或注册记录。路由保留系统/环境来源，使绕过规则不跨来源误用；标准NO_PROXY解析复用已有底层网络库的公共matcher，业务模块不各自实现代理策略。
+
 拥有：
 
 - 模型请求和响应的内部契约；
@@ -107,6 +111,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 `model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek与MiMo，分别采用genai的OpenAIResp与Chat厂商adapter，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。OpenAI不是官方Rust SDK（官方支持语言见[SDK列表](https://developers.openai.com/api/docs/libraries)），本工程复用已有第三方genai，不增加另一Harness或Node运行时。
 
 OpenAI SDK复用`responses::complete_response`对完整原始JSON进行成功终态和output校验，不依赖SDK丢弃未知项后的便利视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。首轮仍关闭Responses思考，不新增历史格式或远端会话owner；模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
+
+SIWC接入的离线基础与普通OpenAI SDK能力分开：`history::ResponsesReplyState`拥有不可变、已校验的有序原生回复及回放作用域，私有保存原生JSON以保留已支持字段，不能通过任意JSON修改绕过校验；`model::responses_state`拥有显式completed回复接受与History回放。Agent在归一化/提交前核对状态与领域响应，Thread store同事件保存并完整验证后恢复；调用快照仅为协议续接表示，Registry与Call/Output仍是执行真相。原Chat表达维持独立。旧生产转换与整段压缩明确拒绝新状态；这套接缝不负责网络、账号、自动续期或启用后端，不把完整状态支持等同已完成SIWC接入。
 
 `ConfiguredModel`使用共享`model::chat`完成History与供应商格式转换，按显式协议选择私有`model::chat_wire`或`model::responses`。自定义Chat保留完整SSE工具批次；Responses以完整completed output为权威，检查增量一致性并拒绝不完整终态。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。
 

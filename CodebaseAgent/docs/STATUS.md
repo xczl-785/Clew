@@ -6,28 +6,30 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `openai-api / implemented-awaiting-user-validation` |
-| Active | 用户授权普通OpenAI API SDK接入；本轮离线实现和验证，key由用户之后本地填写 |
-| Recommended action | 主Agent轻量核对已完成；用户之后在/configure选择OpenAI API SDK并填写API key及自行选择真实调用范围，Responses思考与SIWC继续延期 |
-| Truth sources | 当前源码/测试、MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT；模块职责见ARCHITECTURE |
-| Open decision | API密钥由用户之后在/configure填写；本轮不读取/创建/使用真实key、不调用付费API。SIWC尚未启动实现。共享确认提交ef909d9已完成，GitHub因认证账号邮箱未验证拒绝推送 |
+| State | `siwc / awaiting-user-validation` |
+| Active | 用户实测发现登录准备请求403及随机空连接；公共代理兼容和账号列表修复完成，等待重新验证登录 |
+| Recommended action | 重启后用cargo cba再试Continue with ChatGPT；授权准备公开请求已实机200/JSON，程序已更新，真实登录及模型调用仍由用户验证 |
+| Truth sources | [连接与使用提案](proposals/siwc-connection-plan.md)、独立模块与对照测试、行为重建记录；CodebaseAgent生产契约仍由MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT及ARCHITECTURE拥有 |
+| Open decision | 首版按用户选择采用本地摘要建立新模型上下文，远端压缩Deferred；账号/模型切换的不兼容状态仍拒绝。用户认可空闲时断开、本地输出预留与必要思考状态；套餐背景不代替权限和实时目录。用户自行进行真实登录与模型体验验证；API接入fee026a待真实验收，GitHub邮箱未验证导致403，fee026a与ef909d9待推送；未读取真实凭据、登录或调用模型 |
 
 ## Active
 
-本轮实施普通OpenAI API接入：复用已有第三方Rust SDK genai 0.6.5的OpenAIResp adapter，不新增Node运行时或Agent框架；默认Responses，沿既有关闭思考和本地完整History的边界。正常路径验证模型目录、函数工具、结果回传、usage与Thread恢复；失败路径核对认证/HTTP、未完成终态；边界路径拒绝未知及不透明状态，保护已有profile和认证作用域。用户明确“先做，key我之后填”，只用离线HTTP替身验证。
+SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线技术验收通过。采用用户确认的本地摘要方案：完整合法历史生成摘要、显式建立新模型上下文，在同一Agent Turn继续；旧事实及真实Output保留，远端压缩Deferred。实际OAuth、共享额度和模型体验由用户在交付后验证，当前没有使用真实账号。
 
-实现与本地验证完成：OpenAI聚焦8通过；模型相关35通过、管理相关45通过、Provider配置20通过/1忽略；全套离线串行454通过、0失败、6忽略（lib54，bin265通过/6忽略），cargo check --offline --all-targets无警告，格式/差异检查通过。严格Clippy仍因8处未修改既有问题失败；不扩大到无关修复。主Agent静态核对协议/认证边界、完整终态处理及工具循环与Thread恢复测试，未发现阻断问题。能力入口归MS-014，用户已授权提交推送；未做真实API或用户体验验收。
+2026-10-14登录实测修正：用户截图显示浏览器未打开、授权准备失败与随机空连接。复现Rust默认公开discovery403，系统HTTP客户端通过已有分协议代理200；统一HTTP入口正确解析Windows手动代理后，Rust无需临时配置即200/JSON。授权、SDK/Custom模型、目录/能力与草稿测试采用同入口，标准环境代理及NO_PROXY优先，系统绕过仅作用于系统路由。本地服务直连保留，不硬编码端口、不修改系统设置。初次失败/取消的代数记录仍保留，但未经验证的attempt不再列为账号，编号标为连接编号；HTTP拒绝显示实际状态，不宣称整个授权服务宕机。
 
-SIWC已完成静态调查，调查记录单独维护，未进入实现；其账号连接、承载路线与完整Responses思考不属于本轮API机械接入。
+最终回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](capabilities/model-services.md)，用户步骤归[SIWC人工测试](model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
 
-上一切片共享确认已实现并提交ef909d9，用户随后转入SIWC调查；未单独记录体验复核。提交推送已获授权，但GitHub返回403并要求验证当前认证账号邮箱；完成邮箱验证后可重试正常推送，不改写提交。共享确认回归入口归MS-010：Provider配置19通过/1忽略，全套446通过、0失败、6忽略；cargo check全目标无警告、格式与差异检查通过。严格Clippy因8处与HEAD一致的既有问题失败，不宣称严格检查通过。
+此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。生产接入根据行为基线和官方SIWC协议提炼适配，复用工程已有Responses/SSE与Agent，不将整个实验框架移入应用、也不从`.scratch`建立源码依赖。实验入口及结果归[行为基线](proposals/siwc-port-behavior.md)、[实验README](../.scratch/siwc-port-lab/README.md)和[验证快照](../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
+
+普通OpenAI API接入fee026a和共享确认ef909d9已提交但尚未推送：GitHub返回403并要求验证认证账号邮箱，完成验证后可重试正常推送，不改写提交。普通API仍需用户自行填key实测；本轮SIWC不要求API key。不把离线技术通过视为真实账号或用户体验验收。
 
 ### 已确认方向与范围
 
 - OpenAI API SDK、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK和Custom并存，API/Token Plan端点及凭据独立；OpenAI固定Responses/Off，不恢复旧CLI/provider/env-file导入。
 - `/models`及F4负责模型→思考→使用；`/configure`独立管理接入。文件与界面使用同一配置，缓存不是第二份设置。
 - 自动发现按实际端点能力划分，不假设SDK必有完整资料，也不强制Custom全部手填；已配置、发现成功与实际测试成功分别判断。
-- Chat思考按真实支持提供选项；当前覆盖DeepSeek/MiMo兼容方言。Responses思考、其他厂商签名/加密状态或预算需独立选择，不隐式丢状态。
+- Chat思考按真实支持提供选项；当前覆盖DeepSeek/MiMo兼容方言。SIWC首版支持受限原生Responses思考状态；其他厂商签名/加密状态或预算仍按需独立选择，不隐式丢状态。
 - 成功模型/思考与目录已跨重启记忆；启动按`--profile`→显式默认→最后有效工作模型，具体失效与回退见模型服务契约。
 - 接入之外的满窗口质量、压缩保真及压缩阈值调优不作为本轮接入前置。模型显示与顶部单行布局已验收，不自动开启整页重设计。
 
@@ -35,16 +37,16 @@ SIWC已完成静态调查，调查记录单独维护，未进入实现；其账�
 
 ## Deferred
 
-共享确认草稿范围已实现；用户已启动普通OpenAI API SDK接入，SIWC仅已调查并继续延期。现有API接入的专项实测及其他按需扩展仍保留为候选，长上下文/压缩质量/性能专题继续延期。Deferred包含带启动条件的验证或扩展候选，不代表已有具体需求、已承诺实施的任务队列；此前“优先真实厂商验证”的建议不构成启动决定。每次启动只推进一个明确主题。
+共享确认与普通OpenAI API SDK已实现；SIWC独立转换、模块整理及S0a已技术验收，生产接入技术完成，Current等待用户实际验证。远端压缩延期；现有API接入的专项实测、其他按需扩展及长上下文/压缩质量/性能专题继续保留为候选。Deferred包含带启动条件的验证或扩展候选，不代表已承诺实施的任务队列；每次启动只推进一个明确主题。
 
-- SIWC接入：调查已完成，用户认为当前不急于开工；待明确启动后选择承载路线、订阅授权流程、Responses思考与输出预算语义，不随API接入自动实施。
+- 远端原生压缩：用户选择延期，当前接入不探测或依赖`compaction_trigger`、`/responses/compact`及原生压缩窗口。启动条件为用户明确选择该扩展，或本地摘要在真实长任务暴露值得处理的质量/容量问题且所选提供商已有可核验通道依据；届时独立定义原生replacement窗口、checkpoint与恢复，不要求DeepSeek/MiMo等具备同一能力。
 
 ### 接入验证与按需扩展候选
 
 | 性质 | 内容 | 当前边界与启动条件 | 预期可观察结果 |
 | --- | --- | --- | --- |
 | 现有接入的实测候选 | 真实API专项验证 | MiMo Token Plan已有思考工具/恢复短样本；DeepSeek目录/生成及MiMo API在当前SDK/发现路径的专项覆盖不完整。无需新增厂商；用户选择已有接入配置/端点、模型、调用量与测试范围后验证，旧路径样本不能代替新路径 | 记录目录、生成、工具与恢复的实际成功/失败及字段差异，不泄露凭据 |
-| 按需能力扩展候选 | 扩展思考协议或厂商 | 当前DeepSeek/MiMo兼容Chat可用，Responses思考仍关闭；签名、加密状态及独立预算未实现。仅在用户明确选择新增厂商或现有厂商的新协议/思考能力时定义切片 | 新接口状态能保存、恢复、回传后才开放选项，不因SDK枚举存在即宣称支持 |
+| 按需能力扩展候选 | 扩展思考协议或厂商 | 当前DeepSeek/MiMo兼容Chat可用，SIWC支持受限原生加密状态；其他Responses服务、签名方言及独立预算按需扩展。仅在用户明确选择新增厂商或现有厂商的新协议/思考能力时定义切片 | 新接口状态能保存、恢复、回传后才开放选项，不因SDK枚举存在即宣称支持 |
 
 最近使用排序、收藏属于可选体验增强，不是已批准未完成项。长上下文及压缩质量另属专题，当前不推进。旧方案与校准保留历史来源，不从其中的早期“未实现”推导最新待办。
 

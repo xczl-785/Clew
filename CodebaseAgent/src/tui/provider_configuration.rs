@@ -33,6 +33,7 @@ struct Provider {
 }
 enum Page {
     Providers,
+    Siwc(Box<super::siwc_configuration::Configuration>),
     Form(Box<Form>),
     Profiles(String),
 }
@@ -96,9 +97,18 @@ impl Configuration {
     }
     pub fn refresh(&mut self, view: View) {
         self.view = view;
+        if let Page::Siwc(page) = &mut self.page {
+            page.refresh(self.view.siwc.clone());
+            if !self.view.siwc.running
+                && let Some(registration) = &self.view.siwc.registration
+                && self.view.document.as_ref().is_some_and(|document| document.models.services.values().any(|service| matches!(&service.auth, Authentication::SiwcAccount { registration: configured } if configured == registration)))
+            {
+                page.accept_if_unselected(registration.clone());
+            }
+        }
     }
     pub fn receive(&mut self, view: View, result: &Result<Effect, ManagementError>) {
-        self.view = view;
+        self.refresh(view);
         if self.reload_draft {
             self.reload_draft = false;
             if matches!(result, Ok(Effect::Reloaded))
@@ -111,6 +121,23 @@ impl Configuration {
             }
         }
         match result {
+            Ok(Effect::SiwcBound(id)) => {
+                if let Page::Siwc(page) = &mut self.page {
+                    let registration = self
+                        .view
+                        .document
+                        .as_ref()
+                        .and_then(|document| document.models.services.get(id))
+                        .and_then(|service| match &service.auth {
+                            Authentication::SiwcAccount { registration } => {
+                                Some(registration.clone())
+                            }
+                            _ => None,
+                        });
+                    page.set_registration(registration);
+                }
+                self.status = "已选择该连接；请用F4选择模型，工作模型未自动改变".to_owned();
+            }
             Ok(Effect::ProviderSaved) => self.finished = true,
             Err(error) => {
                 self.status = match error {
@@ -148,6 +175,7 @@ impl Configuration {
     fn providers(&self) -> Vec<Provider> {
         let mut rows = Vec::new();
         for backend in [
+            ServiceBackend::ChatgptSiwc,
             ServiceBackend::OpenaiSdk,
             ServiceBackend::DeepseekSdk,
             ServiceBackend::MimoApiSdk,
@@ -231,7 +259,20 @@ impl Configuration {
                 .as_deref()
                 .map(|id| self.profiles(id))
                 .unwrap_or_default();
-            if row.backend == ServiceBackend::Custom && profiles.len() > 1 {
+            if row.backend == ServiceBackend::ChatgptSiwc {
+                let registration = row
+                    .id
+                    .as_ref()
+                    .and_then(|id| self.view.document.as_ref()?.models.services.get(id))
+                    .and_then(|service| match &service.auth {
+                        Authentication::SiwcAccount { registration } => Some(registration.clone()),
+                        _ => None,
+                    });
+                self.page = Page::Siwc(Box::new(super::siwc_configuration::Configuration::new(
+                    self.view.siwc.clone(),
+                    registration,
+                )));
+            } else if row.backend == ServiceBackend::Custom && profiles.len() > 1 {
                 self.page = Page::Profiles(row.id.unwrap());
                 self.selected = 0;
             } else {
@@ -313,6 +354,18 @@ impl Configuration {
         }
         self.hover = None;
         match &mut self.page {
+            Page::Siwc(page) => {
+                if key.code == KeyCode::Esc {
+                    self.page = Page::Providers;
+                    self.selected = 0;
+                    return Action::Command(Command::Siwc(
+                        crate::siwc_management::AccountCommand::Cancel,
+                    ));
+                }
+                if let Some(command) = page.key(key) {
+                    return Action::Command(Command::Siwc(command));
+                }
+            }
             Page::Providers => match key.code {
                 KeyCode::Esc if !self.query.text.is_empty() => {
                     self.query.clear();
@@ -399,6 +452,11 @@ impl Configuration {
         Action::Continue
     }
     pub fn mouse(&mut self, mouse: MouseEvent) -> Action {
+        if let Page::Siwc(page) = &mut self.page {
+            return page.mouse(mouse).map_or(Action::Continue, |command| {
+                Action::Command(Command::Siwc(command))
+            });
+        }
         if self
             .feedback_area
             .contains((mouse.column, mouse.row).into())
@@ -523,6 +581,7 @@ impl Configuration {
                 (self.providers().len() + 12).clamp(16, 26) as u16,
             ),
             Page::Profiles(_) => ("选择要配置的模型", 76, 20),
+            Page::Siwc(_) => ("ChatGPT账号 (SIWC)", 88, 28),
             Page::Form(form) if form.custom() => ("自定义模型服务", 88, 28),
             Page::Form(_) => ("API key", 68, 10),
         }
@@ -544,6 +603,7 @@ impl Configuration {
         let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
         self.draw_area = body;
         match &mut self.page {
+            Page::Siwc(page) => page.draw(frame, body),
             Page::Providers => {
                 let header = Rect::new(
                     body.x,
@@ -568,7 +628,9 @@ impl Configuration {
                 let mut group = None;
                 let mut selected = None;
                 for (index, row) in self.providers().iter().enumerate() {
-                    let category = if row.backend == ServiceBackend::Custom {
+                    let category = if row.backend == ServiceBackend::ChatgptSiwc {
+                        "账号连接"
+                    } else if row.backend == ServiceBackend::Custom {
                         "Custom"
                     } else {
                         "SDK"
@@ -637,6 +699,7 @@ impl Configuration {
         }
         let hints = match &self.page {
             Page::Providers => "↑↓选择 · Enter配置 · Ctrl+O文件 · Esc返回",
+            Page::Siwc(_) => "↑↓选择 · Enter执行 · O授权浏览器 · U额度管理 · R刷新 · Esc返回/取消",
             Page::Form(form) if form.custom() => {
                 "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
             }

@@ -4,10 +4,13 @@ mod agent;
 mod compaction;
 mod conversation_catalog;
 mod history;
+mod http_client;
 mod model;
 mod repository;
+pub mod siwc_auth;
 mod thread_store;
 mod tools;
+pub use http_client::http_client_builder;
 
 pub use agent::{
     Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContextTokenSource,
@@ -26,13 +29,15 @@ pub use conversation_catalog::{
 pub use history::{
     AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,
     HistoryError, InMemoryHistory, ProviderCallId, ReasoningDialect, ReasoningState,
+    ResponsesReplayScope, ResponsesReplyState,
 };
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
     ModelError, ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProtocol, ModelRequest,
     ModelResponse, ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig,
     ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider,
-    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent,
+    SiwcModel, SiwcModelConfig, TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent,
+    accept_responses_reply, replay_responses_history,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

@@ -17,8 +17,28 @@ pub(super) fn restore_history(
     let mut active_turn: Option<(String, u64)> = None;
     let mut call_ids = HashMap::<(String, u64), CallId>::new();
     let mut next_call_id = 1;
+    let mut responses_state_seen = false;
 
     for record in records {
+        // Validate durable attachment facts even when an interrupted final is not delivered/replayed.
+        if let ThreadEvent::AssistantMessage {
+            content,
+            assistant_state,
+        } = &record.event
+        {
+            assistant_state
+                .validate_responses_fields()
+                .map_err(|_| ThreadStoreError::InvalidRecord)?;
+            if let Some(state) = &assistant_state.responses {
+                state
+                    .validate_final(content)
+                    .map_err(|_| ThreadStoreError::InvalidRecord)?;
+            }
+        }
+        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } if assistant_state.responses.is_some())
+        {
+            responses_state_seen = true;
+        }
         match &record.event {
             ThreadEvent::TurnStarted => {
                 if active_turn.is_some() {
@@ -88,8 +108,26 @@ pub(super) fn restore_history(
             ThreadEvent::CompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
+                model_context,
             } => {
+                if responses_state_seen && model_context.is_none() {
+                    return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+                }
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
+                if model_context.is_some() {
+                    let mut prefix = history.clone();
+                    replay_turn(
+                        &mut prefix,
+                        &pending,
+                        &mut call_ids,
+                        &mut next_call_id,
+                        false,
+                    )?;
+                    if prefix.has_pending_calls() {
+                        return Err(ThreadStoreError::IncompleteTurn);
+                    }
+                    responses_state_seen = false;
+                }
                 history.replace_with_compaction_summary(summary.clone());
                 pending.clear();
                 call_ids.clear();
@@ -323,8 +361,18 @@ fn replay_turn(
             ThreadEvent::AssistantMessage {
                 content,
                 assistant_state,
-            } if include_assistant => history
-                .append_assistant_message_with_state(content.clone(), assistant_state.clone()),
+            } if include_assistant => {
+                assistant_state
+                    .validate_responses_fields()
+                    .map_err(|_| ThreadStoreError::InvalidRecord)?;
+                if let Some(state) = &assistant_state.responses {
+                    state
+                        .validate_final(content)
+                        .map_err(|_| ThreadStoreError::InvalidRecord)?;
+                }
+                history
+                    .append_assistant_message_with_state(content.clone(), assistant_state.clone());
+            }
             ThreadEvent::AssistantMessage { .. } => {}
             ThreadEvent::CallOutcomeUnknown {
                 interrupted_session_id,

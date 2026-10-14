@@ -233,6 +233,68 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
     fs::remove_dir(root).unwrap();
 }
 
+#[test]
+fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxiliary_files() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("siwc-cli-readonly-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let repository = root.join("repository");
+    fs::create_dir_all(&repository).unwrap();
+    let config = repository.join("fixture-config.json");
+    let document = serde_json::json!({"models":{
+        "default_profile":"account-model",
+        "services":{"account":{"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"fake-registration"}}},
+        "profiles":{"account-model":{"service":"account","model":"fixture-model","protocol":"responses","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":50000}}
+    }});
+    fs::write(&config, document.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["ask", "--config"])
+        .arg(&config)
+        .arg("--repo")
+        .arg(&repository)
+        .arg(QUESTION)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("配置路径受限")
+    );
+    assert!(!repository.join("fixture-config.json.siwc").exists());
+    assert_eq!(fs::read_to_string(&config).unwrap(), document.to_string());
+    let log = root.join("fixture-thread.jsonl");
+    let binding = codebase_agent::RepositoryBinding::new(&repository).unwrap();
+    drop(codebase_agent::JsonlThreadStore::create(&log, "fixture-thread", &binding).unwrap());
+    let before = fs::read(&log).unwrap();
+    let resumed = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .args(["ask", "--config"])
+        .arg(&config)
+        .arg("--resume")
+        .arg(&log)
+        .arg(QUESTION)
+        .output()
+        .unwrap();
+    assert!(!resumed.status.success());
+    assert!(
+        String::from_utf8(resumed.stderr)
+            .unwrap()
+            .contains("配置路径受限")
+    );
+    assert!(!repository.join("fixture-config.json.siwc").exists());
+    assert_eq!(fs::read(&log).unwrap(), before);
+    assert!(
+        fs::canonicalize(&root)
+            .unwrap()
+            .starts_with(fs::canonicalize(std::env::temp_dir()).unwrap())
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 fn run(arguments: &[&str]) -> std::process::Output {
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");

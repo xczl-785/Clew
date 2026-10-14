@@ -211,6 +211,7 @@ mod tests {
                                 content: "durable private state".to_owned(),
                             }),
                             text: None,
+                            responses: None,
                         },
                     ),
                 )

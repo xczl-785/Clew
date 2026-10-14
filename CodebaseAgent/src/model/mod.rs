@@ -16,6 +16,11 @@ mod reasoning;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
 pub use reasoning::{ReasoningDeclaration, ReasoningOptions, ReasoningPolicy};
 mod responses;
+mod responses_state;
+mod siwc;
+pub(crate) use responses_state::normalize_responses_reply;
+pub use responses_state::{accept_responses_reply, replay_responses_history};
+pub use siwc::{SiwcModel, SiwcModelConfig};
 
 pub use configured::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, ModelAuth, ModelProtocol,
@@ -370,6 +375,10 @@ impl ModelResponse {
 }
 
 pub trait Model {
+    /// This model can summarize a complete replay and explicitly start a fresh context.
+    fn supports_new_context_compaction(&self) -> bool {
+        false
+    }
     fn sample(
         &mut self,
         request: ModelRequest,

@@ -101,6 +101,23 @@ pub(crate) fn project(
     let mut result = actual
         .map(|model| model.metadata.clone())
         .unwrap_or_default();
+    if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+        let source = "SIWC官方协议：Responses及functions命名空间；账号可用性以实际目录和请求为准";
+        result.responses = Evidence::new(Supported, source);
+        result.chat = Evidence::new(Unsupported, source);
+        result.tools = Evidence::new(Supported, source);
+        if let Some(effort) = actual.and_then(|model| model.effort.as_ref()) {
+            result.thinking = Evidence::new(
+                if effort.levels.iter().any(|level| level != "none") {
+                    Supported
+                } else {
+                    Unsupported
+                },
+                "当前ChatGPT账号目录思考档位",
+            );
+        }
+        return result;
+    }
     let context = AccessContext::new(service.backend, service.effective_url());
     let reference = match (context, id) {
         (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((

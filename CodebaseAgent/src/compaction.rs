@@ -12,6 +12,9 @@ pub enum CompactionError {
 }
 
 pub trait Compactor {
+    fn establishes_new_model_context(&self) -> bool {
+        false
+    }
     fn compact(
         &mut self,
         request: &ModelRequest,
@@ -47,7 +50,29 @@ impl<M> Compactor for ModelCompactor<M>
 where
     M: Model + Send,
 {
+    fn establishes_new_model_context(&self) -> bool {
+        self.model.supports_new_context_compaction()
+    }
     async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
+        let saved = request.history().iter().find_map(|entry| {
+            entry
+                .assistant_state()
+                .and_then(|state| state.responses.as_ref())
+        });
+        if request.history().iter().any(|entry| {
+            entry
+                .assistant_state()
+                .is_some_and(|state| state.responses.is_some())
+        }) && !self.establishes_new_model_context()
+        {
+            return Err(CompactionError::Failed(
+                "ordered Responses state requires chain-preserving compaction".to_owned(),
+            ));
+        }
+        if let Some(saved) = saved {
+            crate::replay_responses_history(saved.scope(), request.history())
+                .map_err(CompactionError::Model)?;
+        }
         let mut history = request.history().to_vec();
         history.push(HistoryEntry::UserMessage(
             CODEX_COMPACTION_PROMPT.trim().to_owned(),
@@ -59,7 +84,8 @@ where
             .model
             .sample(compaction_request)
             .await
-            .map(|response| response.into_assistant_parts().0)
+            .and_then(crate::model::normalize_responses_reply)
+            .map(|(response, _)| response)
         {
             Ok(ModelResponse::FinalText(summary)) => Ok(summary),
             Ok(ModelResponse::WithState { .. }) => unreachable!("assistant state normalized"),

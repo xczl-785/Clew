@@ -259,6 +259,7 @@ mod tests {
                                 content: "previous-state".to_owned(),
                             }),
                             text: None,
+                            responses: None,
                         }))
                     }
                     entry => entry,
@@ -637,12 +638,19 @@ impl SdkModelConfig {
 pub enum ProductionModelConfig {
     Custom(ConfiguredModelConfig),
     Sdk(SdkModelConfig),
+    Siwc(super::SiwcModelConfig),
 }
 impl ProductionModelConfig {
     pub fn catalog_target(&self) -> (&str, &ModelAuth) {
+        // Account credentials are acquired by the account connection per request.
+        // This legacy key projection intentionally contains no token.
+        if matches!(self, Self::Siwc(_)) {
+            return ("https://api.openai.com/v1/", &ModelAuth::None);
+        }
         let transport = match self {
             Self::Custom(config) => config,
             Self::Sdk(config) => &config.transport,
+            Self::Siwc(_) => unreachable!(),
         };
         (&transport.base_url, &transport.auth)
     }
@@ -653,6 +661,7 @@ impl ProductionModelConfig {
     ) -> Result<(), ModelError> {
         match self {
             Self::Custom(config) => config.reasoning.validate_history(history, has_tools),
+            Self::Siwc(config) => config.validate_history(history),
             Self::Sdk(config) => config
                 .transport
                 .reasoning
@@ -664,28 +673,35 @@ impl ProductionModelConfig {
         match self {
             Self::Custom(config) => config.model_name(),
             Self::Sdk(config) => config.transport.model_name(),
+            Self::Siwc(config) => config.model_name(),
         }
     }
     pub fn protocol(&self) -> ModelProtocol {
         match self {
             Self::Custom(config) => config.protocol(),
             Self::Sdk(config) => config.transport.protocol(),
+            Self::Siwc(_) => ModelProtocol::Responses,
         }
     }
 }
 pub enum ProductionModel {
     Custom(ConfiguredModel),
     Sdk(SdkModel),
+    Siwc(super::SiwcModel),
 }
 impl ProductionModel {
     pub fn new(config: ProductionModelConfig) -> Self {
         match config {
             ProductionModelConfig::Custom(config) => Self::Custom(ConfiguredModel::new(config)),
             ProductionModelConfig::Sdk(config) => Self::Sdk(SdkModel::new(config)),
+            ProductionModelConfig::Siwc(config) => Self::Siwc(super::SiwcModel::new(config)),
         }
     }
 }
 impl Model for ProductionModel {
+    fn supports_new_context_compaction(&self) -> bool {
+        matches!(self, Self::Siwc(_))
+    }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
             .await
@@ -698,9 +714,20 @@ impl Model for ProductionModel {
         match self {
             Self::Custom(model) => model.sample_with_usage(request).await,
             Self::Sdk(model) => model.sample_with_usage(request).await,
+            Self::Siwc(model) => model.sample_with_usage(request).await,
         }
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        if let Self::Siwc(model) = self {
+            return model.estimate_request_tokens(request);
+        }
+        if request.history().iter().any(|entry| {
+            entry
+                .assistant_state()
+                .is_some_and(|state| state.responses.is_some())
+        }) {
+            return None;
+        }
         Some(estimate_request_tokens(request))
     }
 }
@@ -719,7 +746,7 @@ impl SdkModel {
             _ => unreachable!("validated SDK auth"),
         };
         let url = reqwest::Url::parse(&endpoint).expect("validated SDK URL");
-        let mut http = reqwest::Client::builder()
+        let mut http = crate::http_client_builder()
             .connect_timeout(transport.connect_timeout)
             .read_timeout(transport.read_timeout);
         if matches!(
@@ -911,6 +938,7 @@ fn complete_turn(
         assistant_state: crate::AssistantState {
             reasoning,
             text: assistant_text,
+            responses: None,
         },
     })
 }

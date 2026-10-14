@@ -116,6 +116,7 @@ pub(crate) struct DraftProbeView {
     pub result: Option<String>,
 }
 pub(crate) enum Command {
+    Siwc(crate::siwc_management::AccountCommand),
     SaveProvider(Box<ProviderEdit>),
     ProbeProvider {
         edit: Box<ProviderEdit>,
@@ -130,6 +131,7 @@ pub(crate) enum Command {
 }
 
 pub(crate) enum Effect {
+    SiwcBound(String),
     Saved,
     Reloaded,
     Opened,
@@ -143,6 +145,8 @@ pub(crate) struct ModelRow {
     pub label: String,
     pub service_label: String,
     pub service_id: String,
+    pub uses_chatgpt_plan: bool,
+    pub directory_order: Option<usize>,
     pub protocol: String,
     pub working_reasoning: codebase_agent::ReasoningPolicy,
     pub reasoning_available: bool,
@@ -157,6 +161,7 @@ pub(crate) struct ModelRow {
 
 #[derive(Clone)]
 pub(crate) struct View {
+    pub siwc: crate::siwc_management::AccountView,
     pub version: ConfigVersion,
     pub path: PathBuf,
     pub document: Option<ConfigFile>,
@@ -193,6 +198,8 @@ struct CatalogJob {
         tokio::sync::oneshot::Receiver<Result<Vec<crate::model_catalog::CatalogModel>, String>>,
 }
 pub(crate) struct ModelManagement {
+    accounts: crate::siwc_management::Accounts,
+    account_version: Option<ConfigVersion>,
     store: ConfigStore,
     snapshot: ConfigSnapshot,
     accepted: Option<ConfigFile>,
@@ -244,6 +251,10 @@ impl ModelManagement {
             }
         };
         Self {
+            accounts: crate::siwc_management::Accounts::new(crate::siwc_management::accounts_root(
+                store.path(),
+            )),
+            account_version: None,
             store,
             snapshot,
             accepted,
@@ -289,8 +300,13 @@ impl ModelManagement {
         let Ok(model) = self.resolve(&last.profile) else {
             return Ok(None);
         };
-        let Ok(auth) = model.access_settings().0.resolve_auth(&SystemCredentials) else {
-            return Ok(None);
+        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+            codebase_agent::ModelAuth::None
+        } else {
+            let Ok(auth) = model.access_settings().0.resolve_auth(&SystemCredentials) else {
+                return Ok(None);
+            };
+            auth
         };
         if last.scope
             != self
@@ -303,9 +319,28 @@ impl ModelManagement {
     }
 
     pub fn resolve(&self, id: &str) -> Result<ResolvedModel, String> {
+        let model = self.configured_model(id)?;
+        self.guard_account_access(&model)?;
+        Ok(model)
+    }
+
+    // Metadata presentation is read-only; credential preparation is gated separately.
+    fn configured_model(&self, id: &str) -> Result<ResolvedModel, String> {
         self.config()?
             .resolve_model(Some(id))
+            .map(|model| {
+                model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
+            })
             .map(|model| crate::apply_debug_model(model, self.debug_compact))
+    }
+
+    fn guard_account_access(&self, model: &ResolvedModel) -> Result<(), String> {
+        if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+            self.store
+                .ensure_writable()
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn set_debug_compact(&mut self, enabled: bool) {
@@ -362,6 +397,13 @@ impl ModelManagement {
         profile.reasoning = choice.reasoning.clone();
         AppConfig::from_document(&document)?
             .resolve_model(Some(&choice.profile))
+            .and_then(|model| {
+                self.guard_account_access(&model)?;
+                Ok(model)
+            })
+            .map(|model| {
+                model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
+            })
             .map(|model| crate::apply_debug_model(model, self.debug_compact))
     }
     fn remembered_policy(
@@ -371,7 +413,11 @@ impl ModelManagement {
     ) -> Option<codebase_agent::ReasoningPolicy> {
         let stored = self.memory.preferences.get(id)?;
         let model = self.resolve(id).ok()?;
-        let auth = model.access_settings().0.resolve_auth(credentials).ok()?;
+        let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+            codebase_agent::ModelAuth::None
+        } else {
+            model.access_settings().0.resolve_auth(credentials).ok()?
+        };
         if stored.scope
             != self
                 .memory
@@ -442,7 +488,8 @@ impl ModelManagement {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
         let _ = self.reload_file();
-        let completed = self.collect_draft_probe() | self.collect_catalog();
+        let completed =
+            self.collect_draft_probe() | self.collect_catalog() | self.collect_accounts();
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
@@ -484,6 +531,16 @@ impl ModelManagement {
             for (id, profile) in &document.models.profiles {
                 let service = &document.models.services[&profile.service];
                 let unavailable = match &service.auth {
+                    Authentication::SiwcAccount { registration } => {
+                        match self.accounts.status(registration) {
+                            Some(codebase_agent::siwc_auth::ConnectionStatus::Ready) => None,
+                            Some(status) => Some(format!(
+                                "ChatGPT连接：{}；请在/configure管理账号",
+                                crate::siwc_management::status_labels(status).1
+                            )),
+                            None => Some("正在检查ChatGPT连接；请在/configure管理账号".to_owned()),
+                        }
+                    }
                     Authentication::None => None,
                     Authentication::BearerEnv { variable } => std::env::var(variable)
                         .ok()
@@ -501,8 +558,9 @@ impl ModelManagement {
                 let metadata = self.metadata(id, credentials);
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
                 let capability = self.capability(id, credentials);
-                let reasoning_available =
-                    capability.available && profile.protocol == "chat_completions";
+                let reasoning_available = capability.available
+                    && (profile.protocol == "chat_completions"
+                        || service.backend == crate::app_config::ServiceBackend::ChatgptSiwc);
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
                     field_issues: crate::model_metadata::field_issues(
@@ -523,6 +581,22 @@ impl ModelManagement {
                         .clone()
                         .unwrap_or_else(|| profile.service.clone()),
                     service_id: profile.service.clone(),
+                    uses_chatgpt_plan: service.backend
+                        == crate::app_config::ServiceBackend::ChatgptSiwc,
+                    directory_order: if service.backend
+                        == crate::app_config::ServiceBackend::ChatgptSiwc
+                    {
+                        self.catalog_model(id, credentials).and_then(|model| {
+                            self.memory
+                                .catalogs
+                                .get(&profile.service)?
+                                .models
+                                .iter()
+                                .position(|candidate| candidate.id == model.id)
+                        })
+                    } else {
+                        None
+                    },
                     protocol: profile.protocol.clone(),
                     working_reasoning: self
                         .remembered_policy(id, credentials)
@@ -553,9 +627,10 @@ impl ModelManagement {
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
-                        insufficient_models: crate::model_catalog::CatalogScope::of(
+                        insufficient_models: crate::model_catalog::CatalogScope::of_at(
                             service,
                             credentials,
+                            crate::siwc_management::accounts_root(self.store.path()),
                         )
                         .ok()
                         .and_then(|scope| {
@@ -571,9 +646,10 @@ impl ModelManagement {
                                 .filter(|model| model.context == Some(1))
                                 .count()
                         }),
-                        updated_at_unix_seconds: crate::model_catalog::CatalogScope::of(
+                        updated_at_unix_seconds: crate::model_catalog::CatalogScope::of_at(
                             service,
                             credentials,
+                            crate::siwc_management::accounts_root(self.store.path()),
                         )
                         .ok()
                         .and_then(|scope| {
@@ -597,6 +673,7 @@ impl ModelManagement {
             }
         }
         View {
+            siwc: self.accounts.view(),
             capabilities,
             catalogs,
             draft_probe: self.draft_probe.clone(),
@@ -621,6 +698,9 @@ impl ModelManagement {
                     .and_then(|profile| profile.display_name.as_ref())
                 {
                     presentation.name = display.clone();
+                }
+                if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    presentation.name.push_str(" · 使用ChatGPT计划");
                 }
                 presentation
             }),
@@ -665,7 +745,16 @@ impl ModelManagement {
         }
         if !matches!(
             command,
-            Command::Reload | Command::OpenConfig | Command::CancelActivity
+            Command::Reload
+                | Command::OpenConfig
+                | Command::CancelActivity
+                | Command::Siwc(
+                    crate::siwc_management::AccountCommand::Cancel
+                        | crate::siwc_management::AccountCommand::ManageUsage
+                        | crate::siwc_management::AccountCommand::Refresh
+                        | crate::siwc_management::AccountCommand::AcknowledgeUsage
+                        | crate::siwc_management::AccountCommand::OpenLoginUrl
+                )
         ) && &self.snapshot.version() != expected
         {
             return Err(ManagementError::failure(
@@ -682,7 +771,14 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
         match command {
+            Command::Siwc(command) => self.execute_siwc(command, credentials),
             Command::SaveProvider(edit) => {
+                if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "SIWC请使用账号连接页面；不接受API key表单保存",
+                    ));
+                }
                 self.cancel_draft_probe();
                 self.validate_provider_target(&edit)?;
                 let ProviderEdit { service, model } = *edit;
@@ -709,6 +805,12 @@ impl ModelManagement {
                 Ok(Effect::ProviderSaved)
             }
             Command::ProbeProvider { edit, revision } => {
+                if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        "SIWC通过账号授权和目录确认接入；不运行普通API key草稿探针",
+                    ));
+                }
                 self.reload_file()?;
                 self.validate_provider_target(&edit)?;
                 if edit.service.expected_version != self.snapshot.version() {
@@ -737,6 +839,11 @@ impl ModelManagement {
                         )
                     })?
                     .resolve_model(Some(&profile_id))
+                    .map(|model| {
+                        model.with_accounts_root(crate::siwc_management::accounts_root(
+                            self.store.path(),
+                        ))
+                    })
                     .map_err(|_| {
                         ManagementError::failure(
                             ManagementErrorKind::InvalidConfiguration,
@@ -744,6 +851,9 @@ impl ModelManagement {
                         )
                     })?;
                 let auth_service = document.models.services[&service_id].clone();
+                self.guard_account_access(&model).map_err(|message| {
+                    ManagementError::failure(ManagementErrorKind::WriteProtected, message)
+                })?;
                 let snapshot = ModelSnapshot::prepare_with_credentials(model, &draft_credentials)
                     .map_err(|_| {
                     ManagementError::failure(
@@ -801,13 +911,20 @@ impl ModelManagement {
                         "接入已移除；重新加载后再操作",
                     )
                 })?;
-                let scope =
-                    crate::model_catalog::CatalogScope::of(service, credentials).map_err(|_| {
-                        ManagementError::failure(
-                            ManagementErrorKind::CredentialPreparation,
-                            "目录准备失败；检查接入地址和认证来源，获取未启动",
-                        )
-                    })?;
+                if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    self.store.ensure_writable()?;
+                }
+                let scope = crate::model_catalog::CatalogScope::of_at(
+                    service,
+                    credentials,
+                    crate::siwc_management::accounts_root(self.store.path()),
+                )
+                .map_err(|_| {
+                    ManagementError::failure(
+                        ManagementErrorKind::CredentialPreparation,
+                        "目录准备失败；检查接入地址和认证来源，获取未启动",
+                    )
+                })?;
                 let cancellation = TurnCancellation::new();
                 let token = cancellation.clone();
                 let captured = scope.clone();
@@ -826,6 +943,8 @@ impl ModelManagement {
                 Ok(Effect::Opened)
             }
             Command::CancelActivity => {
+                self.accounts.cancel();
+                self.account_version = None;
                 self.cancel_draft_probe();
                 if let Some(job) = &self.catalog_job {
                     job.cancellation.cancel();
@@ -1104,7 +1223,14 @@ impl ModelManagement {
             .accepted
             .as_ref()
             .and_then(|document| document.models.services.get(&job.service))
-            .and_then(|service| crate::model_catalog::CatalogScope::of(service, credentials).ok());
+            .and_then(|service| {
+                crate::model_catalog::CatalogScope::of_at(
+                    service,
+                    credentials,
+                    crate::siwc_management::accounts_root(self.store.path()),
+                )
+                .ok()
+            });
         if job.cancellation.is_cancelled() {
             self.catalog_errors
                 .insert(job.service, "目录已取消，迟到结果未接受".to_owned());
@@ -1157,7 +1283,12 @@ impl ModelManagement {
         let document = self.accepted.as_ref()?;
         let profile = document.models.profiles.get(id)?;
         let service = document.models.services.get(&profile.service)?;
-        let scope = crate::model_catalog::CatalogScope::of(service, credentials).ok()?;
+        let scope = crate::model_catalog::CatalogScope::of_at(
+            service,
+            credentials,
+            crate::siwc_management::accounts_root(self.store.path()),
+        )
+        .ok()?;
         self.memory
             .catalogs
             .get(&profile.service)
@@ -1190,7 +1321,7 @@ impl ModelManagement {
     }
     fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
         use crate::model_metadata::Support;
-        let model = self.resolve(id).expect("accepted model");
+        let model = self.configured_model(id).expect("accepted model");
         let metadata = self.metadata(id, credentials);
         let mut view = CapabilityView {
             available: metadata.thinking.state == Support::Supported,
@@ -1288,6 +1419,154 @@ impl<C: CredentialStore> CredentialStore for DraftCredentials<'_, C> {
 }
 
 impl ModelManagement {
+    fn execute_siwc(
+        &mut self,
+        command: crate::siwc_management::AccountCommand,
+        credentials: &impl CredentialStore,
+    ) -> Result<Effect, ManagementError> {
+        use crate::siwc_management::AccountCommand;
+        let failure = |message: String| {
+            ManagementError::failure(ManagementErrorKind::CredentialPreparation, message)
+        };
+        match command {
+            AccountCommand::Refresh => self.accounts.refresh(),
+            AccountCommand::Cancel => {
+                self.accounts.cancel();
+                self.account_version = None;
+            }
+            AccountCommand::AcknowledgeUsage => {
+                self.store.ensure_writable()?;
+                self.accounts.acknowledge_usage().map_err(failure)?
+            }
+            AccountCommand::Login(registration) => {
+                self.store.ensure_writable()?;
+                self.account_version = Some(self.snapshot.version());
+                self.accounts.login(registration).map_err(failure)?;
+            }
+            AccountCommand::Disconnect(registration) => {
+                self.store.ensure_writable()?;
+                self.account_version = Some(self.snapshot.version());
+                self.accounts.disconnect(registration).map_err(failure)?;
+            }
+            AccountCommand::Select(registration) => {
+                if self.accounts.status(&registration).is_none() {
+                    return Err(failure("连接尚未验证或已移除；请刷新连接列表".to_owned()));
+                }
+                let service = self.bind_siwc_registration(&registration, credentials)?;
+                return Ok(Effect::SiwcBound(service));
+            }
+            AccountCommand::ManageUsage => {
+                crate::siwc_management::open_url(codebase_agent::siwc_auth::MANAGE_USAGE_URL)
+                    .map_err(failure)?
+            }
+            AccountCommand::OpenLoginUrl => {
+                let view = self.accounts.view();
+                let url = view
+                    .authorization_url
+                    .as_deref()
+                    .ok_or_else(|| failure("当前没有待完成授权链接".to_owned()))?;
+                crate::siwc_management::open_url(url).map_err(failure)?;
+            }
+        }
+        Ok(Effect::Opened)
+    }
+
+    fn bind_siwc_registration(
+        &mut self,
+        registration: &str,
+        credentials: &impl CredentialStore,
+    ) -> Result<String, ManagementError> {
+        self.store.ensure_writable()?;
+        let mut document = self.document().map_err(|message| {
+            ManagementError::failure(ManagementErrorKind::InvalidConfiguration, message)
+        })?;
+        let auth = Authentication::SiwcAccount {
+            registration: registration.to_owned(),
+        };
+        if let Some(id) = document
+            .models
+            .services
+            .iter()
+            .find(|(_, service)| {
+                service.backend == crate::app_config::ServiceBackend::ChatgptSiwc
+                    && service.auth == auth
+            })
+            .map(|(id, _)| id.clone())
+        {
+            if matches!(
+                self.accounts.status(registration),
+                Some(codebase_agent::siwc_auth::ConnectionStatus::Ready)
+            ) {
+                let _ = self.start_background_catalog(&id, credentials);
+            }
+            return Ok(id);
+        }
+        let id = fresh_id("chatgpt", document.models.services.keys());
+        let label = format!(
+            "ChatGPT · 连接 {}",
+            registration.chars().take(8).collect::<String>()
+        );
+        document.models.services.insert(
+            id.clone(),
+            ServiceSettings {
+                display_name: Some(label),
+                backend: crate::app_config::ServiceBackend::ChatgptSiwc,
+                base_url: String::new(),
+                auth,
+                extra_body: serde_json::json!({}),
+                reasoning: None,
+            },
+        );
+        self.save_document(&document).map_err(|message| {
+            ManagementError::failure(ManagementErrorKind::ConfigurationWrite, message)
+        })?;
+        // Account authentication commit and config binding have separate owners.
+        // Directory discovery does not publish a working model or change defaults.
+        if matches!(
+            self.accounts.status(registration),
+            Some(codebase_agent::siwc_auth::ConnectionStatus::Ready)
+        ) && let Err(error) = self.start_background_catalog(&id, credentials)
+        {
+            self.catalog_errors.insert(id.clone(), error);
+        }
+        Ok(id)
+    }
+
+    fn collect_accounts(&mut self) -> bool {
+        if self.accounts.busy() && self.account_version.as_ref() != Some(&self.snapshot.version()) {
+            self.accounts.cancel();
+            self.accounts
+                .message("配置版本已变化；授权等待取消，迟到结果不绑定配置，已有有效账号认证保留");
+            self.account_version = None;
+        }
+        let (changed, completion) = self.accounts.poll();
+        if let Some(result) = completion {
+            let version = self.account_version.take();
+            if let Ok(crate::siwc_management::Completion::LoggedIn {
+                registration,
+                status,
+                ..
+            }) = result
+            {
+                if version.as_ref() != Some(&self.snapshot.version()) {
+                    self.accounts
+                        .message("配置版本已变化；连接结果未绑定，已有配置与账号认证保留");
+                } else {
+                    if let Err(error) =
+                        self.bind_siwc_registration(&registration, &SystemCredentials)
+                    {
+                        self.accounts.message(error.to_string());
+                    }
+                    if status != codebase_agent::siwc_auth::ConnectionStatus::Ready {
+                        self.accounts
+                            .message("身份已保存，但计划使用未授权；请重新登录授权");
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     fn validate_provider_target(&self, edit: &ProviderEdit) -> Result<(), ManagementError> {
         if let Some((Some(profile_id), _)) = &edit.model {
             let document = self.document().map_err(|_| {
@@ -1419,9 +1698,17 @@ impl ModelManagement {
         self.background_catalogs.retain(|job| job.service != id);
         let document = self.document()?;
         let service = document.models.services.get(id).ok_or("接入已移除")?;
-        let scope = crate::model_catalog::CatalogScope::of(service, credentials).map_err(|_| {
-            "目录准备失败；接入已保存，请检查地址和认证后在/models中重试".to_owned()
-        })?;
+        if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+            self.store
+                .ensure_writable()
+                .map_err(|error| error.to_string())?;
+        }
+        let scope = crate::model_catalog::CatalogScope::of_at(
+            service,
+            credentials,
+            crate::siwc_management::accounts_root(self.store.path()),
+        )
+        .map_err(|_| "目录准备失败；接入已保存，请检查地址和认证后在/models中重试".to_owned())?;
         // Configuration saves remain available outside a running TUI / Tokio runtime.
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| "模型目录待获取；在/models中重试")?;
@@ -1458,6 +1745,8 @@ impl ModelManagement {
             .refusal_for(
                 if document.models.services[service].backend
                     == crate::app_config::ServiceBackend::OpenaiSdk
+                    || document.models.services[service].backend
+                        == crate::app_config::ServiceBackend::ChatgptSiwc
                 {
                     "responses"
                 } else {
@@ -1496,12 +1785,20 @@ impl ModelManagement {
                 model: model.id.clone(),
                 protocol: if document.models.services[service].backend
                     == crate::app_config::ServiceBackend::OpenaiSdk
+                    || document.models.services[service].backend
+                        == crate::app_config::ServiceBackend::ChatgptSiwc
                 {
                     "responses".to_owned()
                 } else {
                     "chat_completions".to_owned()
                 },
-                reasoning: codebase_agent::ReasoningPolicy::Off,
+                reasoning: if document.models.services[service].backend
+                    == crate::app_config::ServiceBackend::ChatgptSiwc
+                {
+                    codebase_agent::ReasoningPolicy::ServiceDefault
+                } else {
+                    codebase_agent::ReasoningPolicy::Off
+                },
                 context_window_tokens: budget.context,
                 max_output_tokens: budget.output,
                 output_reserve_tokens: budget.output,
@@ -1550,6 +1847,145 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
+    #[tokio::test]
+    async fn siwc_readonly_configuration_blocks_startup_and_both_catalog_paths_without_auxiliary_writes()
+     {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::ChatgptSiwc;
+        service.base_url.clear();
+        service.auth = Authentication::SiwcAccount {
+            registration: "readonly-registration".to_owned(),
+        };
+        service.extra_body = serde_json::json!({});
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.protocol = "responses".to_owned();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        fs::write(&fixture.path, serde_json::to_string(&document).unwrap()).unwrap();
+        let store = ConfigStore::new(&fixture.path, Some(&fixture.directory)).unwrap();
+        let snapshot = store.load().unwrap();
+        let mut manager = ModelManagement::new(store, snapshot);
+        let root = crate::siwc_management::accounts_root(&fixture.path);
+        assert!(manager.resolve("deepseek").is_err());
+        assert!(
+            manager
+                .resolve_choice(&ModelChoice {
+                    profile: "deepseek".to_owned(),
+                    version: manager.snapshot.version(),
+                    reasoning: codebase_agent::ReasoningPolicy::ServiceDefault,
+                    new_thread: false
+                })
+                .is_err()
+        );
+        assert!(
+            manager
+                .execute(Command::DiscoverService("deepseek".to_owned()))
+                .is_err()
+        );
+        assert!(
+            manager
+                .start_background_catalog("deepseek", &FakeCredentials::default())
+                .is_err()
+        );
+        assert!(
+            manager
+                .execute(Command::Siwc(
+                    crate::siwc_management::AccountCommand::Login(None)
+                ))
+                .is_err()
+        );
+        assert!(
+            manager
+                .execute(Command::Siwc(
+                    crate::siwc_management::AccountCommand::AcknowledgeUsage
+                ))
+                .is_err()
+        );
+        manager.view();
+        assert!(!root.exists());
+        assert!(!fixture.path.with_extension("json.lock").exists());
+        assert!(manager.catalog_job.is_none());
+        assert!(manager.background_catalogs.is_empty());
+    }
+    #[tokio::test]
+    async fn siwc_late_login_after_config_change_cannot_bind_or_change_working_model() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        manager.account_version = Some(manager.snapshot.version());
+        manager.accounts.inject_login_result(
+            "late-registration",
+            codebase_agent::siwc_auth::ConnectionStatus::Ready,
+        );
+        let mut changed = before.clone();
+        changed
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .display_name = Some("external edit".to_owned());
+        fs::write(&fixture.path, serde_json::to_string(&changed).unwrap()).unwrap();
+        manager.poll();
+        let after = manager.document().unwrap();
+        assert_eq!(after.models.services.len(), before.models.services.len());
+        assert_eq!(after.models.default_profile, before.models.default_profile);
+        assert!(manager.current_id.is_none());
+        assert!(
+            !after
+                .models
+                .services
+                .values()
+                .any(|service| service.backend == crate::app_config::ServiceBackend::ChatgptSiwc)
+        );
+        assert!(manager.accounts.view().message.contains("配置版本已变化"));
+    }
+
+    #[tokio::test]
+    async fn siwc_identity_only_login_binds_independent_connection_without_model_or_default_changes()
+     {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        manager.account_version = Some(manager.snapshot.version());
+        manager.accounts.inject_login_result(
+            "identity-registration",
+            codebase_agent::siwc_auth::ConnectionStatus::IdentityOnly,
+        );
+        manager.collect_accounts();
+        let after = manager.document().unwrap();
+        assert_eq!(
+            after.models.services.len(),
+            before.models.services.len() + 1
+        );
+        assert!(after.models.profiles == before.models.profiles);
+        assert_eq!(after.models.default_profile, before.models.default_profile);
+        assert!(after.models.services.values().any(|service| service.auth
+            == Authentication::SiwcAccount {
+                registration: "identity-registration".to_owned()
+            }));
+        assert!(manager.current_id.is_none());
+        assert!(manager.background_catalogs.is_empty());
+        assert!(manager.accounts.view().message.contains("未授权"));
+    }
+
+    #[test]
+    fn siwc_unknown_registration_cannot_create_configuration() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = fs::read(&fixture.path).unwrap();
+        assert!(
+            manager
+                .execute(Command::Siwc(
+                    crate::siwc_management::AccountCommand::Select(
+                        "unknown-registration".to_owned()
+                    )
+                ))
+                .is_err()
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), before);
+    }
     #[test]
     fn all_insufficient_directory_is_cached_and_reported_without_creating_profiles() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));

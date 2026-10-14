@@ -52,6 +52,7 @@ pub(crate) enum ServiceBackend {
     #[default]
     Custom,
     OpenaiSdk,
+    ChatgptSiwc,
     DeepseekSdk,
     MimoApiSdk,
     MimoTokenPlanSdk,
@@ -63,6 +64,7 @@ impl ServiceBackend {
     pub fn label(self) -> &'static str {
         match self {
             Self::OpenaiSdk => "OpenAI API SDK",
+            Self::ChatgptSiwc => "ChatGPT账号(SIWC)",
             Self::Custom => "custom",
             Self::DeepseekSdk => "DeepSeek SDK",
             Self::MimoApiSdk => "MiMo API SDK",
@@ -72,7 +74,7 @@ impl ServiceBackend {
     pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
         match self {
             Self::OpenaiSdk => Some(codebase_agent::SdkProvider::OpenAI),
-            Self::Custom => None,
+            Self::Custom | Self::ChatgptSiwc => None,
             Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
             Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
             Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
@@ -85,6 +87,9 @@ impl ServiceSettings {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ModelAuth, String> {
         match &self.auth {
+            Authentication::SiwcAccount { .. } => {
+                Err("ChatGPT账号凭据必须由账号连接按请求取得".to_owned())
+            }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
@@ -99,6 +104,9 @@ impl ServiceSettings {
         }
     }
     pub fn effective_url(&self) -> &str {
+        if self.backend == ServiceBackend::ChatgptSiwc {
+            return "https://api.openai.com/v1/";
+        }
         if self.base_url.is_empty() {
             self.backend
                 .provider()
@@ -118,6 +126,9 @@ fn empty_body() -> Value {
 pub(crate) enum Authentication {
     #[default]
     None,
+    SiwcAccount {
+        registration: String,
+    },
     BearerEnv {
         variable: String,
     },
@@ -191,9 +202,14 @@ pub(crate) struct ResolvedModel {
     read_timeout_seconds: u64,
     wait_notice_seconds: u64,
     request_deadline_seconds: u64,
+    accounts_root: Option<std::path::PathBuf>,
 }
 
 impl ResolvedModel {
+    pub(crate) fn with_accounts_root(mut self, root: std::path::PathBuf) -> Self {
+        self.accounts_root = Some(root);
+        self
+    }
     pub fn presentation(&self) -> ModelPresentation {
         ModelPresentation {
             name: self.display_name.clone(),
@@ -242,6 +258,7 @@ impl ResolvedModel {
             && self.service.backend == other.service.backend
             && self.service.effective_url() == other.service.effective_url()
             && self.service.auth == other.service.auth
+            && self.accounts_root == other.accounts_root
             && self.service.extra_body == other.service.extra_body
             && self.context_window_tokens == other.context_window_tokens
             && self.max_output_tokens == other.max_output_tokens
@@ -283,6 +300,7 @@ impl ResolvedModel {
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ModelAuth, String> {
         match &self.service.auth {
+            Authentication::SiwcAccount { .. } => Err("ChatGPT账号使用动态授权连接".to_owned()),
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => {
                 let key = std::env::var(variable)
@@ -317,6 +335,33 @@ impl ResolvedModel {
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ProductionModelConfig, String> {
+        if self.backend() == ServiceBackend::ChatgptSiwc {
+            let Authentication::SiwcAccount { registration } = &self.service.auth else {
+                return Err("ChatGPT接入缺少账号注册".to_owned());
+            };
+            let root = self
+                .accounts_root
+                .clone()
+                .ok_or("ChatGPT账号存储路径未绑定")?;
+            let connection = std::sync::Arc::new(
+                codebase_agent::siwc_auth::SiwcConnection::new(root, registration.clone())
+                    .map_err(|e| e.to_string())?,
+            );
+            let effort = match &self.reasoning {
+                codebase_agent::ReasoningPolicy::Off => Some("none".to_owned()),
+                codebase_agent::ReasoningPolicy::ServiceDefault => None,
+                codebase_agent::ReasoningPolicy::Enabled { effort } => effort.clone(),
+            };
+            return codebase_agent::SiwcModelConfig::new(
+                self.model.clone(),
+                connection,
+                effort,
+                Duration::from_secs(self.connect_timeout_seconds),
+                Duration::from_secs(self.read_timeout_seconds),
+            )
+            .map(codebase_agent::ProductionModelConfig::Siwc)
+            .map_err(str::to_owned);
+        }
         let auth = self.resolve_auth(credentials)?;
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),
@@ -409,6 +454,21 @@ impl AppConfig {
             );
         }
         for (name, service) in &file.models.services {
+            if service.backend == ServiceBackend::ChatgptSiwc {
+                if !matches!(&service.auth, Authentication::SiwcAccount { registration } if crate::credentials::valid_reference(registration))
+                    || !service.base_url.is_empty()
+                    || service.extra_body != json!({})
+                    || service.reasoning.is_some()
+                {
+                    return Err(format!(
+                        "service {name}: SIWC requires its own account registration, fixed endpoint and no API options"
+                    ));
+                }
+            } else if matches!(service.auth, Authentication::SiwcAccount { .. }) {
+                return Err(format!(
+                    "service {name}: account registration is only valid for SIWC"
+                ));
+            }
             if service
                 .display_name
                 .as_ref()
@@ -536,10 +596,27 @@ impl AppConfig {
                 dialect,
                 policy: profile.reasoning.clone(),
             };
-            options
-                .validate()
-                .map_err(|error| format!("profile {name}: {error}"))?;
-            if profile.protocol == "responses" && profile.reasoning.may_reason() {
+            if service.backend == ServiceBackend::ChatgptSiwc {
+                if profile.protocol != "responses"
+                    || profile.reasoning.effort().is_some_and(|e| {
+                        e.is_empty()
+                            || e.len() > 32
+                            || !e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+                {
+                    return Err(format!(
+                        "profile {name}: invalid SIWC Responses/effort setting"
+                    ));
+                }
+            } else {
+                options
+                    .validate()
+                    .map_err(|error| format!("profile {name}: {error}"))?;
+            }
+            if service.backend != ServiceBackend::ChatgptSiwc
+                && profile.protocol == "responses"
+                && profile.reasoning.may_reason()
+            {
                 return Err(format!(
                     "profile {name}: Responses reasoning/replay is unsupported"
                 ));
@@ -629,6 +706,7 @@ impl AppConfig {
                 read_timeout_seconds: profile.read_timeout_seconds,
                 wait_notice_seconds: profile.wait_notice_seconds,
                 request_deadline_seconds: profile.request_deadline_seconds,
+                accounts_root: None,
             });
         }
         Err("no default model configured; select --profile or add/set a default in model management".to_owned())
@@ -648,6 +726,28 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"] = json!({"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"fixture-registration"}});
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        document["models"]["profiles"]["deepseek"]["reasoning"] =
+            json!({"mode":"enabled","effort":"high"});
+        let parsed = AppConfig::parse(&document.to_string()).unwrap();
+        let model = parsed.resolve_model(Some("deepseek")).unwrap();
+        assert_eq!(model.endpoint(), "https://api.openai.com/v1/");
+        assert!(model.reasoning.may_reason());
+        assert!(model.model_config().is_err()); // The application must bind its config-owned account root.
+        document["models"]["services"]["deepseek"]["base_url"] = json!("https://example.org/");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["services"]["deepseek"]["base_url"] = json!("");
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
 
     #[test]
     fn openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary() {

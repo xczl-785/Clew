@@ -1,0 +1,423 @@
+use super::*;
+use crate::{
+    Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelCompactor, RepositoryBinding,
+    SessionIdentity, TokenContextPolicy, ToolRegistry, TurnCancellation, TurnError,
+};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+struct Case(PathBuf);
+impl Case {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let root = std::env::temp_dir().join(format!(
+            "siwc-model-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("repository")).unwrap();
+        fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(root.join("repository/README.md"), "evidence\n").unwrap();
+        Self(root)
+    }
+    fn config(&self) -> SiwcModelConfig {
+        let connection = SiwcConnection::test_connection(
+            self.0.join("account"),
+            "registration",
+            "synthetic-access",
+        )
+        .unwrap();
+        SiwcModelConfig::new(
+            "thinking-model".to_owned(),
+            Arc::new(connection),
+            Some("high".to_owned()),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+        )
+        .unwrap()
+    }
+    fn repository(&self) -> RepositoryBinding {
+        RepositoryBinding::new(self.0.join("repository")).unwrap()
+    }
+    fn store(&self) -> JsonlThreadStore {
+        JsonlThreadStore::create(self.0.join("thread.jsonl"), "thread", &self.repository()).unwrap()
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn model(config: SiwcModelConfig, url: String) -> SiwcModel {
+    let mut model = SiwcModel::new(config);
+    model.endpoint = url;
+    model
+}
+fn sse(event: Value) -> String {
+    format!("data: {event}\n\n")
+}
+fn tool_reply() -> Value {
+    json!({"id":"tools","status":"completed","output":[
+        {"type":"reasoning","id":"r1","summary":[],"encrypted_content":"encrypted-one"},
+        {"type":"message","id":"m1","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking","annotations":[]}]},
+        {"type":"function_call","id":"f1","call_id":"a","name":"read_file","namespace":"functions","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"},
+        {"type":"reasoning","id":"r2","summary":[],"encrypted_content":"encrypted-two"},
+        {"type":"function_call","id":"f2","call_id":"b","name":"read_file","namespace":"functions","arguments":"{\"path\":\"README.md\",\"start_line\":1,\"end_line\":1}"}
+    ],"usage":{"input_tokens":100,"output_tokens":10}})
+}
+fn final_reply(id: &str, text: &str) -> Value {
+    json!({"id":id,"status":"completed","output":[{"type":"reasoning","id":format!("{id}-reasoning"),"summary":[],"encrypted_content":format!("{id}-encrypted")},{"type":"message","id":format!("{id}-message"),"role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":text,"annotations":[]}]}]})
+}
+fn terminal(response: Value) -> String {
+    sse(json!({"type":"response.completed","response":response}))
+}
+fn identity(session: &str) -> SessionIdentity {
+    SessionIdentity::new("thread", session).unwrap()
+}
+fn limits() -> AgentLimits {
+    AgentLimits::new(2, 1024 * 1024).unwrap()
+}
+
+#[tokio::test]
+async fn actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire() {
+    let case = Case::new();
+    let config = case.config();
+    let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        terminal(tool_reply()),
+        terminal(final_reply("answer", "done")),
+        terminal(final_reply("next", "followup")),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("first"),
+    )
+    .with_thread_store(case.store())
+    .unwrap();
+    assert_eq!(agent.run_turn("read").await.unwrap().content(), "done");
+    drop(agent);
+    let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    let mut resumed = Agent::with_tool_executor(
+        model(config, url),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("second"),
+    )
+    .with_thread_store(recovered)
+    .unwrap();
+    assert_eq!(
+        resumed.run_turn("next").await.unwrap().content(),
+        "followup"
+    );
+    drop(resumed);
+    let requests = worker.join().unwrap();
+    for (headers, body) in &requests {
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer synthetic-access")
+        );
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["tools"][0]["type"], "namespace");
+        assert_eq!(body["tools"][0]["name"], "functions");
+        for key in [
+            "max_output_tokens",
+            "max_tokens",
+            "temperature",
+            "prompt_cache_retention",
+            "previous_response_id",
+        ] {
+            assert!(body.get(key).is_none());
+        }
+    }
+    assert_eq!(
+        &requests[1].1["input"].as_array().unwrap()[1..6],
+        tool_reply()["output"].as_array().unwrap()
+    );
+    assert_eq!(requests[1].1["input"][6]["call_id"], "a");
+    assert_eq!(requests[1].1["input"][7]["call_id"], "b");
+    assert!(
+        requests[1].1["input"][6]["output"]
+            .as_str()
+            .unwrap()
+            .contains("fn main")
+    );
+    assert!(
+        requests[2].1["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["encrypted_content"] == "answer-encrypted")
+    );
+}
+
+#[tokio::test]
+async fn actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_retry() {
+    for (status, code, fact, retry) in [
+        (
+            429,
+            "subscription_sharing_usage_limit_exceeded",
+            super::super::ModelFailureFacts::SiwcUsageLimitExceeded,
+            false,
+        ),
+        (
+            503,
+            "usage_unavailable",
+            super::super::ModelFailureFacts::SiwcUsageUnavailable,
+            true,
+        ),
+    ] {
+        let case = Case::new();
+        let config = case.config();
+        let (url, worker) = super::super::configured::wire_tests::mock_json(
+            json!({"error":{"code":code,"message":"private-error-body"}}).to_string(),
+            status,
+        );
+        let error = model(config, url)
+            .sample(ModelRequest::new(
+                "instructions".to_owned(),
+                vec![HistoryEntry::UserMessage("question".to_owned())],
+                vec![],
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(error.facts(), Some(fact));
+        assert_eq!(error.is_retryable(), retry);
+        assert!(!format!("{error:?}").contains("private-error-body"));
+        worker.join().unwrap();
+    }
+    for (code, fact, retry) in [
+        (
+            "subscription_sharing_usage_limit_exceeded",
+            super::super::ModelFailureFacts::SiwcUsageLimitExceeded,
+            false,
+        ),
+        (
+            "subscription_sharing_usage_unavailable",
+            super::super::ModelFailureFacts::SiwcUsageUnavailable,
+            true,
+        ),
+    ] {
+        let case = Case::new();
+        let config = case.config();
+        let (url, worker) = super::super::configured::wire_tests::mock(
+            sse(
+                json!({"type":"response.failed","response":{"error":{"code":code,"message":"private"}}}),
+            ),
+            200,
+        );
+        let error = model(config, url)
+            .sample(ModelRequest::new(String::new(), vec![], vec![]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.facts(), Some(fact));
+        assert_eq!(error.is_retryable(), retry);
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn actual_http_summary_starts_new_context_then_continues_original_turn() {
+    let case = Case::new();
+    let config = case.config();
+    let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        terminal(tool_reply()),
+        terminal(final_reply("summary", "local summary")),
+        terminal(final_reply("continued", "done")),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("first"),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_auto_compactor(ModelCompactor::new(model(config, url)), 1)
+    .unwrap();
+    assert_eq!(agent.run_turn("read").await.unwrap().content(), "done");
+    drop(agent);
+    let requests = worker.join().unwrap();
+    assert!(requests[1].1.get("tools").is_none());
+    assert_eq!(
+        &requests[1].1["input"].as_array().unwrap()[1..6],
+        tool_reply()["output"].as_array().unwrap()
+    );
+    assert_eq!(
+        requests[2].1["input"],
+        json!([{"role":"developer","content":"local summary"}])
+    );
+    let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    assert!(matches!(
+        recovered.restored_history().entries()[0],
+        HistoryEntry::CompactionSummary(_)
+    ));
+    let log = fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches("function_call_output").count(), 2);
+    assert!(log.contains("encrypted-one"));
+    assert!(log.contains("\"model_context\":\"new_context\""));
+}
+
+#[tokio::test]
+async fn actual_http_token_threshold_summarizes_and_capacity_rejects_before_network() {
+    let case = Case::new();
+    let config = case.config();
+    let mut tools = tool_reply();
+    tools["usage"]["input_tokens"] = json!(10000);
+    let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        terminal(tools),
+        terminal(final_reply("summary", "local summary")),
+        terminal(final_reply("continued", "done")),
+    ]);
+    let token_limits =
+        limits().with_token_context(TokenContextPolicy::new(20000, 2000, 8000).unwrap());
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        token_limits,
+        identity("token-first"),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_auto_compactor(ModelCompactor::new(model(config.clone(), url)), 1)
+    .unwrap();
+    assert_eq!(agent.run_turn("read").await.unwrap().content(), "done");
+    drop(agent);
+    assert_eq!(worker.join().unwrap().len(), 3);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut agent = Agent::new(
+        model(
+            config,
+            format!("http://{}/v1/responses", listener.local_addr().unwrap()),
+        ),
+        limits().with_token_context(TokenContextPolicy::new(2, 1, 1).unwrap()),
+        identity("tiny-budget"),
+    );
+    assert!(matches!(
+        agent.run_turn("question").await,
+        Err(TurnError::ContextTokenLimitExceeded { .. })
+    ));
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
+async fn actual_http_summary_failure_keeps_native_facts_and_installs_no_checkpoint() {
+    let case = Case::new();
+    let config = case.config();
+    let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+        terminal(tool_reply()),
+        sse(
+            json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}),
+        ),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("first"),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_auto_compactor(ModelCompactor::new(model(config.clone(), url)), 1)
+    .unwrap();
+    assert!(matches!(
+        agent.run_turn("read").await,
+        Err(TurnError::CompactionFailed { .. })
+    ));
+    drop(agent);
+    assert_eq!(worker.join().unwrap().len(), 2);
+    let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    assert!(
+        super::super::replay_responses_history(
+            &config.scope(),
+            recovered.restored_history().entries()
+        )
+        .unwrap()
+        .iter()
+        .any(|item| item["encrypted_content"] == "encrypted-one")
+    );
+    assert!(
+        !fs::read_to_string(case.0.join("thread.jsonl"))
+            .unwrap()
+            .contains("compaction_checkpoint")
+    );
+}
+
+#[tokio::test]
+async fn actual_http_cancel_during_summary_preserves_outputs_without_a_checkpoint() {
+    use std::io::{Read, Write};
+    let case = Case::new();
+    let config = case.config();
+    let cancellation = TurnCancellation::new();
+    let trigger = cancellation.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/responses", listener.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        super::super::configured::wire_tests::serve_response(
+            &listener,
+            terminal(tool_reply()),
+            200,
+            "text/event-stream",
+        );
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 1024];
+        while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = stream.read(&mut buffer).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&buffer[..n]);
+        }
+        let partial = sse(json!({"type":"response.created","response":{"id":"pending-summary"}}));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{partial}", partial.len()+1000).unwrap();
+        stream.flush().unwrap();
+        trigger.cancel();
+    });
+    let mut agent = Agent::with_tool_executor(
+        model(config.clone(), url.clone()),
+        ToolRegistry::new(case.repository()),
+        limits(),
+        identity("first"),
+    )
+    .with_thread_store(case.store())
+    .unwrap()
+    .with_auto_compactor(ModelCompactor::new(model(config.clone(), url)), 1)
+    .unwrap();
+    assert!(matches!(
+        agent
+            .run_turn_with_cancellation("read", &cancellation)
+            .await,
+        Err(TurnError::Cancelled)
+    ));
+    drop(agent);
+    worker.join().unwrap();
+    let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    assert!(
+        super::super::replay_responses_history(
+            &config.scope(),
+            recovered.restored_history().entries()
+        )
+        .unwrap()
+        .iter()
+        .any(|item| item["encrypted_content"] == "encrypted-one")
+    );
+    let log = fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
+    assert_eq!(log.matches("function_call_output").count(), 2);
+    assert!(!log.contains("compaction_checkpoint"));
+}

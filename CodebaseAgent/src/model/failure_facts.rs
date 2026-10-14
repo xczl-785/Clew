@@ -1,6 +1,9 @@
 /// Safe facts extracted by transports, without response bodies or request URLs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFailureFacts {
+    SiwcAuthorizationHttpStatus(u16),
+    SiwcUsageLimitExceeded,
+    SiwcUsageUnavailable,
     HttpStatus(u16),
     Transport(ModelTransportKind),
 }

@@ -11,7 +11,7 @@
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
 - SDK专项实际经锁定第三方Rust SDK genai厂商适配器，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定厂商端点或代理。地址覆盖仍经所选SDK，不改变接入类型。无认证、任意服务参数和与厂商不匹配的协议明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；完整JSON的成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
-- OpenAI已核对的无思考精确模型`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数，其他ID显式发送`reasoning.effort=none`；未知模型标未确认，不保证接受该参数，拒绝后不隐式改为服务默认思考。开启Responses思考及其加密状态续接须另行启动。输出预算作为`max_output_tokens`发送，不改变本地预留语义。
+- OpenAI已核对的无思考精确模型`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数，其他ID显式发送`reasoning.effort=none`；未知模型标未确认，不保证接受该参数，拒绝后不隐式改为服务默认思考。普通API SDK的Responses思考仍须另行扩展；SIWC账号路径独立支持原生状态。输出预算作为`max_output_tokens`发送，不改变本地预留语义。
 - 默认profile与`--profile`决定启动选择。无有效默认时托管TUI进入选择/修复，非交互入口明确要求默认或profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
 - 主模型和自动压缩默认使用同一已解析profile与接入类型，但分别持有请求实例。模型容量以客户端配置和服务实际窗口一致为条件，估算不冒充精确tokenizer。
@@ -19,7 +19,7 @@
 ## Chat思考控制与能力来源
 
 - profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
-- SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。Responses开启继续明确拒绝。
+- SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。普通API/Custom的Responses开启继续明确拒绝；SIWC另按下文原生状态边界运行。
 - 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
 - 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
 - 含推理状态的同Thread恢复/回切必须通过方言准入。需要回传而历史缺失时不补造空串；拒绝应用保持旧冻结选择，并提示新会话后重新应用。未经实现的方言或Responses不能隐式丢掉推理状态继续请求。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
@@ -125,3 +125,28 @@
 - 当前支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 
 协议选择不自动探测或回退；其他协议与reasoning状态需独立实施和验证。
+
+## Responses有序状态基础
+
+显式`accept_responses_reply`与`replay_responses_history`拥有原生状态准入，由SIWC生产适配器复用。普通Chat、自定义Responses-Off与OpenAI API SDK仍按上述能力范围运行；发现新的Responses附属状态须在请求前拒绝，不能忽略后发送。
+
+- 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，空最终正文拒绝。
+- 回放匹配连接、端点及精确模型作用域，Chat文字reasoning不能冒充Responses状态；需要原生状态的工具批次缺失时拒绝，不补造。领域CallId及实际Output配对并各自唯一，同批ProviderCallId唯一；不擅自假设ProviderCallId跨Step/Session唯一。
+- 回放不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链。旧记录是否兼容须明确准入，不能靠丢弃字段继续。
+- 规范字节门禁含原状态；token估算不把密文字节解释为实际推理token。SIWC沿用Provider usage锚点及保守的本地估算，线上计量与实际账号资格仍由人工验证。
+
+## ChatGPT账号接入（SIWC）
+
+所有生产HTTP客户端复用`http_client_builder`：Windows手动系统代理支持单一地址及按HTTP/HTTPS分配的格式，显式`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`优先；标准`NO_PROXY`生效，系统`ProxyOverride`仅作用于系统代理路由。本地模型继续显式直连。授权准备、目录、推理和连接测试遵循同一设置，不硬编码机器端口或改写系统代理配置。
+
+- `chatgpt_siwc`是独立接入方式，认证配置只保存`siwc_account.registration`；不把OAuth令牌作为API key或写入配置。账号数据位于所选配置旁`<配置文件>.siwc/`，Windows DPAPI加密记录；不提供明文降级。账号注册与模型设置分别由授权模块和应用管理层拥有，登录认证成功不等于旧配置版本可接纳绑定，也不自动选用或设为默认。
+- 每个注册保留稳定host ID、已签发client ID及经OIDC验签的账号身份。授权回调核对state/PKCE，交换后验证签名、issuer、audience、nonce与有效期；重登不能替换注册绑定的账号。仅身份授权与可使用共享额度分开表达。登录、取消、重登、断开、Manage usage在空闲管理页进行。
+- 初次登录失败/取消的尝试记录保留生命周期代数，但只有已签发client且身份已验证的注册才进入可选账号列表；已断开和仅身份授权的真实注册仍可重登。编号与账号身份明确区分。授权HTTP拒绝保留状态码，不把打开浏览器之前的网络/代理失败笼统称为账号不可用。
+- 每次目录/模型请求从同一账号连接取得有效令牌。跨进程锁串行轮换并原子保存；取消请求等待不取消已经进行的轮换保存，网络或保存结果不确定时暂停旧refresh token使用。断开先清本地令牌、推进生命周期，再有限尝试远端撤销；未确认远端撤销时明确提示用户去Manage usage。会话冻结注册、模型与策略，令牌轮换不改变缓存或历史身份。
+- 目录读取账号实际`models`，只列`visibility=list`，保留服务顺序，以`display_name`展示、`slug`请求。不根据Pro套餐或静态模型名增加成员；实际档位优先，缺失时只保留服务默认和未知标识，不制造关闭思考开关。新profile采用Responses/ServiceDefault，既有预算和当前选择不自动迁移。
+- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。终态与流中间状态必须一致，只有完成回复可接受；不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
+- 共享额度已用尽是稳定失败并提供Manage usage，不按一般429自动重试；额度服务暂不可用可按现有有界策略重试。只投影安全错误事实，不透传服务正文、令牌或授权URL到日志。
+- 本地压缩读取完整合法History并生成摘要，在工具结果已收口后提交显式新上下文checkpoint，在原Turn继续；旧事实不删除、工具不重放。远端原生压缩属于Deferred，不是本轮前置；持久边界归[PERSISTENCE_CONTRACT](PERSISTENCE_CONTRACT.md)。真实OAuth、账号目录及模型体验由操作者验收。
+
+状态接受、持久及恢复归[持久恢复契约](PERSISTENCE_CONTRACT.md)。

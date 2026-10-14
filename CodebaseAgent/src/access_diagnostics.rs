@@ -8,6 +8,7 @@ pub(crate) enum AccessContext {
     #[default]
     Generic,
     Openai,
+    Siwc,
     Deepseek,
     MimoApi,
     MimoTokenPlan,
@@ -15,6 +16,9 @@ pub(crate) enum AccessContext {
 
 impl AccessContext {
     pub(crate) fn new(backend: ServiceBackend, endpoint: &str) -> Self {
+        if backend == ServiceBackend::ChatgptSiwc {
+            return Self::Siwc;
+        }
         let Some(provider) = backend.provider() else {
             return Self::Generic;
         };
@@ -39,6 +43,7 @@ impl AccessContext {
             ServiceBackend::MimoApiSdk => Self::MimoApi,
             ServiceBackend::MimoTokenPlanSdk => Self::MimoTokenPlan,
             ServiceBackend::Custom => Self::Generic,
+            ServiceBackend::ChatgptSiwc => Self::Siwc,
         }
     }
     pub(crate) fn from_model(model: &ResolvedModel) -> Self {
@@ -65,8 +70,14 @@ pub(crate) fn format_failure(
         Operation::Catalog => "模型目录获取",
     };
     let explanation = match facts {
+        Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => format!("ChatGPT授权服务请求返回HTTP {status}；请检查网络代理和访问限制，必要时在 /configure 重新登录"),
+        Some(ModelFailureFacts::SiwcUsageLimitExceeded) => "ChatGPT共享额度已达上限；Manage usage：https://chatgpt.com/settings/usage".to_owned(),
+        Some(ModelFailureFacts::SiwcUsageUnavailable) => "ChatGPT共享额度服务暂时不可用；稍后重试或查看 Manage usage：https://chatgpt.com/settings/usage".to_owned(),
         Some(ModelFailureFacts::HttpStatus(status)) => {
             let reason = match (context, status) {
+                (AccessContext::Siwc, 401) => "ChatGPT账号授权已失效；请在 /configure 重新登录",
+                (AccessContext::Siwc, 403) => "ChatGPT账号或共享额度权限不足；在 /configure 管理账号和 Manage usage",
+                (AccessContext::Siwc, 429) => "ChatGPT请求频率或共享额度受限；查看 Manage usage：https://chatgpt.com/settings/usage",
                 (
                     AccessContext::Deepseek | AccessContext::MimoApi | AccessContext::MimoTokenPlan,
                     402,
@@ -103,6 +114,7 @@ pub(crate) fn format_failure(
             ModelTransportKind::Request => "请求传输失败；请检查接入地址与网络配置".to_owned(),
             ModelTransportKind::Other => "网络传输失败；请检查网络与服务状态".to_owned(),
         },
+        None if context == AccessContext::Siwc && kind == ModelErrorKind::Authentication => "ChatGPT账号需要登录或开放共享额度；请在 /configure 管理账号".to_owned(),
         None => match kind {
             ModelErrorKind::Authentication => "认证失败；请在 /configure 核对密钥与接入地址",
             ModelErrorKind::RateLimited => "请求受限；请检查请求频率与服务限额",

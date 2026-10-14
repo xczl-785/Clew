@@ -148,6 +148,7 @@ impl ModelMemory {
             endpoint: model.endpoint().to_owned(),
             auth_source: service.auth.clone(),
             auth: auth.clone(),
+            accounts_root: None,
         };
         let scope = self.catalog_scope(source, &model.service_id, &catalog);
         let identity = serde_json::json!([

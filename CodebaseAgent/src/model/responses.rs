@@ -147,25 +147,75 @@ struct PartialItem {
     done_arguments: Option<String>,
     text: BTreeMap<u64, String>,
     done_text: BTreeMap<u64, String>,
+    item_id: Option<String>,
+    summary: BTreeMap<u64, String>,
+    done_summary: BTreeMap<u64, String>,
+    reasoning: BTreeMap<u64, String>,
+    done_reasoning: BTreeMap<u64, String>,
 }
 
 #[derive(Default)]
-struct ResponseTurn {
+pub(super) struct ResponseTurn {
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
+    native_scope: Option<crate::ResponsesReplayScope>,
 }
 
 impl ResponseTurn {
-    fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
-        let event: Value = serde_json::from_str(data)
-            .map_err(|error| invalid(format!("invalid Responses event JSON: {error}")))?;
+    pub(super) fn native(scope: crate::ResponsesReplayScope) -> Self {
+        Self {
+            native_scope: Some(scope),
+            ..Self::default()
+        }
+    }
+    fn check_type(&self, item: &Value) -> Result<(), ModelError> {
+        if self.native_scope.is_some() {
+            if !matches!(
+                item["type"].as_str(),
+                Some("reasoning" | "message" | "function_call")
+            ) {
+                return Err(invalid("unsupported SIWC output item"));
+            }
+            Ok(())
+        } else {
+            validate_item_type(item).map(|_| ())
+        }
+    }
+    pub(super) fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
+        let event: Value = serde_json::from_str(data).map_err(|error| {
+            if self.native_scope.is_some() {
+                invalid("invalid SIWC Responses event JSON")
+            } else {
+                invalid(format!("invalid Responses event JSON: {error}"))
+            }
+        })?;
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
-        if kind.starts_with("response.reasoning") {
+        if kind.starts_with("response.reasoning") && self.native_scope.is_none() {
             return Err(invalid(
                 "reasoning state is unsupported; use a non-thinking model",
             ));
+        }
+        if self.native_scope.is_some() && event.get("output_index").is_some() {
+            let target = self
+                .items
+                .entry(index(&event, "output_index")?)
+                .or_default();
+            let id = event
+                .get("item_id")
+                .or_else(|| event.get("item").and_then(|v| v.get("id")))
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| invalid("SIWC event lacks output item identity"))?;
+            if target
+                .item_id
+                .as_deref()
+                .is_some_and(|previous| previous != id)
+            {
+                return Err(invalid("SIWC stream changed output item identity"));
+            }
+            target.item_id = Some(id.to_owned());
         }
         match kind {
             "response.created" | "response.in_progress" => {
@@ -176,7 +226,7 @@ impl ResponseTurn {
             "response.output_item.added" => {
                 let index = index(&event, "output_index")?;
                 let item = &event["item"];
-                validate_item_type(item)?;
+                self.check_type(item)?;
                 let target = self.items.entry(index).or_default();
                 if target.item.is_some() {
                     return Err(invalid("duplicate output_item.added index"));
@@ -184,7 +234,7 @@ impl ResponseTurn {
                 target.item = Some(item.clone());
             }
             "response.output_item.done" => {
-                validate_item_type(&event["item"])?;
+                self.check_type(&event["item"])?;
                 let target = self
                     .items
                     .entry(index(&event, "output_index")?)
@@ -254,6 +304,73 @@ impl ResponseTurn {
                     return Err(invalid("duplicate output text done"));
                 }
             }
+            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta"
+                if self.native_scope.is_some() =>
+            {
+                let target = self
+                    .items
+                    .entry(index(&event, "output_index")?)
+                    .or_default();
+                let (map, key) = if kind == "response.reasoning_summary_text.delta" {
+                    (&mut target.summary, "summary_index")
+                } else {
+                    (&mut target.reasoning, "content_index")
+                };
+                map.entry(index(&event, key)?).or_default().push_str(
+                    event["delta"]
+                        .as_str()
+                        .ok_or_else(|| invalid("invalid SIWC reasoning delta"))?,
+                );
+            }
+            "response.reasoning_summary_text.done" | "response.reasoning_text.done"
+                if self.native_scope.is_some() =>
+            {
+                let target = self
+                    .items
+                    .entry(index(&event, "output_index")?)
+                    .or_default();
+                let (map, key) = if kind == "response.reasoning_summary_text.done" {
+                    (&mut target.done_summary, "summary_index")
+                } else {
+                    (&mut target.done_reasoning, "content_index")
+                };
+                if map
+                    .insert(
+                        index(&event, key)?,
+                        event["text"]
+                            .as_str()
+                            .ok_or_else(|| invalid("invalid SIWC finalized reasoning"))?
+                            .to_owned(),
+                    )
+                    .is_some()
+                {
+                    return Err(invalid("duplicate SIWC reasoning finalization"));
+                }
+            }
+            "response.reasoning_summary_part.added" | "response.reasoning_summary_part.done"
+                if self.native_scope.is_some() =>
+            {
+                let part = &event["part"];
+                if part["type"] != "summary_text" || !part["text"].is_string() {
+                    return Err(invalid("unsupported SIWC summary part"));
+                }
+                if kind.ends_with(".done") {
+                    let target = self
+                        .items
+                        .entry(index(&event, "output_index")?)
+                        .or_default();
+                    let key = index(&event, "summary_index")?;
+                    let text = part["text"].as_str().unwrap();
+                    if target
+                        .done_summary
+                        .get(&key)
+                        .is_some_and(|previous| previous != text)
+                    {
+                        return Err(invalid("contradictory SIWC summary finalization"));
+                    }
+                    target.done_summary.insert(key, text.to_owned());
+                }
+            }
             "response.completed" => {
                 let response = &event["response"];
                 if response["status"].as_str() != Some("completed") {
@@ -267,11 +384,45 @@ impl ResponseTurn {
                 return self.complete(response).map(Some);
             }
             "response.failed" | "response.incomplete" | "error" => {
+                if self.native_scope.is_some()
+                    && let Some(error) = super::siwc::structured_failure(&event)
+                {
+                    return Err(error);
+                }
                 return Err(invalid(format!("model service returned {kind}")));
             }
             // These carry duplicate presentation/status metadata, not model history.
-            "response.content_part.added" | "response.content_part.done" => {}
-            _ => return Err(invalid(format!("unsupported Responses event: {kind}"))),
+            "response.content_part.added" | "response.content_part.done" => {
+                if self.native_scope.is_some() {
+                    let part = &event["part"];
+                    if part["type"] != "output_text" || !part["text"].is_string() {
+                        return Err(invalid("unsupported SIWC content part"));
+                    }
+                    if kind.ends_with(".done") {
+                        let target = self
+                            .items
+                            .entry(index(&event, "output_index")?)
+                            .or_default();
+                        let key = index(&event, "content_index")?;
+                        let text = part["text"].as_str().unwrap();
+                        if target
+                            .done_text
+                            .get(&key)
+                            .is_some_and(|previous| previous != text)
+                        {
+                            return Err(invalid("contradictory SIWC text finalization"));
+                        }
+                        target.done_text.insert(key, text.to_owned());
+                    }
+                }
+            }
+            _ => {
+                return Err(if self.native_scope.is_some() {
+                    invalid("unsupported SIWC Responses event")
+                } else {
+                    invalid(format!("unsupported Responses event: {kind}"))
+                });
+            }
         }
         Ok(None)
     }
@@ -288,7 +439,7 @@ impl ResponseTurn {
         Ok(())
     }
 
-    fn complete(&self, response: &Value) -> Result<ModelSample, ModelError> {
+    pub(super) fn complete(&self, response: &Value) -> Result<ModelSample, ModelError> {
         let output = response["output"]
             .as_array()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
@@ -297,8 +448,24 @@ impl ResponseTurn {
                 .ok()
                 .and_then(|index| output.get(index))
                 .ok_or_else(|| invalid("streamed output item is missing from completed output"))?;
+            if self.native_scope.is_some()
+                && partial
+                    .item_id
+                    .as_deref()
+                    .is_some_and(|id| item["id"] != id)
+            {
+                return Err(invalid("completed SIWC item changed identity"));
+            }
             if let Some(added) = &partial.item {
-                for key in ["type", "id", "call_id", "name"] {
+                for key in [
+                    "type",
+                    "id",
+                    "call_id",
+                    "name",
+                    "namespace",
+                    "role",
+                    "phase",
+                ] {
                     if added
                         .get(key)
                         .is_some_and(|value| !value.is_null() && item.get(key) != Some(value))
@@ -308,6 +475,11 @@ impl ResponseTurn {
                 }
             }
             if let Some(done) = &partial.done {
+                if self.native_scope.is_some() && done != item {
+                    return Err(invalid(
+                        "completed SIWC output changed finalized native item",
+                    ));
+                }
                 for key in [
                     "type",
                     "id",
@@ -368,6 +540,60 @@ impl ResponseTurn {
                     return Err(invalid("completed text contradicts output_text.done"));
                 }
             }
+            if self.native_scope.is_some() {
+                for (field, kind, prefix, done) in [
+                    (
+                        "summary",
+                        "summary_text",
+                        &partial.summary,
+                        &partial.done_summary,
+                    ),
+                    (
+                        "content",
+                        "reasoning_text",
+                        &partial.reasoning,
+                        &partial.done_reasoning,
+                    ),
+                ] {
+                    for (index, text) in prefix {
+                        let part = usize::try_from(*index)
+                            .ok()
+                            .and_then(|i| item[field].get(i));
+                        if !part.is_some_and(|part| {
+                            part["type"] == kind
+                                && part["text"]
+                                    .as_str()
+                                    .is_some_and(|full| full.starts_with(text))
+                        }) {
+                            return Err(invalid(
+                                "completed SIWC reasoning contradicts streamed prefix",
+                            ));
+                        }
+                    }
+                    for (index, text) in done {
+                        let part = usize::try_from(*index)
+                            .ok()
+                            .and_then(|i| item[field].get(i));
+                        if !part.is_some_and(|part| {
+                            part["type"] == kind && part["text"].as_str() == Some(text)
+                        }) {
+                            return Err(invalid(
+                                "completed SIWC reasoning contradicts finalized text",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(scope) = &self.native_scope {
+            let reply = super::accept_responses_reply(scope.clone(), response.clone())?;
+            let usage = response.get("usage").and_then(|usage| {
+                Some(TokenUsage::new(
+                    usage["input_tokens"].as_u64()?,
+                    usage["output_tokens"].as_u64().unwrap_or(0),
+                ))
+            });
+            return Ok(ModelSample::new(reply, usage));
         }
         let mut text = String::new();
         let mut calls = Vec::new();
@@ -424,6 +650,7 @@ impl ResponseTurn {
             assistant_state: crate::AssistantState {
                 reasoning: None,
                 text: assistant_text,
+                responses: None,
             },
             text,
             tool_calls: calls,

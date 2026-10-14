@@ -334,6 +334,7 @@ impl StreamTurn {
         let assistant_state = crate::AssistantState {
             reasoning,
             text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
+            responses: None,
         };
         options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
         map_provider_turn(ProviderTurn {

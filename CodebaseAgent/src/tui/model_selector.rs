@@ -113,7 +113,18 @@ impl Selector {
             })
             .collect::<Vec<_>>();
         rows.sort_by(|a, b| {
-            (&a.service_label, &a.service_id, &a.id).cmp(&(&b.service_label, &b.service_id, &b.id))
+            (
+                &a.service_label,
+                &a.service_id,
+                a.directory_order.unwrap_or(usize::MAX),
+                &a.id,
+            )
+                .cmp(&(
+                    &b.service_label,
+                    &b.service_id,
+                    b.directory_order.unwrap_or(usize::MAX),
+                    &b.id,
+                ))
         });
         rows
     }
@@ -429,6 +440,18 @@ impl Selector {
             }
             return Action::Continue;
         }
+        if key.code == KeyCode::Char('u')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && self
+                .view
+                .rows
+                .iter()
+                .any(|row| Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan)
+        {
+            return Action::Command(crate::model_management::Command::Siwc(
+                crate::siwc_management::AccountCommand::ManageUsage,
+            ));
+        }
         match &mut self.page {
             Page::Thinking {
                 choice,
@@ -515,18 +538,31 @@ impl Selector {
                     };
                     let capability = self.view.capabilities.get(&row.id);
                     if row.reasoning_available {
-                        let mut options = vec![
-                            ReasoningPolicy::Off,
-                            ReasoningPolicy::ServiceDefault,
-                            ReasoningPolicy::Enabled { effort: None },
-                        ];
+                        let mut options = if row.uses_chatgpt_plan {
+                            vec![ReasoningPolicy::ServiceDefault]
+                        } else {
+                            vec![
+                                ReasoningPolicy::Off,
+                                ReasoningPolicy::ServiceDefault,
+                                ReasoningPolicy::Enabled { effort: None },
+                            ]
+                        };
                         if let Some(capability) = capability {
+                            if row.uses_chatgpt_plan
+                                && capability.levels.iter().any(|level| level == "none")
+                            {
+                                options.insert(0, ReasoningPolicy::Off);
+                            }
                             options.extend(
                                 capability
                                     .levels
                                     .iter()
                                     .filter(|level| {
-                                        matches!(level.as_str(), "low" | "high" | "max")
+                                        if row.uses_chatgpt_plan {
+                                            level.as_str() != "none"
+                                        } else {
+                                            matches!(level.as_str(), "low" | "high" | "max")
+                                        }
                                     })
                                     .map(|level| ReasoningPolicy::Enabled {
                                         effort: Some(level.clone()),
@@ -553,7 +589,11 @@ impl Selector {
                         };
                     } else {
                         return Action::Use(ModelChoice {
-                            reasoning: ReasoningPolicy::Off,
+                            reasoning: if row.uses_chatgpt_plan {
+                                ReasoningPolicy::ServiceDefault
+                            } else {
+                                ReasoningPolicy::Off
+                            },
                             ..choice
                         });
                     }
@@ -631,7 +671,7 @@ impl Selector {
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
                     targets.push(Some(target));
-                    items.push(ListItem::new(format!("{} {}{}", if row.current { "✓" } else { " " }, row.label, if row.metadata.refusal_for(&row.protocol).is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
+                    items.push(ListItem::new(format!("{} {}{}{}", if row.current { "✓" } else { " " }, row.label, if row.uses_chatgpt_plan { " [使用ChatGPT计划]" } else { "" }, if row.metadata.refusal_for(&row.protocol).is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
                 }
                 if items.is_empty() { items.push(ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED))); }
                 self.list.select(selected);
@@ -644,7 +684,7 @@ impl Selector {
                 let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(if footer_height < 4 { field_notice.as_deref() } else { None }).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
                 let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints = if self.refresh_target().is_some() { "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
+                let hints = if self.view.rows.iter().any(|row| Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan) { "↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回" } else if self.refresh_target().is_some() { "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
                 let footer_text = if footer_height >= 5 { format!("{detail}\n{notice}\n{}\n{}\n{hints}", super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width), super::truncate_columns(field_notice.as_deref().unwrap_or(""), area.width)) } else if footer_height >= 4 { format!("{detail}\n{notice}\n{}\n{hints}", super::truncate_columns(evidence_line.unwrap_or(""), area.width)) } else if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
                 frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
             }
@@ -762,6 +802,73 @@ fn policy_label(policy: &ReasoningPolicy) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn siwc_thinking_uses_actual_efforts_and_never_invents_off() {
+        for levels in [vec!["low", "medium", "high", "xhigh"], vec!["none", "high"]] {
+            let mut view = view();
+            let row = &mut view.rows[0];
+            row.uses_chatgpt_plan = true;
+            row.reasoning_available = true;
+            row.working_reasoning = ReasoningPolicy::ServiceDefault;
+            let id = row.id.clone();
+            view.capabilities.insert(
+                id.clone(),
+                crate::model_capabilities::CapabilityView {
+                    available: true,
+                    levels: levels.iter().map(|level| level.to_string()).collect(),
+                    default_level: Some("high".to_owned()),
+                    source: "当前账号目录".to_owned(),
+                    note: None,
+                },
+            );
+            let mut selector = Selector::new(view);
+            selector.selected_id = Some(id);
+            assert!(matches!(
+                selector.key(key(KeyCode::Enter)),
+                Action::Continue
+            ));
+            let Page::Thinking { options, .. } = &selector.page else {
+                panic!("thinking selection")
+            };
+            assert_eq!(
+                options.contains(&ReasoningPolicy::Off),
+                levels.contains(&"none")
+            );
+            for level in levels.iter().filter(|level| **level != "none") {
+                assert!(options.contains(&ReasoningPolicy::Enabled {
+                    effort: Some(level.to_string())
+                }));
+            }
+        }
+        let mut view = view();
+        let row = &mut view.rows[0];
+        row.uses_chatgpt_plan = true;
+        row.reasoning_available = false;
+        let id = row.id.clone();
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some(id);
+        assert!(matches!(
+            selector.key(key(KeyCode::Enter)),
+            Action::Use(ModelChoice {
+                reasoning: ReasoningPolicy::ServiceDefault,
+                ..
+            })
+        ));
+    }
+    #[test]
+    fn siwc_models_keep_directory_order_inside_the_connection_group() {
+        let mut view = view();
+        let count = view.rows.len();
+        for (index, row) in view.rows.iter_mut().enumerate() {
+            row.service_id = "same-registration".to_owned();
+            row.service_label = "ChatGPT".to_owned();
+            row.uses_chatgpt_plan = true;
+            row.directory_order = Some(count - index);
+        }
+        let expected = view.rows.last().unwrap().id.clone();
+        let selector = Selector::new(view);
+        assert_eq!(selector.filtered()[0].id, expected);
+    }
     #[test]
     fn missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added() {
         let mut view = view();

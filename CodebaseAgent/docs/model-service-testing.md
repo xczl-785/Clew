@@ -16,6 +16,23 @@
 
 配置反馈检查：在独立测试配置触发外部版本冲突，表单应保留输入并提示Ctrl+R；文件页冲突提示r。真正共享修改列受影响模型总数和各项，PgUp/PgDn或反馈区滚轮可滚到底，不改变字段焦点。收到影响提示后编辑字段或协议，再次保存应重新提示，未修改时再次保存才提交；导航、滚动、无变化或被拒绝输入不撤销确认。同一草稿保存失败后可重试；外部配置新增受影响模型后旧表单仍拒绝保存，Ctrl+R重载后重新提示新影响范围。保存失败优先于旧测试结果，实际修改后仍排除旧revision。缺失/损坏备份提示备份不可用；凭据写入、配置写入和清理失败通过fake存储回归验证，不故意破坏真实凭据或用户配置。SDK资料刷新检查见下文。
 
+## ChatGPT账号（SIWC）接入
+
+本轮交付采用账号登录和本地摘要。建议先用小测试仓库验证；不需要填写API key。
+
+1. 从工程目录运行 `cargo run --offline -- --repo .\tests\fixtures\repositories\rust-sample`，或启动已构建的`target\debug\codebase-agent.exe`并传同样的`--repo`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
+2. 打开`/configure`，搜索ChatGPT，选择`ChatGPT账号(SIWC)`，按`Continue with ChatGPT`。在浏览器完成登录和额度共享授权，返回程序。没有自动打开浏览器时使用页面的重新打开动作。取消后可重试；不会占用或终止其他进程的回调监听。
+3. 核对状态：仅身份登录应提示尚未开放共享额度；可用时确认首次ChatGPT计划提示。登录只添加接入，保持原当前模型和默认。后台读取目录后，用F4选择实际提供的模型和思考档位；没有none的模型不出现关闭选项，未知档位保留服务默认。
+4. 新建测试会话，提问“请读取src/main.rs，解释程序入口并给出行号”，检查工具活动、真实文件结果和最终回答。再追问一次，退出重开后通过`/sessions`恢复该会话继续问；不应重新执行旧工具或丢掉上下文。
+5. 用同一模型切换有效思考档位继续；切换账号或不兼容模型时须显式新会话，不能丢原状态续问。空闲后在`/configure`断开，原记录和默认仍保留，下一请求应要求登录。重新登录同一注册后可恢复；Manage usage打开ChatGPT共享额度设置。
+6. 若要验证压缩，独立启动增加`--debug-compact`，提出需要多次读取文件的任务，观察摘要后继续和重开后的上下文。摘要建立新的模型上下文；远端压缩本轮未实现。真实共享额度到限无需人为制造，若出现，应得到Manage usage提示。
+
+账号保护目录为`<配置文件>.siwc/`，令牌不进入配置、研究Thread或模型缓存。离线回归入口：`cargo test --offline --lib siwc`、`cargo test --offline --bin codebase-agent siwc`及`cargo test --offline --test responses_state`。这些测试采用虚构账号、真实本地HTTP/SSE、loopback和系统保护存储，不代表真实账号与网络体验已验收。
+
+协议参照：[账号登录](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)、[模型及推理](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)。
+
+代理检查：系统代理支持HTTP/HTTPS分别指定；显式环境代理配置优先，`NO_PROXY`和系统绕过各按来源生效，本地服务仍直连。不需要填写或硬编码本机代理端口。浏览器未打开时，先看授权准备的HTTP状态提示；可显式运行`cargo run --offline --example siwc_discovery_check`，只访问公开授权服务资料，不读取账号凭据、不登录或调用模型。HTTP200/JSON只证明授权准备网络通，不代替登录和共享额度权限验收。失败登录不再显示随机空连接。
+
 ## OpenAI普通API接入
 
 1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。

@@ -1,0 +1,385 @@
+//! SIWC Responses adapter. Agent remains the sole owner of retries and tool execution.
+use super::{
+    Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ModelSample,
+};
+use crate::ResponsesReplayScope;
+use crate::siwc_auth::{AuthErrorKind, SiwcConnection};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+
+pub const SIWC_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
+
+#[derive(Clone)]
+pub struct SiwcModelConfig {
+    model: String,
+    connection: Arc<SiwcConnection>,
+    reasoning_effort: Option<String>,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+}
+impl std::fmt::Debug for SiwcModelConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiwcModelConfig")
+            .field("model", &self.model)
+            .field("scope_id", &self.connection.scope_id())
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("read_timeout", &self.read_timeout)
+            .finish()
+    }
+}
+impl PartialEq for SiwcModelConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.model == other.model
+            && self.connection.scope_id() == other.connection.scope_id()
+            && self.reasoning_effort == other.reasoning_effort
+            && self.connect_timeout == other.connect_timeout
+            && self.read_timeout == other.read_timeout
+    }
+}
+impl Eq for SiwcModelConfig {}
+impl SiwcModelConfig {
+    pub fn new(
+        model: String,
+        connection: Arc<SiwcConnection>,
+        reasoning_effort: Option<String>,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+    ) -> Result<Self, &'static str> {
+        if model.trim().is_empty() {
+            return Err("SIWC model identity is empty");
+        }
+        if connect_timeout.is_zero() || read_timeout.is_zero() {
+            return Err("SIWC timeouts must be positive");
+        }
+        if reasoning_effort.as_deref().is_some_and(|effort| {
+            effort.is_empty()
+                || effort.len() > 32
+                || !effort
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        }) {
+            return Err("invalid SIWC reasoning effort identifier");
+        }
+        Ok(Self {
+            model,
+            connection,
+            reasoning_effort,
+            connect_timeout,
+            read_timeout,
+        })
+    }
+    pub fn model_name(&self) -> &str {
+        &self.model
+    }
+    pub fn reasoning_effort(&self) -> Option<&str> {
+        self.reasoning_effort.as_deref()
+    }
+    pub fn scope(&self) -> ResponsesReplayScope {
+        ResponsesReplayScope {
+            connection: self.connection.scope_id().to_owned(),
+            endpoint: SIWC_RESPONSES_ENDPOINT.to_owned(),
+            model: self.model.clone(),
+        }
+    }
+    pub fn validate_history(&self, history: &[crate::HistoryEntry]) -> Result<(), ModelError> {
+        super::replay_responses_history(&self.scope(), history).map(|_| ())
+    }
+}
+
+pub struct SiwcModel {
+    config: SiwcModelConfig,
+    client: reqwest::Client,
+    endpoint: String,
+}
+impl SiwcModel {
+    pub fn new(config: SiwcModelConfig) -> Self {
+        let client = crate::http_client_builder()
+            .connect_timeout(config.connect_timeout)
+            .read_timeout(config.read_timeout)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("validated SIWC transport configuration");
+        Self {
+            config,
+            client,
+            endpoint: SIWC_RESPONSES_ENDPOINT.to_owned(),
+        }
+    }
+}
+impl Model for SiwcModel {
+    async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+        self.sample_with_usage(request)
+            .await
+            .map(|sample| sample.into_parts().0)
+    }
+    async fn sample_with_usage(
+        &mut self,
+        request: ModelRequest,
+    ) -> Result<ModelSample, ModelError> {
+        let body = request_body(&self.config, &request)?;
+        let token = self
+            .config
+            .connection
+            .access_token()
+            .await
+            .map_err(|error| auth_failure(error.kind))?;
+        send_native(
+            &self.client,
+            &self.endpoint,
+            &token,
+            body,
+            self.config.scope(),
+        )
+        .await
+    }
+    fn supports_new_context_compaction(&self) -> bool {
+        true
+    }
+    fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        // Capacity proxy: one unit per byte of the full wire input. This deliberately
+        // counts opaque ciphertext as transport size, never as decoded reasoning tokens.
+        // Agent applies real provider usage anchors and subsequent growth consistently.
+        request_body(&self.config, request)
+            .ok()
+            .and_then(|body| serde_json::to_vec(&body).ok())
+            .and_then(|bytes| u64::try_from(bytes.len()).ok())
+    }
+}
+
+fn auth_failure(kind: AuthErrorKind) -> ModelError {
+    match kind {
+        AuthErrorKind::Network => ModelError::transient(
+            ModelErrorKind::Unavailable,
+            "SIWC authentication transport failed",
+        ),
+        AuthErrorKind::HttpStatus(status) => {
+            let kind = match status {
+                401 | 403 => ModelErrorKind::Authentication,
+                429 => ModelErrorKind::RateLimited,
+                500..=599 => ModelErrorKind::Unavailable,
+                _ => ModelErrorKind::RequestRejected,
+            };
+            let error = if status >= 500 {
+                ModelError::transient(kind, "SIWC authentication service failed")
+            } else {
+                ModelError::new(kind, "SIWC authentication service rejected the request")
+            };
+            error.with_facts(super::ModelFailureFacts::SiwcAuthorizationHttpStatus(
+                status,
+            ))
+        }
+        _ => ModelError::new(
+            ModelErrorKind::Authentication,
+            "SIWC connection requires login or account access",
+        ),
+    }
+}
+
+fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Value, ModelError> {
+    let input = super::replay_responses_history(&config.scope(), request.history())?;
+    let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
+    if let Some(effort) = &config.reasoning_effort {
+        body["reasoning"] = json!({"effort":effort});
+    }
+    if !request.tools().is_empty() {
+        body["tools"] = json!([{"type":"namespace","name":"functions","description":"Read-only repository tools","tools":request.tools().iter().map(|tool| json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"strict":false})).collect::<Vec<_>>()}]);
+    }
+    Ok(body)
+}
+
+async fn send_native(
+    client: &reqwest::Client,
+    endpoint: &str,
+    token: &str,
+    body: Value,
+    scope: ResponsesReplayScope,
+) -> Result<ModelSample, ModelError> {
+    let mut response = client
+        .post(endpoint)
+        .bearer_auth(token)
+        .header("Accept", "text/event-stream")
+        .json(&body)
+        .send()
+        .await
+        .map_err(super::chat_wire::transport_error)?;
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(super::chat_wire::transport_error)?
+        {
+            if bytes.len() + chunk.len() > 64 * 1024 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if let Ok(body) = serde_json::from_slice::<Value>(&bytes)
+            && let Some(error) = structured_failure(&body)
+        {
+            return Err(error);
+        }
+        let kind = match status {
+            401 | 403 => ModelErrorKind::Authentication,
+            429 => ModelErrorKind::RateLimited,
+            400..=499 => ModelErrorKind::RequestRejected,
+            _ => ModelErrorKind::Unavailable,
+        };
+        let diagnostic = format!("SIWC model service returned HTTP {status}");
+        return Err(if status >= 500 {
+            ModelError::transient(kind, diagnostic)
+        } else {
+            ModelError::new(kind, diagnostic)
+        }
+        .with_facts(super::ModelFailureFacts::HttpStatus(status)));
+    }
+    let mut decoder = super::chat_wire::SseDecoder::default();
+    let mut turn = super::responses::ResponseTurn::native(scope);
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(super::chat_wire::transport_error)?
+    {
+        for data in decoder.push(&chunk)? {
+            if let Some(sample) = turn.push(&data)? {
+                return Ok(sample);
+            }
+        }
+    }
+    Err(ModelError::with_reason(
+        ModelErrorKind::InvalidResponse,
+        ModelErrorReason::MissingTerminalEvent,
+        "SIWC stream ended without response.completed",
+    ))
+}
+
+pub(super) fn structured_failure(body: &Value) -> Option<ModelError> {
+    let code = body["error"]["code"]
+        .as_str()
+        .or_else(|| body["response"]["error"]["code"].as_str())
+        .or_else(|| body["code"].as_str())?;
+    match code {
+        "subscription_sharing_usage_limit_exceeded" => Some(
+            ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "SIWC shared usage limit reached; manage shared usage in ChatGPT settings",
+            )
+            .with_facts(super::ModelFailureFacts::SiwcUsageLimitExceeded),
+        ),
+        "subscription_sharing_usage_unavailable" | "usage_unavailable" => Some(
+            ModelError::transient(
+                ModelErrorKind::Unavailable,
+                "SIWC shared usage is temporarily unavailable",
+            )
+            .with_facts(super::ModelFailureFacts::SiwcUsageUnavailable),
+        ),
+        "subscription_sharing_user_not_eligible" | "user_not_eligible" => Some(ModelError::new(
+            ModelErrorKind::RequestRejected,
+            "SIWC account is not eligible for shared model usage",
+        )),
+        "subscription_sharing_unsupported_capability" | "unsupported_capability" => {
+            Some(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "SIWC model does not support the requested capability",
+            ))
+        }
+        "subscription_sharing_route_not_supported" | "route_not_supported" => {
+            Some(ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "SIWC model route is unsupported",
+            ))
+        }
+        "rate_limit_exceeded" => Some(ModelError::new(
+            ModelErrorKind::RateLimited,
+            "SIWC model service rate limit reached",
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn complete_native(response: &serde_json::Value) -> Result<super::ModelSample, super::ModelError> {
+    super::responses::ResponseTurn::native(crate::ResponsesReplayScope {
+        connection: "offline".to_owned(),
+        endpoint: "https://api.openai.com/v1/responses".to_owned(),
+        model: "m".to_owned(),
+    })
+    .complete(response)
+}
+
+#[cfg(test)]
+#[path = "siwc/tests.rs"]
+mod wire_tests;
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    #[test]
+    fn authentication_http_status_keeps_service_failures_distinct_from_login_failures() {
+        for (status, kind, retryable) in [
+            (403, super::ModelErrorKind::Authentication, false),
+            (503, super::ModelErrorKind::Unavailable, true),
+            (429, super::ModelErrorKind::RateLimited, true),
+        ] {
+            let failure = super::auth_failure(super::AuthErrorKind::HttpStatus(status));
+            assert_eq!(failure.kind(), kind);
+            assert_eq!(failure.is_retryable(), retryable);
+            assert_eq!(
+                failure.facts(),
+                Some(super::super::ModelFailureFacts::SiwcAuthorizationHttpStatus(status))
+            );
+        }
+    }
+    #[test]
+    fn thinking_terminal_remains_an_ordered_native_reply() {
+        let response = json!({"id":"r","status":"completed","output":[
+            {"type":"reasoning","id":"reasoning","summary":[],"encrypted_content":"opaque"},
+            {"type":"message","id":"comment","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking","annotations":[]}]},
+            {"type":"function_call","id":"item","call_id":"call","namespace":"functions","name":"read_file","arguments":"{}"}
+        ]});
+        assert!(super::complete_native(&response).is_ok());
+    }
+    #[test]
+    fn native_stream_checks_incremental_identity_phase_reasoning_and_encrypted_done() {
+        let scope = crate::ResponsesReplayScope {
+            connection: "offline".to_owned(),
+            endpoint: super::SIWC_RESPONSES_ENDPOINT.to_owned(),
+            model: "m".to_owned(),
+        };
+        let item = json!({"type":"reasoning","id":"reasoning","summary":[{"type":"summary_text","text":"checking"}],"encrypted_content":"opaque"});
+        let final_item = json!({"type":"message","id":"final","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]});
+        let response = json!({"id":"r","status":"completed","output":[item.clone(), final_item]});
+        let events = [
+            json!({"type":"response.created","response":{"id":"r"}}),
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"reasoning","summary":[]}}),
+            json!({"type":"response.reasoning_summary_text.delta","item_id":"reasoning","output_index":0,"summary_index":0,"delta":"checking"}),
+            json!({"type":"response.reasoning_summary_text.done","item_id":"reasoning","output_index":0,"summary_index":0,"text":"checking"}),
+            json!({"type":"response.output_item.done","output_index":0,"item":item}),
+            json!({"type":"response.completed","response":response}),
+        ];
+        let mut turn = super::super::responses::ResponseTurn::native(scope.clone());
+        for event in &events[..5] {
+            assert!(turn.push(&event.to_string()).unwrap().is_none());
+        }
+        assert!(turn.push(&events[5].to_string()).unwrap().is_some());
+        for mutation in ["identity", "summary", "encrypted", "response_id"] {
+            let mut terminal = response.clone();
+            match mutation {
+                "identity" => terminal["output"][0]["id"] = json!("changed"),
+                "summary" => terminal["output"][0]["summary"][0]["text"] = json!("different"),
+                "encrypted" => terminal["output"][0]["encrypted_content"] = json!("different"),
+                _ => terminal["id"] = json!("changed"),
+            }
+            assert!(
+                turn.push(&json!({"type":"response.completed","response":terminal}).to_string())
+                    .is_err()
+            );
+        }
+        let mut turn = super::super::responses::ResponseTurn::native(scope);
+        let error = turn
+            .push(&json!({"type":"opaque-private-server-error"}).to_string())
+            .unwrap_err();
+        assert!(!format!("{error:?}").contains("opaque-private-server-error"));
+    }
+}

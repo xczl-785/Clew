@@ -35,7 +35,14 @@ pub enum ThreadStoreError {
     ThreadAlreadyActive,
     IncompleteTurn,
     EmptyCompactionSummary,
+    ResponsesCompactionUnsupported,
     InvalidHistory(HistoryError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ModelContextTransition {
+    NewContext,
 }
 
 #[derive(Debug)]
@@ -50,6 +57,7 @@ pub struct JsonlThreadStore {
     recovery_events: Vec<ThreadRecoveryEvent>,
     next_sequence: u64,
     next_call_id: u64,
+    responses_state_seen: bool,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
 }
@@ -215,6 +223,8 @@ pub(crate) enum ThreadEvent {
     CompactionCheckpoint {
         compacted_through_sequence: u64,
         summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_context: Option<ModelContextTransition>,
     },
 }
 
@@ -269,6 +279,7 @@ impl JsonlThreadStore {
             display_history: Vec::new(),
             recovery_events: Vec::new(),
             next_sequence: 1,
+            responses_state_seen: false,
             next_call_id: 1,
             #[cfg(test)]
             successful_appends_before_failure: None,
@@ -321,6 +332,21 @@ impl JsonlThreadStore {
         }
         let (restored_history, next_call_id) = restore_history(&virtual_records[1..])?;
         let display_history = project_display_history(&virtual_records[1..]);
+        let responses_state_seen = virtual_records
+            .iter()
+            .fold(false, |seen, record| match &record.event {
+                ThreadEvent::CompactionCheckpoint {
+                    model_context: Some(ModelContextTransition::NewContext),
+                    ..
+                } => false,
+                ThreadEvent::FunctionCallBatch {
+                    assistant_state, ..
+                }
+                | ThreadEvent::AssistantMessage {
+                    assistant_state, ..
+                } if assistant_state.responses.is_some() => true,
+                _ => seen,
+            });
         let mut store = Self {
             path,
             _lock: lock,
@@ -331,6 +357,7 @@ impl JsonlThreadStore {
             display_history,
             recovery_events,
             next_sequence: records.len() as u64 + 1,
+            responses_state_seen,
             next_call_id,
             #[cfg(test)]
             successful_appends_before_failure: None,
@@ -416,7 +443,37 @@ impl JsonlThreadStore {
         &mut self,
         summary: impl Into<String>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
-        let summary = summary.into();
+        if self.responses_state_seen {
+            return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+        }
+        self.commit_compaction(summary.into(), None)
+    }
+
+    /// Installs a local summary as an explicitly fresh model context. Durable facts remain intact.
+    pub fn compact_new_model_context(
+        &mut self,
+        summary: impl Into<String>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        let bytes = fs::read(&self.path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        let (mut records, valid_length) = parse_records(&bytes)?;
+        if valid_length != bytes.len() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if let Some(repair) = find_incomplete_turn(&records[1..])? {
+            if !repair.unresolved_call_ids.is_empty() {
+                return Err(ThreadStoreError::IncompleteTurn);
+            }
+            extend_with_repair_records(&mut records, &self.thread_id, &repair);
+        }
+        restore_history(&records[1..])?;
+        self.commit_compaction(summary.into(), Some(ModelContextTransition::NewContext))
+    }
+
+    fn commit_compaction(
+        &mut self,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
         if summary.trim().is_empty() {
             return Err(ThreadStoreError::EmptyCompactionSummary);
         }
@@ -425,6 +482,7 @@ impl JsonlThreadStore {
         self.append_recovery(ThreadEvent::CompactionCheckpoint {
             compacted_through_sequence,
             summary: summary.clone(),
+            model_context,
         })?;
         self.restored_history
             .replace_with_compaction_summary(summary.clone());
@@ -499,6 +557,19 @@ impl JsonlThreadStore {
             .sync_data()
             .map_err(|error| ThreadStoreError::Io(error.kind()))?;
         self.next_sequence += 1;
+        if matches!(
+            &record.event,
+            ThreadEvent::CompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
+            }
+        ) {
+            self.responses_state_seen = false;
+        }
+        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } if assistant_state.responses.is_some())
+        {
+            self.responses_state_seen = true;
+        }
         Ok(())
     }
 }
@@ -673,6 +744,7 @@ fn find_incomplete_turn(
             ThreadEvent::CompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
+                ..
             } => {
                 if repair_started {
                     return Err(ThreadStoreError::InvalidRecord);

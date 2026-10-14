@@ -170,7 +170,7 @@ pub struct ConfiguredModel {
 impl ConfiguredModel {
     pub fn new(config: ConfiguredModelConfig) -> Self {
         let url = reqwest::Url::parse(&config.base_url).expect("configuration validates URL");
-        let mut transport = reqwest::Client::builder()
+        let mut transport = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout);
         // Local service traffic must stay local even when the machine uses a cloud proxy.
@@ -239,6 +239,13 @@ impl Model for ConfiguredModel {
     }
 
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        if request.history().iter().any(|entry| {
+            entry
+                .assistant_state()
+                .is_some_and(|state| state.responses.is_some())
+        }) {
+            return None;
+        }
         Some(estimate_request_tokens(request))
     }
 }

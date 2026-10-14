@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+mod responses;
+pub use responses::{ResponsesReplayScope, ResponsesReplyState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,10 +30,18 @@ pub struct AssistantState {
     pub reasoning: Option<ReasoningState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responses: Option<ResponsesReplyState>,
 }
 impl AssistantState {
     pub fn is_empty(&self) -> bool {
-        self.reasoning.is_none() && self.text.is_none()
+        self.reasoning.is_none() && self.text.is_none() && self.responses.is_none()
+    }
+    pub(crate) fn validate_responses_fields(&self) -> Result<(), &'static str> {
+        if self.responses.is_some() && (self.reasoning.is_some() || self.text.is_some()) {
+            return Err("Responses state cannot be mixed with Chat state");
+        }
+        Ok(())
     }
 }
 
@@ -190,6 +200,7 @@ impl HistoryEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryError {
+    InvalidAssistantState,
     EmptyCallBatch,
     DuplicateCall(CallId),
     UnknownCall(CallId),
@@ -253,6 +264,21 @@ impl InMemoryHistory {
     ) -> Result<(), HistoryError> {
         if batch.calls().is_empty() {
             return Err(HistoryError::EmptyCallBatch);
+        }
+        batch
+            .state
+            .validate_responses_fields()
+            .map_err(|_| HistoryError::InvalidAssistantState)?;
+        if let Some(state) = &batch.state.responses {
+            state
+                .validate_calls(batch.calls().iter().map(|call| {
+                    (
+                        call.provider_call_id().as_str(),
+                        call.tool_name(),
+                        call.arguments(),
+                    )
+                }))
+                .map_err(|_| HistoryError::InvalidAssistantState)?;
         }
 
         let mut batch_ids = HashSet::new();

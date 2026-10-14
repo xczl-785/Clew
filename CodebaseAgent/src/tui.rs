@@ -52,6 +52,7 @@ mod modal;
 mod model_management;
 mod model_selector;
 mod provider_configuration;
+mod siwc_configuration;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
@@ -1633,7 +1634,7 @@ impl TuiState {
                 model_management::Action::Continue => UiAction::Continue,
                 model_management::Action::Close => {
                     self.management = None;
-                    UiAction::Continue
+                    UiAction::Management(crate::model_management::Command::CancelActivity)
                 }
                 model_management::Action::Exit => UiAction::Exit,
                 model_management::Action::Command(command) => UiAction::Management(command),
@@ -4583,6 +4584,7 @@ mod tests {
             modal_view(),
         ));
         let management = state.management.as_mut().unwrap();
+        management.paste("OpenAI");
         management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         management.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let mut terminal = Terminal::new(TestBackend::new(40, 20)).unwrap();
