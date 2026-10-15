@@ -113,7 +113,11 @@
 
 ## SDK专项响应
 
+固定接入的失败采样默认追加一条安全诊断到`std::env::temp_dir()/CodebaseAgent/diagnostics/model-failures.jsonl`（Windows通常为`%TEMP%\CodebaseAgent\diagnostics\model-failures.jsonl`）。记录固定provider/protocol、History/Request/Send/Response阶段、时间、错误kind/reason、固定白名单拒绝码及有界安全facts；未知诊断只记`unmapped_diagnostic`，不保存原始错误、请求/响应、模型名、地址、认证、正文或思考。进程内串行追加，写失败不影响原结果；每次失败采样一行，Agent重试可产生多行，不改变Thread事实或重试语义。该观测用于当前故障取证，源码和静态检查不等同实际复现通过。
+
+
 - 所有生产采样统一一次原始SSE请求，完整返回入口委托空正文观察者，Agent、探针与压缩使用相同路径。工程维护固定厂商请求映射、HTTP及错误分类，genai仅保留共享转换类型，不升级依赖或另发请求。Chat每条delta聚合全部工具调用，再经完整批次准入；OpenAI复用公共ResponsesOff Session。正文候选不替代终态权威。
+- Chat增量的`role:null`与缺省role均表示未更新，保留此前观察的assistant角色；不伪造默认角色，完整流必须曾给出合法assistant。空串、非字符串和其他非空角色仍拒绝。
 - 只接受一个完整assistant choice及成功终态；stop对应文本、tool_calls对应非空完整工具批次。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
 - 供应商call_id、usage和完整本地History继续使用统一模型契约；推理、拒绝、签名状态不隐式丢弃。SDK不自行接管Turn重试、取消、工具或持久会话。
 

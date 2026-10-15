@@ -301,9 +301,21 @@ impl StreamTurn {
             .as_object()
             .ok_or_else(|| invalid("SSE choice lacks delta object"))?;
         if self.contract == StreamContract::SdkStrict {
-            if let Some(role) = delta.get("role") {
+            // A null role is an absent delta, not a replacement of the observed role.
+            if let Some(role) = delta.get("role").filter(|role| !role.is_null()) {
                 if role.as_str() != Some("assistant") {
-                    return Err(invalid("SDK response role is not assistant"));
+                    return Err(invalid(match (role, self.role.is_some()) {
+                        (Value::String(text), false) if text.is_empty() => {
+                            "sdk_delta_role_empty_before_assistant"
+                        }
+                        (Value::String(text), true) if text.is_empty() => {
+                            "sdk_delta_role_empty_after_assistant"
+                        }
+                        (Value::String(_), false) => "sdk_delta_role_unexpected_before_assistant",
+                        (Value::String(_), true) => "sdk_delta_role_unexpected_after_assistant",
+                        (_, false) => "sdk_delta_role_non_string_before_assistant",
+                        (_, true) => "sdk_delta_role_non_string_after_assistant",
+                    }));
                 }
                 self.role = Some("assistant".into());
             }
@@ -470,6 +482,63 @@ mod tests {
     use super::SseDecoder;
 
     #[test]
+    fn strict_role_diagnostics_distinguish_shape_and_seen_state() {
+        use super::{StreamContract, StreamTurn, complete_turn};
+        use serde_json::{Value, json};
+        for (role, shape) in [
+            (json!(""), "empty"),
+            (json!(7), "non_string"),
+            (json!("private-role"), "unexpected"),
+        ] {
+            for seen in [false, true] {
+                let mut turn = StreamTurn {
+                    contract: StreamContract::SdkStrict,
+                    ..Default::default()
+                };
+                if seen {
+                    turn.push(&json!({"choices":[{"delta":{"role":"assistant"}}]}).to_string())
+                        .unwrap();
+                }
+                let error = turn
+                    .push(&json!({"choices":[{"delta":{"role":role}}]}).to_string())
+                    .unwrap_err();
+                let diagnostic = error.into_parts().2;
+                assert_eq!(
+                    diagnostic,
+                    format!(
+                        "sdk_delta_role_{shape}_{}",
+                        if seen {
+                            "after_assistant"
+                        } else {
+                            "before_assistant"
+                        }
+                    )
+                );
+                assert!(!diagnostic.contains("private-role"));
+            }
+        }
+        for (message, expected) in [
+            (json!({"content":"answer"}), "sdk_complete_role_missing"),
+            (
+                json!({"role":null,"content":"answer"}),
+                "sdk_complete_role_missing",
+            ),
+            (
+                json!({"role":"private-role","content":"answer"}),
+                "sdk_complete_role_invalid",
+            ),
+        ] {
+            let error = complete_turn(
+                &json!({"choices":[{"message":message,"finish_reason":"stop"}]}),
+                crate::ReasoningDialect::Mimo,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.into_parts().2, expected);
+        }
+    }
+
+    #[test]
     fn sse_decodes_arbitrary_byte_chunks_utf8_crlf_comments_and_multiline_data() {
         let input = ": heartbeat\r\nevent: message\r\ndata: {\r\ndata: \"text\":\"中文\"}\r\n\r\ndata: [DONE]\r\n\r\n".as_bytes();
         for size in 1..=input.len() {
@@ -510,7 +579,11 @@ pub(super) fn complete_turn(
         .as_object()
         .ok_or_else(|| invalid("SDK lacks assistant message"))?;
     if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return Err(invalid("SDK response role is not assistant"));
+        return Err(invalid(if message.get("role").is_none_or(Value::is_null) {
+            "sdk_complete_role_missing"
+        } else {
+            "sdk_complete_role_invalid"
+        }));
     }
     for field in [
         "reasoning",

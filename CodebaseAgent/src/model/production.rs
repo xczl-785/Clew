@@ -592,15 +592,16 @@ mod tests {
             let prefix = sse(
                 json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"preview"}}]}),
             );
-            let suffix = sse(json!({"choices":[{"index":0,"delta":{"tool_calls":[
-                {"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{"}},
-                {"index":1,"id":"b","type":"function","function":{"name":"list_files","arguments":"{"}}
-            ]}}]}))
-                + &sse(
-                    json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
-                )
-                + &sse(json!({"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":11}}))
-                + "data: [DONE]\n\n";
+            let suffix = sse(
+                json!({"choices":[{"index":0,"delta":{"role":null,"tool_calls":[
+                    {"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{"}},
+                    {"index":1,"id":"b","type":"function","function":{"name":"list_files","arguments":"{"}}
+                ]}}]}),
+            ) + &sse(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
+            ) + &sse(
+                json!({"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":11}}),
+            ) + "data: [DONE]\n\n";
             let (url, release, worker) = gated_sse(prefix, suffix);
             let mut observer = Capture {
                 updates: vec![],
@@ -650,6 +651,78 @@ mod tests {
             observer.updates,
             vec![ModelContentUpdate::Snapshot("preview".into())]
         );
+    }
+
+    #[tokio::test]
+    async fn mimo_stream_null_role_preserves_observed_assistant_and_still_requires_it() {
+        let event = |delta: Value, finish: Value| {
+            sse(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
+        };
+        let null_start = event(
+            json!({"role":null,"reasoning_content":"thinking"}),
+            Value::Null,
+        );
+        let assistant = event(json!({"role":"assistant"}), Value::Null);
+        let null_answer = event(
+            json!({"role":null,"content":"answer","reasoning_content":" done"}),
+            json!("stop"),
+        );
+        let cases = [
+            (assistant.clone() + &null_start + &null_answer, None),
+            (null_start.clone() + &assistant + &null_answer, None),
+            (null_start + &null_answer, Some("sdk_complete_role_missing")),
+            (
+                event(
+                    json!({"content":"answer","reasoning_content":"thinking"}),
+                    json!("stop"),
+                ),
+                Some("sdk_complete_role_missing"),
+            ),
+            (
+                assistant.clone() + &event(json!({"role":"user"}), Value::Null) + &null_answer,
+                Some("sdk_delta_role_unexpected_after_assistant"),
+            ),
+            (
+                assistant.clone() + &event(json!({"role":""}), Value::Null) + &null_answer,
+                Some("sdk_delta_role_empty_after_assistant"),
+            ),
+            (
+                assistant + &event(json!({"role":7}), Value::Null) + &null_answer,
+                Some("sdk_delta_role_non_string_after_assistant"),
+            ),
+        ];
+        for (body, expected_error) in cases {
+            let (url, worker) = mock(body + "data: [DONE]\n\n", 200);
+            let ProductionModelConfig::Sdk(mut frozen) = config(SdkProvider::MimoTokenPlan, url)
+            else {
+                panic!()
+            };
+            frozen.transport = frozen
+                .transport
+                .with_reasoning(super::super::ReasoningOptions {
+                    dialect: Some(crate::ReasoningDialect::Mimo),
+                    policy: super::super::ReasoningPolicy::Enabled { effort: None },
+                })
+                .unwrap();
+            let mut model = ProductionModel::new(ProductionModelConfig::Sdk(frozen));
+            let result = model
+                .sample_with_usage(ModelRequest::new(
+                    "instructions".into(),
+                    vec![HistoryEntry::UserMessage("hello".into())],
+                    request().tools().to_vec(),
+                ))
+                .await;
+            let (_, sent) = worker.join().unwrap();
+            assert_eq!(sent["thinking"]["type"], "enabled");
+            if let Some(expected) = expected_error {
+                assert_eq!(result.unwrap_err().into_parts().2, expected);
+            } else {
+                let (reply, _) = result.unwrap().into_parts();
+                let (reply, state) = reply.into_assistant_parts();
+                assert_eq!(reply, ModelResponse::final_text("answer"));
+                assert_eq!(state.reasoning.unwrap().content, "thinking done");
+            }
+        }
     }
 
     #[tokio::test]
@@ -929,12 +1002,14 @@ impl Model for ProductionModel {
     }
 }
 pub struct SdkModel {
+    provider: SdkProvider,
     client: reqwest::Client,
     endpoint: String,
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
+        let provider = config.provider;
         let config = config.transport;
         let url = reqwest::Url::parse(&config.base_url).expect("validated SDK URL");
         let mut http = crate::http_client_builder()
@@ -954,6 +1029,7 @@ impl SdkModel {
             .expect("validated endpoint")
             .into();
         Self {
+            provider,
             client: http.build().expect("fixed-provider HTTP client"),
             endpoint,
             config,
@@ -971,12 +1047,21 @@ impl SdkModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
+        use super::sdk_diagnostics::{Stage, record};
+        let failure = |stage, error: ModelError| {
+            record(self.provider, self.config.protocol, stage, &error);
+            error
+        };
         self.config
             .reasoning
-            .validate_history(request.history(), !request.tools().is_empty())?;
-        let body = super::sdk_stream::request_body(&request, &self.config)?;
+            .validate_history(request.history(), !request.tools().is_empty())
+            .map_err(|error| failure(Stage::History, error))?;
+        let body = super::sdk_stream::request_body(&request, &self.config)
+            .map_err(|error| failure(Stage::Request, error))?;
         let response =
-            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
+            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body)
+                .await
+                .map_err(|error| failure(Stage::Send, error))?;
         match self.config.protocol {
             ModelProtocol::Responses => super::responses::read_stream(response, observer).await,
             ModelProtocol::ChatCompletions => {
@@ -990,5 +1075,6 @@ impl SdkModel {
                 .await
             }
         }
+        .map_err(|error| failure(Stage::Response, error))
     }
 }

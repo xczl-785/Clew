@@ -6,13 +6,20 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `mimo-conversation-failure / evidence-gathering` |
-| Active | 用户确认此前对话体验功能通过，当前转入MiMo重接后对话失败排查；只读证据收集，未编译或修改运行程序 |
-| Recommended action | 先核对最新Thread失败记录、F2诊断及MiMo接入/模型/思考信息；证据不足时补安全观测，不猜测放宽协议；解决后再审视此前功能 |
+| State | `mimo-conversation-failure / fix-awaiting-user-retest` |
+| Active | MiMo Token Plan 2.6 Flash开启思考失败；安全失败日志源码已补并静态复核，未编译/运行测试或替换程序 |
+| Recommended action | role:null无更新修复源码完成并静态复核；用户构建后用MiMo Token Plan 2.6 Flash思考开启复测，再读安全日志确认；诊断暂保留 |
 | Truth sources | [交互决定](proposals/conversation-experience/README.md)、[技术方案](proposals/conversation-experience/technical-design.md)、[渐进计划](proposals/conversation-experience/implementation-plan.md)；正式行为仍归INTERFACE_CONTRACT等现有所有者 |
 | Open decision | 主要交互与技术范围已确认；整体流程已交付，SDK正文流后续切片现已获授权，具体接入方案正在分析。具体文案、键位和视觉按实际效果调整，不重新展开复杂分组。真实终端效果待交付后用户验收 |
 
 ## Active
+
+第二次运行证据：安全日志code=sdk_delta_role_null_after_assistant，确认服务先给合法assistant后在增量带role:null。当前严格解析把无更新空值误判角色错误；修复为null与字段缺失同义，不覆盖已知角色，最终仍要求合法assistant。源码已实现并补本地SSE回归用例（未运行），fmt/diff及主Agent静态复核通过。禁止编译/测试/替换程序约束继续，诊断暂保留用于复现，尚未宣称实测修复。
+
+首次证据：用户复现Token Plan 2.6 Flash思考开启，安全日志记录Response/InvalidResponse/ProviderResponseParse/sdk_response_role_is_not_assistant。该码目前覆盖增量role拒绝与最终聚合缺role，尚不能据此认定null或其他形态；继续细化安全诊断，不猜测放宽角色准入。
+
+诊断增量：现有记录已提交推送b2129ae后，按用户要求增加固定接入失败日志。位置为std::env::temp_dir()/CodebaseAgent/diagnostics/model-failures.jsonl，每次采样失败按History/Request/Send/Response记录一次，仅精确白名单安全码、错误分类及有界事实，不写原始诊断/响应/密钥/思考；未知错误记unmapped_diagnostic，写失败不影响模型结果。源码静态复核及fmt/diff通过，测试只编写未运行。日志改动未提交，需使用新构建才生效。
+
 
 SDK后续：genai 0.6.5公共流式聚合会丢同增量多工具调用且不暴露原始终态，不能直接切换。采用统一原始SSE采样，固定接入配置/策略兼容，普通返回以空观察器委托同一路；复用现有Chat/Responses解析器，明确区分Chat兼容/严格准入，保留工具/usage/History终态边界。推理HTTP由工程承接，genai保留仍被使用的转换类型，不维护双采样路径。不升级依赖或发第二次请求。源码已完成：旧genai Client/exec_chat生产调用移除，消息转换类型保留；请求映射保留原厂商特例，Chat严格模式拒绝畸形finish_reason，多工具增量完整聚合后准入。新增/迁移本地HTTP测试仅编写未运行；fmt和diff检查通过，主Agent及只读代理静态复核完成。未编译、未运行测试、未启动/替换程序，用户已授权本轮提交推送；不将源码完成称为接入已验证。
 

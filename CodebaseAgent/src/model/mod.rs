@@ -13,6 +13,7 @@ mod failure_facts;
 pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
 mod production;
 mod reasoning;
+mod sdk_diagnostics;
 mod sdk_stream;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
 pub use reasoning::{ReasoningDeclaration, ReasoningOptions, ReasoningPolicy};
