@@ -4,11 +4,11 @@ use serde_json::Value;
 
 pub(super) struct Stream {
     scope: ResponsesReplayScope,
-    session: siwc_protocol::Session,
+    session: responses_protocol::Session,
 }
 impl Stream {
     pub(super) fn new(scope: ResponsesReplayScope) -> Self {
-        let session = siwc_protocol::Session::new();
+        let session = responses_protocol::Session::new(responses_protocol::Mode::Native);
         Self { scope, session }
     }
     pub(super) fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
@@ -37,13 +37,13 @@ impl Stream {
         self.session.finish().map_err(protocol_error)
     }
 }
-fn protocol_error(error: siwc_protocol::Error) -> ModelError {
+fn protocol_error(error: responses_protocol::Error) -> ModelError {
     let (reason, diagnostic) = match error {
-        siwc_protocol::Error::MissingTerminal => (
+        responses_protocol::Error::MissingTerminal => (
             ModelErrorReason::MissingTerminalEvent,
             "SIWC stream ended without response.completed".to_owned(),
         ),
-        siwc_protocol::Error::Invalid(message) => {
+        responses_protocol::Error::Invalid(message) => {
             (ModelErrorReason::ProviderResponseParse, message)
         }
     };

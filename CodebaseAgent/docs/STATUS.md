@@ -6,15 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `siwc / structure-1-3-complete` |
-| Active | 结构审查第1、3项已完成：生产模块只保留一套原生流状态，默认公开Session/Error，Pi兼容代码和开关已从生产库移除；第2项原Responses职责共用进入只读分析 |
-| Recommended action | 分析第2项原Responses职责共用，给出重复部分、兼容边界和修改量，不自动实施 |
+| State | `responses / shared-core-complete` |
+| Active | 第2项已技术完成：公共responses-protocol核心承接ResponsesOff/Native两种模式，普通SDK保持完整响应入口；前次第1、3项提交9757ee0已推送 |
+| Recommended action | 按原cargo cba验证体验；本轮结构整理结束，不自动启动新的扩展 |
 | Truth sources | [连接与使用提案](proposals/siwc-connection-plan.md)、独立模块与对照测试、行为重建记录；CodebaseAgent生产契约仍由MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT及ARCHITECTURE拥有 |
 | Open decision | 首版按用户选择采用本地摘要建立新模型上下文，远端压缩Deferred；账号/模型切换的不兼容状态仍拒绝。用户认可空闲时断开、本地输出预留与必要思考状态；套餐背景不代替权限和实时目录。SIWC修复后用户已确认验证通过；API接入fee026a待真实验收。既有接入及代理修复已提交推送f901fc1；Agent未读取真实凭据、登录或调用模型 |
 
 ## Active
 
-2026-10-15结构整理：用户选择审查第1、3项，暂不合并原Responses路径。生产Session成为唯一原始流状态，移除并行Pi便利处理、partial快照、部分参数JSON修复和费用计算；保留原始正文/参数/phase/namespace/密文及usage。移除副处理前固定既有场景，发现并迁入done后不得added与完整终态类型检查；done-only、terminal-only和交错流均有回归。已完成项生命周期对所有item统一收紧，正常协议行为保持，不声称所有畸形输入的接受集不变。默认API仅Session/Error；按用户要求移除生产Pi兼容代码、开关、专用测试及partial-json许可副本，原始移植源码与对照结果只保留在独立实验，Pi来源记录和MIT通知继续保留。应用显式保留原有效JSON特性，避免可选编译改变既有表示。默认workspace完整离线回归通过（6忽略）；协议核心8项、默认公开面compile-fail文档1项通过；workspace严格库Clippy、独立库全目标全特性Clippy和构建通过。独立窄审无阻断，普通Responses、Agent、History和OAuth源码未改。旧接入用户验收基线见下文，本轮未调用真实模型。用户已要求继续第2项只读分析，未授权实施。
+2026-10-15第2项整理已完成：公共模块改名为`crates/responses-protocol`，一个Session记录流事实，Mode固定为ResponsesOff或Native，模式规则由枚举拥有，不引入自由开关、回调注册或第二套状态。原`model/responses.rs`删除独立ResponseTurn/PartialItem及一致性算法，只保留请求、HTTP/错误映射和Off领域投影；SDK完整原始JSON直接调用公共校验，不改传输方式。SIWC薄桥显式选择Native，原生准入、History、账号和工具执行保持原所有者。先固定Off允许省略增量ID、指定done字段比较及拒绝原生收尾/事件的场景；公共模式测试先红后绿。另发现普通Custom流接受completed同时携带失败细节的旧遗漏，以真实本地HTTP回归先复现返回工具批次，再统一成功终态校验，明确拒绝矛盾包；不把这一畸形输入收紧声称为完全无行为变化。公共核心15项、公开面compile-fail文档1项及完整workspace离线回归通过（6忽略），workspace严格库Clippy、协议库全目标严格Clippy、构建和层级静态核对通过。Pi许可完整迁移，冻结实验不改；本轮未读取真实凭据或调用模型；按用户要求交付本轮改动，不启动新的扩展切片。
+
+2026-10-15结构整理：用户选择审查第1、3项，暂不合并原Responses路径。生产Session成为唯一原始流状态，移除并行Pi便利处理、partial快照、部分参数JSON修复和费用计算；保留原始正文/参数/phase/namespace/密文及usage。移除副处理前固定既有场景，发现并迁入done后不得added与完整终态类型检查；done-only、terminal-only和交错流均有回归。已完成项生命周期对所有item统一收紧，正常协议行为保持，不声称所有畸形输入的接受集不变。默认API仅Session/Error；按用户要求移除生产Pi兼容代码、开关、专用测试及partial-json许可副本，原始移植源码与对照结果只保留在独立实验，Pi来源记录和MIT通知继续保留。应用显式保留原有效JSON特性，避免可选编译改变既有表示。默认workspace完整离线回归通过（6忽略）；协议核心8项、默认公开面compile-fail文档1项通过；workspace严格库Clippy、独立库全目标全特性Clippy和构建通过。独立窄审无阻断，普通Responses、Agent、History和OAuth源码未改。旧接入用户验收基线见下文，本轮未调用真实模型。该切片已提交推送9757ee0；后续第2项结果见上文。
 
 SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线技术验收通过。采用用户确认的本地摘要方案：完整合法历史生成摘要、显式建立新模型上下文，在同一Agent Turn继续；旧事实及真实Output保留，远端压缩Deferred。用户已确认修复后实测通过，Agent未使用真实账号。
 
@@ -24,7 +26,7 @@ SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线
 
 前次代理修复基线回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](capabilities/model-services.md)，用户步骤归[SIWC人工测试](model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
 
-此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。正式协议库直接提升已验证Responses/js_json核心，当时源码核对确认js_json一致、Responses仅新增take_events；当前基线只保留在独立移植实验，生产兼容入口已按用户要求移除；不从`.scratch`建立源码依赖，冻结实验不改。模块原认证/重试/实验驱动不进入生产，应用保留已确认的请求、OAuth身份/轮换和History/工具职责。正式入口见[协议库README](../crates/siwc-protocol/README.md)，层级归ARCHITECTURE；实验结果仍归[行为基线](proposals/siwc-port-behavior.md)和[验证快照](../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
+此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。正式协议库直接提升已验证Responses/js_json核心，当时源码核对确认js_json一致、Responses仅新增take_events；当前基线只保留在独立移植实验，生产兼容入口已按用户要求移除；不从`.scratch`建立源码依赖，冻结实验不改。模块原认证/重试/实验驱动不进入生产，应用保留已确认的请求、OAuth身份/轮换和History/工具职责。正式入口见[协议库README](../crates/responses-protocol/README.md)，层级归ARCHITECTURE；实验结果仍归[行为基线](proposals/siwc-port-behavior.md)和[验证快照](../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
 
 普通OpenAI API接入fee026a、共享确认ef909d9及SIWC接入/代理修复f901fc1已推送master。此前GitHub邮箱验证403已不再阻止本次推送。普通API仍需用户自行填key实测；本轮SIWC不要求API key。不把离线技术通过视为真实账号或用户体验验收。
 

@@ -120,7 +120,7 @@
 ## Responses协议
 
 - profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
-- 仅接受`response.completed`且status为completed的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
+- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
 - EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
 - 当前支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 

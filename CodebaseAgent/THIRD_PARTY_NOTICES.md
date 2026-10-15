@@ -5,8 +5,9 @@ The SIWC investigation and independent equivalence experiment reference
 especially `packages/ai/src/api/openai-responses.ts` and
 `packages/ai/src/api/openai-responses-shared.ts`.
 
-Production `src/model/siwc.rs` calls the Rust library in `crates/siwc-protocol`.
-Its Session retains raw provider facts in one stream state and does not execute
+Production `src/model/siwc.rs` and `src/model/responses.rs` use the Rust library
+in `crates/responses-protocol`. Its Session retains raw provider facts in one
+stream state under explicit Native/ResponsesOff profiles and does not execute
 Pi's convenience projection. The original Pi-compatible Rust port is retained
 only in the independent `.scratch/siwc-port-lab` experiment, with no production
 source or build dependency. Historical source hashes and production adaptations

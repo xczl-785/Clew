@@ -1,7 +1,7 @@
 {
   "pi_revision": "7d75a0e3eb273dff753d49c066ea29fbe7b3b6f6",
   "origin": "previously validated independent Rust port; 174 frozen comparisons",
-  "production_extension": "Session is the sole native stream state; it retains ordered raw provider facts, completion/lifecycle checks and static diagnostics. The Pi convenience reducer is not run in production.",
+  "production_extension": "Session is the sole shared Responses stream state. Explicit ResponsesOff and Native profiles preserve terminal, identity, event and comparison rules. SDK complete bodies use a direct validator; application projections, History and accounts remain outside the crate. The Pi convenience reducer is not run.",
   "historical_port_sources": {
     "responses.rs": "c18ab29bb46d2ca8b94c70d6940f5ecc37455155b7cb02fc60da66101c792ffb",
     "js_json.rs": "921b4378e8ddeeb15dc6072d83fd58c8e2def56d580a02bb91cb42168311e430"

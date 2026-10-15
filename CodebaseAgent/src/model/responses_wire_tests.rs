@@ -221,3 +221,66 @@ async fn responses_bearer_and_http_errors_follow_existing_classification() {
         );
     }
 }
+
+#[tokio::test]
+async fn off_stream_keeps_optional_event_ids_and_selected_done_field_comparison() {
+    let done = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{ \"path\": \"main.rs\" }","status":"in_progress","vendor_metadata":"old"});
+    let mut final_item = done.clone();
+    final_item["status"] = json!("completed");
+    final_item["vendor_metadata"] = json!("new");
+    let body =
+        sse(json!({"type":"response.function_call_arguments.delta","output_index":0,"delta":"{ "}))
+            + &sse(json!({"type":"response.output_item.done","output_index":0,"item":done}))
+            + &completed(json!([final_item]));
+    let (url, worker) = mock(body, 200);
+    let response = model(url, ModelAuth::None).sample(request()).await.unwrap();
+    let ModelResponse::ToolCalls(batch) = response else {
+        panic!("expected tools")
+    };
+    assert_eq!(batch.intents()[0].arguments(), "{\"path\":\"main.rs\"}");
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn off_stream_does_not_adopt_native_empty_output_or_metadata_events() {
+    let done = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
+    for body in [
+        sse(json!({"type":"response.output_item.done","output_index":0,"item":done}))
+            + &completed(json!([])),
+        sse(json!({"type":"response.queued","response":{"id":"resp-1"}}))
+            + &completed(json!([done])),
+        sse(
+            json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"item-1","summary_index":0,"delta":"private"}),
+        ) + &completed(json!([done])),
+    ] {
+        let (url, worker) = mock(body, 200);
+        assert_eq!(
+            model(url, ModelAuth::None)
+                .sample(request())
+                .await
+                .unwrap_err()
+                .kind(),
+            crate::ModelErrorKind::InvalidResponse
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn completed_stream_with_failure_details_never_returns_a_tool_batch() {
+    for field in ["error", "incomplete_details"] {
+        let mut response = json!({"id":"resp-1","status":"completed","output":[{"type":"function_call","call_id":"call","name":"read_file","arguments":"{}"}]});
+        response[field] = json!({"message":"private-failure-details"});
+        let (url, worker) = mock(
+            sse(json!({"type":"response.completed","response":response})),
+            200,
+        );
+        let error = model(url, ModelAuth::None)
+            .sample(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), crate::ModelErrorKind::InvalidResponse);
+        assert!(!format!("{error:?}").contains("private-failure-details"));
+        worker.join().unwrap();
+    }
+}

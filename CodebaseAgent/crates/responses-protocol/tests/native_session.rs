@@ -1,5 +1,5 @@
+use responses_protocol::{Error, Mode, Session};
 use serde_json::{Value, json};
-use siwc_protocol::{Error, Session};
 
 fn item() -> Value {
     json!({"type":"function_call","id":"item","call_id":"call","name":"read_file","namespace":"functions","arguments":"{\"path\":\"README.md\"}","status":"completed"})
@@ -14,7 +14,7 @@ fn events(index: u64) -> Vec<Value> {
     ]
 }
 fn run(events: &[Value]) -> Result<Value, Error> {
-    let mut session = Session::new();
+    let mut session = Session::new(Mode::Native);
     let mut reply = None;
     for event in events {
         reply = session.push(&event.to_string())?.or(reply);
@@ -89,7 +89,9 @@ fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
         json!({"type":"private-event-name","text":"private-text"}),
         json!({"type":"response.failed","response":{"error":{"message":"private-message"}}}),
     ] {
-        let error = Session::new().push(&event.to_string()).unwrap_err();
+        let error = Session::new(Mode::Native)
+            .push(&event.to_string())
+            .unwrap_err();
         assert!(!format!("{error:?}").contains("private-"));
     }
 }

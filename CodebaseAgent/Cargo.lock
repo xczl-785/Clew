@@ -235,10 +235,10 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "reqwest",
+ "responses-protocol",
  "ring",
  "serde",
  "serde_json",
- "siwc-protocol",
  "syntect",
  "tokio",
  "unicode-width",
@@ -1824,6 +1824,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "responses-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2164,13 +2171,6 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
-
-[[package]]
-name = "siwc-protocol"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
 
 [[package]]
 name = "slab"

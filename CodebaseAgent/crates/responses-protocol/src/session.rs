@@ -1,14 +1,10 @@
-//! One native Responses stream state, retaining raw provider facts and strict completion.
+//! One Responses stream state, returning raw facts under an explicit protocol mode.
+use crate::mode::check_header;
+use crate::{Error, Mode};
 use serde_json::Value;
 use std::collections::BTreeMap;
 fn invalid(message: impl Into<String>) -> String {
     message.into()
-}
-/// Safe protocol diagnostics, without provider message text.
-#[derive(Debug)]
-pub enum Error {
-    Invalid(String),
-    MissingTerminal,
 }
 #[derive(Default)]
 struct PartialItem {
@@ -25,24 +21,29 @@ struct PartialItem {
     done_reasoning: BTreeMap<u64, String>,
 }
 
-#[derive(Default)]
 pub struct Session {
+    mode: Mode,
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
     completed: bool,
 }
 impl Session {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(mode: Mode) -> Self {
+        Self {
+            mode,
+            items: BTreeMap::new(),
+            response_id: None,
+            completed: false,
+        }
     }
     pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
         if self.completed {
             return Err(Error::Invalid(invalid(
-                "SIWC event after completed response",
+                "Responses event after completed response",
             )));
         }
         let event: Value = serde_json::from_str(data)
-            .map_err(|_| Error::Invalid(invalid("invalid SIWC Responses event JSON")))?;
+            .map_err(|_| Error::Invalid(invalid("invalid Responses event JSON")))?;
         let response = self.push_event(&event).map_err(Error::Invalid)?;
         if response.is_some() {
             self.completed = true;
@@ -56,38 +57,46 @@ impl Session {
             Err(Error::MissingTerminal)
         }
     }
-    fn check_type(&self, item: &Value) -> Result<(), String> {
-        if !matches!(
-            item["type"].as_str(),
-            Some("reasoning" | "message" | "function_call")
-        ) {
-            return Err(invalid("unsupported SIWC output item"));
-        }
-        Ok(())
-    }
     fn push_event(&mut self, event: &Value) -> Result<Option<Value>, String> {
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
-        if event.get("output_index").is_some() {
+        // The legacy Off dialect ignores presentation metadata and reasoning is
+        // unsupported even if a terminal would otherwise contain usable tools.
+        if self.mode == Mode::ResponsesOff {
+            if kind.starts_with("response.reasoning") {
+                return Err(invalid("reasoning state is unsupported in Responses-Off"));
+            }
+            if matches!(
+                kind,
+                "response.content_part.added" | "response.content_part.done"
+            ) {
+                return Ok(None);
+            }
+        }
+        if self.mode == Mode::Native && event.get("output_index").is_some() {
             let target = self.items.entry(index(event, "output_index")?).or_default();
             let id = event
                 .get("item_id")
                 .or_else(|| event.get("item").and_then(|v| v.get("id")))
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
-                .ok_or_else(|| invalid("SIWC event lacks output item identity"))?;
+                .ok_or_else(|| invalid("native Responses event lacks output item identity"))?;
             if target
                 .item_id
                 .as_deref()
                 .is_some_and(|previous| previous != id)
             {
-                return Err(invalid("SIWC stream changed output item identity"));
+                return Err(invalid(
+                    "native Responses stream changed output item identity",
+                ));
             }
             target.item_id = Some(id.to_owned());
         }
         match kind {
-            "response.created" | "response.in_progress" | "response.queued" => {
+            "response.created" | "response.in_progress" | "response.queued"
+                if kind != "response.queued" || self.mode == Mode::Native =>
+            {
                 if let Some(id) = event["response"]["id"].as_str() {
                     self.check_response_id(id)?;
                 }
@@ -95,10 +104,12 @@ impl Session {
             "response.output_item.added" => {
                 let index = index(event, "output_index")?;
                 let item = &event["item"];
-                self.check_type(item)?;
+                self.mode.check_item(item)?;
                 let target = self.items.entry(index).or_default();
-                if target.done.is_some() {
-                    return Err(invalid("SIWC output item was reopened after completion"));
+                if self.mode == Mode::Native && target.done.is_some() {
+                    return Err(invalid(
+                        "native Responses item was reopened after completion",
+                    ));
                 }
                 if target.item.is_some() {
                     return Err(invalid("duplicate output_item.added index"));
@@ -106,7 +117,7 @@ impl Session {
                 target.item = Some(item.clone());
             }
             "response.output_item.done" => {
-                self.check_type(&event["item"])?;
+                self.mode.check_item(&event["item"])?;
                 let target = self.items.entry(index(event, "output_index")?).or_default();
                 if target.done.is_some() {
                     return Err(invalid("duplicate output_item.done index"));
@@ -171,7 +182,7 @@ impl Session {
                 map.entry(index(event, key)?).or_default().push_str(
                     event["delta"]
                         .as_str()
-                        .ok_or_else(|| invalid("invalid SIWC reasoning delta"))?,
+                        .ok_or_else(|| invalid("invalid native Responses reasoning delta"))?,
                 );
             }
             "response.reasoning_summary_text.done" | "response.reasoning_text.done" => {
@@ -186,18 +197,18 @@ impl Session {
                         index(event, key)?,
                         event["text"]
                             .as_str()
-                            .ok_or_else(|| invalid("invalid SIWC finalized reasoning"))?
+                            .ok_or_else(|| invalid("invalid native Responses finalized reasoning"))?
                             .to_owned(),
                     )
                     .is_some()
                 {
-                    return Err(invalid("duplicate SIWC reasoning finalization"));
+                    return Err(invalid("duplicate native Responses reasoning finalization"));
                 }
             }
             "response.reasoning_summary_part.added" | "response.reasoning_summary_part.done" => {
                 let part = &event["part"];
                 if part["type"] != "summary_text" || !part["text"].is_string() {
-                    return Err(invalid("unsupported SIWC summary part"));
+                    return Err(invalid("unsupported native Responses summary part"));
                 }
                 if kind.ends_with(".done") {
                     let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -208,27 +219,16 @@ impl Session {
                         .get(&key)
                         .is_some_and(|previous| previous != text)
                     {
-                        return Err(invalid("contradictory SIWC summary finalization"));
+                        return Err(invalid(
+                            "contradictory native Responses summary finalization",
+                        ));
                     }
                     target.done_summary.insert(key, text.to_owned());
                 }
             }
             "response.completed" => {
                 let response = &event["response"];
-                if response["status"].as_str() != Some("completed") {
-                    return Err(invalid("completed event has non-completed status"));
-                }
-                if response.get("error").is_some_and(|v| !v.is_null())
-                    || response
-                        .get("incomplete_details")
-                        .is_some_and(|v| !v.is_null())
-                {
-                    return Err(invalid("completed SIWC response contains failure details"));
-                }
-                let id = response["id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .ok_or_else(|| invalid("completed response lacks id"))?;
+                let id = check_header(response)?;
                 self.check_response_id(id)?;
                 return self.complete(response).map(Some);
             }
@@ -243,7 +243,7 @@ impl Session {
                     Some("output_text" | "reasoning_text")
                 ) || !part["text"].is_string()
                 {
-                    return Err(invalid("unsupported SIWC content part"));
+                    return Err(invalid("unsupported native Responses content part"));
                 }
                 if kind.ends_with(".done") {
                     let target = self.items.entry(index(event, "output_index")?).or_default();
@@ -255,13 +255,13 @@ impl Session {
                         &mut target.done_reasoning
                     };
                     if done.get(&key).is_some_and(|previous| previous != text) {
-                        return Err(invalid("contradictory SIWC text finalization"));
+                        return Err(invalid("contradictory native Responses text finalization"));
                     }
                     done.insert(key, text.to_owned());
                 }
             }
             _ => {
-                return Err(invalid("unsupported SIWC Responses event"));
+                return Err(invalid("unsupported Responses event"));
             }
         }
         Ok(None)
@@ -284,26 +284,24 @@ impl Session {
         let output = response["output"]
             .as_array()
             .ok_or_else(|| invalid("completed response lacks output array"))?;
-        if output.is_empty() && !self.items.is_empty() {
+        if self.mode == Mode::Native && output.is_empty() && !self.items.is_empty() {
             let mut collected = Vec::with_capacity(self.items.len());
             for (expected, (index, item)) in self.items.iter().enumerate() {
                 if *index != expected as u64 {
-                    return Err(invalid("SIWC stream has a missing output index"));
+                    return Err(invalid(
+                        "native Responses stream has a missing output index",
+                    ));
                 }
-                collected.push(
-                    item.done
-                        .clone()
-                        .ok_or_else(|| invalid("SIWC stream contains an unfinished output item"))?,
-                );
+                collected.push(item.done.clone().ok_or_else(|| {
+                    invalid("native Responses stream contains an unfinished output item")
+                })?);
             }
             response["output"] = Value::Array(collected);
         }
         let output = response["output"]
             .as_array()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
-        for item in output {
-            self.check_type(item)?;
-        }
+        self.mode.check_output(output)?;
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
@@ -314,32 +312,13 @@ impl Session {
                 .as_deref()
                 .is_some_and(|id| item["id"] != id)
             {
-                return Err(invalid("completed SIWC item changed identity"));
+                return Err(invalid("completed native Responses item changed identity"));
             }
             if let Some(added) = &partial.item {
-                for key in [
-                    "type",
-                    "id",
-                    "call_id",
-                    "name",
-                    "namespace",
-                    "role",
-                    "phase",
-                ] {
-                    if added
-                        .get(key)
-                        .is_some_and(|value| !value.is_null() && item.get(key) != Some(value))
-                    {
-                        return Err(invalid(format!("completed output changed streamed {key}")));
-                    }
-                }
+                self.mode.check_added(added, item)?;
             }
-            if let Some(done) = &partial.done
-                && done != item
-            {
-                return Err(invalid(
-                    "completed SIWC output changed finalized native item",
-                ));
+            if let Some(done) = &partial.done {
+                self.mode.check_done(done, item)?;
             }
             if partial
                 .done_arguments
@@ -410,7 +389,7 @@ impl Session {
                                     .is_some_and(|full| full.starts_with(text))
                         }) {
                             return Err(invalid(
-                                "completed SIWC reasoning contradicts streamed prefix",
+                                "completed native Responses reasoning contradicts streamed prefix",
                             ));
                         }
                     }
@@ -422,7 +401,7 @@ impl Session {
                             part["type"] == kind && part["text"].as_str() == Some(text)
                         }) {
                             return Err(invalid(
-                                "completed SIWC reasoning contradicts finalized text",
+                                "completed native Responses reasoning contradicts finalized text",
                             ));
                         }
                     }

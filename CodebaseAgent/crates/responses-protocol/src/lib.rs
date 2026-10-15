@@ -1,0 +1,18 @@
+//! Application-independent Responses protocol core.
+//!
+//! Explicit modes share raw stream state and complete-body validation.
+//! Experimental Pi conversion APIs are not part of this library:
+//! ```compile_fail
+//! use responses_protocol::pi_compat::responses::ResponseSession;
+//! ```
+mod mode;
+mod session;
+pub use mode::{Mode, validate_complete_response};
+pub use session::Session;
+
+/// Safe protocol diagnostics, without provider message text.
+#[derive(Debug)]
+pub enum Error {
+    Invalid(String),
+    MissingTerminal,
+}

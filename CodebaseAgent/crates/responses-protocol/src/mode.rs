@@ -1,0 +1,131 @@
+//! Fixed dialect rules, separate from stream state and application admission.
+use crate::Error;
+use serde_json::Value;
+
+/// Closed protocol profiles; these are not independently configurable flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Thinking disabled; complete terminal output and legacy field comparison.
+    ResponsesOff,
+    /// Strict identity, lossless native facts and done-item terminal recovery.
+    Native,
+}
+impl Mode {
+    pub(crate) fn check_item(self, item: &Value) -> Result<(), String> {
+        let kind = item["type"].as_str();
+        match self {
+            Self::Native if matches!(kind, Some("reasoning" | "message" | "function_call")) => {
+                Ok(())
+            }
+            Self::Native => Err("unsupported native Responses output item".into()),
+            Self::ResponsesOff => {
+                if [
+                    "encrypted_content",
+                    "thought_signature",
+                    "thought_signatures",
+                    "signature",
+                ]
+                .iter()
+                .any(|key| item.get(*key).is_some_and(|value| !value.is_null()))
+                {
+                    return Err("reasoning signatures cannot be preserved in Responses-Off".into());
+                }
+                if item.get("status").is_some_and(|status| {
+                    !matches!(status.as_str(), Some("completed" | "in_progress"))
+                }) {
+                    return Err("unsupported output item status".into());
+                }
+                if !matches!(kind, Some("function_call" | "message")) {
+                    return Err("unsupported Responses-Off output item".into());
+                }
+                Ok(())
+            }
+        }
+    }
+    pub(crate) fn check_output(self, output: &[Value]) -> Result<(), String> {
+        for item in output {
+            self.check_item(item)?;
+            if self == Self::ResponsesOff
+                && item
+                    .get("status")
+                    .is_some_and(|status| status.as_str() != Some("completed"))
+            {
+                return Err("completed response contains an unfinished output item".into());
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn check_added(self, added: &Value, final_item: &Value) -> Result<(), String> {
+        let keys: &[&str] = match self {
+            Self::ResponsesOff => &["type", "id", "call_id", "name"],
+            Self::Native => &[
+                "type",
+                "id",
+                "call_id",
+                "name",
+                "namespace",
+                "role",
+                "phase",
+            ],
+        };
+        check_fields(added, final_item, keys)
+    }
+    pub(crate) fn check_done(self, done: &Value, final_item: &Value) -> Result<(), String> {
+        match self {
+            Self::Native if done != final_item => {
+                Err("completed output changed finalized native item".into())
+            }
+            Self::Native => Ok(()),
+            Self::ResponsesOff => check_fields(
+                done,
+                final_item,
+                &[
+                    "type",
+                    "id",
+                    "call_id",
+                    "name",
+                    "arguments",
+                    "role",
+                    "content",
+                ],
+            ),
+        }
+    }
+}
+fn check_fields(source: &Value, target: &Value, keys: &[&str]) -> Result<(), String> {
+    for key in keys {
+        if source
+            .get(*key)
+            .is_some_and(|value| !value.is_null() && target.get(*key) != Some(value))
+        {
+            // Do not include provider-controlled keys or values in diagnostics.
+            return Err("completed output changed a streamed or finalized field".into());
+        }
+    }
+    Ok(())
+}
+pub(crate) fn check_header(response: &Value) -> Result<&str, String> {
+    if response["status"].as_str() != Some("completed") {
+        return Err("response has non-completed status".into());
+    }
+    if response.get("error").is_some_and(|v| !v.is_null())
+        || response
+            .get("incomplete_details")
+            .is_some_and(|v| !v.is_null())
+    {
+        return Err("completed response contains failure details".into());
+    }
+    response["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| "completed response lacks id".into())
+}
+/// Validate a complete non-streaming provider body, without inventing SSE events.
+/// Native schema/History admission remains the caller's responsibility.
+pub fn validate_complete_response(mode: Mode, response: &Value) -> Result<(), Error> {
+    check_header(response).map_err(Error::Invalid)?;
+    let output = response["output"]
+        .as_array()
+        .ok_or_else(|| Error::Invalid("completed response lacks output array".into()))?;
+    mode.check_output(output).map_err(Error::Invalid)
+}

@@ -74,9 +74,13 @@
 
 ### `src/model/`
 
-SIWC生产适配由`src/model/siwc.rs`拥有应用请求策略、HTTP传输和错误分类，`siwc/stream.rs`只把独立协议库的回复接到领域准入。`crates/siwc-protocol`默认只公开`Session`和`Error`：Session是唯一流状态，拥有有序原始done项、身份/增量一致性、项生命周期和成功终态校验；空终态output只能使用已完整done且索引连续的项，done后不得再次added。生产不再并行运行Pi便利归约器，不生成/丢弃partial快照、修复参数或计算费用，原始项经`responses_state`统一准入后由应用派生回答/工具意图。原Pi转换基线只保留在独立移植实验，生产库不提供兼容开关、请求转换器或JS JSON层。库无应用、账号、网络、工具执行或`.scratch`依赖。账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行轮换；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料；网络不放入渲染循环。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token。
+`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及既有指定字段一致性检查；`Native`保留严格原生身份、完整done项比较及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和SDK完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、参数/正文增量核对、终态和EOF处理；库只返回原始JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
 
-生产模型在`ProductionModel`枚举处按接入方式分流：SIWC→`SiwcModel`→独立协议库；普通API SDK及Custom→原SDK/Responses-Off路径。`model/responses.rs`不再有SIWC原生模式或scope分支。两条路径只在Model结果、已验证的AssistantState与Agent工具/历史职责处汇合；共享SSE字节分帧不承担原生协议解释。SIWC请求继续由应用从合法History组装，不采用实验转换器补造工具结果的策略；原模块认证、重试和实验驱动不进入生产依赖。
+生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`选择ResponsesOff模式，保留原请求及正文/工具结果映射。OpenAI SDK继续取得完整原始JSON，通过公共完整响应校验函数后复用Off结果映射，不改成SSE请求。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
+
+`responses_state`与`history::ResponsesReplyState`继续拥有原生字段、namespace/phase、调用批次、最终回答和持久回放作用域准入。这不是第二套流状态：协议库证明流事实一致，领域层证明这些事实可作为本地History和工具意图；领域校验也服务于离线恢复，不能因网络已校验就移除。SIWC请求仍由应用从合法History组装，普通API/Custom继续采用既有Off能力范围，不因共用底层而开放思考或接纳SIWC特有结束格式。
+
+账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行轮换；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token；网络不放入渲染循环。
 
 `src/http_client.rs`拥有公共HTTP代理配置，所有生产授权/模型/目录客户端使用同一构造入口；Windows系统设置和环境变量只在客户端创建时读取，不写进模型配置或注册记录。路由保留系统/环境来源，使绕过规则不跨来源误用；标准NO_PROXY解析复用已有底层网络库的公共matcher，业务模块不各自实现代理策略。
 
