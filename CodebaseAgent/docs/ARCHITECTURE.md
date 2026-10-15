@@ -74,7 +74,7 @@
 
 ### `src/model/`
 
-SIWC生产适配由`src/model/siwc.rs`拥有应用请求策略、HTTP传输和错误分类，`siwc/stream.rs`只把独立协议库的回复接到领域准入。`crates/siwc-protocol`正式提升已独立验证的Rust核心：原`ResponseSession`负责流式归约，`native::Session`拥有有序原始done项、身份/增量一致性与成功终态校验；空终态output只能使用已完整done且索引连续的项。Pi便利投影不能重建领域History，原始项经`responses_state`统一准入后交给Agent。库无应用、账号、网络、工具执行或`.scratch`依赖。账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行轮换；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料；网络不放入渲染循环。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token。
+SIWC生产适配由`src/model/siwc.rs`拥有应用请求策略、HTTP传输和错误分类，`siwc/stream.rs`只把独立协议库的回复接到领域准入。`crates/siwc-protocol`默认只公开`Session`和`Error`：Session是唯一流状态，拥有有序原始done项、身份/增量一致性、项生命周期和成功终态校验；空终态output只能使用已完整done且索引连续的项，done后不得再次added。生产不再并行运行Pi便利归约器，不生成/丢弃partial快照、修复参数或计算费用，原始项经`responses_state`统一准入后由应用派生回答/工具意图。原Pi转换基线只保留在独立移植实验，生产库不提供兼容开关、请求转换器或JS JSON层。库无应用、账号、网络、工具执行或`.scratch`依赖。账号授权仍由`src/siwc_auth.rs`拥有OAuth/OIDC、注册身份、DPAPI记录和串行轮换；应用`siwc_management`拥有异步账号任务与低敏感UI投影，`model_management`接纳配置绑定和目录资料；网络不放入渲染循环。配置只传注册引用，运行快照冻结账号绑定但不冻结短期access token。
 
 生产模型在`ProductionModel`枚举处按接入方式分流：SIWC→`SiwcModel`→独立协议库；普通API SDK及Custom→原SDK/Responses-Off路径。`model/responses.rs`不再有SIWC原生模式或scope分支。两条路径只在Model结果、已验证的AssistantState与Agent工具/历史职责处汇合；共享SSE字节分帧不承担原生协议解释。SIWC请求继续由应用从合法History组装，不采用实验转换器补造工具结果的策略；原模块认证、重试和实验驱动不进入生产依赖。
 

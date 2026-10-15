@@ -5,18 +5,16 @@ The SIWC investigation and independent equivalence experiment reference
 especially `packages/ai/src/api/openai-responses.ts` and
 `packages/ai/src/api/openai-responses-shared.ts`.
 
-Production `src/model/siwc.rs` calls the promoted Rust library in
-`crates/siwc-protocol`. Its `responses.rs` and `js_json.rs` are taken from the
-previously verified independent port; source hashes and production extensions
-are recorded in that library's SOURCE.json and README. Pi's ResponseSession
-remains the reducer; native wire guards retain application-compatible raw facts.
-The library includes Pi and partial-json MIT notices in its LICENSES directory.
-CodebaseAgent retains its own authentication, transport, tool execution and
-history policy. It does not run Pi's application or embed OpenAI DevKit.
-
-Partial JSON parsing may derive from partial-json 0.1.7, copyright 2023 Promplate
-Dev Team, MIT. The full notice is in
-`crates/siwc-protocol/LICENSES/partial-json.txt`.
+Production `src/model/siwc.rs` calls the Rust library in `crates/siwc-protocol`.
+Its Session retains raw provider facts in one stream state and does not execute
+Pi's convenience projection. The original Pi-compatible Rust port is retained
+only in the independent `.scratch/siwc-port-lab` experiment, with no production
+source or build dependency. Historical source hashes and production adaptations
+are recorded in the library's SOURCE.json and README. The Pi MIT notice remains
+in its LICENSES directory. CodebaseAgent retains its own authentication,
+transport, tool execution and history policy. It does not run Pi's application
+or embed OpenAI DevKit. The production crate contains no partial-JSON parser;
+the experiment retains its own source and license records.
 
 Upstream license notice:
 

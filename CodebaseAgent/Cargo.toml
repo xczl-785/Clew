@@ -21,7 +21,8 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy", "socks"] }
 ring = "0.17.14"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Preserve application JSON semantics independently of protocol-library features.
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 siwc-protocol = { path = "crates/siwc-protocol" }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util", "time", "net", "io-util", "process"] }

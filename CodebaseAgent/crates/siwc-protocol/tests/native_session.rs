@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use siwc_protocol::{js_json, native, responses};
+use siwc_protocol::{Error, Session};
 
 fn item() -> Value {
     json!({"type":"function_call","id":"item","call_id":"call","name":"read_file","namespace":"functions","arguments":"{\"path\":\"README.md\"}","status":"completed"})
@@ -13,39 +13,14 @@ fn events(index: u64) -> Vec<Value> {
         json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[],"usage":{"input_tokens":19,"output_tokens":7}}}),
     ]
 }
-fn run(events: &[Value]) -> Result<Value, native::Error> {
-    let mut session = native::Session::new("offline-model");
+fn run(events: &[Value]) -> Result<Value, Error> {
+    let mut session = Session::new();
     let mut reply = None;
     for event in events {
         reply = session.push(&event.to_string())?.or(reply);
     }
     session.finish()?;
     Ok(reply.unwrap())
-}
-
-#[test]
-fn promoted_original_response_session_retains_done_tool_when_terminal_output_is_empty() {
-    let model = js_json::from_serde(
-        &json!({"api":"openai-responses","provider":"openai","id":"offline-model"}),
-    );
-    let mut session = responses::ResponseSession::new(
-        &model,
-        &js_json::from_serde(&json!({})),
-        0.0,
-        Box::new(responses::NoopHooks),
-    );
-    session
-        .accept_headers(200, js_json::from_serde(&json!({})))
-        .unwrap();
-    for event in events(0) {
-        session.feed(&js_json::from_serde(&event)).unwrap();
-    }
-    session.finish().unwrap();
-    assert_eq!(session.result()["stopReason"], "toolUse");
-    assert_eq!(
-        session.result()["content"][0]["arguments"]["path"],
-        "README.md"
-    );
 }
 
 #[test]
@@ -114,9 +89,57 @@ fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
         json!({"type":"private-event-name","text":"private-text"}),
         json!({"type":"response.failed","response":{"error":{"message":"private-message"}}}),
     ] {
-        let error = native::Session::new("offline-model")
-            .push(&event.to_string())
-            .unwrap_err();
+        let error = Session::new().push(&event.to_string()).unwrap_err();
         assert!(!format!("{error:?}").contains("private-"));
+    }
+}
+
+#[test]
+fn finalized_tool_cannot_be_reopened_by_a_late_added_event() {
+    let data = events(0);
+    assert!(run(&[data[3].clone(), data[1].clone(), data[4].clone()]).is_err());
+}
+
+#[test]
+fn done_only_and_terminal_only_items_keep_the_same_raw_reply() {
+    let data = events(0);
+    let expected = run(&data).unwrap();
+    assert_eq!(run(&[data[3].clone(), data[4].clone()]).unwrap(), expected);
+    let mut terminal = data[4].clone();
+    terminal["response"]["output"] = json!([item()]);
+    assert_eq!(run(&[terminal]).unwrap(), expected);
+}
+
+#[test]
+fn terminal_only_unknown_output_is_rejected_by_the_protocol_boundary() {
+    let terminal = json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[{"type":"unknown-output","id":"item"}]}});
+    assert!(run(&[terminal]).is_err());
+}
+
+#[test]
+fn interleaved_native_facts_preserve_text_arguments_ciphertext_phase_and_usage() {
+    let reasoning = json!({"type":"reasoning","id":"reason","summary":[{"type":"summary_text","text":"checking"}],"encrypted_content":"opaque"});
+    let message = json!({"type":"message","id":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"你好","annotations":[]}]});
+    let mut data = vec![
+        json!({"type":"response.created","response":{"id":"reply"}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"reason","summary":[]}}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"message","role":"assistant","phase":"final_answer","content":[]}}),
+        json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"reason","summary_index":0,"delta":"checking"}),
+        json!({"type":"response.output_text.delta","output_index":1,"item_id":"message","content_index":0,"delta":"你"}),
+        json!({"type":"response.output_text.delta","output_index":1,"item_id":"message","content_index":0,"delta":"好"}),
+        json!({"type":"response.reasoning_summary_text.done","output_index":0,"item_id":"reason","summary_index":0,"text":"checking"}),
+        json!({"type":"response.output_text.done","output_index":1,"item_id":"message","content_index":0,"text":"你好"}),
+        json!({"type":"response.output_item.done","output_index":1,"item":message}),
+        json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+        json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[],"usage":{"input_tokens":7,"output_tokens":3}}}),
+    ];
+    let reply = run(&data).unwrap();
+    assert_eq!(reply["output"], json!([reasoning, message]));
+    assert_eq!(reply["usage"]["input_tokens"], 7);
+    for (index, field) in [(3, "delta"), (4, "delta"), (6, "text"), (7, "text")] {
+        let original = data[index][field].clone();
+        data[index][field] = json!("contradiction");
+        assert!(run(&data).is_err(), "event {index}");
+        data[index][field] = original;
     }
 }

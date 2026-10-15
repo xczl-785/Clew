@@ -1,101 +1,14 @@
-//! Production native facts beside the unchanged Pi ResponseSession reducer.
-use crate::{
-    js_json,
-    responses::{NoopHooks, ResponseSession},
-};
+//! One native Responses stream state, retaining raw provider facts and strict completion.
 use serde_json::Value;
 use std::collections::BTreeMap;
 fn invalid(message: impl Into<String>) -> String {
     message.into()
 }
-
-/// Safe native-mode errors. Original Pi callback/provider errors never cross this API.
+/// Safe protocol diagnostics, without provider message text.
 #[derive(Debug)]
 pub enum Error {
     Invalid(String),
     MissingTerminal,
-}
-
-/// Uses the promoted Pi reducer; raw facts are retained separately from its UI projection.
-pub struct Session {
-    reducer: ResponseSession,
-    wire: WireState,
-    completed: bool,
-}
-impl Session {
-    pub fn new(model_id: &str) -> Self {
-        let model = js_json::from_serde(
-            &serde_json::json!({"api":"openai-responses","provider":"openai","id":model_id,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}),
-        );
-        let mut reducer = ResponseSession::new(
-            &model,
-            &js_json::from_serde(&serde_json::json!({})),
-            0.0,
-            Box::new(NoopHooks),
-        );
-        reducer
-            .accept_headers(200, js_json::from_serde(&serde_json::json!({})))
-            .expect("NoopHooks cannot reject headers");
-        reducer.take_events();
-        Self {
-            reducer,
-            wire: WireState::default(),
-            completed: false,
-        }
-    }
-    pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
-        if self.completed {
-            return Err(Error::Invalid(invalid(
-                "SIWC event after completed response",
-            )));
-        }
-        let event: Value = serde_json::from_str(data)
-            .map_err(|_| Error::Invalid(invalid("invalid SIWC Responses event JSON")))?;
-        let response = self.wire.push(&event).map_err(Error::Invalid)?;
-        if let Some(response) = &response {
-            // A full terminal body can finish items not repeated as individual done
-            // events. Empty terminal output requires actual done items in WireState.
-            for (index, item) in response["output"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                self.wire.check_type(item).map_err(Error::Invalid)?;
-                if self
-                    .wire
-                    .items
-                    .get(&(index as u64))
-                    .is_none_or(|item| item.done.is_none())
-                {
-                    self.feed(&serde_json::json!({"type":"response.output_item.done","output_index":index,"item":item}))?;
-                }
-            }
-        }
-        self.feed(&event)?;
-        if response.is_some() {
-            self.reducer.finish().map_err(|_| {
-                Error::Invalid(invalid("SIWC response reducer did not finish successfully"))
-            })?;
-            self.reducer.take_events();
-            self.completed = true;
-        }
-        Ok(response)
-    }
-    fn feed(&mut self, event: &Value) -> Result<(), Error> {
-        self.reducer
-            .feed(&js_json::from_serde(event))
-            .map_err(|_| Error::Invalid(invalid("SIWC response reducer rejected an event")))?;
-        self.reducer.take_events();
-        Ok(())
-    }
-    pub fn finish(&self) -> Result<(), Error> {
-        if self.completed {
-            Ok(())
-        } else {
-            Err(Error::MissingTerminal)
-        }
-    }
 }
 #[derive(Default)]
 struct PartialItem {
@@ -113,11 +26,36 @@ struct PartialItem {
 }
 
 #[derive(Default)]
-struct WireState {
+pub struct Session {
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
+    completed: bool,
 }
-impl WireState {
+impl Session {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
+        if self.completed {
+            return Err(Error::Invalid(invalid(
+                "SIWC event after completed response",
+            )));
+        }
+        let event: Value = serde_json::from_str(data)
+            .map_err(|_| Error::Invalid(invalid("invalid SIWC Responses event JSON")))?;
+        let response = self.push_event(&event).map_err(Error::Invalid)?;
+        if response.is_some() {
+            self.completed = true;
+        }
+        Ok(response)
+    }
+    pub fn finish(&self) -> Result<(), Error> {
+        if self.completed {
+            Ok(())
+        } else {
+            Err(Error::MissingTerminal)
+        }
+    }
     fn check_type(&self, item: &Value) -> Result<(), String> {
         if !matches!(
             item["type"].as_str(),
@@ -127,7 +65,7 @@ impl WireState {
         }
         Ok(())
     }
-    fn push(&mut self, event: &Value) -> Result<Option<Value>, String> {
+    fn push_event(&mut self, event: &Value) -> Result<Option<Value>, String> {
         let kind = event["type"]
             .as_str()
             .ok_or_else(|| invalid("Responses event lacks type"))?;
@@ -159,6 +97,9 @@ impl WireState {
                 let item = &event["item"];
                 self.check_type(item)?;
                 let target = self.items.entry(index).or_default();
+                if target.done.is_some() {
+                    return Err(invalid("SIWC output item was reopened after completion"));
+                }
                 if target.item.is_some() {
                     return Err(invalid("duplicate output_item.added index"));
                 }
@@ -360,6 +301,9 @@ impl WireState {
         let output = response["output"]
             .as_array()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
+        for item in output {
+            self.check_type(item)?;
+        }
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
