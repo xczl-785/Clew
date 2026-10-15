@@ -66,17 +66,6 @@ pub(super) fn request_body(
     Ok(body)
 }
 
-/// SDK Responses output is validated from the complete wire body, not the
-/// SDK's normalized view, which omits unsupported reasoning/output items.
-pub(super) fn complete_response(response: &Value) -> Result<ModelSample, ModelError> {
-    responses_protocol::validate_complete_response(
-        responses_protocol::Mode::ResponsesOff,
-        response,
-    )
-    .map_err(protocol_error)?;
-    project_response(response)
-}
-
 pub(super) async fn sample(
     client: &reqwest::Client,
     endpoint: &str,
@@ -91,7 +80,7 @@ pub(super) async fn sample(
     if let ModelAuth::Bearer(token) = auth {
         request = request.bearer_auth(token);
     }
-    let mut response = request.send().await.map_err(transport_error)?;
+    let response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
         let kind = match status.as_u16() {
@@ -108,6 +97,13 @@ pub(super) async fn sample(
         }
         .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
+    read_stream(response, observer).await
+}
+
+pub(super) async fn read_stream(
+    mut response: reqwest::Response,
+    observer: &mut dyn super::ModelContentObserver,
+) -> Result<ModelSample, ModelError> {
     let mut decoder = SseDecoder::default();
     let mut turn = responses_protocol::Session::new(responses_protocol::Mode::ResponsesOff);
     let mut publisher = super::ContentPublisher::new(observer);

@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
@@ -305,6 +305,8 @@ where
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let active_cancellation = Arc::new(Mutex::new(None));
     let mut input = EventReader::new(active_cancellation.clone());
+    let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
+    activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     refresh_configuration(&mut state, managed, false);
@@ -385,6 +387,7 @@ where
                         .draw(|frame| draw(frame, &mut state))
                         .map_err(|error| format!("terminal draw failed: {error}"))?;
                     tokio::select! {
+                        _ = activity_tick.tick(), if state.activity_animation_visible() => {}
                         _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -1164,6 +1167,7 @@ struct TuiState {
     content_scope: Option<codebase_agent::ContentScope>,
     last_content_scope: Option<codebase_agent::ContentScope>,
     conversation_layout: ConversationLayoutCache,
+    activity_clock: Instant,
     timeline: Vec<TimelineItem>,
     active_group: Option<usize>,
     selected_activity: Option<(usize, usize)>,
@@ -1201,6 +1205,38 @@ struct TuiState {
 }
 
 impl TuiState {
+    fn activity_animation_visible(&self) -> bool {
+        if !self.running
+            || self.management.is_some()
+            || self.models.is_some()
+            || self.sessions.is_some()
+            || self.regions.conversation.width <= 4
+            || self.regions.conversation.height <= 2
+        {
+            return false;
+        }
+        let Some(id) = self.active_group else {
+            return false;
+        };
+        let Some(group) = self.conversation.group(id) else {
+            return false;
+        };
+        self.conversation_layout
+            .lines
+            .iter()
+            .skip(self.conversation_scroll.offset)
+            .take(usize::from(self.regions.conversation.height - 2))
+            .any(|line| {
+                line.position.entry == id
+                    && group.has_breathing_line(
+                        line.position,
+                        &line.spans,
+                        &self.activity,
+                        self.active_answer.is_some(),
+                    )
+            })
+    }
+
     fn with_preferences(metadata: TuiMetadata, preferences: &mut TuiPreferences) -> Self {
         let mut state = Self::new(metadata);
         if let Some(previous) = preferences.model_switch_view.take() {
@@ -1475,6 +1511,7 @@ impl TuiState {
             content_scope: None,
             last_content_scope: None,
             conversation_layout: ConversationLayoutCache::default(),
+            activity_clock: Instant::now(),
             timeline,
             active_group: None,
             selected_activity: None,
@@ -3756,6 +3793,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     state.update_regions();
     draw_observation_header(frame, state);
     let conversation = state.regions.conversation;
+    let activity_color = activity::breathing_color(state.activity_clock.elapsed());
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
         frame.render_widget(
@@ -3768,13 +3806,24 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                     .take(state.conversation_scroll.viewport_lines)
                     .map(|line| {
                         let mut rendered = conversation_display_line(line);
+                        if state.running
+                            && state.active_group == Some(line.position.entry)
+                            && let Some(group) = state.conversation.group(line.position.entry)
+                        {
+                            group.animate_line(
+                                line.position,
+                                &mut rendered.spans,
+                                &state.activity,
+                                state.active_answer.is_some(),
+                                activity_color,
+                            );
+                        }
                         if state.focus == Focus::Activity
                             && state.selected_activity
                                 == Some((line.position.entry, line.position.part))
                             && line.position.field == 0
                         {
-                            rendered =
-                                rendered.style(Style::default().add_modifier(Modifier::REVERSED));
+                            rendered = rendered.style(Style::default().bg(theme::SELECTED));
                         }
                         rendered
                     })

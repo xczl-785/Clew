@@ -74,9 +74,9 @@
 
 ### `src/model/`
 
-`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及既有指定字段一致性检查；`Native`保留严格原生身份、完整done项比较及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和SDK完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、参数/正文增量核对、终态和EOF处理；库只返回原始JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
+`crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及既有指定字段一致性检查；`Native`保留严格原生身份、完整done项比较及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、参数/正文增量核对、终态和EOF处理；库只返回原始JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
 
-生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`选择ResponsesOff模式，保留原请求及正文/工具结果映射。OpenAI SDK继续取得完整原始JSON，通过公共完整响应校验函数后复用Off结果映射，不改成SSE请求。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
+生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`选择ResponsesOff模式，保留原请求及正文/工具结果映射。OpenAI固定接入同样使用Session的ResponsesOff模式与完整终态映射；固定接入的HTTP请求和错误分类由sdk_stream拥有。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
 
 `responses_state`与`history::ResponsesReplyState`继续拥有原生字段、namespace/phase、调用批次、最终回答和持久回放作用域准入。这不是第二套流状态：协议库证明流事实一致，领域层证明这些事实可作为本地History和工具意图；领域校验也服务于离线恢复，不能因网络已校验就移除。SIWC请求仍由应用从合法History组装，普通API/Custom继续采用既有Off能力范围，不因共用底层而开放思考或接纳SIWC特有结束格式。
 
@@ -114,9 +114,9 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model::reasoning`拥有Chat思考策略、显式方言声明及历史续接准入，生产适配器负责捕获和回传明文状态；`history::AssistantState`将状态附着在完整助手消息或工具批次，Agent与Thread store沿原提交路径原子保存、恢复，不另建思考日志。容量计量包含状态，Trace不承载其正文。`model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动按显式profile、显式默认、最后有效工作profile的顺序，并恢复该模型有效偏好；last与偏好同批提交，普通current发布不写。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
 
-`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek与MiMo，分别采用genai的OpenAIResp与Chat厂商adapter，冻结认证通过SDK resolver注入，不读厂商环境作为隐式回退。SDK完整JSON捕获后校验终态与有序工具批次，避免锁定版本的流式聚合缺陷；不为此升级依赖或复制SDK。OpenAI不是官方Rust SDK（官方支持语言见[SDK列表](https://developers.openai.com/api/docs/libraries)），本工程复用已有第三方genai，不增加另一Harness或Node运行时。
+`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek与MiMo，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。所有采样入口统一单次原始SSE请求，完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
 
-OpenAI SDK复用`responses::complete_response`对完整原始JSON进行成功终态和output校验，不依赖SDK丢弃未知项后的便利视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。首轮仍关闭Responses思考，不新增历史格式或远端会话owner；模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
+OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。首轮仍关闭Responses思考，不新增历史格式或远端会话owner；模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
 
 SIWC接入的离线基础与普通OpenAI SDK能力分开：`history::ResponsesReplyState`拥有不可变、已校验的有序原生回复及回放作用域，私有保存原生JSON以保留已支持字段，不能通过任意JSON修改绕过校验；`model::responses_state`拥有显式completed回复接受与History回放。Agent在归一化/提交前核对状态与领域响应，Thread store同事件保存并完整验证后恢复；调用快照仅为协议续接表示，Registry与Call/Output仍是执行真相。原Chat表达维持独立。旧生产转换与整段压缩明确拒绝新状态；这套接缝不负责网络、账号、自动续期或启用后端，不把完整状态支持等同已完成SIWC接入。
 
@@ -198,7 +198,7 @@ model adapters、history implementations、tool handlers
 
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。
 
-`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态及结构化ActivityGroup条目；Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。键盘和鼠标以同一节点身份改变显示状态。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses 与 SIWC 显式提供正文快照；SDK 保持原完整响应策略。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
+`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态及结构化ActivityGroup条目；Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。键盘和鼠标以同一节点身份改变显示状态。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
 
 ## Lifecycle model
 

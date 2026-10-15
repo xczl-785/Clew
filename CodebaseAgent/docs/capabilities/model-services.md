@@ -34,7 +34,9 @@ F4与模型命令进入同一工作选择器，Provider配置与选择分离，�
 
 ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见模型服务契约。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
 
-SDK路径经锁定genai厂商客户端，使用完整JSON捕获、成功终态与工具批次一致性校验，避免其流式多工具聚合缺陷。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
+本轮固定接入流式改动仅完成源码与静态检查，未编译、运行测试或真实服务验收。新增待执行证据为production::tests的fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta、fixed_provider_stream_rejects_partial_or_contradictory_facts和fixed_provider_request_fields_preserve_frozen_sdk_policy；既有测试证据不能视为本轮已通过。
+
+SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采样统一单次原始SSE，Chat严格聚合每条delta的全部调用并校验成功终态与完整批次；OpenAI复用ResponsesOff Session。genai保留共享转换类型，不再执行生产请求。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
 
 **Evidence**: `crates/responses-protocol/tests/modes.rs` — 两模式ID、收尾、思考/queued、done比较、矛盾/EOF与SDK完整体；`src/http_client.rs::tests` — 分协议、环境覆盖、系统及NO_PROXY绕过与真实HTTP/CONNECT回归；`src/model/configured.rs`、`chat_wire.rs`、`responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UTF8/任意字节分块；`production::tests` — SDK实际请求、冻结认证、关闭思考、History身份、完整多工具、压缩、401分类与缺失/矛盾终态。
 
@@ -106,9 +108,9 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 ### MS-014: OpenAI API SDK与Responses工具恢复
 
-`/configure`提供OpenAI API SDK的现有密钥表单，普通API认证与订阅登录分开。锁定第三方genai的OpenAIResp adapter拥有单次请求，主模型/压缩仍用同一冻结配置；目录补缺profile采用Responses/Off，应用不换默认或当前模型。精确官网资料与未知三态、旧预算保护和认证/端点缓存作用域沿既有规则。
+`/configure`提供OpenAI API SDK的现有密钥表单，普通API认证与订阅登录分开。工程sdk_stream拥有单次原始SSE请求，主模型/压缩仍用同一冻结配置；目录补缺profile采用Responses/Off，应用不换默认或当前模型。精确官网资料与未知三态、旧预算保护和认证/端点缓存作用域沿既有规则。
 
-完整原始JSON校验成功终态与全部output，不用SDK删掉未知项后的视图替代事实；不完整、拒绝、未知及加密状态原子失败。函数工具、结果身份、usage和工具前助手文字完整回传，Thread恢复仍重建本地历史，不依赖服务端存储。GPT-4.1精确无思考模型省略思考参数，其他ID要求none且不保证服务器接受；Responses思考不开放。
+原始SSE的完整终态校验全部output，不用SDK删掉未知项后的视图替代事实；不完整、拒绝、未知及加密状态原子失败。函数工具、结果身份、usage和工具前助手文字完整回传，Thread恢复仍重建本地历史，不依赖服务端存储。GPT-4.1精确无思考模型省略思考参数，其他ID要求none且不保证服务器接受；Responses思考不开放。
 
 **Evidence**: `production::tests::openai_sdk_preserves_tool_batches_wire_ids_usage_and_stateless_budget`、`openai_sdk_non_reasoning_model_omits_reasoning_parameters`、`openai_sdk_rejects_incomplete_unknown_and_opaque_output_atomically`、`openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session`；`app_config::tests::openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary`；`model_management::tests::openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings`；`model_metadata::tests::openai_evidence_is_protocol_specific_exact_and_endpoint_scoped`；`tui::provider_configuration::tests::openai_sdk_entry_uses_existing_key_form_without_custom_fields`。
 
@@ -122,7 +124,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../INTERFACE_CONTRACT.md)。配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
 
-流式处理调用[公共Responses协议库](../../crates/responses-protocol/README.md)的单一Session并显式选择Native模式；普通Custom选择ResponsesOff模式，SDK完整体使用同库直接校验。Pi转换基线只保留在独立移植实验，生产库无兼容特性、请求转换器或JS JSON层，不并行归约或生成便利快照。空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off保留独立应用映射。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
+流式处理调用[公共Responses协议库](../../crates/responses-protocol/README.md)的单一Session并显式选择Native模式；普通Custom与OpenAI固定接入均选择ResponsesOff模式。Pi转换基线只保留在独立移植实验，生产库无兼容特性、请求转换器或JS JSON层，不并行归约或生成便利快照。空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off保留独立应用映射。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
 
 **Stream evidence**: `crates/responses-protocol/tests/native_session.rs` — raw有序项/usage、queued、缺项/重复/矛盾、done后迟到added、仅done/仅终态、交错正文/思考与错误脱敏；`crates/responses-protocol/src/lib.rs` — 生产公开面编译拒绝回归；`src/model/siwc/stream.rs` — 直接Session调用与领域准入；`src/model/siwc/tests.rs::actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state` — 原实测格式的工具执行/回传/重开；`tests/responses_state.rs::nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay` — 合法空字段无损保留。
 

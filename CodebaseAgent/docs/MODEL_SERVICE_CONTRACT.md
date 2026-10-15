@@ -9,8 +9,8 @@
 - 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
-- SDK专项实际经锁定第三方Rust SDK genai厂商适配器，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定厂商端点或代理。地址覆盖仍经所选SDK，不改变接入类型。无认证、任意服务参数和与厂商不匹配的协议明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
-- OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；完整JSON的成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
+- SDK配置名称保持兼容，固定厂商接入的推理HTTP由工程承接，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定厂商端点或代理。地址覆盖仍经所选固定接入，不改变接入类型。无认证、任意服务参数和与厂商不匹配的协议明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
+- OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；原始SSE的完整成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
 - OpenAI已核对的无思考精确模型`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数，其他ID显式发送`reasoning.effort=none`；未知模型标未确认，不保证接受该参数，拒绝后不隐式改为服务默认思考。普通API SDK的Responses思考仍须另行扩展；SIWC账号路径独立支持原生状态。输出预算作为`max_output_tokens`发送，不改变本地预留语义。
 - 默认profile与`--profile`决定启动选择。无有效默认时托管TUI进入选择/修复，非交互入口明确要求默认或profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
@@ -104,7 +104,7 @@
 
 ## Chat协议
 
-以下SSE规则适用于自定义Chat。SDK专项使用完整JSON响应，其规则见下一节；二者都保持完整工具批次与供应商调用身份。
+以下SSE规则适用于自定义Chat和固定SDK接入。共享聚合器显式区分Custom兼容策略与SdkStrict严格准入；二者都保持完整工具批次与供应商调用身份。
 
 - 发送系统指令、完整本地模型History及ToolSpec，工具结果用原ProviderCallId回传，不发送Agent内部CallId替代供应商身份。
 - SSE按完整响应聚合正文或一个有序工具批次，同一帧的多个调用及跨帧参数碎片都不得丢失；批次整体通过身份/JSON及重复ID校验后才交给Agent。
@@ -113,7 +113,7 @@
 
 ## SDK专项响应
 
-- 使用`Client.exec_chat`并捕获完整JSON，仍由SDK执行厂商请求与响应解析；不经过自定义HTTP/SSE路径。当前界面不流式展示回答，采用完整响应避开锁定SDK的流式多工具聚合缺陷。
+- 所有生产采样统一一次原始SSE请求，完整返回入口委托空正文观察者，Agent、探针与压缩使用相同路径。工程维护固定厂商请求映射、HTTP及错误分类，genai仅保留共享转换类型，不升级依赖或另发请求。Chat每条delta聚合全部工具调用，再经完整批次准入；OpenAI复用公共ResponsesOff Session。正文候选不替代终态权威。
 - 只接受一个完整assistant choice及成功终态；stop对应文本、tool_calls对应非空完整工具批次。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
 - 供应商call_id、usage和完整本地History继续使用统一模型契约；推理、拒绝、签名状态不隐式丢弃。SDK不自行接管Turn重试、取消、工具或持久会话。
 

@@ -193,9 +193,12 @@ mod tests {
         };
         for provider in [SdkProvider::MimoApi, SdkProvider::MimoTokenPlan] {
             for cancel in [true, false] {
-                let body = json!({"model":"mimo-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"391"},"finish_reason":"stop"}]}).to_string();
+                let body = format!(
+                    "data: {}\n\ndata: [DONE]\n\n",
+                    json!({"model":"mimo-fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"391"},"finish_reason":"stop"}]})
+                );
                 let (url, handle) =
-                    server_with_type(vec![body], Duration::from_millis(180), "application/json");
+                    server_with_type(vec![body], Duration::from_millis(180), "text/event-stream");
                 let mut selected = snapshot(&url);
                 selected.config = ProductionModelConfig::Sdk(
                     SdkModelConfig::new(

@@ -4,7 +4,10 @@ use super::{
     wrap_conversation,
 };
 use codebase_agent::{ToolOutcome, TraceEvent};
-use ratatui::{style::Style, text::Span};
+use ratatui::{
+    style::{Color, Modifier, Style},
+    text::Span,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,16 +30,23 @@ pub(super) enum ToolStatus {
     Unknown,
 }
 impl ToolStatus {
-    fn label(self) -> (&'static str, ratatui::style::Color) {
+    fn label(self) -> &'static str {
         match self {
-            Self::Queued => ("○ 等待执行", theme::MUTED),
-            Self::Running => ("◌ 执行中", theme::WARNING),
-            Self::Success => ("● 成功", theme::SUCCESS),
-            Self::Failure => ("● 失败", theme::ERROR),
-            Self::Rejected => ("● 未执行：被拒绝", theme::ERROR),
-            Self::Skipped => ("● 未执行：已取消", theme::WARNING),
-            Self::Aborted => ("● 已停止等待：结果未确认", theme::WARNING),
-            Self::Unknown => ("● 结果未知", theme::WARNING),
+            Self::Queued => "等待执行",
+            Self::Running | Self::Success => "",
+            Self::Failure => "失败",
+            Self::Rejected => "未执行：被拒绝",
+            Self::Skipped => "未执行：已取消",
+            Self::Aborted => "已停止等待：结果未确认",
+            Self::Unknown => "结果未知",
+        }
+    }
+    fn color(self) -> Color {
+        match self {
+            Self::Success => Color::Rgb(19, 161, 14),
+            Self::Failure | Self::Rejected => theme::ERROR,
+            Self::Skipped | Self::Aborted | Self::Unknown => theme::WARNING,
+            Self::Queued | Self::Running => theme::MUTED,
         }
     }
 }
@@ -160,10 +170,14 @@ impl ActivityGroup {
             .iter()
             .any(|n| matches!(n, ActivityNode::Checkpoint(_)));
         let title = format!(
-            "{} 工作过程 · {} 次工具调用 · {}{}{}",
+            "{} 工作过程 · {} 次工具调用{}{}{}",
             if self.expanded { "▾" } else { "▸" },
             count,
-            label,
+            if self.expanded && self.outcome == GroupOutcome::Running {
+                String::new()
+            } else {
+                format!(" · {label}")
+            },
             if issues { " · 含异常调用" } else { "" },
             if checkpoint {
                 " · 含上下文边界"
@@ -190,19 +204,34 @@ impl ActivityGroup {
                 }
                 ActivityNode::Tool(tool) => {
                     let detail = tools.get(&(self.session_id.clone(), tool.call_id));
-                    let name = detail.map_or_else(|| format!("调用 #{}", tool.call_id), describe);
-                    let (status, color) = tool.status.label();
-                    lines.extend(rows(
-                        entry,
-                        part,
-                        0,
-                        &format!(
-                            "  {} {status} · {name}",
-                            if tool.expanded { "▾" } else { "▸" }
+                    let (name, argument) =
+                        detail.map_or_else(|| (format!("调用 #{}", tool.call_id), None), describe);
+                    let mut spans = vec![
+                        Span::styled(
+                            format!("  {} ", if tool.expanded { "▾" } else { "▸" }),
+                            Style::default().fg(Color::Rgb(90, 96, 104)),
                         ),
-                        width,
-                        color,
-                    ));
+                        Span::styled("● ", Style::default().fg(tool.status.color())),
+                        Span::styled(
+                            name,
+                            Style::default()
+                                .fg(theme::TEXT)
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                    ];
+                    if let Some(argument) = argument {
+                        spans.push(Span::styled(
+                            format!("  {argument}"),
+                            Style::default().fg(theme::MUTED),
+                        ));
+                    }
+                    if !tool.status.label().is_empty() {
+                        spans.push(Span::styled(
+                            format!(" · {}", tool.status.label()),
+                            Style::default().fg(tool.status.color()),
+                        ));
+                    }
+                    lines.extend(styled_rows(entry, part, 0, spans, width));
                     if tool.expanded
                         && let Some(detail) = detail
                     {
@@ -219,9 +248,7 @@ impl ActivityGroup {
         if self.outcome == GroupOutcome::Running
             && !preview_active
             && let Some(activity) = activity
-            && (!matches!(activity.phase, RunPhase::Tools)
-                || activity.executing.is_empty()
-                || activity.cancellation_requested)
+            && (activity.executing.is_empty() || activity.cancellation_requested)
         {
             lines.extend(rows(
                 entry,
@@ -235,11 +262,12 @@ impl ActivityGroup {
         lines
     }
 }
-fn describe(detail: &ToolDetail) -> String {
+fn describe(detail: &ToolDetail) -> (String, Option<String>) {
     let name = match detail.tool_name.as_str() {
         "read_file" => "读取文件",
         "search_text" => "搜索文本",
         "list_files" => "列出文件",
+        "find_files" => "查找文件",
         "repository_info" => "仓库信息",
         name => name,
     };
@@ -248,19 +276,20 @@ fn describe(detail: &ToolDetail) -> String {
         .as_deref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
         .and_then(|v| {
-            v.get(if detail.tool_name == "search_text" {
-                "query"
+            let query = if matches!(detail.tool_name.as_str(), "search_text" | "find_files") {
+                v.get("query")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
             } else {
-                "path"
-            })
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
+                None
+            };
+            query
+                .or_else(|| v.get("path").and_then(|v| v.as_str()))
+                .map(str::to_owned)
         });
-    match argument {
-        Some(value) => format!("{name} · {value}"),
-        None => name.to_owned(),
-    }
+    (name.to_owned(), argument)
 }
+
 fn rows(
     entry: usize,
     part: usize,
@@ -269,26 +298,67 @@ fn rows(
     width: u16,
     color: ratatui::style::Color,
 ) -> Vec<ConversationLine> {
-    // Source offsets are scoped to each stable node, independent of preceding node expansion.
-    let clean: String = text
-        .chars()
-        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
-        .collect();
+    styled_rows(
+        entry,
+        part,
+        field,
+        vec![Span::styled(text.to_owned(), Style::default().fg(color))],
+        width,
+    )
+}
+fn styled_rows(
+    entry: usize,
+    part: usize,
+    field: u8,
+    spans: Vec<Span<'static>>,
+    width: u16,
+) -> Vec<ConversationLine> {
+    // Wrap one source string, then intersect each row with the original style ranges.
+    // Byte offsets remain scoped to the stable node, including wrapped summaries.
+    let spans = spans
+        .into_iter()
+        .map(|span| {
+            Span::styled(
+                span.content
+                    .chars()
+                    .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+                    .collect::<String>(),
+                span.style,
+            )
+        })
+        .collect::<Vec<_>>();
+    let clean = spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect::<String>();
     let mut byte = 0;
     let mut result = Vec::new();
     for line in clean.split('\n') {
         let mut offset = 0;
         for wrapped in wrap_conversation(line, width.max(1)) {
+            let start = byte + offset;
+            let end = start + wrapped.len();
+            let mut span_start = 0;
+            let mut row_spans = Vec::new();
+            for span in &spans {
+                let span_end = span_start + span.content.len();
+                let from = start.max(span_start);
+                let to = end.min(span_end);
+                if from < to {
+                    row_spans.push(Span::styled(clean[from..to].to_owned(), span.style));
+                }
+                span_start = span_end;
+            }
             result.push(ConversationLine {
                 text: wrapped.clone(),
                 position: ConversationPosition {
                     entry,
                     part,
                     field,
-                    byte: byte + offset,
+                    byte: start,
                 },
                 presentation: MessagePresentation::Plain,
-                spans: vec![Span::styled(wrapped.clone(), Style::default().fg(color))],
+                spans: row_spans,
             });
             offset += wrapped.len();
         }
@@ -296,6 +366,73 @@ fn rows(
     }
     result
 }
+// Locate the marker by its source byte offset, never by user-controlled path text.
+fn tool_dot_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<usize> {
+    let mut byte = position.byte;
+    for (index, span) in spans.iter().enumerate() {
+        if byte == "  ▸ ".len() && span.content.starts_with('●') {
+            return Some(index);
+        }
+        byte += span.content.len();
+    }
+    None
+}
+/// UI-only luminance; no text movement, hidden phase, or lifecycle mutation.
+pub(super) fn breathing_color(elapsed: std::time::Duration) -> Color {
+    let phase = elapsed.as_secs_f64() % 2.8 / 2.8;
+    let amount = (1.0 - (phase * std::f64::consts::TAU).cos()) / 2.0;
+    let level = (132.0 + amount * 84.0).round() as u8;
+    Color::Rgb(level, level, level)
+}
+impl ActivityGroup {
+    pub(super) fn has_breathing_line(
+        &self,
+        position: ConversationPosition,
+        spans: &[Span<'_>],
+        activity: &RunActivity,
+        preview_active: bool,
+    ) -> bool {
+        if self.outcome != GroupOutcome::Running || position.field != 0 {
+            return false;
+        }
+        (activity.thinking()
+            && !preview_active
+            && (self.nodes.is_empty() || (self.expanded && position.part == self.nodes.len() + 1)))
+            || (self.expanded
+                && position.part > 0
+                && matches!(self.nodes.get(position.part-1),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
+                && tool_dot_span(position, spans).is_some())
+    }
+    pub(super) fn animate_line(
+        &self,
+        position: ConversationPosition,
+        spans: &mut [Span<'_>],
+        activity: &RunActivity,
+        preview_active: bool,
+        color: Color,
+    ) {
+        if self.outcome != GroupOutcome::Running || position.field != 0 {
+            return;
+        }
+        let thinking = activity.thinking() && !preview_active;
+        if thinking
+            && (self.nodes.is_empty() || (self.expanded && position.part == self.nodes.len() + 1))
+        {
+            for span in spans {
+                span.style = span.style.fg(color);
+            }
+        } else if self.expanded
+            && position.part > 0
+            && let Some(ActivityNode::Tool(tool)) = self.nodes.get(position.part - 1)
+            && tool.status == ToolStatus::Running
+        {
+            if let Some(index) = tool_dot_span(position, spans) {
+                spans[index].style = spans[index].style.fg(color);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) enum RunPhase {
     #[default]
@@ -326,6 +463,17 @@ pub(super) struct RunActivity {
 }
 
 impl RunActivity {
+    pub(super) fn thinking(&self) -> bool {
+        !self.cancellation_requested
+            && self.executing.is_empty()
+            && matches!(
+                self.phase,
+                RunPhase::Request {
+                    compaction: false,
+                    ..
+                }
+            )
+    }
     pub(super) fn summary(&self) -> &'static str {
         if self.cancellation_requested && !self.terminal() {
             return "取消中";
@@ -480,6 +628,121 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets() {
+        let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.add_tool(1).status = ToolStatus::Success;
+        let detail = ToolDetail {
+            tool_name: "find_files".into(),
+            arguments: Some(r#"{"query":"中文路径🦀","path":"src"}"#.into()),
+            ..ToolDetail::default()
+        };
+        let tools = BTreeMap::from([(("s".into(), 1), detail)]);
+        let activity = RunActivity {
+            phase: RunPhase::Request {
+                compaction: false,
+                attempt: 1,
+                waiting: false,
+            },
+            ..RunActivity::default()
+        };
+        let lines = group.lines(1, 80, &tools, Some(&activity), false);
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.text.contains("正在思考中"))
+                .count(),
+            1
+        );
+        assert!(!lines[0].text.contains("正在思考中"));
+        let summary = lines.iter().find(|l| l.position.part == 1).unwrap();
+        assert!(summary.text.contains("查找文件  中文路径🦀"));
+        assert!(!summary.text.contains("成功"));
+        assert!(summary.spans.iter().any(|s| s.content == "查找文件"
+            && s.style.fg == Some(theme::TEXT)
+            && s.style.add_modifier.contains(Modifier::BOLD)));
+        assert!(
+            summary
+                .spans
+                .iter()
+                .any(|s| s.content == "● " && s.style.fg == Some(Color::Rgb(19, 161, 14)))
+        );
+        for width in [1, 3, 7, 14] {
+            let wrapped = group
+                .lines(1, width, &tools, Some(&activity), false)
+                .into_iter()
+                .filter(|l| l.position.part == 1)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                wrapped.iter().map(|l| l.text.as_str()).collect::<String>(),
+                summary.text
+            );
+            for line in wrapped {
+                let text = line
+                    .spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>();
+                assert_eq!(text, line.text);
+                assert!(summary.text.is_char_boundary(line.position.byte));
+            }
+        }
+        group.set_expanded(false);
+        assert!(
+            group.lines(1, 80, &tools, Some(&activity), false)[0]
+                .text
+                .contains("正在思考中")
+        );
+        group.set_expanded(true);
+        group.add_tool(1).status = ToolStatus::Failure;
+        assert!(
+            group
+                .lines(1, 80, &tools, Some(&activity), false)
+                .iter()
+                .any(|l| l.text.contains(" · 失败"))
+        );
+    }
+    #[test]
+    fn breathing_changes_only_wait_text_or_running_dot_without_disappearing() {
+        use std::time::Duration;
+        assert_eq!(breathing_color(Duration::ZERO), Color::Rgb(132, 132, 132));
+        assert_eq!(
+            breathing_color(Duration::from_millis(1400)),
+            Color::Rgb(216, 216, 216)
+        );
+        assert_eq!(
+            breathing_color(Duration::from_millis(2800)),
+            Color::Rgb(132, 132, 132)
+        );
+        let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.add_tool(1).status = ToolStatus::Running;
+        let activity = RunActivity {
+            phase: RunPhase::Tools,
+            executing: std::collections::BTreeSet::from([1]),
+            ..RunActivity::default()
+        };
+        let mut lines = group.lines(1, 80, &BTreeMap::new(), Some(&activity), false);
+        assert!(!lines.iter().any(|l| l.text.contains("正在思考中")));
+        let line = lines.iter_mut().find(|l| l.position.part == 1).unwrap();
+        let original = line.spans.clone();
+        group.animate_line(
+            line.position,
+            &mut line.spans,
+            &activity,
+            false,
+            Color::White,
+        );
+        for (before, after) in original.iter().zip(&line.spans) {
+            assert_eq!(before.content, after.content);
+            if before.content.trim() == "●" {
+                assert_eq!(after.style.fg, Some(Color::White));
+            } else {
+                assert_eq!(before.style, after.style);
+            }
+        }
+        assert_eq!(ToolStatus::Skipped.label(), "未执行：已取消");
+        assert_eq!(ToolStatus::Unknown.label(), "结果未知");
+    }
     #[test]
     fn automatic_close_respects_manual_choice_and_reading() {
         let mut group = ActivityGroup::new("s".into(), Some(1));

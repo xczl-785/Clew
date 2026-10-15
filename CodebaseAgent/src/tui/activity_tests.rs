@@ -272,9 +272,9 @@ fn wrapped_activity_summary_click_uses_content_padding_and_f6_hint() {
     let mut state = state();
     let id = tools(&mut state);
     state.observation_mode = ObservationMode::Hidden;
-    render(&mut state, 30, 22);
+    render(&mut state, 24, 22);
     state.conversation_scroll.jump_to_start();
-    render(&mut state, 30, 22);
+    render(&mut state, 24, 22);
     let row = state
         .conversation_layout
         .lines
@@ -358,4 +358,64 @@ async fn export_conversation_experience_renderings() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn breathing_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
+    let mut state = state();
+    let id = tools(&mut state);
+    state.activity.phase = RunPhase::Request {
+        compaction: false,
+        attempt: 1,
+        waiting: false,
+    };
+    render(&mut state, 40, 20);
+    assert!(state.activity_animation_visible());
+    let revisions = state
+        .conversation
+        .messages
+        .iter()
+        .map(|m| m.revision)
+        .collect::<Vec<_>>();
+    let positions = state
+        .conversation_layout
+        .lines
+        .iter()
+        .map(|l| l.position)
+        .collect::<Vec<_>>();
+    let unread = state.conversation_unread;
+    state.activity_clock = Instant::now() - Duration::from_millis(1400);
+    render(&mut state, 40, 20);
+    assert_eq!(
+        revisions,
+        state
+            .conversation
+            .messages
+            .iter()
+            .map(|m| m.revision)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        positions,
+        state
+            .conversation_layout
+            .lines
+            .iter()
+            .map(|l| l.position)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(unread, state.conversation_unread);
+    state
+        .conversation
+        .group_mut(id)
+        .unwrap()
+        .set_expanded(false);
+    render(&mut state, 40, 20);
+    assert!(!state.activity_animation_visible());
+    state.conversation.group_mut(id).unwrap().set_expanded(true);
+    state.show_answer_preview("实际回答");
+    render(&mut state, 40, 20);
+    assert!(!state.activity_animation_visible());
+    state.running = false;
+    assert!(!state.activity_animation_visible());
 }

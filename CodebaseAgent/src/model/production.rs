@@ -1,11 +1,11 @@
-//! Production model choice. SDK clients own provider requests; custom keeps native protocols.
+//! Production model choice. Legacy SDK configuration uses the fixed-provider raw stream adapter.
 #[cfg(test)]
 mod tests {
-    use super::super::configured::wire_tests::mock_json;
+    use super::super::configured::wire_tests::{mock, mock_sse_sequence, sse};
     use super::*;
     use crate::{
         CallId, Compactor, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,
-        ModelCompactor, ProviderCallId, ToolSpec,
+        ModelCompactor, ModelErrorKind, ProviderCallId, ToolSpec,
     };
     use std::time::Duration;
 
@@ -26,7 +26,7 @@ mod tests {
         std::fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
         let binding = RepositoryBinding::new(root.join("repository")).unwrap();
         let log = root.join("thread.jsonl");
-        let (url, worker) = super::super::configured::wire_tests::mock_json_sequence(vec![
+        let (url, worker) = mock_reply_sequence(vec![
             responses_complete(json!([
                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
                 {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
@@ -91,7 +91,7 @@ mod tests {
             "fn main() {}\n"
         );
         std::fs::remove_dir_all(&root).unwrap();
-        let (url, worker) = mock_json(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"compact summary"}]}])).to_string(), 200);
+        let (url, worker) = mock_reply(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"compact summary"}]}])).to_string(), 200);
         assert_eq!(
             ModelCompactor::new(ProductionModel::new(config(SdkProvider::OpenAI, url)))
                 .compact(&request())
@@ -108,6 +108,43 @@ mod tests {
         assert_eq!(compact["reasoning"]["effort"], "none");
     }
 
+    // Existing complete-reply admission fixtures are encoded as terminal SSE facts.
+    // Fragmented/pre-terminal behavior has separate raw-event tests below.
+    fn reply_events(body: Value) -> String {
+        if body.get("choices").is_none() {
+            return sse(json!({"type":"response.completed","response":body}));
+        }
+        let mut choices = body["choices"].as_array().unwrap().clone();
+        for choice in &mut choices {
+            let mut delta = choice
+                .as_object_mut()
+                .unwrap()
+                .remove("message")
+                .unwrap_or(Value::Null);
+            if let Some(calls) = delta.get_mut("tool_calls").and_then(Value::as_array_mut) {
+                for (index, call) in calls.iter_mut().enumerate() {
+                    call["index"] = json!(index);
+                }
+            }
+            choice["delta"] = delta;
+        }
+        sse(json!({"choices":choices,"usage":body["usage"]})) + "data: [DONE]\n\n"
+    }
+    fn mock_reply(body: String, status: u16) -> (String, std::thread::JoinHandle<(String, Value)>) {
+        mock(
+            if status == 200 {
+                reply_events(serde_json::from_str(&body).unwrap())
+            } else {
+                body
+            },
+            status,
+        )
+    }
+    fn mock_reply_sequence(
+        bodies: Vec<Value>,
+    ) -> (String, std::thread::JoinHandle<Vec<(String, Value)>>) {
+        mock_sse_sequence(bodies.into_iter().map(reply_events).collect())
+    }
     fn responses_complete(output: Value) -> Value {
         json!({"id":"resp-test","model":"gpt-5.4","status":"completed","output":output,"usage":{"input_tokens":123,"output_tokens":11}})
     }
@@ -118,7 +155,7 @@ mod tests {
             {"type":"function_call","status":"completed","call_id":"first","name":"read_file","arguments":"{\"path\":\"main.rs\"}"},
             {"type":"function_call","status":"completed","call_id":"second","name":"list_files","arguments":"{}"}
         ]);
-        let (url, worker) = mock_json(responses_complete(output).to_string(), 200);
+        let (url, worker) = mock_reply(responses_complete(output).to_string(), 200);
         let frozen = config(SdkProvider::OpenAI, url);
         assert_eq!(frozen.protocol(), ModelProtocol::Responses);
         assert!(!format!("{frozen:?}").contains("sdk-fake-frozen-key"));
@@ -141,7 +178,7 @@ mod tests {
                 .contains("authorization: bearer sdk-fake-frozen-key")
         );
         assert_eq!(body["store"], false);
-        assert_eq!(body["stream"], false);
+        assert_eq!(body["stream"], true);
         assert_eq!(body["max_output_tokens"], 512);
         assert_eq!(body["reasoning"]["effort"], "none");
         assert_eq!(body["instructions"], "instructions");
@@ -160,7 +197,7 @@ mod tests {
 
     #[tokio::test]
     async fn openai_sdk_non_reasoning_model_omits_reasoning_parameters() {
-        let (url, worker) = mock_json(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}])).to_string(), 200);
+        let (url, worker) = mock_reply(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}])).to_string(), 200);
         let ProductionModelConfig::Sdk(mut config) = config(SdkProvider::OpenAI, url) else {
             panic!()
         };
@@ -185,7 +222,7 @@ mod tests {
             json!([{"type":"web_search_call"}]),
             json!([{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"private refusal"}]}]),
         ] {
-            let (url, worker) = mock_json(responses_complete(output).to_string(), 200);
+            let (url, worker) = mock_reply(responses_complete(output).to_string(), 200);
             let error = ProductionModel::new(config(SdkProvider::OpenAI, url))
                 .sample(request())
                 .await
@@ -197,7 +234,7 @@ mod tests {
         for status in ["incomplete", "failed", "in_progress"] {
             let mut body = responses_complete(json!([]));
             body["status"] = json!(status);
-            let (url, worker) = mock_json(body.to_string(), 200);
+            let (url, worker) = mock_reply(body.to_string(), 200);
             assert!(
                 ProductionModel::new(config(SdkProvider::OpenAI, url))
                     .sample(request())
@@ -206,7 +243,7 @@ mod tests {
             );
             worker.join().unwrap();
         }
-        let (url, worker) = mock_json(json!({"error":{"message":"private-key"}}).to_string(), 401);
+        let (url, worker) = mock_reply(json!({"error":{"message":"private-key"}}).to_string(), 401);
         let error = ProductionModel::new(config(SdkProvider::OpenAI, url))
             .sample(request())
             .await
@@ -233,7 +270,7 @@ mod tests {
                 json!({"role":"assistant","content":"answer","reasoning_content":"new captured state"}),
                 json!("stop"),
             );
-            let (url, worker) = mock_json(response.to_string(), 200);
+            let (url, worker) = mock_reply(response.to_string(), 200);
             let ProductionModelConfig::Sdk(mut config) = config(provider, url) else {
                 panic!()
             };
@@ -289,7 +326,7 @@ mod tests {
                     .iter()
                     .any(|message| message["reasoning_content"] == "previous-state")
             );
-            let (url,worker) = mock_json(complete(json!({"role":"assistant","content":"summary","reasoning_content":"compactor thinking"}),json!("stop")).to_string(),200);
+            let (url,worker) = mock_reply(complete(json!({"role":"assistant","content":"summary","reasoning_content":"compactor thinking"}),json!("stop")).to_string(),200);
             let ProductionModelConfig::Sdk(mut compact) = frozen else {
                 panic!()
             };
@@ -312,7 +349,7 @@ mod tests {
                 json!({"role":"assistant","content":null,"tool_calls":[{"id":"new-call","type":"function","function":{"name":"read_file","arguments":"{}"}}]}),
                 json!("tool_calls"),
             );
-            let (url, worker) = mock_json(response.to_string(), 200);
+            let (url, worker) = mock_reply(response.to_string(), 200);
             let ProductionModelConfig::Sdk(mut config) = config(provider, url) else {
                 panic!()
             };
@@ -435,7 +472,7 @@ mod tests {
                 ]}),
                 json!("tool_calls"),
             );
-            let (url, worker) = mock_json(body.to_string(), 200);
+            let (url, worker) = mock_reply(body.to_string(), 200);
             let sample = ProductionModel::new(config(provider, url))
                 .sample_with_usage(request())
                 .await
@@ -454,7 +491,8 @@ mod tests {
                     .contains("authorization: bearer sdk-fake-frozen-key")
             );
             assert_eq!(body["thinking"]["type"], "disabled");
-            assert!(body["stream"].is_null() || body["stream"] == false);
+            assert_eq!(body["stream"], true);
+            assert_eq!(body["stream_options"]["include_usage"], true);
             assert_eq!(body["model"], "explicit-model-id");
             assert!(
                 body["messages"]
@@ -464,7 +502,7 @@ mod tests {
                     .any(|message| message["tool_call_id"] == "previous-provider-id")
             );
             assert!(!body.to_string().contains("99"));
-            let (url, worker) = mock_json(
+            let (url, worker) = mock_reply(
                 complete(
                     json!({"role":"assistant","content":"compact summary"}),
                     json!("stop"),
@@ -502,7 +540,7 @@ mod tests {
                 ModelErrorKind::InvalidResponse,
             ),
         ] {
-            let (url, worker) = mock_json(body.to_string(), status);
+            let (url, worker) = mock_reply(body.to_string(), status);
             let error = ProductionModel::new(config(SdkProvider::MimoApi, url))
                 .sample(request())
                 .await
@@ -527,7 +565,7 @@ mod tests {
             (503, ModelErrorKind::Unavailable, true),
         ] {
             let (url, worker) =
-                mock_json("<html>private SDK key and message</html>".into(), status);
+                mock_reply("<html>private SDK key and message</html>".into(), status);
             let error = ProductionModel::new(config(SdkProvider::MimoApi, url))
                 .sample(request())
                 .await
@@ -542,17 +580,172 @@ mod tests {
             worker.join().unwrap();
         }
     }
+    #[tokio::test]
+    async fn fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta() {
+        use super::super::configured::wire_tests::{Capture, gated_sse};
+        use crate::ModelContentUpdate;
+        for provider in [
+            SdkProvider::DeepSeek,
+            SdkProvider::MimoApi,
+            SdkProvider::MimoTokenPlan,
+        ] {
+            let prefix = sse(
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"preview"}}]}),
+            );
+            let suffix = sse(json!({"choices":[{"index":0,"delta":{"tool_calls":[
+                {"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{"}},
+                {"index":1,"id":"b","type":"function","function":{"name":"list_files","arguments":"{"}}
+            ]}}]}))
+                + &sse(
+                    json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
+                )
+                + &sse(json!({"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":11}}))
+                + "data: [DONE]\n\n";
+            let (url, release, worker) = gated_sse(prefix, suffix);
+            let mut observer = Capture {
+                updates: vec![],
+                release: Some(release),
+            };
+            let sample = ProductionModel::new(config(provider, url))
+                .sample_observed(request(), &mut observer)
+                .await
+                .unwrap();
+            worker.join().unwrap();
+            let (response, usage) = sample.into_parts();
+            let (response, state) = response.into_assistant_parts();
+            let ModelResponse::ToolCalls(calls) = response else {
+                panic!("ordered batch")
+            };
+            assert_eq!(calls.len(), 2);
+            assert_eq!(calls.intents()[0].provider_call_id().as_str(), "a");
+            assert_eq!(calls.intents()[1].provider_call_id().as_str(), "b");
+            assert_eq!(usage.unwrap().input_tokens(), 123);
+            assert_eq!(state.text.as_deref(), Some("preview"));
+            assert_eq!(
+                observer.updates.first(),
+                Some(&ModelContentUpdate::Snapshot("preview".into()))
+            );
+            assert_eq!(
+                observer.updates.last(),
+                Some(&ModelContentUpdate::Withdrawn)
+            );
+        }
+        let prefix = sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"preview"}),
+        );
+        let suffix = sse(
+            json!({"type":"response.completed","response":responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"preview"}]}]))}),
+        );
+        let (url, release, worker) = gated_sse(prefix, suffix);
+        let mut observer = Capture {
+            updates: vec![],
+            release: Some(release),
+        };
+        ProductionModel::new(config(SdkProvider::OpenAI, url))
+            .sample_observed(request(), &mut observer)
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            observer.updates,
+            vec![ModelContentUpdate::Snapshot("preview".into())]
+        );
+    }
+
+    #[tokio::test]
+    async fn fixed_provider_stream_rejects_partial_or_contradictory_facts() {
+        let tool = json!({"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{}"}});
+        let event = |delta: Value, finish: Value| {
+            sse(json!({"choices":[{"index":0,"delta":delta,"finish_reason":finish}]}))
+        };
+        let valid = event(
+            json!({"role":"assistant","content":"answer"}),
+            json!("stop"),
+        );
+        let missing_terminal = event(json!({"role":"assistant","content":"partial"}), Value::Null);
+        for body in [
+            missing_terminal.clone(),
+            missing_terminal + "data: [DONE]\n\n",
+            event(
+                json!({"role":"assistant","tool_calls":[tool.clone()]}),
+                json!("stop"),
+            ) + "data: [DONE]\n\n",
+            event(
+                json!({"role":"assistant","content":"answer"}),
+                json!("tool_calls"),
+            ) + "data: [DONE]\n\n",
+            event(
+                json!({"role":"assistant","function_call":{"name":"old"}}),
+                json!("function_call"),
+            ) + "data: [DONE]\n\n",
+            event(
+                json!({"role":"assistant","refusal":"private refusal"}),
+                json!("stop"),
+            ) + "data: [DONE]\n\n",
+            event(
+                json!({"role":"assistant","reasoning":"private opaque"}),
+                json!("stop"),
+            ) + "data: [DONE]\n\n",
+            event(json!({"role":"assistant"}), json!(7))
+                + &event(json!({"tool_calls":[tool.clone()]}), json!("tool_calls"))
+                + "data: [DONE]\n\n",
+            event(json!({"role":"assistant"}), json!({"invalid":true}))
+                + &event(json!({"tool_calls":[tool]}), json!("tool_calls"))
+                + "data: [DONE]\n\n",
+            valid + &event(json!({"content":"late"}), Value::Null) + "data: [DONE]\n\n",
+        ] {
+            let (url, worker) = mock(body, 200);
+            let error = ProductionModel::new(config(SdkProvider::DeepSeek, url))
+                .sample_with_usage(request())
+                .await
+                .unwrap_err();
+            worker.join().unwrap();
+            assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+            assert!(!format!("{error:?}").contains("private"));
+        }
+    }
+
+    #[test]
+    fn fixed_provider_request_fields_preserve_frozen_sdk_policy() {
+        for provider in [
+            SdkProvider::OpenAI,
+            SdkProvider::DeepSeek,
+            SdkProvider::MimoApi,
+            SdkProvider::MimoTokenPlan,
+        ] {
+            let ProductionModelConfig::Sdk(config) = config(provider, "http://127.0.0.1/v1".into())
+            else {
+                panic!()
+            };
+            let body =
+                super::super::sdk_stream::request_body(&request(), &config.transport).unwrap();
+            assert_eq!(body["stream"], true);
+            assert!(body.get("tool_choice").is_none());
+            assert!(body.get("parallel_tool_calls").is_none());
+            if provider == SdkProvider::OpenAI {
+                assert_eq!(body["tools"][0]["strict"], false);
+                assert_eq!(body["store"], false);
+                assert!(body.get("previous_response_id").is_none());
+                assert_eq!(body["max_output_tokens"], 512);
+            } else {
+                assert_eq!(body["tools"][0]["function"]["strict"], false);
+                assert_eq!(body["stream_options"]["include_usage"], true);
+                assert_eq!(body["max_tokens"], 512);
+                assert_eq!(body["thinking"]["type"], "disabled");
+            }
+        }
+    }
 }
-use super::chat::{ProviderTurn, estimate_request_tokens, map_provider_turn, to_genai_request};
+use super::chat::estimate_request_tokens;
+#[cfg(test)]
+use super::chat_wire::complete_turn;
 use super::{
-    ConfiguredModel, ConfiguredModelConfig, Model, ModelAuth, ModelError, ModelErrorKind,
-    ModelErrorReason, ModelProtocol, ModelRequest, ModelResponse, ModelSample, TokenUsage,
+    ConfiguredModel, ConfiguredModelConfig, Model, ModelAuth, ModelError, ModelProtocol,
+    ModelRequest, ModelResponse, ModelSample,
 };
-use genai::adapter::AdapterKind;
-use genai::chat::{ChatOptions, ToolCall};
-use genai::resolver::{AuthData, Endpoint};
-use genai::{Client, ModelIden};
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::Value;
+use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SdkProvider {
@@ -583,13 +776,6 @@ impl SdkProvider {
             Self::DeepSeek => "https://api.deepseek.com/v1/",
             Self::MimoApi => "https://api.xiaomimimo.com/v1/",
             Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
-        }
-    }
-    fn adapter(self) -> AdapterKind {
-        match self {
-            Self::OpenAI => AdapterKind::OpenAIResp,
-            Self::DeepSeek => AdapterKind::DeepSeek,
-            Self::MimoApi | Self::MimoTokenPlan => AdapterKind::Mimo,
         }
     }
 }
@@ -706,7 +892,7 @@ impl Model for ProductionModel {
     ) -> Result<ModelSample, ModelError> {
         match self {
             Self::Custom(model) => model.sample_observed(request, observer).await,
-            Self::Sdk(model) => model.sample_with_usage(request).await,
+            Self::Sdk(model) => model.sample_observed(request, observer).await,
             Self::Siwc(model) => model.sample_observed(request, observer).await,
         }
     }
@@ -743,270 +929,66 @@ impl Model for ProductionModel {
     }
 }
 pub struct SdkModel {
-    client: Client,
-    target: ModelIden,
-    reasoning: super::ReasoningOptions,
-    protocol: ModelProtocol,
+    client: reqwest::Client,
+    endpoint: String,
+    config: ConfiguredModelConfig,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
-        let transport = config.transport;
-        let endpoint = transport.base_url.clone();
-        let key = match transport.auth {
-            ModelAuth::Bearer(key) => key,
-            _ => unreachable!("validated SDK auth"),
-        };
-        let url = reqwest::Url::parse(&endpoint).expect("validated SDK URL");
+        let config = config.transport;
+        let url = reqwest::Url::parse(&config.base_url).expect("validated SDK URL");
         let mut http = crate::http_client_builder()
-            .connect_timeout(transport.connect_timeout)
-            .read_timeout(transport.read_timeout);
+            .connect_timeout(config.connect_timeout)
+            .read_timeout(config.read_timeout);
         if matches!(
             url.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
         ) {
             http = http.no_proxy();
         }
-        let adapter = config.provider.adapter();
-        let mut extra = json!({});
-        if transport.protocol == ModelProtocol::Responses {
-            // Exact documented non-reasoning models need no reasoning control.
-            // Unknown IDs still require explicit Off rather than silently using
-            // the server's (possibly reasoning-enabled) default.
-            extra = if matches!(
-                transport.model_name.as_str(),
-                "gpt-4.1" | "gpt-4.1-2025-04-14"
-            ) {
-                json!({"store":false})
-            } else {
-                json!({"reasoning":{"effort":"none"},"store":false})
-            };
-        } else {
-            transport.reasoning.apply_body(&mut extra);
-        }
-        let client = Client::builder()
-            .with_reqwest(http.build().expect("SDK HTTP client"))
-            .with_adapter_kind(adapter)
-            .with_auth_resolver_fn(move |_| Ok(Some(AuthData::from_single(key.clone()))))
-            .with_service_target_resolver_fn(move |mut target: genai::ServiceTarget| {
-                target.endpoint = Endpoint::from_owned(endpoint.clone());
-                Ok(target)
+        let endpoint = url
+            .join(match config.protocol {
+                ModelProtocol::ChatCompletions => "chat/completions",
+                ModelProtocol::Responses => "responses",
             })
-            .with_chat_options(
-                ChatOptions::default()
-                    .with_capture_raw_body(true)
-                    .with_max_tokens(transport.max_output_tokens)
-                    .with_extra_body(extra),
-            )
-            .build();
+            .expect("validated endpoint")
+            .into();
         Self {
-            client,
-            target: ModelIden::new(adapter, transport.model_name),
-            reasoning: transport.reasoning,
-            protocol: transport.protocol,
+            client: http.build().expect("fixed-provider HTTP client"),
+            endpoint,
+            config,
         }
     }
     async fn sample_with_usage(
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
-        // Current UI does not stream answer text. Complete SDK responses avoid the
-        // 0.6.5 streamer's lossy non-terminal multi-tool delta aggregation.
-        self.reasoning
-            .validate_history(request.history(), !request.tools().is_empty())?;
-        let requested_tools = !request.tools().is_empty();
-        let response = self
-            .client
-            .exec_chat(self.target.clone(), to_genai_request(&request)?, None)
+        self.sample_observed(request, &mut super::IgnoreModelContent)
             .await
-            .map_err(sdk_error)?;
-        let body = response
-            .captured_raw_body
-            .as_ref()
-            .ok_or_else(|| invalid("SDK response lacks captured body"))?;
-        if self.protocol == ModelProtocol::Responses {
-            return super::responses::complete_response(body);
-        }
-        let turn = complete_turn(body, self.reasoning.dialect.expect("SDK dialect"))?;
-        self.reasoning.validate_received(
-            &turn.assistant_state,
-            requested_tools,
-            !turn.tool_calls.is_empty(),
-        )?;
-        let usage = response
-            .usage
-            .prompt_tokens
-            .and_then(|tokens| u64::try_from(tokens).ok())
-            .map(|input| {
-                TokenUsage::new(
-                    input,
-                    response
-                        .usage
-                        .completion_tokens
-                        .and_then(|tokens| u64::try_from(tokens).ok())
-                        .unwrap_or(0),
+    }
+    async fn sample_observed(
+        &mut self,
+        request: ModelRequest,
+        observer: &mut dyn super::ModelContentObserver,
+    ) -> Result<ModelSample, ModelError> {
+        self.config
+            .reasoning
+            .validate_history(request.history(), !request.tools().is_empty())?;
+        let body = super::sdk_stream::request_body(&request, &self.config)?;
+        let response =
+            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
+        match self.config.protocol {
+            ModelProtocol::Responses => super::responses::read_stream(response, observer).await,
+            ModelProtocol::ChatCompletions => {
+                super::chat_wire::read_stream(
+                    response,
+                    &self.config.reasoning,
+                    !request.tools().is_empty(),
+                    super::chat_wire::StreamContract::SdkStrict,
+                    observer,
                 )
-            });
-        map_provider_turn(turn).map(|response| ModelSample::new(response, usage))
-    }
-}
-fn invalid(message: &'static str) -> ModelError {
-    ModelError::with_reason(
-        ModelErrorKind::InvalidResponse,
-        ModelErrorReason::ProviderResponseParse,
-        message,
-    )
-}
-fn complete_turn(
-    body: &Value,
-    dialect: crate::ReasoningDialect,
-) -> Result<ProviderTurn, ModelError> {
-    let choices = body["choices"]
-        .as_array()
-        .filter(|choices| choices.len() == 1)
-        .ok_or_else(|| invalid("SDK requires exactly one complete choice"))?;
-    let choice = &choices[0];
-    if !matches!(
-        choice["finish_reason"].as_str(),
-        Some("stop" | "tool_calls")
-    ) {
-        return Err(ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::MissingTerminalEvent,
-            "SDK response has no supported successful terminal reason",
-        ));
-    }
-    let message = choice["message"]
-        .as_object()
-        .ok_or_else(|| invalid("SDK lacks assistant message"))?;
-    if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return Err(invalid("SDK response role is not assistant"));
-    }
-    for field in [
-        "reasoning",
-        "refusal",
-        "thought_signature",
-        "thought_signatures",
-    ] {
-        if message
-            .get(field)
-            .is_some_and(|value| !value.is_null() && value != "" && value != &json!([]))
-        {
-            return Err(invalid("SDK reasoning/refusal state is unsupported"));
-        }
-    }
-    let text = match message.get("content") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text.clone(),
-        _ => return Err(invalid("SDK content is not text")),
-    };
-    let mut tool_calls = Vec::new();
-    if let Some(calls) = message.get("tool_calls").filter(|value| !value.is_null()) {
-        for call in calls
-            .as_array()
-            .ok_or_else(|| invalid("SDK tool_calls is not an array"))?
-        {
-            if call["type"] != "function" {
-                return Err(invalid("SDK unknown tool type"));
+                .await
             }
-            let id = call["id"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks identity"))?;
-            let name = call["function"]["name"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks function name"))?;
-            let arguments = call["function"]["arguments"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool arguments are not encoded JSON"))?;
-            tool_calls.push(ToolCall {
-                call_id: id.to_owned(),
-                fn_name: name.to_owned(),
-                fn_arguments: Value::String(arguments.to_owned()),
-                thought_signatures: None,
-            });
         }
-    }
-    if (choice["finish_reason"] == "tool_calls") == tool_calls.is_empty() {
-        return Err(invalid("SDK terminal reason disagrees with tool batch"));
-    }
-    if message
-        .get("function_call")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(invalid("SDK legacy function_call is unsupported"));
-    }
-    let reasoning = match message.get("reasoning_content") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(content)) => Some(crate::ReasoningState {
-            dialect,
-            content: content.clone(),
-        }),
-        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
-    };
-    let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
-    Ok(ProviderTurn {
-        text,
-        tool_calls,
-        assistant_state: crate::AssistantState {
-            reasoning,
-            text: assistant_text,
-            responses: None,
-        },
-    })
-}
-fn sdk_error(error: genai::Error) -> ModelError {
-    let facts = match &error {
-        genai::Error::HttpError { status, .. } => {
-            Some(super::ModelFailureFacts::HttpStatus(status.as_u16()))
-        }
-        genai::Error::WebModelCall { webc_error, .. }
-        | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
-            genai::webc::Error::ResponseFailedStatus { status, .. } => {
-                Some(super::ModelFailureFacts::HttpStatus(status.as_u16()))
-            }
-            genai::webc::Error::Reqwest(error) => Some(super::ModelFailureFacts::Transport(
-                super::ModelTransportKind::from_reqwest(error),
-            )),
-            _ => None,
-        },
-        _ => None,
-    };
-    let (kind, retry) = match error {
-        genai::Error::HttpError { status, .. } => match status.as_u16() {
-            401 | 403 => (ModelErrorKind::Authentication, false),
-            429 => (ModelErrorKind::RateLimited, true),
-            400..=499 => (ModelErrorKind::RequestRejected, false),
-            _ => (ModelErrorKind::Unavailable, true),
-        },
-        genai::Error::RequiresApiKey { .. }
-        | genai::Error::NoAuthData { .. }
-        | genai::Error::NoAuthResolver { .. } => (ModelErrorKind::Authentication, false),
-        genai::Error::WebModelCall { webc_error, .. }
-        | genai::Error::WebAdapterCall { webc_error, .. } => match webc_error {
-            genai::webc::Error::ResponseFailedStatus { status, .. } => match status.as_u16() {
-                401 | 403 => (ModelErrorKind::Authentication, false),
-                429 => (ModelErrorKind::RateLimited, true),
-                400..=499 => (ModelErrorKind::RequestRejected, false),
-                _ => (ModelErrorKind::Unavailable, true),
-            },
-            genai::webc::Error::Reqwest(error) => (
-                if error.is_timeout() {
-                    ModelErrorKind::DeadlineExceeded
-                } else {
-                    ModelErrorKind::Unavailable
-                },
-                true,
-            ),
-            _ => (ModelErrorKind::InvalidResponse, false),
-        },
-        _ => (ModelErrorKind::InvalidResponse, false),
-    };
-    let result = if retry {
-        ModelError::transient(kind, "SDK provider request failed")
-    } else {
-        ModelError::new(kind, "SDK provider request failed")
-    };
-    match facts {
-        Some(facts) => result.with_facts(facts),
-        None => result,
     }
 }

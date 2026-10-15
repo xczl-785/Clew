@@ -6,15 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `conversation-experience / technical-delivery-awaiting-user-acceptance` |
-| Active | P1–P5技术实施与验证已完成，分阶段轻量复核问题已关闭；等待用户真实终端效果验收 |
-| Recommended action | 用户启动最新debug程序验收活动状态、F6/鼠标折叠、正文预览与滚动；按实际体验修正，SDK正文改流仍单独延期 |
+| State | `conversation-experience / sdk-streaming-source-ready` |
+| Active | 用户授权成功圆点按截图改为#13A10E，并启动SDK正文流式后续工作；成功圆点已改；SDK统一原始SSE源码及测试用例完成，轻量静态复核缺口已修，尚未编译或运行测试 |
+| Recommended action | 等待用户允许构建后，先运行SDK本地HTTP/严格准入专项与视觉测试，再验证整体验收；当前不编译/不运行测试/不替换程序 |
 | Truth sources | [交互决定](proposals/conversation-experience/README.md)、[技术方案](proposals/conversation-experience/technical-design.md)、[渐进计划](proposals/conversation-experience/implementation-plan.md)；正式行为仍归INTERFACE_CONTRACT等现有所有者 |
-| Open decision | 主要交互与技术范围已确认；SDK正文流明确延期到整体流程打通后。具体文案、键位和视觉按实际效果调整，不重新展开复杂分组。真实终端效果待交付后用户验收 |
+| Open decision | 主要交互与技术范围已确认；整体流程已交付，SDK正文流后续切片现已获授权，具体接入方案正在分析。具体文案、键位和视觉按实际效果调整，不重新展开复杂分组。真实终端效果待交付后用户验收 |
 
 ## Active
 
-对话区域体验：实施已授权，本轮代码实施已结束；保持现有Agent生命周期、Call/Output提交和JSONL事实，所有接入先得到活动组，P3/P4再接Custom/SIWC正文预览。普通SDK保持完整响应。无提交推送或真实模型探针授权。阶段验证与主Agent复核完成后更新本处，不将尚未完成阶段标为交付。
+SDK后续：genai 0.6.5公共流式聚合会丢同增量多工具调用且不暴露原始终态，不能直接切换。采用统一原始SSE采样，固定接入配置/策略兼容，普通返回以空观察器委托同一路；复用现有Chat/Responses解析器，明确区分Chat兼容/严格准入，保留工具/usage/History终态边界。推理HTTP由工程承接，genai保留仍被使用的转换类型，不维护双采样路径。不升级依赖或发第二次请求。源码已完成：旧genai Client/exec_chat生产调用移除，消息转换类型保留；请求映射保留原厂商特例，Chat严格模式拒绝畸形finish_reason，多工具增量完整聚合后准入。新增/迁移本地HTTP测试仅编写未运行；fmt和diff检查通过，主Agent及只读代理静态复核完成。未编译、未运行测试、未启动/替换程序，用户已授权本轮提交推送；不将源码完成称为接入已验证。
+
+当前体验修复：展开组只在末尾显示运行状态，折叠组保留标题状态；思考尾行和执行中圆点约2.8秒灰白呼吸；箭头暗灰、动作柔白加粗、参数中灰、成功仅绿点、失败等异常保留文字。源码已完成：2.8秒灰白呼吸仅作用可见行绘制副本，焦点背景保留前景，补齐查找文件中文；主Agent静态核对刷新条件、span切分和锚点边界。fmt与diff检查通过，新增测试未运行。本轮不编译、不运行测试、不替换可执行文件、不提交推送；实际动画配色待构建后验收。
+
+对话区域体验基线：P1–P5实施已结束；保持现有Agent生命周期、Call/Output提交和JSONL事实，所有接入先得到活动组，P3/P4再接Custom/SIWC正文预览。普通SDK保持完整响应。无提交推送或真实模型探针授权。阶段验证与主Agent复核完成后更新本处，不将尚未完成阶段标为交付。
 
 P1/P2技术验证：TUI 161通过、3视觉导出忽略；观察/恢复/规模/崩溃/压缩相关集成23通过；离线全目标check无警告，fmt和diff检查通过。主Agent复核了工具详情发布、恢复投影、状态/折叠与锚点，发现的F6提示和鼠标padding问题已修复并补测。真实终端体验尚待用户验收。
 
@@ -56,6 +60,12 @@ SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线
 共享确认与普通OpenAI API SDK已实现；SIWC独立转换、模块整理及S0a已技术验收，生产接入已获用户验证通过。远端压缩延期；现有API接入的专项实测、其他按需扩展及长上下文/压缩质量/性能专题继续保留为候选。Deferred包含带启动条件的验证或扩展候选，不代表已承诺实施的任务队列；每次启动只推进一个明确主题。
 
 - 远端原生压缩：用户选择延期，当前接入不探测或依赖`compaction_trigger`、`/responses/compact`及原生压缩窗口。启动条件为用户明确选择该扩展，或本地摘要在真实长任务暴露值得处理的质量/容量问题且所选提供商已有可核验通道依据；届时独立定义原生replacement窗口、checkpoint与恢复，不要求DeepSeek/MiMo等具备同一能力。
+
+### 跨协议模型切换与错误说明（待修）
+
+用户实测：在已有GPT/SIWC对话中切换DeepSeek，被历史兼容检查拒绝并回退原配置。现ReasoningOptions::validate_history拒绝携带Responses原生状态的历史交给Chat适配器；SessionFactory::assemble把具体原因合并为“思考历史不兼容或缺少必要reasoning”，用户难以分辨。此检查发生在新模型请求前，原Thread事实保留，当前可显式另开对话。
+
+后续处理：先让错误提示明确区分Responses状态不可重放、思考方言不匹配、必要reasoning缺失；再按用户需求设计显式的跨协议上下文交接（通用文本或摘要），说明信息损失、保留原记录，不静默剥离状态或伪造续接。用户要求本轮只记问题，以后有时间再修；不纳入当前SDK流式源码切片。证据：src/model/reasoning.rs::ReasoningOptions::validate_history、src/model_runtime.rs::SessionFactory::assemble/ActiveModelSession::choose、src/tui/model_selector.rs::Page::Problem。
 
 ### 接入验证与按需扩展候选
 

@@ -51,7 +51,7 @@ F6进入/退出活动焦点，↑↓选择组/节点，←→收起/展开，Ent
 
 Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输入、状态、错误及工具详情不解析Markdown。显示层保存消息身份、内容类型、原文、版本及交付状态，显示行关联原文位置；缓存依消息内容版本与宽度失效。标题、段落、列表、引用、强调、行内代码、代码块和链接按终端样式显示，代码保留缩进与有界软换行；表格按终端列宽对齐或在窄屏按字段展示，保留单元格文本及链接地址，生成行关联原始表格行位置；HTML和脚注保留可读原文，图片仅显示说明与地址，不读取资源。Markdown解析和样式不改写持久消息、模型History或Thread事实。
 
-显示层通过独立 ModelContentObserver 接收正文快照，预览明确标为未交付；最终权威回答在原位替换，不能重复追加。Custom Chat/Responses 与 SIWC 已接真实正文预览，普通 SDK 保持完整返回。Agent 绑定 thread/session/turn/step/attempt 作用域；TUI 通道只保留当前尝试最新快照，按约 30 Hz 消费，低频生命周期事实独立有序。重试和工具响应撤回候选；terminal 后不得复活，失败/取消保留最后候选为 Audit，成功只采用 Agent 已接受回答。空快照清除候选但不关闭尝试；明确 commentary/reasoning 不进入预览。正文快照不进入核心 Trace、History 或 Thread，不能推进工具执行或交付。Responses 预览从公共 Session 已解析状态投影，不另建 SSE 解析器。现有 Custom Responses Off 完整结果仍保留原正文聚合语义（含 commentary），本次仅过滤预览，不改变最终投影或 History。
+显示层通过独立 ModelContentObserver 接收正文快照，预览明确标为未交付；最终权威回答在原位替换，不能重复追加。Custom Chat/Responses、SIWC与固定SDK接入均已接正文快照；SDK新增接线本轮仅静态检查，动态验证待用户解除运行限制。Agent 绑定 thread/session/turn/step/attempt 作用域；TUI 通道只保留当前尝试最新快照，按约 30 Hz 消费，低频生命周期事实独立有序。重试和工具响应撤回候选；terminal 后不得复活，失败/取消保留最后候选为 Audit，成功只采用 Agent 已接受回答。空快照清除候选但不关闭尝试；明确 commentary/reasoning 不进入预览。正文快照不进入核心 Trace、History 或 Thread，不能推进工具执行或交付。Responses 预览从公共 Session 已解析状态投影，不另建 SSE 解析器。现有 Custom Responses Off 完整结果仍保留原正文聚合语义（含 commentary），本次仅过滤预览，不改变最终投影或 History。
 
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
 - 一次打开的 TUI 会话只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
@@ -119,3 +119,5 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 - 自动压缩进入候选生成前记录 `CompactionStarted`；请求失败、空 replacement、无有效缩减、仍然超限、缺少 store 或 checkpoint 持久化失败记录带稳定低基数原因的 `CompactionFailed`。只有 checkpoint 已持久化且运行态 History 已替换后才记录 `CompactionSucceeded`，随后下一次 `ModelRequested` 表达同 Turn 继续采样。事件只包含计数、大小、原因和 checkpoint sequence，不包含摘要或 History 正文。
 - `ContextTokensMeasured` 同时提供当前 token、输入容量、自动压缩阈值和 `estimated/hybrid` 来源，供界面显示容量百分比与接近阈值状态。界面可以保留最近测量并投影压缩中/失败状态，但不得读取 History 重新估算、修改阈值或发起压缩。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。内存 TraceRecord 是当前运行事实，可由 CLI 投影为 JSONL；时间戳、外部日志后端和 Trace 持久化不属于 Harness 执行语义的事实来源。
+
+活动视觉：展开的运行中过程组标题只显示过程/调用数量，动态阶段仅在末尾显示；折叠时标题保留阶段，完成/异常事实不省略。工具摘要按箭头、状态点、动作、路径或查询、异常说明分别着色；成功不重复写“成功”，失败、未执行、取消与结果未知仍以文字区分。思考等待整段文字与运行中工具状态点可作 2.8 秒灰白呼吸，颜色最低保持可读；正文出现或工具执行时隐藏思考尾行。动画仅更新可见绘制副本，不修改消息版本、滚动锚点、未读计数或 Agent 状态。

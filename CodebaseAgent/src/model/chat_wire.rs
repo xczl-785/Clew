@@ -85,7 +85,7 @@ pub(super) async fn sample_with_reasoning(
     if let ModelAuth::Bearer(token) = auth {
         request = request.bearer_auth(token);
     }
-    let mut response = request.send().await.map_err(transport_error)?;
+    let response = request.send().await.map_err(transport_error)?;
     if !response.status().is_success() {
         let status = response.status();
         let diagnostic = format!("model service returned HTTP {status}");
@@ -102,8 +102,35 @@ pub(super) async fn sample_with_reasoning(
         }
         .with_facts(super::ModelFailureFacts::HttpStatus(status.as_u16())));
     }
+    read_stream(
+        response,
+        reasoning,
+        requested_tools,
+        StreamContract::Custom,
+        observer,
+    )
+    .await
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum StreamContract {
+    #[default]
+    Custom,
+    SdkStrict,
+}
+
+pub(super) async fn read_stream(
+    mut response: reqwest::Response,
+    reasoning: &super::ReasoningOptions,
+    requested_tools: bool,
+    contract: StreamContract,
+    observer: &mut dyn super::ModelContentObserver,
+) -> Result<ModelSample, ModelError> {
     let mut decoder = SseDecoder::default();
-    let mut turn = StreamTurn::default();
+    let mut turn = StreamTurn {
+        contract,
+        ..StreamTurn::default()
+    };
     let mut publisher = super::ContentPublisher::new(observer);
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         for data in decoder.push(&chunk)? {
@@ -186,6 +213,10 @@ impl SseDecoder {
 
 #[derive(Default)]
 struct StreamTurn {
+    contract: StreamContract,
+    role: Option<String>,
+    finish_reason: Option<String>,
+    typed_calls: std::collections::BTreeSet<u64>,
     text: String,
     reasoning_content: Option<String>,
     calls: BTreeMap<u64, ToolCall>,
@@ -195,12 +226,34 @@ struct StreamTurn {
 
 impl StreamTurn {
     fn push(&mut self, data: &str) -> Result<(), ModelError> {
-        let value: Value = serde_json::from_str(data)
-            .map_err(|error| invalid(format!("invalid SSE JSON: {error}")))?;
+        let value: Value = serde_json::from_str(data).map_err(|error| {
+            if self.contract == StreamContract::SdkStrict {
+                invalid("invalid SDK SSE JSON")
+            } else {
+                invalid(format!("invalid SSE JSON: {error}"))
+            }
+        })?;
         if value.get("error").is_some() {
             return Err(invalid("model service returned an in-stream error"));
         }
-        if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null())
+        if self.contract == StreamContract::SdkStrict {
+            if let Some(raw) = value.get("usage").filter(|v| !v.is_null()) {
+                let usage =
+                    serde_json::from_value::<genai::chat::Usage>(raw.clone()).unwrap_or_default();
+                self.usage = usage
+                    .prompt_tokens
+                    .and_then(|n| u64::try_from(n).ok())
+                    .map(|input| {
+                        TokenUsage::new(
+                            input,
+                            usage
+                                .completion_tokens
+                                .and_then(|n| u64::try_from(n).ok())
+                                .unwrap_or(0),
+                        )
+                    });
+            }
+        } else if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null())
             && let Some(input) = usage["prompt_tokens"].as_u64()
         {
             self.usage = Some(TokenUsage::new(
@@ -226,15 +279,44 @@ impl StreamTurn {
         {
             return Err(invalid("SSE response choice index must be zero"));
         }
+        if self.contract == StreamContract::SdkStrict
+            && choice
+                .get("finish_reason")
+                .is_some_and(|reason| !reason.is_null() && !reason.is_string())
+        {
+            return Err(invalid("SDK finish_reason is not text"));
+        }
         if let Some(reason) = choice["finish_reason"].as_str() {
             if !matches!(reason, "stop" | "tool_calls" | "function_call") {
-                return Err(invalid(format!("model response ended with {reason}")));
+                return Err(if self.contract == StreamContract::SdkStrict {
+                    invalid("SDK response has unsupported terminal reason")
+                } else {
+                    invalid(format!("model response ended with {reason}"))
+                });
             }
             self.finished = true;
+            self.finish_reason = Some(reason.to_owned());
         }
         let delta = choice["delta"]
             .as_object()
             .ok_or_else(|| invalid("SSE choice lacks delta object"))?;
+        if self.contract == StreamContract::SdkStrict {
+            if let Some(role) = delta.get("role") {
+                if role.as_str() != Some("assistant") {
+                    return Err(invalid("SDK response role is not assistant"));
+                }
+                self.role = Some("assistant".into());
+            }
+            for field in ["refusal", "function_call"] {
+                if delta.get(field).is_some_and(|v| {
+                    !v.is_null() && (field == "function_call" || (v != "" && v != &json!([])))
+                }) {
+                    return Err(invalid(
+                        "SDK refusal or legacy function_call is unsupported",
+                    ));
+                }
+            }
+        }
         if let Some(text) = delta.get("content").filter(|v| !v.is_null()) {
             self.text.push_str(
                 text.as_str()
@@ -253,10 +335,11 @@ impl StreamTurn {
                 .push_str(text);
         }
         for field in ["reasoning", "thought_signature", "thought_signatures"] {
-            if delta
-                .get(field)
-                .is_some_and(|value| !value.is_null() && value != "")
-            {
+            if delta.get(field).is_some_and(|value| {
+                !value.is_null()
+                    && value != ""
+                    && (self.contract != StreamContract::SdkStrict || value != &json!([]))
+            }) {
                 return Err(invalid("unsupported opaque reasoning state"));
             }
         }
@@ -274,6 +357,9 @@ impl StreamTurn {
                 let index = call["index"]
                     .as_u64()
                     .ok_or_else(|| invalid("tool call lacks stream index"))?;
+                if call.get("type").is_some() {
+                    self.typed_calls.insert(index);
+                }
                 let target = self.calls.entry(index).or_insert_with(|| ToolCall {
                     call_id: String::new(),
                     fn_name: String::new(),
@@ -329,6 +415,32 @@ impl StreamTurn {
                 "model stream returned [DONE] without finish_reason",
             ));
         }
+        if self.contract == StreamContract::SdkStrict {
+            if self.calls.keys().enumerate().any(|(expected, index)| {
+                *index != expected as u64 || !self.typed_calls.contains(index)
+            }) {
+                return Err(invalid("SDK stream has incomplete tool indexes or types"));
+            }
+            // This is the assembled protocol message, not a second HTTP response.
+            // Reuse the complete-message admission rules before any tool is exposed.
+            let mut message = json!({"role":self.role,"content":self.text});
+            if let Some(reasoning) = self.reasoning_content {
+                message["reasoning_content"] = json!(reasoning);
+            }
+            if !self.calls.is_empty() {
+                message["tool_calls"]=json!(self.calls.values().map(|call|json!({"id":call.call_id,"type":"function","function":{"name":call.fn_name,"arguments":call.fn_arguments.as_str().unwrap_or_default()}})).collect::<Vec<_>>());
+            }
+            let turn = complete_turn(
+                &json!({"choices":[{"message":message,"finish_reason":self.finish_reason}]}),
+                options.dialect.expect("SDK Chat dialect"),
+            )?;
+            options.validate_received(
+                &turn.assistant_state,
+                requested_tools,
+                !turn.tool_calls.is_empty(),
+            )?;
+            return map_provider_turn(turn).map(|response| ModelSample::new(response, self.usage));
+        }
         let reasoning = match self.reasoning_content {
             Some(content) => Some(crate::ReasoningState {
                 dialect: options.dialect.ok_or_else(|| {
@@ -373,4 +485,102 @@ mod tests {
             );
         }
     }
+}
+
+pub(super) fn complete_turn(
+    body: &Value,
+    dialect: crate::ReasoningDialect,
+) -> Result<ProviderTurn, ModelError> {
+    let choices = body["choices"]
+        .as_array()
+        .filter(|choices| choices.len() == 1)
+        .ok_or_else(|| invalid("SDK requires exactly one complete choice"))?;
+    let choice = &choices[0];
+    if !matches!(
+        choice["finish_reason"].as_str(),
+        Some("stop" | "tool_calls")
+    ) {
+        return Err(ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MissingTerminalEvent,
+            "SDK response has no supported successful terminal reason",
+        ));
+    }
+    let message = choice["message"]
+        .as_object()
+        .ok_or_else(|| invalid("SDK lacks assistant message"))?;
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return Err(invalid("SDK response role is not assistant"));
+    }
+    for field in [
+        "reasoning",
+        "refusal",
+        "thought_signature",
+        "thought_signatures",
+    ] {
+        if message
+            .get(field)
+            .is_some_and(|value| !value.is_null() && value != "" && value != &json!([]))
+        {
+            return Err(invalid("SDK reasoning/refusal state is unsupported"));
+        }
+    }
+    let text = match message.get("content") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        _ => return Err(invalid("SDK content is not text")),
+    };
+    let mut tool_calls = Vec::new();
+    if let Some(calls) = message.get("tool_calls").filter(|value| !value.is_null()) {
+        for call in calls
+            .as_array()
+            .ok_or_else(|| invalid("SDK tool_calls is not an array"))?
+        {
+            if call["type"] != "function" {
+                return Err(invalid("SDK unknown tool type"));
+            }
+            let id = call["id"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool lacks identity"))?;
+            let name = call["function"]["name"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool lacks function name"))?;
+            let arguments = call["function"]["arguments"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool arguments are not encoded JSON"))?;
+            tool_calls.push(ToolCall {
+                call_id: id.to_owned(),
+                fn_name: name.to_owned(),
+                fn_arguments: Value::String(arguments.to_owned()),
+                thought_signatures: None,
+            });
+        }
+    }
+    if (choice["finish_reason"] == "tool_calls") == tool_calls.is_empty() {
+        return Err(invalid("SDK terminal reason disagrees with tool batch"));
+    }
+    if message
+        .get("function_call")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(invalid("SDK legacy function_call is unsupported"));
+    }
+    let reasoning = match message.get("reasoning_content") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(content)) => Some(crate::ReasoningState {
+            dialect,
+            content: content.clone(),
+        }),
+        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
+    };
+    let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
+    Ok(ProviderTurn {
+        text,
+        tool_calls,
+        assistant_state: crate::AssistantState {
+            reasoning,
+            text: assistant_text,
+            responses: None,
+        },
+    })
 }
