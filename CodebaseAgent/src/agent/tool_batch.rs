@@ -47,6 +47,14 @@ where
 
         let execution_capacity = self.tool_runner.snapshot().capacity;
         for (index, call) in calls.iter().enumerate() {
+            self.observe_run(RunObservation::ToolInvocation {
+                turn_id,
+                step_id,
+                call_id: call.id(),
+                tool_name: call.tool_name().to_owned(),
+                arguments: call.arguments().to_owned(),
+            });
+
             self.record_trace(
                 turn_id,
                 Some(step_id),
@@ -126,13 +134,6 @@ where
                                 batch_in_flight: running.len(),
                             },
                         );
-                        self.observe_run(RunObservation::ToolInvocation {
-                            turn_id,
-                            step_id,
-                            call_id: call.id(),
-                            tool_name: call.tool_name().to_owned(),
-                            arguments: call.arguments().to_owned(),
-                        });
                         self.record_trace(
                             turn_id,
                             Some(step_id),

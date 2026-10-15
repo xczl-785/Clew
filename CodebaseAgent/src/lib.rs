@@ -13,12 +13,13 @@ mod tools;
 pub use http_client::http_client_builder;
 
 pub use agent::{
-    Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContextTokenSource,
-    EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming, ModelRequestTimingError,
-    ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError, RestoredContextState,
-    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver, SessionId,
-    SessionIdentity, SessionIdentityError, StepId, ThreadId, TokenContextPolicy, ToolOutcome,
-    TraceEvent, TraceRecord, TurnCancellation, TurnError, TurnFailureKind, TurnId,
+    Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContentScope,
+    ContextTokenSource, EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming,
+    ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
+    RestoredContextState, RestoredConversationEntry, RestoredSessionView, RunObservation,
+    RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId,
+    TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation, TurnError,
+    TurnFailureKind, TurnId,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
@@ -33,11 +34,12 @@ pub use history::{
 };
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
-    ModelError, ModelErrorKind, ModelErrorReason, ModelFailureFacts, ModelProtocol, ModelRequest,
-    ModelResponse, ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig,
-    ReasoningDeclaration, ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider,
-    SiwcModel, SiwcModelConfig, TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent,
-    accept_responses_reply, replay_responses_history,
+    ModelContentObserver, ModelContentUpdate, ModelError, ModelErrorKind, ModelErrorReason,
+    ModelFailureFacts, ModelProtocol, ModelRequest, ModelResponse, ModelSample, ModelTransportKind,
+    ProductionModel, ProductionModelConfig, ReasoningDeclaration, ReasoningOptions,
+    ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig, TokenUsage,
+    ToolCallBatch, ToolCallBatchError, ToolCallIntent, accept_responses_reply,
+    replay_responses_history,
 };
 pub use repository::{
     RepositoryBinding, RepositoryEntry, RepositoryEntryKind, RepositoryError, RepositoryFile,

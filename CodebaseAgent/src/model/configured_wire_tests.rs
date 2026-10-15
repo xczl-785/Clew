@@ -394,3 +394,95 @@ async fn rejects_invalid_streamed_tool_batches_atomically() {
         worker.join().unwrap();
     }
 }
+
+// The terminal is withheld until the observer has seen a snapshot.
+pub(crate) fn gated_sse(
+    prefix: String,
+    suffix: String,
+) -> (String, std::sync::mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (release, wait) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut buf = [0; 4096];
+        loop {
+            let n = stream.read(&mut buf).unwrap();
+            assert!(n > 0);
+            bytes.extend_from_slice(&buf[..n]);
+            if let Some(pos) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&bytes[..pos]);
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap();
+                if bytes.len() >= pos + 4 + length {
+                    break;
+                }
+            }
+        }
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",prefix.len()+suffix.len(),prefix).unwrap();
+        stream.flush().unwrap();
+        wait.recv_timeout(Duration::from_secs(5))
+            .expect("preview must arrive before terminal");
+        stream.write_all(suffix.as_bytes()).unwrap();
+    });
+    (format!("http://{addr}/custom/v1"), release, worker)
+}
+pub(crate) struct Capture {
+    pub updates: Vec<crate::ModelContentUpdate>,
+    pub release: Option<std::sync::mpsc::Sender<()>>,
+}
+impl crate::ModelContentObserver for Capture {
+    fn observe(&mut self, update: crate::ModelContentUpdate) {
+        if matches!(&update,crate::ModelContentUpdate::Snapshot(text) if !text.is_empty())
+            && let Some(release) = self.release.take()
+        {
+            release.send(()).unwrap();
+        }
+        self.updates.push(update);
+    }
+}
+
+#[tokio::test]
+async fn chat_preview_arrives_before_terminal_and_tools_withdraw_it() {
+    use crate::ModelContentUpdate::*;
+    for tools in [false, true] {
+        let prefix = sse(json!({"choices":[{"index":0,"delta":{"content":"hello"}}]}));
+        let suffix = if tools {
+            sse(
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call","type":"function","function":{"name":"read_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}),
+            )
+        } else {
+            sse(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}))
+        } + "data: [DONE]\n\n";
+        let (url, release, worker) = gated_sse(prefix, suffix);
+        let mut observer = Capture {
+            updates: vec![],
+            release: Some(release),
+        };
+        let result = model(url, ModelAuth::None)
+            .sample_observed(request(), &mut observer)
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(observer.updates[0], Snapshot("hello".into()));
+        if tools {
+            assert_eq!(observer.updates.last(), Some(&Withdrawn));
+            assert!(matches!(
+                result.response.into_assistant_parts().0,
+                ModelResponse::ToolCalls(_)
+            ));
+        } else {
+            assert_eq!(observer.updates.len(), 1);
+        }
+    }
+}

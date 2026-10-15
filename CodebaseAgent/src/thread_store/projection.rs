@@ -170,6 +170,11 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             displayed_session = Some(session_id);
         }
         match &record.event {
+            ThreadEvent::TurnStarted => entries.push(ThreadDisplayEntry::TurnStarted {
+                session_id: record.session_id.clone().unwrap_or_default(),
+                turn_id: record.turn_id.unwrap_or_default(),
+            }),
+            ThreadEvent::TurnCompleted => entries.push(ThreadDisplayEntry::TurnCompleted),
             ThreadEvent::UserMessage { content } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
             }
@@ -239,9 +244,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                     sequence: record.sequence,
                 })
             }
-            ThreadEvent::ThreadCreated { .. }
-            | ThreadEvent::TurnStarted
-            | ThreadEvent::TurnCompleted => {}
+            ThreadEvent::ThreadCreated { .. } => {}
         }
     }
     entries

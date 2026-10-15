@@ -1,5 +1,6 @@
 //! Display-only messages. Source text is never substituted into model History.
-use super::MessagePresentation;
+use super::{MessagePresentation, ToolDetail, activity::ActivityGroup};
+use std::collections::BTreeMap;
 #[cfg(test)]
 use std::ops::Index;
 
@@ -18,6 +19,7 @@ pub(super) enum ContentFormat {
 }
 
 pub(super) struct DisplayMessage {
+    pub activity: Option<ActivityGroup>,
     pub id: usize,
     pub revision: u64,
     pub source: String,
@@ -31,6 +33,7 @@ pub(super) struct DisplayMessage {
 pub(super) struct Conversation {
     pub messages: Vec<DisplayMessage>,
     next_id: usize,
+    pub tools: BTreeMap<(String, u64), ToolDetail>,
 }
 
 impl Conversation {
@@ -84,6 +87,7 @@ impl Conversation {
         let id = self.next_id;
         self.next_id += 1;
         self.messages.push(DisplayMessage {
+            activity: None,
             id,
             revision: 0,
             source,
@@ -113,6 +117,24 @@ impl Conversation {
         true
     }
 
+    pub fn push_activity(&mut self, group: ActivityGroup) -> usize {
+        let id = self.insert(
+            String::new(),
+            MessagePresentation::Plain,
+            0,
+            DeliveryState::Delivered,
+        );
+        self.messages.last_mut().unwrap().activity = Some(group);
+        id
+    }
+    pub fn group_mut(&mut self, id: usize) -> Option<&mut ActivityGroup> {
+        let message = self.messages.iter_mut().find(|m| m.id == id)?;
+        message.revision += 1;
+        message.activity.as_mut()
+    }
+    pub fn group(&self, id: usize) -> Option<&ActivityGroup> {
+        self.messages.iter().find(|m| m.id == id)?.activity.as_ref()
+    }
     pub fn len(&self) -> usize {
         self.messages.len()
     }

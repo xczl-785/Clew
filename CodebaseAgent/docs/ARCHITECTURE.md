@@ -198,7 +198,7 @@ model adapters、history implementations、tool handlers
 
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。
 
-`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本和交付状态；这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按消息版本与宽度缓存的布局、阅读锚点，以及当前回答位置的显示投影。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答；Provider正文流尚未接线，不在这里建立另一套模型重试、取消或提交控制器。
+`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态及结构化ActivityGroup条目；Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。键盘和鼠标以同一节点身份改变显示状态。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses 与 SIWC 显式提供正文快照；SDK 保持原完整响应策略。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
 
 ## Lifecycle model
 

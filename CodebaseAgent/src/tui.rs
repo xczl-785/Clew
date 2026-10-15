@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -45,8 +44,12 @@ mod theme {
     pub const SELECTED: Color = Color::Rgb(27, 43, 53);
 }
 
+mod activity;
+#[cfg(test)]
+mod activity_tests;
 mod config_files;
 mod conversation;
+use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;
 mod modal;
 mod model_management;
@@ -56,20 +59,10 @@ mod siwc_configuration;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
-pub struct ChannelObserver(UnboundedSender<RunObservation>);
-
-impl RunObserver for ChannelObserver {
-    fn observe(&mut self, observation: &RunObservation) -> Result<(), ObservationDeliveryError> {
-        self.0
-            .unbounded_send(observation.clone())
-            .map_err(|_| ObservationDeliveryError)
-    }
-}
-
-pub fn observation_channel() -> (ChannelObserver, UnboundedReceiver<RunObservation>) {
-    let (sender, receiver) = unbounded();
-    (ChannelObserver(sender), receiver)
-}
+mod content_channel;
+#[cfg(test)]
+mod content_tests;
+pub use content_channel::{ObservationReceiver, observation_channel};
 
 struct EventReader {
     events: UnboundedReceiver<io::Result<Event>>,
@@ -248,7 +241,7 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
 
 pub async fn run<M, T, C>(
     agent: Agent<M, T, C>,
-    observations: UnboundedReceiver<RunObservation>,
+    observations: ObservationReceiver,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
 ) -> Result<TuiOutcome, String>
@@ -269,7 +262,7 @@ where
 
 pub async fn run_with_preferences<M, T, C>(
     mut agent: Agent<M, T, C>,
-    mut observations: UnboundedReceiver<RunObservation>,
+    mut observations: ObservationReceiver,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
     preferences: &mut TuiPreferences,
@@ -296,7 +289,7 @@ where
 async fn run_loop<M, T, C>(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     agent: &mut Agent<M, T, C>,
-    observations: &mut UnboundedReceiver<RunObservation>,
+    observations: &mut ObservationReceiver,
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
     preferences: &mut TuiPreferences,
@@ -426,9 +419,9 @@ where
     }
 }
 
-fn drain_ready_observations(
+fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
     state: &mut TuiState,
-    observations: &mut UnboundedReceiver<RunObservation>,
+    observations: &mut R,
     limit: usize,
 ) -> usize {
     let mut consumed = 0;
@@ -720,6 +713,7 @@ fn format_session_activity(modified: Option<SystemTime>, now: SystemTime) -> Str
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Input,
+    Activity,
     Timeline,
     Detail,
     Metadata,
@@ -966,6 +960,8 @@ struct CachedMessageLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct ConversationPosition {
     entry: usize,
+    part: usize,
+    field: u8,
     byte: usize,
 }
 
@@ -986,178 +982,6 @@ enum MessagePresentation {
     Error,
     System,
     Checkpoint,
-}
-
-#[derive(Default)]
-enum RunPhase {
-    #[default]
-    Idle,
-    Processing(&'static str),
-    Request {
-        compaction: bool,
-        attempt: u8,
-        waiting: bool,
-    },
-    Retry {
-        compaction: bool,
-        attempt: u8,
-        delay_millis: u64,
-    },
-    Tools,
-    Completed,
-    Cancelled,
-    Failed,
-}
-
-#[derive(Default)]
-struct RunActivity {
-    phase: RunPhase,
-    // Observed call lifecycle, not physical workers or execution-domain capacity.
-    executing: std::collections::BTreeSet<u64>,
-    cancellation_requested: bool,
-}
-
-impl RunActivity {
-    fn summary(&self) -> &'static str {
-        if self.cancellation_requested && !self.terminal() {
-            return "取消中";
-        }
-        match &self.phase {
-            RunPhase::Idle => "就绪",
-            RunPhase::Processing(_)
-            | RunPhase::Request { .. }
-            | RunPhase::Retry { .. }
-            | RunPhase::Tools => "正在思考中",
-            RunPhase::Completed => "已完成",
-            RunPhase::Cancelled => "已取消",
-            RunPhase::Failed => "本轮失败",
-        }
-    }
-
-    fn terminal(&self) -> bool {
-        matches!(
-            self.phase,
-            RunPhase::Completed | RunPhase::Cancelled | RunPhase::Failed
-        )
-    }
-
-    fn finish(&mut self, phase: RunPhase) {
-        self.phase = phase;
-        self.executing.clear();
-        self.cancellation_requested = false;
-    }
-
-    fn observe(&mut self, event: &TraceEvent) {
-        if self.terminal() {
-            return;
-        }
-        match event {
-            TraceEvent::TurnStarted => self.phase = RunPhase::Processing("运行中"),
-            TraceEvent::ModelRequested { .. } => {
-                self.phase = RunPhase::Request {
-                    compaction: false,
-                    attempt: 1,
-                    waiting: false,
-                }
-            }
-            TraceEvent::CompactionStarted { .. } => {
-                self.phase = RunPhase::Request {
-                    compaction: true,
-                    attempt: 1,
-                    waiting: false,
-                }
-            }
-            TraceEvent::ModelWaitThresholdReached { .. }
-            | TraceEvent::CompactionWaitThresholdReached { .. } => {
-                // A wait notice may arrive during backoff; it must not erase the retry fact.
-                if let RunPhase::Request { waiting, .. } = &mut self.phase {
-                    *waiting = true;
-                }
-            }
-            TraceEvent::ModelRetryScheduled {
-                failed_attempt,
-                delay_millis,
-                ..
-            }
-            | TraceEvent::CompactionRetryScheduled {
-                failed_attempt,
-                delay_millis,
-                ..
-            } => {
-                self.phase = RunPhase::Retry {
-                    compaction: matches!(event, TraceEvent::CompactionRetryScheduled { .. }),
-                    attempt: failed_attempt.saturating_add(1),
-                    delay_millis: *delay_millis,
-                };
-            }
-            TraceEvent::ModelRetryStarted { attempt }
-            | TraceEvent::CompactionRetryStarted { attempt } => {
-                self.phase = RunPhase::Request {
-                    compaction: matches!(event, TraceEvent::CompactionRetryStarted { .. }),
-                    attempt: *attempt,
-                    waiting: false,
-                };
-            }
-            TraceEvent::ModelReturnedToolCalls { .. } => self.phase = RunPhase::Tools,
-            TraceEvent::ToolStarted { call_id, .. } => {
-                self.executing.insert(call_id.value());
-                self.phase = RunPhase::Tools;
-            }
-            TraceEvent::ToolFinished { call_id, .. }
-            | TraceEvent::ToolAborted { call_id }
-            | TraceEvent::ToolSkipped { call_id }
-            | TraceEvent::ToolRejected { call_id } => {
-                self.executing.remove(&call_id.value());
-            }
-            TraceEvent::ModelReturnedFinalAnswer => self.phase = RunPhase::Processing("提交回答中"),
-            TraceEvent::CompactionSucceeded { .. } => self.phase = RunPhase::Processing("压缩完成"),
-            TraceEvent::CompactionFailed { .. } => self.phase = RunPhase::Processing("压缩失败"),
-            TraceEvent::ModelFailed { .. } => self.phase = RunPhase::Processing("请求失败"),
-            TraceEvent::TurnCompleted => self.finish(RunPhase::Completed),
-            TraceEvent::TurnCancelled => self.finish(RunPhase::Cancelled),
-            TraceEvent::TurnFailed { .. } => self.finish(RunPhase::Failed),
-            _ => {}
-        }
-    }
-
-    fn label(&self) -> String {
-        if self.cancellation_requested && !self.terminal() {
-            return "取消中 · 等待本轮收尾".to_owned();
-        }
-        match &self.phase {
-            RunPhase::Idle => "就绪".to_owned(),
-            RunPhase::Processing(text) => (*text).to_owned(),
-            RunPhase::Request {
-                compaction,
-                attempt,
-                waiting,
-            } => format!(
-                "{} · 第{attempt}次",
-                match (*compaction, *waiting) {
-                    (true, true) => "压缩等待",
-                    (true, false) => "压缩中",
-                    (false, true) => "等待模型",
-                    (false, false) => "请求模型",
-                }
-            ),
-            RunPhase::Retry {
-                compaction,
-                attempt,
-                delay_millis,
-            } => format!(
-                "{} · 第{attempt}次 · 退避{delay_millis}ms",
-                if *compaction {
-                    "压缩重试等待"
-                } else {
-                    "重试等待"
-                }
-            ),
-            RunPhase::Tools => format!("工具执行中 {}", self.executing.len()),
-            RunPhase::Completed => "已完成".to_owned(),
-            RunPhase::Cancelled => "已取消".to_owned(),
-            RunPhase::Failed => "本轮失败".to_owned(),
-        }
-    }
 }
 
 fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
@@ -1337,9 +1161,12 @@ struct TuiState {
     input: InputEditor,
     conversation: Conversation,
     active_answer: Option<usize>,
+    content_scope: Option<codebase_agent::ContentScope>,
+    last_content_scope: Option<codebase_agent::ContentScope>,
     conversation_layout: ConversationLayoutCache,
     timeline: Vec<TimelineItem>,
-    details: BTreeMap<(String, u64), ToolDetail>,
+    active_group: Option<usize>,
+    selected_activity: Option<(usize, usize)>,
     selected_timeline: Option<usize>,
     focus: Focus,
     running: bool,
@@ -1392,6 +1219,9 @@ impl TuiState {
             state.running = false;
             state.activity = RunActivity::default();
             state.active_answer = None;
+            state.content_scope = None;
+            state.last_content_scope = None;
+            state.active_group = None;
             state.models = None;
             if let Some((choice, error)) = preferences.selection_failure.take() {
                 if let Some(overlay) = &mut state.management {
@@ -1420,10 +1250,12 @@ impl TuiState {
     fn new(metadata: TuiMetadata) -> Self {
         let mut conversation = Conversation::default();
         let mut timeline = Vec::new();
-        let mut details = BTreeMap::new();
+        let mut restored_scope: Option<(String, u64)> = None;
+        let mut restored_group: Option<usize> = None;
+
         if let Some(restored) = &metadata.restored_session {
             conversation.push(format!(
-                "System\nRecovered {} model-visible history entries into a new Session. 历史工具摘要与详情见观察区；旧执行过程未保存。",
+                "System\nRecovered {} model-visible history entries into a new Session. 历史工具见工作过程；旧执行过程未保存。",
                 restored.history_entries
             ));
             timeline.push(TimelineItem {
@@ -1433,7 +1265,62 @@ impl TuiState {
             });
             for entry in &restored.conversation {
                 match entry {
+                    RestoredConversationEntry::TurnStarted {
+                        session_id,
+                        turn_id,
+                    } => {
+                        restored_scope = Some((session_id.clone(), *turn_id));
+                        restored_group = None;
+                        continue;
+                    }
+                    RestoredConversationEntry::TurnCompleted => {
+                        if let Some(id) = restored_group.take() {
+                            conversation
+                                .group_mut(id)
+                                .unwrap()
+                                .finish(GroupOutcome::Completed, false);
+                        }
+                        restored_scope = None;
+                        continue;
+                    }
+                    RestoredConversationEntry::TurnFailed(_)
+                    | RestoredConversationEntry::TurnCancelled
+                    | RestoredConversationEntry::Interrupted => {
+                        if let Some(id) = restored_group.take() {
+                            conversation.group_mut(id).unwrap().finish(
+                                match entry {
+                                    RestoredConversationEntry::TurnCancelled => {
+                                        GroupOutcome::Cancelled
+                                    }
+                                    RestoredConversationEntry::Interrupted => {
+                                        GroupOutcome::Interrupted
+                                    }
+                                    _ => GroupOutcome::Failed,
+                                },
+                                false,
+                            );
+                        }
+                        restored_scope = None;
+                    }
+                    _ => {}
+                }
+                match entry {
                     RestoredConversationEntry::ToolCall(tool) => {
+                        let id = *restored_group.get_or_insert_with(|| {
+                            conversation.push_activity(ActivityGroup::new(
+                                tool.session_id.clone(),
+                                Some(tool.turn_id),
+                            ))
+                        });
+                        let group = conversation.group_mut(id).unwrap();
+                        let node = group.add_tool(tool.call_id);
+                        node.status = if tool.outcome_unknown || tool.output.is_none() {
+                            ToolStatus::Unknown
+                        } else if tool.is_error {
+                            ToolStatus::Failure
+                        } else {
+                            ToolStatus::Success
+                        };
                         let key = (tool.session_id.clone(), tool.call_id);
                         let outcome = if tool.outcome_unknown {
                             "结果未知"
@@ -1455,7 +1342,7 @@ impl TuiState {
                             ),
                             call_id: Some(key.clone()),
                         });
-                        details.insert(
+                        conversation.tools.insert(
                             key,
                             ToolDetail {
                                 tool_name: tool.tool_name.clone(),
@@ -1471,6 +1358,8 @@ impl TuiState {
                     RestoredConversationEntry::ToolCalls { .. }
                     | RestoredConversationEntry::ToolOutput { .. } => continue,
                     RestoredConversationEntry::SessionBoundary(session_id) => {
+                        restored_scope = None;
+                        restored_group = None;
                         timeline.push(TimelineItem {
                             summary: None,
                             label: format!("历史 Session {session_id}"),
@@ -1478,6 +1367,17 @@ impl TuiState {
                         })
                     }
                     RestoredConversationEntry::CompactionBoundary { sequence } => {
+                        if let Some(id) = restored_group {
+                            conversation.group_mut(id).unwrap().nodes.push(
+                                ActivityNode::Checkpoint(format!(
+                                    "── 历史已压缩{} ──",
+                                    sequence.map_or_else(String::new, |s| format!(
+                                        " · checkpoint #{s}"
+                                    ))
+                                )),
+                            );
+                            continue;
+                        }
                         timeline.push(TimelineItem {
                             summary: None,
                             label: format!(
@@ -1500,6 +1400,13 @@ impl TuiState {
                             content,
                             DeliveryState::Delivered,
                         );
+                        if let Some((session, turn)) = &restored_scope {
+                            restored_group =
+                                Some(conversation.push_activity(ActivityGroup::new(
+                                    session.clone(),
+                                    Some(*turn),
+                                )));
+                        }
                         continue;
                     }
                     RestoredConversationEntry::AssistantMessage { content, delivered } => {
@@ -1526,12 +1433,18 @@ impl TuiState {
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
                     RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
-                    RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) => unreachable!("tools are projected into observation"),
+                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) => unreachable!("tools are projected into observation"),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
                     RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
                     RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
                     RestoredConversationEntry::Interrupted => "System\nSession interrupted; persisted facts above were retained.".to_owned(),
                 });
+            }
+            if let Some(id) = restored_group {
+                conversation
+                    .group_mut(id)
+                    .unwrap()
+                    .finish(GroupOutcome::Interrupted, false);
             }
             conversation.push(format!("System\nCurrent Session: {}", metadata.session_id));
         }
@@ -1559,9 +1472,12 @@ impl TuiState {
             input: InputEditor::default(),
             conversation,
             active_answer: None,
+            content_scope: None,
+            last_content_scope: None,
             conversation_layout: ConversationLayoutCache::default(),
             timeline,
-            details,
+            active_group: None,
+            selected_activity: None,
             selected_timeline: None,
             focus: Focus::Input,
             running: false,
@@ -1652,6 +1568,17 @@ impl TuiState {
         }
         if self.sessions.is_some() {
             return self.handle_session_key(key);
+        }
+        if key.code == KeyCode::F(6) {
+            if self.focus == Focus::Activity {
+                self.focus = Focus::Input;
+            } else {
+                self.reveal_conversation();
+                if let Some(target) = self.activity_targets().last().copied() {
+                    self.select_activity(target);
+                }
+            }
+            return UiAction::Continue;
         }
         if key.code == KeyCode::F(3) && self.observation_visible() {
             self.metadata_expanded = !self.metadata_expanded;
@@ -1909,6 +1836,10 @@ impl TuiState {
                 }
                 UiAction::Continue
             }
+            Focus::Activity => {
+                self.handle_activity_key(key.code);
+                UiAction::Continue
+            }
             Focus::Input => UiAction::Continue,
         }
     }
@@ -2080,6 +2011,36 @@ impl TuiState {
                     self.conversation_scroll.offset,
                     geometry,
                 ));
+            }
+            return;
+        }
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && contains(
+                Rect::new(
+                    self.regions.conversation.x + 2,
+                    self.regions.conversation.y + 1,
+                    self.regions.conversation.width.saturating_sub(4),
+                    self.regions.conversation.height.saturating_sub(2),
+                ),
+                mouse.column,
+                mouse.row,
+            )
+        {
+            let y = mouse.row.saturating_sub(self.regions.conversation.y + 1) as usize;
+            let position = self
+                .conversation_layout
+                .lines
+                .get(self.conversation_scroll.offset + y)
+                .map(|line| line.position);
+            if let Some(position) = position
+                && position.field == 0
+                && self.conversation.group(position.entry).is_some()
+            {
+                let target = (position.entry, position.part);
+                if self.activity_targets().contains(&target) {
+                    self.select_activity(target);
+                    self.toggle_activity(None);
+                }
             }
             return;
         }
@@ -2293,8 +2254,98 @@ impl TuiState {
         }
     }
 
+    fn activity_targets(&self) -> Vec<(usize, usize)> {
+        let mut targets = Vec::new();
+        for message in &self.conversation.messages {
+            if let Some(group) = &message.activity
+                && !group.nodes.is_empty()
+            {
+                targets.push((message.id, 0));
+                if group.expanded {
+                    for (index, node) in group.nodes.iter().enumerate() {
+                        if matches!(node, ActivityNode::Tool(_)) {
+                            targets.push((message.id, index + 1));
+                        }
+                    }
+                }
+            }
+        }
+        targets
+    }
+    fn select_activity(&mut self, target: (usize, usize)) {
+        self.selected_activity = Some(target);
+        self.focus = Focus::Activity;
+        if let Some(group) = self.conversation.group_mut(target.0) {
+            group.manual = true;
+        }
+        update_conversation_viewport(self);
+        if let Some(row) = self
+            .conversation_layout
+            .lines
+            .iter()
+            .position(|l| l.position.entry == target.0 && l.position.part == target.1)
+        {
+            let end = self.conversation_scroll.offset + self.conversation_scroll.viewport_lines;
+            if row < self.conversation_scroll.offset {
+                self.conversation_scroll.offset = row;
+            } else if row >= end {
+                self.conversation_scroll.offset =
+                    row.saturating_sub(self.conversation_scroll.viewport_lines.saturating_sub(1));
+            }
+            self.conversation_scroll.follow_tail = false;
+            self.conversation_layout.anchor = None;
+        }
+    }
+    fn toggle_activity(&mut self, expanded: Option<bool>) {
+        if let Some((id, part)) = self.selected_activity
+            && let Some(group) = self.conversation.group_mut(id)
+        {
+            group.manual = true;
+            if part == 0 {
+                group.set_expanded(expanded.unwrap_or(!group.expanded));
+            } else if let Some(ActivityNode::Tool(tool)) = group.nodes.get_mut(part - 1) {
+                tool.expanded = expanded.unwrap_or(!tool.expanded);
+            }
+        }
+    }
+    fn handle_activity_key(&mut self, key: KeyCode) {
+        match key {
+            KeyCode::Up | KeyCode::Down => {
+                let targets = self.activity_targets();
+                if targets.is_empty() {
+                    self.focus = Focus::Input;
+                    return;
+                }
+                let index = self
+                    .selected_activity
+                    .and_then(|target| targets.iter().position(|t| *t == target))
+                    .unwrap_or(0);
+                let index = if key == KeyCode::Up {
+                    index.saturating_sub(1)
+                } else {
+                    (index + 1).min(targets.len() - 1)
+                };
+                self.select_activity(targets[index]);
+            }
+            KeyCode::Left => self.toggle_activity(Some(false)),
+            KeyCode::Right => self.toggle_activity(Some(true)),
+            KeyCode::Enter => self.toggle_activity(None),
+            KeyCode::PageUp => {
+                self.conversation_layout.anchor = None;
+                self.conversation_scroll.page_up();
+            }
+            KeyCode::PageDown => {
+                self.conversation_layout.anchor = None;
+                self.conversation_scroll.page_down();
+            }
+            _ => {}
+        }
+    }
+
     fn begin_turn(&mut self, question: String) {
         self.active_answer = None;
+        self.content_scope = None;
+        self.last_content_scope = None;
         self.activity = RunActivity {
             phase: RunPhase::Processing("运行中"),
             ..RunActivity::default()
@@ -2305,11 +2356,28 @@ impl TuiState {
             &question,
             DeliveryState::Delivered,
         );
+        self.active_group = Some(
+            self.conversation
+                .push_activity(ActivityGroup::new(self.session_id.clone(), None)),
+        );
         self.running = true;
         self.status = "running".to_owned();
     }
 
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
+        if let Some(id) = self.active_group {
+            let reading = !self.conversation_scroll.follow_tail || self.focus == Focus::Activity;
+            let outcome = match &result {
+                Ok(_) => GroupOutcome::Completed,
+                Err(TurnError::Cancelled) => GroupOutcome::Cancelled,
+                Err(_) => GroupOutcome::Failed,
+            };
+            self.conversation
+                .group_mut(id)
+                .unwrap()
+                .finish(outcome, reading);
+        }
+        self.content_scope = None;
         let active_answer = self.active_answer.take();
         if result.is_err()
             && let Some(id) = active_answer
@@ -2395,6 +2463,9 @@ impl TuiState {
     fn observe_cancellation(&mut self, cancellation: &TurnCancellation) {
         if self.running && !self.activity.terminal() && cancellation.is_cancelled() {
             self.activity.cancellation_requested = true;
+            if let Some(id) = self.active_group {
+                self.conversation.group_mut(id);
+            }
         }
     }
 
@@ -2540,11 +2611,91 @@ impl TuiState {
         }
     }
 
+    fn discard_answer_preview(&mut self) {
+        if let Some(id) = self.active_answer.take() {
+            self.conversation.messages.retain(|m| m.id != id);
+        }
+        self.content_scope = None;
+        if let Some(id) = self.active_group {
+            self.conversation.group_mut(id);
+        }
+    }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::ContentStarted(scope) => {
+                if !self.running
+                    || scope.thread_id.as_str() != self.thread_id
+                    || scope.session_id.as_str() != self.session_id
+                    || self
+                        .active_group
+                        .and_then(|id| self.conversation.group(id))
+                        .is_none_or(|g| g.turn_id != Some(scope.turn_id.value()))
+                {
+                    return;
+                }
+                if self.last_content_scope.as_ref().is_some_and(|old| {
+                    (old.step_id.value(), old.attempt) >= (scope.step_id.value(), scope.attempt)
+                }) {
+                    return;
+                }
+                self.discard_answer_preview();
+                self.last_content_scope = Some(scope.clone());
+                self.content_scope = Some(scope);
+            }
+            RunObservation::ContentSnapshot { scope, text } => {
+                if self.running && self.content_scope.as_ref() == Some(&scope) {
+                    if text.is_empty() {
+                        if let Some(id) = self.active_answer.take() {
+                            self.conversation.messages.retain(|m| m.id != id);
+                        }
+                    } else {
+                        self.show_answer_preview(&text);
+                    }
+                    if let Some(id) = self.active_group {
+                        self.conversation.group_mut(id);
+                    }
+                }
+            }
+            RunObservation::ContentWithdrawn(scope) => {
+                if self.content_scope.as_ref() == Some(&scope) {
+                    self.discard_answer_preview();
+                }
+            }
+
             RunObservation::Trace(record) => {
-                if self.running {
+                if self.running
+                    && record.session_id().as_str() == self.session_id
+                    && self
+                        .active_group
+                        .and_then(|id| self.conversation.group(id))
+                        .is_none_or(|group| {
+                            group
+                                .turn_id
+                                .is_none_or(|turn| turn == record.turn_id().value())
+                        })
+                {
+                    match record.event() {
+                        TraceEvent::ModelRetryScheduled { .. }
+                        | TraceEvent::ModelReturnedToolCalls { .. } => {
+                            self.discard_answer_preview()
+                        }
+                        TraceEvent::ModelReturnedFinalAnswer
+                        | TraceEvent::ModelFailed { .. }
+                        | TraceEvent::TurnCompleted
+                        | TraceEvent::TurnCancelled
+                        | TraceEvent::TurnFailed { .. } => self.content_scope = None,
+                        _ => {}
+                    }
                     self.activity.observe(record.event());
+                    if let Some(id) = self.active_group {
+                        let group = self.conversation.group_mut(id).unwrap();
+                        if group.turn_id.is_none() {
+                            group.turn_id = Some(record.turn_id().value());
+                        }
+                        if group.turn_id == Some(record.turn_id().value())
+                            && let Some(call_id) = trace_call_id(record.event())
+                            && let Some(ActivityNode::Tool(tool))=group.nodes.iter_mut().find(|node|matches!(node,ActivityNode::Tool(tool) if tool.call_id==call_id)) {tool.observe(record.event());}
+                    }
                 }
                 self.observe_context(record.event());
                 let call_id = trace_call_id(record.event())
@@ -2561,26 +2712,50 @@ impl TuiState {
                 }
             }
             RunObservation::ToolInvocation {
+                turn_id,
                 call_id,
                 tool_name,
                 arguments,
                 ..
             } => {
+                if let Some(id) = self.active_group {
+                    let group = self.conversation.group_mut(id).unwrap();
+                    if group.turn_id.is_none() {
+                        group.turn_id = Some(turn_id.value());
+                    }
+                    if group.turn_id != Some(turn_id.value())
+                        || group.outcome != GroupOutcome::Running
+                    {
+                        return;
+                    }
+                    group.add_tool(call_id.value());
+                }
                 let detail = self
-                    .details
+                    .conversation
+                    .tools
                     .entry((self.session_id.clone(), call_id.value()))
                     .or_default();
                 detail.tool_name = tool_name;
                 detail.arguments = Some(arguments);
             }
             RunObservation::ToolOutput {
+                turn_id,
                 call_id,
                 content,
                 is_error,
                 ..
             } => {
+                if let Some(id) = self.active_group {
+                    let group = self.conversation.group_mut(id).unwrap();
+                    if group.turn_id != Some(turn_id.value())
+                        || group.outcome != GroupOutcome::Running
+                    {
+                        return;
+                    }
+                }
                 let detail = self
-                    .details
+                    .conversation
+                    .tools
                     .entry((self.session_id.clone(), call_id.value()))
                     .or_default();
                 detail.output = Some(content);
@@ -2616,9 +2791,18 @@ impl TuiState {
                 checkpoint_sequence,
                 ..
             } => {
-                self.conversation.push(format!(
+                let text = format!(
                     "---------------- 历史已压缩 · checkpoint #{checkpoint_sequence} ----------------"
-                ));
+                );
+                if let Some(id) = self.active_group.filter(|_| self.running) {
+                    self.conversation
+                        .group_mut(id)
+                        .unwrap()
+                        .nodes
+                        .push(ActivityNode::Checkpoint(text));
+                } else {
+                    self.conversation.push(text);
+                }
                 if let Some(gauge) = self.context_gauge.as_mut() {
                     if let Some(tokens) = after_tokens {
                         gauge.tokens = *tokens;
@@ -2675,7 +2859,7 @@ impl TuiState {
             .and_then(|selected| self.timeline.get(selected))?
             .call_id
             .as_ref()?;
-        self.details.get(call_id)
+        self.conversation.tools.get(call_id)
     }
 }
 
@@ -3234,7 +3418,12 @@ fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         (model.width() as u16).min(context_budget.max(14).min(area.width.saturating_sub(4)));
     let left = area.width.saturating_sub(width + 5);
     frame.render_widget(
-        Paragraph::new(state.activity_label()).style(Style::default().fg(color)),
+        Paragraph::new(if state.shows_activity() {
+            String::new()
+        } else {
+            state.activity_label()
+        })
+        .style(Style::default().fg(color)),
         Rect::new(area.x + 2, text_y, left, 1),
     );
     frame.render_widget(
@@ -3288,6 +3477,8 @@ fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
                 text: String::new(),
                 spans: Vec::new(),
                 position: ConversationPosition {
+                    part: 0,
+                    field: 0,
                     entry: message.id,
                     byte: message.source.len() + 1,
                 },
@@ -3313,6 +3504,7 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
             _ => label.to_owned(),
         };
         let mut label_message = DisplayMessage {
+            activity: None,
             id: entry,
             revision: message.revision,
             source: displayed_label,
@@ -3332,6 +3524,8 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
             text: String::new(),
             spans: Vec::new(),
             position: ConversationPosition {
+                part: 0,
+                field: 0,
                 entry,
                 byte: label.len(),
             },
@@ -3345,6 +3539,8 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
                     .map(|span| span.content.as_ref())
                     .collect(),
                 position: ConversationPosition {
+                    part: 0,
+                    field: 0,
                     entry,
                     byte: message.body_start + line.byte,
                 },
@@ -3373,6 +3569,8 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
                     spans: Vec::new(),
                     text: logical_line[start..index].to_owned(),
                     position: ConversationPosition {
+                        part: 0,
+                        field: 0,
                         entry,
                         byte: byte + start,
                     },
@@ -3387,6 +3585,8 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
             spans: Vec::new(),
             text: logical_line[start..].to_owned(),
             position: ConversationPosition {
+                part: 0,
+                field: 0,
                 entry,
                 byte: byte + start,
             },
@@ -3405,6 +3605,8 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
                 spans: Vec::new(),
                 text: String::new(),
                 position: ConversationPosition {
+                    part: 0,
+                    field: 0,
                     entry,
                     byte: logical_line.len(),
                 },
@@ -3466,18 +3668,35 @@ fn update_conversation_viewport(state: &mut TuiState) {
             } else {
                 None
             }
-            .unwrap_or_else(|| message_lines(message, content_width));
+            .unwrap_or_else(|| match &message.activity {
+                Some(group) => group.lines(
+                    message.id,
+                    content_width,
+                    &state.conversation.tools,
+                    if state.active_group == Some(message.id) {
+                        Some(&state.activity)
+                    } else {
+                        None
+                    },
+                    state.active_group == Some(message.id)
+                        && state.active_answer.is_some()
+                        && state.running,
+                ),
+                None => message_lines(message, content_width),
+            });
             cache.lines.extend(lines.iter().cloned());
             cache.messages.push(CachedMessageLayout {
                 id: message.id,
                 revision: message.revision,
                 lines,
             });
-            if index + 1 < state.conversation.len() {
+            if index + 1 < state.conversation.len() && message.activity.is_none() {
                 cache.lines.push(ConversationLine {
                     text: String::new(),
                     spans: Vec::new(),
                     position: ConversationPosition {
+                        part: 0,
+                        field: 0,
                         entry: message.id,
                         byte: message.source.len() + 1,
                     },
@@ -3493,9 +3712,37 @@ fn update_conversation_viewport(state: &mut TuiState) {
     {
         // Keep the original source position across repeated reflows. Replacing
         // it with each newly rounded line start would gradually drift backwards.
+        let resolved = if anchor.part > 0
+            && !cache
+                .lines
+                .iter()
+                .any(|l| l.position.entry == anchor.entry && l.position.part == anchor.part)
+        {
+            ConversationPosition {
+                entry: anchor.entry,
+                part: 0,
+                field: 0,
+                byte: 0,
+            }
+        } else if anchor.field > 0
+            && !cache.lines.iter().any(|l| {
+                l.position.entry == anchor.entry
+                    && l.position.part == anchor.part
+                    && l.position.field == anchor.field
+            })
+        {
+            ConversationPosition {
+                field: 0,
+                byte: 0,
+                ..anchor
+            }
+        } else {
+            anchor
+        };
+        cache.anchor = Some(resolved);
         let row = cache
             .lines
-            .partition_point(|line| line.position <= anchor)
+            .partition_point(|line| line.position <= resolved)
             .saturating_sub(1);
         viewport.offset = row.min(viewport.max_offset);
     }
@@ -3519,7 +3766,18 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                     .iter()
                     .skip(state.conversation_scroll.offset)
                     .take(state.conversation_scroll.viewport_lines)
-                    .map(conversation_display_line)
+                    .map(|line| {
+                        let mut rendered = conversation_display_line(line);
+                        if state.focus == Focus::Activity
+                            && state.selected_activity
+                                == Some((line.position.entry, line.position.part))
+                            && line.position.field == 0
+                        {
+                            rendered =
+                                rendered.style(Style::default().add_modifier(Modifier::REVERSED));
+                        }
+                        rendered
+                    })
                     .collect::<Vec<_>>(),
             )
             .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
@@ -3629,7 +3887,7 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
             .map(|item| {
                 ListItem::new(timeline::display(
                     item,
-                    &state.details,
+                    &state.conversation.tools,
                     right[0].width.saturating_sub(4),
                 ))
             })
@@ -4085,10 +4343,11 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
         "方向键选择 · Enter 填入 · Esc 关闭"
     } else {
         match state.focus {
-            Focus::Input => "Enter 提交 · Ctrl+J 换行 · PgUp/PgDn 阅读",
+            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F6 活动 · PgUp/PgDn 阅读",
             Focus::Timeline => "方向键选择 · Enter 详情 · End 最新",
             Focus::Detail => "方向键/翻页 阅读 · Enter 返回 · End 最新",
             Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
+            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
         }
     };
     let candidates = if state.running {
@@ -4111,12 +4370,14 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             Focus::Timeline => "↑↓ 选择 · Enter 详情 · End 最新",
             Focus::Detail => "↑↓ 阅读 · Enter 返回 · End 最新",
             Focus::Metadata => "↑↓ 阅读 · F3 收起",
+            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
         };
         let minimal = match state.focus {
             Focus::Input => "Enter 提交",
             Focus::Timeline => "Enter 详情",
             Focus::Detail => "Enter 返回",
             Focus::Metadata => "F3 收起",
+            Focus::Activity => "F6 输入",
         };
         let key = if state.focus == Focus::Metadata {
             "F3"
@@ -4881,6 +5142,25 @@ mod tests {
         assert_eq!(buffer[(2, state.input_region.y + 1)].symbol(), ">");
     }
 
+    fn rendered_activity(state: &mut TuiState, width: u16) -> String {
+        use unicode_width::UnicodeWidthStr;
+        if let Some(id) = state.active_group {
+            state.conversation.group_mut(id);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+        let mut text = String::new();
+        for y in 0..24 {
+            let mut x = 0;
+            while x < width {
+                let symbol = terminal.backend().buffer()[(x, y)].symbol();
+                text.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            text.push('\n');
+        }
+        text
+    }
     fn rendered_status(state: &mut TuiState, width: u16) -> String {
         use unicode_width::UnicodeWidthStr;
         let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
@@ -4982,12 +5262,12 @@ mod tests {
         state.begin_turn("question".to_owned());
         state.observation_mode = super::ObservationMode::Hidden;
         for (event, expected) in [
-            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型中"),
+            (TraceEvent::ModelRequested { history_len: 1 }, "正在思考中"),
             (
                 TraceEvent::ModelWaitThresholdReached {
                     threshold_millis: 100,
                 },
-                "等待模型",
+                "正在思考中",
             ),
             (
                 TraceEvent::ModelRetryScheduled {
@@ -4995,25 +5275,22 @@ mod tests {
                     kind: ModelErrorKind::RateLimited,
                     delay_millis: 1000,
                 },
-                "正在重试模型请求",
+                "等待重试",
             ),
             (
                 TraceEvent::ModelWaitThresholdReached {
                     threshold_millis: 100,
                 },
-                "正在重试模型请求",
+                "等待重试",
             ),
-            (
-                TraceEvent::ModelRetryStarted { attempt: 2 },
-                "正在重试模型请求",
-            ),
+            (TraceEvent::ModelRetryStarted { attempt: 2 }, "正在思考中"),
             (
                 TraceEvent::CompactionStarted {
                     history_entries: 2,
                     before_tokens: Some(90),
                     before_bytes: 100,
                 },
-                "压缩上下文中",
+                "正在整理上下文",
             ),
             (
                 TraceEvent::CompactionRetryScheduled {
@@ -5021,17 +5298,17 @@ mod tests {
                     kind: ModelErrorKind::RateLimited,
                     delay_millis: 1000,
                 },
-                "正在重试压缩请求",
+                "整理上下文：等待重试",
             ),
             (
                 TraceEvent::CompactionWaitThresholdReached {
                     threshold_millis: 100,
                 },
-                "正在重试压缩请求",
+                "整理上下文：等待重试",
             ),
             (
                 TraceEvent::CompactionRetryStarted { attempt: 2 },
-                "正在重试压缩请求",
+                "正在整理上下文",
             ),
             (
                 TraceEvent::CompactionSucceeded {
@@ -5045,7 +5322,7 @@ mod tests {
                 },
                 "压缩完成",
             ),
-            (TraceEvent::ModelRequested { history_len: 1 }, "请求模型中"),
+            (TraceEvent::ModelRequested { history_len: 1 }, "正在思考中"),
             (
                 TraceEvent::CompactionFailed {
                     reason: codebase_agent::CompactionFailureReason::RequestFailed,
@@ -5060,7 +5337,7 @@ mod tests {
             state.activity.observe(&event);
             for width in [40, 150] {
                 assert!(
-                    rendered_status(&mut state, width).contains("正在思考中"),
+                    rendered_activity(&mut state, width).contains(expected),
                     "phase: {expected}"
                 );
             }
@@ -5080,13 +5357,13 @@ mod tests {
             source: ContextTokenSource::Estimated,
         });
         state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::CompactionFailed;
-        assert!(rendered_status(&mut state, 40).contains("取消中"));
-        assert!(rendered_status(&mut state, 40).contains("压缩失败"));
+        assert!(rendered_activity(&mut state, 40).contains("取消中"));
+        assert!(rendered_activity(&mut state, 40).contains("压缩失败"));
         // Cancellation request cannot override a real failure during persistence.
         state.activity.observe(&TraceEvent::TurnFailed {
             kind: codebase_agent::TurnFailureKind::History,
         });
-        assert!(rendered_status(&mut state, 40).contains("本轮失败"));
+        assert!(rendered_activity(&mut state, 40).contains("本轮失败"));
         state.observe_cancellation(&cancellation);
         state
             .activity
@@ -5137,6 +5414,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut state = state();
+        state.session_id = "s".to_owned();
         state.begin_turn("question".to_owned());
         for record in agent.trace_records() {
             state.observe(RunObservation::Trace(record.clone()));
@@ -5164,7 +5442,7 @@ mod tests {
                 tool_name: "tool".to_owned(),
             });
         }
-        assert!(rendered_status(&mut state, 40).contains("正在思考中"));
+        assert!(rendered_activity(&mut state, 40).contains(state.activity.summary()));
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         state.observe_cancellation(&cancellation);
@@ -5286,9 +5564,16 @@ mod tests {
         state.activity.phase = super::RunPhase::Tools;
         for count in [0, 2] {
             state.activity.executing = (0..count).collect();
-            assert_eq!(state.activity_label(), "正在思考中");
+            assert_eq!(
+                state.activity_label(),
+                if count == 0 {
+                    "正在处理结果"
+                } else {
+                    "工具执行中"
+                }
+            );
             assert!(super::metadata_text(&state).contains(&format!("工具执行中 {count}")));
-            assert!(rendered_status(&mut state, 40).contains("正在思考中"));
+            assert!(rendered_activity(&mut state, 40).contains(state.activity.summary()));
         }
         state
             .activity
@@ -5297,9 +5582,9 @@ mod tests {
                 kind: codebase_agent::ModelErrorKind::RateLimited,
                 delay_millis: 1000,
             });
-        assert_eq!(state.activity_label(), "正在思考中");
+        assert_eq!(state.activity_label(), "等待重试");
         assert!(super::metadata_text(&state).contains("第2次 · 退避1000ms"));
-        assert!(!rendered_status(&mut state, 150).contains("1000ms"));
+        assert!(!rendered_activity(&mut state, 150).contains("1000ms"));
         state
             .activity
             .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
@@ -5600,7 +5885,15 @@ mod tests {
         state.show_answer_preview("provisional");
         let preview = state.active_answer.unwrap();
         state.show_answer_preview("provisional changed");
-        assert_eq!(state.conversation.len(), 2);
+        assert_eq!(
+            state
+                .conversation
+                .messages
+                .iter()
+                .filter(|m| m.activity.is_none())
+                .count(),
+            2
+        );
         let mut agent = codebase_agent::Agent::new(
             Model,
             codebase_agent::AgentLimits::new(1, 1_000_000).unwrap(),
@@ -5608,7 +5901,15 @@ mod tests {
         );
         let result = agent.run_turn("question").await;
         state.finish_turn(result);
-        assert_eq!(state.conversation.len(), 2);
+        assert_eq!(
+            state
+                .conversation
+                .messages
+                .iter()
+                .filter(|m| m.activity.is_none())
+                .count(),
+            2
+        );
         assert!(state.active_answer.is_none());
         assert_eq!(state.conversation[preview], "Agent\n**canonical final**");
         assert_eq!(
@@ -5766,7 +6067,7 @@ mod tests {
                     },
                 ];
                 state.selected_timeline = Some(2);
-                state.details.insert(
+                state.conversation.tools.insert(
                     (state.session_id.clone(), 5),
                     ToolDetail {
                         tool_name: "list_files".to_owned(),
@@ -5912,12 +6213,14 @@ mod tests {
                 }
                 if name == "polish-details" {
                     state
-                        .details
+                        .conversation
+                        .tools
                         .get_mut(&(state.session_id.clone(), 5))
                         .unwrap()
                         .is_error = true;
                     state
-                        .details
+                        .conversation
+                        .tools
                         .get_mut(&(state.session_id.clone(), 5))
                         .unwrap()
                         .output = Some("目标路径不存在。\n请核对仓库内相对路径。".to_owned());
@@ -5984,7 +6287,7 @@ mod tests {
                         call_id: call.map(|call| (state.session_id.clone(), call)),
                     })
                     .collect();
-                    state.details.insert(
+                    state.conversation.tools.insert(
                         (state.session_id.clone(), 7),
                         ToolDetail {
                             tool_name: "read_file".to_owned(),
@@ -5993,7 +6296,7 @@ mod tests {
                             is_error: true,
                         },
                     );
-                    state.details.insert(
+                    state.conversation.tools.insert(
                         (state.session_id.clone(), 3),
                         ToolDetail {
                             tool_name: "read_file".to_owned(),
@@ -6125,7 +6428,7 @@ mod tests {
             })
             .collect();
         state.selected_timeline = Some(79);
-        state.details.insert(
+        state.conversation.tools.insert(
             (state.session_id.clone(), 7),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
@@ -6331,7 +6634,7 @@ mod tests {
             let mut session = TuiState::with_preferences(metadata(), &mut preferences);
             assert_eq!(session.observation_mode, super::ObservationMode::Hidden);
             assert!(session.timeline.is_empty());
-            assert!(session.details.is_empty());
+            assert!(session.conversation.tools.is_empty());
             assert!(session.conversation.is_empty());
             assert!(session.timeline_follow);
             assert!(!session.detail_expanded);
@@ -7189,7 +7492,7 @@ mod tests {
     fn tool_body_stays_collapsed_until_the_selected_trace_is_expanded() {
         let mut state = state();
         let call_id = 7;
-        state.details.insert(
+        state.conversation.tools.insert(
             (state.session_id.clone(), call_id),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
@@ -7223,7 +7526,7 @@ mod tests {
             .map(|line| format!("output words that wrap across the detail pane {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        state.details.insert(
+        state.conversation.tools.insert(
             (state.session_id.clone(), 7),
             ToolDetail {
                 tool_name: "read_file".to_owned(),
@@ -7408,14 +7711,14 @@ mod tests {
         assert_eq!(state.selected_detail().unwrap().tool_name, "search_text");
         state.select_timeline(first);
         let old_output = state.selected_detail().unwrap().output.clone();
-        let (sender, mut receiver) = unbounded();
+        let (sender, mut receiver) = super::observation_channel();
         let mut agent = Agent::with_tool_executor(
             Model(false),
             ScriptedTool::respond_with(ToolResult::success("live output")),
             AgentLimits::new(1, 1_000_000).unwrap(),
             SessionIdentity::new("thread", "session").unwrap(),
         )
-        .with_run_observer(super::ChannelObserver(sender));
+        .with_run_observer(sender);
         state.begin_turn("next".to_owned());
         agent.run_turn("next").await.unwrap();
         super::drain_ready_observations(&mut state, &mut receiver, 128);
@@ -7423,14 +7726,15 @@ mod tests {
         assert_eq!(state.selected_detail().unwrap().output, old_output);
         assert_eq!(
             state
-                .details
+                .conversation
+                .tools
                 .get(&("session".to_owned(), 1))
                 .unwrap()
                 .output
                 .as_deref(),
             Some("live output")
         );
-        assert_eq!(state.details.len(), 3);
+        assert_eq!(state.conversation.tools.len(), 3);
         assert!(state.timeline_unread > 0);
         state.timeline_to_latest();
         assert!(state.timeline.last().unwrap().label.starts_with("实时"));
@@ -7451,7 +7755,14 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(!text.contains("1: fn main()"));
-        let conversation = state.conversation.join("\n");
+        let conversation = state.conversation.join("\n")
+            + &state
+                .conversation_layout
+                .lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
         for marker in [
             "历史已压缩",
             "checkpoint #8",
@@ -7697,13 +8008,18 @@ mod tests {
         state.observation_mode = super::ObservationMode::Hidden;
         state.conversation_scroll.follow_tail = false;
         state.conversation_scroll.offset = 17;
-        state.conversation_layout.anchor = Some(super::ConversationPosition { entry: 0, byte: 3 });
+        state.conversation_layout.anchor = Some(super::ConversationPosition {
+            entry: 0,
+            part: 0,
+            field: 0,
+            byte: 3,
+        });
         state.timeline.push(TimelineItem {
             label: "real earlier event".into(),
             summary: None,
             call_id: Some(("old-session".into(), 1)),
         });
-        state.details.insert(
+        state.conversation.tools.insert(
             ("old-session".into(), 1),
             ToolDetail {
                 output: Some("old output".into()),
@@ -7752,7 +8068,12 @@ mod tests {
             assert_eq!(state.conversation_scroll.offset, 17);
             assert_eq!(
                 state.conversation_layout.anchor,
-                Some(super::ConversationPosition { entry: 0, byte: 3 })
+                Some(super::ConversationPosition {
+                    entry: 0,
+                    part: 0,
+                    field: 0,
+                    byte: 3
+                })
             );
             assert!(!state.conversation_scroll.follow_tail);
             assert_eq!(state.observation_mode, super::ObservationMode::Hidden);

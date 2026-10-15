@@ -119,6 +119,14 @@ impl Model for SiwcModel {
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
+        self.sample_observed(request, &mut super::IgnoreModelContent)
+            .await
+    }
+    async fn sample_observed(
+        &mut self,
+        request: ModelRequest,
+        observer: &mut dyn super::ModelContentObserver,
+    ) -> Result<ModelSample, ModelError> {
         let body = request_body(&self.config, &request)?;
         let token = self
             .config
@@ -132,6 +140,7 @@ impl Model for SiwcModel {
             &token,
             body,
             self.config.scope(),
+            observer,
         )
         .await
     }
@@ -196,6 +205,7 @@ async fn send_native(
     token: &str,
     body: Value,
     scope: ResponsesReplayScope,
+    observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
     let mut response = client
         .post(endpoint)
@@ -239,13 +249,16 @@ async fn send_native(
     }
     let mut decoder = super::chat_wire::SseDecoder::default();
     let mut turn = stream::Stream::new(scope);
+    let mut publisher = super::ContentPublisher::new(observer);
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(super::chat_wire::transport_error)?
     {
         for data in decoder.push(&chunk)? {
-            if let Some(sample) = turn.push(&data)? {
+            let sample = turn.push(&data)?;
+            publisher.responses(turn.content_preview());
+            if let Some(sample) = sample {
                 return Ok(sample);
             }
         }

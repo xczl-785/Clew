@@ -82,6 +82,7 @@ pub(super) async fn sample(
     endpoint: &str,
     auth: &ModelAuth,
     body: Value,
+    observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
     let mut request = client
         .post(endpoint)
@@ -109,9 +110,12 @@ pub(super) async fn sample(
     }
     let mut decoder = SseDecoder::default();
     let mut turn = responses_protocol::Session::new(responses_protocol::Mode::ResponsesOff);
+    let mut publisher = super::ContentPublisher::new(observer);
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         for data in decoder.push(&chunk)? {
-            if let Some(response) = turn.push(&data).map_err(protocol_error)? {
+            let response = turn.push(&data).map_err(protocol_error)?;
+            publisher.responses(turn.content_preview());
+            if let Some(response) = response {
                 return project_response(&response);
             }
         }

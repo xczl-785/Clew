@@ -374,6 +374,55 @@ impl ModelResponse {
     }
 }
 
+/// Display-only candidate text. Never reasoning, tool arguments, or a committed answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelContentUpdate {
+    Snapshot(String),
+    Withdrawn,
+}
+pub trait ModelContentObserver: Send {
+    fn observe(&mut self, update: ModelContentUpdate);
+}
+pub(crate) struct ContentPublisher<'a> {
+    observer: &'a mut dyn ModelContentObserver,
+    last: Option<ModelContentUpdate>,
+}
+impl<'a> ContentPublisher<'a> {
+    fn new(observer: &'a mut dyn ModelContentObserver) -> Self {
+        Self {
+            observer,
+            last: None,
+        }
+    }
+    fn publish(&mut self, update: ModelContentUpdate) {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|last| matches!(last, ModelContentUpdate::Withdrawn))
+            || self.last.as_ref() == Some(&update)
+        {
+            return;
+        }
+        if self.last.is_none()
+            && matches!(&update,ModelContentUpdate::Snapshot(text) if text.is_empty())
+        {
+            return;
+        }
+        self.last = Some(update.clone());
+        self.observer.observe(update);
+    }
+    fn responses(&mut self, preview: responses_protocol::ContentPreview) {
+        self.publish(match preview {
+            responses_protocol::ContentPreview::Text(text) => ModelContentUpdate::Snapshot(text),
+            responses_protocol::ContentPreview::ToolCalls => ModelContentUpdate::Withdrawn,
+        });
+    }
+}
+pub(crate) struct IgnoreModelContent;
+impl ModelContentObserver for IgnoreModelContent {
+    fn observe(&mut self, _: ModelContentUpdate) {}
+}
+
 pub trait Model {
     /// This model can summarize a complete replay and explicitly start a fresh context.
     fn supports_new_context_compaction(&self) -> bool {
@@ -391,6 +440,17 @@ pub trait Model {
         Self: Send,
     {
         async move { self.sample(request).await.map(ModelSample::without_usage) }
+    }
+
+    fn sample_observed(
+        &mut self,
+        request: ModelRequest,
+        _observer: &mut dyn ModelContentObserver,
+    ) -> impl Future<Output = Result<ModelSample, ModelError>> + Send
+    where
+        Self: Send,
+    {
+        self.sample_with_usage(request)
     }
 
     fn estimate_request_tokens(&self, _request: &ModelRequest) -> Option<u64> {

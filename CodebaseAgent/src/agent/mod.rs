@@ -65,6 +65,8 @@ pub struct FinalAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredConversationEntry {
     SessionBoundary(String),
+    TurnStarted { session_id: String, turn_id: u64 },
+    TurnCompleted,
     CompactionBoundary { sequence: Option<u64> },
     UserMessage(String),
     AssistantMessage { content: String, delivered: bool },
@@ -564,8 +566,24 @@ pub struct TraceRecord {
 pub struct ObservationDeliveryError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentScope {
+    pub thread_id: ThreadId,
+    pub session_id: SessionId,
+    pub turn_id: TurnId,
+    pub step_id: StepId,
+    pub attempt: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
+    ContentStarted(ContentScope),
+    ContentSnapshot {
+        scope: ContentScope,
+        text: String,
+    },
+    ContentWithdrawn(ContentScope),
     Trace(TraceRecord),
+    /// Accepted call details, published once before scheduling; not proof of execution.
     ToolInvocation {
         turn_id: TurnId,
         step_id: StepId,
@@ -849,6 +867,16 @@ where
                     .map(|entry| match entry {
                         ThreadDisplayEntry::SessionBoundary { session_id } => {
                             RestoredConversationEntry::SessionBoundary(session_id.clone())
+                        }
+                        ThreadDisplayEntry::TurnStarted {
+                            session_id,
+                            turn_id,
+                        } => RestoredConversationEntry::TurnStarted {
+                            session_id: session_id.clone(),
+                            turn_id: *turn_id,
+                        },
+                        ThreadDisplayEntry::TurnCompleted => {
+                            RestoredConversationEntry::TurnCompleted
                         }
                         ThreadDisplayEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
@@ -1287,6 +1315,48 @@ where
             let trace_records = &mut self.trace_records;
             let run_observer = &mut self.run_observer;
             let model_request = sample_model(model, request, timing, retry_policy, |event| {
+                let event = match event {
+                    ModelSamplingEvent::Trace(event) => event,
+                    ModelSamplingEvent::Started(attempt)
+                    | ModelSamplingEvent::Content {
+                        attempt,
+                        update: crate::model::ModelContentUpdate::Withdrawn,
+                    } => {
+                        let scope = ContentScope {
+                            thread_id: identity.thread_id.clone(),
+                            session_id: identity.session_id.clone(),
+                            turn_id,
+                            step_id,
+                            attempt,
+                        };
+                        let observation = if matches!(event, ModelSamplingEvent::Started(_)) {
+                            RunObservation::ContentStarted(scope)
+                        } else {
+                            RunObservation::ContentWithdrawn(scope)
+                        };
+                        if let Some(observer) = run_observer.as_mut() {
+                            let _ = observer.observe(&observation);
+                        }
+                        return;
+                    }
+                    ModelSamplingEvent::Content {
+                        attempt,
+                        update: crate::model::ModelContentUpdate::Snapshot(text),
+                    } => {
+                        let scope = ContentScope {
+                            thread_id: identity.thread_id.clone(),
+                            session_id: identity.session_id.clone(),
+                            turn_id,
+                            step_id,
+                            attempt,
+                        };
+                        if let Some(observer) = run_observer.as_mut() {
+                            let _ =
+                                observer.observe(&RunObservation::ContentSnapshot { scope, text });
+                        }
+                        return;
+                    }
+                };
                 record_trace_into(
                     identity,
                     next_event_sequence,
@@ -1792,15 +1862,44 @@ async fn sample_compactor<C: Compactor>(
     unreachable!("bounded compaction attempts always return a candidate or error")
 }
 
+enum ModelSamplingEvent {
+    Trace(TraceEvent),
+    Started(u8),
+    Content {
+        attempt: u8,
+        update: crate::model::ModelContentUpdate,
+    },
+}
+struct AttemptContent<'a, F> {
+    events: &'a std::sync::Mutex<F>,
+    attempt: u8,
+}
+impl<F: FnMut(ModelSamplingEvent) + Send> crate::model::ModelContentObserver
+    for AttemptContent<'_, F>
+{
+    fn observe(&mut self, update: crate::model::ModelContentUpdate) {
+        self.events.lock().unwrap()(ModelSamplingEvent::Content {
+            attempt: self.attempt,
+            update,
+        });
+    }
+}
+
 async fn sample_model<M: Model + Send>(
     model: &mut M,
     request: ModelRequest,
     timing: Option<ModelRequestTiming>,
     retry_policy: Option<ModelRetryPolicy>,
-    mut on_event: impl FnMut(TraceEvent),
+    on_event: impl FnMut(ModelSamplingEvent) + Send,
 ) -> Result<ModelSample, ModelError> {
+    let events = std::sync::Mutex::new(on_event);
     let Some(timing) = timing else {
-        return model.sample_with_usage(request).await;
+        events.lock().unwrap()(ModelSamplingEvent::Started(1));
+        let mut observer = AttemptContent {
+            events: &events,
+            attempt: 1,
+        };
+        return model.sample_observed(request, &mut observer).await;
     };
 
     let started = tokio::time::Instant::now();
@@ -1823,9 +1922,16 @@ async fn sample_model<M: Model + Send>(
             return Err(deadline_error());
         }
         if attempt > 1 {
-            on_event(TraceEvent::ModelRetryStarted { attempt });
+            events.lock().unwrap()(ModelSamplingEvent::Trace(TraceEvent::ModelRetryStarted {
+                attempt,
+            }));
         }
-        let sample = model.sample_with_usage(request.clone());
+        events.lock().unwrap()(ModelSamplingEvent::Started(attempt));
+        let mut observer = AttemptContent {
+            events: &events,
+            attempt,
+        };
+        let sample = model.sample_observed(request.clone(), &mut observer);
         tokio::pin!(sample);
         let result = loop {
             tokio::select! {
@@ -1834,9 +1940,9 @@ async fn sample_model<M: Model + Send>(
                 () = tokio::time::sleep_until(deadline) => return Err(deadline_error()),
                 () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
                     notice_recorded = true;
-                    on_event(TraceEvent::ModelWaitThresholdReached {
+                    events.lock().unwrap()(ModelSamplingEvent::Trace(TraceEvent::ModelWaitThresholdReached {
                         threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
-                    });
+                    }));
                 }
             }
         };
@@ -1851,11 +1957,13 @@ async fn sample_model<M: Model + Send>(
                     .initial_backoff
                     .saturating_mul(1_u32 << (attempt - 1).min(31));
                 let delay_millis = delay.as_millis().try_into().unwrap_or(u64::MAX);
-                on_event(TraceEvent::ModelRetryScheduled {
-                    failed_attempt: attempt,
-                    kind: error.kind(),
-                    delay_millis,
-                });
+                events.lock().unwrap()(ModelSamplingEvent::Trace(
+                    TraceEvent::ModelRetryScheduled {
+                        failed_attempt: attempt,
+                        kind: error.kind(),
+                        delay_millis,
+                    },
+                ));
                 let backoff_end = tokio::time::Instant::now() + delay;
                 loop {
                     tokio::select! {
@@ -1864,9 +1972,9 @@ async fn sample_model<M: Model + Send>(
                         () = tokio::time::sleep_until(backoff_end) => break,
                         () = tokio::time::sleep_until(notice_at), if !notice_recorded => {
                             notice_recorded = true;
-                            on_event(TraceEvent::ModelWaitThresholdReached {
+                            events.lock().unwrap()(ModelSamplingEvent::Trace(TraceEvent::ModelWaitThresholdReached {
                                 threshold_millis: timing.wait_notice_after().as_millis().try_into().unwrap_or(u64::MAX),
-                            });
+                            }));
                         }
                     }
                 }

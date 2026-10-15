@@ -284,3 +284,60 @@ async fn completed_stream_with_failure_details_never_returns_a_tool_batch() {
         worker.join().unwrap();
     }
 }
+
+#[tokio::test]
+async fn responses_preview_arrives_before_terminal_and_late_commentary_clears_it() {
+    use super::configured::wire_tests::{Capture, gated_sse};
+    use crate::ModelContentUpdate::*;
+    for commentary in [false, true] {
+        let prefix = sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"hello"}),
+        );
+        let mut item = json!({"id":"msg","type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]});
+        if commentary {
+            item["phase"] = json!("commentary");
+        }
+        let suffix = sse(json!({"type":"response.output_item.done","output_index":0,"item":item}))
+            + &completed(json!([item]));
+        let (url, release, worker) = gated_sse(prefix, suffix);
+        let mut observer = Capture {
+            updates: vec![],
+            release: Some(release),
+        };
+        model(url, ModelAuth::None)
+            .sample_observed(request(), &mut observer)
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        assert_eq!(observer.updates[0], Snapshot("hello".into()));
+        assert_eq!(
+            observer.updates.last(),
+            Some(&Snapshot(if commentary { "" } else { "hello" }.into()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn observed_partial_response_still_fails_without_terminal() {
+    use super::configured::wire_tests::Capture;
+    use crate::ModelContentUpdate;
+    let (url, worker) = mock(
+        sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"unfinished"}),
+        ),
+        200,
+    );
+    let mut observer = Capture {
+        updates: vec![],
+        release: None,
+    };
+    let result = model(url, ModelAuth::None)
+        .sample_observed(request(), &mut observer)
+        .await;
+    worker.join().unwrap();
+    assert!(result.is_err());
+    assert_eq!(
+        observer.updates,
+        vec![ModelContentUpdate::Snapshot("unfinished".into())]
+    );
+}

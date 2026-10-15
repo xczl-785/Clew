@@ -157,3 +157,82 @@ async fn local_tool_details_are_observed_without_entering_the_core_trace() {
     assert!(!trace.contains(private_arguments));
     assert!(!trace.contains(private_output));
 }
+
+/// Accepted calls must remain inspectable even when no worker starts.
+#[tokio::test]
+async fn accepted_batch_details_precede_skipped_tools_and_are_published_once() {
+    struct CancelOnDetails {
+        cancellation: codebase_agent::TurnCancellation,
+        observed: RecordingObserver,
+    }
+    impl RunObserver for CancelOnDetails {
+        fn observe(
+            &mut self,
+            observation: &RunObservation,
+        ) -> Result<(), ObservationDeliveryError> {
+            self.observed.observe(observation)?;
+            if matches!(observation, RunObservation::ToolInvocation { .. }) {
+                self.cancellation.cancel();
+            }
+            Ok(())
+        }
+    }
+    let cancellation = codebase_agent::TurnCancellation::new();
+    let observed = RecordingObserver::default();
+    let events = observed.0.clone();
+    let model = DeterministicModel(VecDeque::from([ModelResponse::tool_calls([
+        ToolCallIntent::new(ProviderCallId::new("a"), "read_file", r#"{"path":"a.rs"}"#),
+        ToolCallIntent::new(ProviderCallId::new("b"), "search_text", r#"{"query":"b"}"#),
+    ])
+    .unwrap()]));
+    let mut agent = Agent::with_tool_executor(
+        model,
+        ScriptedTool::respond_with(ToolResult::success("must not execute")),
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        SessionIdentity::new("thread", "session").unwrap(),
+    )
+    .with_run_observer(CancelOnDetails {
+        cancellation: cancellation.clone(),
+        observed,
+    });
+    assert!(matches!(
+        agent
+            .run_turn_with_cancellation("question", &cancellation)
+            .await,
+        Err(codebase_agent::TurnError::Cancelled)
+    ));
+    let events = events.lock().unwrap();
+    let details = events
+        .iter()
+        .filter_map(|e| {
+            if let RunObservation::ToolInvocation {
+                call_id,
+                tool_name,
+                arguments,
+                ..
+            } = e
+            {
+                Some((call_id.value(), tool_name.as_str(), arguments.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        details,
+        [
+            (1, "read_file", r#"{"path":"a.rs"}"#),
+            (2, "search_text", r#"{"query":"b"}"#)
+        ]
+    );
+    for (index, event) in events.iter().enumerate() {
+        if let RunObservation::Trace(record) = event {
+            assert!(!matches!(record.event(), TraceEvent::ToolStarted { .. }));
+            if let TraceEvent::ToolSkipped { call_id } = record.event() {
+                assert!(events[..index].iter().any(
+                    |e| matches!(e,RunObservation::ToolInvocation{call_id:id,..} if id==call_id)
+                ));
+            }
+        }
+    }
+}

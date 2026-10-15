@@ -72,6 +72,7 @@ pub(super) async fn sample_with_reasoning(
     auth: &ModelAuth,
     body: Value,
     reasoning: &super::ReasoningOptions,
+    observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
     let requested_tools = body
         .get("tools")
@@ -103,12 +104,18 @@ pub(super) async fn sample_with_reasoning(
     }
     let mut decoder = SseDecoder::default();
     let mut turn = StreamTurn::default();
+    let mut publisher = super::ContentPublisher::new(observer);
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         for data in decoder.push(&chunk)? {
             if data.trim() == "[DONE]" {
                 return turn.finish_with_reasoning(reasoning, requested_tools);
             }
             turn.push(&data)?;
+            publisher.publish(if turn.calls.is_empty() {
+                super::ModelContentUpdate::Snapshot(turn.text.clone())
+            } else {
+                super::ModelContentUpdate::Withdrawn
+            });
         }
     }
     Err(ModelError::with_reason(

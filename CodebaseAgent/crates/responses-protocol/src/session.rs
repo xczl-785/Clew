@@ -21,11 +21,19 @@ struct PartialItem {
     done_reasoning: BTreeMap<u64, String>,
 }
 
+/// Display-only projection; it grants no authority to execute tools or commit an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentPreview {
+    Text(String),
+    ToolCalls,
+}
+
 pub struct Session {
     mode: Mode,
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
     completed: bool,
+    completed_preview: Option<ContentPreview>,
 }
 impl Session {
     pub fn new(mode: Mode) -> Self {
@@ -34,6 +42,7 @@ impl Session {
             items: BTreeMap::new(),
             response_id: None,
             completed: false,
+            completed_preview: None,
         }
     }
     pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
@@ -47,8 +56,66 @@ impl Session {
         let response = self.push_event(&event).map_err(Error::Invalid)?;
         if response.is_some() {
             self.completed = true;
+            self.completed_preview = response.as_ref().map(|response| {
+                preview_output(
+                    response["output"].as_array().expect("validated output"),
+                    &self.items,
+                )
+            });
         }
         Ok(response)
+    }
+    /// Read from the same partial items used for terminal validation. No second parser.
+    pub fn content_preview(&self) -> ContentPreview {
+        if let Some(preview) = &self.completed_preview {
+            return preview.clone();
+        }
+        if self.items.values().any(|partial| {
+            partial
+                .item
+                .as_ref()
+                .into_iter()
+                .chain(partial.done.as_ref())
+                .any(|item| item["type"] == "function_call")
+                || !partial.arguments.is_empty()
+                || partial.done_arguments.is_some()
+        }) {
+            return ContentPreview::ToolCalls;
+        }
+        let mut text = String::new();
+        for partial in self.items.values() {
+            let item = partial.done.as_ref().or(partial.item.as_ref());
+            if item.is_some_and(|item| item["type"] != "message" || item["phase"] == "commentary")
+                || partial
+                    .item
+                    .as_ref()
+                    .is_some_and(|item| item["phase"] == "commentary")
+            {
+                continue;
+            }
+            let mut parts = BTreeMap::new();
+            if let Some(content) = item.and_then(|item| item["content"].as_array()) {
+                for (index, part) in content.iter().enumerate() {
+                    if part["type"] == "output_text"
+                        && let Some(text) = part["text"].as_str()
+                    {
+                        parts.insert(index as u64, text);
+                    }
+                }
+            }
+            if partial.done.is_none() {
+                for (index, text) in &partial.text {
+                    parts.insert(*index, text.as_str());
+                }
+                for (index, text) in &partial.done_text {
+                    parts.insert(*index, text.as_str());
+                }
+            }
+            for part in parts.values() {
+                text.push_str(part);
+            }
+        }
+        ContentPreview::Text(text)
     }
     pub fn finish(&self) -> Result<(), Error> {
         if self.completed {
@@ -415,4 +482,35 @@ fn index(event: &Value, key: &str) -> Result<u64, String> {
     event[key]
         .as_u64()
         .ok_or_else(|| invalid(format!("Responses event lacks {key}")))
+}
+
+fn preview_output(output: &[Value], partials: &BTreeMap<u64, PartialItem>) -> ContentPreview {
+    if output.iter().any(|item| item["type"] == "function_call") {
+        return ContentPreview::ToolCalls;
+    }
+    let mut text = String::new();
+    for (index, item) in output.iter().enumerate() {
+        // Off terminal metadata may omit a phase known from earlier events.
+        // Keep that exclusion in the display projection without changing admission.
+        let known_commentary = partials.get(&(index as u64)).is_some_and(|partial| {
+            partial
+                .item
+                .iter()
+                .chain(partial.done.iter())
+                .any(|item| item["phase"] == "commentary")
+        });
+        if item["type"] != "message" || item["phase"] == "commentary" || known_commentary {
+            continue;
+        }
+        if let Some(parts) = item["content"].as_array() {
+            for part in parts {
+                if part["type"] == "output_text"
+                    && let Some(value) = part["text"].as_str()
+                {
+                    text.push_str(value);
+                }
+            }
+        }
+    }
+    ContentPreview::Text(text)
 }

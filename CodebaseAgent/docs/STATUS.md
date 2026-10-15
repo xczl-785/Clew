@@ -6,13 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `responses / shared-core-complete` |
-| Active | 第2项已技术完成：公共responses-protocol核心承接ResponsesOff/Native两种模式，普通SDK保持完整响应入口；前次第1、3项提交9757ee0已推送 |
-| Recommended action | 按原cargo cba验证体验；本轮结构整理结束，不自动启动新的扩展 |
-| Truth sources | [连接与使用提案](proposals/siwc-connection-plan.md)、独立模块与对照测试、行为重建记录；CodebaseAgent生产契约仍由MODEL_SERVICE_CONTRACT、INTERFACE_CONTRACT及ARCHITECTURE拥有 |
-| Open decision | 首版按用户选择采用本地摘要建立新模型上下文，远端压缩Deferred；账号/模型切换的不兼容状态仍拒绝。用户认可空闲时断开、本地输出预留与必要思考状态；套餐背景不代替权限和实时目录。SIWC修复后用户已确认验证通过；API接入fee026a待真实验收。既有接入及代理修复已提交推送f901fc1；Agent未读取真实凭据、登录或调用模型 |
+| State | `conversation-experience / technical-delivery-awaiting-user-acceptance` |
+| Active | P1–P5技术实施与验证已完成，分阶段轻量复核问题已关闭；等待用户真实终端效果验收 |
+| Recommended action | 用户启动最新debug程序验收活动状态、F6/鼠标折叠、正文预览与滚动；按实际体验修正，SDK正文改流仍单独延期 |
+| Truth sources | [交互决定](proposals/conversation-experience/README.md)、[技术方案](proposals/conversation-experience/technical-design.md)、[渐进计划](proposals/conversation-experience/implementation-plan.md)；正式行为仍归INTERFACE_CONTRACT等现有所有者 |
+| Open decision | 主要交互与技术范围已确认；SDK正文流明确延期到整体流程打通后。具体文案、键位和视觉按实际效果调整，不重新展开复杂分组。真实终端效果待交付后用户验收 |
 
 ## Active
+
+对话区域体验：实施已授权，本轮代码实施已结束；保持现有Agent生命周期、Call/Output提交和JSONL事实，所有接入先得到活动组，P3/P4再接Custom/SIWC正文预览。普通SDK保持完整响应。无提交推送或真实模型探针授权。阶段验证与主Agent复核完成后更新本处，不将尚未完成阶段标为交付。
+
+P1/P2技术验证：TUI 161通过、3视觉导出忽略；观察/恢复/规模/崩溃/压缩相关集成23通过；离线全目标check无警告，fmt和diff检查通过。主Agent复核了工具详情发布、恢复投影、状态/折叠与锚点，发现的F6提示和鼠标padding问题已修复并补测。真实终端体验尚待用户验收。
+
+P3/P4技术验证：三路本地HTTP在终态前验证正文可见；基础库94项、TUI167项通过（各随后补专项），内容生命周期最终8项、公共协议19项及1 doctest通过。轻量复核发现并关闭事件/快照并发顺序窗口和终态省略phase时commentary预览回流；三路HTTP已复跑通过。Off最终完整正文沿用既有投影，新增预览过滤不更改History语义。
+
+P5技术交付：显式跳过3项环境受限测试后workspace 556通过、7忽略；渲染导出另行通过，完成示例已改为走真实finish_turn。fmt、workspace全目标check、库级严格Clippy通过；全目标严格Clippy仍有9项既有问题未扩大整理。环境受限项及证据归[CLI能力](capabilities/cli-views.md)。debug程序已构建，模拟渲染/日志在tmp/conversation-experience；真实终端手动体验未执行。不将离线技术完成标为用户体验验收通过。未提交、推送、读取真实凭据或调用云模型；本轮持续监控结束。
+
+### 前一主题交付背景（不再作为当前动作）
 
 2026-10-15第2项整理已完成：公共模块改名为`crates/responses-protocol`，一个Session记录流事实，Mode固定为ResponsesOff或Native，模式规则由枚举拥有，不引入自由开关、回调注册或第二套状态。原`model/responses.rs`删除独立ResponseTurn/PartialItem及一致性算法，只保留请求、HTTP/错误映射和Off领域投影；SDK完整原始JSON直接调用公共校验，不改传输方式。SIWC薄桥显式选择Native，原生准入、History、账号和工具执行保持原所有者。先固定Off允许省略增量ID、指定done字段比较及拒绝原生收尾/事件的场景；公共模式测试先红后绿。另发现普通Custom流接受completed同时携带失败细节的旧遗漏，以真实本地HTTP回归先复现返回工具批次，再统一成功终态校验，明确拒绝矛盾包；不把这一畸形输入收紧声称为完全无行为变化。公共核心15项、公开面compile-fail文档1项及完整workspace离线回归通过（6忽略），workspace严格库Clippy、协议库全目标严格Clippy、构建和层级静态核对通过。Pi许可完整迁移，冻结实验不改；本轮未读取真实凭据或调用模型；按用户要求交付本轮改动，不启动新的扩展切片。
 

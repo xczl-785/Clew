@@ -485,3 +485,40 @@ async fn actual_http_cancel_during_summary_preserves_outputs_without_a_checkpoin
     assert_eq!(log.matches("function_call_output").count(), 2);
     assert!(!log.contains("compaction_checkpoint"));
 }
+
+#[tokio::test]
+async fn native_preview_uses_session_and_hides_commentary_and_reasoning() {
+    use super::super::configured::wire_tests::{Capture, gated_sse};
+    use crate::ModelContentUpdate::*;
+    let case = Case::new();
+    let commentary = json!({"type":"message","id":"comment","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"private commentary","annotations":[]}]});
+    let reasoning = json!({"type":"reasoning","id":"reason","summary":[],"encrypted_content":"private ciphertext"});
+    let message = json!({"type":"message","id":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"hello","annotations":[]}]});
+    let prefix = sse(json!({"type":"response.created","response":{"id":"reply"}}))
+        + &sse(json!({"type":"response.output_item.done","output_index":0,"item":reasoning}))
+        + &sse(json!({"type":"response.output_item.done","output_index":1,"item":commentary}))
+        + &sse(json!({"type":"response.output_item.added","output_index":2,"item":message}));
+    let suffix = sse(json!({"type":"response.output_item.done","output_index":2,"item":message}))
+        + &terminal(
+            json!({"id":"reply","status":"completed","output":[reasoning,commentary,message]}),
+        );
+    let (url, release, worker) = gated_sse(prefix, suffix);
+    let mut observer = Capture {
+        updates: vec![],
+        release: Some(release),
+    };
+    let request = ModelRequest::new(
+        "system".into(),
+        vec![HistoryEntry::UserMessage("hello".into())],
+        vec![],
+    );
+    let result = model(case.config(), url)
+        .sample_observed(request, &mut observer)
+        .await
+        .unwrap();
+    worker.join().unwrap();
+    assert_eq!(observer.updates, vec![Snapshot("hello".into())]);
+    assert!(
+        matches!(result.response,ModelResponse::WithState{reply,..} if matches!(*reply,ModelResponse::FinalText(ref text) if text=="hello"))
+    );
+}

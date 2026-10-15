@@ -208,6 +208,14 @@ impl Model for ConfiguredModel {
         &mut self,
         request: ModelRequest,
     ) -> Result<ModelSample, ModelError> {
+        self.sample_observed(request, &mut super::IgnoreModelContent)
+            .await
+    }
+    async fn sample_observed(
+        &mut self,
+        request: ModelRequest,
+        observer: &mut dyn super::ModelContentObserver,
+    ) -> Result<ModelSample, ModelError> {
         self.config
             .reasoning
             .validate_history(request.history(), !request.tools().is_empty())?;
@@ -218,8 +226,14 @@ impl Model for ConfiguredModel {
                 self.config.max_output_tokens,
                 &self.config.extra_body,
             )?;
-            return super::responses::sample(&self.client, &self.endpoint, &self.config.auth, body)
-                .await;
+            return super::responses::sample(
+                &self.client,
+                &self.endpoint,
+                &self.config.auth,
+                body,
+                observer,
+            )
+            .await;
         }
         let mut body = super::chat_wire::request_body(
             &request,
@@ -234,6 +248,7 @@ impl Model for ConfiguredModel {
             &self.config.auth,
             body,
             &self.config.reasoning,
+            observer,
         )
         .await
     }

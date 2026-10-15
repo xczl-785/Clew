@@ -33,6 +33,9 @@ impl Stream {
         let reply = super::super::accept_responses_reply(self.scope.clone(), response)?;
         Ok(Some(ModelSample::new(reply, usage)))
     }
+    pub(super) fn content_preview(&self) -> responses_protocol::ContentPreview {
+        self.session.content_preview()
+    }
     pub(super) fn finish(&self) -> Result<(), ModelError> {
         self.session.finish().map_err(protocol_error)
     }

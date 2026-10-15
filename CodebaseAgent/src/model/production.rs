@@ -699,6 +699,17 @@ impl ProductionModel {
     }
 }
 impl Model for ProductionModel {
+    async fn sample_observed(
+        &mut self,
+        request: ModelRequest,
+        observer: &mut dyn super::ModelContentObserver,
+    ) -> Result<ModelSample, ModelError> {
+        match self {
+            Self::Custom(model) => model.sample_observed(request, observer).await,
+            Self::Sdk(model) => model.sample_with_usage(request).await,
+            Self::Siwc(model) => model.sample_observed(request, observer).await,
+        }
+    }
     fn supports_new_context_compaction(&self) -> bool {
         matches!(self, Self::Siwc(_))
     }
