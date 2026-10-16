@@ -365,16 +365,15 @@ impl StreamTurn {
                 .as_array()
                 .ok_or_else(|| invalid("tool_calls is not an array"))?
             {
-                if call
-                    .get("type")
-                    .is_some_and(|kind| kind.as_str() != Some("function"))
-                {
-                    return Err(invalid("unsupported streamed tool call type"));
-                }
                 let index = call["index"]
                     .as_u64()
                     .ok_or_else(|| invalid("tool call lacks stream index"))?;
-                if call.get("type").is_some() {
+                // Optional null fields carry no update. Only an observed concrete type
+                // satisfies strict admission; final identity/JSON checks still apply.
+                if let Some(kind) = call.get("type").filter(|value| !value.is_null()) {
+                    if kind.as_str() != Some("function") {
+                        return Err(invalid("unsupported streamed tool call type"));
+                    }
                     self.typed_calls.insert(index);
                 }
                 let target = self.calls.entry(index).or_insert_with(|| ToolCall {
@@ -383,7 +382,7 @@ impl StreamTurn {
                     fn_arguments: Value::String(String::new()),
                     thought_signatures: None,
                 });
-                if let Some(id) = call.get("id") {
+                if let Some(id) = call.get("id").filter(|value| !value.is_null()) {
                     let id = id
                         .as_str()
                         .ok_or_else(|| invalid("tool call id is not text"))?;
@@ -392,11 +391,11 @@ impl StreamTurn {
                     }
                     target.call_id = id.to_owned();
                 }
-                if let Some(function) = call.get("function") {
+                if let Some(function) = call.get("function").filter(|value| !value.is_null()) {
                     if !function.is_object() {
                         return Err(invalid("tool function delta is not an object"));
                     }
-                    if let Some(name) = function.get("name") {
+                    if let Some(name) = function.get("name").filter(|value| !value.is_null()) {
                         let name = name
                             .as_str()
                             .ok_or_else(|| invalid("tool name is not text"))?;
@@ -405,7 +404,9 @@ impl StreamTurn {
                         }
                         target.fn_name = name.to_owned();
                     }
-                    if let Some(arguments) = function.get("arguments") {
+                    if let Some(arguments) =
+                        function.get("arguments").filter(|value| !value.is_null())
+                    {
                         let arguments = arguments
                             .as_str()
                             .ok_or_else(|| invalid("tool arguments delta is not text"))?;
@@ -485,6 +486,107 @@ impl StreamTurn {
 #[cfg(test)]
 mod tests {
     use super::SseDecoder;
+
+    fn tool_delta_result(
+        contract: super::StreamContract,
+        calls: Vec<serde_json::Value>,
+    ) -> Result<super::ModelSample, super::ModelError> {
+        let mut turn = super::StreamTurn {
+            contract,
+            ..Default::default()
+        };
+        for call in calls {
+            turn.push(
+                &serde_json::json!({"choices":[{"delta":{"role":"assistant","tool_calls":[call]}}]})
+                    .to_string(),
+            )?;
+        }
+        turn.push(
+            &serde_json::json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}).to_string(),
+        )?;
+        turn.finish_with_reasoning(
+            &super::super::ReasoningOptions {
+                dialect: Some(crate::ReasoningDialect::Mimo),
+                ..Default::default()
+            },
+            true,
+        )
+    }
+
+    #[test]
+    fn nullable_tool_deltas_preserve_interleaved_calls_and_arguments() {
+        use super::StreamContract;
+        use serde_json::json;
+        for contract in [StreamContract::Custom, StreamContract::SdkStrict] {
+            let sample = tool_delta_result(contract, vec![
+                json!({"index":0,"id":null,"function":null}),
+                json!({"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{\"path\":"}}),
+                json!({"index":1,"id":"b","type":"function","function":{"name":"list_files","arguments":null}}),
+                json!({"index":1,"id":null,"type":null,"function":{"name":null,"arguments":"{}"}}),
+                json!({"index":0,"id":null,"function":{"name":null,"arguments":"\"src/main.rs\"}"}}),
+                json!({"index":0,"function":{"arguments":null}}),
+            ]).unwrap();
+            let (response, _) = sample.into_parts();
+            let (crate::ModelResponse::ToolCalls(batch), _) = response.into_assistant_parts()
+            else {
+                panic!("complete tool batch")
+            };
+            assert_eq!(batch.len(), 2);
+            let calls = batch.intents();
+            assert_eq!(calls[0].provider_call_id().as_str(), "a");
+            assert_eq!(calls[0].tool_name(), "read_file");
+            assert_eq!(calls[0].arguments(), r#"{"path":"src/main.rs"}"#);
+            assert_eq!(calls[1].provider_call_id().as_str(), "b");
+            assert_eq!(calls[1].tool_name(), "list_files");
+            assert_eq!(calls[1].arguments(), "{}");
+        }
+    }
+
+    #[test]
+    fn nullable_tool_deltas_do_not_relax_invalid_or_incomplete_batch_admission() {
+        use super::StreamContract;
+        use serde_json::{Value, json};
+        let complete = json!({"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{}"}});
+        for contract in [StreamContract::Custom, StreamContract::SdkStrict] {
+            // Null means no update; actual identity replacements and invalid shapes remain errors.
+            for delta in [
+                json!({"index":0,"id":"changed"}),
+                json!({"index":0,"id":""}),
+                json!({"index":0,"id":7}),
+                json!({"index":0,"type":"other"}),
+                json!({"index":0,"type":7}),
+                json!({"index":0,"function":7}),
+                json!({"index":0,"function":{"name":"changed"}}),
+                json!({"index":0,"function":{"name":""}}),
+                json!({"index":0,"function":{"name":7}}),
+                json!({"index":0,"function":{"arguments":{}}}),
+                json!({"index":null}),
+                json!({"id":null}),
+            ] {
+                assert!(
+                    tool_delta_result(contract, vec![complete.clone(), delta.clone()]).is_err(),
+                    "accepted invalid delta: {delta}"
+                );
+            }
+            for pointer in ["/id", "/function/name", "/function/arguments", "/function"] {
+                let mut incomplete = complete.clone();
+                *incomplete.pointer_mut(pointer).unwrap() = Value::Null;
+                assert!(
+                    tool_delta_result(contract, vec![incomplete]).is_err(),
+                    "accepted missing {pointer}"
+                );
+            }
+            let mut malformed = complete.clone();
+            malformed["function"]["arguments"] = json!("{");
+            assert!(tool_delta_result(contract, vec![malformed]).is_err());
+            let mut duplicate = complete.clone();
+            duplicate["index"] = json!(1);
+            assert!(tool_delta_result(contract, vec![complete.clone(), duplicate]).is_err());
+        }
+        let mut untyped = complete;
+        untyped["type"] = Value::Null;
+        assert!(tool_delta_result(StreamContract::SdkStrict, vec![untyped]).is_err());
+    }
 
     #[test]
     fn strict_role_diagnostics_distinguish_shape_and_seen_state() {

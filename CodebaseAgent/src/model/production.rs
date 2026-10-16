@@ -598,7 +598,7 @@ mod tests {
                     {"index":1,"id":"b","type":"function","function":{"name":"list_files","arguments":"{"}}
                 ]}}]}),
             ) + &sse(
-                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
+                json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":null,"type":null,"function":{"name":null,"arguments":"}"}},{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}),
             ) + &sse(
                 json!({"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":11}}),
             ) + "data: [DONE]\n\n";

@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `implemented / scoped UI feedback / awaiting experience feedback` |
-| Active | 彻底移除左下角通用文本；必要反馈回归对应功能 |
-| Recommended action | U1–U3 已完成并通过回归；用户体验后按具体提示问题单独微调 |
-| Truth sources | [界面契约](INTERFACE_CONTRACT.md)、[界面能力](capabilities/cli-views.md)、[架构](ARCHITECTURE.md) |
-| Open decision | 无实现阻塞；用户确认按归属调整，后续通过体验单独微调提示 |
+| State | `implemented / nullable tool deltas / awaiting experience feedback` |
+| Active | 修复 Chat 工具调用流的 null 增量兼容，并核查其他模型影响 |
+| Recommended action | 体验原会话工具调用场景；本次修复已验证，默认思考额外真实探针未完成，不扩大兼容性结论 |
+| Truth sources | [模型服务契约](MODEL_SERVICE_CONTRACT.md)、[模型能力](capabilities/model-services.md) |
+| Open decision | 无修复阻塞；MiMo 默认思考额外探针超过 120 秒观察预算，不能宣称该模式本轮实测通过 |
 
 ## Active
+
+修复结果：可选工具增量 id/type/function/name/arguments 的 null 均不覆盖已有值，index 仍必须有效，SdkStrict 必须实际观察 type:function，最终身份/JSON/重复 ID 校验不变。新增离线回归先红后绿，模型定向 73/73，全工作区 **652 passed / 0 failed / 7 ignored**；rustfmt 与 diff --check 通过。关闭思考的真实 DeepSeek Flash 与 MiMo Flash Token Plan 各接受一个工具调用；无工具执行、无仓库正文发送。MiMo 默认思考额外探针在 120 秒观察预算后停止，结果未验证，不视为 null 修复失败或成功的证据。证据：`target/tool-delta-live-check.txt`、`target/tool-delta-mimo-default-check.txt`、`target/tool-delta-workspace-tests.txt`。临时探针源码已清理；用户已要求提交并推送本次 bug 修复。
+
+2026-10-16：界面调整已推送 `a71039b`。用户随后报告 MiMo 第二问协议失败；日志定位 provider_response_parse，最小真实探针复现 `tool call id is not text`。字段类型探针确认 HTTP 200，首片工具 id/name 为字符串、后续参数片为 null。共享 Chat 流聚合把 null 当坏类型；10 月 15 日 `9a3d543` 将固定接入切到该流路径后暴露。DeepSeek、MiMo API、MiMo Token Plan 与 Custom Chat 共用此路径；Responses/账号接入不经过此拒绝分支。当前修复仅兼容可选增量缺省，保持最终身份、类型、参数和批次严格准入；不执行探针返回的工具，不记录凭据或原始响应正文。
 
 2026-10-16：用户明确要求彻底移除左下角文本，而非保留通用操作回执区。U1–U3 已实施：运行反馈归现有过程区；会话重命名、删除、读取和恢复反馈归会话弹窗；配置详情归配置管理、文件页和 F3，发送阻断与输入错误归输入区域；成功结果由模型显示和会话列表变化体现。右侧模型保留，运行中选模限制贴该入口显示，不新增模态或改变 Esc 即时取消语义。不新增全局消息中心，日志保持独立。
 

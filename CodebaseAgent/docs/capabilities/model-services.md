@@ -12,6 +12,12 @@
 
 ## Current Rules
 
+### Chat nullable 工具增量兼容
+
+共享 Chat 聚合器将可选工具增量字段的 null 视为未更新，保留首片身份并继续拼接参数；最终身份、类型、JSON 与重复 ID 准入保持严格。`chat_wire::tests::nullable_tool_deltas_preserve_interleaved_calls_and_arguments`、`nullable_tool_deltas_do_not_relax_invalid_or_incomplete_batch_admission` 覆盖 Custom/SdkStrict 的合法交错和非法批次；`production::tests::fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta` 经 HTTP 流覆盖 DeepSeek、MiMo API、MiMo Token Plan。修复前已用新测试复现、修复后通过；模型定向 73/73，全库 652 passed / 0 failed / 7 ignored。
+
+2026-10-16 真实最小探针：关闭思考时 deepseek-flash、mimo-v2.6-flash（Token Plan）均接受一个工具调用，未执行工具、未发送仓库内容；输出仅为结果类别。MiMo 普通 API 与 Custom 未做本轮真实服务调用，仅有共享路径离线回归。Responses 与 SIWC 不经过该 Chat 拒绝分支，不将此修复推广为其他协议的兼容性保证。
+
 ### MS-001: 启动配置决定服务和模型
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
