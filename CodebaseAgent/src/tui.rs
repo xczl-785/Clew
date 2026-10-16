@@ -188,59 +188,44 @@ impl TuiPreferences {
 #[derive(Debug, Clone, Copy)]
 struct SlashCommand {
     name: &'static str,
+    aliases: &'static [&'static str],
     description: &'static str,
 }
-
 impl SlashCommand {
-    fn canonical(&self) -> &'static str {
-        match self.name {
-            "/new" | "/clear" => "/new",
-            "/models" | "/model" => "/models",
-            "/configure" => "/configure",
-            _ => "/sessions",
+    fn accepts(&self, input: &str) -> bool {
+        self.name == input || self.aliases.contains(&input)
+    }
+    fn matches_prefix(&self, input: &str) -> bool {
+        self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
+    }
+    fn description_for(&self, input: &str) -> String {
+        if self.aliases.contains(&input) || !self.name.starts_with(input) {
+            if let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input)) {
+                return format!("别名 {alias} · {}", self.description);
+            }
         }
+        self.description.to_owned()
     }
 }
-
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/sessions",
+        aliases: &["/session", "/list", "/resume", "/continue"],
         description: "查看并切换当前仓库的会话",
     },
     SlashCommand {
-        name: "/session",
-        description: "同 /sessions · 查看历史会话",
-    },
-    SlashCommand {
-        name: "/list",
-        description: "同 /sessions · 查看历史会话",
-    },
-    SlashCommand {
-        name: "/resume",
-        description: "同 /sessions · 选择会话继续",
-    },
-    SlashCommand {
-        name: "/continue",
-        description: "同 /sessions · 选择会话继续",
-    },
-    SlashCommand {
         name: "/new",
+        aliases: &["/clear"],
         description: "新建空白会话，保留历史记录",
     },
     SlashCommand {
-        name: "/clear",
-        description: "同 /new · 新建空白会话",
-    },
-    SlashCommand {
         name: "/models",
+        aliases: &["/model"],
         description: "选择模型配置（F4），保留当前会话",
     },
     SlashCommand {
-        name: "/model",
-        description: "同 /models · 选择模型配置",
-    },
-    SlashCommand {
         name: "/configure",
+        aliases: &[],
         description: "配置接入 · 发现模型 · 测试与启动默认",
     },
 ];
@@ -453,7 +438,11 @@ fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &m
     let desired = state
         .management
         .as_ref()
-        .is_some_and(model_management::ManagementState::search_focused);
+        .is_some_and(model_management::ManagementState::search_focused)
+        || state
+            .sessions
+            .as_ref()
+            .is_some_and(|popup| !popup.delete_armed);
     if desired != *active {
         // Cursor styling is optional on legacy terminals; editing still uses the native cursor.
         let style = if desired {
@@ -675,16 +664,22 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                             .to_string_lossy()
                             .into_owned()
                     });
+                    let title = entry.user_messages().first().cloned().unwrap_or_else(|| {
+                        if available {
+                            "未命名对话".to_owned()
+                        } else {
+                            "不可恢复的对话".to_owned()
+                        }
+                    });
                     SessionListItem {
                         path: entry.path().to_path_buf(),
-                        label: format!(
-                            "{} · {} history entries · {}",
-                            label,
-                            entry
-                                .history_len()
-                                .map(|value| value.to_string())
-                                .unwrap_or_else(|| "unknown".to_owned()),
-                            format_session_activity(entry.modified(), now)
+                        search_text: format!("{} {}", title, entry.user_messages().join(" "))
+                            .to_lowercase(),
+                        label: title,
+                        detail: format!(
+                            "{} · {}",
+                            format_session_activity(entry.modified(), now),
+                            label
                         ),
                         available,
                         current,
@@ -842,6 +837,8 @@ enum UiAction {
 pub struct SessionListItem {
     pub path: PathBuf,
     pub label: String,
+    pub detail: String,
+    pub search_text: String,
     pub available: bool,
     pub current: bool,
 }
@@ -858,6 +855,35 @@ struct SessionPopup {
     delete_armed: bool,
     area: Rect,
     offset: usize,
+    query: InputEditor,
+    filtered: Vec<usize>,
+}
+
+impl SessionPopup {
+    fn selected_item(&self) -> Option<&SessionListItem> {
+        self.filtered
+            .get(self.selected)
+            .and_then(|index| self.items.get(*index))
+    }
+    fn filter(&mut self, preferred: Option<&std::path::Path>, fallback: usize) {
+        let query = self.query.text.to_lowercase();
+        self.filtered = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.label.to_lowercase().contains(&query) || item.search_text.contains(&query)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.selected = self
+            .filtered
+            .iter()
+            .position(|index| Some(self.items[*index].path.as_path()) == preferred)
+            .unwrap_or(fallback.min(self.filtered.len().saturating_sub(1)));
+        self.offset = 0;
+        self.area = Rect::default();
+    }
 }
 
 #[derive(Default)]
@@ -1742,7 +1768,7 @@ impl TuiState {
                     let is_exact_command = self.managed_commands
                         && SLASH_COMMANDS
                             .iter()
-                            .any(|command| command.name == self.input.text);
+                            .any(|command| command.accepts(&self.input.text));
                     if !self.slash_completion_hidden && !is_exact_command {
                         let suggestions = self.slash_suggestions();
                         if let Some(command) = suggestions.get(self.slash_selection)
@@ -1768,8 +1794,12 @@ impl TuiState {
                         if multiline {
                             return UiAction::Submit(question);
                         }
-                        match question.as_str() {
-                            "/models" | "/model" => self.open_models(),
+                        let command_name = SLASH_COMMANDS
+                            .iter()
+                            .find(|command| command.accepts(&question))
+                            .map_or(question.as_str(), |command| command.name);
+                        match command_name {
+                            "/models" => self.open_models(),
                             "/configure" if self.managed_commands => {
                                 if self.running {
                                     self.status = "运行中无法配置接入；结束或取消后再试".to_owned();
@@ -1778,14 +1808,14 @@ impl TuiState {
                                     UiAction::OpenConfiguration
                                 }
                             }
-                            "/sessions" | "/session" | "/list" | "/resume" | "/continue" => {
+                            "/sessions" => {
                                 if self.managed_commands {
                                     UiAction::OpenSessions
                                 } else {
                                     UiAction::Submit(question)
                                 }
                             }
-                            "/new" | "/clear" if self.managed_commands => {
+                            "/new" if self.managed_commands => {
                                 if self.has_conversation_history {
                                     UiAction::NewConversation
                                 } else {
@@ -1916,6 +1946,17 @@ impl TuiState {
 
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
+            Event::Paste(text) if self.sessions.is_some() => {
+                let popup = self.sessions.as_mut().unwrap();
+                if !popup.delete_armed {
+                    popup
+                        .query
+                        .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+                    popup.filter(None, 0);
+                    self.status = "ready".to_owned();
+                }
+                UiAction::Continue
+            }
             Event::Paste(text) if self.management.is_some() => {
                 self.management.as_mut().unwrap().paste(&text);
                 UiAction::Continue
@@ -1982,8 +2023,8 @@ impl TuiState {
                 MouseEventKind::Down(MouseButton::Left) => {
                     let popup = self.sessions.as_mut().unwrap();
                     if popup.area.contains((mouse.column, mouse.row).into()) {
-                        let index = popup.offset + usize::from(mouse.row - popup.area.y);
-                        if index < popup.items.len() {
+                        let index = popup.offset + usize::from(mouse.row - popup.area.y) / 2;
+                        if index < popup.filtered.len() {
                             popup.selected = index;
                             self.status = "ready".to_owned();
                         }
@@ -2171,8 +2212,8 @@ impl TuiState {
         };
         if direction < 0 {
             popup.selected = popup.selected.saturating_sub(1);
-        } else if !popup.items.is_empty() {
-            popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
+        } else if !popup.filtered.is_empty() {
+            popup.selected = (popup.selected + 1).min(popup.filtered.len() - 1);
         }
         popup.delete_armed = false;
         self.status = "ready".to_owned();
@@ -2190,19 +2231,10 @@ impl TuiState {
         }
         let mut suggestions = SLASH_COMMANDS
             .iter()
-            .filter(|command| command.name.starts_with(&self.input.text))
+            .filter(|command| command.matches_prefix(&self.input.text))
             .collect::<Vec<_>>();
-        suggestions.sort_by_key(|command| command.name != self.input.text);
-        let mut grouped: Vec<&SlashCommand> = Vec::new();
-        for command in suggestions {
-            if !grouped
-                .iter()
-                .any(|existing| existing.canonical() == command.canonical())
-            {
-                grouped.push(command);
-            }
-        }
-        grouped
+        suggestions.sort_by_key(|command| !command.accepts(&self.input.text));
+        suggestions
     }
 
     fn reset_slash_completion(&mut self) {
@@ -2277,7 +2309,9 @@ impl TuiState {
         self.scroll_drag = None;
         self.sessions = Some(SessionPopup {
             selected: items.iter().position(|item| item.current).unwrap_or(0),
+            filtered: (0..items.len()).collect(),
             items,
+            query: InputEditor::default(),
             delete_armed: false,
             area: Rect::default(),
             offset: 0,
@@ -2285,89 +2319,95 @@ impl TuiState {
     }
 
     fn refresh_session_items(&mut self, items: Vec<SessionListItem>) {
-        let previous = self.sessions.as_ref().map(|popup| {
-            (
-                popup
-                    .items
-                    .get(popup.selected)
-                    .map(|item| item.path.clone()),
-                popup.selected,
-            )
-        });
-        self.open_sessions(items);
-        if let (Some((path, index)), Some(popup)) = (previous, &mut self.sessions) {
-            popup.selected = popup
-                .items
-                .iter()
-                .position(|item| Some(&item.path) == path.as_ref())
-                .unwrap_or(index.min(popup.items.len().saturating_sub(1)));
+        if let Some(popup) = &mut self.sessions {
+            let path = popup.selected_item().map(|item| item.path.clone());
+            let selected = popup.selected;
+            popup.items = items;
+            popup.delete_armed = false;
+            popup.filter(path.as_deref(), selected);
+        } else {
+            self.open_sessions(items);
         }
     }
 
     fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
         let popup = self.sessions.as_mut().expect("session popup is open");
-        if popup.delete_armed && !matches!(key.code, KeyCode::Char('d' | 'D') | KeyCode::Esc) {
+        let delete = matches!(key.code, KeyCode::Char('d' | 'D'))
+            && key.modifiers.contains(KeyModifiers::CONTROL);
+        if popup.delete_armed && !delete && key.code != KeyCode::Esc {
+            return UiAction::Continue;
+        }
+        if delete {
+            let Some(item) = popup.selected_item() else {
+                return UiAction::Continue;
+            };
+            if item.current && self.running {
+                self.status = "此会话仍在运行，结束后才能删除".to_owned();
+                popup.delete_armed = false;
+            } else if popup.delete_armed {
+                let path = item.path.clone();
+                popup.delete_armed = false;
+                return UiAction::DeleteConversation(path);
+            } else {
+                self.status = format!("删除 {}？不可恢复。再按 Ctrl+D 确认，Esc 取消", item.label);
+                popup.delete_armed = true;
+            }
             return UiAction::Continue;
         }
         match key.code {
             KeyCode::Esc if popup.delete_armed => {
                 popup.delete_armed = false;
                 self.status = "delete cancelled".to_owned();
-                UiAction::Continue
+            }
+            KeyCode::Esc if !popup.query.text.is_empty() => {
+                popup.query.clear();
+                popup.filter(None, 0);
+                self.status = "ready".to_owned();
             }
             KeyCode::Esc => {
                 self.sessions = None;
                 self.status = "ready".to_owned();
-                UiAction::Continue
             }
-            KeyCode::Up => {
-                popup.selected = popup.selected.saturating_sub(1);
-                popup.delete_armed = false;
-                self.status = "ready".to_owned();
-                UiAction::Continue
-            }
-            KeyCode::Down => {
-                if !popup.items.is_empty() {
-                    popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
-                }
-                popup.delete_armed = false;
-                self.status = "ready".to_owned();
-                UiAction::Continue
-            }
+            KeyCode::Up => self.move_session_selection(-1),
+            KeyCode::Down => self.move_session_selection(1),
             KeyCode::Enter => {
-                let Some(item) = popup.items.get(popup.selected) else {
+                let Some(item) = popup.selected_item() else {
                     return UiAction::Continue;
                 };
                 if item.current {
                     self.status = "that conversation is already active".to_owned();
                     self.sessions = None;
-                    UiAction::Continue
                 } else if !item.available {
                     self.status = "此会话无法恢复，仍可删除".to_owned();
-                    UiAction::Continue
                 } else {
-                    UiAction::SwitchConversation(item.path.clone())
+                    return UiAction::SwitchConversation(item.path.clone());
                 }
             }
-            KeyCode::Char('d' | 'D') => {
-                let Some(item) = popup.items.get(popup.selected) else {
-                    return UiAction::Continue;
-                };
-                if item.current && self.running {
-                    self.status = "此会话仍在运行，结束后才能删除".to_owned();
-                    popup.delete_armed = false;
-                    UiAction::Continue
-                } else if popup.delete_armed {
-                    popup.delete_armed = false;
-                    UiAction::DeleteConversation(item.path.clone())
-                } else {
-                    popup.delete_armed = true;
-                    self.status = format!("删除 {}？不可恢复。再按 D 确认，Esc 取消", item.label);
-                    UiAction::Continue
-                }
+            KeyCode::Char(ch)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                popup.query.insert(&ch.to_string());
+                popup.filter(None, 0);
+                self.status = "ready".to_owned();
             }
-            _ => UiAction::Continue,
+            KeyCode::Backspace
+            | KeyCode::Delete
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End => {
+                let before = popup.query.text.clone();
+                popup.query.edit_key(key.code, usize::MAX);
+                if popup.query.text != before {
+                    popup.filter(None, 0);
+                }
+                self.status = "ready".to_owned();
+            }
+            _ => {}
         }
+        UiAction::Continue
     }
 
     fn activity_targets(&self) -> Vec<(usize, usize)> {
@@ -2991,6 +3031,9 @@ fn help_height(terminal_height: u16) -> u16 {
 }
 
 fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    if let Some(popup) = &mut state.sessions {
+        popup.area = Rect::default();
+    }
     state.input_region = Rect::default();
     state.observation_toggle = Rect::default();
     state.observation_auto = Rect::default();
@@ -3171,7 +3214,10 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
                 vec![Line::from(vec![
                     Span::styled(format!("{:<12}", command.name), name_style),
                     Span::styled(
-                        truncate_columns(command.description, available.saturating_sub(12)),
+                        truncate_columns(
+                            &command.description_for(&state.input.text),
+                            available.saturating_sub(12),
+                        ),
                         description_style,
                     ),
                 ])]
@@ -3179,7 +3225,7 @@ fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, stat
                 vec![
                     Line::styled(truncate_columns(command.name, available), name_style),
                     Line::styled(
-                        truncate_columns(command.description, available),
+                        truncate_columns(&command.description_for(&state.input.text), available),
                         description_style,
                     ),
                 ]
@@ -3238,76 +3284,111 @@ fn truncate_columns(text: &str, width: u16) -> String {
 
 fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let popup = state.sessions.as_mut().expect("session popup is open");
-    let area = centered_rect(70, 70, frame.area());
+    let area = centered_rect(80, 75, frame.area());
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
+        .border_style(Style::default().fg(theme::LINE))
+        .title(if popup.delete_armed {
+            " 会话 · 确认删除 "
+        } else {
+            " 会话 "
+        })
+        .title_bottom(if popup.delete_armed {
+            " 再按 Ctrl+D 删除（不可恢复） · Esc 取消 "
+        } else if area.width >= 62 {
+            " 输入搜索 · ↑↓选择 · Enter打开 · Ctrl+D删除 · Esc返回 "
+        } else {
+            " Enter打开 · Ctrl+D删除 · Esc返回 "
+        });
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    popup.area = Rect::new(
+        inner.x,
+        inner.y.saturating_add(2),
+        inner.width,
+        inner.height.saturating_sub(2),
+    );
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    // Keep the editable cursor visible while horizontally scrolling a single line.
+    let search_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    let prefix = "搜索: ";
+    let available = usize::from(inner.width).saturating_sub(prefix.width());
+    let mut start = 0;
+    while start < popup.query.cursor_byte
+        && popup.query.text[start..popup.query.cursor_byte].width() >= available.max(1)
+    {
+        start += popup.query.text[start..].chars().next().unwrap().len_utf8();
+    }
+    let visible = truncate_columns(&popup.query.text[start..], available as u16);
+    frame.render_widget(Paragraph::new(format!("{prefix}{visible}")), search_area);
+    if !popup.delete_armed && available > 0 {
+        let x = inner.x
+            + (prefix.width() + popup.query.text[start..popup.query.cursor_byte].width()) as u16;
+        frame.set_cursor_position((x.min(inner.right().saturating_sub(1)), inner.y));
+    }
+    if popup.area.height == 0 {
+        return;
+    }
     let items = popup
-        .items
+        .filtered
         .iter()
-        .map(|item| {
+        .map(|index| {
+            let item = &popup.items[*index];
             let suffix = if item.current {
-                " · 当前"
+                "当前 · "
             } else if !item.available {
-                " · 不可恢复"
+                "不可恢复 · "
             } else {
                 ""
             };
-            ListItem::new(format!("{}{}", item.label, suffix)).style(Style::default().fg(
-                if item.current {
-                    theme::ACCENT
-                } else if !item.available {
-                    theme::ERROR
-                } else {
-                    theme::TEXT
-                },
-            ))
+            let color = if item.current {
+                theme::ACCENT
+            } else if !item.available {
+                theme::ERROR
+            } else {
+                theme::TEXT
+            };
+            ListItem::new(vec![
+                Line::styled(
+                    truncate_columns(&item.label, inner.width.saturating_sub(2)),
+                    Style::default().fg(color),
+                ),
+                Line::styled(
+                    truncate_columns(
+                        &format!("{suffix}{}", item.detail),
+                        inner.width.saturating_sub(2),
+                    ),
+                    Style::default().fg(theme::MUTED),
+                ),
+            ])
         })
         .collect::<Vec<_>>();
-    let title = if popup.delete_armed {
-        " 会话 · 确认删除 "
-    } else {
-        " 会话 "
-    };
     let mut list_state =
-        ListState::default().with_selected((!popup.items.is_empty()).then_some(popup.selected));
-    frame.render_widget(Clear, area);
+        ListState::default().with_selected((!popup.filtered.is_empty()).then_some(popup.selected));
     frame.render_stateful_widget(
-        List::new(items)
-            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(theme::LINE))
-                    .title_style(Style::default().fg(theme::MUTED))
-                    .title(title)
-                    .title_bottom(if popup.delete_armed {
-                        " 再按 D 确认删除（不可恢复） · Esc 取消 "
-                    } else if area.width >= 52 {
-                        " ↑↓ 选择 · Enter 切换 · d 删除 · Esc 关闭 "
-                    } else {
-                        " Enter 切换 · Esc 关闭 "
-                    }),
-            )
-            .highlight_symbol("> ")
-            .highlight_style(
-                Style::default()
-                    .bg(theme::SELECTED)
-                    .fg(theme::ACCENT)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        area,
+        List::new(items).highlight_symbol("> ").highlight_style(
+            Style::default()
+                .bg(theme::SELECTED)
+                .fg(theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
+        ),
+        popup.area,
         &mut list_state,
     );
-    popup.area = Block::default().borders(Borders::ALL).inner(area);
     popup.offset = list_state.offset();
-    if popup.items.is_empty() && area.height > 4 {
+    if popup.filtered.is_empty() {
         frame.render_widget(
-            Paragraph::new("暂无历史会话\nEsc 返回，输入问题开始新会话")
-                .style(Style::default().fg(theme::MUTED)),
-            Rect::new(
-                area.x + 2,
-                area.y + 2,
-                area.width.saturating_sub(4),
-                area.height.saturating_sub(4),
-            ),
+            Paragraph::new(if popup.items.is_empty() {
+                "暂无历史会话，Esc 返回后输入问题即可开始"
+            } else {
+                "没有匹配的会话，修改搜索或按 Esc 清空"
+            })
+            .style(Style::default().fg(theme::MUTED)),
+            popup.area,
         );
     }
 }
@@ -4458,6 +4539,8 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
     }
     if !state.running
         && state.management.is_none()
+        && state.sessions.is_none()
+        && state.models.is_none()
         && state.focus == Focus::Input
         && area.width >= 7
         && area.height >= 3
@@ -6370,18 +6453,24 @@ mod tests {
                             SessionListItem {
                                 path: "fixture-current.jsonl".into(),
                                 label: "2026-10-07 14:20 · 入口说明 · 8 条消息".to_owned(),
+                                detail: String::new(),
+                                search_text: String::new(),
                                 available: true,
                                 current: true,
                             },
                             SessionListItem {
                                 path: "fixture-old.jsonl".into(),
                                 label: "2026-10-06 11:30 · 模块职责 · 6 条消息".to_owned(),
+                                detail: String::new(),
+                                search_text: String::new(),
                                 available: true,
                                 current: false,
                             },
                             SessionListItem {
                                 path: "fixture-invalid.jsonl".into(),
                                 label: "历史记录读取失败".to_owned(),
+                                detail: String::new(),
+                                search_text: String::new(),
                                 available: false,
                                 current: false,
                             },
@@ -6780,6 +6869,8 @@ mod tests {
                 session.open_sessions(vec![SessionListItem {
                     path: path.clone(),
                     label: "other".to_owned(),
+                    detail: String::new(),
+                    search_text: String::new(),
                     available: true,
                     current: false,
                 }]);
@@ -8365,7 +8456,7 @@ mod tests {
     }
 
     #[test]
-    fn slash_menu_groups_aliases_but_keeps_typed_aliases_and_chinese_guidance() {
+    fn slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance() {
         let mut state = state();
         state.managed_commands = true;
         state.input = "/".to_owned().into();
@@ -8379,10 +8470,17 @@ mod tests {
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
             state.input = alias.to_owned().into();
-            assert_eq!(state.slash_suggestions()[0].name, alias);
+            assert_eq!(
+                state.slash_suggestions()[0].name,
+                if alias == "/clear" {
+                    "/new"
+                } else {
+                    "/sessions"
+                }
+            );
         }
         state.input = "/r".to_owned().into();
-        assert_eq!(state.slash_suggestions()[0].name, "/resume");
+        assert_eq!(state.slash_suggestions()[0].name, "/sessions");
         for width in [24, 40, 80] {
             state.input = "/".to_owned().into();
             state.reset_slash_completion();
@@ -8411,7 +8509,7 @@ mod tests {
         state.managed_commands = true;
         state.input = "/session".to_owned().into();
 
-        assert_eq!(state.slash_suggestions()[0].name, "/session");
+        assert_eq!(state.slash_suggestions()[0].name, "/sessions");
     }
 
     #[test]
@@ -8420,6 +8518,8 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "other.jsonl".into(),
             label: "other".to_owned(),
+            detail: String::new(),
+            search_text: String::new(),
             available: true,
             current: false,
         }]);
@@ -8431,15 +8531,17 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "other.jsonl".into(),
             label: "other".to_owned(),
+            detail: String::new(),
+            search_text: String::new(),
             available: true,
             current: false,
         }]);
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
         ));
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::DeleteConversation(path) if path.ends_with("other.jsonl")
         ));
     }
@@ -8451,12 +8553,14 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "current.jsonl".into(),
             label: "current".to_owned(),
+            detail: String::new(),
+            search_text: String::new(),
             available: true,
             current: true,
         }]);
 
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
         ));
         assert!(state.status.contains("仍在运行"));
@@ -8474,11 +8578,13 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "current.jsonl".into(),
             label: "current".into(),
+            detail: String::new(),
+            search_text: String::new(),
             available: true,
             current: true,
         }]);
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
         ));
         assert!(state.sessions.as_ref().unwrap().delete_armed);
@@ -8493,13 +8599,16 @@ mod tests {
         ));
         assert!(state.sessions.is_some());
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT)),
+            state.handle_key(KeyEvent::new(
+                KeyCode::Char('D'),
+                KeyModifiers::CONTROL | KeyModifiers::SHIFT
+            )),
             UiAction::DeleteConversation(_)
         ));
         assert!(!state.sessions.as_ref().unwrap().delete_armed);
         // A failed execution cannot leave a one-key retry armed.
         assert!(matches!(
-            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
         ));
         state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -8517,6 +8626,8 @@ mod tests {
                 .map(|index| SessionListItem {
                     path: format!("{index}.jsonl").into(),
                     label: index.to_string(),
+                    detail: String::new(),
+                    search_text: String::new(),
                     available: true,
                     current: index == 1,
                 })
@@ -8528,7 +8639,7 @@ mod tests {
         state.handle_event(Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: area.x,
-            row: area.y + 2,
+            row: area.y + 4,
             modifiers: KeyModifiers::NONE,
         }));
         assert_eq!(state.sessions.as_ref().unwrap().selected, 2);
@@ -8541,6 +8652,8 @@ mod tests {
                 .map(|index| SessionListItem {
                     path: format!("{index}.jsonl").into(),
                     label: index.to_string(),
+                    detail: String::new(),
+                    search_text: String::new(),
                     available: true,
                     current: index == 0,
                 })
@@ -8549,7 +8662,7 @@ mod tests {
         state.open_sessions(rows());
         state.move_session_selection(1);
         state.move_session_selection(1);
-        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
         state.refresh_session_items(rows());
         assert_eq!(state.sessions.as_ref().unwrap().selected, 2);
         assert!(!state.sessions.as_ref().unwrap().delete_armed);
@@ -8561,5 +8674,93 @@ mod tests {
             popup.items[popup.selected].path,
             std::path::PathBuf::from("3.jsonl")
         );
+    }
+    #[test]
+    fn session_search_edits_text_and_ctrl_d_deletes_only_filtered_identity() {
+        let mut state = state();
+        state.input = "background".to_owned().into();
+        state.open_sessions(vec![
+            SessionListItem {
+                path: "first.jsonl".into(),
+                label: "first".into(),
+                detail: String::new(),
+                search_text: "other topic".into(),
+                available: true,
+                current: true,
+            },
+            SessionListItem {
+                path: "second.jsonl".into(),
+                label: "你好".into(),
+                detail: String::new(),
+                search_text: "debug 中文".into(),
+                available: true,
+                current: false,
+            },
+        ]);
+        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(state.sessions.as_ref().unwrap().query.text, "d");
+        assert!(!state.sessions.as_ref().unwrap().delete_armed);
+        assert_eq!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .selected_item()
+                .unwrap()
+                .path,
+            std::path::PathBuf::from("second.jsonl")
+        );
+        state.handle_event(Event::Paste("EBUG".into()));
+        assert_eq!(state.sessions.as_ref().unwrap().filtered.len(), 1);
+        state.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+        assert_eq!(state.sessions.as_ref().unwrap().query.text, "EBUG");
+        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        state.handle_event(Event::Paste("must not change target".into()));
+        assert_eq!(state.sessions.as_ref().unwrap().query.text, "EBUG");
+        assert!(
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)), UiAction::DeleteConversation(path) if path.ends_with("second.jsonl"))
+        );
+        assert_eq!(state.input.text, "background");
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(state.sessions.as_ref().unwrap().query.text.is_empty());
+        state.handle_event(Event::Paste("没有匹配".into()));
+        assert!(state.sessions.as_ref().unwrap().filtered.is_empty());
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            UiAction::Continue
+        ));
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(state.sessions.is_some());
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(state.sessions.is_none());
+    }
+
+    #[test]
+    fn alias_completion_and_direct_submission_share_one_command() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.has_conversation_history = true;
+        state.input = "/cl".to_owned().into();
+        assert_eq!(state.slash_suggestions()[0].name, "/new");
+        assert!(
+            state.slash_suggestions()[0]
+                .description_for("/cl")
+                .contains("/clear")
+        );
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.input.text, "/new");
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::NewConversation
+        ));
+        state.input = "/clear".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::NewConversation
+        ));
     }
 }

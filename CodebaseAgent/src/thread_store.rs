@@ -138,9 +138,15 @@ pub struct ThreadInspection {
     repository: RepositoryBinding,
     history_len: usize,
     recovery_required: bool,
+    user_messages: Vec<String>,
 }
 
 impl ThreadInspection {
+    /// Original user messages, independent of model context compaction.
+    pub fn user_messages(&self) -> &[String] {
+        &self.user_messages
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -403,6 +409,16 @@ impl JsonlThreadStore {
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
         let repair = find_incomplete_turn(&records[1..])?;
         let recovery_required = valid_length < content.len() || repair.is_some();
+        let user_messages = records
+            .iter()
+            .filter_map(|record| match &record.event {
+                ThreadEvent::UserMessage { content } => {
+                    let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
+                    (!text.is_empty()).then_some(text)
+                }
+                _ => None,
+            })
+            .collect();
         let mut virtual_records = records;
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
@@ -414,6 +430,7 @@ impl JsonlThreadStore {
             repository,
             history_len: history.entries().len(),
             recovery_required,
+            user_messages,
         })
     }
 

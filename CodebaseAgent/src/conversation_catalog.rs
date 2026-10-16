@@ -26,9 +26,14 @@ pub struct ConversationCatalogEntry {
     history_len: Option<usize>,
     modified: Option<SystemTime>,
     inspect_error: Option<ThreadStoreError>,
+    user_messages: Vec<String>,
 }
 
 impl ConversationCatalogEntry {
+    pub fn user_messages(&self) -> &[String] {
+        &self.user_messages
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -146,6 +151,7 @@ impl ConversationCatalog {
                         history_len: Some(inspection.history_len()),
                         modified,
                         inspect_error: None,
+                        user_messages: inspection.user_messages().to_vec(),
                     });
                 }
                 Ok(_) => {}
@@ -155,6 +161,7 @@ impl ConversationCatalog {
                     history_len: None,
                     modified,
                     inspect_error: Some(error),
+                    user_messages: Vec::new(),
                 }),
             }
         }

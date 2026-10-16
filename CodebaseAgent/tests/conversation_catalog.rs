@@ -1,3 +1,4 @@
+mod support;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -121,4 +122,38 @@ fn catalog_rejects_paths_and_ids_that_could_escape_its_workspace_directory() {
         Err(ConversationCatalogError::InvalidConversationPath)
     );
     assert!(outside.exists());
+}
+
+#[tokio::test]
+async fn catalog_user_text_survives_compaction_without_changing_records() {
+    use codebase_agent::{Agent, AgentLimits, JsonlThreadStore, ModelResponse, SessionIdentity};
+    let case = Case::new();
+    let repository = case.repository("titles");
+    let catalog = ConversationCatalog::at(case.root.join("application-data"), repository).unwrap();
+    let store = catalog.create("thread-title").unwrap();
+    let path = store.path().to_owned();
+    let model = support::ScriptedModel::from_responses([
+        ModelResponse::final_text("answer"),
+        ModelResponse::final_text("another answer"),
+    ]);
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(2, 1_000_000).unwrap(),
+        SessionIdentity::new("thread-title", "session").unwrap(),
+    )
+    .with_thread_store(store)
+    .unwrap();
+    agent.run_turn("你好\n  世界").await.unwrap();
+    agent.run_turn("查找 Debug 日志").await.unwrap();
+    drop(agent);
+    let mut store = JsonlThreadStore::open(&path).unwrap();
+    store.compact("compact summary").unwrap();
+    drop(store);
+    let before = fs::read(&path).unwrap();
+    let entries = catalog.list().unwrap();
+    assert_eq!(
+        entries[0].user_messages(),
+        &["你好 世界".to_owned(), "查找 Debug 日志".to_owned()]
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
 }
