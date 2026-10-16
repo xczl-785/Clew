@@ -123,6 +123,50 @@ mod tests {
     }
 
     #[test]
+    fn delete_current_returns_to_lazy_blank_and_keeps_model() {
+        let fixture = Fixture::new();
+        let mut runtime = fixture.active();
+        let path = runtime.thread_path.clone().unwrap();
+        let model = runtime.current().unwrap().model.clone();
+        assert!(
+            runtime
+                .delete_conversation(&fixture.factory, &fixture.catalog, &path)
+                .unwrap()
+        );
+        assert!(!path.exists());
+        assert!(runtime.thread_path.is_none());
+        assert!(runtime.thread_id.is_none());
+        assert!(runtime.take_prepared().is_none());
+        assert_eq!(runtime.current().unwrap().model, model);
+        runtime.new_conversation();
+        assert!(fixture.catalog.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn occupied_other_thread_is_not_deleted_and_current_is_restored() {
+        let fixture = Fixture::new();
+        let mut runtime = fixture.active();
+        let original = runtime.thread_path.clone();
+        let other = fixture.catalog.create("occupied").unwrap();
+        let path = other.path().to_owned();
+        let error = runtime
+            .delete_conversation(&fixture.factory, &fixture.catalog, &path)
+            .unwrap_err();
+        assert!(error.contains("其他窗口"));
+        assert!(path.exists());
+        assert_eq!(runtime.thread_path, original);
+        assert!(runtime.take_prepared().is_some());
+        drop(other);
+        assert!(
+            !runtime
+                .delete_conversation(&fixture.factory, &fixture.catalog, &path)
+                .unwrap()
+        );
+        assert!(!path.exists());
+        assert_eq!(runtime.thread_path, original);
+    }
+
+    #[test]
     fn successful_same_id_apply_publishes_only_after_same_thread_assembly() {
         let fixture = Fixture::new();
         let mut runtime = fixture.active();
@@ -917,6 +961,51 @@ impl ModelRuntime {
                 }
             }
         }
+    }
+
+    /// The TUI has released its Agent/store before requesting deletion.
+    pub fn delete_conversation(
+        &mut self,
+        factory: &SessionFactory,
+        catalog: &ConversationCatalog,
+        path: &std::path::Path,
+    ) -> Result<bool, String> {
+        self.prepared = None;
+        let current = self.thread_path.as_deref() == Some(path);
+        let target_id = if current {
+            self.thread_id.clone()
+        } else {
+            JsonlThreadStore::inspect(path)
+                .ok()
+                .map(|entry| entry.thread_id().to_owned())
+        };
+        let result = if target_id
+            .as_deref()
+            .is_some_and(|id| factory.tool_runtime.has_running_thread(id))
+        {
+            Err("此会话的工具尚未退出，请稍后再删除".to_owned())
+        } else {
+            catalog.delete(path, None).map_err(|error| match error {
+                codebase_agent::ConversationCatalogError::ThreadAlreadyActive => {
+                    "此对话正在其他窗口使用，请关闭后再删除".to_owned()
+                }
+                other => format!("删除失败：{other:?}"),
+            })
+        };
+        if result.is_ok() && current {
+            self.new_conversation();
+            return Ok(true);
+        }
+        // Retain the original conversation on failure, and after deleting another row.
+        if let Some(old_path) = self.thread_path.clone() {
+            if let Err(recovery) = self.switch_thread(factory, old_path) {
+                return Err(match result {
+                    Ok(()) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
+                    Err(error) => format!("{error}；当前会话恢复失败：{recovery}"),
+                });
+            }
+        }
+        result.map(|()| false)
     }
 
     pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), String> {

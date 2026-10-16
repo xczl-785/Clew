@@ -142,6 +142,7 @@ pub enum TuiOutcome {
     Exit,
     NewConversation,
     StartConversation(String),
+    DeleteConversation(PathBuf),
     SwitchConversation(PathBuf),
     SwitchModel(String),
     SelectModel(crate::model_management::ModelChoice),
@@ -157,6 +158,7 @@ pub struct ManagedTuiContext {
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
+    session_list_view: Option<Box<TuiState>>,
     selection_failure: Option<(
         crate::model_management::ModelChoice,
         crate::model_runtime::ModelSelectionError,
@@ -173,6 +175,7 @@ impl TuiPreferences {
     }
     pub fn new_selection_conversation(&mut self) {
         self.model_switch_view = None;
+        self.session_list_view = None;
         self.selection_failure = None;
     }
     pub fn restore_draft(&mut self, question: String) {
@@ -313,6 +316,9 @@ where
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     refresh_configuration(&mut state, managed, false);
+    if state.sessions.is_some() {
+        refresh_sessions(&mut state, managed);
+    }
     let mut search_cursor = false;
 
     loop {
@@ -352,18 +358,8 @@ where
             UiAction::Management(command) => execute_management(&mut state, managed, command),
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
             UiAction::DeleteConversation(path) => {
-                if let Some(managed) = managed {
-                    match managed
-                        .catalog
-                        .delete(&path, managed.current_path.as_deref())
-                    {
-                        Ok(()) => {
-                            state.status = "conversation deleted".to_owned();
-                            refresh_sessions(&mut state, Some(managed));
-                        }
-                        Err(error) => state.status = format!("delete failed: {error:?}"),
-                    }
-                }
+                preferences.session_list_view = Some(Box::new(state));
+                return Ok(TuiOutcome::DeleteConversation(path));
             }
             UiAction::Submit(question) => {
                 if let Some(controller) =
@@ -523,6 +519,9 @@ async fn run_blank_loop(
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
     configuration_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     refresh_configuration(&mut state, Some(managed), false);
+    if state.sessions.is_some() {
+        refresh_sessions(&mut state, Some(managed));
+    }
     let mut search_cursor = false;
     loop {
         update_search_cursor(terminal, &state, &mut search_cursor);
@@ -534,7 +533,8 @@ async fn run_blank_loop(
             _ = configuration_tick.tick() => { refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         match state.handle_event_with_preferences(event, preferences) {
-            UiAction::Continue | UiAction::NewConversation => {}
+            UiAction::Continue => {}
+            UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => {
                 preferences.model_switch_view = Some(Box::new(state));
@@ -556,13 +556,10 @@ async fn run_blank_loop(
             UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
-            UiAction::DeleteConversation(path) => match managed.catalog.delete(&path, None) {
-                Ok(()) => {
-                    state.status = "conversation deleted".to_owned();
-                    refresh_sessions(&mut state, Some(managed));
-                }
-                Err(error) => state.status = format!("delete failed: {error:?}"),
-            },
+            UiAction::DeleteConversation(path) => {
+                preferences.session_list_view = Some(Box::new(state));
+                return Ok(TuiOutcome::DeleteConversation(path));
+            }
         }
     }
 }
@@ -694,9 +691,9 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                     }
                 })
                 .collect();
-            state.open_sessions(items);
+            state.refresh_session_items(items);
         }
-        Err(error) => state.status = format!("conversation list failed: {error:?}"),
+        Err(error) => state.status = format!("会话列表读取失败：{error:?}"),
     }
 }
 
@@ -859,6 +856,8 @@ struct SessionPopup {
     items: Vec<SessionListItem>,
     selected: usize,
     delete_armed: bool,
+    area: Rect,
+    offset: usize,
 }
 
 #[derive(Default)]
@@ -1184,6 +1183,7 @@ struct TuiState {
     status: String,
     configuration_notice: Option<String>,
     sessions: Option<SessionPopup>,
+    has_conversation_history: bool,
     managed_commands: bool,
     slash_selection: usize,
     slash_completion_hidden: bool,
@@ -1272,6 +1272,17 @@ impl TuiState {
             state.sessions = None;
             state.scroll_drag = None;
         }
+        if let Some(previous) = preferences.session_list_view.take() {
+            let fresh = state;
+            state = *previous;
+            state.session_id = fresh.session_id;
+            state.status = fresh.status;
+            state.context_gauge = fresh.context_gauge;
+            if let Some(popup) = &mut state.sessions {
+                popup.delete_armed = false;
+            }
+            state.scroll_drag = None;
+        }
         state.observation_mode = preferences.observation_mode;
         state
     }
@@ -1287,6 +1298,11 @@ impl TuiState {
     }
 
     fn new(metadata: TuiMetadata) -> Self {
+        let has_conversation_history = metadata
+            .restored_session
+            .as_ref()
+            .is_some_and(|restored| restored.history_entries > 0)
+            || metadata.thread_id == "unrecovered";
         let mut conversation = Conversation::default();
         let mut timeline = Vec::new();
         let mut restored_scope: Option<(String, u64)> = None;
@@ -1530,6 +1546,7 @@ impl TuiState {
                 .unwrap_or_else(|| "ready".to_owned()),
             configuration_notice: None,
             sessions: None,
+            has_conversation_history,
             managed_commands: false,
             slash_selection: 0,
             slash_completion_hidden: false,
@@ -1599,6 +1616,13 @@ impl TuiState {
         }
         if is_exit_key(key) {
             return UiAction::Exit;
+        }
+        if self
+            .sessions
+            .as_ref()
+            .is_some_and(|popup| popup.delete_armed)
+        {
+            return self.handle_session_key(key);
         }
         if key.code == KeyCode::F(4) {
             return self.open_models();
@@ -1761,7 +1785,13 @@ impl TuiState {
                                     UiAction::Submit(question)
                                 }
                             }
-                            "/new" | "/clear" if self.managed_commands => UiAction::NewConversation,
+                            "/new" | "/clear" if self.managed_commands => {
+                                if self.has_conversation_history {
+                                    UiAction::NewConversation
+                                } else {
+                                    UiAction::Continue
+                                }
+                            }
                             command if self.managed_commands && command.starts_with('/') => {
                                 self.status = format!("unknown local command: {command}");
                                 UiAction::Continue
@@ -1939,9 +1969,26 @@ impl TuiState {
         }
         if self.sessions.is_some() {
             self.scroll_drag = None;
+            if self
+                .sessions
+                .as_ref()
+                .is_some_and(|popup| popup.delete_armed)
+            {
+                return;
+            }
             match mouse.kind {
                 MouseEventKind::ScrollUp => self.move_session_selection(-1),
                 MouseEventKind::ScrollDown => self.move_session_selection(1),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    let popup = self.sessions.as_mut().unwrap();
+                    if popup.area.contains((mouse.column, mouse.row).into()) {
+                        let index = popup.offset + usize::from(mouse.row - popup.area.y);
+                        if index < popup.items.len() {
+                            popup.selected = index;
+                            self.status = "ready".to_owned();
+                        }
+                    }
+                }
                 _ => {}
             }
             return;
@@ -2128,6 +2175,7 @@ impl TuiState {
             popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
         }
         popup.delete_armed = false;
+        self.status = "ready".to_owned();
     }
 
     fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
@@ -2228,14 +2276,39 @@ impl TuiState {
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
         self.scroll_drag = None;
         self.sessions = Some(SessionPopup {
+            selected: items.iter().position(|item| item.current).unwrap_or(0),
             items,
-            selected: 0,
             delete_armed: false,
+            area: Rect::default(),
+            offset: 0,
         });
+    }
+
+    fn refresh_session_items(&mut self, items: Vec<SessionListItem>) {
+        let previous = self.sessions.as_ref().map(|popup| {
+            (
+                popup
+                    .items
+                    .get(popup.selected)
+                    .map(|item| item.path.clone()),
+                popup.selected,
+            )
+        });
+        self.open_sessions(items);
+        if let (Some((path, index)), Some(popup)) = (previous, &mut self.sessions) {
+            popup.selected = popup
+                .items
+                .iter()
+                .position(|item| Some(&item.path) == path.as_ref())
+                .unwrap_or(index.min(popup.items.len().saturating_sub(1)));
+        }
     }
 
     fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
         let popup = self.sessions.as_mut().expect("session popup is open");
+        if popup.delete_armed && !matches!(key.code, KeyCode::Char('d' | 'D') | KeyCode::Esc) {
+            return UiAction::Continue;
+        }
         match key.code {
             KeyCode::Esc if popup.delete_armed => {
                 popup.delete_armed = false;
@@ -2244,11 +2317,13 @@ impl TuiState {
             }
             KeyCode::Esc => {
                 self.sessions = None;
+                self.status = "ready".to_owned();
                 UiAction::Continue
             }
             KeyCode::Up => {
                 popup.selected = popup.selected.saturating_sub(1);
                 popup.delete_armed = false;
+                self.status = "ready".to_owned();
                 UiAction::Continue
             }
             KeyCode::Down => {
@@ -2256,6 +2331,7 @@ impl TuiState {
                     popup.selected = (popup.selected + 1).min(popup.items.len() - 1);
                 }
                 popup.delete_armed = false;
+                self.status = "ready".to_owned();
                 UiAction::Continue
             }
             KeyCode::Enter => {
@@ -2267,26 +2343,26 @@ impl TuiState {
                     self.sessions = None;
                     UiAction::Continue
                 } else if !item.available {
-                    self.status =
-                        "that conversation cannot be resumed; it may still be deleted".to_owned();
+                    self.status = "此会话无法恢复，仍可删除".to_owned();
                     UiAction::Continue
                 } else {
                     UiAction::SwitchConversation(item.path.clone())
                 }
             }
-            KeyCode::Char('d') => {
+            KeyCode::Char('d' | 'D') => {
                 let Some(item) = popup.items.get(popup.selected) else {
                     return UiAction::Continue;
                 };
-                if item.current {
-                    self.status = "cannot delete the active conversation".to_owned();
+                if item.current && self.running {
+                    self.status = "此会话仍在运行，结束后才能删除".to_owned();
                     popup.delete_armed = false;
                     UiAction::Continue
                 } else if popup.delete_armed {
+                    popup.delete_armed = false;
                     UiAction::DeleteConversation(item.path.clone())
                 } else {
                     popup.delete_armed = true;
-                    self.status = "press d again to confirm deletion; Esc cancels".to_owned();
+                    self.status = format!("删除 {}？不可恢复。再按 D 确认，Esc 取消", item.label);
                     UiAction::Continue
                 }
             }
@@ -2383,6 +2459,7 @@ impl TuiState {
     }
 
     fn begin_turn(&mut self, question: String) {
+        self.has_conversation_history = true;
         self.active_answer = None;
         self.content_scope = None;
         self.last_content_scope = None;
@@ -3159,8 +3236,8 @@ fn truncate_columns(text: &str, width: u16) -> String {
     result
 }
 
-fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
-    let popup = state.sessions.as_ref().expect("session popup is open");
+fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    let popup = state.sessions.as_mut().expect("session popup is open");
     let area = centered_rect(70, 70, frame.area());
     let items = popup
         .items
@@ -3202,7 +3279,7 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
                     .title_style(Style::default().fg(theme::MUTED))
                     .title(title)
                     .title_bottom(if popup.delete_armed {
-                        " d 确认 · Esc 取消 "
+                        " 再按 D 确认删除（不可恢复） · Esc 取消 "
                     } else if area.width >= 52 {
                         " ↑↓ 选择 · Enter 切换 · d 删除 · Esc 关闭 "
                     } else {
@@ -3219,6 +3296,8 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
         area,
         &mut list_state,
     );
+    popup.area = Block::default().borders(Borders::ALL).inner(area);
+    popup.offset = list_state.offset();
     if popup.items.is_empty() && area.height > 4 {
         frame.render_widget(
             Paragraph::new("暂无历史会话\nEsc 返回，输入问题开始新会话")
@@ -8213,6 +8292,7 @@ mod tests {
         for command in ["/new", "/clear"] {
             let mut state = state();
             state.managed_commands = true;
+            state.has_conversation_history = true;
             state.input = command.to_owned().into();
             assert!(matches!(
                 state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -8365,8 +8445,9 @@ mod tests {
     }
 
     #[test]
-    fn session_popup_refuses_to_delete_the_current_thread() {
+    fn session_popup_refuses_to_delete_the_running_current_thread() {
         let mut state = state();
+        state.running = true;
         state.open_sessions(vec![SessionListItem {
             path: "current.jsonl".into(),
             label: "current".to_owned(),
@@ -8378,6 +8459,107 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
             UiAction::Continue
         ));
-        assert!(state.status.contains("cannot delete the active"));
+        assert!(state.status.contains("仍在运行"));
+    }
+    #[test]
+    fn empty_new_is_noop_and_delete_confirmation_is_modal() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/new".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(!state.has_conversation_history);
+        state.open_sessions(vec![SessionListItem {
+            path: "current.jsonl".into(),
+            label: "current".into(),
+            available: true,
+            current: true,
+        }]);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.sessions.as_ref().unwrap().delete_armed);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.sessions.as_ref().unwrap().delete_armed);
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.sessions.is_some());
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('D'), KeyModifiers::SHIFT)),
+            UiAction::DeleteConversation(_)
+        ));
+        assert!(!state.sessions.as_ref().unwrap().delete_armed);
+        // A failed execution cannot leave a one-key retry armed.
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!state.sessions.as_ref().unwrap().delete_armed);
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(state.sessions.is_none());
+        assert_eq!(state.status, "ready");
+    }
+
+    #[test]
+    fn session_list_selects_current_and_mouse_selects_visible_row() {
+        let mut state = state();
+        state.open_sessions(
+            (0..3)
+                .map(|index| SessionListItem {
+                    path: format!("{index}.jsonl").into(),
+                    label: index.to_string(),
+                    available: true,
+                    current: index == 1,
+                })
+                .collect(),
+        );
+        assert_eq!(state.sessions.as_ref().unwrap().selected, 1);
+        render_at(&mut state, 100, 30);
+        let area = state.sessions.as_ref().unwrap().area;
+        state.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x,
+            row: area.y + 2,
+            modifiers: KeyModifiers::NONE,
+        }));
+        assert_eq!(state.sessions.as_ref().unwrap().selected, 2);
+    }
+    #[test]
+    fn deleted_row_selects_neighbor_and_failed_refresh_requires_reconfirmation() {
+        let mut state = state();
+        let rows = || {
+            (0..4)
+                .map(|index| SessionListItem {
+                    path: format!("{index}.jsonl").into(),
+                    label: index.to_string(),
+                    available: true,
+                    current: index == 0,
+                })
+                .collect::<Vec<_>>()
+        };
+        state.open_sessions(rows());
+        state.move_session_selection(1);
+        state.move_session_selection(1);
+        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        state.refresh_session_items(rows());
+        assert_eq!(state.sessions.as_ref().unwrap().selected, 2);
+        assert!(!state.sessions.as_ref().unwrap().delete_armed);
+        let mut remaining = rows();
+        remaining.remove(2);
+        state.refresh_session_items(remaining);
+        let popup = state.sessions.as_ref().unwrap();
+        assert_eq!(
+            popup.items[popup.selected].path,
+            std::path::PathBuf::from("3.jsonl")
+        );
     }
 }

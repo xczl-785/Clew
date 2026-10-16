@@ -118,6 +118,7 @@ where
                 let call = &calls[next];
                 match self.tool_runner.start(
                     &mut self.tool_executor,
+                    self.identity.thread_id().as_str(),
                     call.tool_name(),
                     call.arguments(),
                     capabilities[next],

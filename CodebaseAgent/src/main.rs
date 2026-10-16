@@ -404,6 +404,16 @@ async fn run_managed_tui(
         match outcome {
             tui::TuiOutcome::Exit => return Ok(()),
             tui::TuiOutcome::NewConversation => runtime.new_conversation(),
+            tui::TuiOutcome::DeleteConversation(path) => {
+                match runtime.delete_conversation(&factory, &catalog, &path) {
+                    Ok(true) => {
+                        preferences.new_selection_conversation();
+                        initial_status = Some("会话已删除，已回到空对话".to_owned());
+                    }
+                    Ok(false) => initial_status = Some("会话已删除".to_owned()),
+                    Err(error) => initial_status = Some(error),
+                }
+            }
             tui::TuiOutcome::StartConversation(question) => {
                 let admission = {
                     let mut management = management.lock().unwrap();

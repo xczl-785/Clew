@@ -857,6 +857,11 @@ pub struct SdkModelConfig {
     transport: ConfiguredModelConfig,
 }
 impl SdkModelConfig {
+    fn into_transport(self) -> ConfiguredModelConfig {
+        debug_assert_eq!(self.transport.protocol, self.provider.protocol());
+        self.transport
+    }
+
     pub fn new(
         provider: SdkProvider,
         transport: ConfiguredModelConfig,
@@ -997,15 +1002,13 @@ impl Model for ProductionModel {
     }
 }
 pub struct SdkModel {
-    provider: SdkProvider,
     client: reqwest::Client,
     endpoint: String,
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
-        let provider = config.provider;
-        let config = config.transport;
+        let config = config.into_transport();
         let url = reqwest::Url::parse(&config.base_url).expect("validated SDK URL");
         let mut http = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
@@ -1024,7 +1027,6 @@ impl SdkModel {
             .expect("validated endpoint")
             .into();
         Self {
-            provider,
             client: http.build().expect("fixed-provider HTTP client"),
             endpoint,
             config,

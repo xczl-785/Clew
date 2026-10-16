@@ -746,6 +746,7 @@ mod runner_tests {
         let result = runtime
             .start(
                 &mut PanickingTool,
+                "test-thread",
                 "panic",
                 "{}",
                 ToolConcurrency::Exclusive,
@@ -760,6 +761,7 @@ mod runner_tests {
         let result = runtime
             .start(
                 &mut ScriptedTool::respond_with(ToolResult::success("next")),
+                "test-thread",
                 "next",
                 "{}",
                 ToolConcurrency::Exclusive,
@@ -778,6 +780,7 @@ mod runner_tests {
         let result = runtime
             .start(
                 &mut HeldTool(Some(held)),
+                "test-thread",
                 "held",
                 "{}",
                 ToolConcurrency::Shared,
@@ -824,6 +827,7 @@ mod runner_tests {
         let receiver = runner
             .start(
                 &mut HeldTool(Some(held)),
+                "test-thread",
                 "held",
                 "{}",
                 ToolConcurrency::Exclusive,
@@ -835,6 +839,7 @@ mod runner_tests {
         let rejected = runner
             .start(
                 &mut next,
+                "test-thread",
                 "shared",
                 "{}",
                 ToolConcurrency::Shared,
@@ -853,6 +858,7 @@ mod runner_tests {
         let receiver = runner
             .start(
                 &mut HeldTool(Some(held)),
+                "test-thread",
                 "held",
                 "{}",
                 ToolConcurrency::Shared,
@@ -863,6 +869,7 @@ mod runner_tests {
         let rejected = runner
             .start(
                 &mut next,
+                "test-thread",
                 "exclusive",
                 "{}",
                 ToolConcurrency::Exclusive,
@@ -876,6 +883,7 @@ mod runner_tests {
         let result = runner
             .start(
                 &mut next,
+                "test-thread",
                 "exclusive",
                 "{}",
                 ToolConcurrency::Exclusive,
@@ -894,6 +902,7 @@ mod runner_tests {
         let result = runner
             .start(
                 &mut tool,
+                "test-thread",
                 "scripted",
                 "{}",
                 ToolConcurrency::Shared,

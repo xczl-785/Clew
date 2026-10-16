@@ -18,6 +18,7 @@ struct ExecutionState {
     exclusive: bool,
     next_id: u64,
     cancellations: std::collections::BTreeMap<u64, TurnCancellation>,
+    owners: std::collections::BTreeMap<u64, String>,
     completed: u64,
     detached_results: u64,
     panicked: u64,
@@ -45,6 +46,7 @@ impl Drop for ExecutionPermit {
         let mut state = self.state.lock().expect("execution state lock poisoned");
         state.running -= 1;
         state.cancellations.remove(&self.id);
+        state.owners.remove(&self.id);
         if self.concurrency == ToolConcurrency::Exclusive {
             state.exclusive = false;
         }
@@ -134,9 +136,20 @@ impl ToolExecutionRuntime {
         }
     }
 
+    /// Includes cancelled workers until the supervisor has confirmed actual exit.
+    pub fn has_running_thread(&self, thread_id: &str) -> bool {
+        self.state
+            .lock()
+            .expect("execution state lock poisoned")
+            .owners
+            .values()
+            .any(|owner| owner == thread_id)
+    }
+
     pub(crate) fn start<T: ToolExecutor>(
         &self,
         executor: &mut T,
+        thread_id: &str,
         tool_name: &str,
         arguments: &str,
         concurrency: ToolConcurrency,
@@ -162,6 +175,7 @@ impl ToolExecutionRuntime {
             state.next_id += 1;
             let id = state.next_id;
             state.cancellations.insert(id, cancellation.clone());
+            state.owners.insert(id, thread_id.to_owned());
             id
         };
         let permit = ExecutionPermit {

@@ -157,12 +157,12 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除经过二次确认，并拒绝当前或实际持锁的 Thread。
+无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次D确认；当前空闲会话允许删除并回到保留模型的空白态，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表支持鼠标单击选中、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`
 - command presentation: `src/tui.rs` — `TuiState::slash_suggestions`, `draw_slash_suggestions`, `slash_menu_groups_aliases_but_keeps_typed_aliases_and_chinese_guidance`。候选默认合并同用途别名，输入别名前缀/完整名称仍可补全；中文用途按宽度使用单行或双行展示，确认只填入命令。
-- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_current_thread`
+- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
 
 ## Impact Surface
 
@@ -194,3 +194,5 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 本轮验证证据：`cargo test --offline --workspace --no-fail-fast` 在显式跳过 3 项环境受限测试后共 556 passed、7 ignored；另显式执行活动渲染导出测试通过，生成 `tmp/conversation-experience/*.json` 及对应 SVG（宽/窄等待、详情、正文预览、完成收组）。离线键鼠/锚点/窄窗中文 Markdown 测试已覆盖，未进行真实终端手动体验，不将 TestBackend 产物描述为终端截图。环境受限项为 `protected_store_roundtrip_uses_only_a_new_fake_credential`（受保护凭据保存失败）、`repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard` 和 `allows_internal_symlinks_and_rejects_external_symlinks`（Windows 1314 缺符号链接权限）。这些测试未改动；未读取真实账号或调用云端。
 
 视觉修订源码已调整：展开标题不重复运行阶段，等待尾行与执行中状态点使用灰白呼吸；工具动作柔白加粗、路径/查询中灰、箭头暗灰，状态颜色只作用对应 span；`find_files` 显示为“查找文件”。活动焦点采用背景高亮以保留状态前景色。新增标题/窄窗 UTF-8 span、呼吸范围/可读下限及仅可见区刷新测试；因用户程序仍运行，本轮仅 fmt 与静态核对，新增测试未运行，未编译或更新可执行文件，效果待后续验收。
+
+2026-10-16会话列表交互源码完成：新增当前删除/占用失败恢复、空白new、D确认隔离、鼠标选择和相邻落点回归，并增强工具取消后按Thread持续占用断言。Agent仅格式与静态检查，测试源码未执行；用户随后确认构建后的体验验证完成。

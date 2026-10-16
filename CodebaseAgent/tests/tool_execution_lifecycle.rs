@@ -66,6 +66,8 @@ async fn cancelled_worker_remains_owned_across_agent_replacement_until_joined() 
     assert_eq!(result, Err(TurnError::Cancelled));
     let (_, _, history) = old.into_parts();
     assert_eq!(runtime.snapshot().running, 1);
+    assert!(runtime.has_running_thread("old"));
+    assert!(!runtime.has_running_thread("new"));
     assert_eq!(runtime.snapshot().cancellation_requested, 1);
 
     let mut next = Agent::with_tool_executor(
@@ -87,6 +89,7 @@ async fn cancelled_worker_remains_owned_across_agent_replacement_until_joined() 
     .await
     .unwrap();
     assert_eq!(runtime.snapshot().running, 0);
+    assert!(!runtime.has_running_thread("old"));
     assert_eq!(runtime.snapshot().detached_results, 1);
     assert!(history.entries().iter().any(|entry| matches!(entry,
         HistoryEntry::FunctionCallOutput(output) if output.content().contains("unconfirmed"))));
