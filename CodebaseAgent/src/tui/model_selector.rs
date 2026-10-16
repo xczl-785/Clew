@@ -27,7 +27,7 @@ enum Page {
     },
     Problem {
         choice: ModelChoice,
-        message: String,
+        message: crate::model_runtime::ModelSelectionError,
     },
 }
 #[derive(Clone, PartialEq, Eq)]
@@ -128,7 +128,11 @@ impl Selector {
         });
         rows
     }
-    pub fn failed(&mut self, choice: ModelChoice, message: String) {
+    pub fn failed(
+        &mut self,
+        choice: ModelChoice,
+        message: crate::model_runtime::ModelSelectionError,
+    ) {
         self.page = Page::Problem { choice, message };
     }
     pub fn receive(
@@ -703,7 +707,13 @@ impl Selector {
                 self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
                 frame.render_widget(Paragraph::new(if area.width >= 50 { "↑↓选择 · Enter使用并回对话 · Esc返回模型" } else { "↑↓选择 · Enter使用 · Esc返回" }).style(Style::default().fg(theme::MUTED)), Rect::new(area.x, body.bottom(), area.width, footer_height));
             }
-            Page::Problem { message, .. } => frame.render_widget(Paragraph::new(format!("无法在当前历史中使用，原工作模型保持。\n{message}\n\nEnter/Esc返回选择 · n明确在新对话使用")).wrap(Wrap { trim: false }), area),
+            Page::Problem { message, .. } => frame.render_widget(
+                Paragraph::new(format!(
+                    "{message}\n\nEnter/Esc返回选择 · n明确在新对话使用"
+                ))
+                .wrap(Wrap { trim: false }),
+                area,
+            ),
         }
     }
 }
@@ -1599,6 +1609,71 @@ mod tests {
         assert!(selector.view.rows.iter().all(|row| !row.current));
     }
     #[test]
+    fn selection_feedback_renders_reasons_and_actual_recovery_outcome() {
+        use crate::model_runtime::{ModelSelectionError, SessionPreparationError};
+        use codebase_agent::ModelErrorReason;
+        fn visible_text(buffer: &ratatui::buffer::Buffer) -> String {
+            let mut text = String::new();
+            for y in 0..buffer.area.height {
+                let mut x = 0;
+                while x < buffer.area.width {
+                    let symbol = buffer[(x, y)].symbol();
+                    text.extend(symbol.chars().filter(|ch| !ch.is_whitespace()));
+                    x += symbol.width().max(1) as u16;
+                }
+            }
+            text
+        }
+        for (reason, expected) in [
+            (
+                ModelErrorReason::ResponsesHistoryUnsupported,
+                "Responses专用状态",
+            ),
+            (ModelErrorReason::ReasoningDialectMismatch, "思考格式"),
+            (ModelErrorReason::MissingRequiredReasoning, "缺少"),
+        ] {
+            for restored in [true, false] {
+                let mut selector = Selector::new(view());
+                selector.selected_id = Some("strata".to_owned());
+                let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+                    panic!()
+                };
+                let candidate = SessionPreparationError::History(Some(reason));
+                let error = if restored {
+                    ModelSelectionError::Restored(candidate)
+                } else {
+                    ModelSelectionError::RestoreFailed {
+                        candidate,
+                        fallback: SessionPreparationError::Other(
+                            "fixture reopen failure".to_owned(),
+                        ),
+                        path: "fixture-thread.jsonl".into(),
+                    }
+                };
+                selector.failed(choice, error);
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+                terminal
+                    .draw(|frame| selector.draw(frame, frame.area()))
+                    .unwrap();
+                let text = visible_text(terminal.backend().buffer());
+                assert!(text.contains(expected));
+                assert!(!text.contains("原工作模型保持"));
+                if restored {
+                    assert!(text.contains("已用原配置恢复原模型"));
+                    assert!(!text.contains("当前无法继续提问"));
+                } else {
+                    assert!(text.contains("原配置恢复也失败"));
+                    assert!(text.contains("当前无法继续提问"));
+                    assert!(!text.contains("已用原配置恢复原模型"));
+                }
+                assert!(matches!(selector.key(key(KeyCode::Esc)), Action::Continue));
+                assert!(matches!(selector.page, Page::Models));
+            }
+        }
+    }
+
+    #[test]
     fn search_keeps_user_connection_group_and_incompatible_choice_has_explicit_new_thread_route() {
         let mut selector = Selector::new(view());
         for ch in "strata".chars() {
@@ -1608,7 +1683,14 @@ mod tests {
         let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
             panic!("unknown thinking skips stage")
         };
-        selector.failed(choice, "incompatible history".to_owned());
+        selector.failed(
+            choice,
+            crate::model_runtime::ModelSelectionError::Rejected(
+                crate::model_runtime::SessionPreparationError::Other(
+                    "incompatible history".to_owned(),
+                ),
+            ),
+        );
         let Action::Use(choice) = selector.key(key(KeyCode::Char('n'))) else {
             panic!()
         };

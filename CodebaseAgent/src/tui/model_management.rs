@@ -38,7 +38,11 @@ impl ManagementState {
             close_pending: false,
         }
     }
-    pub fn selection_failed(&mut self, choice: ModelChoice, message: String) {
+    pub fn selection_failed(
+        &mut self,
+        choice: ModelChoice,
+        message: crate::model_runtime::ModelSelectionError,
+    ) {
         if let Page::Selector(selector) = &mut self.page {
             selector.failed(choice, message);
         }

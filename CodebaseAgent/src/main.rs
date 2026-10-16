@@ -437,7 +437,7 @@ async fn run_managed_tui(
                     }
                     Err(error) => {
                         preferences.selection_failed(choice, error.clone());
-                        initial_status = Some(error);
+                        initial_status = Some(error.to_string());
                     }
                 }
             }
@@ -454,7 +454,7 @@ async fn run_managed_tui(
                             runtime.current().expect("committed selection").identity()
                         ))
                     }
-                    Err(error) => initial_status = Some(error),
+                    Err(error) => initial_status = Some(error.to_string()),
                 }
             }
             tui::TuiOutcome::SwitchConversation(path) => {

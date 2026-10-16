@@ -8,6 +8,68 @@ use codebase_agent::{
 };
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug)]
+pub(crate) enum SessionPreparationError {
+    History(Option<codebase_agent::ModelErrorReason>),
+    Other(String),
+}
+
+impl From<String> for SessionPreparationError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for SessionPreparationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use codebase_agent::ModelErrorReason;
+        match self {
+            Self::Other(message) => f.write_str(message),
+            Self::History(reason) => f.write_str(match reason {
+                Some(ModelErrorReason::ResponsesHistoryUnsupported) =>
+                    "当前对话包含Responses专用状态，所选接入无法重放；请选择兼容模型，或新建对话使用所选模型",
+                Some(ModelErrorReason::ReasoningDialectMismatch) =>
+                    "当前对话保存的思考格式与所选接入不兼容；请选择支持原思考格式的模型，或新建对话",
+                Some(ModelErrorReason::MissingRequiredReasoning) =>
+                    "历史回复缺少所选思考模式续接必需的reasoning，无法补造；请保留原兼容配置，或新建对话后开启思考",
+                _ => "当前历史未通过所选接入的回放校验；请选择兼容模型，或新建对话",
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ModelSelectionError {
+    Rejected(SessionPreparationError),
+    Restored(SessionPreparationError),
+    RestoreFailed {
+        candidate: SessionPreparationError,
+        fallback: SessionPreparationError,
+        path: PathBuf,
+    },
+}
+
+impl std::fmt::Display for ModelSelectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(error) => write!(f, "模型未切换：{error}"),
+            Self::Restored(error) => write!(
+                f,
+                "模型未切换：{error}。已用原配置恢复原模型，原对话记录保留"
+            ),
+            Self::RestoreFailed {
+                candidate,
+                fallback,
+                path,
+            } => write!(
+                f,
+                "模型未切换：{candidate}。原配置恢复也失败：{fallback}。当前无法继续提问；原对话路径保留：{}。可重新选择模型尝试恢复，或新建对话",
+                path.display()
+            ),
+        }
+    }
+}
+
 pub(crate) type ManagedAgent =
     Agent<ProductionModel, ToolRegistry, ModelCompactor<ProductionModel>>;
 
@@ -101,7 +163,8 @@ mod tests {
             .choose(&fixture.factory, Ok(candidate))
             .err()
             .unwrap();
-        assert!(error.contains("原配置"));
+        assert!(matches!(error, ModelSelectionError::Restored(_)));
+        assert!(error.to_string().contains("原配置"));
         assert_eq!(runtime.current().unwrap().model, fixture.model.model);
         let fallback = runtime.take_prepared().unwrap();
         assert_ne!(fallback.session_id, old_session);
@@ -120,11 +183,12 @@ mod tests {
             .faults
             .borrow_mut()
             .extend([BuildFault::Open, BuildFault::Assemble]);
-        assert!(
-            runtime
-                .choose(&fixture.factory, Ok(fixture.model.clone()))
-                .is_err()
-        );
+        let failure = runtime
+            .choose(&fixture.factory, Ok(fixture.model.clone()))
+            .unwrap_err();
+        assert!(matches!(failure, ModelSelectionError::RestoreFailed { .. }));
+        assert!(failure.to_string().contains("原配置恢复也失败"));
+        assert!(!failure.to_string().contains("已用原配置恢复原模型"));
         assert!(!runtime.ready());
         assert!(runtime.take_prepared().is_none());
         assert_eq!(runtime.thread_path, path);
@@ -277,7 +341,29 @@ mod tests {
         let sdk = ModelSnapshot::prepare_with_credentials(sdk, &Fake).unwrap();
         drop(fixture.factory.open(&path, &sdk).unwrap());
         let incompatible = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
-        assert!(fixture.factory.open(&path, &incompatible).is_err());
+        assert!(matches!(
+            fixture.factory.open(&path, &incompatible),
+            Err(SessionPreparationError::History(Some(
+                codebase_agent::ModelErrorReason::ReasoningDialectMismatch
+            )))
+        ));
+        let mut runtime = ModelRuntime::new(None);
+        runtime.selection = Selection::Frozen(custom);
+        runtime.thread_path = Some(path.clone());
+        runtime.thread_id = Some("reasoning-thread".to_owned());
+        let failure = runtime
+            .choose(&fixture.factory, Ok(fixture.model.clone()))
+            .unwrap_err();
+        assert!(matches!(
+            failure,
+            ModelSelectionError::Restored(SessionPreparationError::History(Some(
+                codebase_agent::ModelErrorReason::ReasoningDialectMismatch
+            )))
+        ));
+        assert!(failure.to_string().contains("思考格式"));
+        assert!(runtime.ready());
+        assert_eq!(runtime.thread_id.as_deref(), Some("reasoning-thread"));
+        drop(runtime.take_prepared());
         assert_eq!(fs::read(&path).unwrap(), before);
         let store = fixture.catalog.create("old-thread").unwrap();
         let old_path = store.path().to_path_buf();
@@ -309,10 +395,69 @@ mod tests {
         plain.run_turn("old non-thinking turn").await.unwrap();
         drop(plain);
         let old_before = fs::read(&old_path).unwrap();
-        assert!(fixture.factory.open(&old_path, &sdk).is_err());
+        assert!(matches!(
+            fixture.factory.open(&old_path, &sdk),
+            Err(SessionPreparationError::History(Some(
+                codebase_agent::ModelErrorReason::MissingRequiredReasoning
+            )))
+        ));
         assert_eq!(fs::read(&old_path).unwrap(), old_before);
         assert_eq!(fixture.catalog.list().unwrap().len(), 2);
     }
+    #[tokio::test]
+    async fn native_history_rejection_keeps_typed_reason_and_durable_facts() {
+        struct NativeReply;
+        impl codebase_agent::Model for NativeReply {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                codebase_agent::accept_responses_reply(
+                    codebase_agent::ResponsesReplayScope {
+                        connection: "fixture-account".to_owned(),
+                        endpoint: "https://fixture.invalid/responses".to_owned(),
+                        model: "fixture-model".to_owned(),
+                    },
+                    serde_json::json!({"id":"response-1", "status":"completed", "output":[
+                        {"id":"message-1", "type":"message", "role":"assistant", "status":"completed",
+                         "content":[{"type":"output_text", "text":"saved answer"}]}
+                    ]}),
+                )
+            }
+        }
+        let fixture = Fixture::new();
+        let store = fixture.catalog.create("native-history").unwrap();
+        let path = store.path().to_owned();
+        let mut agent = codebase_agent::Agent::new(
+            NativeReply,
+            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("native-history", "first").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        agent.run_turn("question").await.unwrap();
+        drop(agent);
+        let before = fs::read(&path).unwrap();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let error = fixture.factory.open(&path, &snapshot).err().unwrap();
+        assert!(matches!(
+            error,
+            SessionPreparationError::History(Some(
+                codebase_agent::ModelErrorReason::ResponsesHistoryUnsupported
+            ))
+        ));
+        assert!(error.to_string().contains("Responses专用状态"));
+        assert!(!error.to_string().contains("saved answer"));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn unknown_history_errors_do_not_expose_raw_diagnostics_or_guess_a_reason() {
+        let error = SessionPreparationError::History(None);
+        assert!(error.to_string().contains("回放校验"));
+        assert!(!error.to_string().contains("缺少"));
+    }
+
     #[test]
     fn missing_model_or_missing_credentials_do_not_create_threads() {
         let fixture = Fixture::new();
@@ -576,18 +721,22 @@ impl SessionFactory {
         }
     }
 
-    pub fn open(&self, path: &Path, snapshot: &ModelSnapshot) -> Result<PreparedSession, String> {
+    pub fn open(
+        &self,
+        path: &Path,
+        snapshot: &ModelSnapshot,
+    ) -> Result<PreparedSession, SessionPreparationError> {
         #[cfg(test)]
         let fault = self.faults.borrow_mut().pop_front();
         #[cfg(test)]
         if matches!(fault, Some(BuildFault::Open)) {
-            return Err("injected thread reopen failure".to_owned());
+            return Err("injected thread reopen failure".to_owned().into());
         }
         let store = JsonlThreadStore::open(path)
             .map_err(|error| format!("thread reopen failed: {error:?}"))?;
         #[cfg(test)]
         if matches!(fault, Some(BuildFault::Assemble)) {
-            return Err("injected session assembly failure".to_owned());
+            return Err("injected session assembly failure".to_owned().into());
         }
         self.assemble(store, snapshot)
     }
@@ -596,17 +745,14 @@ impl SessionFactory {
         &self,
         store: JsonlThreadStore,
         snapshot: &ModelSnapshot,
-    ) -> Result<PreparedSession, String> {
+    ) -> Result<PreparedSession, SessionPreparationError> {
         if store.repository().root() != self.repository.root() {
-            return Err("thread repository binding changed".to_owned());
+            return Err("thread repository binding changed".to_owned().into());
         }
         snapshot
             .config
             .validate_history(store.restored_history().entries(), true)
-            .map_err(|_| {
-                "Thread思考历史不兼容或缺少必要reasoning；原事实保留，选择兼容模型或明确/new新会话"
-                    .to_owned()
-            })?;
+            .map_err(|error| SessionPreparationError::History(error.reason()))?;
         let thread_id = store.thread_id().to_owned();
         let recovery_events = store.recovery_events().to_vec();
         let session_id = crate::new_runtime_id("session");
@@ -702,8 +848,10 @@ impl ModelRuntime {
     pub fn choose_new_conversation(
         &mut self,
         candidate: Result<ResolvedModel, String>,
-    ) -> Result<(), String> {
-        let snapshot = candidate.and_then(ModelSnapshot::prepare)?;
+    ) -> Result<(), ModelSelectionError> {
+        let snapshot = candidate
+            .and_then(ModelSnapshot::prepare)
+            .map_err(|error| ModelSelectionError::Rejected(error.into()))?;
         self.new_conversation();
         self.selection = Selection::Frozen(snapshot);
         Ok(())
@@ -738,8 +886,8 @@ impl ModelRuntime {
                 Ok(())
             }
             Err(error) => {
-                self.error = Some(error.clone());
-                Err(error)
+                self.error = Some(error.to_string());
+                Err(error.to_string())
             }
         }
     }
@@ -749,10 +897,12 @@ impl ModelRuntime {
         &mut self,
         factory: &SessionFactory,
         candidate: Result<ResolvedModel, String>,
-    ) -> Result<(), String> {
-        let candidate = candidate.and_then(ModelSnapshot::prepare);
+    ) -> Result<(), ModelSelectionError> {
+        let candidate = candidate
+            .and_then(ModelSnapshot::prepare)
+            .map_err(SessionPreparationError::from);
         if self.thread_path.is_none() {
-            let candidate = candidate?;
+            let candidate = candidate.map_err(ModelSelectionError::Rejected)?;
             self.selection = Selection::Frozen(candidate);
             self.error = None;
             return Ok(());
@@ -775,23 +925,22 @@ impl ModelRuntime {
             Err(candidate_error) => {
                 let fallback = match &self.selection {
                     Selection::Frozen(old) => factory.open(&path, old),
-                    _ => Err("没有可回退的已冻结模型".to_owned()),
+                    _ => Err("没有可回退的已冻结模型".to_owned().into()),
                 };
                 match fallback {
                     Ok(prepared) => {
                         self.thread_id = Some(prepared.thread_id.clone());
                         self.prepared = Some(prepared);
                         self.error = None;
-                        Err(format!(
-                            "更新失败：{candidate_error}；已用原配置在同Thread重建Session"
-                        ))
+                        Err(ModelSelectionError::Restored(candidate_error))
                     }
                     Err(fallback_error) => {
-                        let error = format!(
-                            "更新失败：{candidate_error}；原配置恢复也失败：{fallback_error}。Thread路径保留：{}；可选择模型重试恢复，或明确/new另开",
-                            path.display()
-                        );
-                        self.error = Some(error.clone());
+                        let error = ModelSelectionError::RestoreFailed {
+                            candidate: candidate_error,
+                            fallback: fallback_error,
+                            path,
+                        };
+                        self.error = Some(error.to_string());
                         Err(error)
                     }
                 }

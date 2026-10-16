@@ -157,14 +157,17 @@ pub struct ManagedTuiContext {
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
-    selection_failure: Option<(crate::model_management::ModelChoice, String)>,
+    selection_failure: Option<(
+        crate::model_management::ModelChoice,
+        crate::model_runtime::ModelSelectionError,
+    )>,
 }
 
 impl TuiPreferences {
     pub fn selection_failed(
         &mut self,
         choice: crate::model_management::ModelChoice,
-        error: String,
+        error: crate::model_runtime::ModelSelectionError,
     ) {
         self.selection_failure = Some((choice, error));
     }

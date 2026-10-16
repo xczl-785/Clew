@@ -106,6 +106,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。快照携带`ProductionModelConfig`及一次解析的认证，克隆给主推理与压缩实例，整个Turn保持同一快照；恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
 
+历史准入由model产生`ModelErrorReason`，装配层以`SessionPreparationError`保留安全原因码，不把原始模型诊断交给界面。`ModelSelectionError`表达候选拒绝、恢复成功或双重失败，经过组合入口与TUI选择反馈保持类型，显示时才转换为文案；错误类型不另建模型切换状态机。
+
 `model_probe`提供正式生产模型的固定问题探针；当前配置入口仅使用Custom草稿测试，不绑定仓库或持久化研究Thread，取消与Turn结束复用Agent。`model_management`持有草稿验证任务及进程内结果，`ProbeProvider`携带草稿revision，核对文件版本与认证快照；新key只在内存中准备模型，不提前写凭据。界面修改或取消使草稿结果失效，不将测试状态写入配置或改变当前模型。旧已保存profile的测试任务、结果投影和高级能力刷新入口退役，思考选项仍依据有效配置与SDK目录元数据派生。
 
 `model/failure_facts`表达有界HTTP状态和稳定transport类别，适配器将其附在现有`ModelError`；Agent保留至实时`TurnError`，不改变kind/reason、重试或持久失败事实。应用层`access_diagnostics`仅根据这些安全事实、操作类型及已确认官方接入作用域生成提示，不保存raw endpoint/body/message；SDK覆盖地址与Custom使用通用语义。TUI作用域由真实运行模型发布，草稿探针由冻结snapshot取得，目录由冻结CatalogScope取得，不从identity或模型名字猜厂商。页面只呈现提示，配置事务、模型资料补全和自动修复不归此模块。

@@ -46,6 +46,9 @@ pub enum ModelErrorReason {
     MalformedToolArguments,
     DuplicateToolCallId,
     ProviderResponseParse,
+    ResponsesHistoryUnsupported,
+    ReasoningDialectMismatch,
+    MissingRequiredReasoning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +103,10 @@ impl ModelError {
 
     pub fn facts(&self) -> Option<ModelFailureFacts> {
         self.facts
+    }
+
+    pub fn reason(&self) -> Option<ModelErrorReason> {
+        self.reason
     }
 
     pub fn with_facts(mut self, facts: ModelFailureFacts) -> Self {

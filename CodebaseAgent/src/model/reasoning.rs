@@ -23,7 +23,13 @@ mod tests {
                 effort: Some("max".to_owned()),
             },
         };
-        assert!(options.validate_history(&[plain], true).is_err());
+        let error = options.validate_history(&[plain], true).unwrap_err();
+        assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
+        assert_eq!(
+            error.reason(),
+            Some(crate::ModelErrorReason::MissingRequiredReasoning)
+        );
+        assert!(!error.is_retryable());
         let mimo = ReasoningOptions {
             dialect: Some(ReasoningDialect::Mimo),
             policy: ReasoningPolicy::Enabled { effort: None },
@@ -53,10 +59,12 @@ mod tests {
             .validate_history(std::slice::from_ref(&saved), true)
             .is_ok()
         );
-        assert!(
+        assert_eq!(
             options
                 .validate_history(std::slice::from_ref(&saved), true)
-                .is_err()
+                .unwrap_err()
+                .reason(),
+            Some(crate::ModelErrorReason::ReasoningDialectMismatch)
         );
         assert!(
             ReasoningOptions::default()
@@ -247,6 +255,7 @@ impl ReasoningOptions {
                 .is_some_and(|state| state.responses.is_some())
             {
                 return Err(replay_error(
+                    crate::ModelErrorReason::ResponsesHistoryUnsupported,
                     "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread",
                 ));
             }
@@ -256,6 +265,7 @@ impl ReasoningOptions {
                 && Some(reasoning.dialect) != self.dialect
             {
                 return Err(replay_error(
+                    crate::ModelErrorReason::ReasoningDialectMismatch,
                     "saved reasoning dialect is incompatible; select a compatible Chat model or start a new Thread",
                 ));
             }
@@ -274,6 +284,7 @@ impl ReasoningOptions {
                         .is_none()
                 {
                     return Err(replay_error(
+                        crate::ModelErrorReason::MissingRequiredReasoning,
                         "old assistant history lacks reasoning; cannot fabricate it, start a new Thread before enabling thinking",
                     ));
                 }
@@ -307,8 +318,8 @@ impl ReasoningOptions {
         Ok(())
     }
 }
-fn replay_error(message: &'static str) -> ModelError {
-    ModelError::new(ModelErrorKind::RequestRejected, message)
+fn replay_error(reason: crate::ModelErrorReason, message: &'static str) -> ModelError {
+    ModelError::with_reason(ModelErrorKind::RequestRejected, reason, message)
 }
 fn received_error(message: &'static str) -> ModelError {
     ModelError::with_reason(
