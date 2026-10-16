@@ -18,6 +18,7 @@ pub(super) fn request_body(
             wire_name,
             config.max_output_tokens,
             &json!({}),
+            &config.reasoning,
         )?,
         ModelProtocol::Responses => super::responses::request_body(
             request,

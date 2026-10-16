@@ -809,7 +809,6 @@ mod tests {
         }
     }
 }
-use super::chat::estimate_request_tokens;
 #[cfg(test)]
 use super::chat_wire::complete_turn;
 use super::{
@@ -970,7 +969,7 @@ impl Model for ProductionModel {
         }
     }
     fn supports_new_context_compaction(&self) -> bool {
-        matches!(self, Self::Siwc(_))
+        true
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.sample_with_usage(request)
@@ -988,17 +987,13 @@ impl Model for ProductionModel {
         }
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
-        if let Self::Siwc(model) = self {
-            return model.estimate_request_tokens(request);
+        match self {
+            Self::Siwc(model) => model.estimate_request_tokens(request),
+            Self::Custom(model) => model.estimate_request_tokens(request),
+            Self::Sdk(model) => super::sdk_stream::request_body(request, &model.config)
+                .ok()
+                .map(|body| super::chat::estimate_wire_tokens(&body)),
         }
-        if request.history().iter().any(|entry| {
-            entry
-                .assistant_state()
-                .is_some_and(|state| state.responses.is_some())
-        }) {
-            return None;
-        }
-        Some(estimate_request_tokens(request))
     }
 }
 pub struct SdkModel {

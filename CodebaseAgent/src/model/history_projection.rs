@@ -1,0 +1,289 @@
+//! Read-only request views. Source records and their native state are never rewritten.
+use crate::{
+    CallId, HistoryEntry, ModelError, ModelErrorKind, ModelErrorReason, ResponsesReplayScope,
+};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+pub(super) enum Part {
+    Text(String),
+    Reasoning(String),
+    Call {
+        id: String,
+        name: String,
+        arguments: String,
+    },
+}
+
+pub(super) enum Entry {
+    Summary(String),
+    User(String),
+    Assistant(Vec<Part>),
+    Native(Vec<Value>),
+    Output {
+        id: String,
+        name: String,
+        content: String,
+    },
+}
+
+/// Native replay is opt-in and requires exact provenance and unambiguous identities.
+/// A conflicting native segment alone falls back to its portable content.
+pub(super) fn project(
+    history: &[HistoryEntry],
+    native_scope: Option<&ResponsesReplayScope>,
+) -> Result<Vec<Entry>, ModelError> {
+    let mut wire_counts = HashMap::<String, usize>::new();
+    let mut item_counts = HashMap::<String, usize>::new();
+    for entry in history {
+        if let HistoryEntry::FunctionCallBatch(batch) = entry {
+            for call in batch.calls() {
+                *wire_counts
+                    .entry(call.provider_call_id().as_str().to_owned())
+                    .or_default() += 1;
+            }
+        }
+        if let Some(saved) = entry
+            .assistant_state()
+            .and_then(|state| state.responses.as_ref())
+        {
+            for item in saved.output() {
+                *item_counts
+                    .entry(item["id"].as_str().unwrap().to_owned())
+                    .or_default() += 1;
+            }
+        }
+    }
+    let mut reserved: HashSet<String> = wire_counts.keys().cloned().collect();
+    let mut seen = HashSet::new();
+    let mut pending = HashMap::<CallId, (String, String)>::new();
+    let mut projected = Vec::new();
+    let mut summary_seen = false;
+    for entry in history {
+        if !pending.is_empty() && !matches!(entry, HistoryEntry::FunctionCallOutput(_)) {
+            return Err(invalid(
+                "Call batch crossed a History boundary before all Outputs",
+            ));
+        }
+        let saved = if let Some(state) = entry.assistant_state() {
+            state.validate_responses_fields().map_err(invalid)?;
+            if let Some(saved) = &state.responses {
+                match entry {
+                    HistoryEntry::FunctionCallBatch(batch) => {
+                        saved.validate_calls(batch.calls().iter().map(|call| {
+                            (
+                                call.provider_call_id().as_str(),
+                                call.tool_name(),
+                                call.arguments(),
+                            )
+                        }))
+                    }
+                    HistoryEntry::AssistantMessageWithState { content, .. } => {
+                        saved.validate_final(content)
+                    }
+                    _ => Err("native state on unsupported History entry"),
+                }
+                .map_err(invalid)?;
+            }
+            state.responses.as_ref()
+        } else {
+            None
+        };
+        let native = saved.is_some_and(|saved| {
+            native_scope == Some(saved.scope())
+                && saved.output().iter().all(|item| {
+                    item_counts.get(item["id"].as_str().unwrap()) == Some(&1)
+                        && (item["type"] != "function_call"
+                            || wire_counts.get(item["call_id"].as_str().unwrap()) == Some(&1))
+                })
+        });
+        let mut ids = HashMap::new();
+        if let HistoryEntry::FunctionCallBatch(batch) = entry {
+            if batch.calls().is_empty() {
+                return Err(invalid("empty Call batch"));
+            }
+            for call in batch.calls() {
+                if ids.contains_key(call.provider_call_id().as_str()) {
+                    return Err(invalid("duplicate provider identity within Call batch"));
+                }
+                if !seen.insert(call.id()) {
+                    return Err(invalid("duplicate History Call identity"));
+                }
+                let _: Value = serde_json::from_str(call.arguments())
+                    .map_err(|_| invalid("stored tool arguments are not JSON"))?;
+                // Ordinary Chat may have accepted non-object JSON and recorded a
+                // real argument-validation failure. Preserve that call/result pair.
+                if call.tool_name().trim().is_empty()
+                    || call.provider_call_id().as_str().trim().is_empty()
+                {
+                    return Err(invalid("invalid stored tool identity or arguments"));
+                }
+                let original = call.provider_call_id().as_str();
+                let id = if wire_counts.get(original) == Some(&1) {
+                    original.to_owned()
+                } else {
+                    let mut id = format!("call_history_{}", call.id().value());
+                    while reserved.contains(&id) {
+                        id.push('_');
+                    }
+                    reserved.insert(id.clone());
+                    id
+                };
+                ids.insert(original.to_owned(), id.clone());
+                pending.insert(call.id(), (id, call.tool_name().to_owned()));
+            }
+        }
+        if native {
+            projected.push(Entry::Native(saved.unwrap().output().to_vec()));
+            continue;
+        }
+        if let Some(saved) = saved {
+            let mut parts = Vec::new();
+            for item in saved.output() {
+                match item["type"].as_str().unwrap() {
+                    "message" => {
+                        for text in item["content"].as_array().unwrap() {
+                            parts.push(Part::Text(text["text"].as_str().unwrap().to_owned()));
+                        }
+                    }
+                    "reasoning" => {
+                        for field in ["summary", "content"] {
+                            for text in item[field].as_array().into_iter().flatten() {
+                                parts.push(Part::Reasoning(
+                                    text["text"].as_str().unwrap().to_owned(),
+                                ));
+                            }
+                        }
+                    }
+                    "function_call" => parts.push(Part::Call {
+                        id: ids[item["call_id"].as_str().unwrap()].clone(),
+                        name: item["name"].as_str().unwrap().to_owned(),
+                        arguments: item["arguments"].as_str().unwrap().to_owned(),
+                    }),
+                    _ => return Err(invalid("unsupported native item")),
+                }
+            }
+            projected.push(Entry::Assistant(parts));
+            continue;
+        }
+        match entry {
+            HistoryEntry::CompactionSummary(text) => {
+                if summary_seen || !projected.is_empty() {
+                    return Err(invalid("misplaced or duplicate compaction summary"));
+                }
+                summary_seen = true;
+                projected.push(Entry::Summary(text.clone()));
+            }
+            HistoryEntry::UserMessage(text) => projected.push(Entry::User(text.clone())),
+            HistoryEntry::AssistantMessage(text) => {
+                projected.push(Entry::Assistant(vec![Part::Text(text.clone())]))
+            }
+            HistoryEntry::AssistantMessageWithState { content, state } => {
+                let mut parts = Vec::new();
+                if let Some(reasoning) = &state.reasoning {
+                    parts.push(Part::Reasoning(reasoning.content.clone()));
+                }
+                parts.push(Part::Text(content.clone()));
+                projected.push(Entry::Assistant(parts));
+            }
+            HistoryEntry::FunctionCallBatch(batch) => {
+                let mut parts = Vec::new();
+                if let Some(reasoning) = &batch.assistant_state().reasoning {
+                    parts.push(Part::Reasoning(reasoning.content.clone()));
+                }
+                if let Some(text) = &batch.assistant_state().text {
+                    parts.push(Part::Text(text.clone()));
+                }
+                for call in batch.calls() {
+                    parts.push(Part::Call {
+                        id: ids[call.provider_call_id().as_str()].clone(),
+                        name: call.tool_name().to_owned(),
+                        arguments: call.arguments().to_owned(),
+                    });
+                }
+                projected.push(Entry::Assistant(parts));
+            }
+            HistoryEntry::FunctionCallOutput(output) => {
+                let (id, name) = pending
+                    .remove(&output.call_id())
+                    .ok_or_else(|| invalid("tool Output has no pending Call"))?;
+                projected.push(Entry::Output {
+                    id,
+                    name,
+                    content: output.content().to_owned(),
+                });
+            }
+        }
+    }
+    if !pending.is_empty() {
+        return Err(invalid("History has unfinished Calls"));
+    }
+    Ok(projected)
+}
+
+pub(super) fn reasoning_text(text: &str) -> String {
+    format!(
+        "\n[Historical assistant reasoning / summary]\n{text}\n[End historical reasoning / summary]\n"
+    )
+}
+
+pub(crate) fn validate_source(history: &[HistoryEntry]) -> Result<(), ModelError> {
+    project(history, None).map(|_| ())
+}
+
+/// Defense against accidental superlinear wire expansion. The Agent's configured
+/// canonical ModelRequest byte limit remains the primary input bound.
+pub(super) fn check_wire_size(
+    request: &super::ModelRequest,
+    body: &Value,
+) -> Result<(), ModelError> {
+    let limit = request
+        .encoded_size_bytes()
+        .saturating_mul(8)
+        .saturating_add(64 * 1024);
+    if body.to_string().len() > limit {
+        return Err(invalid(
+            "target request exceeds bounded projection expansion",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn responses_input(
+    history: &[HistoryEntry],
+    scope: Option<&ResponsesReplayScope>,
+) -> Result<Vec<Value>, ModelError> {
+    let mut input = Vec::new();
+    for entry in project(history, scope)? {
+        match entry {
+            Entry::Summary(text) => input.push(json!({"role":"developer","content":text})),
+            Entry::User(text) => input.push(json!({"role":"user","content":text})),
+            Entry::Native(items) => input.extend(items),
+            Entry::Output { id, content, .. } => {
+                input.push(json!({"type":"function_call_output","call_id":id,"output":content}))
+            }
+            Entry::Assistant(parts) => {
+                for part in parts {
+                    input.push(match part {
+                    Part::Text(text) => json!({"role":"assistant","content":text}),
+                    Part::Reasoning(text) => json!({"role":"assistant","content":reasoning_text(&text)}),
+                    Part::Call { id, name, arguments } => json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments}),
+                });
+                }
+            }
+        }
+    }
+    Ok(input)
+}
+
+fn invalid(message: &'static str) -> ModelError {
+    ModelError::with_reason(
+        ModelErrorKind::RequestRejected,
+        ModelErrorReason::HistoryProjectionInvalid,
+        message,
+    )
+}
+
+#[cfg(test)]
+#[path = "history_projection_tests.rs"]
+mod tests;

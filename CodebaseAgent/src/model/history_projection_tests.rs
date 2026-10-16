@@ -1,0 +1,435 @@
+use super::*;
+use crate::{
+    AssistantState, FunctionCall, FunctionCallBatch, FunctionCallOutput, ModelRequest,
+    ProviderCallId, ReasoningDialect, ReasoningOptions, ReasoningPolicy, ReasoningState,
+    ResponsesReplyState,
+};
+
+fn scope() -> ResponsesReplayScope {
+    ResponsesReplayScope {
+        connection: "account-a".to_owned(),
+        endpoint: "https://fixture.invalid/responses".to_owned(),
+        model: "model-a".to_owned(),
+    }
+}
+
+fn native_batch(id: u64, prefix: &str, wire: &str) -> Vec<HistoryEntry> {
+    let saved = ResponsesReplyState::new(scope(), format!("{prefix}-reply"), vec![
+        json!({"type":"reasoning","id":format!("{prefix}-reason"),"summary":[{"type":"summary_text","text":"summary evidence"}],"content":[{"type":"reasoning_text","text":"readable detail"}],"encrypted_content":"opaque-secret"}),
+        json!({"type":"message","id":format!("{prefix}-message"),"role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking file"}]}),
+        json!({"type":"function_call","id":format!("{prefix}-call"),"call_id":wire,"name":"read_file","arguments":"{}","namespace":"functions"}),
+    ]).unwrap();
+    vec![
+        HistoryEntry::FunctionCallBatch(
+            FunctionCallBatch::new(vec![FunctionCall::new(
+                CallId::new(id),
+                ProviderCallId::new(wire),
+                "read_file",
+                "{}",
+            )])
+            .with_state(AssistantState {
+                responses: Some(saved),
+                ..AssistantState::default()
+            }),
+        ),
+        HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+            CallId::new(id),
+            format!("actual result {id}"),
+        )),
+    ]
+}
+
+fn request(history: Vec<HistoryEntry>) -> ModelRequest {
+    ModelRequest::new(
+        "instructions".to_owned(),
+        history,
+        vec![crate::ToolSpec::new(
+            "read_file",
+            "read a file",
+            json!({"type":"object"}),
+        )],
+    )
+}
+
+fn thinking() -> ReasoningOptions {
+    ReasoningOptions {
+        dialect: Some(ReasoningDialect::Deepseek),
+        policy: ReasoningPolicy::Enabled { effort: None },
+    }
+}
+
+#[test]
+fn native_to_chat_to_native_preserves_sources_and_all_readable_parts() {
+    let mut history = vec![HistoryEntry::UserMessage("read it".to_owned())];
+    history.extend(native_batch(1, "a", "wire-a"));
+    let before = history.clone();
+    let native = responses_input(&history, Some(&scope())).unwrap();
+    let chat = crate::model::chat_wire::request_body(
+        &request(history.clone()),
+        "deepseek",
+        100,
+        &json!({}),
+        &thinking(),
+    )
+    .unwrap();
+    assert_eq!(
+        chat["messages"][2]["reasoning_content"],
+        "summary evidence\nreadable detail"
+    );
+    assert_eq!(chat["messages"][2]["content"], "checking file");
+    assert_eq!(chat["messages"][2]["tool_calls"][0]["id"], "wire-a");
+    assert_eq!(chat["messages"][3]["tool_call_id"], "wire-a");
+    assert_eq!(chat["messages"][3]["content"], "actual result 1");
+    assert!(!chat.to_string().contains("opaque-secret"));
+    history.push(HistoryEntry::AssistantMessageWithState {
+        content: "DeepSeek answer".to_owned(),
+        state: AssistantState {
+            reasoning: Some(ReasoningState {
+                dialect: ReasoningDialect::Deepseek,
+                content: "new readable thought".to_owned(),
+            }),
+            ..AssistantState::default()
+        },
+    });
+    let returned = responses_input(&history, Some(&scope())).unwrap();
+    assert_eq!(&returned[..native.len()], native.as_slice());
+    assert!(
+        returned.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("DeepSeek answer")
+    );
+    assert!(
+        returned[returned.len() - 2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Historical assistant reasoning")
+    );
+    assert_eq!(&history[..before.len()], before.as_slice());
+}
+
+#[test]
+fn responses_off_and_undeclared_chat_preserve_reasoning_as_labeled_assistant_content() {
+    let history = native_batch(1, "a", "wire-a");
+    let req = request(history.clone());
+    let off = crate::model::responses::request_body(&req, "off-model", 100, &json!({})).unwrap();
+    let input = off["input"].as_array().unwrap();
+    assert!(
+        input[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("summary evidence")
+    );
+    assert!(
+        input[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("readable detail")
+    );
+    assert_eq!(input[2]["content"], "checking file");
+    assert_eq!(input[3]["type"], "function_call");
+    assert_eq!(input[4]["call_id"], input[3]["call_id"]);
+    assert!(!off.to_string().contains("opaque-secret"));
+    let chat = crate::model::chat_wire::request_body(
+        &req,
+        "plain-chat",
+        100,
+        &json!({}),
+        &ReasoningOptions::default(),
+    )
+    .unwrap();
+    assert!(chat["messages"][1].get("reasoning_content").is_none());
+    assert!(
+        chat["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("readable detail")
+    );
+    assert_eq!(history, req.history());
+}
+
+#[test]
+fn missing_thought_is_only_an_empty_target_field_and_received_validation_stays_strict() {
+    let history = vec![HistoryEntry::AssistantMessage("old answer".to_owned())];
+    let req = request(history.clone());
+    let chat =
+        crate::model::chat_wire::request_body(&req, "deepseek", 100, &json!({}), &thinking())
+            .unwrap();
+    assert_eq!(chat["messages"][1]["reasoning_content"], "");
+    assert_eq!(history, req.history());
+    assert!(
+        thinking()
+            .validate_received(&AssistantState::default(), true, false)
+            .is_err()
+    );
+    thinking().validate_history(&history, true).unwrap();
+}
+
+#[test]
+fn off_and_tool_free_summary_preserve_readable_thoughts_in_assistant_content() {
+    let history = native_batch(1, "a", "wire-a");
+    let off = ReasoningOptions {
+        dialect: Some(ReasoningDialect::Deepseek),
+        policy: ReasoningPolicy::Off,
+    };
+    for (req, policy) in [
+        (request(history.clone()), off),
+        (
+            ModelRequest::new("summarize".to_owned(), history.clone(), vec![]),
+            thinking(),
+        ),
+    ] {
+        let body =
+            crate::model::chat_wire::request_body(&req, "deepseek", 100, &json!({}), &policy)
+                .unwrap();
+        let assistant = &body["messages"][1];
+        assert!(
+            assistant["content"]
+                .as_str()
+                .unwrap()
+                .contains("Historical assistant reasoning")
+        );
+        assert!(
+            assistant["content"]
+                .as_str()
+                .unwrap()
+                .contains("summary evidence")
+        );
+        assert!(
+            assistant["content"]
+                .as_str()
+                .unwrap()
+                .contains("readable detail")
+        );
+        assert!(
+            assistant["content"]
+                .as_str()
+                .unwrap()
+                .contains("checking file")
+        );
+        if policy.policy.may_reason() {
+            assert_eq!(assistant["reasoning_content"], "");
+        } else {
+            assert!(assistant.get("reasoning_content").is_none());
+        }
+        assert_eq!(req.history(), history.as_slice());
+    }
+}
+
+#[test]
+fn native_collisions_only_lower_affected_segments_and_pair_every_output() {
+    let mut history = native_batch(1, "one", "reused");
+    history.extend(native_batch(2, "two", "reused"));
+    history.extend(native_batch(3, "three", "unique"));
+    let before = history.clone();
+    let input = responses_input(&history, Some(&scope())).unwrap();
+    let calls: Vec<_> = input
+        .iter()
+        .filter(|v| v["type"] == "function_call")
+        .collect();
+    let outputs: Vec<_> = input
+        .iter()
+        .filter(|v| v["type"] == "function_call_output")
+        .collect();
+    assert_ne!(calls[0]["call_id"], calls[1]["call_id"]);
+    for (call, output) in calls.iter().zip(outputs) {
+        assert_eq!(call["call_id"], output["call_id"]);
+    }
+    assert!(calls[0].get("id").is_none() && calls[1].get("id").is_none());
+    assert_eq!(calls[2]["id"], "three-call");
+    assert_eq!(
+        input
+            .iter()
+            .filter(|v| v["encrypted_content"] == "opaque-secret")
+            .count(),
+        1
+    );
+    assert_eq!(history, before);
+}
+
+#[test]
+fn repeated_native_item_ids_lower_only_conflicting_segments() {
+    let mut history = native_batch(1, "same", "first");
+    history.extend(native_batch(2, "same", "second"));
+    let input = responses_input(&history, Some(&scope())).unwrap();
+    assert!(input.iter().all(|item| item.get("id").is_none()));
+    assert_eq!(
+        input
+            .iter()
+            .filter(|v| v["type"] == "function_call")
+            .count(),
+        2
+    );
+    assert!(
+        serde_json::to_string(&input)
+            .unwrap()
+            .contains("readable detail")
+    );
+}
+
+#[test]
+fn portable_ids_do_not_collide_with_existing_native_ids() {
+    let mut history = native_batch(1, "one", "repeat");
+    history.extend(native_batch(2, "two", "repeat"));
+    history.extend(native_batch(3, "three", "call_history_1"));
+    let input = responses_input(&history, Some(&scope())).unwrap();
+    let ids: Vec<_> = input
+        .iter()
+        .filter(|v| v["type"] == "function_call")
+        .map(|v| v["call_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.iter().copied().collect::<HashSet<_>>().len(), 3);
+    assert_eq!(ids[2], "call_history_1");
+}
+
+#[test]
+fn malformed_or_unclosed_history_is_rejected_by_all_targets() {
+    let valid = native_batch(1, "a", "wire-a");
+    let mut duplicate_output = valid.clone();
+    duplicate_output.push(valid[1].clone());
+    let mut crossed = valid.clone();
+    crossed.insert(1, HistoryEntry::UserMessage("too early".to_owned()));
+    let mut mismatch = valid.clone();
+    if let HistoryEntry::FunctionCallBatch(batch) = &valid[0] {
+        mismatch[0] = HistoryEntry::FunctionCallBatch(
+            FunctionCallBatch::new(vec![FunctionCall::new(
+                CallId::new(1),
+                ProviderCallId::new("different"),
+                "read_file",
+                "{}",
+            )])
+            .with_state(batch.assistant_state().clone()),
+        );
+    }
+    for history in [
+        vec![valid[0].clone()],
+        vec![valid[1].clone()],
+        duplicate_output,
+        crossed,
+        mismatch,
+    ] {
+        let before = history.clone();
+        assert!(project(&history, None).is_err());
+        assert!(responses_input(&history, Some(&scope())).is_err());
+        assert!(thinking().validate_history(&history, true).is_err());
+        let req = request(history.clone());
+        assert!(
+            crate::model::chat_wire::request_body(&req, "m", 100, &json!({}), &thinking()).is_err()
+        );
+        assert_eq!(history, before);
+    }
+}
+
+#[test]
+fn final_commentary_summary_and_ciphertext_are_not_confused_with_final_answer() {
+    let saved = ResponsesReplyState::new(scope(), "reply".to_owned(), vec![
+        json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"opaque-only"}),
+        json!({"type":"message","id":"c","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"working"}]}),
+        json!({"type":"message","id":"f","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]}),
+    ]).unwrap();
+    let history = vec![HistoryEntry::AssistantMessageWithState {
+        content: "answer".to_owned(),
+        state: AssistantState {
+            responses: Some(saved),
+            ..AssistantState::default()
+        },
+    }];
+    let input = responses_input(&history, None).unwrap();
+    assert_eq!(
+        input,
+        vec![
+            json!({"role":"assistant","content":"working"}),
+            json!({"role":"assistant","content":"answer"})
+        ]
+    );
+    assert!(
+        serde_json::to_string(&responses_input(&history, Some(&scope())).unwrap())
+            .unwrap()
+            .contains("opaque-only")
+    );
+}
+
+#[test]
+fn projection_growth_guard_rejects_unbounded_encoding_without_changing_history() {
+    let req = request(vec![HistoryEntry::UserMessage("short".to_owned())]);
+    assert!(check_wire_size(&req, &json!({"input":"x".repeat(100_000)})).is_err());
+    let body = crate::model::responses::request_body(&req, "m", 100, &json!({})).unwrap();
+    check_wire_size(&req, &body).unwrap();
+}
+
+#[test]
+fn actual_argument_rejection_is_preserved_even_for_non_object_chat_arguments() {
+    let history = vec![
+        HistoryEntry::FunctionCallBatch(FunctionCallBatch::new(vec![FunctionCall::new(
+            CallId::new(1),
+            ProviderCallId::new("bad-arguments"),
+            "read_file",
+            "[]",
+        )])),
+        HistoryEntry::FunctionCallOutput(FunctionCallOutput::failure(
+            CallId::new(1),
+            "arguments must be an object",
+        )),
+    ];
+    let input = responses_input(&history, None).unwrap();
+    assert_eq!(input[0]["arguments"], "[]");
+    assert_eq!(input[1]["call_id"], input[0]["call_id"]);
+    assert_eq!(input[1]["output"], "arguments must be an object");
+}
+
+#[test]
+fn fixed_sdk_and_custom_share_target_encoding_and_capacity_counts_projection() {
+    use crate::{
+        ConfiguredModel, ConfiguredModelConfig, Model, ModelAuth, ModelProtocol, ProductionModel,
+        ProductionModelConfig, SdkModelConfig, SdkProvider,
+    };
+    let req = request(native_batch(1, "a", "wire-a"));
+    for (provider, protocol) in [
+        (SdkProvider::DeepSeek, ModelProtocol::ChatCompletions),
+        (SdkProvider::OpenAI, ModelProtocol::Responses),
+    ] {
+        let config = ConfiguredModelConfig::new(
+            "fixture-model",
+            "https://fixture.invalid/v1/",
+            ModelAuth::Bearer("fake-key".to_owned()),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            100,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(protocol);
+        let mut transport = config;
+        transport.reasoning.dialect = provider.reasoning_dialect();
+        let sdk_body = crate::model::sdk_stream::request_body(&req, &transport).unwrap();
+        let config = SdkModelConfig::new(provider, transport).unwrap();
+        let sdk = ProductionModelConfig::Sdk(config);
+        sdk.validate_history(req.history(), false).unwrap();
+        assert_eq!(
+            ProductionModel::new(sdk).estimate_request_tokens(&req),
+            Some(crate::model::chat::estimate_wire_tokens(&sdk_body))
+        );
+        assert!(!sdk_body.to_string().contains("opaque-secret"));
+        assert!(sdk_body.to_string().contains("summary evidence"));
+        let custom = ConfiguredModelConfig::new(
+            "fixture-model",
+            "https://fixture.invalid/v1/",
+            ModelAuth::None,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            100,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(protocol);
+        ProductionModelConfig::Custom(custom.clone())
+            .validate_history(req.history(), false)
+            .unwrap();
+        assert!(
+            ConfiguredModel::new(custom)
+                .estimate_request_tokens(&req)
+                .unwrap()
+                > 20
+        );
+    }
+}

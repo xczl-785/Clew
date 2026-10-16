@@ -26,12 +26,8 @@ impl std::fmt::Display for SessionPreparationError {
         match self {
             Self::Other(message) => f.write_str(message),
             Self::History(reason) => f.write_str(match reason {
-                Some(ModelErrorReason::ResponsesHistoryUnsupported) =>
-                    "当前对话包含Responses专用状态，所选接入无法重放；请选择兼容模型，或新建对话使用所选模型",
-                Some(ModelErrorReason::ReasoningDialectMismatch) =>
-                    "当前对话保存的思考格式与所选接入不兼容；请选择支持原思考格式的模型，或新建对话",
-                Some(ModelErrorReason::MissingRequiredReasoning) =>
-                    "历史回复缺少所选思考模式续接必需的reasoning，无法补造；请保留原兼容配置，或新建对话后开启思考",
+                Some(ModelErrorReason::HistoryProjectionInvalid) =>
+                    "当前历史无法安全构造目标请求，请检查历史完整性；原始记录未改写，也可新建对话继续",
                 _ => "当前历史未通过所选接入的回放校验；请选择兼容模型，或新建对话",
             }),
         }
@@ -259,7 +255,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reasoning_history_switches_between_compatible_sdk_and_custom_and_rejects_old_or_incompatible_threads()
+    async fn reasoning_history_switches_between_sdk_custom_and_plain_history_without_rewriting_threads()
      {
         struct Reasoned;
         impl codebase_agent::Model for Reasoned {
@@ -340,27 +336,15 @@ mod tests {
             .unwrap();
         let sdk = ModelSnapshot::prepare_with_credentials(sdk, &Fake).unwrap();
         drop(fixture.factory.open(&path, &sdk).unwrap());
-        let incompatible = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
-        assert!(matches!(
-            fixture.factory.open(&path, &incompatible),
-            Err(SessionPreparationError::History(Some(
-                codebase_agent::ModelErrorReason::ReasoningDialectMismatch
-            )))
-        ));
+        let portable_target = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        drop(fixture.factory.open(&path, &portable_target).unwrap());
         let mut runtime = ModelRuntime::new(None);
         runtime.selection = Selection::Frozen(custom);
         runtime.thread_path = Some(path.clone());
         runtime.thread_id = Some("reasoning-thread".to_owned());
-        let failure = runtime
+        runtime
             .choose(&fixture.factory, Ok(fixture.model.clone()))
-            .unwrap_err();
-        assert!(matches!(
-            failure,
-            ModelSelectionError::Restored(SessionPreparationError::History(Some(
-                codebase_agent::ModelErrorReason::ReasoningDialectMismatch
-            )))
-        ));
-        assert!(failure.to_string().contains("思考格式"));
+            .unwrap();
         assert!(runtime.ready());
         assert_eq!(runtime.thread_id.as_deref(), Some("reasoning-thread"));
         drop(runtime.take_prepared());
@@ -395,17 +379,12 @@ mod tests {
         plain.run_turn("old non-thinking turn").await.unwrap();
         drop(plain);
         let old_before = fs::read(&old_path).unwrap();
-        assert!(matches!(
-            fixture.factory.open(&old_path, &sdk),
-            Err(SessionPreparationError::History(Some(
-                codebase_agent::ModelErrorReason::MissingRequiredReasoning
-            )))
-        ));
+        drop(fixture.factory.open(&old_path, &sdk).unwrap());
         assert_eq!(fs::read(&old_path).unwrap(), old_before);
         assert_eq!(fixture.catalog.list().unwrap().len(), 2);
     }
     #[tokio::test]
-    async fn native_history_rejection_keeps_typed_reason_and_durable_facts() {
+    async fn native_history_projection_admission_keeps_durable_facts() {
         struct NativeReply;
         impl codebase_agent::Model for NativeReply {
             async fn sample(
@@ -439,15 +418,7 @@ mod tests {
         drop(agent);
         let before = fs::read(&path).unwrap();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
-        let error = fixture.factory.open(&path, &snapshot).err().unwrap();
-        assert!(matches!(
-            error,
-            SessionPreparationError::History(Some(
-                codebase_agent::ModelErrorReason::ResponsesHistoryUnsupported
-            ))
-        ));
-        assert!(error.to_string().contains("Responses专用状态"));
-        assert!(!error.to_string().contains("saved answer"));
+        drop(fixture.factory.open(&path, &snapshot).unwrap());
         assert_eq!(fs::read(&path).unwrap(), before);
     }
 

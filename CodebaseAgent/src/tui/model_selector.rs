@@ -1624,14 +1624,7 @@ mod tests {
             }
             text
         }
-        for (reason, expected) in [
-            (
-                ModelErrorReason::ResponsesHistoryUnsupported,
-                "Responses专用状态",
-            ),
-            (ModelErrorReason::ReasoningDialectMismatch, "思考格式"),
-            (ModelErrorReason::MissingRequiredReasoning, "缺少"),
-        ] {
+        for (reason, expected) in [(ModelErrorReason::HistoryProjectionInvalid, "历史完整性")] {
             for restored in [true, false] {
                 let mut selector = Selector::new(view());
                 selector.selected_id = Some("strata".to_owned());

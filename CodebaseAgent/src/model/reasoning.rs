@@ -1,79 +1,37 @@
-//! Plaintext Chat reasoning policy and replay admission. No opaque state or budgets.
+//! Plaintext Chat reasoning configuration and strict response admission.
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        CallId, ConfiguredModelConfig, FunctionCall, FunctionCallBatch, ModelAuth, ModelRequest,
-        ProviderCallId, ReasoningState,
-    };
+    use crate::{ConfiguredModelConfig, ModelAuth, ModelRequest, ReasoningState};
     #[test]
-    fn old_history_and_incompatible_dialects_fail_without_fabricating_reasoning_and_capacity_counts_state()
-     {
-        let plain = HistoryEntry::AssistantMessage("old answer".to_owned());
-        let call = FunctionCallBatch::new(vec![FunctionCall::new(
-            CallId::new(1),
-            ProviderCallId::new("provider"),
-            "echo",
-            "{}",
-        )]);
-        let options = ReasoningOptions {
-            dialect: Some(ReasoningDialect::Deepseek),
-            policy: ReasoningPolicy::Enabled {
-                effort: Some("max".to_owned()),
+    fn portable_history_accepts_missing_and_foreign_reasoning_without_mutating_facts() {
+        let history = vec![
+            HistoryEntry::AssistantMessage("old answer".to_owned()),
+            HistoryEntry::AssistantMessageWithState {
+                content: "answer".to_owned(),
+                state: AssistantState {
+                    reasoning: Some(ReasoningState {
+                        dialect: ReasoningDialect::Mimo,
+                        content: "saved state".repeat(100),
+                    }),
+                    ..AssistantState::default()
+                },
             },
-        };
-        let error = options.validate_history(&[plain], true).unwrap_err();
-        assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
-        assert_eq!(
-            error.reason(),
-            Some(crate::ModelErrorReason::MissingRequiredReasoning)
-        );
-        assert!(!error.is_retryable());
-        let mimo = ReasoningOptions {
-            dialect: Some(ReasoningDialect::Mimo),
-            policy: ReasoningPolicy::Enabled { effort: None },
-        };
-        assert!(
-            mimo.validate_history(&[HistoryEntry::FunctionCallBatch(call.clone())], true)
-                .is_err()
-        );
-        let state = AssistantState {
-            reasoning: Some(ReasoningState {
-                dialect: ReasoningDialect::Mimo,
-                content: "saved state".repeat(100),
-            }),
-            text: None,
-            responses: None,
-        };
-        let saved = HistoryEntry::FunctionCallBatch(call.with_state(state.clone()));
-        assert!(
-            mimo.validate_history(std::slice::from_ref(&saved), true)
-                .is_ok()
-        );
-        assert!(
+        ];
+        let before = history.clone();
+        for options in [
+            ReasoningOptions::default(),
             ReasoningOptions {
-                dialect: Some(ReasoningDialect::Mimo),
-                policy: ReasoningPolicy::Off
-            }
-            .validate_history(std::slice::from_ref(&saved), true)
-            .is_ok()
-        );
-        assert_eq!(
-            options
-                .validate_history(std::slice::from_ref(&saved), true)
-                .unwrap_err()
-                .reason(),
-            Some(crate::ModelErrorReason::ReasoningDialectMismatch)
-        );
-        assert!(
-            ReasoningOptions::default()
-                .validate_history(std::slice::from_ref(&saved), true)
-                .is_err()
-        );
-        let with = ModelRequest::new("instructions".to_owned(), vec![saved], Vec::new());
+                dialect: Some(ReasoningDialect::Deepseek),
+                policy: ReasoningPolicy::Enabled { effort: None },
+            },
+        ] {
+            options.validate_history(&history, true).unwrap();
+        }
+        assert_eq!(before, history);
+        let with = ModelRequest::new("instructions".to_owned(), history, Vec::new());
         let without = ModelRequest::new("instructions".to_owned(), Vec::new(), Vec::new());
-        assert!(with.encoded_size_bytes() > without.encoded_size_bytes() + 1000);
         assert!(
             super::super::chat::estimate_request_tokens(&with)
                 > super::super::chat::estimate_request_tokens(&without) + 100
@@ -247,50 +205,9 @@ impl ReasoningOptions {
     pub fn validate_history(
         &self,
         history: &[HistoryEntry],
-        has_tools: bool,
+        _has_tools: bool,
     ) -> Result<(), ModelError> {
-        for entry in history {
-            if entry
-                .assistant_state()
-                .is_some_and(|state| state.responses.is_some())
-            {
-                return Err(replay_error(
-                    crate::ModelErrorReason::ResponsesHistoryUnsupported,
-                    "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread",
-                ));
-            }
-            if let Some(reasoning) = entry
-                .assistant_state()
-                .and_then(|state| state.reasoning.as_ref())
-                && Some(reasoning.dialect) != self.dialect
-            {
-                return Err(replay_error(
-                    crate::ModelErrorReason::ReasoningDialectMismatch,
-                    "saved reasoning dialect is incompatible; select a compatible Chat model or start a new Thread",
-                ));
-            }
-            if self.policy.may_reason() && has_tools {
-                let requires = matches!(entry, HistoryEntry::FunctionCallBatch(_))
-                    || (self.dialect == Some(ReasoningDialect::Deepseek)
-                        && matches!(
-                            entry,
-                            HistoryEntry::AssistantMessage(_)
-                                | HistoryEntry::AssistantMessageWithState { .. }
-                        ));
-                if requires
-                    && entry
-                        .assistant_state()
-                        .and_then(|state| state.reasoning.as_ref())
-                        .is_none()
-                {
-                    return Err(replay_error(
-                        crate::ModelErrorReason::MissingRequiredReasoning,
-                        "old assistant history lacks reasoning; cannot fabricate it, start a new Thread before enabling thinking",
-                    ));
-                }
-            }
-        }
-        Ok(())
+        super::history_projection::project(history, None).map(|_| ())
     }
     pub fn validate_received(
         &self,
@@ -317,9 +234,6 @@ impl ReasoningOptions {
         }
         Ok(())
     }
-}
-fn replay_error(reason: crate::ModelErrorReason, message: &'static str) -> ModelError {
-    ModelError::with_reason(ModelErrorKind::RequestRejected, reason, message)
 }
 fn received_error(message: &'static str) -> ModelError {
     ModelError::with_reason(

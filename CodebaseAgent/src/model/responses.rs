@@ -1,9 +1,9 @@
 //! Stateless Responses protocol. Complete terminal output is authoritative;
 //! streamed prefixes are checked rather than substituting an incomplete SDK view.
-use genai::chat::{ChatRole, ContentPart, ToolCall};
+use genai::chat::ToolCall;
 use serde_json::{Value, json};
 
-use super::chat::{ProviderTurn, map_provider_turn, to_genai_request};
+use super::chat::{ProviderTurn, map_provider_turn};
 use super::chat_wire::{SseDecoder, transport_error};
 use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
@@ -15,34 +15,10 @@ pub(super) fn request_body(
     max_output: u32,
     extra: &Value,
 ) -> Result<Value, ModelError> {
-    if request.history().iter().any(|entry| {
-        entry
-            .assistant_state()
-            .is_some_and(|state| state.reasoning.is_some())
-    }) {
-        return Err(invalid("Responses cannot replay saved Chat reasoning"));
-    }
-    let request = to_genai_request(request)?;
-    let mut input = Vec::new();
-    for message in request.messages {
-        let role = match message.role {
-            ChatRole::System => "system",
-            ChatRole::User => "user",
-            ChatRole::Assistant => "assistant",
-            ChatRole::Tool => "tool",
-        };
-        for part in message.content {
-            input.push(match part {
-                ContentPart::Text(text) => json!({"role":role,"content":text}),
-                ContentPart::ToolCall(call) => json!({"type":"function_call","call_id":call.call_id,"name":call.fn_name,"arguments":call.fn_arguments.to_string()}),
-                ContentPart::ToolResponse(output) => json!({"type":"function_call_output","call_id":output.call_id,"output":output.content}),
-                _ => return Err(invalid("unsupported Responses history content")),
-            });
-        }
-    }
-    let mut body = json!({"model":model,"instructions":request.system.unwrap_or_default(),"input":input,"stream":true,"store":false,"max_output_tokens":max_output,"reasoning":{"effort":"none"}});
-    if let Some(tools) = request.tools.filter(|tools| !tools.is_empty()) {
-        body["tools"] = json!(tools.into_iter().map(|tool|json!({"type":"function","name":tool.name.as_str(),"description":tool.description,"parameters":tool.schema})).collect::<Vec<_>>());
+    let input = super::history_projection::responses_input(request.history(), None)?;
+    let mut body = json!({"model":model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"max_output_tokens":max_output,"reasoning":{"effort":"none"}});
+    if !request.tools().is_empty() {
+        body["tools"] = json!(request.tools().iter().map(|tool|json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters()})).collect::<Vec<_>>());
     }
     let mut extra = extra.as_object().expect("validated extra").clone();
     if extra
@@ -63,6 +39,7 @@ pub(super) fn request_body(
         ));
     }
     body.as_object_mut().expect("object").extend(extra);
+    super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
 }
 

@@ -1,10 +1,9 @@
-//! Explicit offline admission/replay seam. Existing production backends do not use this path.
+//! Strict native response admission and read-only target request projection.
 use crate::{
     AssistantState, HistoryEntry, ModelError, ModelErrorKind, ModelErrorReason, ModelResponse,
     ProviderCallId, ResponsesReplayScope, ResponsesReplyState, ToolCallBatch, ToolCallIntent,
 };
-use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use serde_json::Value;
 
 pub fn accept_responses_reply(
     scope: ResponsesReplayScope,
@@ -93,99 +92,12 @@ pub(crate) fn normalize_responses_reply(
     Ok((reply, state))
 }
 
-/// Replays accepted native items and actual tool Outputs in causal History order.
-/// Scope must be supplied by the caller; ciphertext is never interpreted here.
+/// Builds a target request, reusing compatible native segments without changing History.
 pub fn replay_responses_history(
     scope: &ResponsesReplayScope,
     history: &[HistoryEntry],
 ) -> Result<Vec<Value>, ModelError> {
-    let mut output = Vec::new();
-    let mut calls = HashMap::new();
-    let mut call_ids = HashSet::new();
-    for entry in history {
-        if !calls.is_empty() && !matches!(entry, HistoryEntry::FunctionCallOutput(_)) {
-            return Err(invalid(
-                "Responses Call batch crossed a History boundary before all Outputs",
-            ));
-        }
-        if let Some(state) = entry.assistant_state() {
-            state.validate_responses_fields().map_err(invalid)?;
-            if state.reasoning.is_some() {
-                return Err(rejected(
-                    "Chat reasoning cannot be replayed as Responses state",
-                ));
-            }
-            if let Some(saved) = &state.responses {
-                if saved.scope() != scope {
-                    return Err(rejected(
-                        "Responses replay scope differs; use the original connection and model or a new Thread",
-                    ));
-                }
-                match entry {
-                    HistoryEntry::FunctionCallBatch(batch) => saved
-                        .validate_calls(batch.calls().iter().map(|call| {
-                            (
-                                call.provider_call_id().as_str(),
-                                call.tool_name(),
-                                call.arguments(),
-                            )
-                        }))
-                        .map_err(invalid)?,
-                    HistoryEntry::AssistantMessageWithState { content, .. } => {
-                        saved.validate_final(content).map_err(invalid)?
-                    }
-                    _ => {
-                        return Err(invalid(
-                            "Responses state is attached to an invalid History entry",
-                        ));
-                    }
-                }
-                output.extend_from_slice(saved.output());
-            }
-        }
-        match entry {
-            HistoryEntry::CompactionSummary(content) => {
-                output.push(json!({"role":"developer","content":content}))
-            }
-            HistoryEntry::UserMessage(content) => {
-                output.push(json!({"role":"user","content":content}))
-            }
-            HistoryEntry::AssistantMessage(content) => {
-                output.push(json!({"role":"assistant","content":content}))
-            }
-            HistoryEntry::AssistantMessageWithState { content, state }
-                if state.responses.is_none() =>
-            {
-                output.push(json!({"role":"assistant","content":content}))
-            }
-            HistoryEntry::FunctionCallBatch(batch) => {
-                if batch.assistant_state().responses.is_none() {
-                    return Err(rejected(
-                        "tool batch lacks ordered Responses state; cannot fabricate it",
-                    ));
-                }
-                for call in batch.calls() {
-                    if !call_ids.insert(call.id()) {
-                        return Err(invalid("duplicate Responses History Call identity"));
-                    }
-                    calls.insert(call.id(), call.provider_call_id().as_str());
-                }
-            }
-            HistoryEntry::FunctionCallOutput(result) => {
-                let id = calls
-                    .remove(&result.call_id())
-                    .ok_or_else(|| invalid("tool Output has no pending Responses Call"))?;
-                output.push(
-                    json!({"type":"function_call_output","call_id":id,"output":result.content()}),
-                );
-            }
-            _ => {}
-        }
-    }
-    if !calls.is_empty() {
-        return Err(invalid("Responses History has unfinished Calls"));
-    }
-    Ok(output)
+    super::history_projection::responses_input(history, Some(scope))
 }
 fn invalid(message: &'static str) -> ModelError {
     ModelError::with_reason(
@@ -193,7 +105,4 @@ fn invalid(message: &'static str) -> ModelError {
         ModelErrorReason::ProviderResponseParse,
         message,
     )
-}
-fn rejected(message: &'static str) -> ModelError {
-    ModelError::new(ModelErrorKind::RequestRejected, message)
 }

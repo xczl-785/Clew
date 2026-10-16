@@ -10,6 +10,7 @@ mod chat;
 mod chat_wire;
 mod configured;
 mod failure_facts;
+pub(crate) mod history_projection;
 pub use failure_facts::{ModelFailureFacts, ModelTransportKind};
 mod production;
 mod reasoning;
@@ -46,9 +47,7 @@ pub enum ModelErrorReason {
     MalformedToolArguments,
     DuplicateToolCallId,
     ProviderResponseParse,
-    ResponsesHistoryUnsupported,
-    ReasoningDialectMismatch,
-    MissingRequiredReasoning,
+    HistoryProjectionInvalid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

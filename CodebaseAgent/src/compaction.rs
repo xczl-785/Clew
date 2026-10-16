@@ -54,11 +54,6 @@ where
         self.model.supports_new_context_compaction()
     }
     async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
-        let saved = request.history().iter().find_map(|entry| {
-            entry
-                .assistant_state()
-                .and_then(|state| state.responses.as_ref())
-        });
         if request.history().iter().any(|entry| {
             entry
                 .assistant_state()
@@ -66,13 +61,13 @@ where
         }) && !self.establishes_new_model_context()
         {
             return Err(CompactionError::Failed(
-                "ordered Responses state requires chain-preserving compaction".to_owned(),
+                "ordered Responses state requires explicit new-context compaction".to_owned(),
             ));
         }
-        if let Some(saved) = saved {
-            crate::replay_responses_history(saved.scope(), request.history())
-                .map_err(CompactionError::Model)?;
-        }
+        // Validate source facts and causality. The selected model, not the first
+        // historical source scope, owns the actual summary request projection.
+        crate::model::history_projection::validate_source(request.history())
+            .map_err(CompactionError::Model)?;
         let mut history = request.history().to_vec();
         history.push(HistoryEntry::UserMessage(
             CODEX_COMPACTION_PROMPT.trim().to_owned(),

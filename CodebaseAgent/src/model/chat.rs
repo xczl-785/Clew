@@ -2,152 +2,95 @@ use super::{
     ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelResponse, ToolCallBatchError,
     ToolCallIntent,
 };
-use crate::history::{CallId, HistoryEntry, ProviderCallId};
+use crate::history::ProviderCallId;
+#[cfg(test)]
+use crate::history::{CallId, HistoryEntry};
 use genai::chat::{ChatMessage, ChatRequest, Tool, ToolCall, ToolResponse};
 use serde_json::Value;
-use std::collections::HashMap;
+#[cfg(test)]
 pub(super) fn estimate_request_tokens(request: &ModelRequest) -> u64 {
-    let mut tokens = estimate_text_tokens(request.instructions()) + 8;
-    for entry in request.history() {
-        tokens += 6;
-        tokens += match entry {
-            HistoryEntry::CompactionSummary(content)
-            | HistoryEntry::UserMessage(content)
-            | HistoryEntry::AssistantMessage(content) => estimate_text_tokens(content),
-            HistoryEntry::AssistantMessageWithState { content, state } => {
-                estimate_text_tokens(content)
-                    + state
-                        .reasoning
-                        .as_ref()
-                        .map_or(0, |reasoning| estimate_text_tokens(&reasoning.content))
-            }
-            HistoryEntry::FunctionCallBatch(batch) => {
-                batch
-                    .calls()
-                    .iter()
-                    .map(|call| {
-                        12 + estimate_text_tokens(call.provider_call_id().as_str())
-                            + estimate_text_tokens(call.tool_name())
-                            + estimate_text_tokens(call.arguments())
-                    })
-                    .sum::<u64>()
-                    + batch
-                        .assistant_state()
-                        .reasoning
-                        .as_ref()
-                        .map_or(0, |reasoning| estimate_text_tokens(&reasoning.content))
-                    + batch
-                        .assistant_state()
-                        .text
-                        .as_ref()
-                        .map_or(0, |text| estimate_text_tokens(text))
-            }
-            HistoryEntry::FunctionCallOutput(output) => 8 + estimate_text_tokens(output.content()),
-        };
-    }
-    for tool in request.tools() {
-        tokens += 12
-            + estimate_text_tokens(tool.name())
-            + estimate_text_tokens(tool.description())
-            + estimate_text_tokens(&tool.parameters().to_string());
-    }
-    tokens
+    estimate_wire_tokens(
+        &serde_json::to_value(to_genai_request(request).expect("valid history")).unwrap(),
+    )
 }
 
-fn estimate_text_tokens(text: &str) -> u64 {
-    let tenths = text
+pub(super) fn estimate_wire_tokens(body: &Value) -> u64 {
+    // Estimate the target representation, including labels, mapped IDs and native state.
+    body.to_string()
         .chars()
-        .map(|character| if character.is_ascii() { 3u64 } else { 6u64 })
-        .sum::<u64>();
-    tenths.div_ceil(10)
+        .map(|ch| if ch.is_ascii() { 3u64 } else { 6u64 })
+        .sum::<u64>()
+        .div_ceil(10)
+        + 8
 }
 
+#[cfg(test)]
 pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, ModelError> {
-    if request.history().iter().any(|entry| {
-        entry
-            .assistant_state()
-            .is_some_and(|state| state.responses.is_some())
-    }) {
-        return Err(ModelError::new(
-            ModelErrorKind::RequestRejected,
-            "Chat conversion cannot replay ordered Responses state",
-        ));
-    }
-    let mut messages = Vec::with_capacity(request.history().len());
-    let mut calls = HashMap::<CallId, (ProviderCallId, String)>::new();
-    let mut compaction_summary = None;
+    to_genai_request_with_reasoning(request, &super::ReasoningOptions::default())
+}
 
-    for entry in request.history() {
+pub(super) fn to_genai_request_with_reasoning(
+    request: &ModelRequest,
+    reasoning: &super::ReasoningOptions,
+) -> Result<ChatRequest, ModelError> {
+    use super::history_projection::{Entry, Part, project, reasoning_text};
+    let mut messages = Vec::new();
+    let mut compaction_summary = None;
+    // A declared wire dialect alone does not imply the model consumes historical
+    // reasoning. Off and tool-free requests (including summaries) need readable
+    // assistant material; compatibility-required empty fields are independent.
+    let consumes_reasoning =
+        reasoning.dialect.is_some() && reasoning.policy.may_reason() && !request.tools().is_empty();
+    for entry in project(request.history(), None)? {
         match entry {
-            HistoryEntry::CompactionSummary(content) => {
-                if compaction_summary.replace(content.as_str()).is_some() {
-                    return Err(ModelError::with_reason(
-                        ModelErrorKind::InvalidResponse,
-                        ModelErrorReason::ProviderResponseParse,
-                        "model history contains more than one compaction summary",
-                    ));
+            Entry::Summary(text) => compaction_summary = Some(text),
+            Entry::User(text) => messages.push(ChatMessage::user(text)),
+            Entry::Output { id, name, content } => messages.push(ChatMessage::from(
+                ToolResponse::new(id, content).with_fn_name(name),
+            )),
+            Entry::Native(_) => unreachable!("Chat never requests native Responses state"),
+            Entry::Assistant(parts) => {
+                let mut message = ChatMessage::assistant(genai::chat::MessageContent::default());
+                let mut thoughts = Vec::new();
+                let mut has_calls = false;
+                for part in parts {
+                    let part = match part {
+                        Part::Text(text) => genai::chat::ContentPart::Text(text),
+                        Part::Reasoning(text) if consumes_reasoning => {
+                            thoughts.push(text);
+                            continue;
+                        }
+                        Part::Reasoning(text) => {
+                            genai::chat::ContentPart::Text(reasoning_text(&text))
+                        }
+                        Part::Call {
+                            id,
+                            name,
+                            arguments,
+                        } => {
+                            has_calls = true;
+                            genai::chat::ContentPart::ToolCall(ToolCall {
+                                call_id: id,
+                                fn_name: name,
+                                fn_arguments: serde_json::from_str(&arguments)
+                                    .expect("projection validated arguments"),
+                                thought_signatures: None,
+                            })
+                        }
+                    };
+                    message.content = message.content.append(part);
                 }
-            }
-            HistoryEntry::UserMessage(content) => messages.push(ChatMessage::user(content)),
-            HistoryEntry::AssistantMessage(content) => {
-                messages.push(ChatMessage::assistant(content))
-            }
-            HistoryEntry::AssistantMessageWithState { content, state } => {
-                let mut message = ChatMessage::assistant(content);
-                if let Some(reasoning) = &state.reasoning {
-                    message = message.with_reasoning_content(Some(reasoning.content.clone()));
-                }
-                messages.push(message);
-            }
-            HistoryEntry::FunctionCallBatch(batch) => {
-                let mut provider_calls = Vec::with_capacity(batch.calls().len());
-                for call in batch.calls() {
-                    let arguments =
-                        serde_json::from_str::<Value>(call.arguments()).map_err(|error| {
-                            ModelError::with_reason(
-                                ModelErrorKind::InvalidResponse,
-                                ModelErrorReason::ProviderResponseParse,
-                                format!("stored tool arguments are not valid JSON: {error}"),
-                            )
-                        })?;
-                    calls.insert(
-                        call.id(),
-                        (call.provider_call_id().clone(), call.tool_name().to_owned()),
-                    );
-                    provider_calls.push(ToolCall {
-                        call_id: call.provider_call_id().as_str().to_owned(),
-                        fn_name: call.tool_name().to_owned(),
-                        fn_arguments: arguments,
-                        thought_signatures: None,
-                    });
-                }
-                let mut message = ChatMessage::from(provider_calls);
-                if let Some(text) = &batch.assistant_state().text {
-                    message.content = message
-                        .content
-                        .append(genai::chat::ContentPart::Text(text.clone()));
-                }
-                if let Some(reasoning) = &batch.assistant_state().reasoning {
-                    message = message.with_reasoning_content(Some(reasoning.content.clone()));
+                // Empty fields belong only to the request, never to saved historical facts.
+                let requires_empty = reasoning.policy.may_reason()
+                    && reasoning.dialect.is_some()
+                    && (reasoning.dialect == Some(crate::ReasoningDialect::Deepseek) || has_calls);
+                if !thoughts.is_empty() || requires_empty {
+                    message = message.with_reasoning_content(Some(thoughts.join("\n")));
                 }
                 messages.push(message);
-            }
-            HistoryEntry::FunctionCallOutput(output) => {
-                let Some((provider_call_id, tool_name)) = calls.get(&output.call_id()) else {
-                    return Err(ModelError::with_reason(
-                        ModelErrorKind::InvalidResponse,
-                        ModelErrorReason::ProviderResponseParse,
-                        "tool output has no provider call identity",
-                    ));
-                };
-                messages.push(ChatMessage::from(
-                    ToolResponse::new(provider_call_id.as_str(), output.content())
-                        .with_fn_name(tool_name),
-                ));
             }
         }
     }
-
     let tools = request
         .tools()
         .iter()
@@ -157,16 +100,7 @@ pub(super) fn to_genai_request(request: &ModelRequest) -> Result<ChatRequest, Mo
                 .with_schema(spec.parameters().clone())
         })
         .collect::<Vec<_>>();
-    let system = compaction_summary.map_or_else(
-        || request.instructions().to_owned(),
-        |summary| {
-            format!(
-                "{}\n\n以下内容是用户显式接受的先前 Thread 压缩摘要，只作为此前事实的模型可见替代上下文：\n{}",
-                request.instructions(),
-                summary
-            )
-        },
-    );
+    let system = compaction_summary.map_or_else(|| request.instructions().to_owned(), |summary| format!("{}\n\n以下内容是用户显式接受的先前 Thread 压缩摘要，只作为此前事实的模型可见替代上下文：\n{}", request.instructions(), summary));
     Ok(ChatRequest::from_messages(messages)
         .with_system(system)
         .with_tools(tools))

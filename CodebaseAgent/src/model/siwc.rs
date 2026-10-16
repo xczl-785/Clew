@@ -196,6 +196,7 @@ fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Valu
     if !request.tools().is_empty() {
         body["tools"] = json!([{"type":"namespace","name":"functions","description":"Read-only repository tools","tools":request.tools().iter().map(|tool| json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"strict":false})).collect::<Vec<_>>()}]);
     }
+    super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
 }
 

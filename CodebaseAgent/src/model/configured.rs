@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::chat::estimate_request_tokens;
 use super::{Model, ModelError, ModelRequest, ModelResponse, ModelSample};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +239,7 @@ impl Model for ConfiguredModel {
             &self.config.model_name,
             self.config.max_output_tokens,
             &self.config.extra_body,
+            &self.config.reasoning,
         )?;
         self.config.reasoning.apply_body(&mut body);
         super::chat_wire::sample_with_reasoning(
@@ -253,15 +253,31 @@ impl Model for ConfiguredModel {
         .await
     }
 
+    fn supports_new_context_compaction(&self) -> bool {
+        true
+    }
+
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
-        if request.history().iter().any(|entry| {
-            entry
-                .assistant_state()
-                .is_some_and(|state| state.responses.is_some())
-        }) {
-            return None;
+        let mut body = match self.config.protocol {
+            ModelProtocol::ChatCompletions => super::chat_wire::request_body(
+                request,
+                &self.config.model_name,
+                self.config.max_output_tokens,
+                &self.config.extra_body,
+                &self.config.reasoning,
+            ),
+            ModelProtocol::Responses => super::responses::request_body(
+                request,
+                &self.config.model_name,
+                self.config.max_output_tokens,
+                &self.config.extra_body,
+            ),
         }
-        Some(estimate_request_tokens(request))
+        .ok()?;
+        if self.config.protocol == ModelProtocol::ChatCompletions {
+            self.config.reasoning.apply_body(&mut body);
+        }
+        Some(super::chat::estimate_wire_tokens(&body))
     }
 }
 

@@ -992,7 +992,13 @@ where
                         .is_some_and(|threshold| request_bytes >= threshold),
                 };
             if should_auto_compact {
-                let establishes_new_context = self.model.supports_new_context_compaction()
+                let has_native_history = request.history().iter().any(|entry| {
+                    entry
+                        .assistant_state()
+                        .is_some_and(|state| state.responses.is_some())
+                });
+                let establishes_new_context = has_native_history
+                    && self.model.supports_new_context_compaction()
                     && self.compactor.establishes_new_model_context();
                 // A fresh context has no usage anchor. Compare like-for-like wire capacity
                 // proxies, not the old hybrid usage against the fresh conservative estimate.
@@ -1008,13 +1014,7 @@ where
                 } else {
                     request_tokens
                 };
-                if request.history().iter().any(|entry| {
-                    entry
-                        .assistant_state()
-                        .is_some_and(|state| state.responses.is_some())
-                }) && !(self.model.supports_new_context_compaction()
-                    && self.compactor.establishes_new_model_context())
-                {
+                if has_native_history && !establishes_new_context {
                     return Err(self.fail_compaction(turn_id, TurnFailureKind::Compaction, TurnError::CompactionFailed {
                         error: CompactionError::Failed("ordered Responses state requires chain-preserving compaction; no checkpoint written".to_owned()),
                     }));
@@ -1208,9 +1208,7 @@ where
                         },
                     ));
                 };
-                let receipt = match if self.model.supports_new_context_compaction()
-                    && self.compactor.establishes_new_model_context()
-                {
+                let receipt = match if establishes_new_context {
                     thread_store.compact_new_model_context(summary.clone())
                 } else {
                     thread_store.compact(summary.clone())

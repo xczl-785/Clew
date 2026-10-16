@@ -118,15 +118,6 @@ fn code(diagnostic: &str) -> &'static str {
         }
         "SDK legacy function_call is unsupported" => "sdk_legacy_function_call_is_unsupported",
         "SDK reasoning_content is not plaintext" => "sdk_reasoning_content_is_not_plaintext",
-        "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread" => {
-            "this_backend_cannot_replay_ordered_responses_state_use_an_explicitly_compatible_backend_or_a_new_thread"
-        }
-        "saved reasoning dialect is incompatible; select a compatible Chat model or start a new Thread" => {
-            "saved_reasoning_dialect_is_incompatible_select_a_compatible_chat_model_or_start_a_new_thread"
-        }
-        "old assistant history lacks reasoning; cannot fabricate it, start a new Thread before enabling thinking" => {
-            "old_assistant_history_lacks_reasoning_cannot_fabricate_it_start_a_new_thread_before_enabling_thinking"
-        }
         "this backend cannot accept ordered Responses state" => {
             "this_backend_cannot_accept_ordered_responses_state"
         }
@@ -150,13 +141,15 @@ fn code(diagnostic: &str) -> &'static str {
             "model_returned_an_incomplete_tool_identity"
         }
         "fixed provider request failed" => "fixed_provider_request_failed",
-        "Chat conversion cannot replay ordered Responses state" => {
-            "chat_conversion_cannot_replay_ordered_responses_state"
+        "Call batch crossed a History boundary before all Outputs" => {
+            "history_unclosed_batch_boundary"
         }
-        "model history contains more than one compaction summary" => {
-            "model_history_contains_more_than_one_compaction_summary"
+        "History has unfinished Calls" => "history_unfinished_calls",
+        "tool Output has no pending Call" => "history_orphan_or_duplicate_output",
+        "duplicate History Call identity" => "history_duplicate_call",
+        "target request exceeds bounded projection expansion" => {
+            "history_projection_expansion_limit"
         }
-        "tool output has no provider call identity" => "tool_output_has_no_provider_call_identity",
         "sdk_delta_role_null_before_assistant" => "sdk_delta_role_null_before_assistant",
         "sdk_delta_role_null_after_assistant" => "sdk_delta_role_null_after_assistant",
         "sdk_delta_role_empty_before_assistant" => "sdk_delta_role_empty_before_assistant",
@@ -207,11 +200,13 @@ mod tests {
             code("model stream ended without [DONE]"),
             code("model stream returned [DONE] without finish_reason")
         );
-        assert_ne!(
-            code(
-                "old assistant history lacks reasoning; cannot fabricate it, start a new Thread before enabling thinking"
-            ),
-            "unmapped_diagnostic"
+        assert_eq!(
+            code("History has unfinished Calls"),
+            "history_unfinished_calls"
+        );
+        assert_eq!(
+            code("target request exceeds bounded projection expansion"),
+            "history_projection_expansion_limit"
         );
     }
 }

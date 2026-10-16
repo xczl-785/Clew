@@ -141,6 +141,9 @@ async fn native_reply_real_tools_and_drop_reopen_replay_keep_order_and_scope() {
     assert!(!format!("{:?}", agent.trace_records()).contains("opaque-secret"));
     let (_, _, history) = agent.into_parts();
     let before = replay_responses_history(&scope(), history.entries()).unwrap();
+    let mut foreign = scope();
+    foreign.model = "different-model".to_owned();
+    let portable_before = replay_responses_history(&foreign, history.entries()).unwrap();
     let entries = history.entries();
     let mut invalid = entries.to_vec();
     invalid.insert(3, entries[2].clone());
@@ -171,13 +174,18 @@ async fn native_reply_real_tools_and_drop_reopen_replay_keep_order_and_scope() {
         before,
         replay_responses_history(&scope(), reopened.restored_history().entries()).unwrap()
     );
-    let mut other = scope();
-    other.model = "different-model".to_owned();
-    assert!(replay_responses_history(&other, reopened.restored_history().entries()).is_err());
+    assert_eq!(
+        portable_before,
+        replay_responses_history(&foreign, reopened.restored_history().entries()).unwrap()
+    );
+    assert_eq!(
+        before,
+        replay_responses_history(&scope(), reopened.restored_history().entries()).unwrap()
+    );
     assert!(
         ReasoningOptions::default()
             .validate_history(reopened.restored_history().entries(), true)
-            .is_err()
+            .is_ok()
     );
     let bytes = ModelRequest::new(
         String::new(),
@@ -556,11 +564,8 @@ async fn invalid_terminal_and_duplicate_call_execute_zero_tools() {
     }
 }
 
-#[tokio::test]
-async fn existing_chat_custom_responses_and_openai_sdk_reject_before_network() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+#[test]
+fn existing_chat_custom_responses_and_openai_sdk_estimate_native_history_without_network() {
     let (_, state) = accept_responses_reply(scope(), json!({"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]}]})).unwrap().into_assistant_parts();
     let request = ModelRequest::new(
         "instructions".to_owned(),
@@ -573,49 +578,42 @@ async fn existing_chat_custom_responses_and_openai_sdk_reject_before_network() {
     for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
         let config = ConfiguredModelConfig::new(
             "frozen-model",
-            &url,
+            "https://fixture.invalid/v1/",
             ModelAuth::None,
-            std::time::Duration::from_millis(100),
-            std::time::Duration::from_millis(100),
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
             100,
             json!({}),
         )
         .unwrap()
         .with_protocol(protocol);
-        let mut model = ConfiguredModel::new(config);
-        assert_eq!(
-            model.sample(request.clone()).await.unwrap_err(),
-            ModelError::new(
-                ModelErrorKind::RequestRejected,
-                "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread"
-            )
+        let production = ProductionModelConfig::Custom(config.clone());
+        production
+            .validate_history(request.history(), false)
+            .unwrap();
+        assert!(
+            ConfiguredModel::new(config)
+                .estimate_request_tokens(&request)
+                .is_some()
         );
-        assert!(model.estimate_request_tokens(&request).is_none());
     }
     let config = ConfiguredModelConfig::new(
         "frozen-model",
-        &url,
-        ModelAuth::Bearer("synthetic-offline-key".to_owned()),
-        std::time::Duration::from_millis(100),
-        std::time::Duration::from_millis(100),
+        "https://fixture.invalid/v1/",
+        ModelAuth::Bearer("offline-key".to_owned()),
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(1),
         100,
         json!({}),
     )
     .unwrap()
     .with_protocol(ModelProtocol::Responses);
-    let mut model = ProductionModel::new(ProductionModelConfig::Sdk(
-        SdkModelConfig::new(SdkProvider::OpenAI, config).unwrap(),
-    ));
-    assert_eq!(
-        model.sample(request.clone()).await.unwrap_err(),
-        ModelError::new(
-            ModelErrorKind::RequestRejected,
-            "this backend cannot replay ordered Responses state; use an explicitly compatible backend or a new Thread"
-        )
-    );
-    assert!(model.estimate_request_tokens(&request).is_none());
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
+    let config =
+        ProductionModelConfig::Sdk(SdkModelConfig::new(SdkProvider::OpenAI, config).unwrap());
+    config.validate_history(request.history(), false).unwrap();
+    assert!(
+        ProductionModel::new(config)
+            .estimate_request_tokens(&request)
+            .is_some()
     );
 }

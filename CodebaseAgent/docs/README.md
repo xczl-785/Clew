@@ -54,6 +54,12 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 ## 独立体验专题
 
+[跨模型续接渐进计划](proposals/context-handoff-plan.md)定义实施阶段、分工与静态验收边界；进度只看STATUS。
+
+[跨模型续接架构方案](proposals/context-handoff-design.md)说明现有代码的责任边界、请求投影建议、既有门禁处置及验收场景；不是已接受契约或已有能力。
+
+[同一会话跨模型续接调研](proposals/context-handoff-research.md)保存固定版本的软件对照、信息损失分析与候选方案；仅作设计依据，不替代STATUS的实施决定或正式行为契约。
+
 [对话区域体验](proposals/conversation-experience/README.md)保存用户单独提出的体验探索、候选交互与调研证据；从专题主文进入，按需阅读三家 CLI 比较和 Codex 渲染框架。推荐不等于已接受决定，该专题不替代 STATUS 的实施启停、正式契约或已有能力说明。
 
 ## 当前不创建的文档

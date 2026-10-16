@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use genai::chat::{ChatRole, ContentPart, ToolCall};
 use serde_json::{Value, json};
 
-use super::chat::{ProviderTurn, map_provider_turn, to_genai_request};
+use super::chat::{ProviderTurn, map_provider_turn, to_genai_request_with_reasoning};
 use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
 };
@@ -15,8 +15,9 @@ pub(super) fn request_body(
     model: &str,
     max_output: u32,
     extra: &Value,
+    reasoning: &super::ReasoningOptions,
 ) -> Result<Value, ModelError> {
-    let converted = to_genai_request(request)?;
+    let converted = to_genai_request_with_reasoning(request, reasoning)?;
     let mut messages =
         vec![json!({"role":"system","content":converted.system.unwrap_or_default()})];
     for message in converted.messages {
@@ -32,7 +33,10 @@ pub(super) fn request_body(
         let mut reasoning_content = None;
         for part in message.content {
             match part {
-                ContentPart::Text(content) => text.push_str(&content),
+                ContentPart::Text(content) => {
+                    if !text.is_empty() && !content.is_empty() { text.push_str("\n\n"); }
+                    text.push_str(&content);
+                },
                 ContentPart::ToolCall(call) => calls.push(json!({"id":call.call_id,"type":"function","function":{"name":call.fn_name,"arguments":call.fn_arguments.to_string()}})),
                 ContentPart::ToolResponse(result) => output = Some(result),
                 ContentPart::ReasoningContent(content) => reasoning_content = Some(content),
@@ -63,6 +67,7 @@ pub(super) fn request_body(
     body.as_object_mut()
         .expect("object")
         .extend(extra.as_object().expect("validated extra body").clone());
+    super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
 }
 

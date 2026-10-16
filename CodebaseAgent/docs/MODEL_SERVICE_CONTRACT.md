@@ -22,7 +22,7 @@
 - SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。普通API/Custom的Responses开启继续明确拒绝；SIWC另按下文原生状态边界运行。
 - 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
 - 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
-- 含推理状态的同Thread恢复/回切必须通过方言准入。需要回传而历史缺失时不补造空串；拒绝应用保持旧冻结选择，并提示新会话后重新应用。未经实现的方言或Responses不能隐式丢掉推理状态继续请求。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
+- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
 - 思考正文可见性不等于实际启用；本轮不增加复杂思考正文展示，不将正文写入低敏感Trace或协议错误提示。
 
 ## 配置提交与恢复
@@ -60,7 +60,7 @@
 - 最后成功工作profile与思考偏好同批持久记忆；托管启动优先显式`--profile`、其次显式默认、最后才恢复作用域有效的工作profile。被删、认证不可读或作用域失效时不自动任选其他服务；非交互CLI仍按自身显式profile/默认契约，不借记忆改变明确选择。每模型思考偏好在候选成功接受后持久记忆，取消或切换失败不写。恢复有效偏好只影响托管工作策略，不修改profile原reasoning或启动默认；Esc逐级返回不改变旧选择。新对话沿用当前工作模型，恢复旧对话不自动换模型。历史不兼容在选择流程提供返回或明确新对话使用，不伪造旧状态。选择不写config.json或持久Thread。展示快照保留草稿、历史阅读与观察偏好；新模型身份及上下文计量使用新实例的数据。
 - 自动检测与显式重载采用相同接受规则；活动Turn保持冻结快照，主推理、压缩、所有Step与重试不混用新配置。格式、显示名或默认变化不要求重新装配。
 - 当前引用被外部删除时保留历史但阻止下一次提问，须选择有效模型；不得静默继续被删除的选择。候选装配失败用原冻结配置重建同Thread的新Session；回退也失败时保留Thread身份与明确恢复错误，后续提问不能自动创建另一Thread。
-- 历史准入失败保留结构化原因，分别说明Responses原生状态不可重放、思考方言不匹配、必要reasoning缺失；其他回放校验失败提供保守提示，不猜测原因或透传原始诊断。模型选择反馈按实际结果区分候选拒绝、原配置恢复成功、原配置恢复失败，不能统一宣称原模型可用。保持请求前校验及现有历史准入规则，不隐式转换或丢弃状态；显式新对话入口不代表已支持跨协议上下文转换。
+- 历史准入和生产发送共用model内只读投影。非法源状态、Call/Output不闭合或编号关联损坏以HistoryProjectionInvalid安全提示，不透传历史正文；跨协议本身不是失败原因。模型选择反馈按实际结果区分候选拒绝、原配置恢复成功、原配置恢复失败；本地准入成功不代表服务端接受，后续HTTP失败不自动切回或换厂商重试。显式新对话入口继续可用。
 
 ## 模型目录与可见性
 
@@ -133,12 +133,14 @@
 
 ## Responses有序状态基础
 
-显式`accept_responses_reply`与`replay_responses_history`拥有原生状态准入，由SIWC生产适配器复用。普通Chat、自定义Responses-Off与OpenAI API SDK仍按上述能力范围运行；发现新的Responses附属状态须在请求前拒绝，不能忽略后发送。
+显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses-Off与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
 - 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
 - 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
-- 回放匹配连接、端点及精确模型作用域，Chat文字reasoning不能冒充Responses状态；需要原生状态的工具批次缺失时拒绝，不补造。领域CallId及实际Output配对并各自唯一，同批ProviderCallId唯一；不擅自假设ProviderCallId跨Step/Session唯一。
-- 回放不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链。旧记录是否兼容须明确准入，不能靠丢弃字段继续。
+- 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用完整原件。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
+- 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
+- 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
+- Chat及Responses-Off的本地token启发式基于目标实际请求表示，SIWC继续使用wire字节代理；两者都不冒充精确tokenizer。规范ModelRequest字节硬限保留；目标编码另限制为规范字节数的8倍加64KiB固定余量，防止意外超线性膨胀。
 - 规范字节门禁含原状态；token估算不把密文字节解释为实际推理token。SIWC沿用Provider usage锚点及保守的本地估算，线上计量与实际账号资格仍由人工验证。
 
 ## ChatGPT账号接入（SIWC）

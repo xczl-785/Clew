@@ -85,6 +85,100 @@ fn limits() -> AgentLimits {
     AgentLimits::new(2, 1024 * 1024).unwrap()
 }
 
+#[tokio::test]
+async fn switched_chat_compaction_uses_target_projection_and_marks_only_native_checkpoint() {
+    use crate::{ConfiguredModel, ConfiguredModelConfig, ModelAuth};
+    fn chat_reply(text: &str, tool: bool) -> String {
+        let delta = if tool {
+            json!({"role":"assistant","content":text,"tool_calls":[{"index":0,"id":"chat-call","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}}]})
+        } else {
+            json!({"role":"assistant","content":text})
+        };
+        format!(
+            "{}data: [DONE]\n\n",
+            sse(
+                json!({"choices":[{"index":0,"delta":delta,"finish_reason":if tool {"tool_calls"} else {"stop"}}]})
+            )
+        )
+    }
+    for with_native in [false, true] {
+        let case = Case::new();
+        if with_native {
+            let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+                terminal(tool_reply()),
+                terminal(final_reply("seed", "native answer")),
+            ]);
+            let mut seed = Agent::with_tool_executor(
+                model(case.config(), url),
+                ToolRegistry::new(case.repository()),
+                limits(),
+                identity("native"),
+            )
+            .with_thread_store(case.store())
+            .unwrap();
+            seed.run_turn("seed native history").await.unwrap();
+            drop(seed);
+            worker.join().unwrap();
+        } else {
+            drop(case.store());
+        }
+        let store = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+        let (url, worker) = super::super::configured::wire_tests::mock_sse_sequence(vec![
+            chat_reply("read again", true),
+            chat_reply("short summary", false),
+            chat_reply("continued", false),
+        ]);
+        let config = ConfiguredModelConfig::new(
+            "plain-chat",
+            url,
+            ModelAuth::None,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            json!({}),
+        )
+        .unwrap();
+        let mut agent = Agent::with_tool_executor(
+            ConfiguredModel::new(config.clone()),
+            ToolRegistry::new(case.repository()),
+            limits(),
+            identity("chat"),
+        )
+        .with_thread_store(store)
+        .unwrap()
+        .with_auto_compactor(ModelCompactor::new(ConfiguredModel::new(config)), 1)
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("continue in Chat").await.unwrap().content(),
+            "continued"
+        );
+        drop(agent);
+        let requests = worker.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests[1].1["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["role"] == "tool")
+        );
+        assert!(!requests[1].1.to_string().contains("encrypted-one"));
+        let log = fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
+        let checkpoint = log
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|v| v["event"] == "compaction_checkpoint")
+            .unwrap();
+        assert_eq!(checkpoint["model_context"] == "new_context", with_native);
+        assert_eq!(log.contains("encrypted-one"), with_native);
+        let restored = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+        assert_eq!(
+            restored.restored_history().entries()[0],
+            HistoryEntry::CompactionSummary("short summary".to_owned())
+        );
+    }
+}
+
 fn streamed_reply(mut response: Value) -> String {
     let mut wire = sse(json!({"type":"response.created","response":{"id":response["id"]}}));
     for (index, item) in response["output"].as_array().unwrap().iter().enumerate() {

@@ -10,7 +10,7 @@
 - 支持的Chat推理及显式接受的Responses回放状态属于对应助手回复的附属事实，与最终正文或完整FunctionCallBatch在同一持久事件中接受；不作为独立工具或Trace正文。缺失与空字符串保持区别，不为旧回复补造推理内容。批次状态与调用整体校验、持久化成功后才能执行工具；提交失败不只保留其中一半。
 - Responses附属状态与Chat文字状态独立，保存受限、已校验的原生有序输出项与连接/端点/模型回放作用域；调用快照必须与同批ProviderCallId、名称、原始参数逐项对应，不能成为另一套工具事实。最终正文只采用有效最终消息，不将commentary当作最终回答。不能通过嵌套附属状态丢掉内层Responses状态后继续执行。
 - Responses状态的旧字段缺失默认无状态，原Chat日志格式保持；新字段反序列化也要校验原生项。恢复校验整份日志的状态组合与正文/调用对应，包括未交付的助手消息；未提交TurnCompleted的最终状态不进入有效History。密文不解读、不进入Debug/Trace正文，规范请求字节计量包含状态；密文字节不冒充解密后的token计量。
-- 恢复按原事件还原附属状态；未提交最终助手消息的状态也不能进入有效模型History。思考关闭不删除已有持久事实；是否可回传由所选兼容方言准入决定，不能通过忽略状态伪装跨协议成功。需要推理历史而旧事实缺失时，在请求前拒绝并提示显式新建会话。
+- 恢复按原事件还原附属状态；未提交最终助手消息的状态也不能进入有效模型History。思考关闭和模型切换不删除或改写已有持久事实。model在每次请求时生成目标表示，可读内容和工具因果保留，无法跨源复用的密文留在日志；兼容所需空字段及wire编号重映射仅属于请求，不伪造来源思考或执行结果。JSONL格式不因模型切换迁移。
 - 请求容量与规范字节计量包含实际回传的推理内容。checkpoint仍以摘要替代覆盖范围的模型上下文，不制造被压缩回复的推理状态；checkpoint之后的新事实及附属状态照常恢复。思考内容不作为已验证的仓库证据。
 - 恢复已有 Thread 必须创建新的 Session。若旧 Session 仍持有该 Thread 的独占写锁，恢复返回 `ThreadAlreadyActive`；连接仍在运行的 Session 不属于当前范围。
 - `TurnCompleted` 是成功 Turn 的提交标记，`TurnFailed` 是正常失败的终态标记。两者都不存在的旧 Turn 才记为 `Interrupted`；已持久化的未提交 AssistantMessage 留在事实日志和审计视图中，但不进入新的模型 History。
@@ -23,7 +23,7 @@
 - 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
 - Thread 日志永久保留全量事实。每个 Step 在调用 Provider 前，以完整供应商无关 `ModelRequest`（instructions、History 投影和 ToolSpec）的规范 JSON UTF-8 字节数做容量判断；限制由 composition root 通过 `AgentLimits` 显式提供，不冒充供应商 tokenizer 或精确 token window。超限时 UserMessage 已作为事实持久化，但不得记录 `ModelRequested` 或调用 Model；Agent 记录 `ContextLimitReached`，持久化 `TurnFailed(context_limit)`，并返回带限制值和实际值的稳定失败。
 - compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份可独立替代此前模型上下文的完整摘要，摘要不得为空，覆盖序号必须紧邻 checkpoint。显式 checkpoint 在 Turn 外追加；自动 checkpoint 可以在工具 Output 已持久化、下一 Step 尚未采样时追加。恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History；若进程在活跃 Turn checkpoint 后崩溃，只修复 checkpoint 后的悬空事实，不重新执行已被 replacement history 覆盖的工具。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage。
-- Responses本地摘要必须由支持新上下文压缩的Model显式准入，摘要请求仍包含完整合法有序状态；工具结果未收口时不得压缩。自动checkpoint记录`model_context="new_context"`，明确摘要建立新的模型上下文，在同一Turn继续，不能宣称保留原思考链。旧日志保留全部状态和真实Output；恢复仍校验旧事实，再从摘要和其后事实重建。旧checkpoint字段缺失保持旧语义，不能覆盖Responses状态；普通显式Thread压缩仍拒绝此状态，防止泛用命令偷偷丢链。
+- Responses本地摘要必须由支持新上下文压缩的Model显式准入，摘要请求经过当前目标的统一投影，兼容scope复用原生状态、异源使用完整可读内容与工具事实；工具结果未收口时不得压缩。自动checkpoint记录`model_context="new_context"`，明确摘要建立新的模型上下文，在同一Turn继续，不能宣称保留原思考链。Production Custom/SDK/SIWC及直接Configured接入均可显式支持该路径；无原生状态的普通Chat压缩保持旧checkpoint和usage比较语义，不因能力声明新增new_context标记。切换本身不触发压缩，仍按原容量阈值运行。旧日志保留全部状态和真实Output；恢复仍校验旧事实，再从摘要和其后事实重建。旧checkpoint字段缺失保持旧语义，不能覆盖Responses状态；普通显式Thread压缩仍拒绝此状态，防止泛用命令偷偷丢链。
 - 自动压缩只在当前 Turn 已完成至少一个 Step、模型返回工具调用而需要下一 Step，且下一次完整 ModelRequest 达到配置 token 阈值时运行。Compactor 使用当前 instructions 和完整 History，追加内置压缩 prompt，并以空 ToolSpec 请求独立的真实 Model 实例；只接受最终文本作为 replacement。Agent 验证摘要非空、请求确实缩减且不超过输入 token 容量及字节安全上限，然后先持久化 checkpoint、再替换运行态 History，并在原 Turn 中采样下一 Step。生产 composition root 当前使用 1M token window、64 Ki token 输出预留和 800K token 自动压缩阈值；这些是可替换模型 profile，不是 Agent 内置 DeepSeek 语义。
 - 压缩请求最终失败、没有有效缩减、缩减后仍超过硬上限分别以稳定失败结束当前 Turn；既有 UserMessage、Call 和 Output 保留，不安装无效 checkpoint。每个容量检查点最多接受一次自动压缩结果，不进入无限压缩循环；请求尝试、取消与提交竞争按[压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)执行。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
