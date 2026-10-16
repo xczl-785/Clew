@@ -418,6 +418,9 @@ where
             UiAction::OpenConfiguration => open_configuration(&mut state, managed),
             UiAction::Management(command) => execute_management(&mut state, managed, command),
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
+            UiAction::RenameConversation { path, title } => {
+                rename_session(&mut state, managed, &path, &title)
+            }
             UiAction::DeleteConversation(path) => {
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
@@ -612,6 +615,9 @@ async fn run_blank_loop(
             UiAction::OpenConfiguration => open_configuration(&mut state, Some(managed)),
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
+            UiAction::RenameConversation { path, title } => {
+                rename_session(&mut state, Some(managed), &path, &title)
+            }
             UiAction::DeleteConversation(path) => {
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
@@ -711,6 +717,32 @@ fn execute_management(
     refresh_configuration(state, managed, false);
 }
 
+fn rename_session(
+    state: &mut TuiState,
+    managed: Option<&ManagedTuiContext>,
+    path: &std::path::Path,
+    title: &str,
+) {
+    let Some(managed) = managed else {
+        return;
+    };
+    match managed.catalog.rename(path, title) {
+        Ok(()) => {
+            if let Some(popup) = &mut state.sessions {
+                popup.rename = None;
+            }
+            state.status = if title.trim().is_empty() {
+                "已恢复默认标题"
+            } else {
+                "会话标题已保存"
+            }
+            .to_owned();
+            refresh_sessions(state, Some(managed));
+        }
+        Err(error) => state.status = format!("标题保存失败：{error:?}；Enter 重试，Esc 取消"),
+    }
+}
+
 fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     let Some(managed) = managed else {
         state.status = "conversation list is available in managed TUI mode".to_owned();
@@ -732,13 +764,17 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                             .to_string_lossy()
                             .into_owned()
                     });
-                    let title = entry.user_messages().first().cloned().unwrap_or_else(|| {
-                        if available {
-                            "未命名对话".to_owned()
-                        } else {
-                            "不可恢复的对话".to_owned()
-                        }
-                    });
+                    let title = entry
+                        .custom_title()
+                        .map(str::to_owned)
+                        .or_else(|| entry.user_messages().first().cloned())
+                        .unwrap_or_else(|| {
+                            if available {
+                                "未命名对话".to_owned()
+                            } else {
+                                "不可恢复的对话".to_owned()
+                            }
+                        });
                     SessionListItem {
                         path: entry.path().to_path_buf(),
                         search_text: format!("{} {}", title, entry.user_messages().join(" "))
@@ -898,6 +934,7 @@ enum UiAction {
     Management(crate::model_management::Command),
     SelectModel(crate::model_management::ModelChoice),
     DeleteConversation(PathBuf),
+    RenameConversation { path: PathBuf, title: String },
     Exit,
 }
 
@@ -917,6 +954,11 @@ struct ModelPopup {
     detail_max_scroll: u16,
 }
 
+struct SessionRename {
+    path: PathBuf,
+    editor: InputEditor,
+}
+
 struct SessionPopup {
     items: Vec<SessionListItem>,
     selected: usize,
@@ -924,6 +966,7 @@ struct SessionPopup {
     area: Rect,
     offset: usize,
     query: InputEditor,
+    rename: Option<SessionRename>,
     filtered: Vec<usize>,
 }
 
@@ -1719,7 +1762,7 @@ impl TuiState {
         if self
             .sessions
             .as_ref()
-            .is_some_and(|popup| popup.delete_armed)
+            .is_some_and(|popup| popup.delete_armed || popup.rename.is_some())
         {
             return self.handle_session_key(key);
         }
@@ -2021,7 +2064,11 @@ impl TuiState {
         match event {
             Event::Paste(text) if self.sessions.is_some() => {
                 let popup = self.sessions.as_mut().unwrap();
-                if !popup.delete_armed {
+                if let Some(rename) = &mut popup.rename {
+                    rename
+                        .editor
+                        .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+                } else if !popup.delete_armed {
                     popup
                         .query
                         .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -2086,7 +2133,7 @@ impl TuiState {
             if self
                 .sessions
                 .as_ref()
-                .is_some_and(|popup| popup.delete_armed)
+                .is_some_and(|popup| popup.delete_armed || popup.rename.is_some())
             {
                 return;
             }
@@ -2385,6 +2432,7 @@ impl TuiState {
             filtered: (0..items.len()).collect(),
             items,
             query: InputEditor::default(),
+            rename: None,
             delete_armed: false,
             area: Rect::default(),
             offset: 0,
@@ -2405,6 +2453,50 @@ impl TuiState {
 
     fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
         let popup = self.sessions.as_mut().expect("session popup is open");
+        if let Some(rename) = &mut popup.rename {
+            match key.code {
+                KeyCode::Esc => {
+                    popup.rename = None;
+                    self.status = "已取消重命名".to_owned();
+                }
+                KeyCode::Enter => {
+                    return UiAction::RenameConversation {
+                        path: rename.path.clone(),
+                        title: rename.editor.text.clone(),
+                    };
+                }
+                KeyCode::Char(ch)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    rename.editor.insert(&ch.to_string())
+                }
+                KeyCode::Backspace
+                | KeyCode::Delete
+                | KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Home
+                | KeyCode::End => {
+                    rename.editor.edit_key(key.code, usize::MAX);
+                }
+                _ => {}
+            }
+            return UiAction::Continue;
+        }
+        if !popup.delete_armed
+            && matches!(key.code, KeyCode::Char('r' | 'R'))
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            if let Some(item) = popup.selected_item() {
+                popup.rename = Some(SessionRename {
+                    path: item.path.clone(),
+                    editor: item.label.clone().into(),
+                });
+                self.status = "编辑标题；Enter 保存，清空后保存恢复默认标题，Esc 取消".to_owned();
+            }
+            return UiAction::Continue;
+        }
         let delete = matches!(key.code, KeyCode::Char('d' | 'D'))
             && key.modifiers.contains(KeyModifiers::CONTROL);
         if popup.delete_armed && !delete && key.code != KeyCode::Esc {
@@ -3365,15 +3457,19 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .border_style(Style::default().fg(theme::LINE))
         .title(if popup.delete_armed {
             " 会话 · 确认删除 "
+        } else if popup.rename.is_some() {
+            " 会话 · 重命名 "
         } else {
             " 会话 "
         })
         .title_bottom(if popup.delete_armed {
             " 再按 Ctrl+D 删除（不可恢复） · Esc 取消 "
-        } else if area.width >= 62 {
-            " 输入搜索 · ↑↓选择 · Enter打开 · Ctrl+D删除 · Esc返回 "
+        } else if popup.rename.is_some() {
+            " Enter保存 · 空标题恢复默认 · Esc取消 "
+        } else if area.width >= 78 {
+            " 输入搜索 · ↑↓选择 · Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
         } else {
-            " Enter打开 · Ctrl+D删除 · Esc返回 "
+            " Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
         });
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -3388,19 +3484,21 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     }
     // Keep the editable cursor visible while horizontally scrolling a single line.
     let search_area = Rect::new(inner.x, inner.y, inner.width, 1);
-    let prefix = "搜索: ";
+    let (prefix, editor) = match &popup.rename {
+        Some(rename) => ("标题: ", &rename.editor),
+        None => ("搜索: ", &popup.query),
+    };
     let available = usize::from(inner.width).saturating_sub(prefix.width());
     let mut start = 0;
-    while start < popup.query.cursor_byte
-        && popup.query.text[start..popup.query.cursor_byte].width() >= available.max(1)
+    while start < editor.cursor_byte
+        && editor.text[start..editor.cursor_byte].width() >= available.max(1)
     {
-        start += popup.query.text[start..].chars().next().unwrap().len_utf8();
+        start += editor.text[start..].chars().next().unwrap().len_utf8();
     }
-    let visible = truncate_columns(&popup.query.text[start..], available as u16);
+    let visible = truncate_columns(&editor.text[start..], available as u16);
     frame.render_widget(Paragraph::new(format!("{prefix}{visible}")), search_area);
     if !popup.delete_armed && available > 0 {
-        let x = inner.x
-            + (prefix.width() + popup.query.text[start..popup.query.cursor_byte].width()) as u16;
+        let x = inner.x + (prefix.width() + editor.text[start..editor.cursor_byte].width()) as u16;
         frame.set_cursor_position((x.min(inner.right().saturating_sub(1)), inner.y));
     }
     if popup.area.height == 0 {
@@ -8583,6 +8681,150 @@ mod tests {
         state.input = "/session".to_owned().into();
 
         assert_eq!(state.slash_suggestions()[0].name, "/sessions");
+    }
+
+    #[test]
+    fn session_rename_is_modal_and_preserves_search_on_cancel() {
+        let mut state = state();
+        state.open_sessions(vec![SessionListItem {
+            path: "one.jsonl".into(),
+            label: "中文标题".to_owned(),
+            detail: String::new(),
+            search_text: String::new(),
+            available: true,
+            current: true,
+        }]);
+        state.handle_event(Event::Paste("中文".to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        assert_eq!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .rename
+                .as_ref()
+                .unwrap()
+                .editor
+                .text,
+            "中文标题"
+        );
+        state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        state.handle_key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE));
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(state.models.is_none());
+        assert!(!state.sessions.as_ref().unwrap().delete_armed);
+        state.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
+        state.handle_event(Event::Paste("新\n".to_owned()));
+        assert!(
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::RenameConversation {path, title} if path.ends_with("one.jsonl") && title == "新中文标题")
+        );
+        // Submitting does not discard the editor; an I/O failure can be retried.
+        assert!(state.sessions.as_ref().unwrap().rename.is_some());
+        render_at(&mut state, 60, 18);
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let popup = state.sessions.as_ref().unwrap();
+        assert!(popup.rename.is_none());
+        assert_eq!(popup.query.text, "中文");
+        assert_eq!(popup.selected_item().unwrap().label, "中文标题");
+    }
+
+    #[test]
+    fn session_rename_save_failure_keeps_the_editor_for_retry() {
+        let root = std::env::temp_dir().join(format!(
+            "rename-ui-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("repository")).unwrap();
+        let repository = codebase_agent::RepositoryBinding::new(root.join("repository")).unwrap();
+        let catalog = ConversationCatalog::at(root.join("data"), repository).unwrap();
+        let store = catalog.create("test").unwrap();
+        let path = store.path().to_owned();
+        std::fs::create_dir(path.with_extension("title.json")).unwrap();
+        let managed = ManagedTuiContext {
+            catalog,
+            current_path: Some(path.clone()),
+            model_management: None,
+        };
+        let mut state = state();
+        refresh_sessions(&mut state, Some(&managed));
+        state.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        state
+            .sessions
+            .as_mut()
+            .unwrap()
+            .rename
+            .as_mut()
+            .unwrap()
+            .editor = "草稿".to_owned().into();
+        rename_session(&mut state, Some(&managed), &path, "草稿");
+        assert!(state.status.contains("标题保存失败"));
+        assert_eq!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .rename
+                .as_ref()
+                .unwrap()
+                .editor
+                .text,
+            "草稿"
+        );
+        std::fs::remove_dir(path.with_extension("title.json")).unwrap();
+        rename_session(&mut state, Some(&managed), &path, "草稿");
+        assert!(state.sessions.as_ref().unwrap().rename.is_none());
+        assert_eq!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .selected_item()
+                .unwrap()
+                .label,
+            "草稿"
+        );
+        drop(store);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn session_rename_allows_reset_and_refresh_selects_matching_neighbor() {
+        let mut state = state();
+        let item = |path: &str, label: &str| SessionListItem {
+            path: path.into(),
+            label: label.to_owned(),
+            detail: String::new(),
+            search_text: String::new(),
+            available: true,
+            current: false,
+        };
+        state.open_sessions(vec![
+            item("one.jsonl", "match one"),
+            item("two.jsonl", "match two"),
+        ]);
+        state.handle_event(Event::Paste("match".to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        for _ in 0..9 {
+            state.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        }
+        assert!(
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::RenameConversation {title, ..} if title.is_empty())
+        );
+        state.sessions.as_mut().unwrap().rename = None;
+        state.refresh_session_items(vec![
+            item("one.jsonl", "default"),
+            item("two.jsonl", "match two"),
+        ]);
+        let popup = state.sessions.as_ref().unwrap();
+        assert_eq!(popup.query.text, "match");
+        assert_eq!(
+            popup.selected_item().unwrap().path,
+            PathBuf::from("two.jsonl")
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -27,9 +27,14 @@ pub struct ConversationCatalogEntry {
     modified: Option<SystemTime>,
     inspect_error: Option<ThreadStoreError>,
     user_messages: Vec<String>,
+    custom_title: Option<String>,
 }
 
 impl ConversationCatalogEntry {
+    pub fn custom_title(&self) -> Option<&str> {
+        self.custom_title.as_deref()
+    }
+
     pub fn user_messages(&self) -> &[String] {
         &self.user_messages
     }
@@ -143,9 +148,11 @@ impl ConversationCatalog {
                 .metadata()
                 .ok()
                 .and_then(|value| value.modified().ok());
+            let custom_title = read_title(&path);
             match JsonlThreadStore::inspect(&path) {
                 Ok(inspection) if inspection.repository().root() == self.repository.root() => {
                     conversations.push(ConversationCatalogEntry {
+                        custom_title,
                         path,
                         thread_id: Some(inspection.thread_id().to_owned()),
                         history_len: Some(inspection.history_len()),
@@ -156,6 +163,7 @@ impl ConversationCatalog {
                 }
                 Ok(_) => {}
                 Err(error) => conversations.push(ConversationCatalogEntry {
+                    custom_title,
                     path,
                     thread_id: None,
                     history_len: None,
@@ -174,11 +182,70 @@ impl ConversationCatalog {
         Ok(conversations)
     }
 
+    /// Display metadata never changes conversation facts or their activity timestamp.
+    pub fn rename(
+        &self,
+        path: impl AsRef<Path>,
+        title: &str,
+    ) -> Result<(), ConversationCatalogError> {
+        let path = path.as_ref();
+        self.validate_path(path)?;
+        let title_path = path.with_extension("title.json");
+        let _lock =
+            acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
+        self.validate_path(path)?; // A concurrent deletion may have won before the lock.
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return remove_title(&title_path)
+                .map_err(|error| ConversationCatalogError::Io(error.kind()));
+        }
+        let bytes = serde_json::to_vec(&title).expect("a string is serializable");
+        let temporary = title_path.with_extension(format!(
+            "tmp-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| replace_title(&temporary, &title_path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result.map_err(|error| ConversationCatalogError::Io(error.kind()))
+    }
+
+    fn validate_path(&self, path: &Path) -> Result<(), ConversationCatalogError> {
+        if path.parent() != Some(self.workspace_dir.as_path())
+            || path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+            || fs::symlink_metadata(path)
+                .map_err(|error| ConversationCatalogError::Io(error.kind()))?
+                .file_type()
+                .is_symlink()
+        {
+            return Err(ConversationCatalogError::InvalidConversationPath);
+        }
+        let canonical =
+            fs::canonicalize(path).map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+        if canonical.parent() != Some(self.workspace_dir.as_path()) || !canonical.is_file() {
+            return Err(ConversationCatalogError::InvalidConversationPath);
+        }
+        Ok(())
+    }
+
+    /// Returns a cleanup warning only after the conversation itself was deleted.
     pub fn delete(
         &self,
         path: impl AsRef<Path>,
         current: Option<&Path>,
-    ) -> Result<(), ConversationCatalogError> {
+    ) -> Result<Option<ErrorKind>, ConversationCatalogError> {
         let path = path.as_ref();
         if path.parent() != Some(self.workspace_dir.as_path())
             || path.extension().and_then(|value| value.to_str()) != Some("jsonl")
@@ -197,11 +264,64 @@ impl ConversationCatalog {
             ThreadStoreError::ThreadAlreadyActive => ConversationCatalogError::ThreadAlreadyActive,
             other => ConversationCatalogError::ThreadStore(other),
         })?;
+        let title_path = canonical_path.with_extension("title.json");
+        let _metadata_lock =
+            acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
         fs::remove_file(&canonical_path)
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+        // Deletion already succeeded: a metadata cleanup error must not revive the session.
+        let warning = remove_title(&title_path).err().map(|error| error.kind());
         drop(lock);
+        Ok(warning)
+    }
+}
+
+fn read_title(path: &Path) -> Option<String> {
+    let path = path.with_extension("title.json");
+    if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
+        return None;
+    }
+    let title: String = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+fn remove_title(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(windows)]
+fn replace_title(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination: Vec<u16> = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    if unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(std::io::Error::last_os_error())
+    } else {
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+fn replace_title(source: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::rename(source, destination)
 }
 
 fn ensure_direct_child_directory(

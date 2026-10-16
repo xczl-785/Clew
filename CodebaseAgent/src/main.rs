@@ -410,12 +410,16 @@ async fn run_managed_tui(
                 tui::TuiOutcome::NewConversation => runtime.new_conversation(),
                 tui::TuiOutcome::DeleteConversation(path) => {
                     match runtime.delete_conversation(&factory, &catalog, &path) {
-                        Ok(true) => {
+                        Ok((true, warning)) => {
                             preferences.deleted_current_conversation();
-                            initial_status =
-                                Some("会话已删除；可继续删除，或按 Enter 打开候选会话".to_owned());
+                            initial_status = Some(warning.unwrap_or_else(|| {
+                                "会话已删除；可继续删除，或按 Enter 打开候选会话".to_owned()
+                            }));
                         }
-                        Ok(false) => initial_status = Some("会话已删除".to_owned()),
+                        Ok((false, warning)) => {
+                            initial_status =
+                                Some(warning.unwrap_or_else(|| "会话已删除".to_owned()))
+                        }
                         Err(error) => initial_status = Some(error),
                     }
                 }

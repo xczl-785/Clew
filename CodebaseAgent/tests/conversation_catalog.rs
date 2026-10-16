@@ -157,3 +157,119 @@ async fn catalog_user_text_survives_compaction_without_changing_records() {
     );
     assert_eq!(fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn custom_titles_are_independent_of_history_and_survive_reopening() {
+    let case = Case::new();
+    let repository = case.repository("repository");
+    let app_data = case.root.join("application-data");
+    let catalog = ConversationCatalog::at(&app_data, repository.clone()).unwrap();
+    let store = catalog.create("title-test").unwrap();
+    let path = store.path().to_owned();
+    let before = fs::read(&path).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    // The active thread's store lock must not block editing display metadata.
+    catalog.rename(&path, "  中文 新标题  ").unwrap();
+    let reopened = ConversationCatalog::at(&app_data, repository).unwrap();
+    assert_eq!(
+        reopened.list().unwrap()[0].custom_title(),
+        Some("中文 新标题")
+    );
+    catalog.rename(&path, "第二个标题").unwrap();
+    assert_eq!(
+        catalog.list().unwrap()[0].custom_title(),
+        Some("第二个标题")
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    let metadata_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path.with_extension("title.json.lock"))
+        .unwrap();
+    metadata_lock.try_lock().unwrap();
+    assert!(catalog.rename(&path, "不能覆盖").is_err());
+    assert_eq!(
+        catalog.list().unwrap()[0].custom_title(),
+        Some("第二个标题")
+    );
+    drop(metadata_lock);
+    catalog.rename(&path, "   ").unwrap();
+    assert_eq!(catalog.list().unwrap()[0].custom_title(), None);
+    assert!(!path.with_extension("title.json").exists());
+    catalog.rename(&path, "删除时清理").unwrap();
+    drop(store);
+    assert_eq!(catalog.delete(&path, None).unwrap(), None);
+    assert!(!path.with_extension("title.json").exists());
+    assert!(catalog.rename(&path, "不能复活").is_err());
+}
+
+#[test]
+fn rename_failure_retains_history_and_cleanup_failure_still_reports_deleted() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(
+        case.root.join("application-data"),
+        case.repository("repository"),
+    )
+    .unwrap();
+    let store = catalog.create("title-failure").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let before = fs::read(&path).unwrap();
+    let title_path = path.with_extension("title.json");
+    // An invalid sidecar cannot hide the conversation or be replaced by a partial write.
+    fs::create_dir(&title_path).unwrap();
+    assert!(catalog.rename(&path, "new title").is_err());
+    assert_eq!(catalog.list().unwrap()[0].custom_title(), None);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(fs::read_dir(catalog.workspace_dir()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp-")
+    }));
+    assert!(
+        catalog
+            .rename(case.root.join("outside.jsonl"), "outside")
+            .is_err()
+    );
+    assert!(catalog.delete(&path, None).unwrap().is_some());
+    assert!(!path.exists());
+    assert!(catalog.list().unwrap().is_empty());
+}
+
+#[test]
+fn duplicate_titles_do_not_merge_identity_or_reorder_sessions() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(
+        case.root.join("application-data"),
+        case.repository("repository"),
+    )
+    .unwrap();
+    let first = catalog.create("first").unwrap();
+    let second = catalog.create("second").unwrap();
+    let order = catalog
+        .list()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.path().to_owned())
+        .collect::<Vec<_>>();
+    catalog.rename(first.path(), "same").unwrap();
+    catalog.rename(second.path(), "same").unwrap();
+    let entries = catalog.list().unwrap();
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.custom_title() == Some("same"))
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.path().to_owned())
+            .collect::<Vec<_>>(),
+        order
+    );
+    fs::write(first.path().with_extension("title.json"), b"invalid-json").unwrap();
+    assert_eq!(catalog.list().unwrap().len(), 2);
+}

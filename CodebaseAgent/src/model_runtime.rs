@@ -132,6 +132,7 @@ mod tests {
             runtime
                 .delete_conversation(&fixture.factory, &fixture.catalog, &path)
                 .unwrap()
+                .0
         );
         assert!(!path.exists());
         assert!(runtime.thread_path.is_none());
@@ -140,6 +141,21 @@ mod tests {
         assert_eq!(runtime.current().unwrap().model, model);
         runtime.new_conversation();
         assert!(fixture.catalog.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn metadata_cleanup_failure_does_not_restore_a_deleted_current_thread() {
+        let fixture = Fixture::new();
+        let mut runtime = fixture.active();
+        let path = runtime.thread_path.clone().unwrap();
+        fs::create_dir(path.with_extension("title.json")).unwrap();
+        let (current_deleted, warning) = runtime
+            .delete_conversation(&fixture.factory, &fixture.catalog, &path)
+            .unwrap();
+        assert!(current_deleted);
+        assert!(warning.unwrap().contains("标题元数据清理失败"));
+        assert!(runtime.thread_path.is_none());
+        assert!(!path.exists());
     }
 
     #[test]
@@ -161,6 +177,7 @@ mod tests {
             !runtime
                 .delete_conversation(&fixture.factory, &fixture.catalog, &path)
                 .unwrap()
+                .0
         );
         assert!(!path.exists());
         assert_eq!(runtime.thread_path, original);
@@ -969,7 +986,7 @@ impl ModelRuntime {
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
         path: &std::path::Path,
-    ) -> Result<bool, String> {
+    ) -> Result<(bool, Option<String>), String> {
         self.prepared = None;
         let current = self.thread_path.as_deref() == Some(path);
         let target_id = if current {
@@ -992,20 +1009,23 @@ impl ModelRuntime {
                 other => format!("删除失败：{other:?}"),
             })
         };
+        let result = result.map(|warning| {
+            warning.map(|kind| format!("会话已删除，但标题元数据清理失败：{kind:?}"))
+        });
         if result.is_ok() && current {
             self.new_conversation();
-            return Ok(true);
+            return result.map(|warning| (true, warning));
         }
         // Retain the original conversation on failure, and after deleting another row.
         if let Some(old_path) = self.thread_path.clone() {
             if let Err(recovery) = self.switch_thread(factory, old_path) {
                 return Err(match result {
-                    Ok(()) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
+                    Ok(_) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
                     Err(error) => format!("{error}；当前会话恢复失败：{recovery}"),
                 });
             }
         }
-        result.map(|()| false)
+        result.map(|warning| (false, warning))
     }
 
     pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), String> {

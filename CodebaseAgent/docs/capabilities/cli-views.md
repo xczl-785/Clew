@@ -200,3 +200,5 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 第二批源码：首条非空原始用户消息为默认标题，标题/用户提问即时搜索，输入框默认聚焦，Ctrl+D两次确认，筛选后的键盘/鼠标/删除绑定同一真实会话。`catalog_user_text_survives_compaction_without_changing_records`、`session_search_edits_text_and_ctrl_d_deletes_only_filtered_identity`、`alias_completion_and_direct_submission_share_one_command`为新增回归源码；Agent未执行测试，仅格式与静态检查；该批已提交推送`41450d8`，后续连续删除与终端切换修复验收见下文。
 
 连续删除与终端生命周期：应用级TerminalHost跨空白/Agent页面持有终端，首次提交及内部切换不再退出/重入备用屏幕；正常退出/错误恢复仍执行。删除当前成功仅转移列表导航到新空白背景，查询和相邻候选保留，Enter才打开；删除最后项保持空列表。新增`deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`、`deleting_last_candidate_keeps_empty_list_and_query`回归源码。实现已提交推送`0dd7bff`，用户于2026-10-16确认实际体验验证通过。Agent仅格式与静态检查，未编译或执行测试；用户验收不等同于新增自动化回归已运行。
+
+2026-10-16手动重命名源码完成：列表Ctrl+R进入单行标题编辑，Enter保存、Esc取消、空值恢复默认；标题独立持久化，保存保留查询与活动顺序，筛选后选相邻候选。证据入口：`ConversationCatalog::rename`、`rename_session`、`session_rename_is_modal_and_preserves_search_on_cancel`、`session_rename_allows_reset_and_refresh_selects_matching_neighbor`及`tests/conversation_catalog.rs`的标题持久化/清理失败/重复标题回归。仅格式化与静态复核，未编译或运行测试，待用户验收。文档集合治理另行安排。
