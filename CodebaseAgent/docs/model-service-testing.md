@@ -18,14 +18,14 @@
 
 ## ChatGPT账号（SIWC）接入
 
-本轮交付采用账号登录和本地摘要。建议先用小测试仓库验证；不需要填写API key。
+账号接入采用账号登录和本地摘要。建议先用小测试仓库验证；不需要填写API key。
 
 1. 从工程目录运行 `cargo run --offline -- --repo .\tests\fixtures\repositories\rust-sample`，或启动已构建的`target\debug\codebase-agent.exe`并传同样的`--repo`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
 2. 打开`/configure`，搜索ChatGPT，选择`ChatGPT账号(SIWC)`，按`Continue with ChatGPT`。在浏览器完成登录和额度共享授权，返回程序。没有自动打开浏览器时使用页面的重新打开动作。取消后可重试；不会占用或终止其他进程的回调监听。
 3. 核对状态：仅身份登录应提示尚未开放共享额度；可用时确认首次ChatGPT计划提示。登录只添加接入，保持原当前模型和默认。后台读取目录后，用F4选择实际提供的模型和思考档位；没有none的模型不出现关闭选项，未知档位保留服务默认。
 4. 新建测试会话，提问“请读取src/main.rs，解释程序入口并给出行号”，检查工具活动、真实文件结果和最终回答。再追问一次，退出重开后通过`/sessions`恢复该会话继续问；不应重新执行旧工具或丢掉上下文。
 5. 用同一模型切换有效思考档位继续；切换账号或不兼容模型时须显式新会话，不能丢原状态续问。空闲后在`/configure`断开，原记录和默认仍保留，下一请求应要求登录。重新登录同一注册后可恢复；Manage usage打开ChatGPT共享额度设置。
-6. 若要验证压缩，独立启动增加`--debug-compact`，提出需要多次读取文件的任务，观察摘要后继续和重开后的上下文。摘要建立新的模型上下文；远端压缩本轮未实现。真实共享额度到限无需人为制造，若出现，应得到Manage usage提示。
+6. 若要验证压缩，独立启动增加`--debug-compact`，提出需要多次读取文件的任务，观察摘要后继续和重开后的上下文。摘要建立新的模型上下文；远端压缩仍延期。真实共享额度到限无需人为制造，若出现，应得到Manage usage提示。
 
 账号保护目录为`<配置文件>.siwc/`，令牌不进入配置、研究Thread或模型缓存。离线回归入口：`cargo test --offline --lib siwc`、`cargo test --offline --bin codebase-agent siwc`及`cargo test --offline --test responses_state`。这些测试采用虚构账号、真实本地HTTP/SSE、loopback和系统保护存储，不代表真实账号与网络体验已验收。
 
@@ -39,9 +39,9 @@
 
 1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。
 2. 保存后后台读取实际`/models`，再用F4选择本账号提供的文本函数工具模型。新profile默认Responses/Off；GPT-5.4、GPT-4.1及已核对快照有精确官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
-3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。原Chat思考历史不能交给此接入丢状态续问，须明确新会话。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；本轮实现只运行离线替身，未验证真实key。
+3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](capabilities/model-services.md)。
 
-OpenAI接入复用第三方Rust SDK genai 0.6.5；[官方SDK列表](https://developers.openai.com/api/docs/libraries)没有官方Rust SDK。首轮不提供Responses思考；GPT-5.4显式发送`reasoning.effort=none`，精确GPT-4.1无思考模型省略该参数。其他ID不保证接受none；服务器拒绝或返回未支持状态时明确失败，不切换协议或偷偷启用默认思考。初始输出8192为客户端预算，不冒充服务默认。模型与容量依据见[GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)；工具协议依据见[Responses迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
+OpenAI接入由工程的固定接入 HTTP/SSE 适配器承接，genai 0.6.5 仅保留共享转换类型；[官方SDK列表](https://developers.openai.com/api/docs/libraries)没有官方Rust SDK。首轮不提供Responses思考；GPT-5.4显式发送`reasoning.effort=none`，精确GPT-4.1无思考模型省略该参数。其他ID不保证接受none；服务器拒绝或返回未支持状态时明确失败，不切换协议或偷偷启用默认思考。初始输出8192为客户端预算，不冒充服务默认。模型与容量依据见[GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)；工具协议依据见[Responses迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
 
 离线入口：`cargo test --offline --lib openai_sdk`、`cargo test --offline --bin codebase-agent openai`。这些验证正式SDK请求、真实本地只读工具闭环、原子拒绝未知/不透明响应、完整助手伴随文本、持久恢复、usage、压缩实例、目录预算保护及密钥表单，不需要真实密钥。
 
@@ -159,7 +159,7 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 先检查同一Thread的SIWC/GPT→DeepSeek Chat→SIWC/GPT，再覆盖Custom与固定SDK：旧用户/助手内容、过程文字、可读思考及工具结果应继续可用；切换不执行旧工具、不新增摘要、不改写原始记录。切回兼容账号/端点/模型可复用旧原生状态；关闭并重启后目标请求应等价。不同scope、重复供应商调用编号、混合原生/普通批次需分别覆盖。
 
-离线测试入口包含`history_projection`、`responses_state`、`reasoning_history_switches`、`native_history_projection_admission`及`switched_chat_compaction`，覆盖请求内容、编号配对、坏历史拒绝、容量与new_context checkpoint。新增测试源码不等于运行通过；执行状态只看STATUS。
+离线测试入口包含`history_projection`、`responses_state`、`reasoning_history_switches`、`native_history_projection_admission`及`switched_chat_compaction`，覆盖请求内容、编号配对、坏历史拒绝、容量与new_context checkpoint。对应离线回归已通过；证据和真实端点限制见[模型能力](capabilities/model-services.md)，后续执行范围仍由[STATUS](STATUS.md)决定。
 
 真实端点专项核对DeepSeek缺失思考时的请求空字段、异源可读思考的接受情况，以及SIWC混合原生/可移植工具历史；HTTP失败应保留所选模型并报告该请求失败，不自动改为其他服务。容量阈值触发压缩时，含原生历史使用明确new_context checkpoint，旧日志保留密文；纯Chat历史保持旧checkpoint语义。人工测试不要把正文、思考或凭据加入诊断输出。
 

@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-15（公共Responses核心第2项：15项核心及1项公开面文档回归通过；完整workspace离线回归通过/6忽略；workspace严格库、协议库全目标Clippy和构建通过。Custom矛盾成功包的失败细节回归已先红后绿。此前用户已确认SIWC接入验证通过，本轮未调用真实模型）
+- **last_verified**: 2026-10-16（`b447533`：模型定向 73/73，全库 652 通过 / 0 失败 / 7 忽略；DeepSeek/MiMo 真实探针范围及未验证项见下文，历史结果见归档）
 
 ## Current Rules
 
@@ -16,7 +16,7 @@
 
 共享 Chat 聚合器将可选工具增量字段的 null 视为未更新，保留首片身份并继续拼接参数；最终身份、类型、JSON 与重复 ID 准入保持严格。`chat_wire::tests::nullable_tool_deltas_preserve_interleaved_calls_and_arguments`、`nullable_tool_deltas_do_not_relax_invalid_or_incomplete_batch_admission` 覆盖 Custom/SdkStrict 的合法交错和非法批次；`production::tests::fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta` 经 HTTP 流覆盖 DeepSeek、MiMo API、MiMo Token Plan。修复前已用新测试复现、修复后通过；模型定向 73/73，全库 652 passed / 0 failed / 7 ignored。
 
-2026-10-16 真实最小探针：关闭思考时 deepseek-flash、mimo-v2.6-flash（Token Plan）均接受一个工具调用，未执行工具、未发送仓库内容；输出仅为结果类别。MiMo 普通 API 与 Custom 未做本轮真实服务调用，仅有共享路径离线回归。Responses 与 SIWC 不经过该 Chat 拒绝分支，不将此修复推广为其他协议的兼容性保证。
+2026-10-16 真实最小探针：关闭思考时 deepseek-flash、mimo-v2.6-flash（Token Plan）均接受一个工具调用，未执行工具、未发送仓库内容；输出仅为结果类别。MiMo 默认思考的额外探针超出 120 秒观察预算，未获得验证结论。MiMo 普通 API 与 Custom 未做本轮真实服务调用，仅有共享路径离线回归。Responses 与 SIWC 不经过该 Chat 拒绝分支，不将此修复推广为其他协议的兼容性保证。
 
 ### MS-001: 启动配置决定服务和模型
 
@@ -40,7 +40,7 @@ F4与模型命令进入同一工作选择器，Provider配置与选择分离，�
 
 ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见模型服务契约。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
 
-本轮固定接入流式改动仅完成源码与静态检查，未编译、运行测试或真实服务验收。新增待执行证据为production::tests的fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta、fixed_provider_stream_rejects_partial_or_contradictory_facts和fixed_provider_request_fields_preserve_frozen_sdk_policy；既有测试证据不能视为本轮已通过。
+固定接入流式回归已运行通过：`production::tests` 的 `fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta`、`fixed_provider_stream_rejects_partial_or_contradictory_facts` 和 `fixed_provider_request_fields_preserve_frozen_sdk_policy`。离线协议验证不代替所有真实服务验收。
 
 SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采样统一单次原始SSE，Chat严格聚合每条delta的全部调用并校验成功终态与完整批次；OpenAI复用ResponsesOff Session。genai保留共享转换类型，不再执行生产请求。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
 
@@ -52,7 +52,7 @@ SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采�
 
 **Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_selector.rs::tests` — 版本化模型/思考选择、取消保持旧选择、详情列宽省略；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
-历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_rejection_keeps_typed_reason_and_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`等新增回归仅编写与静态检查，未运行。历史投影及验证边界见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
+历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_projection_admission_keeps_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`已在最新离线回归通过。历史投影及验证边界见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
 
 ### MS-006: Custom草稿连接验证
 

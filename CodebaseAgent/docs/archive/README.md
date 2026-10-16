@@ -4,6 +4,8 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [日志、界面反馈与 Chat 修复交付](2026-10-16-diagnostics-ui-and-chat-closure.md) | 四次已推送提交、阶段验证与真实探针限制；保留原 STATUS 记录，不代表用户验收 |
+| [日志 L0–L5 原实施计划](logging-implementation-plan.md) | 已完成路线与原候选选型，当前参数归日志契约 |
 | [2026-10-16 模型续接与会话体验收束](2026-10-16-conversation-and-model-closure.md) | 用户验收、近期提交、从STATUS及能力文档迁出的过程记录；新增回归未运行与较早离线结果分别保留 |
 | [2026-10-10 模型接入验收与历史证据](2026-10-10-model-access-closure.md) | 从STATUS和操作说明迁出的原阶段记录、真实短样本及验证限制；只用于追溯，未完成候选的启动条件仍归当前STATUS |
 | [2026-10-08 DeepSeek专项适配退役](2026-10-08-deepseek-provider-retired.md) | 保留旧专项适配能力记录；当前接入统一归模型服务能力 |

@@ -2,7 +2,7 @@
 
 ## 入口与责任
 
-业务 CLI 默认初始化本地日志；`--log-filter` 命令前缀及 `CODEBASE_AGENT_LOG` 控制本次进程过滤，`logs` 只读查询最近完成运行的健康摘要。操作见[日志使用](../LOGGING.md)，稳定边界见[日志契约](../LOGGING_CONTRACT.md)。本能力独立于左下角反馈。
+业务 CLI 默认初始化本地日志；`--log-filter` 命令前缀及 `CODEBASE_AGENT_LOG` 控制本次进程过滤，`logs` 只读查询最近完成运行的健康摘要。操作见[日志使用](../LOGGING.md)，稳定边界见[日志契约](../LOGGING_CONTRACT.md)。本能力独立于界面反馈。
 
 `LocalDataRoot` 统一平台根和默认布局，配置/会话/日志由组合入口注入；显式配置、其 sidecar 和 SIWC 身份位置保持兼容，不迁移旧数据。
 
@@ -32,4 +32,4 @@
 - 默认路径解析在不同平台采用注入环境单测；本轮实际进程、锁和存储验证在 Windows，其他平台仍需当地运行验证。
 - 修改日志字段需同时检查允许列表、数据源和核心集成敏感标记；修改路径需回归显式配置/SIWC身份/仓库只读；修改异步装配需回归旧任务迟到关联。
 
-技术验证与本轮全库结果记录在 STATUS；本能力文件不表示用户已经验收。
+日志 24 项、数据根 3 项及相关 CLI/核心集成已验证；最新全库回归 652 通过、0 失败、7 忽略。分阶段证据与本地输出限制见[交付记录](../archive/2026-10-16-diagnostics-ui-and-chat-closure.md)。复跑入口为 `cargo test --lib logging::`、`cargo test --test logging_cli --test core_logging`；本能力文件不表示用户已经验收。
