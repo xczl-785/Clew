@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `implemented / observability / awaiting experience feedback` |
-| Active | 全体系日志渐进计划；已选择先推进日志，左下角文本保持独立 |
-| Recommended action | L0–L5 实施及两次批次轻量复核已完成；按日志使用入口体验并反馈，不自动启动左下角专题 |
-| Truth sources | [日志契约](LOGGING_CONTRACT.md)、[日志使用](LOGGING.md)、[覆盖与证据](capabilities/local-diagnostics.md)、[架构](ARCHITECTURE.md) |
-| Open decision | 无本轮实现阻塞；旧 Responses 测试已按现有历史投影纠正，全库离线回归通过 |
+| State | `implemented / scoped UI feedback / awaiting experience feedback` |
+| Active | 彻底移除左下角通用文本；必要反馈回归对应功能 |
+| Recommended action | U1–U3 已完成并通过回归；用户体验后按具体提示问题单独微调 |
+| Truth sources | [界面契约](INTERFACE_CONTRACT.md)、[界面能力](capabilities/cli-views.md)、[架构](ARCHITECTURE.md) |
+| Open decision | 无实现阻塞；用户确认按归属调整，后续通过体验单独微调提示 |
 
 ## Active
+
+2026-10-16：用户明确要求彻底移除左下角文本，而非保留通用操作回执区。U1–U3 已实施：运行反馈归现有过程区；会话重命名、删除、读取和恢复反馈归会话弹窗；配置详情归配置管理、文件页和 F3，发送阻断与输入错误归输入区域；成功结果由模型显示和会话列表变化体现。右侧模型保留，运行中选模限制贴该入口显示，不新增模态或改变 Esc 即时取消语义。不新增全局消息中心，日志保持独立。
+
+按 U1/U2 完成后一次轻量复核推进；指出并修正换模型成功后的过期输入错误、长错误全文入口。U3 移除 status/initial_status、文案前缀控制与左侧绘制；F3直接读取 RunActivity，长输入提示可进入 F3 完整阅读，会话读取错误与操作告警合并保留。新增 scoped_feedback_* 11/11；最终 TUI **194 passed / 0 failed / 4 ignored**；全工作区 `cargo test --workspace --no-fail-fast` **650 passed / 0 failed / 7 ignored**，退出码 0。本地输出 `target/ui-feedback-final-tui.txt`、`target/ui-feedback-workspace-tests.txt`。已执行 cargo fmt 并撤除无关格式变化，diff --check 通过。未调用真实模型，真实终端体验待用户反馈；用户随后要求提交并推送本轮修改；第二轮模型请求协议失败另行排查，查明原因后先说明，不直接修复。
 
 2026-10-16：用户授权 subagent 实施，每 2–3 个切片由主代理轻量复核一次。已按 L0–L2、L3–L5 两批完成实施与复核，未宣称用户已验收。第一批指出短暂多进程锁竞争不应永久停用日志或触发磁盘失败退避，已改为有界重试并验证；第二批指出 WARN/ERROR 过滤不应丢弃身份 span，已将安全身份采集与事件级别过滤分开并验证。
 
@@ -40,14 +44,6 @@
 ### 远端原生压缩（Deferred）
 
 用户选择延期，当前接入不探测或依赖`compaction_trigger`、`/responses/compact`及原生压缩窗口。启动条件为用户明确选择该扩展，或本地摘要在真实长任务暴露值得处理的质量/容量问题且所选提供商已有可核验通道依据；届时独立定义原生replacement窗口、checkpoint与恢复，不要求DeepSeek/MiMo等具备同一能力。
-
-### 左下角文本显示链路与信息去向（Deferred）
-
-前因：用户验证模型切换错误反馈后，要求后续梳理左下角文本显示链路，并划分各类信息各自的去处。本轮只记录，未将具体覆盖、丢失或显示问题认定为已复现缺陷。
-
-启动后从实际界面位置追踪文本的产生方、传递路径、状态所有者、更新时机、覆盖优先级、清除与恢复时机，整理模型选择、配置操作、运行状态、错误/恢复反馈及临时操作提示等实际来源。再根据内容用途明确哪些应留在左下角，哪些属于对话、活动详情、弹窗或诊断入口；具体归属待盘点后决定，不先规定统一搬迁或增加信息区域。
-
-验收需覆盖正常提示、错误提示、连续操作覆盖、模型/会话切换和恢复后的残留文本，确保信息与当前状态一致且重要反馈可找到。启动条件为用户明确安排本专题；不与其他已关闭专题绑定启动。
 
 ### 新增修改类工具时补齐活动界面（Deferred）
 

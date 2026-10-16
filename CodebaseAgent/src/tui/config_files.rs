@@ -123,7 +123,9 @@ impl Files {
                 "{}\n\n唯一配置文件：\n{}\n\n{}\n{}\n\no打开系统编辑器（保存后r重载）\nr重新加载 · b恢复备份\nn明确新建空配置 · Esc返回\n↑↓/PgUp/PgDn滚动",
                 self.status,
                 view.path.display(),
-                view.file_error.as_deref().unwrap_or("文件结构已接受"),
+                super::model_management::configuration_details(view)
+                    .as_deref()
+                    .unwrap_or("文件结构已接受"),
                 view.write_error
                     .as_deref()
                     .unwrap_or("应用可写；绑定仓库写入禁止")

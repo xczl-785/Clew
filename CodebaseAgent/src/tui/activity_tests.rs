@@ -341,7 +341,7 @@ async fn export_conversation_experience_renderings() {
                 );
                 state.finish_turn(agent.run_turn("question").await);
                 assert!(!state.running);
-                assert!(!state.status.contains("running"));
+                assert!(state.activity.terminal());
             }
         }
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

@@ -134,7 +134,6 @@ pub struct TuiMetadata {
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
     pub initial_question: Option<String>,
-    pub initial_status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +158,10 @@ pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
     session_list_view: Option<SavedSessionList>,
+    submission_error: Option<String>,
+    model_selection_error: Option<String>,
+    session_feedback: Option<String>,
+    switched_session_popup: Option<SessionPopup>,
     selection_failure: Option<(
         crate::model_management::ModelChoice,
         crate::model_runtime::ModelSelectionError,
@@ -171,6 +174,24 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
+    pub fn submission_failed(&mut self, question: String, error: String) {
+        self.restore_draft(question);
+        self.submission_error = Some(error);
+    }
+    pub fn model_selection_failed(&mut self, error: String) {
+        self.model_selection_error = Some(error);
+    }
+
+    pub fn session_operation_failed(&mut self, message: String) {
+        self.session_feedback = Some(message);
+    }
+    pub fn session_operation_finished(&mut self, warning: Option<String>) {
+        self.session_feedback = warning;
+    }
+    pub fn conversation_switched(&mut self) {
+        self.switched_session_popup = None;
+    }
+
     pub fn selection_failed(
         &mut self,
         choice: crate::model_management::ModelChoice,
@@ -403,6 +424,7 @@ where
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::SwitchConversation(path) => {
+                preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
@@ -434,7 +456,7 @@ where
                     controller.poll();
                     if let Err(error) = controller.can_submit() {
                         state.input = question.into();
-                        state.status = error;
+                        state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
                 }
@@ -600,6 +622,7 @@ async fn run_blank_loop(
                 return Ok(TuiOutcome::StartConversation(question));
             }
             UiAction::SwitchConversation(path) => {
+                preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
@@ -652,39 +675,21 @@ fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContex
         return;
     };
     let mut controller = controller.lock().unwrap();
-    let changed = poll && controller.poll();
+    if poll {
+        controller.poll();
+    }
     let view = controller.view();
     state.model_identity = view
         .current_identity
         .clone()
         .unwrap_or_else(|| "未选择模型".to_owned());
     state.model_presentation = view.current_presentation.clone();
-    state.configuration_notice = if let Some(error) = &view.session_error {
-        Some(format!("恢复失败：{error}"))
-    } else if view.current_invalid {
-        Some("当前模型配置已移除；本轮不变，下一问题需F4选择/修复".to_owned())
-    } else if let Some(error) = &view.file_error {
-        Some(format!("配置文件未接受；旧设置保留：{error}"))
-    } else if view
-        .rows
-        .iter()
-        .any(|row| row.current && row.pending_update)
-    {
-        Some(
-            if state.running {
-                "配置更新待应用；本轮全部Step保持原快照，空闲后F4确认"
-            } else {
-                "配置更新待应用；F4选择当前模型并确认"
-            }
-            .to_owned(),
-        )
-    } else if view.restart_required {
-        Some("工具调度设置已修改，需重启生效；当前执行域保持".to_owned())
-    } else if changed && state.running {
-        Some("配置列表已更新；本轮保持原快照".to_owned())
-    } else {
-        view.memory_notice.clone()
-    };
+    state.submission_blocked = controller.can_submit().err().or_else(|| {
+        view.session_error
+            .as_ref()
+            .map(|error| format!("会话未就绪：{error}；/sessions 重新打开会话或 /new 新建"))
+    });
+    state.configuration_details = model_management::configuration_details(&view);
     if let Some(overlay) = state.management.as_mut() {
         overlay.refresh(view);
     }
@@ -731,21 +736,25 @@ fn rename_session(
             if let Some(popup) = &mut state.sessions {
                 popup.rename = None;
             }
-            state.status = if title.trim().is_empty() {
-                "已恢复默认标题"
-            } else {
-                "会话标题已保存"
+            if let Some(popup) = &mut state.sessions {
+                popup.feedback = None;
             }
-            .to_owned();
             refresh_sessions(state, Some(managed));
         }
-        Err(error) => state.status = format!("标题保存失败：{error:?}；Enter 重试，Esc 取消"),
+        Err(error) => {
+            if let Some(popup) = &mut state.sessions {
+                popup.feedback = Some(format!("标题保存失败：{error:?}；Enter 重试，Esc 取消"));
+                popup.feedback_scroll = 0;
+            }
+        }
     }
 }
 
 fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     let Some(managed) = managed else {
-        state.status = "conversation list is available in managed TUI mode".to_owned();
+        state.open_sessions(Vec::new());
+        state.sessions.as_mut().unwrap().list_error =
+            Some("会话列表仅在托管 TUI 中可用；Esc 返回".to_owned());
         return;
     };
     match managed.catalog.list() {
@@ -792,7 +801,14 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                 .collect();
             state.refresh_session_items(items);
         }
-        Err(error) => state.status = format!("会话列表读取失败：{error:?}"),
+        Err(error) => {
+            if state.sessions.is_none() {
+                state.open_sessions(Vec::new());
+            }
+            state.sessions.as_mut().unwrap().list_error = Some(format!(
+                "会话列表读取失败：{error:?}；Ctrl+L 重试，Esc 返回"
+            ));
+        }
     }
 }
 
@@ -952,6 +968,7 @@ struct ModelPopup {
     selected: usize,
     detail_scroll: u16,
     detail_max_scroll: u16,
+    error: Option<String>,
 }
 
 struct SessionRename {
@@ -968,6 +985,10 @@ struct SessionPopup {
     query: InputEditor,
     rename: Option<SessionRename>,
     filtered: Vec<usize>,
+    feedback: Option<String>,
+    list_error: Option<String>,
+    feedback_scroll: u16,
+    feedback_max_scroll: u16,
 }
 
 impl SessionPopup {
@@ -1288,6 +1309,44 @@ impl InputEditor {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ModelAccessNotice {
+    SwitchWhileRunning,
+    ConfigureWhileRunning,
+}
+impl ModelAccessNotice {
+    fn label(self, width: u16) -> String {
+        let (full, short) = match self {
+            Self::SwitchWhileRunning => ("运行中无法切换模型；Esc 取消后再试", "运行中不可切换"),
+            Self::ConfigureWhileRunning => {
+                ("运行中无法配置接入；结束或取消后再试", "运行中不可配置")
+            }
+        };
+        if full.width() <= usize::from(width) {
+            full.to_owned()
+        } else {
+            truncate_columns(short, width)
+        }
+    }
+}
+
+enum ComposerFeedback {
+    Submission(String),
+    UnknownCommand(String),
+    ExitWhileRunning,
+}
+impl ComposerFeedback {
+    fn text(&self) -> String {
+        match self {
+            Self::Submission(error) => format!("问题尚未发送：{error}"),
+            Self::UnknownCommand(command) => format!("未知命令：{command}；输入 / 查看命令"),
+            Self::ExitWhileRunning => {
+                "任务运行中；Esc 取消后可正常退出，Ctrl+C 立即退出".to_owned()
+            }
+        }
+    }
+}
+
 struct TuiState {
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
@@ -1301,6 +1360,9 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
+    input_feedback: Option<ComposerFeedback>,
+    submission_blocked: Option<String>,
+    model_access_notice: Option<ModelAccessNotice>,
     conversation: Conversation,
     active_answer: Option<usize>,
     content_scope: Option<codebase_agent::ContentScope>,
@@ -1317,8 +1379,7 @@ struct TuiState {
     conversation_scroll: ScrollViewport,
     detail_scroll: ScrollViewport,
     regions: TuiRegions,
-    status: String,
-    configuration_notice: Option<String>,
+    configuration_details: Option<String>,
     sessions: Option<SessionPopup>,
     has_conversation_history: bool,
     managed_commands: bool,
@@ -1390,8 +1451,7 @@ impl TuiState {
             state.model_presentation = fresh.model_presentation;
             state.model_profiles = fresh.model_profiles;
             state.context_gauge = fresh.context_gauge;
-            state.status = fresh.status;
-            state.configuration_notice = fresh.configuration_notice;
+            state.configuration_details = fresh.configuration_details;
             state.running = false;
             state.activity = RunActivity::default();
             state.active_answer = None;
@@ -1405,7 +1465,12 @@ impl TuiState {
                 }
             } else {
                 state.management = None;
+                if preferences.model_selection_error.is_none() {
+                    state.input_feedback = None;
+                    state.submission_blocked = None;
+                }
             }
+            state.model_access_notice = None;
             state.sessions = None;
             state.scroll_drag = None;
         }
@@ -1414,9 +1479,16 @@ impl TuiState {
                 SavedSessionList::Conversation(previous) => {
                     let fresh = state;
                     state = *previous;
-                    state.session_id = fresh.session_id;
-                    state.status = fresh.status;
-                    state.context_gauge = fresh.context_gauge;
+                    if fresh.session_id == "not-started" {
+                        let popup = state.sessions.take();
+                        let draft = state.input;
+                        state = fresh;
+                        state.sessions = popup;
+                        state.input = draft;
+                    } else {
+                        state.session_id = fresh.session_id;
+                        state.context_gauge = fresh.context_gauge;
+                    }
                 }
                 SavedSessionList::Blank(popup) => state.sessions = Some(popup),
             }
@@ -1424,6 +1496,23 @@ impl TuiState {
                 popup.delete_armed = false;
             }
             state.scroll_drag = None;
+        }
+        if let Some(error) = preferences.submission_error.take() {
+            state.input_feedback = Some(ComposerFeedback::Submission(error));
+        }
+        if let Some(error) = preferences.model_selection_error.take() {
+            state.open_model_popup(Some(error));
+        }
+        if let Some(popup) = preferences.switched_session_popup.take() {
+            state.sessions = Some(popup);
+        }
+        if let Some(message) = preferences.session_feedback.take() {
+            if state.sessions.is_none() {
+                state.open_sessions(Vec::new());
+            }
+            let popup = state.sessions.as_mut().unwrap();
+            popup.feedback = Some(message);
+            popup.feedback_scroll = 0;
         }
         state.observation_mode = preferences.observation_mode;
         state
@@ -1667,6 +1756,9 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
+            input_feedback: None,
+            submission_blocked: None,
+            model_access_notice: None,
             conversation,
             active_answer: None,
             content_scope: None,
@@ -1683,10 +1775,7 @@ impl TuiState {
             conversation_scroll: ScrollViewport::new_following_tail(),
             detail_scroll: ScrollViewport::new_following_tail(),
             regions: TuiRegions::default(),
-            status: metadata
-                .initial_status
-                .unwrap_or_else(|| "ready".to_owned()),
-            configuration_notice: None,
+            configuration_details: None,
             sessions: None,
             has_conversation_history,
             managed_commands: false,
@@ -1786,8 +1875,13 @@ impl TuiState {
             }
             return UiAction::Continue;
         }
-        if key.code == KeyCode::F(3) && self.observation_visible() {
-            self.metadata_expanded = !self.metadata_expanded;
+        if key.code == KeyCode::F(3) {
+            if !self.observation_visible() {
+                self.observation_mode = ObservationMode::Open;
+                self.metadata_expanded = true;
+            } else {
+                self.metadata_expanded = !self.metadata_expanded;
+            }
             self.metadata_scroll.jump_to_start();
             self.update_regions();
             if self.metadata_region.height > 0 {
@@ -1816,7 +1910,7 @@ impl TuiState {
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             if self.running {
-                self.status = "turn running; normal exit is available when it finishes".to_owned();
+                self.input_feedback = Some(ComposerFeedback::ExitWhileRunning);
                 return UiAction::Continue;
             }
             return UiAction::Exit;
@@ -1905,6 +1999,7 @@ impl TuiState {
                         UiAction::Continue
                     } else {
                         self.input.clear();
+                        self.input_feedback = None;
                         self.slash_selection = 0;
                         self.slash_completion_hidden = false;
                         if multiline {
@@ -1918,7 +2013,8 @@ impl TuiState {
                             "/models" => self.open_models(),
                             "/configure" if self.managed_commands => {
                                 if self.running {
-                                    self.status = "运行中无法配置接入；结束或取消后再试".to_owned();
+                                    self.model_access_notice =
+                                        Some(ModelAccessNotice::ConfigureWhileRunning);
                                     UiAction::Continue
                                 } else {
                                     UiAction::OpenConfiguration
@@ -1939,7 +2035,10 @@ impl TuiState {
                                 }
                             }
                             command if self.managed_commands && command.starts_with('/') => {
-                                self.status = format!("unknown local command: {command}");
+                                self.input = question.clone().into();
+                                self.slash_completion_hidden = true;
+                                self.input_feedback =
+                                    Some(ComposerFeedback::UnknownCommand(command.to_owned()));
                                 UiAction::Continue
                             }
                             _ => UiAction::Submit(question),
@@ -2073,7 +2172,7 @@ impl TuiState {
                         .query
                         .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
                     popup.filter(None, 0);
-                    self.status = "ready".to_owned();
+                    popup.feedback = None;
                 }
                 UiAction::Continue
             }
@@ -2146,7 +2245,7 @@ impl TuiState {
                         let index = popup.offset + usize::from(mouse.row - popup.area.y) / 2;
                         if index < popup.filtered.len() {
                             popup.selected = index;
-                            self.status = "ready".to_owned();
+                            popup.feedback = None;
                         }
                     }
                 }
@@ -2336,7 +2435,8 @@ impl TuiState {
             popup.selected = (popup.selected + 1).min(popup.filtered.len() - 1);
         }
         popup.delete_armed = false;
-        self.status = "ready".to_owned();
+        popup.feedback = None;
+        popup.feedback_scroll = 0;
     }
 
     fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
@@ -2358,28 +2458,36 @@ impl TuiState {
     }
 
     fn reset_slash_completion(&mut self) {
+        self.input_feedback = None;
         self.slash_selection = 0;
         self.slash_completion_hidden = false;
     }
 
+    fn open_model_popup(&mut self, error: Option<String>) {
+        self.sessions = None;
+        self.models = Some(ModelPopup {
+            selected: self
+                .model_profiles
+                .iter()
+                .position(|item| item.current)
+                .unwrap_or(0),
+            detail_scroll: 0,
+            detail_max_scroll: 0,
+            error,
+        });
+    }
+
     fn open_models(&mut self) -> UiAction {
         if self.running {
-            self.status = "运行中无法切换模型；Esc 取消后再试".to_owned();
+            self.model_access_notice = Some(ModelAccessNotice::SwitchWhileRunning);
         } else if !self.managed_commands {
-            self.status = "模型选择仅支持托管 TUI；使用 --profile 启动指定模型".to_owned();
+            self.open_model_popup(Some(
+                "模型选择仅支持托管 TUI；使用 --profile 启动指定模型".to_owned(),
+            ));
         } else if self.management_available {
             return UiAction::OpenManagement;
         } else {
-            self.sessions = None;
-            self.models = Some(ModelPopup {
-                selected: self
-                    .model_profiles
-                    .iter()
-                    .position(|item| item.current)
-                    .unwrap_or(0),
-                detail_scroll: 0,
-                detail_max_scroll: 0,
-            });
+            self.open_model_popup(None);
         }
         UiAction::Continue
     }
@@ -2387,17 +2495,19 @@ impl TuiState {
     fn handle_model_key(&mut self, key: KeyEvent) -> UiAction {
         if self.running {
             self.models = None;
-            self.status = "运行中无法切换模型；Esc 取消后再试".to_owned();
+            self.model_access_notice = Some(ModelAccessNotice::SwitchWhileRunning);
             return UiAction::Continue;
         }
         let popup = self.models.as_mut().unwrap();
         match key.code {
             KeyCode::Esc => self.models = None,
-            KeyCode::Up => {
+            KeyCode::Up if self.managed_commands => {
+                popup.error = None;
                 popup.selected = popup.selected.saturating_sub(1);
                 popup.detail_scroll = 0;
             }
-            KeyCode::Down => {
+            KeyCode::Down if self.managed_commands => {
+                popup.error = None;
                 popup.selected =
                     (popup.selected + 1).min(self.model_profiles.len().saturating_sub(1));
                 popup.detail_scroll = 0;
@@ -2409,12 +2519,12 @@ impl TuiState {
                     .saturating_add(1)
                     .min(popup.detail_max_scroll)
             }
-            KeyCode::Enter => {
+            KeyCode::Enter if self.managed_commands => {
                 if let Some(item) = self.model_profiles.get(popup.selected) {
                     if item.current {
                         self.models = None;
                     } else if let Some(reason) = &item.unavailable_reason {
-                        self.status = format!("模型不可用：{reason}");
+                        popup.error = Some(format!("模型不可用：{reason}"));
                     } else {
                         return UiAction::SwitchModel(item.profile_name.clone());
                     }
@@ -2430,6 +2540,10 @@ impl TuiState {
         self.sessions = Some(SessionPopup {
             selected: items.iter().position(|item| item.current).unwrap_or(0),
             filtered: (0..items.len()).collect(),
+            feedback: None,
+            list_error: None,
+            feedback_scroll: 0,
+            feedback_max_scroll: 0,
             items,
             query: InputEditor::default(),
             rename: None,
@@ -2444,6 +2558,7 @@ impl TuiState {
             let path = popup.selected_item().map(|item| item.path.clone());
             let selected = popup.selected;
             popup.items = items;
+            popup.list_error = None;
             popup.delete_armed = false;
             popup.filter(path.as_deref(), selected);
         } else {
@@ -2453,11 +2568,29 @@ impl TuiState {
 
     fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
         let popup = self.sessions.as_mut().expect("session popup is open");
+        if key.code == KeyCode::PageUp {
+            popup.feedback_scroll = popup.feedback_scroll.saturating_sub(1);
+            return UiAction::Continue;
+        }
+        if key.code == KeyCode::PageDown {
+            popup.feedback_scroll = popup
+                .feedback_scroll
+                .saturating_add(1)
+                .min(popup.feedback_max_scroll);
+            return UiAction::Continue;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('l')
+            && popup.rename.is_none()
+            && !popup.delete_armed
+        {
+            return UiAction::OpenSessions;
+        }
         if let Some(rename) = &mut popup.rename {
             match key.code {
                 KeyCode::Esc => {
                     popup.rename = None;
-                    self.status = "已取消重命名".to_owned();
+                    popup.feedback = None;
                 }
                 KeyCode::Enter => {
                     return UiAction::RenameConversation {
@@ -2493,7 +2626,7 @@ impl TuiState {
                     path: item.path.clone(),
                     editor: item.label.clone().into(),
                 });
-                self.status = "编辑标题；Enter 保存，清空后保存恢复默认标题，Esc 取消".to_owned();
+                popup.feedback = None;
             }
             return UiAction::Continue;
         }
@@ -2507,14 +2640,14 @@ impl TuiState {
                 return UiAction::Continue;
             };
             if item.current && self.running {
-                self.status = "此会话仍在运行，结束后才能删除".to_owned();
+                popup.feedback = Some("此会话仍在运行，结束后才能删除".to_owned());
                 popup.delete_armed = false;
             } else if popup.delete_armed {
                 let path = item.path.clone();
                 popup.delete_armed = false;
                 return UiAction::DeleteConversation(path);
             } else {
-                self.status = format!("删除 {}？不可恢复。再按 Ctrl+D 确认，Esc 取消", item.label);
+                popup.feedback = None;
                 popup.delete_armed = true;
             }
             return UiAction::Continue;
@@ -2522,16 +2655,15 @@ impl TuiState {
         match key.code {
             KeyCode::Esc if popup.delete_armed => {
                 popup.delete_armed = false;
-                self.status = "delete cancelled".to_owned();
+                popup.feedback = None;
             }
             KeyCode::Esc if !popup.query.text.is_empty() => {
                 popup.query.clear();
                 popup.filter(None, 0);
-                self.status = "ready".to_owned();
+                popup.feedback = None;
             }
             KeyCode::Esc => {
                 self.sessions = None;
-                self.status = "ready".to_owned();
             }
             KeyCode::Up => self.move_session_selection(-1),
             KeyCode::Down => self.move_session_selection(1),
@@ -2540,10 +2672,9 @@ impl TuiState {
                     return UiAction::Continue;
                 };
                 if item.current {
-                    self.status = "that conversation is already active".to_owned();
                     self.sessions = None;
                 } else if !item.available {
-                    self.status = "此会话无法恢复，仍可删除".to_owned();
+                    popup.feedback = Some("此会话无法恢复，仍可删除".to_owned());
                 } else {
                     return UiAction::SwitchConversation(item.path.clone());
                 }
@@ -2555,7 +2686,7 @@ impl TuiState {
             {
                 popup.query.insert(&ch.to_string());
                 popup.filter(None, 0);
-                self.status = "ready".to_owned();
+                popup.feedback = None;
             }
             KeyCode::Backspace
             | KeyCode::Delete
@@ -2568,7 +2699,7 @@ impl TuiState {
                 if popup.query.text != before {
                     popup.filter(None, 0);
                 }
-                self.status = "ready".to_owned();
+                popup.feedback = None;
             }
             _ => {}
         }
@@ -2664,6 +2795,8 @@ impl TuiState {
     }
 
     fn begin_turn(&mut self, question: String) {
+        self.input_feedback = None;
+        self.model_access_notice = None;
         self.has_conversation_history = true;
         self.active_answer = None;
         self.content_scope = None;
@@ -2683,10 +2816,16 @@ impl TuiState {
                 .push_activity(ActivityGroup::new(self.session_id.clone(), None)),
         );
         self.running = true;
-        self.status = "running".to_owned();
     }
 
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
+        self.model_access_notice = None;
+        if matches!(
+            self.input_feedback,
+            Some(ComposerFeedback::ExitWhileRunning)
+        ) {
+            self.input_feedback = None;
+        }
         if let Some(id) = self.active_group {
             let reading = !self.conversation_scroll.follow_tail || self.focus == Focus::Activity;
             let outcome = match &result {
@@ -2729,12 +2868,10 @@ impl TuiState {
                         DeliveryState::Delivered,
                     );
                 }
-                self.status = "completed; enter another question".to_owned();
             }
             Err(TurnError::Cancelled) => {
                 self.activity.finish(RunPhase::Cancelled);
                 self.conversation.push("System\nturn cancelled".to_owned());
-                self.status = "cancelled; enter another question".to_owned();
             }
             Err(error) => {
                 self.activity.finish(RunPhase::Failed);
@@ -2742,7 +2879,6 @@ impl TuiState {
                     "Error\n{}",
                     user_error_with_context(&error, self.access_context)
                 ));
-                self.status = "failed; enter another question or inspect the timeline".to_owned();
             }
         }
         self.running = false;
@@ -2787,36 +2923,6 @@ impl TuiState {
             self.activity.cancellation_requested = true;
             if let Some(id) = self.active_group {
                 self.conversation.group_mut(id);
-            }
-        }
-    }
-
-    fn shows_activity(&self) -> bool {
-        !matches!(self.activity.phase, RunPhase::Idle)
-            && (self.running
-                || self.status.starts_with("completed;")
-                || self.status.starts_with("cancelled;")
-                || self.status.starts_with("failed;"))
-    }
-
-    fn activity_label(&self) -> String {
-        if self.shows_activity() {
-            self.activity.summary().to_owned()
-        } else {
-            match self.status.as_str() {
-                "ready" => "就绪".to_owned(),
-                "completed; enter another question" => "已完成 · 可继续提问".to_owned(),
-                "cancelled; enter another question" => "已取消 · 可继续提问".to_owned(),
-                "failed; enter another question or inspect the timeline" => {
-                    "失败 · 可查看观察记录".to_owned()
-                }
-                "delete cancelled" => "已取消删除".to_owned(),
-                "that conversation is already active" => "已在当前会话".to_owned(),
-                "cannot delete the active conversation" => "当前会话不能删除".to_owned(),
-                "press d again to confirm deletion; Esc cancels" => {
-                    "再按 d 确认删除 · Esc 取消".to_owned()
-                }
-                _ => self.status.clone(),
             }
         }
     }
@@ -3230,17 +3336,21 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     .min(usize::from(
         frame.area().height.saturating_sub(6 + help_lines).max(1),
     )) as u16;
+    let feedback_height = composer_feedback_lines(state, frame.area().width.saturating_sub(6))
+        .len()
+        .min(4)
+        .min(frame.area().height.saturating_sub(8) as usize) as u16;
     let sections = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
-        Constraint::Length(input_lines + 2),
+        Constraint::Length(1 + u16::from(state.model_access_notice.is_some())),
+        Constraint::Length(input_lines + 2 + feedback_height),
         Constraint::Length(help_lines),
     ])
     .split(frame.area());
     draw_header(frame, sections[0], state);
     draw_body(frame, sections[1], state);
-    draw_status(frame, sections[2], state);
+    draw_model_summary(frame, sections[2], state);
     state.input_region = sections[3];
     draw_input(frame, sections[3], state);
     draw_help(frame, sections[4], state);
@@ -3327,6 +3437,10 @@ fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             )
         })
         .unwrap_or_else(|| "未配置模型".to_owned());
+    let detail = popup
+        .error
+        .as_ref()
+        .map_or(detail.clone(), |error| format!("{error}\n\n{detail}"));
     let detail_lines = wrap_conversation(&detail, rows[1].width);
     popup.detail_max_scroll = detail_lines
         .len()
@@ -3473,11 +3587,47 @@ fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         });
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let feedback = [popup.feedback.as_deref(), popup.list_error.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let feedback_lines = if feedback.is_empty() {
+        Vec::new()
+    } else {
+        wrap_conversation(&feedback, inner.width)
+    };
+    let feedback_height = (feedback_lines.len() as u16).min(inner.height.saturating_sub(3).min(4));
+    let feedback_area = Rect::new(
+        inner.x,
+        inner.bottom().saturating_sub(feedback_height),
+        inner.width,
+        feedback_height,
+    );
+    popup.feedback_max_scroll = feedback_lines
+        .len()
+        .saturating_sub(feedback_height as usize)
+        .min(u16::MAX as usize) as u16;
+    popup.feedback_scroll = popup.feedback_scroll.min(popup.feedback_max_scroll);
+    frame.render_widget(
+        Paragraph::new(feedback_lines.join("\n"))
+            .style(Style::default().fg(theme::ERROR))
+            .scroll((popup.feedback_scroll, 0)),
+        feedback_area,
+    );
+    if popup.feedback_max_scroll > 0 && inner.height > feedback_height {
+        frame.render_widget(
+            Paragraph::new("PgUp/PgDn 阅读提示").style(Style::default().fg(theme::MUTED)),
+            Rect::new(inner.x, feedback_area.y.saturating_sub(1), inner.width, 1),
+        );
+    }
     popup.area = Rect::new(
         inner.x,
         inner.y.saturating_add(2),
         inner.width,
-        inner.height.saturating_sub(2),
+        inner
+            .height
+            .saturating_sub(2 + feedback_height + u16::from(popup.feedback_max_scroll > 0)),
     );
     if inner.width == 0 || inner.height == 0 {
         return;
@@ -3677,16 +3827,13 @@ fn metadata_text(state: &TuiState) -> String {
         .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
     let guidance = context_guidance(state.context_gauge).unwrap_or("");
     format!(
-        "运行状态: {}\nRepository: {}\nModel: {}\n配置状态: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
-        if state.shows_activity() {
-            state.activity.label()
-        } else {
-            state.status.clone()
-        },
+        "运行状态: {}\n输入反馈: {}\nRepository: {}\nModel: {}\n配置状态: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
+        state.activity.label(),
+        composer_feedback_text(state).unwrap_or_else(|| "无".to_owned()),
         state.repository_root,
         state.model_identity,
         state
-            .configuration_notice
+            .configuration_details
             .as_deref()
             .unwrap_or("当前快照有效")
     )
@@ -3759,47 +3906,27 @@ fn compact_model_label(
     )
 }
 
-fn draw_status(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    if area.height >= 2
-        && let Some(notice) = &state.configuration_notice
-    {
+fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
+    let available = area.width.saturating_sub(4);
+    if let Some(notice) = state.model_access_notice {
+        let text = notice.label(available);
         frame.render_widget(
-            Paragraph::new(notice.as_str()).style(Style::default().fg(theme::WARNING)),
-            Rect::new(area.x + 2, area.y, area.width.saturating_sub(4), 1),
+            Paragraph::new(text)
+                .alignment(Alignment::Right)
+                .style(Style::default().fg(theme::WARNING)),
+            Rect::new(area.x + 2, area.y, available, 1),
         );
     }
-    let context_budget = area.width.saturating_sub(21);
-    let text_y = area.bottom().saturating_sub(1);
-    let color =
-        if matches!(state.activity.phase, RunPhase::Failed) || state.status.starts_with("failed") {
-            theme::ERROR
-        } else if state.activity.cancellation_requested
-            || matches!(state.activity.phase, RunPhase::Cancelled)
-            || (state.running && !state.activity.terminal())
-        {
-            theme::WARNING
-        } else {
-            theme::SUCCESS
-        };
-    let model = compact_model_label(
-        state.model_presentation.as_ref(),
-        context_budget.max(14).min(area.width.saturating_sub(4)),
-    );
-    let width =
-        (model.width() as u16).min(context_budget.max(14).min(area.width.saturating_sub(4)));
-    let left = area.width.saturating_sub(width + 5);
-    frame.render_widget(
-        Paragraph::new(if state.shows_activity() {
-            String::new()
-        } else {
-            state.activity_label()
-        })
-        .style(Style::default().fg(color)),
-        Rect::new(area.x + 2, text_y, left, 1),
-    );
+    let model = compact_model_label(state.model_presentation.as_ref(), available);
+    let width = (model.width() as u16).min(available);
     frame.render_widget(
         Paragraph::new(model).style(Style::default().fg(theme::MUTED)),
-        Rect::new(area.right().saturating_sub(width + 2), text_y, width, 1),
+        Rect::new(
+            area.right().saturating_sub(width + 2),
+            area.bottom().saturating_sub(1),
+            width,
+            1,
+        ),
     );
 }
 
@@ -4637,6 +4764,24 @@ fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
     wrapped
 }
 
+fn composer_feedback_text(state: &TuiState) -> Option<String> {
+    state
+        .input_feedback
+        .as_ref()
+        .map(ComposerFeedback::text)
+        .or_else(|| {
+            (!state.running)
+                .then(|| state.submission_blocked.clone())
+                .flatten()
+        })
+}
+
+fn composer_feedback_lines(state: &TuiState, width: u16) -> Vec<String> {
+    composer_feedback_text(state)
+        .map(|text| wrap_conversation(&text, width))
+        .unwrap_or_default()
+}
+
 fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
     frame.render_widget(
         Block::default().style(Style::default().bg(theme::COMPOSER)),
@@ -4648,7 +4793,30 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         ),
     );
     let width = area.width.saturating_sub(6);
-    let height = area.height.saturating_sub(2).max(1) as usize;
+    let mut feedback_lines = composer_feedback_lines(state, width);
+    let feedback_height = feedback_lines
+        .len()
+        .min(4)
+        .min(area.height.saturating_sub(3) as usize) as u16;
+    let feedback_area = Rect::new(
+        area.x + 4,
+        area.bottom().saturating_sub(feedback_height + 1),
+        width,
+        feedback_height,
+    );
+    if feedback_lines.len() > usize::from(feedback_height) && feedback_height > 0 {
+        feedback_lines.truncate(usize::from(feedback_height));
+        *feedback_lines.last_mut().unwrap() = if width >= 14 {
+            "… F3 查看完整提示".to_owned()
+        } else {
+            "… F3".to_owned()
+        };
+    }
+    frame.render_widget(
+        Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
+        feedback_area,
+    );
+    let height = area.height.saturating_sub(2 + feedback_height).max(1) as usize;
     let rows = state.input.rows(width as usize);
     let (cursor_row, cursor_column) = state.input.position(&rows);
     state.input.viewport_row = state.input.viewport_row.min(cursor_row);
@@ -5397,7 +5565,13 @@ mod tests {
         assert_eq!(state.input.text, "尚未发送的中文问题");
         state.running = true;
         assert!(matches!(state.open_models(), UiAction::Continue));
-        assert!(state.status.contains("运行中"));
+        assert!(
+            state
+                .model_access_notice
+                .unwrap()
+                .label(100)
+                .contains("运行中")
+        );
     }
 
     #[test]
@@ -5503,7 +5677,7 @@ mod tests {
     }
 
     #[test]
-    fn observation_and_status_labels_have_room_at_panel_edges() {
+    fn observation_panels_and_empty_left_footer_keep_their_spacing() {
         let mut state = state();
         let mut terminal = Terminal::new(TestBackend::new(150, 40)).unwrap();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -5518,7 +5692,7 @@ mod tests {
         }
         assert_eq!(buffer[(panel.x + 2, panel.bottom() - 3)].symbol(), "─");
         assert_eq!(buffer[(panel.x + 2, panel.bottom() - 2)].symbol(), "时");
-        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), "就");
+        assert_eq!(buffer[(2, state.input_region.y - 1)].symbol(), " ");
         assert_eq!(
             buffer[(2, state.input_region.y - 1)].bg,
             super::theme::BACKGROUND
@@ -5593,7 +5767,7 @@ mod tests {
                     effort: Some("high".to_owned()),
                 },
             });
-            state.status = "模型已切换".to_owned();
+
             state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
                 tokens: 18400,
                 input_capacity_tokens: 936000,
@@ -5853,7 +6027,7 @@ mod tests {
         });
         assert!(state.activity.executing.is_empty());
         state.finish_turn(Err(TurnError::Cancelled));
-        assert_eq!(state.activity_label(), "已取消");
+        assert_eq!(state.activity.summary(), "已取消");
     }
 
     #[tokio::test]
@@ -5912,12 +6086,12 @@ mod tests {
             2
         );
         assert_eq!(batched.timeline.len(), 2);
-        assert_eq!(batched.activity_label(), "正在思考中");
+        assert_eq!(batched.activity.summary(), "正在思考中");
         // Yield point between bounded batches: input/cancellation remains actionable.
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         batched.observe_cancellation(&cancellation);
-        assert_eq!(batched.activity_label(), "取消中");
+        assert_eq!(batched.activity.summary(), "取消中");
         super::drain_ready_observations(&mut batched, &mut receiver, 128);
         assert_eq!(
             batched
@@ -5931,7 +6105,7 @@ mod tests {
                 .map(|record| format!("实时 {}", super::format_trace(record)))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(batched.activity_label(), "已完成");
+        assert_eq!(batched.activity.summary(), "已完成");
         assert_eq!(
             super::drain_ready_observations(&mut batched, &mut receiver, 128),
             0
@@ -5951,7 +6125,7 @@ mod tests {
         for count in [0, 2] {
             state.activity.executing = (0..count).collect();
             assert_eq!(
-                state.activity_label(),
+                state.activity.summary(),
                 if count == 0 {
                     "正在处理结果"
                 } else {
@@ -5968,13 +6142,13 @@ mod tests {
                 kind: codebase_agent::ModelErrorKind::RateLimited,
                 delay_millis: 1000,
             });
-        assert_eq!(state.activity_label(), "等待重试");
+        assert_eq!(state.activity.summary(), "等待重试");
         assert!(super::metadata_text(&state).contains("第2次 · 退避1000ms"));
         assert!(!rendered_activity(&mut state, 150).contains("1000ms"));
         state
             .activity
             .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
-        assert_eq!(state.activity_label(), "正在思考中");
+        assert_eq!(state.activity.summary(), "正在思考中");
     }
 
     #[test]
@@ -6423,7 +6597,7 @@ mod tests {
                 },
             });
             state.repository_root = "D:/Program/AgentLab/fixture-rust-sample".to_owned();
-            state.status = "completed; enter another question".to_owned();
+
             state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
                 tokens: 18400,
                 input_capacity_tokens: 936000,
@@ -6466,7 +6640,7 @@ mod tests {
             } else {
                 state.thread_id = "new".to_owned();
                 state.session_id = "not-started".to_owned();
-                state.status = "ready".to_owned();
+
                 state.context_gauge = None;
                 if name == "empty" {
                     state.model_presentation = None;
@@ -6480,13 +6654,12 @@ mod tests {
             }
             if name == "running" {
                 state.running = true;
-                state.status = "running".to_owned();
+
                 state
                     .activity
                     .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 2 });
             }
             if name == "failure" {
-                state.status = "failed; enter another question".to_owned();
                 state
                     .activity
                     .observe(&codebase_agent::TraceEvent::TurnFailed {
@@ -6497,7 +6670,6 @@ mod tests {
                     .push("Error\nmodel failed: RequestTimeout".to_owned());
             }
             if name == "narrow-warning" {
-                state.status = "failed; enter another question".to_owned();
                 state
                     .activity
                     .observe(&codebase_agent::TraceEvent::TurnFailed {
@@ -6551,7 +6723,6 @@ mod tests {
                     );
                     state.running = false;
                     state.activity.finish(super::RunPhase::Completed);
-                    state.status = "completed; enter another question".to_owned();
                 }
             }
             if name.starts_with("shell-") {
@@ -6573,7 +6744,6 @@ mod tests {
                     ));
                 }
                 if name == "shell-failure" {
-                    state.status = "failed; enter another question".to_owned();
                     state.activity.finish(super::RunPhase::Failed);
                     state
                         .conversation
@@ -6769,7 +6939,6 @@ mod tests {
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
-            initial_status: None,
         }
     }
 
@@ -6785,7 +6954,7 @@ mod tests {
         });
         state.context_gauge.as_mut().unwrap().phase = ContextGaugePhase::Compacting;
         state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
-        assert!(state.status.starts_with("cancelled"));
+        assert!(matches!(state.activity.phase, super::RunPhase::Cancelled));
         assert!(!state.conversation.last().unwrap().starts_with("Error"));
         assert_eq!(
             state.context_gauge.unwrap().phase,
@@ -7977,7 +8146,6 @@ mod tests {
             restored_session: None,
             recovery_events: Vec::new(),
             initial_question: None,
-            initial_status: None,
         };
         metadata.restored_session = Some(RestoredSessionView {
             history_entries: 4,
@@ -8223,7 +8391,6 @@ mod tests {
                 interrupted_turn_id: 3,
             }],
             initial_question: None,
-            initial_status: None,
         });
 
         assert!(state.timeline[0].label.contains("历史事实"));
@@ -8355,7 +8522,16 @@ mod tests {
             UiAction::Continue
         ));
         assert!(state.models.is_some());
-        assert!(state.status.contains("missing API key"));
+        assert!(
+            state
+                .models
+                .as_ref()
+                .unwrap()
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("missing API key")
+        );
         assert_eq!(state.model_identity, "test-model");
         state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(state.input.text, "draft\nsecond line");
@@ -8373,11 +8549,20 @@ mod tests {
                     state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                     UiAction::Continue
                 ));
-                assert_eq!(state.models.is_some(), managed);
+                assert!(state.models.is_some());
                 assert!(state.input.text.is_empty());
                 assert!(state.conversation.is_empty());
                 if !managed {
-                    assert!(state.status.contains("--profile"));
+                    assert!(
+                        state
+                            .models
+                            .as_ref()
+                            .unwrap()
+                            .error
+                            .as_deref()
+                            .unwrap()
+                            .contains("--profile")
+                    );
                 }
             }
         }
@@ -8449,7 +8634,7 @@ mod tests {
             for item in &mut fresh.model_profiles {
                 item.current = item.profile_name == profile;
             }
-            fresh.initial_status = Some(format!("selected {profile}"));
+
             state = TuiState::with_preferences(fresh, &mut preferences);
             assert_eq!(state.session_id, session);
             assert_eq!(state.model_identity, profile);
@@ -8762,7 +8947,16 @@ mod tests {
             .unwrap()
             .editor = "草稿".to_owned().into();
         rename_session(&mut state, Some(&managed), &path, "草稿");
-        assert!(state.status.contains("标题保存失败"));
+        assert!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .feedback
+                .as_deref()
+                .unwrap()
+                .contains("标题保存失败")
+        );
         assert_eq!(
             state
                 .sessions
@@ -8879,7 +9073,16 @@ mod tests {
             state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
         ));
-        assert!(state.status.contains("仍在运行"));
+        assert!(
+            state
+                .sessions
+                .as_ref()
+                .unwrap()
+                .feedback
+                .as_deref()
+                .unwrap()
+                .contains("仍在运行")
+        );
     }
     #[test]
     fn empty_new_is_noop_and_delete_confirmation_is_modal() {
@@ -8931,7 +9134,6 @@ mod tests {
         assert!(!state.sessions.as_ref().unwrap().delete_armed);
         state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(state.sessions.is_none());
-        assert_eq!(state.status, "ready");
     }
 
     #[test]
@@ -9154,6 +9356,224 @@ mod tests {
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
             UiAction::Continue
+        ));
+    }
+    #[test]
+    fn scoped_feedback_unknown_command_keeps_draft_and_clears_on_edit() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/not-a-command".to_owned().into();
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(state.input.text, "/not-a-command");
+        assert!(rendered_activity(&mut state, 100).contains("未知命令"));
+        assert!(
+            super::composer_feedback_lines(&state, 100)
+                .join("")
+                .contains("/not-a-command")
+        );
+        state.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert!(state.input_feedback.is_none());
+    }
+
+    #[test]
+    fn scoped_feedback_session_failure_survives_refresh_and_is_local() {
+        let mut state = state();
+        state.open_sessions(Vec::new());
+        let mut preferences = super::TuiPreferences::default();
+        preferences.session_list_view =
+            Some(super::SavedSessionList::Conversation(Box::new(state)));
+        preferences.session_operation_failed("删除失败：请稍后重试".into());
+        let mut restored = TuiState::with_preferences(metadata(), &mut preferences);
+        restored.refresh_session_items(Vec::new());
+        assert!(rendered_activity(&mut restored, 100).contains("删除失败"));
+        assert!(restored.input_feedback.is_none());
+        restored.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(restored.sessions.is_none());
+    }
+
+    #[test]
+    fn scoped_feedback_failed_recovery_does_not_restore_old_conversation() {
+        let mut state = state();
+        state
+            .conversation
+            .push("old conversation must not reappear".to_owned());
+        state.input = "keep draft".to_owned().into();
+        state.open_sessions(Vec::new());
+        let mut preferences = super::TuiPreferences::default();
+        preferences.session_list_view =
+            Some(super::SavedSessionList::Conversation(Box::new(state)));
+        preferences.session_operation_failed("删除失败；当前会话恢复失败".into());
+        let mut fresh = metadata();
+        fresh.thread_id = "unrecovered".into();
+        fresh.session_id = "not-started".into();
+        let restored = TuiState::with_preferences(fresh, &mut preferences);
+        assert!(restored.conversation.is_empty());
+        assert_eq!(restored.input.text, "keep draft");
+        assert_eq!(restored.thread_id, "unrecovered");
+        assert!(
+            restored
+                .sessions
+                .unwrap()
+                .feedback
+                .unwrap()
+                .contains("恢复失败")
+        );
+    }
+
+    #[test]
+    fn scoped_feedback_configuration_conditions_are_not_mutually_exclusive() {
+        let mut view = modal_view();
+        view.file_error = Some("invalid file".into());
+        view.memory_notice = Some("memory unavailable".into());
+        view.restart_required = true;
+        let text = super::model_management::configuration_details(&view).unwrap();
+        assert!(text.contains("invalid file"));
+        assert!(text.contains("memory unavailable"));
+        assert!(text.contains("重启后生效"));
+    }
+
+    #[test]
+    fn scoped_feedback_busy_model_rejection_does_not_open_a_modal() {
+        let mut state = model_state();
+        state.begin_turn("question".into());
+        state.handle_key(KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE));
+        assert!(state.models.is_none());
+        assert!(state.management.is_none());
+        assert!(state.model_access_notice.is_some());
+        assert!(rendered_activity(&mut state, 100).contains("运行中无法切换模型"));
+        state.finish_turn(Err(codebase_agent::TurnError::Cancelled));
+        assert!(state.model_access_notice.is_none());
+    }
+    #[test]
+    fn scoped_feedback_successful_model_switch_clears_rejected_submission_but_keeps_draft() {
+        let mut state = model_state();
+        state.input = "retry this question".to_owned().into();
+        let question = match state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)) {
+            UiAction::Submit(question) => question,
+            _ => panic!("question must be offered for admission"),
+        };
+        let mut preferences = super::TuiPreferences::default();
+        preferences.model_switch_view = Some(Box::new(state));
+        preferences.submission_failed(question, "missing credentials".to_owned());
+        let mut fresh = metadata();
+        fresh.model_profiles = model_items();
+        let mut rejected = TuiState::with_preferences(fresh, &mut preferences);
+        assert!(
+            super::composer_feedback_text(&rejected)
+                .unwrap()
+                .contains("missing credentials")
+        );
+        rejected.open_models();
+        rejected.models.as_mut().unwrap().selected = 1;
+        assert!(matches!(
+            rejected.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::SwitchModel(_)
+        ));
+        preferences.model_switch_view = Some(Box::new(rejected));
+        let mut selected = metadata();
+        selected.model_identity = "replacement model".into();
+        let restored = TuiState::with_preferences(selected, &mut preferences);
+        assert_eq!(restored.input.text, "retry this question");
+        assert_eq!(restored.model_identity, "replacement model");
+        assert!(restored.input_feedback.is_none());
+        assert!(!super::metadata_text(&restored).contains("missing credentials"));
+    }
+
+    #[test]
+    fn scoped_feedback_long_input_error_has_a_visible_and_scrollable_full_text_route() {
+        let mut state = state();
+        state.observation_mode = super::ObservationMode::Hidden;
+        let error = format!("{} FULL-ERROR-END", "long recovery detail ".repeat(50));
+        state.input_feedback = Some(super::ComposerFeedback::Submission(error.clone()));
+        state.input = "draft remains editable".to_owned().into();
+        assert!(rendered_activity(&mut state, 60).contains("F3 查看完整提示"));
+        state.handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE));
+        render_at(&mut state, 60, 30);
+        assert!(state.metadata_expanded);
+        assert_eq!(state.focus, Focus::Metadata);
+        assert!(super::metadata_text(&state).contains(&error));
+        state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert!(state.metadata_scroll.offset() > 0);
+        assert_eq!(state.input.text, "draft remains editable");
+    }
+
+    #[test]
+    fn scoped_feedback_model_footer_has_no_left_text_even_after_failure() {
+        let mut state = state();
+        state.activity.phase = super::RunPhase::Failed;
+        state.model_presentation = Some(crate::app_config::ModelPresentation {
+            name: "current-model".into(),
+            reasoning: codebase_agent::ReasoningPolicy::Off,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let row = state.input_region.y - 1;
+        let buffer = terminal.backend().buffer();
+        assert!((0..50).all(|x| buffer[(x, row)].symbol() == " "));
+        assert!(
+            (50..100)
+                .filter(|&x| buffer[(x, row)].symbol() != " ")
+                .all(|x| buffer[(x, row)].fg == super::theme::MUTED)
+        );
+        assert!(super::metadata_text(&state).starts_with("运行状态: 本轮失败"));
+        state.input_feedback = Some(super::ComposerFeedback::UnknownCommand("/bad".into()));
+        assert!(super::metadata_text(&state).starts_with("运行状态: 本轮失败"));
+    }
+
+    #[test]
+    fn scoped_feedback_configuration_details_do_not_turn_into_input_restrictions() {
+        let mut state = state();
+        state.configuration_details = Some("配置文件未接受；旧设置保留".into());
+        assert!(super::composer_feedback_text(&state).is_none());
+        state.input = "still allowed".to_owned().into();
+        assert!(
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::Submit(question) if question == "still allowed")
+        );
+    }
+
+    #[test]
+    fn scoped_feedback_session_switch_failure_reopens_list_without_old_content() {
+        let mut old = state();
+        old.conversation.push("old conversation".to_owned());
+        old.open_sessions(vec![SessionListItem {
+            path: "target.jsonl".into(),
+            label: "target".into(),
+            detail: String::new(),
+            search_text: String::new(),
+            available: true,
+            current: false,
+        }]);
+        let mut preferences = super::TuiPreferences::default();
+        preferences.switched_session_popup = old.sessions.take();
+        preferences.session_operation_failed("无法恢复目标会话".into());
+        let mut restored = TuiState::with_preferences(metadata(), &mut preferences);
+        assert!(restored.conversation.is_empty());
+        assert!(rendered_activity(&mut restored, 100).contains("无法恢复目标会话"));
+        assert_eq!(
+            restored
+                .sessions
+                .as_ref()
+                .unwrap()
+                .selected_item()
+                .unwrap()
+                .path,
+            PathBuf::from("target.jsonl")
+        );
+    }
+
+    #[test]
+    fn scoped_feedback_session_listing_failure_keeps_operation_warning_readable() {
+        let mut state = state();
+        state.open_sessions(Vec::new());
+        let popup = state.sessions.as_mut().unwrap();
+        popup.feedback = Some("会话已删除，但标题元数据清理失败".into());
+        popup.list_error = Some("会话列表读取失败；Ctrl+L 重试".into());
+        let text = rendered_activity(&mut state, 100);
+        assert!(text.contains("标题元数据清理失败"));
+        assert!(text.contains("会话列表读取失败"));
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+            UiAction::OpenSessions
         ));
     }
 }

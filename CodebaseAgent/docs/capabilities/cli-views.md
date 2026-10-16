@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-16（会话列表及手动重命名用户验收通过；近期新增自动化回归仅编写和静态复核，未运行。更早执行结果见历史记录，不作为后续全部代码的回归证明）
+- **last_verified**: 2026-10-16（左下角移除及反馈归属调整：TUI 194 passed / 4 ignored，全工作区 650 passed / 7 ignored，均无失败；待用户体验。既有会话列表及手动重命名已获用户验收）
 
 ## Entries
 
@@ -43,6 +43,12 @@
 `EventReader` 的合成输入测试验证了 UI 主循环尚未消费事件时，取消信号已经送达；真实终端按键和 Provider 远端停止没有被这项测试宣称覆盖。
 
 ## Current Rules
+
+### Scoped UI feedback
+
+左下角通用文本已移除，右侧模型显示保留。会话读取、删除、恢复、重命名的失败与确认由会话弹窗承接；列表读取失败可 Ctrl+L 重试，长提示可 PgUp/PgDn 阅读，列表错误与操作告警同时保留。输入拒绝和未知命令保留草稿，长错误明确提示 F3 阅读全文；配置详情在配置管理、文件页及 F3 可查，普通配置变化不被当成发送阻断。运行中 F4 的限制说明贴在右侧模型位置，不新增模态页面，不改变 Esc 即时取消语义。成功切换模型或修改标题由界面状态体现；换模成功清除已失效的输入错误，恢复失败不恢复旧对话投影。
+
+**Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后错误清除、长提示全文入口、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。TUI 定向 **194 passed / 0 failed / 4 ignored**，本地输出 `target/ui-feedback-final-tui.txt`。真实终端体验由用户后续反馈，不以离线绘制测试代替用户验收。
 
 ### CV-001: User output excludes observability data
 
@@ -132,7 +138,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 问题输入框以终端显示列而不是 Unicode 字符数量定位光标；中文等宽字符按实际列宽计算。输入长于可见区域时保留能够完整容纳的末尾字符，避免光标与正在输入的位置分离或落入右边框。
 
-界面使用固定中性深色底色、独立面板层及左右留白的输入卡片；正常高度在状态文字与输入框之间留一行空白，低于16行的窗口压缩此间隔；观察标题/底部操作提示保持紧凑，观察栏竖线只覆盖内容区域。帮助区在普通高度分配三行并上下留白，短窗口降为两行或一行，按宽度选择完整快捷键提示。程序只绘制终端字符网格，宿主 padding 与配色由终端管理。验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
+界面使用固定中性深色底色、独立面板层及左右留白的输入卡片；正常高度在右侧模型信息与输入框之间留一行空白，低于16行的窗口压缩此间隔；观察标题/底部操作提示保持紧凑，观察栏竖线只覆盖内容区域。帮助区在普通高度分配三行并上下留白，短窗口降为两行或一行，按宽度选择完整快捷键提示。程序只绘制终端字符网格，宿主 padding 与配色由终端管理。验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
 
 **Evidence**:
 - implementation: `src/tui.rs` — `run_loop`, `TuiState::new`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`; `src/thread_store/projection.rs` — `project_display_history`; `src/agent/mod.rs` — `Agent::restored_session_view`
@@ -143,7 +149,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 - timeline implementation/tests: `src/tui/timeline.rs` — `summarize`, `display`, `narrow_rows_keep_source_and_uncertain_result_before_tool_name`, `output_error_does_not_rewrite_prior_start_event`, `unicode_crop_respects_terminal_columns_and_one_row`, `model_failure_and_cancellation_are_distinct_facts`
 - tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`, `conversation_scrollbar_can_be_clicked_and_dragged`, `input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix`, `context_gauge_tracks_measurement_warning_and_compaction_states`; `tests/history_display_scale.rs` — `five_hundred_turns_and_repeated_checkpoints_restore_as_one_timeline`
 
-活动交互：一轮一个过程组，调用节点消费真实事件；已接受但未启动就被取消/拒绝的调用仍有名称和参数。工具详情独立展开，正常完成按阅读/手动保护决定收组，异常摘要保留；F6进入/退出活动焦点，↑↓选节点，←→展开/收起，Enter切换，鼠标摘要点击走相同身份。Esc取消与F4模型选择保持原义。正在思考、重试、整理上下文、处理结果和停止反馈进入过程区域，输入框上方仅保留模型与空闲/配置反馈。正文预览出现后显示“正在生成回答”，替换思考等待尾行；重试/工具响应清除候选，失败或取消保留 Audit，最终权威回答原位交付。明确 commentary/reasoning 不展示为预览，晚到 phase 可清空此前未知类别候选；固定SDK接入复用同一正文预览生命周期，新增接线尚未动态验证。
+活动交互：一轮一个过程组，调用节点消费真实事件；已接受但未启动就被取消/拒绝的调用仍有名称和参数。工具详情独立展开，正常完成按阅读/手动保护决定收组，异常摘要保留；F6进入/退出活动焦点，↑↓选节点，←→展开/收起，Enter切换，鼠标摘要点击走相同身份。Esc取消与F4模型选择保持原义。正在思考、重试、整理上下文、处理结果和停止反馈进入过程区域，左下角通用状态文本移除，右侧保留当前模型；操作反馈回到所属界面。正文预览出现后显示“正在生成回答”，替换思考等待尾行；重试/工具响应清除候选，失败或取消保留 Audit，最终权威回答原位交付。明确 commentary/reasoning 不展示为预览，晚到 phase 可清空此前未知类别候选；固定SDK接入复用同一正文预览生命周期，新增接线尚未动态验证。
 
 **活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。活动显示已获用户体验反馈验收；这些确定性技术证据不覆盖所有宿主终端差异。
 

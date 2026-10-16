@@ -395,7 +395,6 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
                 restored_session,
                 recovery_events,
                 initial_question: None,
-                initial_status: None,
             },
             None,
         )
@@ -466,10 +465,6 @@ async fn run_managed_tui(
     let management = std::sync::Arc::new(std::sync::Mutex::new(management));
     let mut runtime = model_runtime::ModelRuntime::new(selected_model);
     let mut initial_question = None;
-    let mut initial_status = runtime
-        .current()
-        .is_none()
-        .then(|| "未选择模型；F4选择，/configure配置接入".to_owned());
     let mut preferences = tui::TuiPreferences::default();
 
     let mut terminal = tui::TerminalHost::new()?;
@@ -515,7 +510,6 @@ async fn run_managed_tui(
                             restored_session,
                             recovery_events: prepared.recovery_events,
                             initial_question: initial_question.take(),
-                            initial_status: initial_status.take(),
                         },
                         Some(context),
                         &mut preferences,
@@ -544,7 +538,6 @@ async fn run_managed_tui(
                             restored_session: None,
                             recovery_events: Vec::new(),
                             initial_question: None,
-                            initial_status: initial_status.take().or_else(|| runtime.error.clone()),
                         },
                         context,
                         &mut preferences,
@@ -557,17 +550,13 @@ async fn run_managed_tui(
                 tui::TuiOutcome::NewConversation => runtime.new_conversation(),
                 tui::TuiOutcome::DeleteConversation(path) => {
                     match runtime.delete_conversation(&factory, &catalog, &path) {
-                        Ok((true, warning)) => {
-                            preferences.deleted_current_conversation();
-                            initial_status = Some(warning.unwrap_or_else(|| {
-                                "会话已删除；可继续删除，或按 Enter 打开候选会话".to_owned()
-                            }));
+                        Ok((current, warning)) => {
+                            if current {
+                                preferences.deleted_current_conversation();
+                            }
+                            preferences.session_operation_finished(warning);
                         }
-                        Ok((false, warning)) => {
-                            initial_status =
-                                Some(warning.unwrap_or_else(|| "会话已删除".to_owned()))
-                        }
-                        Err(error) => initial_status = Some(error),
+                        Err(error) => preferences.session_operation_failed(error),
                     }
                 }
                 tui::TuiOutcome::StartConversation(question) => {
@@ -579,8 +568,7 @@ async fn run_managed_tui(
                     match admission.and_then(|_| runtime.start_question(&factory, &catalog)) {
                         Ok(()) => initial_question = Some(question),
                         Err(error) => {
-                            preferences.restore_draft(question);
-                            initial_status = Some(format!("问题尚未发送：{error}；F4管理模型"));
+                            preferences.submission_failed(question, error);
                         }
                     }
                 }
@@ -599,11 +587,9 @@ async fn run_managed_tui(
                             if choice.new_thread {
                                 preferences.new_selection_conversation();
                             }
-                            initial_status = Some("模型已切换".to_owned());
                         }
                         Err(error) => {
                             preferences.selection_failed(choice, error.clone());
-                            initial_status = Some(error.to_string());
                         }
                     }
                 }
@@ -613,19 +599,14 @@ async fn run_managed_tui(
                         management.poll();
                         management.resolve(&profile)
                     };
-                    match runtime.choose(&factory, candidate) {
-                        Ok(()) => {
-                            initial_status = Some(format!(
-                                "当前模型已切换：{}",
-                                runtime.current().expect("committed selection").identity()
-                            ))
-                        }
-                        Err(error) => initial_status = Some(error.to_string()),
+                    if let Err(error) = runtime.choose(&factory, candidate) {
+                        preferences.model_selection_failed(error.to_string());
                     }
                 }
                 tui::TuiOutcome::SwitchConversation(path) => {
-                    if let Err(error) = runtime.switch_thread(&factory, path) {
-                        initial_status = Some(error);
+                    match runtime.switch_thread(&factory, path) {
+                        Ok(()) => preferences.conversation_switched(),
+                        Err(error) => preferences.session_operation_failed(error),
                     }
                 }
             }

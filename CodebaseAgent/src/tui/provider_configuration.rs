@@ -587,7 +587,13 @@ impl Configuration {
         }
     }
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        let status = self.feedback().to_owned();
+        let mut status = self.feedback().to_owned();
+        if let Some(issues) = super::model_management::configuration_details(&self.view) {
+            if !status.is_empty() {
+                status.push('\n');
+            }
+            status.push_str(&issues);
+        }
         let status_lines = super::wrap_conversation(&status, area.width);
         let footer_height = if area.height >= 4 {
             (status_lines.len() + 1).min(usize::from((area.height / 3).max(2))) as u16
