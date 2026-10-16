@@ -1042,21 +1042,12 @@ impl SdkModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
-        use super::sdk_diagnostics::{Stage, record};
-        let failure = |stage, error: ModelError| {
-            record(self.provider, self.config.protocol, stage, &error);
-            error
-        };
         self.config
             .reasoning
-            .validate_history(request.history(), !request.tools().is_empty())
-            .map_err(|error| failure(Stage::History, error))?;
-        let body = super::sdk_stream::request_body(&request, &self.config)
-            .map_err(|error| failure(Stage::Request, error))?;
+            .validate_history(request.history(), !request.tools().is_empty())?;
+        let body = super::sdk_stream::request_body(&request, &self.config)?;
         let response =
-            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body)
-                .await
-                .map_err(|error| failure(Stage::Send, error))?;
+            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
         match self.config.protocol {
             ModelProtocol::Responses => super::responses::read_stream(response, observer).await,
             ModelProtocol::ChatCompletions => {
@@ -1070,6 +1061,5 @@ impl SdkModel {
                 .await
             }
         }
-        .map_err(|error| failure(Stage::Response, error))
     }
 }

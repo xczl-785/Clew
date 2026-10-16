@@ -28,6 +28,9 @@ turn raw facts into application answers, execute tools, normalize arguments or
 save History. Off answer/tool projection stays in `model::responses`; native
 schema, call/answer agreement and durable replay remain in `responses_state`
 and `ResponsesReplyState`. Native item lifecycle forbids reopening a done item.
+Native `response.metadata` is ancillary and nonterminal: it creates no output
+item and does not enter the returned response. An optional `response_id` must
+be valid and consistent. ResponsesOff does not accept this native event.
 A completed envelope with failure details, EOF, contradiction, duplicate
 finalization or unknown event fails the turn;
 errors never include provider message text or arbitrary event names.

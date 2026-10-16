@@ -162,3 +162,6 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 离线测试入口包含`history_projection`、`responses_state`、`reasoning_history_switches`、`native_history_projection_admission`及`switched_chat_compaction`，覆盖请求内容、编号配对、坏历史拒绝、容量与new_context checkpoint。新增测试源码不等于运行通过；执行状态只看STATUS。
 
 真实端点专项核对DeepSeek缺失思考时的请求空字段、异源可读思考的接受情况，以及SIWC混合原生/可移植工具历史；HTTP失败应保留所选模型并报告该请求失败，不自动改为其他服务。容量阈值触发压缩时，含原生历史使用明确new_context checkpoint，旧日志保留密文；纯Chat历史保持旧checkpoint语义。人工测试不要把正文、思考或凭据加入诊断输出。
+
+
+2026-10-16 SIWC元数据修复验收：先新建纯GPT对话验证首次及后续回复完整交付，再复测跨模型续接。已确认旧解析器遇到`response.metadata`会中止；新源码将其作为非终态附加信息，不写入History，仍必须收到有效成功终态。测试源码覆盖正文预览后元数据穿插及完整交付，Agent未执行；用户已反馈构建后验证通过。临时SDK/SIWC诊断已清理。

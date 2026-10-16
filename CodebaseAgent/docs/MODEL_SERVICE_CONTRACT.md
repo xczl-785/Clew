@@ -152,7 +152,7 @@
 - 初次登录失败/取消的尝试记录保留生命周期代数，但只有已签发client且身份已验证的注册才进入可选账号列表；已断开和仅身份授权的真实注册仍可重登。编号与账号身份明确区分。授权HTTP拒绝保留状态码，不把打开浏览器之前的网络/代理失败笼统称为账号不可用。
 - 每次目录/模型请求从同一账号连接取得有效令牌。跨进程锁串行轮换并原子保存；取消请求等待不取消已经进行的轮换保存，网络或保存结果不确定时暂停旧refresh token使用。断开先清本地令牌、推进生命周期，再有限尝试远端撤销；未确认远端撤销时明确提示用户去Manage usage。会话冻结注册、模型与策略，令牌轮换不改变缓存或历史身份。
 - 目录读取账号实际`models`，只列`visibility=list`，保留服务顺序，以`display_name`展示、`slug`请求。不根据Pro套餐或静态模型名增加成员；实际档位优先，缺失时只保留服务默认和未知标识，不制造关闭思考开关。新profile采用Responses/ServiceDefault，既有预算和当前选择不自动迁移。
-- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。非空终态output须与流事实一致；只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
+- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。Native模式接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，其他未知事件仍拒绝。非空终态output须与流事实一致；只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。
 - 共享额度已用尽是稳定失败并提供Manage usage，不按一般429自动重试；额度服务暂不可用可按现有有界策略重试。只投影安全错误事实，不透传服务正文、令牌或授权URL到日志。
 - 本地压缩读取完整合法History并生成摘要，在工具结果已收口后提交显式新上下文checkpoint，在原Turn继续；旧事实不删除、工具不重放。远端原生压缩属于Deferred，不是本轮前置；持久边界归[PERSISTENCE_CONTRACT](PERSISTENCE_CONTRACT.md)。真实OAuth、账号目录及模型体验由操作者验收。
 

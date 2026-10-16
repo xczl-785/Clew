@@ -6,13 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `context-handoff / source-complete` |
-| Active | 用户授权渐进计划完成后由subagent实施跨模型续接；错误反馈修复7764850已推送并获用户验证 |
-| Recommended action | P1–P4源码及文档已完成，主Agent一次集中轻量复核与问题修正完成；后续安排编译/测试及真实端点验收，当前禁令继续 |
+| State | `context-handoff / siwc-metadata-verified` |
+| Active | 跨模型续接源码8f63990已按用户要求提交推送；已定位SIWC在正文流出后拒绝response.metadata，新建纯GPT对话也可触发 |
+| Recommended action | 用户已验证通过；清理临时诊断并按授权提交推送 |
 | Truth sources | [模型服务契约](MODEL_SERVICE_CONTRACT.md)、[架构](ARCHITECTURE.md)、[模型服务能力](capabilities/model-services.md)；Deferred保存上下文转换及其他延期专题的启动条件 |
 | Open decision | 实际端点兼容仍待运行验收；左下角文本显示链路、接入生命周期和配置整理继续延期 |
 
 ## Active
+
+时间差分析：旧版4d36010已拒绝未支持事件，并未处理response.metadata；本次历史投影没有新增此拒绝。缺少昨天原始流对照，尚不能确定今天触发是否来自服务端发布、分流或请求条件；另一机器登录的因果关系也未获证实。
+
+2026-10-16最新安全日志确认拒绝事件为`response.metadata`，不含输出索引、item、delta、text、part、annotation或response字段。用户新建纯GPT对话首次回复同样失败，跨模型切换不是必要触发条件。官方[Codex实现](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/sse/responses.rs)将该事件作为附加元数据处理，不作为助手输出或成功终态。当前证据指向本地协议遗漏，未见认证失效或额度错误，不能归因于另一台机器登录。
+
+源码修复：Native模式识别该事件，不创建输出项、不进入History、不推进完成；可选response_id存在时仍验证类型及身份一致性。其他未知事件仍拒绝，response.completed及完整正文/工具一致性要求保留。补充元数据穿插、缺少终态、编号冲突、矛盾输出和应用正文预览后成功交付的测试源码。用户已确认构建后验证通过，临时SDK/SIWC诊断代码及日志清理；保留修复与回归。Agent未编译、未执行测试、未调用模型或替换程序，本轮按授权提交推送。跨模型续接8f639903e24d245cdf4067eb4da648b0902c321d此前已提交推送。
 
 按用户授权的[渐进计划](proposals/context-handoff-plan.md)，实施代理已完成P1历史投影、P2三路协议与预检、P3容量/恢复、P4契约及操作文档收敛。model内新增只读history_projection，SDK/Custom/SIWC复用；原生scope兼容且编号无冲突时原样复用，其他记录保留可读内容与真实工具因果。旧日志格式不变，切换不写摘要、不重执行工具。必要空字段只存在于目标请求。
 

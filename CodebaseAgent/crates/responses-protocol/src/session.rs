@@ -141,6 +141,18 @@ impl Session {
                 return Ok(None);
             }
         }
+        // SIWC may interleave response-level routing/display metadata. It is not
+        // output, cannot complete a reply, and must not create a partial item.
+        if self.mode == Mode::Native && kind == "response.metadata" {
+            if let Some(id) = event.get("response_id").filter(|value| !value.is_null()) {
+                let id = id
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| invalid("invalid Responses metadata response identity"))?;
+                self.check_response_id(id)?;
+            }
+            return Ok(None);
+        }
         if self.mode == Mode::Native && event.get("output_index").is_some() {
             let target = self.items.entry(index(event, "output_index")?).or_default();
             let id = event

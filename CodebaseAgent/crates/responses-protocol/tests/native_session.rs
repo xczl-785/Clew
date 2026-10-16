@@ -145,3 +145,48 @@ fn interleaved_native_facts_preserve_text_arguments_ciphertext_phase_and_usage()
         data[index][field] = original;
     }
 }
+
+#[test]
+fn response_metadata_is_nonterminal_and_does_not_change_native_output() {
+    let expected = run(&events(0)).unwrap();
+    let mut data = events(0);
+    data.insert(3, json!({"type":"response.metadata", "response_id":"reply", "metadata":{"display_hint":"private-metadata"}}));
+    data.insert(
+        1,
+        json!({"type":"response.metadata", "headers":{"routing":"private-routing"}}),
+    );
+    assert_eq!(run(&data).unwrap(), expected);
+    let mut session = Session::new(Mode::Native);
+    assert!(
+        session
+            .push(&json!({"type":"response.metadata"}).to_string())
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(session.finish(), Err(Error::MissingTerminal)));
+}
+
+#[test]
+fn response_metadata_does_not_relax_identity_or_finalized_output_checks() {
+    for identity in [json!("other"), json!(12), json!("")] {
+        let mut mismatch = events(0);
+        mismatch.insert(
+            1,
+            json!({"type":"response.metadata", "response_id":identity}),
+        );
+        assert!(run(&mismatch).is_err());
+    }
+    let mut contradiction = events(0);
+    contradiction.insert(
+        4,
+        json!({"type":"response.metadata", "response_id":"reply"}),
+    );
+    contradiction[5]["response"]["output"] = json!([item()]);
+    contradiction[5]["response"]["output"][0]["arguments"] = json!("{}");
+    assert!(run(&contradiction).is_err());
+    let mut off = Session::new(Mode::ResponsesOff);
+    assert!(
+        off.push(&json!({"type":"response.metadata"}).to_string())
+            .is_err()
+    );
+}
