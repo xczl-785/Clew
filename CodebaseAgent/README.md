@@ -14,6 +14,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 - Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
+- 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/LOGGING.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
 - 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
 

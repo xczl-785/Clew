@@ -5063,12 +5063,13 @@ mod access_feedback_regression {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use codebase_agent::{
-        ContextTokenSource, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
-        TurnCancellation,
+        ContextTokenSource, ConversationCatalog, RestoredContextState, RestoredConversationEntry,
+        RestoredSessionView, TurnCancellation,
     };
     use crossterm::event::{
         Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -5080,9 +5081,9 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::{
-        ContextGaugePhase, EventReader, Focus, ScrollViewport, SessionListItem, TimelineItem,
-        ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body,
-        format_session_activity, wrap_conversation,
+        ContextGaugePhase, EventReader, Focus, ManagedTuiContext, ScrollViewport, SessionListItem,
+        TimelineItem, ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body,
+        format_session_activity, refresh_sessions, rename_session, wrap_conversation,
     };
 
     fn state() -> TuiState {

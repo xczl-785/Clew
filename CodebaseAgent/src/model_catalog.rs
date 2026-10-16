@@ -353,6 +353,36 @@ pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
 ) -> Result<Vec<CatalogModel>, String> {
+    let started = std::time::Instant::now();
+    tracing::info!(event = "catalog_fetch_started");
+    let result = fetch_inner(scope, cancellation.clone()).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match &result {
+        Ok(models) => tracing::info!(
+            event = "catalog_fetch_finished",
+            result = "success",
+            count = models.len() as u64,
+            elapsed_ms
+        ),
+        Err(_) if cancellation.is_cancelled() => tracing::info!(
+            event = "catalog_fetch_finished",
+            result = "cancelled",
+            elapsed_ms
+        ),
+        Err(_) => tracing::error!(
+            event = "catalog_fetch_finished",
+            result = "failed",
+            reason = "catalog_unavailable",
+            elapsed_ms
+        ),
+    }
+    result
+}
+
+async fn fetch_inner(
+    scope: CatalogScope,
+    cancellation: TurnCancellation,
+) -> Result<Vec<CatalogModel>, String> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
     let failure = |kind, facts| {
         format!(
@@ -369,6 +399,10 @@ pub(crate) async fn fetch(
         url.host_str(),
         Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
     ) {
+        tracing::debug!(
+            event = "catalog_transport_selected",
+            reason = "loopback_without_proxy"
+        );
         builder = builder.no_proxy();
     }
     let client = builder.build().map_err(|_| "目录HTTP初始化失败")?;
@@ -394,6 +428,14 @@ pub(crate) async fn fetch(
             request = request.bearer_auth(key);
         }
         let response = request.send().await.map_err(|error| {
+            tracing::warn!(
+                event = "catalog_transport_failed",
+                reason = if error.is_timeout() {
+                    "timeout"
+                } else {
+                    "transport"
+                }
+            );
             let transport = ModelTransportKind::from_reqwest(&error);
             failure(
                 ModelErrorKind::Unavailable,
@@ -402,6 +444,7 @@ pub(crate) async fn fetch(
         })?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            tracing::warn!(event = "catalog_http_rejected", status_code = status as u64);
             let kind = match status {
                 401 | 403 => ModelErrorKind::Authentication,
                 429 => ModelErrorKind::RateLimited,

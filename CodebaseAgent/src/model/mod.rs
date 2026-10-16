@@ -465,6 +465,73 @@ pub trait Model {
     }
 }
 
+impl ModelErrorKind {
+    pub(crate) fn log_name(self) -> &'static str {
+        match self {
+            Self::Authentication => "authentication",
+            Self::RateLimited => "rate_limited",
+            Self::RequestRejected => "request_rejected",
+            Self::Unavailable => "unavailable",
+            Self::InvalidResponse => "invalid_response",
+            Self::DeadlineExceeded => "deadline_exceeded",
+        }
+    }
+}
+impl ModelErrorReason {
+    pub(crate) fn log_name(self) -> &'static str {
+        match self {
+            Self::EmptyResponse => "empty_response",
+            Self::MissingTerminalEvent => "missing_terminal_event",
+            Self::IncompleteToolIdentity => "incomplete_tool_identity",
+            Self::MalformedToolArguments => "malformed_tool_arguments",
+            Self::DuplicateToolCallId => "duplicate_tool_call_id",
+            Self::ProviderResponseParse => "provider_response_parse",
+            Self::HistoryProjectionInvalid => "history_projection_invalid",
+        }
+    }
+}
+impl ModelError {
+    pub(crate) fn log_failure(&self) {
+        // The diagnostic string is deliberately excluded, including at DEBUG.
+        tracing::warn!(
+            event = "model_attempt_failure",
+            kind = self.kind.log_name(),
+            reason = self
+                .reason
+                .map_or("unspecified", ModelErrorReason::log_name)
+        );
+        match self.facts {
+            Some(ModelFailureFacts::HttpStatus(status)) => tracing::warn!(
+                event = "model_transport_failure",
+                stage = "http",
+                status_code = status
+            ),
+            Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => tracing::warn!(
+                event = "model_transport_failure",
+                stage = "authorization",
+                status_code = status
+            ),
+            Some(ModelFailureFacts::Transport(kind)) => tracing::warn!(
+                event = "model_transport_failure",
+                reason = match kind {
+                    ModelTransportKind::Timeout => "timeout",
+                    ModelTransportKind::Connection => "connection",
+                    ModelTransportKind::Request => "request",
+                    ModelTransportKind::Other => "other",
+                }
+            ),
+            Some(ModelFailureFacts::SiwcUsageLimitExceeded) => {
+                tracing::warn!(event = "model_transport_failure", reason = "usage_limit")
+            }
+            Some(ModelFailureFacts::SiwcUsageUnavailable) => tracing::warn!(
+                event = "model_transport_failure",
+                reason = "usage_unavailable"
+            ),
+            None => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

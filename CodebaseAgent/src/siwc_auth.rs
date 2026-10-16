@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 use storage::{Record, Tokens};
+use tracing::Instrument;
 pub const MANAGE_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 pub const ISSUER: &str = "https://auth.openai.com";
 pub const RESOURCE: &str = "https://api.openai.com/v1";
@@ -81,6 +82,55 @@ impl std::fmt::Display for SiwcAuthError {
 impl std::error::Error for SiwcAuthError {}
 fn error(kind: AuthErrorKind) -> SiwcAuthError {
     SiwcAuthError { kind }
+}
+
+fn auth_reason(kind: AuthErrorKind) -> &'static str {
+    match kind {
+        AuthErrorKind::Cancelled => "cancelled",
+        AuthErrorKind::Busy => "busy",
+        AuthErrorKind::Storage => "storage",
+        AuthErrorKind::Network => "network",
+        AuthErrorKind::HttpStatus(_) => "http_status",
+        AuthErrorKind::Oidc => "identity_validation",
+        AuthErrorKind::AccountMismatch => "account_mismatch",
+        AuthErrorKind::Callback => "callback",
+        AuthErrorKind::SignedOut => "signed_out",
+        AuthErrorKind::PlanNotEnabled => "plan_not_enabled",
+        AuthErrorKind::NeedsLogin => "needs_login",
+        AuthErrorKind::RefreshUncertain => "refresh_uncertain",
+        AuthErrorKind::Superseded => "superseded",
+        AuthErrorKind::Protocol => "protocol",
+        AuthErrorKind::UnsupportedPlatform => "unsupported_platform",
+    }
+}
+
+fn auth_finished<T>(stage: &'static str, result: &Result<T, SiwcAuthError>) {
+    match result {
+        Ok(_) => tracing::info!(
+            event = "account_operation_finished",
+            stage,
+            result = "success"
+        ),
+        Err(error)
+            if matches!(
+                error.kind,
+                AuthErrorKind::Cancelled | AuthErrorKind::Superseded
+            ) =>
+        {
+            tracing::info!(
+                event = "account_operation_finished",
+                stage,
+                result = "cancelled",
+                reason = auth_reason(error.kind)
+            )
+        }
+        Err(error) => tracing::error!(
+            event = "account_operation_finished",
+            stage,
+            result = "failed",
+            reason = auth_reason(error.kind)
+        ),
+    }
 }
 #[derive(Clone, Debug)]
 pub struct SavedConnection {
@@ -321,17 +371,33 @@ impl SiwcConnection {
     pub async fn access_token(&self) -> Result<String, SiwcAuthError> {
         // A Turn owns its wait, not this shared credential transaction. Dropping the JoinHandle detaches.
         let connection = self.clone();
-        tokio::spawn(async move {
-            tokio::time::timeout(Duration::from_secs(65), connection.access_token_owned())
-                .await
-                .map_err(|_| error(AuthErrorKind::RefreshUncertain))?
-        })
+        let operation = crate::logging::new_operation_id();
+        let span = tracing::info_span!("credential_access", operation_id = operation.as_str());
+        tokio::spawn(
+            async move {
+                tracing::debug!(event = "credential_access_started");
+                let result =
+                    tokio::time::timeout(Duration::from_secs(65), connection.access_token_owned())
+                        .await
+                        .unwrap_or_else(|_| Err(error(AuthErrorKind::RefreshUncertain)));
+                if let Err(error) = &result {
+                    tracing::error!(
+                        event = "credential_access_failed",
+                        reason = auth_reason(error.kind)
+                    );
+                } else {
+                    tracing::debug!(event = "credential_access_finished", result = "success");
+                }
+                result
+            }
+            .instrument(span),
+        )
         .await
         .map_err(|_| error(AuthErrorKind::RefreshUncertain))?
     }
     async fn access_token_owned(&self) -> Result<String, SiwcAuthError> {
         let _lock = self.acquire().await?;
-        let mut r = storage::read(&self.root, &self.registration_id)?;
+        let r = storage::read(&self.root, &self.registration_id)?;
         match r.status {
             ConnectionStatus::SignedOut => return Err(error(AuthErrorKind::SignedOut)),
             ConnectionStatus::IdentityOnly => return Err(error(AuthErrorKind::PlanNotEnabled)),
@@ -352,11 +418,29 @@ impl SiwcConnection {
         if old.expires_at > current + 120
             || (old.earliest_refresh_at > current && old.expires_at > current + 5)
         {
+            tracing::debug!(
+                event = "credential_refresh_decision",
+                result = "cached_token"
+            );
             return Ok(old.access);
         }
         if old.earliest_refresh_at > current {
             return Err(error(AuthErrorKind::Network));
         }
+        tracing::info!(event = "credential_refresh_started");
+        let result = self.refresh_token(r, old).await;
+        match &result {
+            Ok(_) => tracing::info!(event = "credential_refresh_finished", result = "success"),
+            Err(error) => tracing::error!(
+                event = "credential_refresh_finished",
+                result = "failed",
+                reason = auth_reason(error.kind)
+            ),
+        }
+        result
+    }
+
+    async fn refresh_token(&self, mut r: Record, old: Tokens) -> Result<String, SiwcAuthError> {
         let Some(refresh) = &old.refresh else {
             r.status = ConnectionStatus::NeedsLogin;
             storage::save(&self.root, &self.registration_id, &r)?;
@@ -449,7 +533,18 @@ impl SiwcConnection {
         progress: impl Fn(LoginProgress) + Send + Sync,
         cancel: LoginCancellation,
     ) -> Result<ConnectionStatus, SiwcAuthError> {
-        tokio::select! {biased;_ = cancel.cancelled()=>Err(error(AuthErrorKind::Cancelled)),result=self.login_inner(progress,&cancel)=>result}
+        let operation = crate::logging::new_operation_id();
+        let span = if tracing::Span::current().is_none() {
+            tracing::info_span!("account_login", operation_id = operation.as_str())
+        } else {
+            tracing::info_span!("account_login")
+        };
+        async {
+            tracing::info!(event = "account_operation_started", stage = "login");
+            let result = tokio::select! {biased;_ = cancel.cancelled()=>Err(error(AuthErrorKind::Cancelled)),result=self.login_inner(progress,&cancel)=>result};
+            auth_finished("login", &result);
+            result
+        }.instrument(span).await
     }
     async fn login_inner(
         &self,
@@ -522,6 +617,26 @@ impl SiwcConnection {
         Ok(original.status)
     }
     pub async fn disconnect(&self) -> Result<DisconnectResult, SiwcAuthError> {
+        let operation = crate::logging::new_operation_id();
+        let span = if tracing::Span::current().is_none() {
+            tracing::info_span!("account_disconnect", operation_id = operation.as_str())
+        } else {
+            tracing::info_span!("account_disconnect")
+        };
+        async {
+            tracing::info!(event = "account_operation_started", stage = "disconnect");
+            let result = self.disconnect_inner().await;
+            auth_finished("disconnect", &result);
+            if result.as_ref().is_ok_and(|result| !result.remote_revoked) {
+                tracing::warn!(event = "account_remote_revocation_unconfirmed");
+            }
+            result
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn disconnect_inner(&self) -> Result<DisconnectResult, SiwcAuthError> {
         let old = {
             let _lock = self.acquire().await?;
             let mut r = storage::read(&self.root, &self.registration_id)?;

@@ -80,6 +80,46 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn selection_diagnostics_explain_fallback_without_raw_candidate_error() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = Capture(Arc::new(Mutex::new(Vec::new())));
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let fixture = Fixture::new();
+            let mut runtime = fixture.active();
+            let failure = runtime.choose(
+                &fixture.factory,
+                Err("credential-secret-dont-log".to_owned()),
+            );
+            assert!(matches!(failure, Err(ModelSelectionError::Restored(_))));
+            drop(runtime.take_prepared());
+        });
+        let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("model_selection_started"));
+        assert!(text.contains("model_fallback_selected"));
+        assert!(text.contains("candidate_failed_previous_restored"));
+        assert!(text.contains("operation_id="));
+        assert!(!text.contains("credential-secret-dont-log"));
+    }
+
     struct Fixture {
         root: PathBuf,
         catalog: ConversationCatalog,
@@ -881,15 +921,52 @@ impl ModelRuntime {
         &mut self,
         candidate: Result<ResolvedModel, String>,
     ) -> Result<(), ModelSelectionError> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("model_selection", operation_id = operation.as_str()).entered();
+        tracing::info!(
+            event = "model_selection_started",
+            stage = "new_conversation"
+        );
         let snapshot = candidate
             .and_then(ModelSnapshot::prepare)
-            .map_err(|error| ModelSelectionError::Rejected(error.into()))?;
+            .map_err(|error| {
+                tracing::warn!(
+                    event = "model_selection_finished",
+                    result = "rejected",
+                    reason = "candidate_preparation"
+                );
+                ModelSelectionError::Rejected(error.into())
+            })?;
         self.new_conversation();
         self.selection = Selection::Frozen(snapshot);
+        tracing::info!(event = "model_selection_finished", result = "accepted");
         Ok(())
     }
 
     pub fn start_question(
+        &mut self,
+        factory: &SessionFactory,
+        catalog: &ConversationCatalog,
+    ) -> Result<(), String> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("session_preparation", operation_id = operation.as_str()).entered();
+        tracing::info!(event = "session_preparation_started");
+        let result = self.start_question_inner(factory, catalog);
+        if result.is_ok() {
+            tracing::info!(event = "session_preparation_finished", result = "success");
+        } else {
+            tracing::error!(
+                event = "session_preparation_finished",
+                result = "failed",
+                reason = "session_unavailable"
+            );
+        }
+        result
+    }
+
+    fn start_question_inner(
         &mut self,
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
@@ -930,6 +1007,37 @@ impl ModelRuntime {
         factory: &SessionFactory,
         candidate: Result<ResolvedModel, String>,
     ) -> Result<(), ModelSelectionError> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("model_selection", operation_id = operation.as_str()).entered();
+        tracing::info!(event = "model_selection_started");
+        let result = self.choose_inner(factory, candidate);
+        match &result {
+            Ok(()) => tracing::info!(event = "model_selection_finished", result = "accepted"),
+            Err(ModelSelectionError::Rejected(_)) => tracing::warn!(
+                event = "model_selection_finished",
+                result = "rejected",
+                reason = "candidate_preparation"
+            ),
+            Err(ModelSelectionError::Restored(_)) => tracing::warn!(
+                event = "model_selection_finished",
+                result = "restored",
+                reason = "candidate_failed_previous_restored"
+            ),
+            Err(ModelSelectionError::RestoreFailed { .. }) => tracing::error!(
+                event = "model_selection_finished",
+                result = "failed",
+                reason = "candidate_and_fallback_failed"
+            ),
+        }
+        result
+    }
+
+    fn choose_inner(
+        &mut self,
+        factory: &SessionFactory,
+        candidate: Result<ResolvedModel, String>,
+    ) -> Result<(), ModelSelectionError> {
         let candidate = candidate
             .and_then(ModelSnapshot::prepare)
             .map_err(SessionPreparationError::from);
@@ -955,6 +1063,10 @@ impl ModelRuntime {
                 Ok(())
             }
             Err(candidate_error) => {
+                tracing::debug!(
+                    event = "model_fallback_selected",
+                    reason = "reuse_frozen_configuration"
+                );
                 let fallback = match &self.selection {
                     Selection::Frozen(old) => factory.open(&path, old),
                     _ => Err("没有可回退的已冻结模型".to_owned().into()),
@@ -1029,6 +1141,28 @@ impl ModelRuntime {
     }
 
     pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), String> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("conversation_switch", operation_id = operation.as_str()).entered();
+        tracing::info!(event = "conversation_switch_started");
+        let result = self.switch_thread_inner(factory, path);
+        if result.is_ok() {
+            tracing::info!(event = "conversation_switch_finished", result = "success");
+        } else {
+            tracing::error!(
+                event = "conversation_switch_finished",
+                result = "failed",
+                reason = "conversation_recovery"
+            );
+        }
+        result
+    }
+
+    fn switch_thread_inner(
+        &mut self,
+        factory: &SessionFactory,
+        path: PathBuf,
+    ) -> Result<(), String> {
         self.prepared = None;
         let snapshot = match &self.selection {
             Selection::Frozen(snapshot) => Some(snapshot.clone()),

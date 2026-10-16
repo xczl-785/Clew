@@ -5,6 +5,7 @@
 ## 配置和选择
 
 - 单一应用配置文件保存服务、命名profile及默认profile。Windows默认位置为`LOCALAPPDATA/CodebaseAgent/config.json`；macOS为`HOME/Library/Application Support/CodebaseAgent/config.json`；其他Unix采用`XDG_DATA_HOME/codebase-agent/config.json`或`HOME/.local/share/codebase-agent/config.json`。`--config`显式选择另一文件，不隐式合并，也不从绑定目标仓库搜索。不将配置或密钥写入Thread。
+- 默认本地目录由不可变 `LocalDataRoot` 统一派生；内部可显式注入应用根，平台默认布局保持不变。路径查询不产生写入；更换注入根不自动迁移旧数据。`--config`、配置 sidecar、备份及 SIWC 账号目录继续使用选定配置文件的既有位置与身份语义，本轮不新增公开根覆盖参数。
 - 服务/profile map key是稳定标识，可选`display_name`只负责展示；改显示名不破坏服务、默认或凭据引用。服务保存API根地址、认证及受限服务选项；profile保存模型ID、显式协议、上下文预算、请求输出预算/预留、压缩阈值与等待参数。profile容量是用户运行设置，目录中的服务容量上限是独立资料，二者不能相互替代。
 - 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。

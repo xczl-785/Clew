@@ -10,6 +10,7 @@
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
 | 输入输出、CLI/TUI 与 Trace | [界面观测契约](INTERFACE_CONTRACT.md) |
 | 模型服务配置、选择、认证与协议接入 | [模型服务契约](MODEL_SERVICE_CONTRACT.md) |
+| 全体系本地诊断日志、过滤、保留与故障隔离 | [日志契约](LOGGING_CONTRACT.md) |
 
 每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](capabilities/README.md)描述当前实现与回归证据，[STATUS](STATUS.md)决定当前切片，[ARCHITECTURE](ARCHITECTURE.md)说明模块责任。
 

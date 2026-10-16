@@ -57,6 +57,9 @@ struct SupervisedWorker {
     handle: std::thread::JoinHandle<ToolResult>,
     permit: ExecutionPermit,
     output: oneshot::Sender<ToolResult>,
+    dispatch: tracing::Dispatch,
+    span: tracing::Span,
+    started: std::time::Instant,
 }
 
 enum WorkerEvent {
@@ -93,9 +96,26 @@ fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
                 let state = worker.permit.state.clone();
                 // Actual exit is confirmed before capacity or result delivery.
                 drop(worker.permit);
+                let detached = worker.output.send(result).is_err();
+                tracing::dispatcher::with_default(&worker.dispatch, || {
+                    worker.span.in_scope(|| {
+                        tracing::info!(
+                            event = "tool_worker_exited",
+                            elapsed_ms =
+                                worker.started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+                            result = if panicked { "panicked" } else { "returned" }
+                        );
+                        if detached {
+                            tracing::info!(
+                                event = "tool_late_completion",
+                                result = "receiver_closed"
+                            );
+                        }
+                    })
+                });
                 let mut state = state.lock().expect("execution state lock poisoned");
                 state.panicked += u64::from(panicked);
-                state.detached_results += u64::from(worker.output.send(result).is_err());
+                state.detached_results += u64::from(detached);
                 state.completed += 1;
             }
         }
@@ -158,6 +178,14 @@ impl ToolExecutionRuntime {
         let id = {
             let mut state = self.state.lock().expect("execution state lock poisoned");
             if state.running >= self.capacity {
+                let running = state.running;
+                drop(state);
+                tracing::warn!(
+                    event = "tool_admission_rejected",
+                    reason = "capacity_exhausted",
+                    count = running,
+                    capacity = self.capacity
+                );
                 return Err(failure(
                     "ToolExecutionCapacityExceeded",
                     "tool execution capacity is exhausted",
@@ -165,6 +193,13 @@ impl ToolExecutionRuntime {
             }
             if state.exclusive || (concurrency == ToolConcurrency::Exclusive && state.running != 0)
             {
+                let running = state.running;
+                drop(state);
+                tracing::warn!(
+                    event = "tool_admission_rejected",
+                    reason = "execution_conflict",
+                    count = running
+                );
                 return Err(failure(
                     "ToolExecutionConflict",
                     "unfinished tool work prevents safe admission",
@@ -187,6 +222,11 @@ impl ToolExecutionRuntime {
         let (sender, receiver) = oneshot::channel();
         let (begin, ready) = std::sync::mpsc::channel();
         let supervisor = self.supervisor.clone();
+        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let span = tracing::Span::current();
+        let worker_dispatch = dispatch.clone();
+        let worker_span = span.clone();
+        let started = std::time::Instant::now();
         let spawn = std::thread::Builder::new()
             .name("codebase-agent-tool".to_owned())
             .spawn(move || {
@@ -194,10 +234,20 @@ impl ToolExecutionRuntime {
                     .recv()
                     .expect("worker must be registered before execution");
                 let _notification = ExitNotification { id, supervisor };
-                job(cancellation)
+                tracing::dispatcher::with_default(&worker_dispatch, || {
+                    worker_span.in_scope(|| {
+                        tracing::info!(event = "tool_worker_started");
+                        job(cancellation)
+                    })
+                })
             });
-        let handle = spawn
-            .map_err(|_| failure("ToolWorkerStartFailed", "tool worker could not be started"))?;
+        let handle = spawn.map_err(|_| {
+            tracing::warn!(
+                event = "tool_admission_rejected",
+                reason = "worker_start_failed"
+            );
+            failure("ToolWorkerStartFailed", "tool worker could not be started")
+        })?;
         self.supervisor
             .send(WorkerEvent::Register(
                 id,
@@ -205,6 +255,9 @@ impl ToolExecutionRuntime {
                     handle,
                     permit,
                     output: sender,
+                    dispatch,
+                    span,
+                    started,
                 },
             ))
             .unwrap_or_else(|_| panic!("supervisor lives while runtime or workers own senders"));

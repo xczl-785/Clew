@@ -16,6 +16,8 @@
 | [MODEL_SERVICE_CONTRACT.md](MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、思考续接、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为、错误呈现与 Trace | 修改对外视图或观测时 | 相应行为经确认后变化时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
+| [LOGGING_CONTRACT.md](LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
+| [LOGGING.md](LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |

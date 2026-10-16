@@ -10,7 +10,9 @@ use codebase_agent::{
     ModelRetryPolicy, ProductionModel, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
     TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
+use codebase_agent::{local_data_root::LocalDataRoot, logging};
 use serde_json::{Value, json};
+use tracing::Instrument;
 
 mod access_diagnostics;
 mod app_config;
@@ -107,7 +109,106 @@ fn resolve_model_selection(
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run().await {
+    let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
+    // Logging options are a global prefix, never interpreted inside a question.
+    let explicit_filter = if raw_arguments
+        .first()
+        .is_some_and(|value| value == "--log-filter")
+    {
+        raw_arguments.remove(0);
+        if raw_arguments.is_empty() {
+            eprintln!("--log-filter requires a filter");
+            return ExitCode::FAILURE;
+        }
+        Some(raw_arguments.remove(0))
+    } else {
+        None
+    };
+    let filter = explicit_filter.or_else(|| env::var("CODEBASE_AGENT_LOG").ok());
+    let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
+    // Read-only diagnostics must remain available when log writes have failed.
+    if raw_arguments.as_slice() == ["logs"] {
+        let Ok(root) = &data_root else {
+            eprintln!("local data root unavailable");
+            return ExitCode::FAILURE;
+        };
+        let directory = root.logs_dir();
+        let mut report = json!({"directory": directory, "filter": filter.as_deref().unwrap_or("codebase_agent=info")});
+        match logging::completed_runs(&directory) {
+            Ok(completed) => {
+                report["completed_runs"] = json!(completed);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                report["completed_runs"] = json!([]);
+            }
+            Err(_) => {
+                report["completed_runs_unavailable"] = json!(true);
+            }
+        }
+        println!("{report}");
+        return ExitCode::SUCCESS;
+    }
+    let roots = logging_repositories(&raw_arguments);
+    let mut log = match (&data_root, &roots) {
+        (Ok(root), Ok(roots)) => logging::initialize(&root.logs_dir(), roots, filter.as_deref()),
+        (Err(_), _) => Err("log_root_unavailable"),
+        (_, Err(_)) => Err("log_scope_unavailable"),
+    };
+    if let Err(reason) = &log {
+        // An invalid command/binding has its own original CLI error. Skipping
+        // logging before write authorization is known is not a storage fault.
+        if !matches!(*reason, "log_scope_unavailable" | "repository_unavailable") {
+            eprintln!("diagnostic logging unavailable: {reason}");
+        }
+    }
+    let command = match raw_arguments.first().map(String::as_str) {
+        Some("ask") => "ask",
+        Some("trace") => "trace",
+        Some("thread") => "thread",
+        Some("config") => "config",
+        Some("logs") => "logs",
+        _ => "tui_or_invalid",
+    };
+    let operation_id = logging::new_operation_id();
+    let operation = tracing::info_span!(target: "codebase_agent::application", "command", operation_id = operation_id.as_str(), command);
+    operation.in_scope(
+        || tracing::info!(target: "codebase_agent::application", event = "application_started"),
+    );
+    let started = std::time::Instant::now();
+    let result = run(raw_arguments, data_root.as_ref().ok())
+        .instrument(operation.clone())
+        .await;
+    if result.is_ok() {
+        operation.in_scope(|| tracing::info!(target: "codebase_agent::application", event = "application_finished", result = "completed", elapsed_ms = started.elapsed().as_millis() as u64));
+    } else {
+        operation.in_scope(|| tracing::error!(target: "codebase_agent::application", event = "application_finished", result = "failed", elapsed_ms = started.elapsed().as_millis() as u64));
+    }
+    if let Ok(guard) = &mut log {
+        guard.shutdown();
+        let health = guard.health();
+        if health.shutdown_timeout {
+            eprintln!(
+                "diagnostic logging shutdown timed out; final records and health summary may be unavailable"
+            );
+        }
+        if health.dropped
+            + health.write_failures
+            + health.maintenance_failures
+            + health.oversized
+            + health.contention_dropped
+            > 0
+        {
+            eprintln!(
+                "diagnostic logging: dropped={}, write_failures={}, maintenance_failures={}, oversized={}, contention_dropped={}",
+                health.dropped,
+                health.write_failures,
+                health.maintenance_failures,
+                health.oversized,
+                health.contention_dropped
+            );
+        }
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -116,13 +217,51 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), String> {
-    let raw_arguments = env::args().skip(1).collect::<Vec<_>>();
+fn logging_repositories(arguments: &[String]) -> Result<Vec<PathBuf>, &'static str> {
+    if arguments.first().is_some_and(|value| value == "logs") {
+        return Ok(Vec::new());
+    }
+    if arguments
+        .first()
+        .is_some_and(|value| value == "thread" || value == "config")
+    {
+        let mut roots = Vec::new();
+        for pair in arguments.windows(2) {
+            if pair[0] == "--repo" {
+                roots.push(PathBuf::from(&pair[1]));
+            }
+            if pair[0] == "--state" && !arguments.iter().any(|arg| arg == "--repo") {
+                roots.push(
+                    JsonlThreadStore::inspect(&pair[1])
+                        .map_err(|_| "repository_unavailable")?
+                        .repository()
+                        .root()
+                        .to_owned(),
+                );
+            }
+        }
+        return Ok(roots);
+    }
+    let parsed = CliArguments::parse(arguments.to_vec()).map_err(|_| "repository_unavailable")?;
+    if let Some(root) = parsed.repository_root {
+        return Ok(vec![PathBuf::from(root)]);
+    }
+    let state = parsed.resume_path.ok_or("repository_unavailable")?;
+    Ok(vec![
+        JsonlThreadStore::inspect(state)
+            .map_err(|_| "repository_unavailable")?
+            .repository()
+            .root()
+            .to_owned(),
+    ])
+}
+
+async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> Result<(), String> {
     if raw_arguments.first().map(String::as_str) == Some("thread") {
         return run_thread_command(&raw_arguments[1..]);
     }
     if raw_arguments.first().map(String::as_str) == Some("config") {
-        return run_config_command(&raw_arguments[1..]);
+        return run_config_command(&raw_arguments[1..], data_root);
     }
     let arguments = CliArguments::parse(raw_arguments)?;
     let config_path = arguments
@@ -130,7 +269,11 @@ async fn run() -> Result<(), String> {
         .clone()
         .map(PathBuf::from)
         .map(Ok)
-        .unwrap_or_else(config_store::default_config_path)?;
+        .unwrap_or_else(|| {
+            data_root
+                .map(LocalDataRoot::config_path)
+                .ok_or_else(|| "local data root unavailable; select --config".to_owned())
+        })?;
     let config_store = config_store::ConfigStore::new(
         config_path,
         arguments.repository_root.as_deref().map(Path::new),
@@ -146,7 +289,7 @@ async fn run() -> Result<(), String> {
         let selected = management
             .selection(arguments.profile_name.as_deref())?
             .map(|model| apply_debug_model(model, arguments.debug_compact));
-        return run_managed_tui(arguments, management, selected).await;
+        return run_managed_tui(arguments, management, selected, data_root).await;
     }
     let document = snapshot.document.map_err(|error| {
         format!(
@@ -295,6 +438,7 @@ async fn run_managed_tui(
     arguments: CliArguments,
     management: model_management::ModelManagement,
     selected_model: Option<app_config::ResolvedModel>,
+    data_root: Option<&LocalDataRoot>,
 ) -> Result<(), String> {
     let startup_settings = management
         .config()
@@ -307,8 +451,11 @@ async fn run_managed_tui(
     )
     .map_err(|error| format!("repository binding failed: {error:?}"))?;
     let repository_root = repository.root().display().to_string();
-    let catalog = ConversationCatalog::for_repository(repository.clone())
-        .map_err(|error| format!("conversation catalog failed: {error:?}"))?;
+    let catalog = ConversationCatalog::with_data_root(
+        data_root.ok_or("local data root unavailable")?,
+        repository.clone(),
+    )
+    .map_err(|error| format!("conversation catalog failed: {error:?}"))?;
     let tool_runtime = startup_settings.execution_runtime();
     let factory = model_runtime::SessionFactory::new(
         repository,
@@ -847,7 +994,10 @@ impl CliArguments {
     }
 }
 
-fn run_config_command(arguments: &[String]) -> Result<(), String> {
+fn run_config_command(
+    arguments: &[String],
+    data_root: Option<&LocalDataRoot>,
+) -> Result<(), String> {
     let usage =
         "usage: codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]";
     let action = arguments.first().map(String::as_str).ok_or(usage)?;
@@ -869,9 +1019,11 @@ fn run_config_command(arguments: &[String]) -> Result<(), String> {
         }
         index += 2;
     }
-    let path = selected
-        .map(Ok)
-        .unwrap_or_else(config_store::default_config_path)?;
+    let path = selected.map(Ok).unwrap_or_else(|| {
+        data_root
+            .map(LocalDataRoot::config_path)
+            .ok_or_else(|| "local data root unavailable; select --config".to_owned())
+    })?;
     let store = config_store::ConfigStore::new(path, repository.as_deref())?;
     if action == "path" {
         println!("{}", store.path().display());

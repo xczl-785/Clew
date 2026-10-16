@@ -273,3 +273,29 @@ fn duplicate_titles_do_not_merge_identity_or_reorder_sessions() {
     fs::write(first.path().with_extension("title.json"), b"invalid-json").unwrap();
     assert_eq!(catalog.list().unwrap().len(), 2);
 }
+
+#[test]
+fn injected_data_roots_isolate_catalogs_without_migrating_existing_threads() {
+    use codebase_agent::local_data_root::LocalDataRoot;
+    let case = Case::new();
+    let repository = case.repository("repository");
+    let original = LocalDataRoot::new(case.root.join("original"));
+    let replacement = LocalDataRoot::new(case.root.join("replacement"));
+    let old_catalog = ConversationCatalog::with_data_root(&original, repository.clone()).unwrap();
+    drop(old_catalog.create("retained-thread").unwrap());
+    let new_catalog =
+        ConversationCatalog::with_data_root(&replacement, repository.clone()).unwrap();
+    assert!(new_catalog.list().unwrap().is_empty());
+    assert_eq!(old_catalog.list().unwrap().len(), 1);
+    assert!(
+        new_catalog
+            .workspace_dir()
+            .starts_with(fs::canonicalize(replacement.threads_dir()).unwrap())
+    );
+    let rejected = LocalDataRoot::new(repository.root().join("forbidden"));
+    assert_eq!(
+        ConversationCatalog::with_data_root(&rejected, repository).unwrap_err(),
+        ConversationCatalogError::StateInsideRepository
+    );
+    assert!(!rejected.path().exists());
+}

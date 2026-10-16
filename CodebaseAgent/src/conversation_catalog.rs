@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::local_data_root::LocalDataRoot;
 use crate::repository::RepositoryBinding;
 use crate::thread_store::{JsonlThreadStore, ThreadStoreError, acquire_thread_lock};
 
@@ -68,8 +69,16 @@ pub struct ConversationCatalog {
 
 impl ConversationCatalog {
     pub fn for_repository(repository: RepositoryBinding) -> Result<Self, ConversationCatalogError> {
-        let app_data = platform_application_data_dir()?;
-        Self::at(app_data, repository)
+        let root = LocalDataRoot::resolve()
+            .map_err(|_| ConversationCatalogError::ApplicationDataUnavailable)?;
+        Self::with_data_root(&root, repository)
+    }
+
+    pub fn with_data_root(
+        root: &LocalDataRoot,
+        repository: RepositoryBinding,
+    ) -> Result<Self, ConversationCatalogError> {
+        Self::at(root.path(), repository)
     }
 
     pub fn at(
@@ -89,7 +98,7 @@ impl ConversationCatalog {
         }
         let threads_dir = ensure_direct_child_directory(
             &app_data_dir,
-            &app_data_dir.join("threads"),
+            &LocalDataRoot::new(app_data_dir.clone()).threads_dir(),
             &repository,
         )?;
         let workspace_dir = ensure_direct_child_directory(
@@ -115,6 +124,10 @@ impl ConversationCatalog {
     }
 
     pub fn create(&self, thread_id: &str) -> Result<JsonlThreadStore, ConversationCatalogError> {
+        catalog_operation("create", || self.create_inner(thread_id))
+    }
+
+    fn create_inner(&self, thread_id: &str) -> Result<JsonlThreadStore, ConversationCatalogError> {
         if thread_id.is_empty()
             || !thread_id
                 .bytes()
@@ -188,6 +201,14 @@ impl ConversationCatalog {
         path: impl AsRef<Path>,
         title: &str,
     ) -> Result<(), ConversationCatalogError> {
+        catalog_operation("rename", || self.rename_inner(path, title))
+    }
+
+    fn rename_inner(
+        &self,
+        path: impl AsRef<Path>,
+        title: &str,
+    ) -> Result<(), ConversationCatalogError> {
         let path = path.as_ref();
         self.validate_path(path)?;
         let title_path = path.with_extension("title.json");
@@ -242,6 +263,23 @@ impl ConversationCatalog {
 
     /// Returns a cleanup warning only after the conversation itself was deleted.
     pub fn delete(
+        &self,
+        path: impl AsRef<Path>,
+        current: Option<&Path>,
+    ) -> Result<Option<ErrorKind>, ConversationCatalogError> {
+        catalog_operation("delete", || {
+            let result = self.delete_inner(path, current);
+            if matches!(&result, Ok(Some(_))) {
+                tracing::warn!(
+                    event = "conversation_cleanup_failed",
+                    reason = "metadata_cleanup"
+                );
+            }
+            result
+        })
+    }
+
+    fn delete_inner(
         &self,
         path: impl AsRef<Path>,
         current: Option<&Path>,
@@ -380,35 +418,6 @@ fn canonicalize_with_missing_tail(path: &Path) -> Result<PathBuf, ConversationCa
     Ok(canonical)
 }
 
-fn platform_application_data_dir() -> Result<PathBuf, ConversationCatalogError> {
-    #[cfg(target_os = "windows")]
-    {
-        return non_empty_environment_path("LOCALAPPDATA").map(|path| path.join("CodebaseAgent"));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        return non_empty_environment_path("HOME")
-            .map(|path| path.join("Library/Application Support/CodebaseAgent"));
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Ok(path) = non_empty_environment_path("XDG_DATA_HOME") {
-            return Ok(path.join("codebase-agent"));
-        }
-        return non_empty_environment_path("HOME")
-            .map(|path| path.join(".local/share/codebase-agent"));
-    }
-    #[allow(unreachable_code)]
-    Err(ConversationCatalogError::ApplicationDataUnavailable)
-}
-
-fn non_empty_environment_path(name: &str) -> Result<PathBuf, ConversationCatalogError> {
-    env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or(ConversationCatalogError::ApplicationDataUnavailable)
-}
-
 fn workspace_key(path: &Path) -> String {
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in path.to_string_lossy().as_bytes() {
@@ -416,4 +425,62 @@ fn workspace_key(path: &Path) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
+}
+
+fn catalog_operation<T>(
+    stage: &'static str,
+    action: impl FnOnce() -> Result<T, ConversationCatalogError>,
+) -> Result<T, ConversationCatalogError> {
+    let operation_id = crate::logging::new_operation_id();
+    let span = tracing::info_span!(
+        "conversation_operation",
+        operation_id = operation_id.as_str(),
+        stage
+    );
+    let _entered = span.enter();
+    let started = std::time::Instant::now();
+    tracing::info!(event = "conversation_operation_started");
+    let result = action();
+    let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    match &result {
+        Ok(_) => tracing::info!(
+            event = "conversation_operation_finished",
+            result = "success",
+            elapsed_ms
+        ),
+        Err(error) => {
+            let reason = match error {
+                ConversationCatalogError::ApplicationDataUnavailable => {
+                    "application_data_unavailable"
+                }
+                ConversationCatalogError::StateInsideRepository => "state_inside_repository",
+                ConversationCatalogError::InvalidConversationPath => "invalid_path",
+                ConversationCatalogError::CurrentThread => "current_thread",
+                ConversationCatalogError::ThreadAlreadyActive => "thread_active",
+                ConversationCatalogError::Io(_) => "io",
+                ConversationCatalogError::ThreadStore(_) => "thread_store",
+            };
+            if matches!(
+                error,
+                ConversationCatalogError::Io(_)
+                    | ConversationCatalogError::ThreadStore(_)
+                    | ConversationCatalogError::ApplicationDataUnavailable
+            ) {
+                tracing::error!(
+                    event = "conversation_operation_finished",
+                    result = "failure",
+                    elapsed_ms,
+                    reason
+                );
+            } else {
+                tracing::warn!(
+                    event = "conversation_operation_finished",
+                    result = "rejected",
+                    elapsed_ms,
+                    reason
+                );
+            }
+        }
+    }
+    result
 }

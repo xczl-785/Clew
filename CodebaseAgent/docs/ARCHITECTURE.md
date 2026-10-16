@@ -12,6 +12,10 @@
 
 ## Module ownership
 
+### `src/logging/`
+
+`tracing` 的 span/event 是运行日志入口；专用 subscriber Layer 投影允许字段并通过有界队列交给后台 Store。Store 只拥有日志文件轮转、跨进程锁、容量预算与清理，日志 guard 由 main 持有至退出。日志不依赖配置文件成功加载，不拥有领域状态，也不把 UI 观察正文序列化。初始化安全校验使用该命令的只读仓库根；无法识别根时停用日志，业务路径继续。具体规则见[日志契约](LOGGING_CONTRACT.md)。
+
 ### `src/agent/`
 
 拥有：
@@ -166,6 +170,12 @@ M3 将历史相关责任分成两个层次：
 `JsonlThreadStore` 是文件、锁、append 和恢复写入的唯一所有者；内部 `thread_store::projection` 只做无 I/O 的 History 重建、恢复作用域校验和展示投影。投影模块不能取得文件句柄或决定修复写入策略。
 
 该模块在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。未提交 AssistantMessage 留在日志中但不进入 History 投影。显式 checkpoint 摘要由调用者提供并接受，store 不负责生成或判断摘要质量。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
+
+### `src/local_data_root.rs`
+
+`LocalDataRoot` 是不可变的应用本地目录布局类型，集中解析平台默认根并派生 `config.json`、`threads` 和 `logs`。组合入口一次解析并注入消费者；`new` 允许内部显式替换根，路径查询不创建目录、不读取配置、不迁移数据，也不引入全局可变单例。旧公开便利入口委托相同解析器，避免重复平台决策。
+
+目录计算不授予写入权限：`conversation_catalog` 继续拥有 workspace 分区及规范化/只读仓库检查，`config_store` 继续拥有配置和 sidecar 事务。显式配置路径独立于默认根，SIWC 记录与模型记忆继续跟随选定配置文件；凭据管理、Thread 显式路径和身份作用域不迁入路径类型。未来换根的数据发现与迁移另行设计。
 
 ### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 

@@ -116,14 +116,25 @@ where
                     break;
                 }
                 let call = &calls[next];
-                match self.tool_runner.start(
-                    &mut self.tool_executor,
-                    self.identity.thread_id().as_str(),
-                    call.tool_name(),
-                    call.arguments(),
-                    capabilities[next],
-                    cancellation.clone(),
-                ) {
+                let worker_span = tracing::info_span!(
+                    "tool_worker",
+                    thread_id = self.identity.thread_id.as_str(),
+                    session_id = self.identity.session_id.as_str(),
+                    turn_id = turn_id.value(),
+                    step_id = step_id.value(),
+                    call_id = call.id().value()
+                );
+                let admission = worker_span.in_scope(|| {
+                    self.tool_runner.start(
+                        &mut self.tool_executor,
+                        self.identity.thread_id().as_str(),
+                        call.tool_name(),
+                        call.arguments(),
+                        capabilities[next],
+                        cancellation.clone(),
+                    )
+                });
+                match admission {
                     Ok(receiver) => {
                         states[next] = CallState::Running;
                         running.push(receive_result(next, receiver));

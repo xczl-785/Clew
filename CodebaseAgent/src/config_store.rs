@@ -19,6 +19,19 @@ pub(crate) enum ConfigStoreErrorKind {
     BackupUnavailable,
 }
 
+fn config_error_code(kind: ConfigStoreErrorKind) -> &'static str {
+    match kind {
+        ConfigStoreErrorKind::InvalidConfiguration => "invalid_configuration",
+        ConfigStoreErrorKind::Unreadable => "unreadable",
+        ConfigStoreErrorKind::VersionConflict => "version_conflict",
+        ConfigStoreErrorKind::Busy => "busy",
+        ConfigStoreErrorKind::WriteProtected => "write_protected",
+        ConfigStoreErrorKind::CredentialStorage => "credential_storage",
+        ConfigStoreErrorKind::WriteFailed => "write_failed",
+        ConfigStoreErrorKind::BackupUnavailable => "backup_unavailable",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConfigStoreError {
     pub kind: ConfigStoreErrorKind,
@@ -207,6 +220,31 @@ impl ConfigStore {
     }
 
     pub fn load(&self) -> Result<ConfigSnapshot, String> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("configuration", operation_id = operation.as_str()).entered();
+        tracing::info!(event = "configuration_load_started");
+        let result = self.load_unobserved();
+        match &result {
+            Ok(snapshot) if snapshot.document.is_ok() => {
+                tracing::info!(event = "configuration_load_finished", result = "success")
+            }
+            Ok(_) => tracing::error!(
+                event = "configuration_load_finished",
+                result = "failed",
+                reason = "invalid_configuration"
+            ),
+            Err(_) => tracing::error!(
+                event = "configuration_load_finished",
+                result = "failed",
+                reason = "unreadable"
+            ),
+        }
+        result
+    }
+
+    // Polling callers report state changes rather than each unchanged disk read.
+    pub fn load_unobserved(&self) -> Result<ConfigSnapshot, String> {
         let version = read_optional(&self.path)?;
         let document = decode(version.as_deref().unwrap_or(b"{}"));
         Ok(ConfigSnapshot {
@@ -221,6 +259,14 @@ impl ConfigStore {
         base: &ConfigSnapshot,
         document: &ConfigFile,
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        self.logged_change("save", || self.save_inner(base, document))
+    }
+
+    fn save_inner(
+        &self,
+        base: &ConfigSnapshot,
+        document: &ConfigFile,
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
         AppConfig::from_document(document)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
         let mut bytes = serde_json::to_vec_pretty(document)
@@ -230,12 +276,43 @@ impl ConfigStore {
     }
 
     pub fn restore(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, ConfigStoreError> {
+        self.logged_change("restore", || self.restore_inner(base))
+    }
+
+    fn restore_inner(&self, base: &ConfigSnapshot) -> Result<ConfigSnapshot, ConfigStoreError> {
         let bytes = read_optional(&self.auxiliary(".bak"))
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?
             .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
         decode(&bytes)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
         self.commit(base, bytes)
+    }
+
+    fn logged_change(
+        &self,
+        stage: &'static str,
+        change: impl FnOnce() -> Result<ConfigSnapshot, ConfigStoreError>,
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span = tracing::info_span!("configuration", operation_id = operation.as_str(), stage)
+            .entered();
+        let started = std::time::Instant::now();
+        tracing::info!(event = "configuration_change_started");
+        let result = change();
+        match &result {
+            Ok(_) => tracing::info!(
+                event = "configuration_change_finished",
+                result = "success",
+                elapsed_ms = started.elapsed().as_millis() as u64
+            ),
+            Err(error) => tracing::error!(
+                event = "configuration_change_finished",
+                result = "failed",
+                reason = config_error_code(error.kind),
+                elapsed_ms = started.elapsed().as_millis() as u64
+            ),
+        }
+        result
     }
 
     /// A replacement credential always gets a new reference before configuration commit.
@@ -303,6 +380,10 @@ impl ConfigStore {
         base: &ConfigSnapshot,
         bytes: Vec<u8>,
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        tracing::debug!(
+            event = "configuration_commit_check",
+            stage = "version_and_write_boundary"
+        );
         if !base.readable {
             return Err(ConfigStoreError::new(ConfigStoreErrorKind::Unreadable));
         }
@@ -477,25 +558,11 @@ fn replace_file(source: &Path, destination: &Path) -> Result<(), String> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn default_config_path() -> Result<PathBuf, String> {
-    #[cfg(windows)]
-    let directory = environment_path("LOCALAPPDATA")?.join("CodebaseAgent");
-    #[cfg(target_os = "macos")]
-    let directory = environment_path("HOME")?.join("Library/Application Support/CodebaseAgent");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let directory = environment_path("XDG_DATA_HOME")
-        .map(|root| root.join("codebase-agent"))
-        .or_else(|_| {
-            environment_path("HOME").map(|root| root.join(".local/share/codebase-agent"))
-        })?;
-    Ok(directory.join("config.json"))
-}
-
-fn environment_path(variable: &str) -> Result<PathBuf, String> {
-    std::env::var_os(variable)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| format!("{variable} is unavailable; select a file with --config"))
+    codebase_agent::local_data_root::LocalDataRoot::resolve()
+        .map(|root| root.config_path())
+        .map_err(|error| format!("{error}; select a file with --config"))
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf, String> {

@@ -13,6 +13,7 @@ use crate::model_runtime::ModelSnapshot;
 use codebase_agent::TurnCancellation;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use tracing::Instrument;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ManagementErrorKind {
@@ -27,6 +28,22 @@ pub(crate) enum ManagementErrorKind {
     Busy,
     BackupUnavailable,
     EditorUnavailable,
+}
+
+fn management_error_code(kind: ManagementErrorKind) -> &'static str {
+    match kind {
+        ManagementErrorKind::SharedConfirmation => "shared_confirmation",
+        ManagementErrorKind::VersionConflict => "version_conflict",
+        ManagementErrorKind::InvalidConfiguration => "invalid_configuration",
+        ManagementErrorKind::UnreadableConfiguration => "unreadable_configuration",
+        ManagementErrorKind::CredentialStorage => "credential_storage",
+        ManagementErrorKind::CredentialPreparation => "credential_preparation",
+        ManagementErrorKind::ConfigurationWrite => "configuration_write",
+        ManagementErrorKind::WriteProtected => "write_protected",
+        ManagementErrorKind::Busy => "busy",
+        ManagementErrorKind::BackupUnavailable => "backup_unavailable",
+        ManagementErrorKind::EditorUnavailable => "editor_unavailable",
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ManagementError {
@@ -180,6 +197,7 @@ pub(crate) struct View {
 }
 
 struct DraftProbeJob {
+    span: tracing::Span,
     auth_service: ServiceSettings,
     auth: codebase_agent::ModelAuth,
     draft_secret: bool,
@@ -189,6 +207,7 @@ struct DraftProbeJob {
     receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
 }
 struct CatalogJob {
+    span: tracing::Span,
     populate: bool,
     service: String,
     version: ConfigVersion,
@@ -481,6 +500,9 @@ impl ModelManagement {
             self.memory_bytes = Some(bytes);
             Ok(())
         });
+        if result.is_err() {
+            tracing::warn!(event = "model_memory_save_failed", reason = "cache_commit");
+        }
         self.memory_notice=result.err().map(|_|"模型记忆未保存（文件冲突、路径保护或写入失败）；模型仍可使用，重启后可能需重新选择/发现".to_owned());
     }
 
@@ -488,13 +510,29 @@ impl ModelManagement {
         let version = self.snapshot.version();
         let error = self.file_error.clone();
         let _ = self.reload_file();
+        if version != self.snapshot.version() || error != self.file_error {
+            let operation = codebase_agent::logging::new_operation_id();
+            if self.file_error.is_some() {
+                tracing::warn!(
+                    event = "configuration_external_change",
+                    operation_id = operation.as_str(),
+                    result = "unavailable"
+                );
+            } else {
+                tracing::info!(
+                    event = "configuration_external_change",
+                    operation_id = operation.as_str(),
+                    result = "accepted"
+                );
+            }
+        }
         let completed =
             self.collect_draft_probe() | self.collect_catalog() | self.collect_accounts();
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
     fn reload_file(&mut self) -> Result<(), ManagementError> {
-        let snapshot = match self.store.load() {
+        let snapshot = match self.store.load_unobserved() {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 self.file_error = Some(error.clone());
@@ -770,6 +808,42 @@ impl ModelManagement {
         command: Command,
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let command_name = match &command {
+            Command::Siwc(_) => "account",
+            Command::SaveProvider(_) => "save_provider",
+            Command::ProbeProvider { .. } => "probe_provider",
+            Command::DiscoverService(_) => "discover_service",
+            Command::CancelActivity => "cancel_activity",
+            Command::Reload => "reload",
+            Command::Restore => "restore",
+            Command::CreateEmpty => "create_empty",
+            Command::OpenConfig => "open_config",
+        };
+        let _span = tracing::info_span!(
+            "model_management",
+            operation_id = operation.as_str(),
+            command = command_name
+        )
+        .entered();
+        tracing::info!(event = "management_command_started");
+        let result = self.execute_inner(command, credentials);
+        match &result {
+            Ok(_) => tracing::info!(event = "management_command_finished", result = "accepted"),
+            Err(error) => tracing::warn!(
+                event = "management_command_finished",
+                result = "rejected",
+                reason = management_error_code(error.kind())
+            ),
+        }
+        result
+    }
+
+    fn execute_inner(
+        &mut self,
+        command: Command,
+        credentials: &impl CredentialStore,
+    ) -> Result<Effect, ManagementError> {
         match command {
             Command::Siwc(command) => self.execute_siwc(command, credentials),
             Command::SaveProvider(edit) => {
@@ -866,11 +940,30 @@ impl ModelManagement {
                 let cancellation = TurnCancellation::new();
                 let token = cancellation.clone();
                 let (sender, receiver) = tokio::sync::oneshot::channel();
-                tokio::spawn(async move {
-                    let _ = sender
-                        .send(crate::model_probe::run(snapshot, ProbeKind::Text, token).await);
-                });
+                tokio::spawn(
+                    async move {
+                        tracing::info!(event = "probe_started");
+                        let result =
+                            crate::model_probe::run(snapshot, ProbeKind::Text, token).await;
+                        tracing::info!(
+                            event = "probe_finished",
+                            result = if result.is_ok() {
+                                "completed"
+                            } else {
+                                "failed"
+                            }
+                        );
+                        if sender.send(result).is_err() {
+                            tracing::info!(
+                                event = "probe_result_discarded",
+                                reason = "receiver_closed"
+                            );
+                        }
+                    }
+                    .in_current_span(),
+                );
                 self.draft_probe_job = Some(DraftProbeJob {
+                    span: tracing::Span::current(),
                     auth_service,
                     auth,
                     draft_secret: edit.service.secret.is_some(),
@@ -929,10 +1022,22 @@ impl ModelManagement {
                 let token = cancellation.clone();
                 let captured = scope.clone();
                 let (sender, receiver) = tokio::sync::oneshot::channel();
-                tokio::spawn(async move {
-                    let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
-                });
+                tokio::spawn(
+                    async move {
+                        if sender
+                            .send(crate::model_catalog::fetch(captured, token).await)
+                            .is_err()
+                        {
+                            tracing::info!(
+                                event = "catalog_result_discarded",
+                                reason = "receiver_closed"
+                            );
+                        }
+                    }
+                    .in_current_span(),
+                );
                 self.catalog_job = Some(CatalogJob {
+                    span: tracing::Span::current(),
                     populate: !service.backend.is_custom(),
                     service: id,
                     version: self.snapshot.version(),
@@ -1209,9 +1314,14 @@ impl ModelManagement {
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return Err(job),
             Err(_) => Err("目录未返回结果".to_owned()),
         };
+        let _span = job.span.clone().entered();
         // Re-read before accepting a completed result. This change is external
         // and must never be propagated as an owned population version advance.
         if self.reload_file().is_err() {
+            tracing::warn!(
+                event = "catalog_result_discarded",
+                reason = "configuration_unavailable"
+            );
             self.catalog_errors.insert(
                 job.service,
                 "配置文件当前不可用；目录结果未接受，已有资料保留".to_owned(),
@@ -1232,17 +1342,31 @@ impl ModelManagement {
                 .ok()
             });
         if job.cancellation.is_cancelled() {
+            tracing::info!(event = "catalog_result_discarded", reason = "cancelled");
             self.catalog_errors
                 .insert(job.service, "目录已取消，迟到结果未接受".to_owned());
         } else if self.snapshot.version() != job.version || current.as_ref() != Some(&job.scope) {
+            tracing::info!(event = "catalog_result_discarded", reason = "scope_changed");
             self.catalog_errors
                 .insert(job.service, "目录过期；配置/凭据作用域变化".to_owned());
         } else {
             match result {
                 Ok(models) => {
+                    tracing::debug!(
+                        event = "catalog_population_decision",
+                        result = if job.populate {
+                            "populate_profiles"
+                        } else {
+                            "metadata_only"
+                        }
+                    );
                     if job.populate {
                         let before = self.snapshot.version();
                         if let Err(error) = self.populate_sdk_profiles(&job.service, &models) {
+                            tracing::error!(
+                                event = "catalog_result_commit_failed",
+                                reason = "configuration_commit"
+                            );
                             self.catalog_errors.insert(job.service, error);
                             return Ok(None);
                         }
@@ -1267,6 +1391,7 @@ impl ModelManagement {
                         },
                     );
                     self.persist_memory();
+                    tracing::info!(event = "catalog_result_accepted");
                 }
                 Err(error) => {
                     self.catalog_errors.insert(job.service, error);
@@ -1640,6 +1765,8 @@ impl ModelManagement {
     }
     fn cancel_draft_probe(&mut self) {
         if let Some(job) = self.draft_probe_job.take() {
+            let _span = job.span.clone().entered();
+            tracing::info!(event = "probe_cancel_requested");
             job.cancellation.cancel();
         }
         self.draft_probe = None;
@@ -1657,12 +1784,15 @@ impl ModelManagement {
             Err(_) => Err("测试未返回结果".to_owned()),
         };
         let job = self.draft_probe_job.take().unwrap();
+        let _span = job.span.clone().entered();
         let result = if job.cancellation.is_cancelled() {
+            tracing::info!(event = "probe_result_discarded", reason = "cancelled");
             Err("测试已取消，迟到结果未接受".to_owned())
         } else if job.version != self.snapshot.version()
             || (!job.draft_secret
                 && job.auth_service.resolve_auth(credentials).ok().as_ref() != Some(&job.auth))
         {
+            tracing::info!(event = "probe_result_discarded", reason = "scope_changed");
             Err("配置或凭据已变化，测试结果过期".to_owned())
         } else {
             result
@@ -1679,6 +1809,9 @@ impl ModelManagement {
         id: &str,
         credentials: &impl CredentialStore,
     ) -> Result<(), String> {
+        let operation = codebase_agent::logging::new_operation_id();
+        let _span =
+            tracing::info_span!("background_catalog", operation_id = operation.as_str()).entered();
         if self
             .catalog_job
             .as_ref()
@@ -1716,10 +1849,22 @@ impl ModelManagement {
         let token = cancellation.clone();
         let captured = scope.clone();
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        runtime.spawn(async move {
-            let _ = sender.send(crate::model_catalog::fetch(captured, token).await);
-        });
+        runtime.spawn(
+            async move {
+                if sender
+                    .send(crate::model_catalog::fetch(captured, token).await)
+                    .is_err()
+                {
+                    tracing::info!(
+                        event = "catalog_result_discarded",
+                        reason = "receiver_closed"
+                    );
+                }
+            }
+            .in_current_span(),
+        );
         self.background_catalogs.push(CatalogJob {
+            span: tracing::Span::current(),
             populate: true,
             service: id.to_owned(),
             version: self.snapshot.version(),
@@ -1844,6 +1989,46 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn polling_logs_only_configuration_state_changes() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = Capture(Arc::new(Mutex::new(Vec::new())));
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+            let mut manager = fixture.management();
+            output.0.lock().unwrap().clear();
+            for _ in 0..10 {
+                manager.poll();
+            }
+            assert!(output.0.lock().unwrap().is_empty());
+            std::fs::write(&fixture.path, b"private-invalid-config-content").unwrap();
+            for _ in 0..10 {
+                manager.poll();
+            }
+        });
+        let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(text.matches("configuration_external_change").count(), 1);
+        assert!(!text.contains("private-invalid-config-content"));
+        assert!(!text.contains("configuration_load_started"));
+    }
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;
@@ -2012,6 +2197,7 @@ mod tests {
         .unwrap();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         manager.catalog_job = Some(CatalogJob {
+            span: tracing::Span::current(),
             populate: true,
             service: "deepseek".to_owned(),
             version: manager.snapshot.version(),
@@ -2051,6 +2237,7 @@ mod tests {
             .unwrap();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             manager.catalog_job = Some(CatalogJob {
+                span: tracing::Span::current(),
                 populate: true,
                 service: "deepseek".to_owned(),
                 version: manager.snapshot.version(),
@@ -2215,6 +2402,7 @@ mod tests {
                 .unwrap();
                 let (sender, receiver) = tokio::sync::oneshot::channel();
                 manager.background_catalogs.push(CatalogJob {
+                    span: tracing::Span::current(),
                     populate: true,
                     service: service.to_owned(),
                     version: manager.snapshot.version(),
@@ -2315,6 +2503,7 @@ mod tests {
             }
             let (sender, receiver) = tokio::sync::oneshot::channel();
             manager.background_catalogs.push(CatalogJob {
+                span: tracing::Span::current(),
                 populate: true,
                 service: service.to_owned(),
                 version: manager.snapshot.version(),
@@ -2389,6 +2578,7 @@ mod tests {
         let token = TurnCancellation::new();
         let (_sender, receiver) = tokio::sync::oneshot::channel();
         manager.catalog_job = Some(CatalogJob {
+            span: tracing::Span::current(),
             populate: true,
             service: "deepseek".to_owned(),
             version: manager.snapshot.version(),
@@ -2535,6 +2725,7 @@ mod tests {
             .unwrap();
             let (sender, receiver) = tokio::sync::oneshot::channel();
             manager.catalog_job = Some(CatalogJob {
+                span: tracing::Span::current(),
                 populate: true,
                 service: "strata".to_owned(),
                 version: manager.snapshot.version(),
@@ -2585,6 +2776,7 @@ mod tests {
         .unwrap();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         manager.background_catalogs.push(CatalogJob {
+            span: tracing::Span::current(),
             populate: true,
             service: "strata".to_owned(),
             version: manager.snapshot.version(),
@@ -2640,6 +2832,7 @@ mod tests {
             assert!(manager.reload_file().is_err());
             let (sender, receiver) = tokio::sync::oneshot::channel();
             manager.catalog_job = Some(CatalogJob {
+                span: tracing::Span::current(),
                 populate: true,
                 service: "strata".to_owned(),
                 version: manager.snapshot.version(),
@@ -3435,6 +3628,7 @@ mod tests {
                 result: None,
             });
             manager.draft_probe_job = Some(DraftProbeJob {
+                span: tracing::Span::current(),
                 auth_service: service,
                 auth: codebase_agent::ModelAuth::Bearer("captured-key".to_owned()),
                 draft_secret: false,
@@ -3521,6 +3715,7 @@ mod tests {
             .ok()
             .unwrap();
         manager.background_catalogs.push(CatalogJob {
+            span: tracing::Span::current(),
             populate: true,
             service: "deepseek".to_owned(),
             version: manager.snapshot.version(),
@@ -3775,6 +3970,7 @@ mod tests {
         let models=crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"cached-after-restart","context_length":131072,"max_output_tokens":8192}]})).unwrap();
         let (sender, receiver) = tokio::sync::oneshot::channel();
         manager.catalog_job = Some(CatalogJob {
+            span: tracing::Span::current(),
             populate: false,
             service: "strata".to_owned(),
             version: manager.snapshot.version(),
@@ -3827,6 +4023,7 @@ mod tests {
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         restarted.catalog_job = Some(CatalogJob {
+            span: tracing::Span::current(),
             populate: false,
             service: "strata".to_owned(),
             version: restarted.snapshot.version(),
@@ -4183,6 +4380,7 @@ mod tests {
                 }
             }
             manager.catalog_job = Some(CatalogJob {
+                span: tracing::Span::current(),
                 populate: false,
                 service: "strata".to_owned(),
                 version,

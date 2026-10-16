@@ -261,6 +261,35 @@ impl JsonlThreadStore {
         thread_id: impl Into<String>,
         repository: &RepositoryBinding,
     ) -> Result<Self, ThreadStoreError> {
+        let operation_id = crate::logging::new_operation_id();
+        let span = tracing::info_span!("thread_creation", operation_id = operation_id.as_str());
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
+        tracing::info!(event = "thread_create_started");
+        let result = Self::create_inner(path, thread_id, repository);
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        match &result {
+            Ok(store) => tracing::info!(
+                event = "thread_create_finished",
+                thread_id = store.thread_id.as_str(),
+                result = "success",
+                elapsed_ms
+            ),
+            Err(error) => tracing::error!(
+                event = "thread_create_finished",
+                result = "failure",
+                elapsed_ms,
+                reason = error.log_name()
+            ),
+        }
+        result
+    }
+
+    fn create_inner(
+        path: impl AsRef<Path>,
+        thread_id: impl Into<String>,
+        repository: &RepositoryBinding,
+    ) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
         let thread_id = thread_id.into();
         if thread_id.trim().is_empty() {
@@ -304,6 +333,32 @@ impl JsonlThreadStore {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ThreadStoreError> {
+        let operation_id = crate::logging::new_operation_id();
+        let span = tracing::info_span!("thread_recovery", operation_id = operation_id.as_str());
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
+        tracing::info!(event = "thread_open_started");
+        let result = Self::open_inner(path);
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        match &result {
+            Ok(store) => tracing::info!(
+                event = "thread_open_finished",
+                thread_id = store.thread_id.as_str(),
+                result = "success",
+                count = store.recovery_events.len(),
+                elapsed_ms
+            ),
+            Err(error) => tracing::error!(
+                event = "thread_open_finished",
+                result = "failure",
+                elapsed_ms,
+                reason = error.log_name()
+            ),
+        }
+        result
+    }
+
+    fn open_inner(path: impl AsRef<Path>) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
         Self::inspect(&path)?;
 
@@ -330,6 +385,11 @@ impl JsonlThreadStore {
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
             file.sync_data()
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+            tracing::warn!(
+                event = "thread_tail_repaired",
+                thread_id = thread_id.as_str(),
+                bytes = content.len() - valid_length
+            );
         }
         file.seek(SeekFrom::End(0))
             .map_err(|error| ThreadStoreError::Io(error.kind()))?;
@@ -541,6 +601,60 @@ impl JsonlThreadStore {
     }
 
     fn append_scoped(
+        &mut self,
+        session_id: Option<String>,
+        turn_id: Option<u64>,
+        step_id: Option<u64>,
+        event: ThreadEvent,
+    ) -> Result<(), ThreadStoreError> {
+        let stage = match &event {
+            ThreadEvent::ThreadCreated { .. } => "thread_created",
+            ThreadEvent::TurnStarted => "turn_started",
+            ThreadEvent::UserMessage { .. } => "user_message",
+            ThreadEvent::FunctionCallBatch { .. } => "call_batch",
+            ThreadEvent::FunctionCallOutput { .. } => "tool_output",
+            ThreadEvent::AssistantMessage { .. } => "assistant_message",
+            ThreadEvent::TurnCompleted => "turn_completed",
+            ThreadEvent::TurnFailed { .. } => "turn_failed",
+            ThreadEvent::TurnCancelled => "turn_cancelled",
+            ThreadEvent::CallOutcomeUnknown { .. } => "unknown_call_recovery",
+            ThreadEvent::Interrupted { .. } => "interrupted_recovery",
+            ThreadEvent::CompactionCheckpoint { .. } => "compaction_checkpoint",
+        };
+        let span = tracing::info_span!(
+            "thread_commit",
+            thread_id = self.thread_id.as_str(),
+            session_id = tracing::field::Empty,
+            turn_id = tracing::field::Empty,
+            step_id = tracing::field::Empty,
+            sequence = self.next_sequence
+        );
+        if let Some(id) = &session_id {
+            span.record("session_id", id.as_str());
+        }
+        if let Some(id) = turn_id {
+            span.record("turn_id", id);
+        }
+        if let Some(id) = step_id {
+            span.record("step_id", id);
+        }
+        let _entered = span.enter();
+        let started = std::time::Instant::now();
+        let result = self.append_record(session_id, turn_id, step_id, event);
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        match &result {
+            Ok(()) => tracing::info!(event = "history_committed", stage, elapsed_ms),
+            Err(error) => tracing::error!(
+                event = "history_commit_failed",
+                stage,
+                elapsed_ms,
+                reason = error.log_name()
+            ),
+        }
+        result
+    }
+
+    fn append_record(
         &mut self,
         session_id: Option<String>,
         turn_id: Option<u64>,
@@ -877,4 +991,28 @@ fn extend_with_repair_records(
             interrupted_turn_id: repair.turn_id,
         },
     });
+}
+
+impl ThreadStoreError {
+    fn log_name(&self) -> &'static str {
+        match self {
+            Self::AlreadyExists => "already_exists",
+            Self::NotFound => "not_found",
+            Self::EmptyThreadId => "empty_thread_id",
+            Self::Io(_) => "io",
+            Self::InvalidRecord => "invalid_record",
+            Self::UnsupportedSchema(_) => "unsupported_schema",
+            Self::InvalidSequence { .. } => "invalid_sequence",
+            Self::MissingThreadCreated => "missing_header",
+            Self::ThreadMismatch => "thread_mismatch",
+            Self::RepositoryUnavailable(_) => "repository_unavailable",
+            Self::RepositoryMismatch => "repository_mismatch",
+            Self::StateInsideRepository => "state_inside_repository",
+            Self::ThreadAlreadyActive => "thread_active",
+            Self::IncompleteTurn => "incomplete_turn",
+            Self::EmptyCompactionSummary => "empty_summary",
+            Self::ResponsesCompactionUnsupported => "unsupported_compaction",
+            Self::InvalidHistory(_) => "invalid_history",
+        }
+    }
 }

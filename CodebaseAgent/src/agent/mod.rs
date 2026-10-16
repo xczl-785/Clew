@@ -15,6 +15,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 mod context_limit;
+mod diagnostics;
+use tracing::Instrument;
 mod tool_batch;
 use context_limit::ContextLimit;
 
@@ -947,6 +949,7 @@ where
             .await
     }
 
+    #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
     pub async fn run_turn_with_cancellation(
         &mut self,
         question: impl Into<String>,
@@ -960,6 +963,7 @@ where
         }
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
+        tracing::Span::current().record("turn_id", turn_id.value());
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
         let question = question.into();
@@ -1364,7 +1368,11 @@ where
                     Some(step_id),
                     event,
                 );
-            });
+            })
+            .instrument(tracing::info_span!(
+                "model_request",
+                step_id = step_id.value()
+            ));
             let model_result = tokio::select! {
                 biased;
                 () = cancellation.cancelled() => return self.cancel_turn(turn_id),
@@ -1670,6 +1678,11 @@ where
             event,
         );
         if let Err(error) = result {
+            tracing::error!(
+                event = "session_persistence_failed",
+                turn_id = turn_id.value(),
+                reason = "session_unavailable"
+            );
             self.persistence_failed = true;
             return Err(TurnError::ThreadStore(error));
         }
@@ -1776,6 +1789,7 @@ fn record_trace_into(
     };
     *next_event_sequence += 1;
     trace_records.push(record.clone());
+    diagnostics::trace(&record);
     if let Some(observer) = run_observer.as_mut() {
         let _ = observer.observe(&RunObservation::Trace(record));
     }
@@ -1791,7 +1805,7 @@ async fn sample_compactor<C: Compactor>(
     mut on_event: impl FnMut(TraceEvent),
 ) -> Result<String, CompactionError> {
     let Some(timing) = timing else {
-        return compactor.compact(request).await;
+        return diagnostics::compact(compactor, request, 1).await;
     };
     let started = tokio::time::Instant::now();
     let deadline = started + timing.deadline();
@@ -1807,7 +1821,7 @@ async fn sample_compactor<C: Compactor>(
             on_event(TraceEvent::CompactionRetryStarted { attempt });
         }
         let result = {
-            let sample = compactor.compact(request);
+            let sample = diagnostics::compact(compactor, request, attempt);
             tokio::pin!(sample);
             loop {
                 tokio::select! {
@@ -1897,7 +1911,7 @@ async fn sample_model<M: Model + Send>(
             events: &events,
             attempt: 1,
         };
-        return model.sample_observed(request, &mut observer).await;
+        return diagnostics::sample(model, request, &mut observer, 1).await;
     };
 
     let started = tokio::time::Instant::now();
@@ -1929,7 +1943,7 @@ async fn sample_model<M: Model + Send>(
             events: &events,
             attempt,
         };
-        let sample = model.sample_observed(request.clone(), &mut observer);
+        let sample = diagnostics::sample(model, request.clone(), &mut observer, attempt);
         tokio::pin!(sample);
         let result = loop {
             tokio::select! {

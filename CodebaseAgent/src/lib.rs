@@ -5,6 +5,8 @@ mod compaction;
 mod conversation_catalog;
 mod history;
 mod http_client;
+pub mod local_data_root;
+pub mod logging;
 mod model;
 mod repository;
 pub mod siwc_auth;
