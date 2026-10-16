@@ -10,7 +10,7 @@
 | Active | 全体系日志渐进计划；已选择先推进日志，左下角文本保持独立 |
 | Recommended action | L0–L5 实施及两次批次轻量复核已完成；按日志使用入口体验并反馈，不自动启动左下角专题 |
 | Truth sources | [日志契约](LOGGING_CONTRACT.md)、[日志使用](LOGGING.md)、[覆盖与证据](capabilities/local-diagnostics.md)、[架构](ARCHITECTURE.md) |
-| Open decision | 无本轮实现阻塞；全库仍有一个经 HEAD 基线复现的旧 Responses 测试失败，未改其模型语义 |
+| Open decision | 无本轮实现阻塞；旧 Responses 测试已按现有历史投影纠正，全库离线回归通过 |
 
 ## Active
 
@@ -18,7 +18,9 @@
 
 已实现：LocalDataRoot 集中平台根和目录派生，保留显式配置与 SIWC 身份；tracing/subscriber 安全字段层、有界后台、大小/UTC日轮转、共享总量保护及活跃文件锁；Agent/请求尝试/工具实际退出与迟到/压缩/持久化/恢复/配置/认证/目录/模型切换/会话操作关键边界接线。嵌套操作保留父 ID，后台保留原身份，轮询无变化不逐次打印。logs 只读查询最近 20 次已完成运行健康；正常退出摘要不受业务过滤影响。日志与左下角独立，无数据迁移，无真实模型调用。
 
-最终 `cargo test --workspace --no-fail-fast`：**638 passed / 1 failed / 7 ignored**，退出码 101；不是全绿。唯一失败为 `model::responses_wire_tests::terminal_text_usage_and_stateless_history_tool_wire_are_correct`（106 行旧 instructions 摘要位置断言），在未改 HEAD `89b305cfd5cdc93f4db8a085d5d224b6a3159440` 隔离导出中同样复现 0/1，未修改该测试或模型投影。完整本地输出为 `target/logging-final-test.txt`，基线复现说明为 `target/logging-baseline-result.md`。
+日志体系已作为 `54d363e` 推送。随后按用户要求单独纠正旧 Responses 测试：稳定 instructions 保持独立，压缩摘要按现有投影位于 input 首条 developer 消息，完整断言后续用户消息和 Call/Output 顺序及内容；未修改生产代码。Responses 定向 10/10 通过；随后 `cargo test --workspace --no-fail-fast`：**639 passed / 0 failed / 7 ignored**，退出码 0。完整本地输出为 `target/test-correction-result.txt`。
+
+先前日志交付时为 638 passed / 1 failed / 7 ignored；该唯一失败已在未改 HEAD `89b305cfd5cdc93f4db8a085d5d224b6a3159440` 隔离副本复现，旧证据保留于 `target/logging-final-test.txt` 和 `target/logging-baseline-result.md`，不代表当前仍失败。
 
 其中日志 24、数据根 3、会话目录 9、新日志 CLI 5、原 CLI 11、核心日志集成 1 均通过；bin 315 passed / 7 ignored。本批曾增加无效绑定时的额外 stderr 提示导致 3 个原 CLI 断言失败，已修正并在最终全库通过。既有 TUI 测试缺失 import 已限定补齐。cargo fmt 与 diff --check 已完成，恢复了无关 model_selector.rs 的纯格式化。合成 INFO 100 条约 16.7KB、DEBUG 200 条约 33.5KB，后台完成约 20–45ms，队列载荷上限约 16MiB；不代表真实模型吞吐或业务延迟承诺。
 

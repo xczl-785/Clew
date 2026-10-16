@@ -103,16 +103,18 @@ async fn terminal_text_usage_and_stateless_history_tool_wire_are_correct() {
     assert!(body.get("previous_response_id").is_none());
     assert!(body.get("reasoning_effort").is_none());
     assert_eq!(body["reasoning"], json!({"effort":"none"}));
-    assert!(
-        body["instructions"]
-            .as_str()
-            .unwrap()
-            .contains("accepted compact summary")
+    // The checkpoint is history, separate from the stable instructions. Its
+    // position must not reorder or duplicate the following Call/Output pair.
+    assert_eq!(body["instructions"], "instructions");
+    assert_eq!(
+        body["input"],
+        json!([
+            {"role":"developer","content":"accepted compact summary"},
+            {"role":"user","content":"inspect"},
+            {"type":"function_call","call_id":"wire-call","name":"read_file","arguments":r#"{"path":"main.rs"}"#},
+            {"type":"function_call_output","call_id":"wire-call","output":"source text"}
+        ])
     );
-    assert_eq!(body["input"][1]["type"], "function_call");
-    assert_eq!(body["input"][1]["call_id"], "wire-call");
-    assert_eq!(body["input"][2]["type"], "function_call_output");
-    assert_eq!(body["input"][2]["call_id"], "wire-call");
     assert_eq!(body["tools"][0]["type"], "function");
     assert_eq!(body["tools"][0]["name"], "read_file");
     assert_eq!(body["tools"][0]["parameters"]["required"], json!(["path"]));
