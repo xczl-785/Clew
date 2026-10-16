@@ -46,7 +46,7 @@ SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采�
 
 **Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_selector.rs::tests` — 版本化模型/思考选择、取消保持旧选择、详情列宽省略；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
 
-**历史兼容反馈源码补充（2026-10-16，未运行验证）**：三类历史拒绝由`ModelErrorReason`经`SessionPreparationError`、`ModelSelectionError`传至选择器；保守处理未分类回放错误，恢复失败不宣称原模型可用。补充`model_runtime::tests::native_history_rejection_keeps_typed_reason_and_durable_facts`及`model_selector::tests::selection_feedback_renders_reasons_and_actual_recovery_outcome`，增强既有方言、必要reasoning、回退成功/失败断言。仅静态复核与差异检查，不将新增测试记为通过；用户构建及实际切换待验收。
+历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_rejection_keeps_typed_reason_and_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`等新增回归仅编写与静态检查，未运行。历史投影及验证边界见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
 
 ### MS-006: Custom草稿连接验证
 

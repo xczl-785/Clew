@@ -1,8 +1,10 @@
 # SIWC 正式接入方案：连接、使用与恢复
 
-本提案选择已进入生产接入实现；当前行为与交付证据归[SIWC服务契约](../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)和[STATUS](../STATUS.md)，下文的分步安排不是新的审批队列。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文是 2026-10-14 的接入提案，回答“接入后怎么用、哪些地方不兼容、如何分步实现”。用户已认可空闲时断开、本地输出预留，并要求按其日常思考模型继续推进；首版纳入必要的Responses思考续接。下面尚未验收的行为与结构不自动成为生产能力；启停与开放决定只看 [STATUS](../STATUS.md)，实施遵守 [WORKFLOW](../../../WORKFLOW.md)。
+本提案选择已进入生产接入实现；当前行为与交付证据归[SIWC服务契约](../../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)和[STATUS](../../STATUS.md)，下文的分步安排不是新的审批队列。
+
+本文是 2026-10-14 的接入提案，回答“接入后怎么用、哪些地方不兼容、如何分步实现”。用户已认可空闲时断开、本地输出预留，并要求按其日常思考模型继续推进；首版纳入必要的Responses思考续接。下面尚未验收的行为与结构不自动成为生产能力；启停与开放决定只看 [STATUS](../../STATUS.md)，实施遵守 [WORKFLOW](../../../../WORKFLOW.md)。
 
 官方 [GPT-5.2-Codex](https://developers.openai.com/api/docs/models/gpt-5.2-codex) 只列 low/medium/high/xhigh，[思考指南](https://developers.openai.com/api/docs/guides/reasoning) 明确 GPT-6.1 Sol 不支持 none/minimal；SIWC 不能替模型增加关闭能力。本文已统一替换原“Off首版”方案。用户提供ChatGPT Pro套餐背景，不代替这份SIWC注册的权限和实时目录验证，也不据此断言全部模型都不能关闭。
 
@@ -99,16 +101,16 @@ Session 冻结模型配置、连接身份与能力/授权版本；每次 HTTP �
 
 | 位置 | 现状 / 不兼容 | 建议变更 |
 | --- | --- | --- |
-| [Provider 页面](../../src/tui/provider_configuration.rs) | SDK 表单输入 API key，没有账号操作生命周期 | 增加 SIWC 连接页面、登录等待/取消、重新授权、断开与使用管理入口；现有 API 表单保留 |
-| [管理层](../../src/model_management.rs)、[TUI](../../src/tui.rs) | 目录任务已有版本保护，尚无授权任务与候选连接 | 接入异步账号命令/效果；版本与尝试检查后应用结果；网络/OAuth 不占渲染循环 |
-| [模型选择器](../../src/tui/model_selector.rs) | 普通服务状态不足以表达身份有效但不能用计划；现Responses选项固定Off | 标注连接和使用计划、展示目录/授权状态；按所选模型显示实际思考档位，不制造关闭选项；提供恢复入口 |
-| [配置](../../src/app_config.rs) | Backend 与 Authentication 只有普通 SDK/静态凭据路径 | 增加 SIWC 后端及注册引用；配置只保存无密钥元数据，不把 token 集写配置文件 |
-| [凭据](../../src/credentials.rs) 与新增账号运行时 | 当前 Windows 凭据接口保存普通 key，没有轮换事务 | 复用 OS 保护机制，增加每份注册独立的 token 集、校验身份、版本、进程锁与刷新/撤销所有者 |
-| [模型快照](../../src/model_runtime.rs) | 一次解析 Bearer 后克隆给主模型与压缩模型 | 冻结连接身份；请求时租用同一身份 token，保持主模型/compactor 绑定和现有 Turn 控制 |
-| [目录](../../src/model_catalog.rs)、[记忆](../../src/model_memory.rs) | 通用目录成员要求 id；作用域包含 Bearer 内容 | SIWC 解析 slug/display_name/visibility；改用注册与授权版本作用域，防迟到结果串号 |
-| [生产模型入口](../../src/model/production.rs) 与新增 SIWC adapter | 现有 SDK 参数与流映射并非 SIWC 专用策略 | 独立组装 SIWC 请求与结果映射，继承 Model 契约，不改变其他后端参数 |
-| [安全诊断](../../src/access_diagnostics.rs)、[安全事实](../../src/model/failure_facts.rs) | HTTP/transport 信息不足以引导账号与额度恢复 | 白名单分类 HTTP 与 SSE 错误，返回安全类别与动作；不显示 raw body/message、token 或授权 URL |
-| [History](../../src/history/mod.rs)、[Thread](../../src/thread_store.rs)、[压缩](../../src/compaction.rs)及[Agent](../../src/agent/mod.rs) | 接入前只有Chat文字状态；S0a已有有序状态基础，生产Responses仍关闭思考，旧压缩保护暂拒绝新状态 | Model整合复用有序状态与共用本地摘要；明确摘要后新上下文与同Turn继续、原事实保留，测试接受/恢复后才调整保护 |
+| [Provider 页面](../../../src/tui/provider_configuration.rs) | SDK 表单输入 API key，没有账号操作生命周期 | 增加 SIWC 连接页面、登录等待/取消、重新授权、断开与使用管理入口；现有 API 表单保留 |
+| [管理层](../../../src/model_management.rs)、[TUI](../../../src/tui.rs) | 目录任务已有版本保护，尚无授权任务与候选连接 | 接入异步账号命令/效果；版本与尝试检查后应用结果；网络/OAuth 不占渲染循环 |
+| [模型选择器](../../../src/tui/model_selector.rs) | 普通服务状态不足以表达身份有效但不能用计划；现Responses选项固定Off | 标注连接和使用计划、展示目录/授权状态；按所选模型显示实际思考档位，不制造关闭选项；提供恢复入口 |
+| [配置](../../../src/app_config.rs) | Backend 与 Authentication 只有普通 SDK/静态凭据路径 | 增加 SIWC 后端及注册引用；配置只保存无密钥元数据，不把 token 集写配置文件 |
+| [凭据](../../../src/credentials.rs) 与新增账号运行时 | 当前 Windows 凭据接口保存普通 key，没有轮换事务 | 复用 OS 保护机制，增加每份注册独立的 token 集、校验身份、版本、进程锁与刷新/撤销所有者 |
+| [模型快照](../../../src/model_runtime.rs) | 一次解析 Bearer 后克隆给主模型与压缩模型 | 冻结连接身份；请求时租用同一身份 token，保持主模型/compactor 绑定和现有 Turn 控制 |
+| [目录](../../../src/model_catalog.rs)、[记忆](../../../src/model_memory.rs) | 通用目录成员要求 id；作用域包含 Bearer 内容 | SIWC 解析 slug/display_name/visibility；改用注册与授权版本作用域，防迟到结果串号 |
+| [生产模型入口](../../../src/model/production.rs) 与新增 SIWC adapter | 现有 SDK 参数与流映射并非 SIWC 专用策略 | 独立组装 SIWC 请求与结果映射，继承 Model 契约，不改变其他后端参数 |
+| [安全诊断](../../../src/access_diagnostics.rs)、[安全事实](../../../src/model/failure_facts.rs) | HTTP/transport 信息不足以引导账号与额度恢复 | 白名单分类 HTTP 与 SSE 错误，返回安全类别与动作；不显示 raw body/message、token 或授权 URL |
+| [History](../../../src/history/mod.rs)、[Thread](../../../src/thread_store.rs)、[压缩](../../../src/compaction.rs)及[Agent](../../../src/agent/mod.rs) | 接入前只有Chat文字状态；S0a已有有序状态基础，生产Responses仍关闭思考，旧压缩保护暂拒绝新状态 | Model整合复用有序状态与共用本地摘要；明确摘要后新上下文与同Turn继续、原事实保留，测试接受/恢复后才调整保护 |
 | 独立 Rust 模块 | 真实网络 transport 仅受控 loopback HTTP，auth 有上游行为缺口 | 提供生产 HTTPS/OIDC/注册复用政策；正式源码迁入受维护位置，不从 .scratch 引入路径依赖 |
 
 当前模型适用性已按所选 Chat/Responses 协议判断，复用这项修正；旧调查中的“强制 Chat”是旧基线事实，不再作为待修问题。
@@ -153,14 +155,14 @@ SIWC 目录来自所选注册的账号授权，展示 `visibility=list`，保留
 
 | 路径 | 实际行为与证据 |
 | --- | --- |
-| Codex本地摘要 | [compact.rs](../../../../codex/codex-rs/core/src/compact.rs)读取当前有效历史生成摘要，然后`build_compacted_history`组装部分用户材料＋摘要＋所需初始上下文，替换模型History；不会原样保留当前Turn全部reasoning/tool项 |
-| Codex远端旧接口 | [compact_remote.rs](../../../../codex/codex-rs/core/src/compact_remote.rs)调用[responses/compact](../../../../codex/codex-rs/codex-api/src/endpoint/compact.rs)，安装服务端返回的新的原生窗口，而非仅提取文字摘要 |
-| Codex远端V2 | [compact_remote_v2_attempt.rs](../../../../codex/codex-rs/core/src/compact_remote_v2_attempt.rs)在Responses输入加入`compaction_trigger`；[compact_remote_v2.rs](../../../../codex/codex-rs/core/src/compact_remote_v2.rs)要求完整终态及一个compaction输出，保留受限用户/指令材料并加入新的加密compaction项，替换旧原生历史 |
-| Codex选择与恢复 | [turn.rs](../../../../codex/codex-rs/core/src/session/turn.rs)按提供商能力及开关选择；OpenAI声明支持V2，`remote_compaction_v2`默认开、`token_budget`默认关。`replace_compacted_history`保存结构化replacement_history；[rollout_reconstruction.rs](../../../../codex/codex-rs/core/src/session/rollout_reconstruction.rs)从它恢复，不是只恢复摘要String |
+| Codex本地摘要 | [compact.rs](../../../../../codex/codex-rs/core/src/compact.rs)读取当前有效历史生成摘要，然后`build_compacted_history`组装部分用户材料＋摘要＋所需初始上下文，替换模型History；不会原样保留当前Turn全部reasoning/tool项 |
+| Codex远端旧接口 | [compact_remote.rs](../../../../../codex/codex-rs/core/src/compact_remote.rs)调用[responses/compact](../../../../../codex/codex-rs/codex-api/src/endpoint/compact.rs)，安装服务端返回的新的原生窗口，而非仅提取文字摘要 |
+| Codex远端V2 | [compact_remote_v2_attempt.rs](../../../../../codex/codex-rs/core/src/compact_remote_v2_attempt.rs)在Responses输入加入`compaction_trigger`；[compact_remote_v2.rs](../../../../../codex/codex-rs/core/src/compact_remote_v2.rs)要求完整终态及一个compaction输出，保留受限用户/指令材料并加入新的加密compaction项，替换旧原生历史 |
+| Codex选择与恢复 | [turn.rs](../../../../../codex/codex-rs/core/src/session/turn.rs)按提供商能力及开关选择；OpenAI声明支持V2，`remote_compaction_v2`默认开、`token_budget`默认关。`replace_compacted_history`保存结构化replacement_history；[rollout_reconstruction.rs](../../../../../codex/codex-rs/core/src/session/rollout_reconstruction.rs)从它恢复，不是只恢复摘要String |
 
 这些是源码及测试静态证据，不是此次运行或当前用户安装配置的实测。服务端怎样生成密文及质量如何不在客户端源码中，不能宣称无损或同模型内部状态逐字等价。
 
-原[第十六课](../../../../codex/docs/learning/lessons/0016-compaction-mechanism-and-visible-history.md)明确以本地摘要路径为主，提到了远端路径及reasoning可选加密条目；[实践0003](../../../../codex/docs/learning/practice/0003-context-history-recovery-lab.md)主要练习容量、同Turn续跑、checkpoint与恢复。当前工程的摘要String replacement是对此控制流的微缩实现，未实现原生加密压缩窗口。不从课程记录推断学习者一定掌握了未展开的协议专题。
+原[第十六课](../../../../../codex/docs/learning/lessons/0016-compaction-mechanism-and-visible-history.md)明确以本地摘要路径为主，提到了远端路径及reasoning可选加密条目；[实践0003](../../../../../codex/docs/learning/practice/0003-context-history-recovery-lab.md)主要练习容量、同Turn续跑、checkpoint与恢复。当前工程的摘要String replacement是对此控制流的微缩实现，未实现原生加密压缩窗口。不从课程记录推断学习者一定掌握了未展开的协议专题。
 
 **首版选择**：用户在了解对照后选择先复用共用本地摘要并打通SIWC链路。`compaction_trigger`、`/responses/compact`与原生replacement窗口不作为首版验证或实现前置；不能从Codex能力声明推定其他提供商的能力，延期启动条件只归STATUS。先验证登录/目录/思考工具，再在Model整合验收本地摘要后的新上下文和恢复；原前缀保留候选不要求实施。
 

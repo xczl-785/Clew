@@ -1,6 +1,8 @@
 # 模型接入错误反馈与修复引导
 
-本文是已结束的接入错误反馈方案依据（traceback-only），保留分片设计与调查来源，不作为当前能力说明或待执行计划。当前动作及Deferred启动条件由[STATUS](../STATUS.md)维护；已落地规则归[模型服务契约](../MODEL_SERVICE_CONTRACT.md)、[界面契约](../INTERFACE_CONTRACT.md)，实现与验证证据见[模型服务能力](../capabilities/model-services.md)。下文“当前行为和信息丢失”是探索时的`bf37d02`基线，不用于判断后续E1/E2/E3是否实现；官方资料核对日期为2026-10-10。原设计与未知项保留用于追溯，不由本方案自动启动后续工作。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+
+本文是已结束的接入错误反馈方案依据（traceback-only），保留分片设计与调查来源，不作为当前能力说明或待执行计划。当前动作及Deferred启动条件由[STATUS](../../STATUS.md)维护；已落地规则归[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)、[界面契约](../../INTERFACE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。下文“当前行为和信息丢失”是探索时的`bf37d02`基线，不用于判断后续E1/E2/E3是否实现；官方资料核对日期为2026-10-10。原设计与未知项保留用于追溯，不由本方案自动启动后续工作。
 
 ## 目标和范围
 
@@ -19,7 +21,7 @@
 | 凭据准备 | 配置解析→凭据解析→`ModelSnapshot` | 缺失变量、本机密钥或平台错误主要通过字符串表达 |
 | 配置保存 | `SaveProvider`→私有保存事务→ConfigStore→Provider | 版本冲突、字段校验、共享确认、凭据写入和文件失败混用字符串；`contains("共享")`还决定确认行为 |
 
-核心证据：[`ModelError`](../../src/model/mod.rs)、[`sdk_error`](../../src/model/production.rs)、[Chat HTTP](../../src/model/chat_wire.rs)、[Responses HTTP](../../src/model/responses.rs)、[Agent失败转换](../../src/agent/mod.rs)、[草稿探针](../../src/model_probe.rs)、[目录](../../src/model_catalog.rs)、[管理器](../../src/model_management.rs)、[Provider状态展示](../../src/tui/provider_configuration.rs)、[TUI用户错误](../../src/tui.rs)。
+核心证据：[`ModelError`](../../../src/model/mod.rs)、[`sdk_error`](../../../src/model/production.rs)、[Chat HTTP](../../../src/model/chat_wire.rs)、[Responses HTTP](../../../src/model/responses.rs)、[Agent失败转换](../../../src/agent/mod.rs)、[草稿探针](../../../src/model_probe.rs)、[目录](../../../src/model_catalog.rs)、[管理器](../../../src/model_management.rs)、[Provider状态展示](../../../src/tui/provider_configuration.rs)、[TUI用户错误](../../../src/tui.rs)。
 
 目前稳定粗分类是Authentication、RateLimited、RequestRejected、Unavailable、InvalidResponse和DeadlineExceeded；Agent据此执行已有失败/重试规则。解析reason进入低敏感Trace，diagnostic进入TurnError，但用户界面和探针再次丢弃细节。这些事实说明问题跨越适配器和展示层，单改文案无法恢复被丢弃的信息。
 

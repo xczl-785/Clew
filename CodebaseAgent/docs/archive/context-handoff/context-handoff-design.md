@@ -1,6 +1,8 @@
 # 同一会话跨模型续接：代码与架构方案
 
-本文是渐进实施的设计依据，不是已验证能力；当前阶段归[STATUS](../STATUS.md)，外部证据归[调研](context-handoff-research.md)。目标是同一 Thread 保留既有交流与工具事实，按下一模型继续工作；这是能力变更，不能仅称为行为不变的重构。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+
+本文是渐进实施的设计依据，不是已验证能力；当前阶段归[STATUS](../../STATUS.md)，外部证据归[调研](context-handoff-research.md)。目标是同一 Thread 保留既有交流与工具事实，按下一模型继续工作；这是能力变更，不能仅称为行为不变的重构。
 
 ## 已明确的工作方式
 

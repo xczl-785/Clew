@@ -40,9 +40,8 @@ CodebaseAgent/
 │  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
 │  ├─ model-service-testing.md # 当前接入操作与人工测试
-│  ├─ proposals/           # 已结束的接入评估与外部校准来源
 │  ├─ capabilities/         # 已实现能力及回归证据
-│  ├─ archive/              # 阶段总结、旧计划与验证快照
+│  ├─ archive/              # 阶段总结、已结束方案/调研与验证快照
 │  └─ CODEX_RELATIONSHIP.md
 ├─ src/
 │  ├─ lib.rs

@@ -98,7 +98,7 @@ DeepSeek adapter 将供应商无关的 `ModelRequest.instructions` 映射为 `Ch
 ## Uncertainties
 
 - 真实延迟分布尚未形成代表性样本，当前连接超时、读取空闲超时、等待阈值和 Harness 总期限均为明确但待校准的初值。
-- 当前 adapter 估算经三个真实样本确认是保守近似而非精确 tokenizer；在无法证明本地 tokenizer 与当前服务端模型及 chat template 同构前，不把它接入生产路径。Provider 返回的 usage 是 hybrid 计量的权威锚点。详见 [2026-09-21 校准快照](../archive/2026-09-21-context-calibration.md)。
+- 当前 adapter 估算经三个真实样本确认是保守近似而非精确 tokenizer；在无法证明本地 tokenizer 与当前服务端模型及 chat template 同构前，不把它接入生产路径。Provider 返回的 usage 是 hybrid 计量的权威锚点。详见 [2026-09-21 校准快照](2026-09-21-context-calibration.md)。
 
 ## Known Consumers
 

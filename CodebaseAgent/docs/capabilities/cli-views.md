@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-10（托管启动恢复与单行容量布局：362项基线、单行布局TUI85通过/1视觉导出忽略，导出及独立UI核对通过，用户验收；其他独立UI任务的阶段状态仍由其本地入口管理）
+- **last_verified**: 2026-10-16（会话列表及手动重命名用户验收通过；近期新增自动化回归仅编写和静态复核，未运行。更早执行结果见历史记录，不作为后续全部代码的回归证明）
 
 ## Entries
 
@@ -145,24 +145,26 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 活动交互：一轮一个过程组，调用节点消费真实事件；已接受但未启动就被取消/拒绝的调用仍有名称和参数。工具详情独立展开，正常完成按阅读/手动保护决定收组，异常摘要保留；F6进入/退出活动焦点，↑↓选节点，←→展开/收起，Enter切换，鼠标摘要点击走相同身份。Esc取消与F4模型选择保持原义。正在思考、重试、整理上下文、处理结果和停止反馈进入过程区域，输入框上方仅保留模型与空闲/配置反馈。正文预览出现后显示“正在生成回答”，替换思考等待尾行；重试/工具响应清除候选，失败或取消保留 Audit，最终权威回答原位交付。明确 commentary/reasoning 不展示为预览，晚到 phase 可清空此前未知类别候选；固定SDK接入复用同一正文预览生命周期，新增接线尚未动态验证。
 
-**活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。这些为确定性技术证据，真实终端效果仍待用户验收。
+**活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。活动显示已获用户体验反馈验收；这些确定性技术证据不覆盖所有宿主终端差异。
 
 ### CV-010: Managed conversations remain outside the workspace
 
 模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
 
-工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。实现：`tui/model_selector.rs`的`mouse`/`draw_search`、管理页事件转发及TUI光标样式切换；证据：`search_draw_exposes_native_cursor_and_edits_immediately`、`mouse_uses_rendered_scrolled_rows_and_hover_never_applies`、`single_line_viewport_scrolls_past_service_heading_and_arrows_still_move_candidates`、`long_unicode_search_keeps_cursor_visible_and_paste_is_single_line`、`mouse_model_then_thinking_matches_keyboard_application_and_unavailable_stays_open`及`model_modal_routes_paste_hover_wheel_and_click_without_touching_background`。光标闪烁由支持相应指令的宿主终端执行，真实终端体验待验收。
+工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。实现：`tui/model_selector.rs`的`mouse`/`draw_search`、管理页事件转发及TUI光标样式切换；证据：`search_draw_exposes_native_cursor_and_edits_immediately`、`mouse_uses_rendered_scrolled_rows_and_hover_never_applies`、`single_line_viewport_scrolls_past_service_heading_and_arrows_still_move_candidates`、`long_unicode_search_keeps_cursor_visible_and_paste_is_single_line`、`mouse_model_then_thinking_matches_keyboard_application_and_unavailable_stays_open`及`model_modal_routes_paste_hover_wheel_and_click_without_touching_background`。光标闪烁由支持相应指令的宿主终端执行，TestBackend不验证宿主终端的闪烁行为。
 
 在工程目录中，日常托管 TUI 可通过 `cargo cba <repository-path>` 启动；项目内 `.cargo/config.toml` 将其直接映射到 `cargo run -- --repo <repository-path>`，不改变 CLI 语义或系统环境。
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表支持鼠标单击选中、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录。
+无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示自定义标题或首条非空原始用户消息，附当前/不可恢复状态、会话ID及基于JSONL修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表默认聚焦搜索，按标题和原始用户提问过滤，支持鼠标选择、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录，/clear沿用/new。Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独立持久化，不改变事实、活动排序或后台会话。保存保持搜索和列表；失败保留草稿。应用级TerminalHost跨空白态和Agent态保持终端，首次提交和内部切换不重入备用屏幕。完整交互规则归[界面契约](../INTERFACE_CONTRACT.md)。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`
 - command presentation: `src/tui.rs` — `TuiState::slash_suggestions`, `draw_slash_suggestions`, `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
 - tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
+
+- session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。这些新增回归仅编写和静态检查，未执行；用户已验收会话交互。
 
 ## Impact Surface
 
@@ -191,14 +193,6 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 | 日常使用者 | 通过无参数启动或 `--repo` 进入托管 TUI，在 workspace 范围内连续交互和管理会话 | `README.md` — `托管 TUI` |
 | 测试与诊断操作者 | 通过 `cargo test` 离线验证 Harness；需要机器可读 Trace、Thread 检查或显式 checkpoint 时直接查阅本能力的相应入口 | `README.md` — `当前使用方式`、`离线确定性验证` |
 
-本轮验证证据：`cargo test --offline --workspace --no-fail-fast` 在显式跳过 3 项环境受限测试后共 556 passed、7 ignored；另显式执行活动渲染导出测试通过，生成 `tmp/conversation-experience/*.json` 及对应 SVG（宽/窄等待、详情、正文预览、完成收组）。离线键鼠/锚点/窄窗中文 Markdown 测试已覆盖，未进行真实终端手动体验，不将 TestBackend 产物描述为终端截图。环境受限项为 `protected_store_roundtrip_uses_only_a_new_fake_credential`（受保护凭据保存失败）、`repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard` 和 `allows_internal_symlinks_and_rejects_external_symlinks`（Windows 1314 缺符号链接权限）。这些测试未改动；未读取真实账号或调用云端。
+## Verification limits and history
 
-视觉修订源码已调整：展开标题不重复运行阶段，等待尾行与执行中状态点使用灰白呼吸；工具动作柔白加粗、路径/查询中灰、箭头暗灰，状态颜色只作用对应 span；`find_files` 显示为“查找文件”。活动焦点采用背景高亮以保留状态前景色。新增标题/窄窗 UTF-8 span、呼吸范围/可读下限及仅可见区刷新测试；因用户程序仍运行，本轮仅 fmt 与静态核对，新增测试未运行，未编译或更新可执行文件，效果待后续验收。
-
-2026-10-16会话列表交互源码完成：新增当前删除/占用失败恢复、空白new、D确认隔离、鼠标选择和相邻落点回归，并增强工具取消后按Thread持续占用断言。Agent仅格式与静态检查，测试源码未执行；用户随后确认构建后的体验验证完成。
-
-第二批源码：首条非空原始用户消息为默认标题，标题/用户提问即时搜索，输入框默认聚焦，Ctrl+D两次确认，筛选后的键盘/鼠标/删除绑定同一真实会话。`catalog_user_text_survives_compaction_without_changing_records`、`session_search_edits_text_and_ctrl_d_deletes_only_filtered_identity`、`alias_completion_and_direct_submission_share_one_command`为新增回归源码；Agent未执行测试，仅格式与静态检查；该批已提交推送`41450d8`，后续连续删除与终端切换修复验收见下文。
-
-连续删除与终端生命周期：应用级TerminalHost跨空白/Agent页面持有终端，首次提交及内部切换不再退出/重入备用屏幕；正常退出/错误恢复仍执行。删除当前成功仅转移列表导航到新空白背景，查询和相邻候选保留，Enter才打开；删除最后项保持空列表。新增`deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`、`deleting_last_candidate_keeps_empty_list_and_query`回归源码。实现已提交推送`0dd7bff`，用户于2026-10-16确认实际体验验证通过。Agent仅格式与静态检查，未编译或执行测试；用户验收不等同于新增自动化回归已运行。
-
-2026-10-16手动重命名源码完成：列表Ctrl+R进入单行标题编辑，Enter保存、Esc取消、空值恢复默认；标题独立持久化，保存保留查询与活动顺序，筛选后选相邻候选。证据入口：`ConversationCatalog::rename`、`rename_session`、`session_rename_is_modal_and_preserves_search_on_cancel`、`session_rename_allows_reset_and_refresh_selects_matching_neighbor`及`tests/conversation_catalog.rs`的标题持久化/清理失败/重复标题回归。仅格式化与静态复核，未编译或运行测试，待用户验收。文档集合治理另行安排。
+近期会话功能的用户验收与新增自动化回归未运行分别记录，不能互相替代。早期活动显示离线验证曾跳过3项环境受限测试（受保护凭据存储及Windows符号链接权限）；具体结果、阶段范围和原记录见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。其他独立UI任务仍按各自入口管理，不由本次会话验收代为关闭。

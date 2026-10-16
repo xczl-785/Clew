@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-16 模型续接与会话体验收束](2026-10-16-conversation-and-model-closure.md) | 用户验收、近期提交、从STATUS及能力文档迁出的过程记录；新增回归未运行与较早离线结果分别保留 |
 | [2026-10-10 模型接入验收与历史证据](2026-10-10-model-access-closure.md) | 从STATUS和操作说明迁出的原阶段记录、真实短样本及验证限制；只用于追溯，未完成候选的启动条件仍归当前STATUS |
 | [2026-10-08 DeepSeek专项适配退役](2026-10-08-deepseek-provider-retired.md) | 保留旧专项适配能力记录；当前接入统一归模型服务能力 |
 | [2026-09-29 实践 0005 收束](2026-09-29-practice-0005-closure.md) | 整组用户验收关闭结论、M0 输入、并行调度和配置切片证据；过程原文仅供追溯 |
@@ -18,4 +19,29 @@
 
 归档中的“当前”“后续”只描述记录当时的语境。后来的阶段决定由新的记录保存，不覆盖早期快照；历史标准未全部执行与学习阶段收束可以同时成立。
 
-历史接入方案仍保留原路径以维持来源引用：[最初接入评估](../proposals/model-service-integration.md)、[管理目标方案](../proposals/model-service-management.md)、[思考校准](../proposals/reasoning-controls-calibration.md)。它们已结束方案选择角色，不是当前实施计划；当前行为查契约，剩余项查STATUS。
+## 接入方案来源
+
+- [模型接入错误反馈与修复引导](model-access/model-access-diagnostics.md)
+- [模型发现与资料补全](model-access/model-catalog-enrichment.md)
+- [可配置模型服务：目标架构与工作量评估](model-access/model-service-integration.md)
+- [模型服务管理：目标方案](model-access/model-service-management.md)
+- [思考开启、档位与能力获取：外部校准](model-access/reasoning-controls-calibration.md)
+- [SIWC 正式接入方案：连接、使用与恢复](model-access/siwc-connection-plan.md)
+- [SIWC 接入兼容性调查](model-access/siwc-integration.md)
+- [SIWC 隔离转换的行为基线](model-access/siwc-port-behavior.md)
+
+## 跨协议续接来源
+
+- [同一会话跨模型续接：代码与架构方案](context-handoff/context-handoff-design.md)
+- [跨模型续接渐进实施计划](context-handoff/context-handoff-plan.md)
+- [同一会话跨模型续接调研](context-handoff/context-handoff-research.md)
+
+## 对话体验来源
+
+- [CLI 活动过程展示比较：折叠、摘要与详细记录](conversation-experience/2026-10-15-cli-activity-comparison.md)
+- [Codex CLI 渲染框架与活动记录闭环调研](conversation-experience/2026-10-15-codex-cli-activity-rendering.md)
+- [对话区域渐进式实施计划](conversation-experience/implementation-plan.md)
+- [对话区域体验专题](conversation-experience/README.md)
+- [对话区域技术实现方案](conversation-experience/technical-design.md)
+
+这些材料保留原设计语境与未采纳选项，已落地规则由当前契约和能力文档维护；延期启动条件只归STATUS。独立实验的本地源码、临时渲染和外部链接不是本次重新验证的证据。

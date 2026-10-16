@@ -1,5 +1,7 @@
 # 对话区域渐进式实施计划
 
+本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
+
 本计划把[技术方案](technical-design.md)拆成可验证的实施阶段；交互决定以[专题主文](README.md)为准。用户已授权执行本计划；当前阶段与实际进度见项目[STATUS](../../STATUS.md)。实际启动阶段和门禁由项目STATUS维护，本文不另设运行进度账本。SDK正文流式在第一版闭环后单独安排。
 
 ## 推进方式

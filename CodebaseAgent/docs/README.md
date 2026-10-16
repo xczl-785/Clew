@@ -30,37 +30,19 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 ## 文档分类与阅读路径
 
-| 分类 | 资产 | 生命周期与使用方式 |
-| --- | --- | --- |
-| 稳定规则（global-asset） | MISSION、WORKFLOW、行为契约总入口及各主题契约、ARCHITECTURE、CODEX_RELATIONSHIP | 按问题查阅其唯一职责，不随阶段结束归档 |
-| 入口与方法（global-asset） | 根 README/AGENTS、本索引、PRACTICE_PLAN | 分别负责使用、任务路由、分类、重新进入实践的方法；不复制当前状态 |
-| 当前过程（current-active-asset） | STATUS | 唯一启停与门禁入口；Active 只容纳单一当前切片，Deferred 必须有启动条件，Closed 只保留结论与证据入口，不持续累积流水 |
-| 接入调查依据（proposal-asset） | [SIWC兼容性调查](proposals/siwc-integration.md) | 官方SDK与协议证据、现有不兼容点及架构建议；不是当前能力或已接受方案，启停和方案选择只看STATUS |
-| 接入设计提案（proposal-asset） | [SIWC连接与使用方案](proposals/siwc-connection-plan.md) | 用户交互、连接生命周期、变更责任和实施切片；待确认语义不自动成为生产契约，当前动作只看STATUS |
-| 隔离实验行为基线（proposal-asset） | [SIWC跨语言行为基线](proposals/siwc-port-behavior.md) | 固定Pi抽离边界、可观察语义、对照验收与差异；不代替生产契约，当前动作仍归STATUS |
-| 接入方案依据（ended-lifecycle-asset） | [错误诊断](proposals/model-access-diagnostics.md)、[目录资料补全](proposals/model-catalog-enrichment.md) | 保留分片设计、调查日期与验收来源，traceback-only；不作为当前实施计划或能力说明。当前规则查契约、证据查capabilities，未启动候选及其条件只看STATUS的Deferred |
-| 能力证据（global-asset） | capabilities/README 及各能力文档 | 当前可运行能力与回归影响面；按索引读取一份，不替代行为契约 |
-| 测试规格（global-asset） | tests/fixtures/repositories/README | 可执行 fixture 的事实和问题剧本；保留在测试数据旁，不作为阶段中间文档归档 |
-| 操作（global-asset） | model-service-testing | 当前用户流程与人工验收方法；不维护历史样本或下一轮任务 |
-| 已结束方案/调研（ended-lifecycle-asset） | [最初接入评估](proposals/model-service-integration.md)、[管理目标方案](proposals/model-service-management.md)、[思考校准](proposals/reasoning-controls-calibration.md) | 保留设计取舍与当时证据，traceback-only；方案已被后续实现/契约吸收，早期限制不代表当前能力。下一步只看STATUS |
-| 历史渲染（ended-lifecycle-asset） | [assets/model-service](assets/model-service/README.md) | 旧模型菜单的TestBackend样本；不是当前选择器规格。新布局事实由界面契约与当前测试拥有 |
-| 历史材料（ended-lifecycle-asset） | archive/ 下的旧计划、recap、快照、阶段总结 | closed / traceback-only；按 archive 索引查询，不从中获取当前指令 |
+| 位置 | 职责与使用方式 |
+| --- | --- |
+| docs根目录 | 稳定目标、契约、架构、操作方法与唯一当前状态；按上表选取相关所有者 |
+| capabilities/ | 当前能力与源码/测试证据；区分已运行验证、静态检查和用户验收 |
+| archive/ | 已结束阶段的计划、调研、取舍和验证快照；只用于追溯，不据旧“待办”开启工作 |
+| archive/model-access/ | 模型接入、资料补全、诊断、思考与SIWC的历史方案和行为基线 |
+| archive/context-handoff/ | 已落地跨协议续接的调研、设计和渐进计划，持久事实与请求投影的选择依据 |
+| archive/conversation-experience/ | 已结束体验切片的整包设计及固定版本CLI研究；未采纳推荐仍保留为历史候选 |
+| assets/model-service/ | 有日期边界的早期菜单渲染样本；README明确其历史用途，不代表当前界面 |
 
-通常从 STATUS 确认是否开工，再按本索引或 AGENTS 进入单一事实来源；只有追溯时进入 archive。稳定文档按职责归类即可，不为目录整齐额外迁移并制造重定向文件。
+通常从[STATUS](STATUS.md)确认有无活动切片，再查相关契约与能力。日常配置和验收从[操作流程](model-service-testing.md)进入；历史方案、固定外部源码证据与阶段结果统一由[Archive](archive/README.md)路由。文档归档不扩大验收范围，不把未采纳建议变为决定。
 
-模型接入的阅读链为STATUS → 按需查MODEL_SERVICE_CONTRACT/INTERFACE_CONTRACT或model-service-testing → capabilities中的对应证据。当前已完成范围、下一项建议与启动条件只在STATUS维护；验收与真实样本集中在[阶段归档](archive/2026-10-10-model-access-closure.md)。
-
-工程内另有用户要求独立管理的UI改造任务，其本地入口和任务状态保留原管理边界，不并入本索引，也不从近期接入验收推定其所有阶段关闭。测试fixture、运行时prompt和本地临时导出按各自资产职责使用，不升级为项目指令。共用工作流只有AgentLab根目录WORKFLOW，本目录同名文件仍为迁移入口。
-
-## 独立体验专题
-
-[跨模型续接渐进计划](proposals/context-handoff-plan.md)定义实施阶段、分工与静态验收边界；进度只看STATUS。
-
-[跨模型续接架构方案](proposals/context-handoff-design.md)说明现有代码的责任边界、请求投影建议、既有门禁处置及验收场景；不是已接受契约或已有能力。
-
-[同一会话跨模型续接调研](proposals/context-handoff-research.md)保存固定版本的软件对照、信息损失分析与候选方案；仅作设计依据，不替代STATUS的实施决定或正式行为契约。
-
-[对话区域体验](proposals/conversation-experience/README.md)保存用户单独提出的体验探索、候选交互与调研证据；从专题主文进入，按需阅读三家 CLI 比较和 Codex 渲染框架。推荐不等于已接受决定，该专题不替代 STATUS 的实施启停、正式契约或已有能力说明。
+工程外层另有独立管理的UI改造任务，其本地入口和阶段状态保持原管理边界；本次会话体验验收不代为关闭该任务。fixture、运行时prompt和本地临时导出仍按各自职责使用，不提升为项目指令。共用工作流唯一所有者为AgentLab根目录WORKFLOW，本目录同名文件仅为迁移入口。
 
 ## 当前不创建的文档
 

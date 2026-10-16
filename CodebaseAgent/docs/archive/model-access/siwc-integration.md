@@ -1,6 +1,8 @@
 # SIWC 接入兼容性调查
 
-本文保存 2026-10-13 对 Sign in with ChatGPT（SIWC）的外部证据、CodebaseAgent 适配差异和架构建议，不是已接受的实现方案或当前能力说明。当前动作、方案选择及启动门禁只看 [STATUS](../STATUS.md)。初次兼容性矩阵的源码基线为共享确认修正提交 `ef909d9`；后续OpenAI API接入的实际能力由源码、契约及能力文档拥有，不据下文旧基线判断其是否完成。没有进行真实登录、账号权限验证或模型调用。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+
+本文保存 2026-10-13 对 Sign in with ChatGPT（SIWC）的外部证据、CodebaseAgent 适配差异和架构建议，不是已接受的实现方案或当前能力说明。当前动作、方案选择及启动门禁只看 [STATUS](../../STATUS.md)。初次兼容性矩阵的源码基线为共享确认修正提交 `ef909d9`；后续OpenAI API接入的实际能力由源码、契约及能力文档拥有，不据下文旧基线判断其是否完成。没有进行真实登录、账号权限验证或模型调用。
 
 面向正式接入的交互、生产修正与切片安排另见 [连接与使用方案](siwc-connection-plan.md)；下文保留调查日期及原源码基线，不据旧矩阵推定当前未实现能力。
 
@@ -40,12 +42,12 @@ DevKit 使用 [Noncommercial License v1.0](https://github.com/openai/sign-in-wit
 
 源码导航：
 
-- [接入类型与认证](../../src/app_config.rs)：`ServiceBackend`、`Authentication`、`ResolvedModel::model_config_with_credentials`。
-- [模型接入分发](../../src/model/production.rs)：`ProductionModelConfig`、`ProductionModel`；[模型快照](../../src/model_runtime.rs)：`ModelSnapshot::prepare_with_credentials`、`SessionFactory::assemble`。
-- [目录](../../src/model_catalog.rs)：`CatalogScope`、`parse`；[缓存](../../src/model_memory.rs)：`catalog_scope`、`preference_scope`；[适用性](../../src/model_metadata.rs)：`ModelMetadata::applicability`。
-- [请求与流解析](../../src/model/responses.rs)：`request_body`、`ResponseTurn::push/complete`、`validate_item_type`。
-- [历史状态](../../src/history/mod.rs)：`ReasoningState`、`AssistantState`；[持久事实](../../src/thread_store.rs)：`ThreadEvent::FunctionCallBatch/AssistantMessage`；[Chat 转换](../../src/model/chat.rs)：现有计量与响应映射。
-- [接入管理](../../src/model_management.rs)、[Provider 页面](../../src/tui/provider_configuration.rs)、[模型选择](../../src/tui/model_selector.rs)、[安全诊断](../../src/access_diagnostics.rs)、[安全事实](../../src/model/failure_facts.rs)。
+- [接入类型与认证](../../../src/app_config.rs)：`ServiceBackend`、`Authentication`、`ResolvedModel::model_config_with_credentials`。
+- [模型接入分发](../../../src/model/production.rs)：`ProductionModelConfig`、`ProductionModel`；[模型快照](../../../src/model_runtime.rs)：`ModelSnapshot::prepare_with_credentials`、`SessionFactory::assemble`。
+- [目录](../../../src/model_catalog.rs)：`CatalogScope`、`parse`；[缓存](../../../src/model_memory.rs)：`catalog_scope`、`preference_scope`；[适用性](../../../src/model_metadata.rs)：`ModelMetadata::applicability`。
+- [请求与流解析](../../../src/model/responses.rs)：`request_body`、`ResponseTurn::push/complete`、`validate_item_type`。
+- [历史状态](../../../src/history/mod.rs)：`ReasoningState`、`AssistantState`；[持久事实](../../../src/thread_store.rs)：`ThreadEvent::FunctionCallBatch/AssistantMessage`；[Chat 转换](../../../src/model/chat.rs)：现有计量与响应映射。
+- [接入管理](../../../src/model_management.rs)、[Provider 页面](../../../src/tui/provider_configuration.rs)、[模型选择](../../../src/tui/model_selector.rs)、[安全诊断](../../../src/access_diagnostics.rs)、[安全事实](../../../src/model/failure_facts.rs)。
 
 SDK 关键证据（固定版本）：[公开类型](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/packages/local/src/types.ts)、[推理便利接口](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/packages/local/src/responses.ts)、[账号运行时](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/packages/local/src/index.ts)、[模型发现](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/packages/local/src/models.ts)、[存储边界](https://github.com/openai/sign-in-with-chatgpt-devkit/blob/0a36fefeb913055c8c7a1a29b63d82b96b2e841a/docs/security.md)。
 

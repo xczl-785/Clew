@@ -86,13 +86,13 @@
 
 思考控制基线已提交并推送`84f3e15`；以下保留其技术证据，不代表新交互已实现。
 
-用户随后授权落地[思考控制专项校准](../proposals/reasoning-controls-calibration.md)。本轮按明确能力开放DeepSeek真实档位和MiMo启停，自定义Chat需明确映射与能力声明；按backend/端点/模型/协议获取元数据，缺失/失败不变成“不支持”。推理状态是助手响应的持久事实，先完成原子保存、回传、工具多轮与恢复，仍不向低敏感Trace输出正文。主推理/压缩/独立测试沿用冻结模型策略，不增加第二套配置所有者。Responses开启保持拒绝，直到其opaque状态独立实现；不启动满窗口质量或其他厂商接入。继续由子代理实施、主Agent轻量复核与文档收束，不提交推送。
+用户随后授权落地[思考控制专项校准](model-access/reasoning-controls-calibration.md)。本轮按明确能力开放DeepSeek真实档位和MiMo启停，自定义Chat需明确映射与能力声明；按backend/端点/模型/协议获取元数据，缺失/失败不变成“不支持”。推理状态是助手响应的持久事实，先完成原子保存、回传、工具多轮与恢复，仍不向低敏感Trace输出正文。主推理/压缩/独立测试沿用冻结模型策略，不增加第二套配置所有者。Responses开启保持拒绝，直到其opaque状态独立实现；不启动满窗口质量或其他厂商接入。继续由子代理实施、主Agent轻量复核与文档收束，不提交推送。
 
 2026-10-09，本轮全套测试349通过、5显式忽略、0失败（lib47、bin168、integration134）。MiMo Token Plan思考工具往返及同方言custom恢复通过，实际3次生成请求、9.07秒，用户配置字节不变，原凭据与会话未修改。DeepSeek测试未取得可用凭据，未发/models请求，来源保留官方声明；MiMo API与DeepSeek真实生成不在本轮证据中。fmt、all-targets Clippy（-D warnings）及build通过；本机debug程序更新于14:04，配置路径离线冒烟、文档链接与diff检查通过。技术实现完成，用户交互验收待进行。
 
-2026-10-09，用户明确先调研思考开启、档位划分与获取，使用external-calibration。已核对DeepSeek/MiMo官方接口、SDK0.6.5、Claude/Gemini反例及OpenCode配置方式；结论与未知项归[思考控制专项校准](../proposals/reasoning-controls-calibration.md)。DeepSeek声明可由模型元数据获取档位；MiMo当前Responses多种effort仅对应同一开启行为，不能伪造分档；SDK枚举不是能力发现结果。该调研阶段未调用用户模型API或改变源码/配置；其后用户已授权上方Active中的Chat实施，不再以调研阶段的关闭限制判断当前能力。
+2026-10-09，用户明确先调研思考开启、档位划分与获取，使用external-calibration。已核对DeepSeek/MiMo官方接口、SDK0.6.5、Claude/Gemini反例及OpenCode配置方式；结论与未知项归[思考控制专项校准](model-access/reasoning-controls-calibration.md)。DeepSeek声明可由模型元数据获取档位；MiMo当前Responses多种effort仅对应同一开启行为，不能伪造分档；SDK枚举不是能力发现结果。该调研阶段未调用用户模型API或改变源码/配置；其后用户已授权上方Active中的Chat实施，不再以调研阶段的关闭限制判断当前能力。
 
-2026-10-09，用户确认本轮验证通过，授权提交并推送。SDK/自定义共存、MiMo API/Token Plan独立接入、接入方式首项与初始焦点调整验收关闭。后续仍在同一接入专题内优化，范围与当前缺口见[方案第12节](../proposals/model-service-management.md)，本次只记录计划，不实现思考开启或其他新能力。用户整体验收不扩大此前逐项云端样本的技术证明范围。
+2026-10-09，用户确认本轮验证通过，授权提交并推送。SDK/自定义共存、MiMo API/Token Plan独立接入、接入方式首项与初始焦点调整验收关闭。后续仍在同一接入专题内优化，范围与当前缺口见[方案第12节](model-access/model-service-management.md)，本次只记录计划，不实现思考开启或其他新能力。用户整体验收不扩大此前逐项云端样本的技术证明范围。
 
 2026-10-09，用户授权的SDK/自定义共存与切换技术实现完成，MiMo API与Token Plan按最新指令分开接入。四类backend共用配置、凭据、列表、独立测试与同Thread切换，主推理和压缩使用冻结ProductionModelConfig；genai保持0.6.5，SDK真实经厂商客户端并校验完整JSON，自定义保持原Chat/Responses路径。旧CLI/迁移不恢复，现有用户MiMo自定义配置及凭据未修改。本轮由实施subagent落地、主Agent轻量复核并同步文档。
 
@@ -100,7 +100,7 @@ SDK共存基线证据：`cargo test --locked --quiet`全套336通过、3显式�
 
 MiMo真实样本共约7个短请求：初始API端点不接受Token Plan凭据；改用原Token Plan端点后SDK工具及SDK→custom→SDK同Thread三个Session通过，用户配置字节不变；严格“全文等于391”的问答样本未满足预期，保留失败。API无适用凭据，不宣称真实验收；不再追加云请求。具体操作及证据归[人工测试流程](../model-service-testing.md)，持续能力归[模型服务能力](../capabilities/model-services.md)。以下2026-10-08记录为已提交管理基线。
 
-2026-10-08，[模型服务管理目标方案](../proposals/model-service-management.md)四切片技术实现完成，按用户指定由独立subagent实施、主Agent复核。用户已授权提交并推送本轮变更，随后自行进行真实API测试；实现验证未调用云端模型。配置/凭据事务、界面管理修复、文件接受与确认应用、同Thread失败回退及独立验证均已接线。当前能力与持续回归归[模型服务能力](../capabilities/model-services.md)，实际操作归[人工测试流程](../model-service-testing.md)。
+2026-10-08，[模型服务管理目标方案](model-access/model-service-management.md)四切片技术实现完成，按用户指定由独立subagent实施、主Agent复核。用户已授权提交并推送本轮变更，随后自行进行真实API测试；实现验证未调用云端模型。配置/凭据事务、界面管理修复、文件接受与确认应用、同Thread失败回退及独立验证均已接线。当前能力与持续回归归[模型服务能力](../capabilities/model-services.md)，实际操作归[人工测试流程](../model-service-testing.md)。
 
 最终证据：`cargo test --locked --quiet`全套327通过、2视觉导出忽略、0失败（lib36、bin157、integration134）；`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo build --locked`通过。独立验证覆盖本机真实SSE问答/工具、取消/期限、配置与凭据过期及迟到成功不接受；不绑定研究仓库或持久化Thread。主Agent完成配置路径exe冒烟、文档链接与diff检查。本机debug程序已更新于17:22，真实API效果和终端手感未代替用户验收。
 
@@ -112,7 +112,7 @@ MiMo真实样本共约7个短请求：初始API端点不接受Token Plan凭据�
 
 前两阶段已提交并推送：通用Chat接入`f0c8575`，空闲模型菜单及同Thread回切`a390594`。配置能力、容量与SDK缺陷修复见[模型服务能力](../capabilities/model-services.md)；真实样本和各阶段证据见[人工测试流程](../model-service-testing.md)。
 
-用户已接受渐进方案并授权subagent实施、主Agent轻量复核及真实Strata接入测试。先通用Chat闭环，再模型选择体验，最后Responses；每阶段维护独立结果和验证，不改变核心循环、只读与历史事实边界。设计依据见[目标架构及工作量评估](../proposals/model-service-integration.md)，人工操作和真实验证由[本地模型测试流程](../model-service-testing.md)承接。用户负责体验与验收，Agent负责技术设计及验证。
+用户已接受渐进方案并授权subagent实施、主Agent轻量复核及真实Strata接入测试。先通用Chat闭环，再模型选择体验，最后Responses；每阶段维护独立结果和验证，不改变核心循环、只读与历史事实边界。设计依据见[目标架构及工作量评估](model-access/model-service-integration.md)，人工操作和真实验证由[本地模型测试流程](../model-service-testing.md)承接。用户负责体验与验收，Agent负责技术设计及验证。
 
 0005 的整组验收已由用户确认通过，包含合并的 0004 TUI 验收；证据见 [0005 收束记录](2026-09-29-practice-0005-closure.md)。UI独立任务的交付状态继续由其任务目录管理，不在本文复制。
 
@@ -130,7 +130,7 @@ Deferred 不是待办清单。每个主题都必须说明当前为何不做，�
 
 ### 接入功能细化与优化
 
-当前接入主线、Chat思考与三个交互切片均已完成；不重做管理系统。早期优化范围见[方案第12节](../proposals/model-service-management.md)，该节是历史快照，剩余项以本节为准：
+当前接入主线、Chat思考与三个交互切片均已完成；不重做管理系统。早期优化范围见[方案第12节](model-access/model-service-management.md)，该节是历史快照，剩余项以本节为准：
 
 | 剩余项 | 当前边界与启动条件 |
 | --- | --- |
@@ -227,4 +227,4 @@ MiMo Token Plan共3次短生成请求、9.07秒：SDK开启思考的工具往返
 
 本轮样本验证SDK传输、工具往返与回切，不证明所有问答样本、满窗口或思考模式质量。真实联调是显式忽略测试，普通测试不会调用云端。
 
-同日用户确认本轮验证通过，包含接入方式首项与初始焦点调整；本轮交互验收关闭。后续接入优化范围见[模型管理方案第12节](../proposals/model-service-management.md)，思考开启和满窗口质量未因此标记完成。
+同日用户确认本轮验证通过，包含接入方式首项与初始焦点调整；本轮交互验收关闭。后续接入优化范围见[模型管理方案第12节](model-access/model-service-management.md)，思考开启和满窗口质量未因此标记完成。
