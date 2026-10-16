@@ -325,155 +325,163 @@ async fn run_managed_tui(
         .then(|| "未选择模型；F4选择，/configure配置接入".to_owned());
     let mut preferences = tui::TuiPreferences::default();
 
-    loop {
-        management.lock().unwrap().publish_current(
-            runtime.current(),
-            runtime.ready(),
-            runtime.error.as_deref(),
-        );
-        let model_profiles = managed_model_items(&management.lock().unwrap());
-        let model_identity = management
-            .lock()
-            .unwrap()
-            .view()
-            .current_identity
-            .unwrap_or_else(|| "未选择模型".to_owned());
-        let context = tui::ManagedTuiContext {
-            catalog: catalog.clone(),
-            current_path: runtime.thread_path.clone(),
-            model_management: Some(management.clone()),
-        };
-        let outcome = if let Some(prepared) = runtime.take_prepared() {
-            let restored_session = initial_question
-                .is_none()
-                .then(|| prepared.agent.restored_session_view());
-            let (observer, receiver) = tui::observation_channel();
-            tui::run_with_preferences(
-                prepared.agent.with_run_observer(observer),
-                receiver,
-                tui::TuiMetadata {
-                    access_context: runtime
-                        .current()
-                        .map(access_diagnostics::AccessContext::from_model)
-                        .unwrap_or_default(),
-                    thread_id: prepared.thread_id,
-                    session_id: prepared.session_id,
-                    repository_root: repository_root.clone(),
-                    model_identity,
-                    model_presentation: runtime.current().map(|model| model.presentation()),
-                    model_profiles,
-                    restored_session,
-                    recovery_events: prepared.recovery_events,
-                    initial_question: initial_question.take(),
-                    initial_status: initial_status.take(),
-                },
-                Some(context),
-                &mut preferences,
-            )
-            .await?
-        } else {
-            tui::run_blank(
-                tui::TuiMetadata {
-                    access_context: runtime
-                        .current()
-                        .map(access_diagnostics::AccessContext::from_model)
-                        .unwrap_or_default(),
-                    thread_id: runtime.thread_id.clone().unwrap_or_else(|| {
-                        if runtime.thread_path.is_some() {
-                            "unrecovered".to_owned()
-                        } else {
-                            "new".to_owned()
-                        }
-                    }),
-                    session_id: "not-started".to_owned(),
-                    repository_root: repository_root.clone(),
-                    model_identity,
-                    model_presentation: runtime.current().map(|model| model.presentation()),
-                    model_profiles,
-                    restored_session: None,
-                    recovery_events: Vec::new(),
-                    initial_question: None,
-                    initial_status: initial_status.take().or_else(|| runtime.error.clone()),
-                },
-                context,
-                &mut preferences,
-            )
-            .await?
-        };
+    let mut terminal = tui::TerminalHost::new()?;
+    let result = async {
+        loop {
+            management.lock().unwrap().publish_current(
+                runtime.current(),
+                runtime.ready(),
+                runtime.error.as_deref(),
+            );
+            let model_profiles = managed_model_items(&management.lock().unwrap());
+            let model_identity = management
+                .lock()
+                .unwrap()
+                .view()
+                .current_identity
+                .unwrap_or_else(|| "未选择模型".to_owned());
+            let context = tui::ManagedTuiContext {
+                catalog: catalog.clone(),
+                current_path: runtime.thread_path.clone(),
+                model_management: Some(management.clone()),
+            };
+            let outcome = if let Some(prepared) = runtime.take_prepared() {
+                let restored_session = initial_question
+                    .is_none()
+                    .then(|| prepared.agent.restored_session_view());
+                let (observer, receiver) = tui::observation_channel();
+                terminal
+                    .run_agent(
+                        prepared.agent.with_run_observer(observer),
+                        receiver,
+                        tui::TuiMetadata {
+                            access_context: runtime
+                                .current()
+                                .map(access_diagnostics::AccessContext::from_model)
+                                .unwrap_or_default(),
+                            thread_id: prepared.thread_id,
+                            session_id: prepared.session_id,
+                            repository_root: repository_root.clone(),
+                            model_identity,
+                            model_presentation: runtime.current().map(|model| model.presentation()),
+                            model_profiles,
+                            restored_session,
+                            recovery_events: prepared.recovery_events,
+                            initial_question: initial_question.take(),
+                            initial_status: initial_status.take(),
+                        },
+                        Some(context),
+                        &mut preferences,
+                    )
+                    .await?
+            } else {
+                terminal
+                    .run_blank(
+                        tui::TuiMetadata {
+                            access_context: runtime
+                                .current()
+                                .map(access_diagnostics::AccessContext::from_model)
+                                .unwrap_or_default(),
+                            thread_id: runtime.thread_id.clone().unwrap_or_else(|| {
+                                if runtime.thread_path.is_some() {
+                                    "unrecovered".to_owned()
+                                } else {
+                                    "new".to_owned()
+                                }
+                            }),
+                            session_id: "not-started".to_owned(),
+                            repository_root: repository_root.clone(),
+                            model_identity,
+                            model_presentation: runtime.current().map(|model| model.presentation()),
+                            model_profiles,
+                            restored_session: None,
+                            recovery_events: Vec::new(),
+                            initial_question: None,
+                            initial_status: initial_status.take().or_else(|| runtime.error.clone()),
+                        },
+                        context,
+                        &mut preferences,
+                    )
+                    .await?
+            };
 
-        match outcome {
-            tui::TuiOutcome::Exit => return Ok(()),
-            tui::TuiOutcome::NewConversation => runtime.new_conversation(),
-            tui::TuiOutcome::DeleteConversation(path) => {
-                match runtime.delete_conversation(&factory, &catalog, &path) {
-                    Ok(true) => {
-                        preferences.new_selection_conversation();
-                        initial_status = Some("会话已删除，已回到空对话".to_owned());
-                    }
-                    Ok(false) => initial_status = Some("会话已删除".to_owned()),
-                    Err(error) => initial_status = Some(error),
-                }
-            }
-            tui::TuiOutcome::StartConversation(question) => {
-                let admission = {
-                    let mut management = management.lock().unwrap();
-                    management.poll();
-                    management.can_submit()
-                };
-                match admission.and_then(|_| runtime.start_question(&factory, &catalog)) {
-                    Ok(()) => initial_question = Some(question),
-                    Err(error) => {
-                        preferences.restore_draft(question);
-                        initial_status = Some(format!("问题尚未发送：{error}；F4管理模型"));
-                    }
-                }
-            }
-            tui::TuiOutcome::SelectModel(choice) => {
-                let candidate = management.lock().unwrap().resolve_choice(&choice);
-                let result = if choice.new_thread {
-                    runtime.choose_new_conversation(candidate)
-                } else {
-                    runtime.choose(&factory, candidate)
-                };
-                match result {
-                    Ok(()) => {
-                        if let Some(snapshot) = runtime.snapshot() {
-                            management.lock().unwrap().remember_selection(snapshot);
+            match outcome {
+                tui::TuiOutcome::Exit => return Ok(()),
+                tui::TuiOutcome::NewConversation => runtime.new_conversation(),
+                tui::TuiOutcome::DeleteConversation(path) => {
+                    match runtime.delete_conversation(&factory, &catalog, &path) {
+                        Ok(true) => {
+                            preferences.deleted_current_conversation();
+                            initial_status =
+                                Some("会话已删除；可继续删除，或按 Enter 打开候选会话".to_owned());
                         }
-                        if choice.new_thread {
-                            preferences.new_selection_conversation();
+                        Ok(false) => initial_status = Some("会话已删除".to_owned()),
+                        Err(error) => initial_status = Some(error),
+                    }
+                }
+                tui::TuiOutcome::StartConversation(question) => {
+                    let admission = {
+                        let mut management = management.lock().unwrap();
+                        management.poll();
+                        management.can_submit()
+                    };
+                    match admission.and_then(|_| runtime.start_question(&factory, &catalog)) {
+                        Ok(()) => initial_question = Some(question),
+                        Err(error) => {
+                            preferences.restore_draft(question);
+                            initial_status = Some(format!("问题尚未发送：{error}；F4管理模型"));
                         }
-                        initial_status = Some("模型已切换".to_owned());
-                    }
-                    Err(error) => {
-                        preferences.selection_failed(choice, error.clone());
-                        initial_status = Some(error.to_string());
                     }
                 }
-            }
-            tui::TuiOutcome::SwitchModel(profile) => {
-                let candidate = {
-                    let mut management = management.lock().unwrap();
-                    management.poll();
-                    management.resolve(&profile)
-                };
-                match runtime.choose(&factory, candidate) {
-                    Ok(()) => {
-                        initial_status = Some(format!(
-                            "当前模型已切换：{}",
-                            runtime.current().expect("committed selection").identity()
-                        ))
+                tui::TuiOutcome::SelectModel(choice) => {
+                    let candidate = management.lock().unwrap().resolve_choice(&choice);
+                    let result = if choice.new_thread {
+                        runtime.choose_new_conversation(candidate)
+                    } else {
+                        runtime.choose(&factory, candidate)
+                    };
+                    match result {
+                        Ok(()) => {
+                            if let Some(snapshot) = runtime.snapshot() {
+                                management.lock().unwrap().remember_selection(snapshot);
+                            }
+                            if choice.new_thread {
+                                preferences.new_selection_conversation();
+                            }
+                            initial_status = Some("模型已切换".to_owned());
+                        }
+                        Err(error) => {
+                            preferences.selection_failed(choice, error.clone());
+                            initial_status = Some(error.to_string());
+                        }
                     }
-                    Err(error) => initial_status = Some(error.to_string()),
                 }
-            }
-            tui::TuiOutcome::SwitchConversation(path) => {
-                if let Err(error) = runtime.switch_thread(&factory, path) {
-                    initial_status = Some(error);
+                tui::TuiOutcome::SwitchModel(profile) => {
+                    let candidate = {
+                        let mut management = management.lock().unwrap();
+                        management.poll();
+                        management.resolve(&profile)
+                    };
+                    match runtime.choose(&factory, candidate) {
+                        Ok(()) => {
+                            initial_status = Some(format!(
+                                "当前模型已切换：{}",
+                                runtime.current().expect("committed selection").identity()
+                            ))
+                        }
+                        Err(error) => initial_status = Some(error.to_string()),
+                    }
+                }
+                tui::TuiOutcome::SwitchConversation(path) => {
+                    if let Err(error) = runtime.switch_thread(&factory, path) {
+                        initial_status = Some(error);
+                    }
                 }
             }
         }
     }
+    .await;
+    terminal.finish(result)
 }
 
 #[cfg(test)]

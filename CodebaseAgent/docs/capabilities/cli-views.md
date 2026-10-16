@@ -157,7 +157,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 默认执行 profile 为 1M context window、64K 输出预留、800K 自动压缩阈值。`--debug-compact` 是仅作用于当前进程的验收开关，将 profile 切换为 64K/4K/50K；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除并回到保留模型的空白态，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表支持鼠标单击选中、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录。
+无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示 History 数量和基于文件修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表支持鼠标单击选中、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`
@@ -198,3 +198,5 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 2026-10-16会话列表交互源码完成：新增当前删除/占用失败恢复、空白new、D确认隔离、鼠标选择和相邻落点回归，并增强工具取消后按Thread持续占用断言。Agent仅格式与静态检查，测试源码未执行；用户随后确认构建后的体验验证完成。
 
 第二批源码：首条非空原始用户消息为默认标题，标题/用户提问即时搜索，输入框默认聚焦，Ctrl+D两次确认，筛选后的键盘/鼠标/删除绑定同一真实会话。`catalog_user_text_survives_compaction_without_changing_records`、`session_search_edits_text_and_ctrl_d_deletes_only_filtered_identity`、`alias_completion_and_direct_submission_share_one_command`为新增回归源码；本批未执行测试，仅格式与静态检查，用户验收待进行。
+
+连续删除与终端生命周期：应用级TerminalHost跨空白/Agent页面持有终端，首次提交及内部切换不再退出/重入备用屏幕；正常退出/错误恢复仍执行。删除当前成功仅转移列表导航到新空白背景，查询和相邻候选保留，Enter才打开；删除最后项保持空列表。新增`deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`、`deleting_last_candidate_keeps_empty_list_and_query`回归源码。Agent仅格式与静态检查，未编译或执行测试，真实终端体验待用户验证。

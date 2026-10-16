@@ -158,11 +158,16 @@ pub struct ManagedTuiContext {
 pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
-    session_list_view: Option<Box<TuiState>>,
+    session_list_view: Option<SavedSessionList>,
     selection_failure: Option<(
         crate::model_management::ModelChoice,
         crate::model_runtime::ModelSelectionError,
     )>,
+}
+
+enum SavedSessionList {
+    Conversation(Box<TuiState>),
+    Blank(SessionPopup),
 }
 
 impl TuiPreferences {
@@ -178,6 +183,18 @@ impl TuiPreferences {
         self.session_list_view = None;
         self.selection_failure = None;
     }
+    /// A successful current-thread deletion preserves only list navigation, never old content.
+    pub fn deleted_current_conversation(&mut self) {
+        self.model_switch_view = None;
+        self.selection_failure = None;
+        self.session_list_view = self.session_list_view.take().and_then(|saved| match saved {
+            SavedSessionList::Conversation(mut state) => {
+                state.sessions.take().map(SavedSessionList::Blank)
+            }
+            SavedSessionList::Blank(popup) => Some(SavedSessionList::Blank(popup)),
+        });
+    }
+
     pub fn restore_draft(&mut self, question: String) {
         if let Some(state) = self.model_switch_view.as_mut() {
             state.input = question.into();
@@ -252,8 +269,8 @@ where
 }
 
 pub async fn run_with_preferences<M, T, C>(
-    mut agent: Agent<M, T, C>,
-    mut observations: ObservationReceiver,
+    agent: Agent<M, T, C>,
+    observations: ObservationReceiver,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
     preferences: &mut TuiPreferences,
@@ -263,18 +280,77 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
-    let mut terminal = initialize_terminal()?;
+    let mut host = TerminalHost::new()?;
+    let result = host
+        .run_agent(agent, observations, metadata, managed, preferences)
+        .await;
+    host.finish(result)
+}
 
-    let result = run_loop(
-        &mut terminal,
-        &mut agent,
-        &mut observations,
-        metadata,
-        managed.as_ref(),
-        preferences,
-    )
-    .await;
-    restore_terminal(&mut terminal, result)
+/// Owns the terminal for the application, independently of individual Agent lifetimes.
+pub struct TerminalHost {
+    terminal: TuiTerminal,
+    search_cursor: bool,
+    restored: bool,
+}
+impl TerminalHost {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self {
+            terminal: initialize_terminal()?,
+            search_cursor: false,
+            restored: false,
+        })
+    }
+    pub async fn run_agent<M, T, C>(
+        &mut self,
+        mut agent: Agent<M, T, C>,
+        mut observations: ObservationReceiver,
+        metadata: TuiMetadata,
+        managed: Option<ManagedTuiContext>,
+        preferences: &mut TuiPreferences,
+    ) -> Result<TuiOutcome, String>
+    where
+        M: Model + Send,
+        T: ToolExecutor,
+        C: Compactor,
+    {
+        run_loop(
+            &mut self.terminal,
+            &mut agent,
+            &mut observations,
+            metadata,
+            managed.as_ref(),
+            preferences,
+            &mut self.search_cursor,
+        )
+        .await
+    }
+    pub async fn run_blank(
+        &mut self,
+        metadata: TuiMetadata,
+        managed: ManagedTuiContext,
+        preferences: &mut TuiPreferences,
+    ) -> Result<TuiOutcome, String> {
+        run_blank_loop(
+            &mut self.terminal,
+            metadata,
+            &managed,
+            preferences,
+            &mut self.search_cursor,
+        )
+        .await
+    }
+    pub fn finish<T>(mut self, result: Result<T, String>) -> Result<T, String> {
+        self.restored = true;
+        restore_terminal(&mut self.terminal, result)
+    }
+}
+impl Drop for TerminalHost {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = restore_terminal(&mut self.terminal, Ok(()));
+        }
+    }
 }
 
 async fn run_loop<M, T, C>(
@@ -284,6 +360,7 @@ async fn run_loop<M, T, C>(
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
     preferences: &mut TuiPreferences,
+    search_cursor: &mut bool,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
@@ -304,10 +381,9 @@ where
     if state.sessions.is_some() {
         refresh_sessions(&mut state, managed);
     }
-    let mut search_cursor = false;
 
     loop {
-        update_search_cursor(terminal, &state, &mut search_cursor);
+        update_search_cursor(terminal, &state, search_cursor);
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
@@ -343,7 +419,8 @@ where
             UiAction::Management(command) => execute_management(&mut state, managed, command),
             UiAction::OpenSessions => refresh_sessions(&mut state, managed),
             UiAction::DeleteConversation(path) => {
-                preferences.session_list_view = Some(Box::new(state));
+                preferences.session_list_view =
+                    Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
             UiAction::Submit(question) => {
@@ -422,16 +499,6 @@ fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
     consumed
 }
 
-pub async fn run_blank(
-    metadata: TuiMetadata,
-    managed: ManagedTuiContext,
-    preferences: &mut TuiPreferences,
-) -> Result<TuiOutcome, String> {
-    let mut terminal = initialize_terminal()?;
-    let result = run_blank_loop(&mut terminal, metadata, &managed, preferences).await;
-    restore_terminal(&mut terminal, result)
-}
-
 type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
 
 fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
@@ -500,6 +567,7 @@ async fn run_blank_loop(
     metadata: TuiMetadata,
     managed: &ManagedTuiContext,
     preferences: &mut TuiPreferences,
+    search_cursor: &mut bool,
 ) -> Result<TuiOutcome, String> {
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = true;
@@ -511,9 +579,8 @@ async fn run_blank_loop(
     if state.sessions.is_some() {
         refresh_sessions(&mut state, Some(managed));
     }
-    let mut search_cursor = false;
     loop {
-        update_search_cursor(terminal, &state, &mut search_cursor);
+        update_search_cursor(terminal, &state, search_cursor);
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
@@ -546,7 +613,8 @@ async fn run_blank_loop(
             UiAction::Management(command) => execute_management(&mut state, Some(managed), command),
             UiAction::OpenSessions => refresh_sessions(&mut state, Some(managed)),
             UiAction::DeleteConversation(path) => {
-                preferences.session_list_view = Some(Box::new(state));
+                preferences.session_list_view =
+                    Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
         }
@@ -1298,12 +1366,17 @@ impl TuiState {
             state.sessions = None;
             state.scroll_drag = None;
         }
-        if let Some(previous) = preferences.session_list_view.take() {
-            let fresh = state;
-            state = *previous;
-            state.session_id = fresh.session_id;
-            state.status = fresh.status;
-            state.context_gauge = fresh.context_gauge;
+        if let Some(saved) = preferences.session_list_view.take() {
+            match saved {
+                SavedSessionList::Conversation(previous) => {
+                    let fresh = state;
+                    state = *previous;
+                    state.session_id = fresh.session_id;
+                    state.status = fresh.status;
+                    state.context_gauge = fresh.context_gauge;
+                }
+                SavedSessionList::Blank(popup) => state.sessions = Some(popup),
+            }
             if let Some(popup) = &mut state.sessions {
                 popup.delete_armed = false;
             }
@@ -8761,6 +8834,83 @@ mod tests {
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::NewConversation
+        ));
+    }
+    #[test]
+    fn deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background() {
+        let mut old = state();
+        old.begin_turn("old private question".to_owned());
+        old.running = false;
+        old.input = "old draft".to_owned().into();
+        let row = |id: &str, current| SessionListItem {
+            path: format!("{id}.jsonl").into(),
+            label: format!("会话 {id}"),
+            detail: String::new(),
+            search_text: "会话".into(),
+            available: true,
+            current,
+        };
+        old.open_sessions(vec![row("old", true), row("next", false)]);
+        old.handle_event(Event::Paste("会话".to_owned()));
+        let mut preferences = super::TuiPreferences::default();
+        preferences.session_list_view = Some(super::SavedSessionList::Conversation(Box::new(old)));
+        preferences.deleted_current_conversation();
+        let mut fresh = metadata();
+        fresh.thread_id = "new".to_owned();
+        fresh.session_id = "not-started".to_owned();
+        fresh.restored_session = None;
+        let mut blank = TuiState::with_preferences(fresh, &mut preferences);
+        blank.refresh_session_items(vec![row("next", false)]);
+        assert!(blank.conversation.is_empty());
+        assert!(blank.input.text.is_empty());
+        assert!(!blank.has_conversation_history);
+        assert_eq!(blank.thread_id, "new");
+        assert_eq!(blank.sessions.as_ref().unwrap().query.text, "会话");
+        assert_eq!(
+            blank
+                .sessions
+                .as_ref()
+                .unwrap()
+                .selected_item()
+                .unwrap()
+                .path,
+            std::path::PathBuf::from("next.jsonl")
+        );
+        assert!(
+            matches!(blank.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::SwitchConversation(path) if path.ends_with("next.jsonl"))
+        );
+        assert!(blank.conversation.is_empty());
+        // Closing the list clears the query first, then exposes the blank composer.
+        blank.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(blank.sessions.is_some());
+        blank.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(blank.sessions.is_none());
+        assert!(blank.conversation.is_empty());
+    }
+
+    #[test]
+    fn deleting_last_candidate_keeps_empty_list_and_query() {
+        let mut state = state();
+        state.open_sessions(vec![SessionListItem {
+            path: "last.jsonl".into(),
+            label: "last".into(),
+            detail: String::new(),
+            search_text: "last".into(),
+            available: true,
+            current: true,
+        }]);
+        state.handle_event(Event::Paste("last".to_owned()));
+        state.refresh_session_items(Vec::new());
+        let popup = state.sessions.as_ref().unwrap();
+        assert!(popup.filtered.is_empty());
+        assert_eq!(popup.query.text, "last");
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+            UiAction::Continue
         ));
     }
 }
