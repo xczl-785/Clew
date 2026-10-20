@@ -6,20 +6,29 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `implemented / awaiting experience feedback` |
-| Active | 无进行中的实现切片；日志、界面反馈和 Chat null 分片修复均已推送 |
-| Recommended action | 体验原 MiMo 工具调用场景及提示归属；出现具体问题再单独处理 |
-| Truth sources | [日志能力](capabilities/local-diagnostics.md)、[界面能力](capabilities/cli-views.md)、[模型能力](capabilities/model-services.md) |
-| Open decision | 无实现阻塞；MiMo 默认思考模式的额外真实探针未完成，不能宣称该模式已实测通过 |
+| State | `preparing practice 0006 / no implementation slice active` |
+| Active | Subagent 实践资料与本地入口衔接；尚未进入实现切片 |
+| Recommended action | 从 0006 M0 的父子委派场景明确首个切片的控制面语义，再经轻量对抗审查进入实现 |
+| Truth sources | [实践来源与组织](PRACTICE_PLAN.md#实践-0006-的组织)、[现有能力索引](capabilities/README.md)、[工作区分工](../../WORKFLOW.md) |
+| Open decision | 首个切片的身份归属、创建成功承诺、初始背景与配置、容量和失败清理尚未形成已确认的本地契约 |
 
 ## Active
+
+### 0006：Subagent 实践准备
+
+用户已选择准备 Subagent 实践，本轮先整理文档。已读取上游实践入口及 S1–S14 验收材料，确认目标为本工程；尚未实施、运行新增测试或宣称验收通过。资料及阶段路由见 [PRACTICE_PLAN](PRACTICE_PLAN.md#实践-0006-的组织)。
+
+本地能力文档与既有关闭记录提供公共 Agent 循环、只读绑定、Thread 恢复、取消与批次内工具并行的复用基线；进入具体实现切片时，再核对相关源码和测试，不把此次文档阅读当作代码适配验证。0003–0005 不重新开启。
+
+下一步围绕“A 创建 B 检查恢复异常，A 继续检查正常路径”明确首个场景。只处理该切片所需的开放语义；已有课程和实践资料作为设计输入，不默认替代学习者的控制面表达。Rust 机械细节由 Agent 完成，按工作区 WORKFLOW 验证并复核理解。
+
+## Deferred
+
+### 前一交付的体验反馈
 
 最近实现为 `b447533`；全工作区离线回归 652 通过、0 失败、7 忽略。日志与左下角反馈独立，左下角已移除；用户授权后续按体验逐项微调。实现、历史测试与提交记录见[近期交付记录](archive/2026-10-16-diagnostics-ui-and-chat-closure.md)，不重新开启已完成计划。
 
 仍待体验的边界：MiMo 默认思考探针在 120 秒观察预算后停止，未证明成功或新的故障；用户在原场景重试后若仍失败，按新日志继续定位。DeepSeek Flash、MiMo Flash Token Plan 的关闭思考工具意图已实测通过，不能扩大为完整工具执行闭环或所有模型均已验证。界面调整亦不以离线绘制测试代替用户验收。
-
-## Deferred
-
 
 共享确认与普通OpenAI API SDK已实现；SIWC独立转换、模块整理及S0a已技术验收，生产接入已获用户验证通过。远端压缩延期；现有API接入的专项实测、其他按需扩展及长上下文/压缩质量/性能专题继续保留为候选。Deferred包含带启动条件的验证或扩展候选，不代表已承诺实施的任务队列；每次启动只推进一个明确主题。
 
