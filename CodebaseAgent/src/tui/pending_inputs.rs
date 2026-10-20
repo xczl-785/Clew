@@ -18,6 +18,7 @@ pub(super) struct PendingInput {
     /// Zero denotes a start request whose Turn has not been allocated yet.
     pub target_turn: u64,
     pub status: PendingStatus,
+    pub is_steer: bool,
     retried: bool,
 }
 
@@ -90,9 +91,44 @@ impl PendingInputs {
             input,
             target_turn,
             status: PendingStatus::AwaitingRecord,
+            is_steer: false,
             retried: false,
         });
         true
+    }
+
+    pub fn mark_steer(&mut self, id: &str) {
+        if let Some(item) = self.pending.iter_mut().find(|item| item.input.id() == id) {
+            item.is_steer = true;
+        }
+    }
+
+    pub fn mark_start(&mut self, id: &str) {
+        if let Some(item) = self.pending.iter_mut().find(|item| item.input.id() == id) {
+            item.is_steer = false;
+            item.target_turn = 0;
+        }
+    }
+
+    pub fn reject_unrecorded(&mut self, reason: &str) {
+        for item in &mut self.pending {
+            if item.status == PendingStatus::AwaitingRecord {
+                item.status = PendingStatus::Rejected(reason.to_owned());
+            }
+        }
+    }
+
+    pub fn take_rejected_text(&mut self) -> String {
+        let mut rejected = Vec::new();
+        self.pending.retain(|item| {
+            if matches!(item.status, PendingStatus::Rejected(_)) {
+                rejected.push(item.input.content().to_owned());
+                false
+            } else {
+                true
+            }
+        });
+        rejected.join("\n")
     }
 
     /// Only a matching receipt removes a client copy; equal text is irrelevant.

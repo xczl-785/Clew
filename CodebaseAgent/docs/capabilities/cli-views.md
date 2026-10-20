@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-20（C/D 内部交互及既有 TUI 回归：210 passed / 4 ignored，0 failed；正常入口的 Queue/Steer 尚未开放。既有会话列表及手动重命名已获用户验收）
+- **last_verified**: 2026-10-20（Queue/Steer 的 A–E 已接入正常 TUI；阶段及最终测试证据见 STATUS。既有会话列表及手动重命名已获用户验收，新交互尚待体验）
 
 ## Entries
 
@@ -174,11 +174,11 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ### CV-010: Queue/Steer client projection and serial delivery
 
-内部 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容独立于正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。
+正常 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容独立于正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。
 
 客户端在 NoActiveTurn 后保留身份转串行 start，Mismatch 按 actual 最多重试一次，不可 Steer 则保留拒绝项。Queue 只在正常终态和允许提交时逐条启动不同 Turn；普通取消/失败按顺序恢复 Queue 到原草稿之前。实现位于 `tui/pending_inputs.rs`、`tui/steering.rs` 和 `tui.rs::run_loop`，证据位于 `steering_tests.rs`、`steering_integration_tests.rs`、`pending_inputs.rs` 单元测试及 `content_tests.rs` 的回执测试。
 
-该能力的内部接线不代表正常产品入口已开放；pending Steer 中断协调、最终开放及体验验收状态以 [STATUS](../STATUS.md) 为准。
+取消完成时，先处理记录回执，仅将剩余未确认 Steer 按原身份串行重新提交；初始 start 或拒绝项不自动重发，全部确认后不启动空 Turn。拒绝项可在空闲时 Ctrl+U 取回草稿。P12/P13 由 `steering_integration_tests.rs` 的两项 cancellation 测试验证；产品体验与理解复核状态以 [STATUS](../STATUS.md) 为准。
 
 ## Impact Surface
 

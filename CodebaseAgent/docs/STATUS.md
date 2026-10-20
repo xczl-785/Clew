@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `practice 0006 M0.5 stages A-D verified internally` |
-| Active | A/B 运行时与 C/D TUI 回执、展示和 Queue 均已内部验证；两组各一次轻量复核无阻塞，TUI 正常入口未开放 |
-| Recommended action | 推进 E：按处理中断事件时的剩余 pending Steer 协调重提交，覆盖 P12/P13，集中补齐组合验收及最后整理后开放正常入口；不重新审阅 A–D |
+| State | `practice 0006 M0.5 implemented; experience and understanding review pending` |
+| Active | A–E 已实现，P1–P13 有确定性证据，正常 TUI 已开放；全工作区回归仍有既有环境限制及间歇失败，详情见下 |
+| Recommended action | 用户在另一台电脑拉取 master 后体验 Queue/Steer；按下方换机体验步骤记录实际反馈，再集中复核关键语义。完成 M0.5 闭环后恢复 Subagent M1，不重新审阅 A–D |
 | Truth sources | [实践来源与组织](PRACTICE_PLAN.md#实践-0006-的组织)、[现有能力索引](capabilities/README.md)、[工作区分工](../../WORKFLOW.md) |
 | Open decision | 无新增产品语义待决项；本地准入/收尾及消息提交格式按 A/B 阶段细化，若证据要求改变既定行为才重新讨论；Subagent 的创建承诺、容量和失败清理保留至恢复讨论 |
 
@@ -16,7 +16,7 @@
 
 ### 0006 M0.5：单 Agent Queue/Steer 前置实践
 
-用户已明确先推进上游 0006 M0.5，再恢复 Subagent。上游实践入口、课程 0002 和 P1–P13 前置验收已读取；学习仓库记录前置理论与回顾已收束，本工程不再把“先去学习”作为当前动作。资料、推进切片及首轮适配依据见 [PRACTICE_PLAN](PRACTICE_PLAN.md#实践-0006-的组织)。A–D 技术切片已内部完成，整个 M0.5 尚未验收。
+用户已明确先推进上游 0006 M0.5，再恢复 Subagent。上游实践入口、课程 0002 和 P1–P13 前置验收已读取；学习仓库记录前置理论与回顾已收束，本工程不再把“先去学习”作为当前动作。资料、推进切片及首轮适配依据见 [PRACTICE_PLAN](PRACTICE_PLAN.md#实践-0006-的组织)。A–E 已实现，整个 M0.5 尚待体验及理解复核。
 
 本地能力文档与既有关闭记录提供公共 Agent 循环、只读绑定、Thread 恢复、取消与批次内工具并行的复用基线；进入具体实现切片时，再核对相关源码和测试，不把此次文档阅读当作代码适配验证。0003–0005 不重新开启。
 
@@ -27,13 +27,13 @@ M0 已确认：
 - 普通消息在空闲时保留而不启动执行；触发消息在空闲时开启执行。忙时输入在安全边界进入当前执行，不并发开启第二个 Turn；与 Turn 收口竞争的触发消息不得丢失，需要后续执行接续。细节待公共输入机制设计。
 - Agent 状态用于观察运行生命周期，业务进展通过对话确认；不把 Running 当作模型已处理某条消息的证明。
 
-前置依赖判断：仅创建并运行子 Agent 不要求 steer，但已接受的忙时通信语义依赖公共运行中输入、消费与收口协调能力。原有入口仅在 Turn 开始接收输入；A/B 已通过显式库入口补充运行中输入机制，旧入口保持兼容，TUI 接入继续由 C–E 完成。
+前置依赖判断：仅创建并运行子 Agent 不要求 steer，但已接受的忙时通信语义依赖公共运行中输入、消费与收口协调能力。原有入口仅在 Turn 开始接收输入；A/B 通过显式库入口补充运行中输入机制，旧入口保持兼容，C–E 完成 TUI 接入。
 
 当前采用用户已确认的集中协作方式：Agent 起草 M0.5 完整行为方案 → 学习者集中纠偏 → 按 software-architecture 梳理本地职责与适配 → 连续分切片实现及 P1–P13 验收 → 完整能力理解复核 → 恢复 Subagent。不要求学习者逐场景从头设计或每片确认。用户要求交互行为与展示也须分析清楚，常规结论融入方案，不另作逐项汇报；改变行为取舍的问题仍需明确说明。客户端/App Server 传输断线恢复不在本实践范围。
 
 用户已确认完整行为草案，要求后续计划渐进、兼容并线性推进，建议先打通最小流程再补充内容。实现增量须有可观察证据，不按文件数量或先建完所有层次划片；核心身份、Call/Output 和持久化失败边界不能作为后补项。未完成的产品路径在测试入口验证，不提前向正常 TUI 开放为完整 Steer。用户本轮另明确要求核对 TUI 排队展示及 Steer 正文进入记录的支持情况。
 
-TUI 适配结果：保留 `Conversation` 的显示身份、渲染与滚动能力，待发副本独立于 Delivered/Audit/Preview。C/D 已接用户记录与回答提交回执，拆开完整消息交付与 Turn 结束，并修正恢复时每条 UserMessage 创建新组的问题。内部交互采用 Enter Steer、Alt+Enter Queue，Tab 保留焦点切换；正常入口仍关闭新交互，等待 E 完整异常协调。
+TUI 适配结果：保留 `Conversation` 的显示身份、渲染与滚动能力，待发副本独立于 Delivered/Audit/Preview。C/D 接用户记录与回答提交回执，拆开完整消息交付与 Turn 结束，并修正恢复时每条 UserMessage 创建新组的问题。E 后正常入口采用 Enter Steer、Alt+Enter Queue，Tab 保留焦点切换；空闲时 Ctrl+U 可取回拒绝项。
 
 用户已接受待发区与正式记录分离的展示方向，以及复用消息渲染、补充输入状态与事件协调的适配方式；细节见 PRACTICE_PLAN。架构方向按已确认行为收敛为 Agent 拥有准入/消费/提交，客户端拥有待发内容与提交策略，沿既有 History/Store 维护事实。此前核对只作为适配证据，不要求机械照搬结构。具体提交格式仍在相应阶段落实。
 
@@ -46,7 +46,7 @@ TUI 适配结果：保留 `Conversation` 的显示身份、渲染与滚动能力
 - 新增显式 `run_turn_with_steering` 及绑定 Agent/Turn 的输入句柄；工具批次后消费、请求重试快照不变、压缩期间输入保留；完成回答后有待处理输入则同 Turn 继续。
 - 输入及每条完成回答分别提交，持久写入成功后发回执；收尾竞争、取消、失败及旧日志解释分别保持契约。独立提交回答可在失败、取消或重启后恢复。
 - 新增 13 项测试通过（12 项集成测试及 1 项库单元测试）。相关库、恢复、取消、重试、压缩、持续执行和并行工具测试共 224 项通过；二进制测试另有 324 项通过、7 项忽略，2 项因本机受保护凭据存储/符号链接权限失败，未记为通过。
-- A/B 已完成一次定向轻量复核，无阻塞问题；不追加复审。正常 TUI 仍走原入口，不能以库测试代替 C–E 或交互验收。
+- A/B 已完成一次定向轻量复核，无阻塞问题；不追加复审。A/B 阶段正常 TUI 保留原入口，库测试不代替后续 C–E 或交互验收。
 - 最终整理项：全量格式检查仅报未改动的 `src/tui/model_selector.rs` 既有格式差异；既有测试编译警告暂留。此次不扩展成无关清理。
 
 2026-10-20 C/D 实施证据：
@@ -56,7 +56,39 @@ TUI 适配结果：保留 `Conversation` 的显示身份、渲染与滚动能力
 - Queue 不进入当前请求，正常结束后按序启动不同 Turn；取消/失败按原序单换行恢复到现有草稿前。运行中编辑、待发列表和窄屏绘制已有内部测试。
 - 新增 16 项客户端测试通过；`cargo test --offline --bin codebase-agent tui::` 共 210 通过、0 失败、4 项既有渲染导出忽略。真实 Agent/gate 测试覆盖多次回答、回执去重、Queue 请求隔离与串行、关闭后转 start 以及实际身份重试。
 - 一次 C/D 定向轻量复核无阻塞，不追加复审。E 最终验收顺带补齐管理弹窗和未解决 pending 阻止自动 Queue 的分支测试；现有实现已有这些条件。
-- `steering_enabled` 默认关闭，仅内部测试启用；尚未承诺 pending Steer 取消后重提交、产品完整开放或用户体验通过。
+- C/D 阶段 `steering_enabled` 默认关闭，仅内部测试启用；当时不承诺 E 或用户体验通过。
+
+2026-10-20 E 实施与集成证据：
+
+- A–D 及前置计划提交为 `edfa0de`；其后的 E 交付包含正常入口开放、中断回执协调、测试和换机体验说明。交付提交以 Git 历史为准，不将用户体验标记为已通过。
+- 取消收尾先处理回执，再按当前 pending 列表重新提交未记录的 Steer，保留身份并优先于普通 Queue；已确认项不重发，没有剩余项不开空 Turn。初始 start 不被当作 Steer 自动重发。收尾前消费已缓存的 Esc，避免其在空闲循环清掉刚恢复的草稿。
+- 新增 P12/P13 真实 Agent/gate 测试及初始取消/拒绝取回测试；同时覆盖 Queue 与 pending 组合、弹窗及未确认输入阻挡。E 定向 12 项通过，最终全库执行中全部新增 Steer/Queue 测试通过。正常 `run_loop` 已启用新交互，旧库入口及空白页仍兼容。
+- 最终 `cargo test --offline --workspace --no-fail-fast` 使用工作区内临时 LOCALAPPDATA：680 通过、2 失败、7 忽略，另明确过滤此前失败的凭据存储和配置符号链接权限测试。失败分别为 repository_binding 的另一项 Windows 符号链接权限测试，以及未改动的 provider_configuration 临时文件清理 NotFound；后者单独复跑通过，不能将该次全库结果改记为全绿。
+- 先前尝试中还出现未改动的日志过滤断言和会话目录临时文件 NotFound；最终全库运行均通过。保留为既有测试稳定性观察，不借此扩展当前实现。默认日志目录沙箱不可写引起的 CLI 测试失败，在测试进程改用临时目录后全部通过。
+- 格式只检查本轮修改文件，`git diff --check` 通过；既有 model_selector 格式差异和编译警告未扩大清理。新交互尚未进行真实终端体验，也未完成学习者理解复核。
+
+| 前置验收 | 确定性证据 |
+| --- | --- |
+| P1–P5 输入准入、工具边界、顺序、收尾竞争和记录/模型可见性区分 | `tests/turn_steering.rs`、`tests/steer_runtime_edges.rs`、`tests/steer_recovery.rs` 及 Agent 提交失败单元测试 |
+| P6 Queue 隔离与串行 | `tui/steering_integration_tests.rs::queue_starts_serial_distinct_turns_and_is_absent_from_earlier_requests` |
+| P7–P9 转 start、actual 一次重试、不可 Steer 保留 | `steering_integration_tests` 的 closed_turn / stale_turn 测试及 `pending_inputs` 单元测试 |
+| P10 普通中断恢复 Queue 与草稿 | `tui/steering_tests.rs::ordinary_cancel_restores_queue_before_existing_draft_without_sending` |
+| P11 记录回执协调与去重 | `steering_integration_tests` 的 same_turn 测试、`content_tests` 的 steering_receipts 测试 |
+| P12–P13 取消后的未确认项重提交与迟到回执去重 | `steering_integration_tests` 的 cancelled_turn / receipt_arriving_after_escape 测试 |
+
+### 换机体验与接手
+
+用户已安排在另一台电脑体验。拉取仓库 `master` 后进入 `CodebaseAgent`，运行 `cargo cba <目标代码库路径>`；该命令从当前源码构建并启动，不沿用旧机器的可执行文件。模型接入和凭据使用新电脑自己的本地配置，Git 不同步这些设置。启动及配置入口见 [README](../README.md#托管-tui)。
+
+建议顺序：
+
+1. 发起需要读取多个文件的问题，运行中用 Enter 补充一条要求。观察待确认项进入正式记录，确认补充后先前已完成的回答仍保留。
+2. 运行中用 Alt+Enter 排入两条后续问题。观察它们按序在后续轮次执行，未发送前只出现在待发区。
+3. 仅有 Queue 时输入一段未发送草稿，再按 Esc；检查 Queue 按原顺序恢复到草稿前，没有自动继续执行。
+4. 有待确认 Steer 时按 Esc；观察未记录项在收尾后重新提交，已记录项不重复出现。该竞争可能不易手工命中，P12/P13 自动化证据仍有效，不能把一次体验替代时序覆盖。
+5. 恢复该会话，检查多条输入和回答的顺序、取消标记及活动组；检查新电脑终端是否实际传递 Alt+Enter、Shift+Enter。
+
+遇到问题记录触发步骤、按键顺序、待发区与正式记录的差异及终端名称即可；优先按具体反馈修正，不启动全工程复审。已知全库失败和环境限制见上文，本次不要求换机后先解决无关测试。体验反馈及最终理解复核尚未完成，Subagent M1 继续等待本前置闭环。
 
 普通对话与协作输入复用执行机制，但保留来源、授权和唤起策略差异；不提前把普通消息、空闲唤醒和协作结果归属等同于 Steer。Subagent M0 已确认决定继续保留，M1–M4 在 M0.5 验收后恢复；不修改 Codex 教学账本。
 

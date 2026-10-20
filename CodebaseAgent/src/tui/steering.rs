@@ -74,6 +74,7 @@ impl TuiState {
         let expected = self.active_turn_id.or_else(|| handle.active_turn_id());
         self.pending_inputs
             .register_pending(input.clone(), expected.map_or(0, TurnId::value));
+        self.pending_inputs.mark_steer(input.id());
         let result = expected.map_or(Err(SteerError::NoActiveTurn), |turn| {
             handle.steer(turn, input.clone())
         });
@@ -116,12 +117,52 @@ impl TuiState {
             return None;
         }
         if let Some(input) = self.scheduled_starts.pop_front() {
+            self.pending_inputs.mark_start(input.id());
             return Some(input);
         }
         if !self.pending_inputs.pending().is_empty() {
             return None;
         }
         self.pending_inputs.pop_queue()
+    }
+
+    pub(super) fn finish_input_delivery(
+        &mut self,
+        result: &Result<codebase_agent::FinalAnswer, TurnError>,
+    ) {
+        if matches!(result, Err(TurnError::Cancelled)) {
+            // Receipts have already been drained. Never freeze the list at Esc time.
+            self.scheduled_starts = self
+                .pending_inputs
+                .pending()
+                .iter()
+                .filter(|item| item.is_steer && item.status == PendingStatus::AwaitingRecord)
+                .map(|item| item.input.clone())
+                .collect();
+            if !self.scheduled_starts.is_empty() {
+                self.queue_ready = true;
+                return;
+            }
+        }
+        if result.is_err() || self.activity.cancellation_requested {
+            self.restore_queue_draft();
+            self.scheduled_starts.clear();
+            self.pending_inputs
+                .reject_unrecorded("本轮已停止；输入尚未确认记录");
+        }
+    }
+
+    pub(super) fn recover_rejected_draft(&mut self) {
+        let text = self.pending_inputs.take_rejected_text();
+        if !text.is_empty() {
+            self.input = if self.input.text.is_empty() {
+                text
+            } else {
+                format!("{text}\n{}", self.input.text)
+            }
+            .into();
+            self.queue_ready = false;
+        }
     }
 
     pub(super) fn restore_queue_draft(&mut self) {
@@ -148,7 +189,7 @@ impl TuiState {
             .map(|item| {
                 let status = match &item.status {
                     PendingStatus::AwaitingRecord => "待确认",
-                    PendingStatus::Rejected(_) => "未发送",
+                    PendingStatus::Rejected(_) => "未发送（空闲时 Ctrl+U 取回）",
                 };
                 let reason = match &item.status {
                     PendingStatus::Rejected(reason) => format!(" · {reason}"),

@@ -396,6 +396,7 @@ where
 {
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    state.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let active_cancellation = Arc::new(Mutex::new(None));
@@ -534,6 +535,22 @@ where
                             *active_cancellation.lock().unwrap() = None;
                             while let Some(Some(observation)) = observations.next().now_or_never() {
                                 state.observe(observation);
+                            }
+                            if cancellation.is_cancelled() {
+                                state.activity.cancellation_requested = true;
+                            }
+                            // EventReader signals cancellation before forwarding Esc.
+                            // Consume that buffered key while still running, so it cannot
+                            // clear a draft restored by finish_turn in the idle loop.
+                            while let Some(Some(event)) = input.events.next().now_or_never() {
+                                let event = event.map_err(|error| format!("terminal input failed: {error}"))?;
+                                if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
+                                    return Ok(TuiOutcome::Exit);
+                                }
+                                if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
+                                    && state.steering_enabled {
+                                    state.submit_steer(&input_handle, content);
+                                }
                             }
                             state.finish_turn(result);
                             refresh_configuration(&mut state, managed, false);
@@ -1803,7 +1820,7 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
-            // C/D are internally testable; E enables the complete interruption lifecycle.
+            // Blank/legacy views stay compatible; run_loop enables client delivery.
             steering_enabled: false,
             pending_inputs: pending_inputs::PendingInputs::default(),
             scheduled_starts: Default::default(),
@@ -2019,6 +2036,14 @@ impl TuiState {
 
         match self.focus {
             Focus::Input if !self.running || self.steering_enabled => match key.code {
+                KeyCode::Char('u')
+                    if self.steering_enabled
+                        && !self.running
+                        && key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    self.recover_rejected_draft();
+                    UiAction::Continue
+                }
                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.input.insert("\n");
                     self.reset_slash_completion();
@@ -2915,8 +2940,8 @@ impl TuiState {
                 .finish(outcome, reading);
         }
         self.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
-        if self.steering_enabled && result.is_err() {
-            self.restore_queue_draft();
+        if self.steering_enabled {
+            self.finish_input_delivery(&result);
         }
         self.content_scope = None;
         let active_answer = self.active_answer.take();

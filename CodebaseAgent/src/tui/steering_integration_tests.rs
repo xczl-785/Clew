@@ -330,3 +330,129 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
     cancellation.cancel();
     let _ = run.await;
 }
+
+#[tokio::test]
+async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_next_turn() {
+    let (model, mut entered) = model();
+    let release = model.release.clone();
+    let requests = model.requests.clone();
+    let (observer, mut events) = observation_channel();
+    let mut agent = runtime(model, observer);
+    let handle = agent.turn_input_handle();
+    let mut ui = state();
+    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.begin_turn("first".into());
+    let cancellation = TurnCancellation::new();
+    let (pending, old_turn, result) = {
+        let run = agent
+            .run_turn_with_steering(TurnInput::new("initial", "first").unwrap(), &cancellation);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("first request should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(1)),
+        }
+        drain_with_duplicate_receipts(&mut ui, &mut events);
+        let old_turn = ui.active_turn_id.unwrap();
+        ui.submit_steer(&handle, "unrecorded supplement".into());
+        let pending = ui.pending_inputs.pending()[0].input.clone();
+        cancellation.cancel();
+        ui.observe_cancellation(&cancellation);
+        assert!(ui.next_queued_start().is_none());
+        (pending, old_turn, run.await)
+    };
+    assert!(matches!(result, Err(TurnError::Cancelled)));
+    drain_with_duplicate_receipts(&mut ui, &mut events);
+    assert_eq!(ui.pending_inputs.pending()[0].input, pending);
+    ui.finish_turn(result);
+    let next = ui
+        .next_queued_start()
+        .expect("unrecorded Steer must be scheduled after cancellation completes");
+    assert_eq!(next, pending);
+    assert!(ui.next_queued_start().is_none());
+
+    ui.begin_turn(next.content().into());
+    let cancellation = TurnCancellation::new();
+    let result = {
+        let run = agent.run_turn_with_steering(next, &cancellation);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("replacement Turn should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(2)),
+        }
+        drain_with_duplicate_receipts(&mut ui, &mut events);
+        assert_ne!(ui.active_turn_id.unwrap(), old_turn);
+        assert!(ui.pending_inputs.pending().is_empty());
+        assert_eq!(
+            ui.conversation
+                .messages
+                .iter()
+                .filter(|message| message.source == "You\nunrecorded supplement")
+                .count(),
+            1
+        );
+        release.add_permits(1);
+        run.await
+    };
+    drain_with_duplicate_receipts(&mut ui, &mut events);
+    ui.finish_turn(result);
+    assert_eq!(ui.next_queued_start().unwrap().content(), "later queue");
+    let requests = requests.lock().unwrap();
+    assert!(!has_user(&requests[0], pending.content()));
+    assert!(has_user(&requests[1], pending.content()));
+    assert!(!has_user(&requests[1], "later queue"));
+}
+
+#[tokio::test]
+async fn receipt_arriving_after_escape_removes_pending_before_cancellation_resubmission() {
+    let (model, mut entered) = model();
+    let release = model.release.clone();
+    let (observer, mut events) = observation_channel();
+    let mut agent = runtime(model, observer);
+    let handle = agent.turn_input_handle();
+    let mut ui = state();
+    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.input = "draft".to_owned().into();
+    ui.begin_turn("first".into());
+    let cancellation = TurnCancellation::new();
+    let result = {
+        let run = agent
+            .run_turn_with_steering(TurnInput::new("initial", "first").unwrap(), &cancellation);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("first request should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(1)),
+        }
+        drain_with_duplicate_receipts(&mut ui, &mut events);
+        ui.submit_steer(&handle, "recorded before cancellation".into());
+        release.add_permits(1);
+        tokio::select! {
+            result = &mut run => panic!("second request should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(2)),
+        }
+        // Runtime has already recorded this input, but the UI has not yet
+        // processed the receipt when Escape is pressed.
+        assert_eq!(ui.pending_inputs.pending().len(), 1);
+        cancellation.cancel();
+        ui.observe_cancellation(&cancellation);
+        assert_eq!(ui.pending_inputs.pending().len(), 1);
+        run.await
+    };
+    assert!(matches!(result, Err(TurnError::Cancelled)));
+    drain_with_duplicate_receipts(&mut ui, &mut events);
+    assert!(ui.pending_inputs.pending().is_empty());
+    ui.finish_turn(result);
+    assert_eq!(ui.input.text, "later queue\ndraft");
+    assert!(ui.scheduled_starts.is_empty());
+    assert!(
+        ui.next_queued_start().is_none(),
+        "receipted input must not start another Turn"
+    );
+    assert_eq!(
+        ui.conversation
+            .messages
+            .iter()
+            .filter(|message| message.source == "You\nrecorded before cancellation")
+            .count(),
+        1
+    );
+}

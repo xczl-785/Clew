@@ -44,6 +44,22 @@ fn ordinary_cancel_restores_queue_before_existing_draft_without_sending() {
 }
 
 #[test]
+fn cancelled_initial_submission_does_not_restart_and_rejected_text_can_be_recovered() {
+    let mut ui = state();
+    let initial = ui.pending_inputs.create("initial".into()).unwrap();
+    ui.pending_inputs.register_pending(initial.clone(), 0);
+    ui.begin_turn(initial.content().into());
+    ui.input = "draft".to_owned().into();
+    ui.finish_turn(Err(TurnError::Cancelled));
+    assert!(ui.next_queued_start().is_none());
+    assert_eq!(ui.pending_inputs.pending().len(), 1);
+    ui.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    assert_eq!(ui.input.text, "initial\ndraft");
+    assert!(ui.pending_inputs.pending().is_empty());
+    assert!(!ui.queue_ready);
+}
+
+#[test]
 fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
     let mut ui = state();
     ui.pending_inputs.enqueue("next".into()).unwrap();
@@ -54,6 +70,16 @@ fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
     ui.submission_blocked = Some("unavailable".into());
     assert!(ui.next_queued_start().is_none());
     ui.submission_blocked = None;
+    ui.open_sessions(Vec::new());
+    assert!(ui.next_queued_start().is_none());
+    ui.sessions = None;
+    ui.open_model_popup(None);
+    assert!(ui.next_queued_start().is_none());
+    ui.models = None;
+    let pending = ui.pending_inputs.create("unresolved".into()).unwrap();
+    ui.pending_inputs.register_pending(pending.clone(), 1);
+    assert!(ui.next_queued_start().is_none());
+    ui.pending_inputs.acknowledge(pending.id());
     assert_eq!(ui.next_queued_start().unwrap().content(), "next");
 }
 
