@@ -37,6 +37,15 @@
 
 ## Current Rules
 
+### DTR-011: Explicit message commits survive unfinished Turns
+
+新增带输入身份的用户记录与独立 committed 助手消息；新消息完成事实不依赖 TurnCompleted，后续取消、失败或 Interrupted 保留它。旧候选回答不因新事件存在而自动提升为已交付。新实现读取旧日志，旧二进制识别新事件不在保证范围内。
+
+**Evidence**:
+- implementation: `src/thread_store.rs` — `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`, `replay_turn`, `project_display_history`
+- tests: `tests/steer_recovery.rs`、`tests/steer_runtime_edges.rs`；原 `tests/m3_1_thread_recovery.rs`、`tests/m3_2_crash_recovery.rs`、`tests/recovery_tool_display.rs` 保持兼容验证。
+- 验证范围：2026-10-20，逐消息提交与旧日志恢复；不包含客户端断线恢复或跨重启自动执行。
+
 ### DTR-001: Durable facts and runtime History are separate
 
 Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 Session 从已提交事实重建自己的 `InMemoryHistory`。日志不序列化 `ModelRequest`、TraceRecord、Session 对象或运行资源。

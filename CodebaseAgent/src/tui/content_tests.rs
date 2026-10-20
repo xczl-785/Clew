@@ -4,6 +4,51 @@ use codebase_agent::{
     ModelErrorKind, ModelRequest, ModelResponse, ModelSample, SessionIdentity,
 };
 use std::collections::VecDeque;
+
+#[tokio::test]
+async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplicates() {
+    let (observer, mut events) = observation_channel();
+    let mut runtime = agent(
+        script(vec![Ok(ModelResponse::final_text("committed"))]),
+        observer,
+    );
+    let mut ui = state();
+    ui.steering_enabled = true;
+    ui.begin_turn("question".into());
+    let result = runtime
+        .run_turn_with_steering(
+            codebase_agent::TurnInput::new("input-1", "question").unwrap(),
+            &TurnCancellation::new(),
+        )
+        .await;
+    while let Some(Some(event)) = events.next().now_or_never() {
+        ui.observe(event.clone());
+        if matches!(
+            event,
+            RunObservation::UserMessageRecorded { .. }
+                | RunObservation::AssistantMessageCommitted { .. }
+        ) {
+            ui.observe(event);
+        }
+    }
+    assert!(
+        ui.conversation
+            .messages
+            .iter()
+            .any(|m| m.source == "Agent\ncommitted"),
+        "committed reply must be visible while Turn is still running"
+    );
+    ui.finish_turn(result);
+    assert_eq!(
+        ui.conversation
+            .messages
+            .iter()
+            .filter(|m| m.source == "Agent\ncommitted")
+            .count(),
+        1
+    );
+}
+
 struct Script {
     results: VecDeque<Result<ModelResponse, ModelError>>,
     snapshots: usize,

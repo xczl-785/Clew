@@ -9,6 +9,8 @@
 - **entry_points**:
   - `Agent::run_turn`
   - `Agent::run_turn_with_cancellation`
+  - `Agent::run_turn_with_steering`
+  - `Agent::turn_input_handle`
   - `Model::sample`
   - `Agent::trace_records`
   - `Agent::with_run_observer`
@@ -37,6 +39,16 @@
 
 ## Current Rules
 
+### AR-016: Explicit running input and per-message completion
+
+显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。现有 CLI/TUI 调用仍使用单问题入口，Queue 与客户端回执协调不在这项运行时能力之内。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
+
+**Evidence**:
+- implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
+- tests: `tests/turn_steering.rs`（工具 gate、目标拒绝、去重、极晚记录、重试快照与压缩交界）；`tests/steer_runtime_edges.rs`（回答后续跑、取消与失败）
+- test: `agent::tests::steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop`（输入/回答/终态提交失败）
+- 验证范围：2026-10-20 的 A/B 确定性库入口；不表示正常 TUI 已开放或完整 M0.5 已关闭。
+
 ### AR-001: Agent owns the loop
 
 Agent 决定何时请求 Model、记录 Call、执行工具、记录 Output，以及继续、完成或失败 Turn；Model 和 History 不反向控制生命周期。
@@ -63,7 +75,7 @@ Agent 在执行工具前生成并记录内部 CallId；History 拒绝重复 Call
 
 ### AR-004: Turn continuation is not bounded by call counts
 
-Turn 不设置模型请求次数或工具调用总次数门禁。模型继续提出工具调用时，完成批次并回传结果；模型只返回最终回答时完成。临时上下文门禁在下一次请求前执行，超限不撤销此前真实 Call/Output。
+Turn 不设置模型请求次数或工具调用总次数门禁。模型继续提出工具调用时，完成批次并回传结果；旧入口在模型只返回最终回答时完成，显式 Steer 入口还按 AR-016 处理待消费输入与收尾竞争。临时上下文门禁在下一次请求前执行，超限不撤销此前真实 Call/Output。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `AgentLimits`, `Agent::run_turn`

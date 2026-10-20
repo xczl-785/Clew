@@ -54,7 +54,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 ## Required invariants
 
-1. 一个用户问题启动一个 Turn；一个 Turn 可以有多个 Step。
+1. 初始用户问题启动一个 Turn；一个 Turn 可以有多个 Step，也可以在显式 Steer 入口接收多条补充输入。接收、记录及消费边界见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#running-input--practice-0006-m05)。
 2. 每个 Step 使用稳定的 Agent instructions、模型设置、工具视图和 Repository Binding；instructions 不写入 History，由 Model adapter 映射为供应商 system message。
 3. 同一模型响应中的 FunctionCall 必须保持为一个有序批次；整个批次成功写入 History 后，才可执行其中任何工具。
 4. FunctionCallOutput 必须通过 `call_id` 配回原调用。
@@ -65,9 +65,9 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 9. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
 10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
 11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
-12. 模型只返回最终回答且没有待处理调用时，Turn 结束但 Thread 仍然存在。
+12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
-14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，模型只返回最终回答时完成；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
+14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，完整回答按上述待输入及收尾边界结束；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
 15. Agent 必须配置正数 `max_parallel_tool_calls`。0005 的目标为按下节执行有界并行；上限为 `1` 时保持已有串行执行及逐项提交行为。目标契约不表示实现已经完成，实际阶段与验证证据见 STATUS。
 
 ## Bounded tool scheduling — practice 0005
@@ -88,7 +88,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 ### Successful completion
 
-模型提供最终回答，且没有尚未处理的 FunctionCall。
+模型提供完整回答，没有尚未处理的 FunctionCall，并已按输入控制契约完成待输入复查和准入关闭。单条助手消息完成与整个 Turn 完成分开。
 
 ### Recoverable tool failure
 
@@ -98,7 +98,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 历史不一致、Output 找不到对应 Call、模型协议无法解析、上下文容量超限或不可恢复内部错误会结束 Turn 并保留可诊断状态。用户取消按实践 0004 的独立终态处理，不归类为普通失败。
 
-Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；容量或模型失败不伪装成任务完成。上下文容量及 checkpoint 的具体规则见[持久恢复契约](PERSISTENCE_CONTRACT.md#context-capacity-and-continuation)，取消与尝试的具体规则见[Turn 控制契约](TURN_CONTROL_CONTRACT.md)。
+Agent 不以固定模型请求数或工具调用数预设任务长度。正常结束依据模型返回最终回答且无待处理调用；启用 Steer 时还须处理已准入输入与收尾竞争，不能仅凭一条回答结束 Turn。容量或模型失败不伪装成任务完成。上下文容量及 checkpoint 的具体规则见[持久恢复契约](PERSISTENCE_CONTRACT.md#context-capacity-and-continuation)，取消、输入与尝试的具体规则见[Turn 控制契约](TURN_CONTROL_CONTRACT.md)。
 
 History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录已执行工具的 Output 时，不得继续请求 Model。两者都是 Harness 一致性失败，不得伪装成可恢复工具失败。
 

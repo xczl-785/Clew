@@ -193,6 +193,10 @@ pub(crate) enum ThreadEvent {
     UserMessage {
         content: String,
     },
+    UserMessageSubmitted {
+        input_id: String,
+        content: String,
+    },
     FunctionCallBatch {
         calls: Vec<PersistedCall>,
         #[serde(
@@ -207,6 +211,14 @@ pub(crate) enum ThreadEvent {
         is_error: bool,
     },
     AssistantMessage {
+        content: String,
+        #[serde(
+            default,
+            skip_serializing_if = "crate::history::AssistantState::is_empty"
+        )]
+        assistant_state: crate::history::AssistantState,
+    },
+    AssistantMessageCommitted {
         content: String,
         #[serde(
             default,
@@ -412,6 +424,9 @@ impl JsonlThreadStore {
                 }
                 | ThreadEvent::AssistantMessage {
                     assistant_state, ..
+                }
+                | ThreadEvent::AssistantMessageCommitted {
+                    assistant_state, ..
                 } if assistant_state.responses.is_some() => true,
                 _ => seen,
             });
@@ -472,7 +487,8 @@ impl JsonlThreadStore {
         let user_messages = records
             .iter()
             .filter_map(|record| match &record.event {
-                ThreadEvent::UserMessage { content } => {
+                ThreadEvent::UserMessage { content }
+                | ThreadEvent::UserMessageSubmitted { content, .. } => {
                     let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
                     (!text.is_empty()).then_some(text)
                 }
@@ -611,9 +627,11 @@ impl JsonlThreadStore {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
             ThreadEvent::TurnStarted => "turn_started",
             ThreadEvent::UserMessage { .. } => "user_message",
+            ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
             ThreadEvent::FunctionCallBatch { .. } => "call_batch",
             ThreadEvent::FunctionCallOutput { .. } => "tool_output",
             ThreadEvent::AssistantMessage { .. } => "assistant_message",
+            ThreadEvent::AssistantMessageCommitted { .. } => "assistant_message_committed",
             ThreadEvent::TurnCompleted => "turn_completed",
             ThreadEvent::TurnFailed { .. } => "turn_failed",
             ThreadEvent::TurnCancelled => "turn_cancelled",
@@ -661,6 +679,10 @@ impl JsonlThreadStore {
         step_id: Option<u64>,
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
+        if matches!(&event, ThreadEvent::UserMessageSubmitted { input_id, .. } if input_id.trim().is_empty())
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         #[cfg(test)]
         if let Some(remaining) = self.successful_appends_before_failure.as_mut() {
             if *remaining == 0 {
@@ -699,7 +721,7 @@ impl JsonlThreadStore {
         ) {
             self.responses_state_seen = false;
         }
-        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } if assistant_state.responses.is_some())
+        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } | ThreadEvent::AssistantMessageCommitted { assistant_state, .. } if assistant_state.responses.is_some())
         {
             self.responses_state_seen = true;
         }
@@ -943,7 +965,10 @@ fn unresolved_call_ids(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
             }
-            ThreadEvent::UserMessage { .. } | ThreadEvent::AssistantMessage { .. } => {}
+            ThreadEvent::UserMessage { .. }
+            | ThreadEvent::UserMessageSubmitted { .. }
+            | ThreadEvent::AssistantMessage { .. }
+            | ThreadEvent::AssistantMessageCommitted { .. } => {}
             ThreadEvent::TurnStarted
             | ThreadEvent::TurnCompleted
             | ThreadEvent::TurnFailed { .. }

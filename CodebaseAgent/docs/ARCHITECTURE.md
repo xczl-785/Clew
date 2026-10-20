@@ -43,6 +43,10 @@
 
 `Agent` 是 Turn 生命周期的单一所有者，`run_turn` 只编排内部阶段。模型请求准备、成功终态提交、Call batch 提交和工具 Output 提交由私有阶段函数表达，不为这些阶段建立可独立漂移的 service 所有者。提交阶段保持“候选 History 校验、持久化、运行态应用”的顺序。
 
+`agent/turn_input.rs` 提供绑定单个 Agent 实例的 `TurnInputHandle`，短时互斥只保护活动 Turn 的输入准入、提交身份集合与待消费顺序，不跨模型/工具等待持锁。`ActiveTurnInput` 随执行作用域退出清理登记，句柄不能写 History 或自行启动执行。`run_turn_input` 拥有启动与外层收尾，`run_turn_steps` 复用原模型—工具循环；严格输入只在显式 `run_turn_with_steering` 入口启用，原 `run_turn`/`run_turn_with_cancellation` 保持单问题兼容行为。
+
+可 Steer 路径按消息提交完整助手回复，随后决定是否继续同一 Turn；消息持久化成功后发布 `UserMessageRecorded` / `AssistantMessageCommitted` 观察事件。`TurnFinishing` 表达采样结束进入收尾，不是关闭准入或模型已读证明；终态提交前关闭准入并处理剩余输入。观察投递仍不决定持久成功，回执事件含正文，不进入低敏感 Trace/日志。客户端待发队列与这些运行时输入是不同责任，TUI 接入另按当前阶段推进。
+
 不拥有具体文件读取、模型 HTTP 或 CLI 渲染。
 
 ### `src/repository/`
@@ -191,6 +195,8 @@ M3 将历史相关责任分成两个层次：
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
 
 CLI/TUI 不直接操作 History 或 Tool Handler，不保存不可重建的重复领域状态。TUI 的屏幕模型只是当前进程中的展示投影，观察通道关闭或渲染失败不反向改变 Agent 结果。
+
+`tui/pending_inputs.rs` 拥有客户端输入身份、待确认/拒绝副本、有限重试预算与普通 Queue；这些副本不等于持久对话。`tui/steering.rs` 将准入拒绝映射为保留或后续提交，并按记录回执更新展示；助手提交与预览槽分离。`tui.rs::run_loop` 继续拥有唯一 Agent future，仅在旧 future 返回并处理已到回执后串行启动下一项，运行中通过独立输入句柄提交。客户端不直接改 History，也不复制模型循环。正常入口的开放与中断协调按 STATUS 阶段门禁推进。
 
 界面反馈按操作所有者组织：会话弹窗持有会话操作失败与确认提示，模型/配置管理页面投影配置问题，输入区域持有发送与命令错误；应用组合根跨界面重建传递的结果也按这些归属处理。运行事实仍只有 RunActivity 投影，不借通用 status 字符串或文案前缀控制显隐、颜色。左下角通用状态文本移除，成功操作优先由实际界面状态表达；不引入全局通知队列，也不以日志作为界面反馈的来源。
 

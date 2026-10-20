@@ -56,7 +56,7 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 显示层通过独立 ModelContentObserver 接收正文快照，预览明确标为未交付；最终权威回答在原位替换，不能重复追加。Custom Chat/Responses、SIWC与固定SDK接入均已接正文快照；SDK新增接线本轮仅静态检查，动态验证待用户解除运行限制。Agent 绑定 thread/session/turn/step/attempt 作用域；TUI 通道只保留当前尝试最新快照，按约 30 Hz 消费，低频生命周期事实独立有序。重试和工具响应撤回候选；terminal 后不得复活，失败/取消保留最后候选为 Audit，成功只采用 Agent 已接受回答。空快照清除候选但不关闭尝试；明确 commentary/reasoning 不进入预览。正文快照不进入核心 Trace、History 或 Thread，不能推进工具执行或交付。Responses 预览从公共 Session 已解析状态投影，不另建 SSE 解析器。现有 Custom Responses Off 完整结果仍保留原正文聚合语义（含 commentary），本次仅过滤预览，不改变最终投影或 History。
 
 - `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
-- 一次打开的 TUI 会话只持有一个 Session，并在前一 Turn 到达终态后顺序接受下一问题。Turn 运行期间输入区不可提交新问题；`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
+- 一次打开的 TUI 会话只持有一个 Session，下一 Turn 必须等前一 Turn 到达终态后串行启动。旧入口在运行期间不接受提交；启用 Queue/Steer 的入口按下节处理忙时输入。`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
 - `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。
 - 等待阈值在计时器实际到达时立即产生 `ModelWaitThresholdReached`；它必须先于同一请求后续的成功、失败或期限终止事件，不能在模型返回后补记。该事件仍不表示 Provider 已失活。
@@ -64,6 +64,18 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。
 - `Ctrl+Q` 只在没有运行中 Turn 时退出；`Ctrl+C` 可在运行中退出 TUI，不伪造取消终态，未完成的持久 Turn 下次打开时按中断恢复。TUI不包含Provider token流、代码编辑器或Shell；模型管理仅可按显式操作打开应用配置的系统编辑器。取消不改变自动压缩的事实所有权，TUI只投影Agent已发布的状态。
+
+### Queue/Steer client delivery
+
+启用该交互时，运行中输入支持编辑与粘贴：Enter 补充当前执行，Alt+Enter 排到后续 Turn；Ctrl+J/Shift+Enter 换行，Tab 保留焦点切换。运行中输入按正文提交，不执行会话或配置命令；取消中的提交被禁止，草稿继续保留。产品入口是否已开放由 STATUS 指定。
+
+待确认 Steer、拒绝后保留的输入和 Queue 显示在输入区附近，不作为正式对话。每次提交拥有独立身份，同文输入不能互相去重；记录回执按 Thread/Session/Turn 作用域及输入身份协调，仅匹配项移出待发状态，同一回执不得重复展示。回执证明记录成功，不表示模型已读取或已完成。
+
+完整助手消息提交后立即成为正式记录，后续 Step 的预览使用独立显示位置，不覆盖已交付回答。Turn 完成不得再追加最后一条已提交回答；失败或取消只能将尚未交付的预览标为 Audit。实时及恢复都按同一 Session/Turn 保持一个工作过程组，多条用户消息不另建 Turn。
+
+严格 Steer 被拒绝时，客户端保留原身份与正文：NoActiveTurn 可转为串行 start；ExpectedTurnMismatch 按返回的实际 Turn 重试一次。该有限策略最多追加一次提交，重复不匹配或不可 Steer 时保留拒绝项，不显示为已记录，不无限追逐活动 Turn。
+
+Queue 按输入顺序逐条启动新 Turn，未发送内容不得进入当前请求。只有前一 Turn 正常结束、未请求取消、允许提交且无管理弹窗或未解决待确认输入时才自动发送；本地已接纳的转 start 请求优先于普通 Queue。普通取消或失败将 Queue 按原序用换行恢复到现有草稿前，不自动发送。pending Steer 的取消回执协调按 M0.5 E 单独接通，不能以普通 Queue 恢复代替。
 
 ### Managed TUI conversation shell
 

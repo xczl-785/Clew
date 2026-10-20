@@ -24,6 +24,10 @@ pub(super) fn restore_history(
         if let ThreadEvent::AssistantMessage {
             content,
             assistant_state,
+        }
+        | ThreadEvent::AssistantMessageCommitted {
+            content,
+            assistant_state,
         } = &record.event
         {
             assistant_state
@@ -35,7 +39,12 @@ pub(super) fn restore_history(
                     .map_err(|_| ThreadStoreError::InvalidRecord)?;
             }
         }
-        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } if assistant_state.responses.is_some())
+        if let ThreadEvent::UserMessageSubmitted { input_id, .. } = &record.event
+            && input_id.trim().is_empty()
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if matches!(&record.event, ThreadEvent::FunctionCallBatch { assistant_state, .. } | ThreadEvent::AssistantMessage { assistant_state, .. } | ThreadEvent::AssistantMessageCommitted { assistant_state, .. } if assistant_state.responses.is_some())
         {
             responses_state_seen = true;
         }
@@ -175,8 +184,15 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 turn_id: record.turn_id.unwrap_or_default(),
             }),
             ThreadEvent::TurnCompleted => entries.push(ThreadDisplayEntry::TurnCompleted),
-            ThreadEvent::UserMessage { content } => {
+            ThreadEvent::UserMessage { content }
+            | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
+            }
+            ThreadEvent::AssistantMessageCommitted { content, .. } => {
+                entries.push(ThreadDisplayEntry::AssistantMessage {
+                    content: content.clone(),
+                    delivered: true,
+                });
             }
             ThreadEvent::AssistantMessage { content, .. } => {
                 let delivered = record.session_id.as_ref().zip(record.turn_id).is_some_and(
@@ -307,7 +323,10 @@ fn replay_turn(
 ) -> Result<(), ThreadStoreError> {
     for record in records {
         match &record.event {
-            ThreadEvent::UserMessage { content } => history.append_user_message(content.clone()),
+            ThreadEvent::UserMessage { content }
+            | ThreadEvent::UserMessageSubmitted { content, .. } => {
+                history.append_user_message(content.clone())
+            }
             ThreadEvent::FunctionCallBatch {
                 calls,
                 assistant_state,
@@ -361,10 +380,15 @@ fn replay_turn(
                     .append_output(output)
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
+            ThreadEvent::AssistantMessage { .. } if !include_assistant => {}
             ThreadEvent::AssistantMessage {
                 content,
                 assistant_state,
-            } if include_assistant => {
+            }
+            | ThreadEvent::AssistantMessageCommitted {
+                content,
+                assistant_state,
+            } => {
                 assistant_state
                     .validate_responses_fields()
                     .map_err(|_| ThreadStoreError::InvalidRecord)?;
@@ -376,7 +400,6 @@ fn replay_turn(
                 history
                     .append_assistant_message_with_state(content.clone(), assistant_state.clone());
             }
-            ThreadEvent::AssistantMessage { .. } => {}
             ThreadEvent::CallOutcomeUnknown {
                 interrupted_session_id,
                 call_id,

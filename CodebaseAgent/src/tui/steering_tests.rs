@@ -1,0 +1,138 @@
+use super::*;
+
+fn state() -> TuiState {
+    let mut state = TuiState::new(super::tests::metadata());
+    state.steering_enabled = true;
+    state
+}
+
+#[test]
+fn running_composer_keeps_steer_queue_and_draft_separate() {
+    let mut ui = state();
+    ui.begin_turn("first".into());
+    ui.handle_event(Event::Paste("supplement".into()));
+    assert!(
+        matches!(ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::Submit(text) if text == "supplement")
+    );
+    ui.handle_event(Event::Paste("next".into()));
+    assert!(matches!(
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        UiAction::Continue
+    ));
+    assert_eq!(ui.pending_inputs.queued()[0].content(), "next");
+    assert!(ui.conversation.messages.is_empty());
+    ui.handle_event(Event::Paste("draft".into()));
+    ui.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert_eq!(ui.input.text, "draft");
+}
+
+#[test]
+fn ordinary_cancel_restores_queue_before_existing_draft_without_sending() {
+    let mut ui = state();
+    ui.begin_turn("first".into());
+    ui.pending_inputs.enqueue("one".into()).unwrap();
+    ui.pending_inputs.enqueue("two".into()).unwrap();
+    ui.input = "draft".to_owned().into();
+    ui.finish_turn(Err(TurnError::Cancelled));
+    assert_eq!(ui.input.text, "one\ntwo\ndraft");
+    assert!(ui.next_queued_start().is_none());
+    assert!(
+        matches!(ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::Submit(text) if text == "one\ntwo\ndraft")
+    );
+}
+
+#[test]
+fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
+    let mut ui = state();
+    ui.pending_inputs.enqueue("next".into()).unwrap();
+    ui.queue_ready = true;
+    ui.running = true;
+    assert!(ui.next_queued_start().is_none());
+    ui.running = false;
+    ui.submission_blocked = Some("unavailable".into());
+    assert!(ui.next_queued_start().is_none());
+    ui.submission_blocked = None;
+    assert_eq!(ui.next_queued_start().unwrap().content(), "next");
+}
+
+#[test]
+fn recovered_multi_message_turn_has_one_completed_activity_group() {
+    let mut metadata = super::tests::metadata();
+    metadata.restored_session = Some(RestoredSessionView {
+        history_entries: 4,
+        context: None,
+        conversation: vec![
+            RestoredConversationEntry::TurnStarted {
+                session_id: "old".into(),
+                turn_id: 7,
+            },
+            RestoredConversationEntry::UserMessage("first".into()),
+            RestoredConversationEntry::AssistantMessage {
+                content: "reply one".into(),
+                delivered: true,
+            },
+            RestoredConversationEntry::UserMessage("supplement".into()),
+            RestoredConversationEntry::AssistantMessage {
+                content: "reply two".into(),
+                delivered: true,
+            },
+            RestoredConversationEntry::TurnCompleted,
+        ],
+    });
+    let ui = TuiState::new(metadata);
+    let groups = ui
+        .conversation
+        .messages
+        .iter()
+        .filter_map(|m| m.activity.as_ref())
+        .collect::<Vec<_>>();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].turn_id, Some(7));
+    assert_eq!(groups[0].outcome, GroupOutcome::Completed);
+    let bodies = ui
+        .conversation
+        .messages
+        .iter()
+        .filter(|m| {
+            matches!(
+                m.presentation,
+                MessagePresentation::User | MessagePresentation::Agent
+            )
+        })
+        .map(|m| &m.source[m.body_start..])
+        .collect::<Vec<_>>();
+    assert_eq!(bodies, ["first", "reply one", "supplement", "reply two"]);
+}
+
+#[test]
+fn pending_content_renders_by_composer_without_becoming_conversation() {
+    let mut ui = state();
+    ui.begin_turn("first".into());
+    let input = ui.pending_inputs.create("steer body".into()).unwrap();
+    ui.pending_inputs.register_pending(input.clone(), 1);
+    ui.pending_inputs.enqueue("queue body".into()).unwrap();
+    ui.input = "still editing".to_owned().into();
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.replace(' ', "").contains("待确认·steerbody"));
+    assert!(text.replace(' ', "").contains("排队1·queuebody"));
+    assert!(text.contains("still editing"));
+    assert!(ui.conversation.messages.is_empty());
+    ui.pending_inputs.reject(input.id(), "task not steerable");
+    assert!(ui.pending_lines(100)[0].contains("未发送"));
+    for (width, height) in [(12, 9), (30, 12), (60, 16)] {
+        let mut terminal =
+            Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+    }
+    assert_eq!(ui.input.text, "still editing");
+}

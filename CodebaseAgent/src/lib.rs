@@ -19,9 +19,9 @@ pub use agent::{
     ContextTokenSource, EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming,
     ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
     RestoredContextState, RestoredConversationEntry, RestoredSessionView, RunObservation,
-    RunObserver, SessionId, SessionIdentity, SessionIdentityError, StepId, ThreadId,
+    RunObserver, SessionId, SessionIdentity, SessionIdentityError, SteerError, StepId, ThreadId,
     TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation, TurnError,
-    TurnFailureKind, TurnId,
+    TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,

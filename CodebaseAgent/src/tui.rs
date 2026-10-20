@@ -54,8 +54,14 @@ mod markdown;
 mod modal;
 mod model_management;
 mod model_selector;
+mod pending_inputs;
 mod provider_configuration;
 mod siwc_configuration;
+mod steering;
+#[cfg(test)]
+mod steering_integration_tests;
+#[cfg(test)]
+mod steering_tests;
 mod timeline;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
@@ -408,7 +414,10 @@ where
         terminal
             .draw(|frame| draw(frame, &mut state))
             .map_err(|error| format!("terminal draw failed: {error}"))?;
-        let action = if let Some(question) = initial_question.take() {
+        let queued_start = state.next_queued_start();
+        let action = if let Some(input) = &queued_start {
+            UiAction::Submit(input.content().to_owned())
+        } else if let Some(question) = initial_question.take() {
             UiAction::Submit(question)
         } else {
             tokio::select! {
@@ -455,15 +464,41 @@ where
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
                     if let Err(error) = controller.can_submit() {
-                        state.input = question.into();
+                        if let Some(input) = queued_start {
+                            state.pending_inputs.register_pending(input.clone(), 0);
+                            state.pending_inputs.reject(input.id(), error.clone());
+                        } else {
+                            state.input = question.into();
+                        }
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
                 }
+                let steering_input = if state.steering_enabled {
+                    let input = queued_start.unwrap_or_else(|| {
+                        state
+                            .pending_inputs
+                            .create(question.clone())
+                            .expect("nonempty submission")
+                    });
+                    state.pending_inputs.register_pending(input.clone(), 0);
+                    Some(input)
+                } else {
+                    None
+                };
                 state.begin_turn(question.clone());
                 let cancellation = TurnCancellation::new();
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
-                let mut turn = Box::pin(agent.run_turn_with_cancellation(question, &cancellation));
+                let input_handle = agent.turn_input_handle();
+                let mut turn = Box::pin(async {
+                    if let Some(input) = steering_input {
+                        agent.run_turn_with_steering(input, &cancellation).await
+                    } else {
+                        agent
+                            .run_turn_with_cancellation(question, &cancellation)
+                            .await
+                    }
+                });
                 loop {
                     // Bound each ready batch so input and completion remain eligible
                     // in the select below; every observation still reaches the timeline.
@@ -490,7 +525,10 @@ where
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
                                 state.observe_cancellation(&cancellation);
                             }
-                            let _ = state.handle_event_with_preferences(event, preferences);
+                            if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
+                                && state.steering_enabled {
+                                state.submit_steer(&input_handle, content);
+                            }
                         }
                         result = &mut turn => {
                             *active_cancellation.lock().unwrap() = None;
@@ -1360,6 +1398,13 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
+    steering_enabled: bool,
+    pending_inputs: pending_inputs::PendingInputs,
+    scheduled_starts: std::collections::VecDeque<codebase_agent::TurnInput>,
+    queue_ready: bool,
+    recorded_inputs: std::collections::HashSet<String>,
+    committed_answers: std::collections::HashSet<(u64, u64)>,
+    active_turn_id: Option<codebase_agent::TurnId>,
     input_feedback: Option<ComposerFeedback>,
     submission_blocked: Option<String>,
     model_access_notice: Option<ModelAccessNotice>,
@@ -1686,7 +1731,9 @@ impl TuiState {
                             content,
                             DeliveryState::Delivered,
                         );
-                        if let Some((session, turn)) = &restored_scope {
+                        if let Some((session, turn)) = &restored_scope
+                            && restored_group.is_none()
+                        {
                             restored_group =
                                 Some(conversation.push_activity(ActivityGroup::new(
                                     session.clone(),
@@ -1756,6 +1803,14 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
+            // C/D are internally testable; E enables the complete interruption lifecycle.
+            steering_enabled: false,
+            pending_inputs: pending_inputs::PendingInputs::default(),
+            scheduled_starts: Default::default(),
+            queue_ready: false,
+            recorded_inputs: Default::default(),
+            committed_answers: Default::default(),
+            active_turn_id: None,
             input_feedback: None,
             submission_blocked: None,
             model_access_notice: None,
@@ -1963,7 +2018,7 @@ impl TuiState {
         }
 
         match self.focus {
-            Focus::Input if !self.running => match key.code {
+            Focus::Input if !self.running || self.steering_enabled => match key.code {
                 KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     self.input.insert("\n");
                     self.reset_slash_completion();
@@ -1973,6 +2028,21 @@ impl TuiState {
                     self.input.insert("\n");
                     self.reset_slash_completion();
                     UiAction::Continue
+                }
+                KeyCode::Enter if self.running && self.steering_enabled => {
+                    if self.activity.cancellation_requested || self.input.text.trim().is_empty() {
+                        return UiAction::Continue;
+                    }
+                    let content = self.input.text.clone();
+                    self.input.clear();
+                    if key.modifiers.contains(KeyModifiers::ALT) {
+                        self.pending_inputs
+                            .enqueue(content)
+                            .expect("nonempty composer");
+                        UiAction::Continue
+                    } else {
+                        UiAction::Submit(content)
+                    }
                 }
                 KeyCode::Enter => {
                     let is_exact_command = self.managed_commands
@@ -2053,6 +2123,7 @@ impl TuiState {
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
+                KeyCode::Esc if self.running => UiAction::Continue,
                 KeyCode::Esc => {
                     if !self.slash_suggestions().is_empty() && !self.slash_completion_hidden {
                         self.slash_completion_hidden = true;
@@ -2181,7 +2252,7 @@ impl TuiState {
                 UiAction::Continue
             }
             Event::Paste(text)
-                if !self.running
+                if (!self.running || self.steering_enabled)
                     && self.sessions.is_none()
                     && self.models.is_none()
                     && self.focus == Focus::Input =>
@@ -2805,16 +2876,21 @@ impl TuiState {
             phase: RunPhase::Processing("运行中"),
             ..RunActivity::default()
         };
-        self.conversation.push_message(
-            MessagePresentation::User,
-            "You",
-            &question,
-            DeliveryState::Delivered,
-        );
-        self.active_group = Some(
-            self.conversation
-                .push_activity(ActivityGroup::new(self.session_id.clone(), None)),
-        );
+        self.active_turn_id = None;
+        self.queue_ready = false;
+        self.active_group = None;
+        if !self.steering_enabled {
+            self.conversation.push_message(
+                MessagePresentation::User,
+                "You",
+                &question,
+                DeliveryState::Delivered,
+            );
+            self.active_group = Some(
+                self.conversation
+                    .push_activity(ActivityGroup::new(self.session_id.clone(), None)),
+            );
+        }
         self.running = true;
     }
 
@@ -2838,6 +2914,10 @@ impl TuiState {
                 .unwrap()
                 .finish(outcome, reading);
         }
+        self.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
+        if self.steering_enabled && result.is_err() {
+            self.restore_queue_draft();
+        }
         self.content_scope = None;
         let active_answer = self.active_answer.take();
         if result.is_err()
@@ -2857,10 +2937,20 @@ impl TuiState {
         match result {
             Ok(answer) => {
                 self.activity.finish(RunPhase::Completed);
-                if !active_answer.is_some_and(|id| {
-                    self.conversation
-                        .replace_body(id, answer.content(), DeliveryState::Delivered)
-                }) {
+                let already_committed = self.active_turn_id.is_some_and(|turn| {
+                    self.committed_answers
+                        .iter()
+                        .any(|(id, _)| *id == turn.value())
+                });
+                if !already_committed
+                    && !active_answer.is_some_and(|id| {
+                        self.conversation.replace_body(
+                            id,
+                            answer.content(),
+                            DeliveryState::Delivered,
+                        )
+                    })
+                {
                     self.conversation.push_message(
                         MessagePresentation::Agent,
                         "Agent",
@@ -3050,6 +3140,37 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::UserMessageRecorded {
+                thread_id,
+                session_id,
+                turn_id,
+                input_id,
+                content,
+            } => {
+                self.record_user_message(
+                    thread_id.as_str(),
+                    session_id.as_str(),
+                    turn_id,
+                    input_id,
+                    content,
+                );
+            }
+            RunObservation::AssistantMessageCommitted {
+                thread_id,
+                session_id,
+                turn_id,
+                step_id,
+                content,
+            } => {
+                self.commit_answer(
+                    thread_id.as_str(),
+                    session_id.as_str(),
+                    turn_id,
+                    step_id,
+                    content,
+                );
+            }
+            RunObservation::TurnFinishing { .. } => {}
             RunObservation::ContentStarted(scope) => {
                 if !self.running
                     || scope.thread_id.as_str() != self.thread_id
@@ -3114,6 +3235,7 @@ impl TuiState {
                         | TraceEvent::TurnFailed { .. } => self.content_scope = None,
                         _ => {}
                     }
+                    self.active_turn_id = Some(record.turn_id());
                     self.activity.observe(record.event());
                     if let Some(id) = self.active_group {
                         let group = self.conversation.group_mut(id).unwrap();
@@ -3324,7 +3446,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area(),
     );
     let help_lines = help_height(frame.area().height);
-    let input_lines = if state.running {
+    let input_lines = if state.running && !state.steering_enabled {
         1
     } else {
         state
@@ -3344,7 +3466,14 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(1 + u16::from(state.model_access_notice.is_some())),
-        Constraint::Length(input_lines + 2 + feedback_height),
+        Constraint::Length(
+            input_lines
+                + 2
+                + feedback_height
+                + state
+                    .pending_lines(frame.area().width.saturating_sub(6))
+                    .len() as u16,
+        ),
         Constraint::Length(help_lines),
     ])
     .split(frame.area());
@@ -4816,7 +4945,32 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
         feedback_area,
     );
-    let height = area.height.saturating_sub(2 + feedback_height).max(1) as usize;
+    let pending_lines = state.pending_lines(width);
+    let pending_height = pending_lines
+        .len()
+        .min(area.height.saturating_sub(3 + feedback_height) as usize)
+        as u16;
+    frame.render_widget(
+        Paragraph::new(
+            pending_lines
+                .into_iter()
+                .take(pending_height as usize)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .style(Style::default().fg(theme::WARNING)),
+        Rect::new(
+            area.x + 4,
+            area.bottom()
+                .saturating_sub(feedback_height + pending_height + 1),
+            width,
+            pending_height,
+        ),
+    );
+    let height = area
+        .height
+        .saturating_sub(2 + feedback_height + pending_height)
+        .max(1) as usize;
     let rows = state.input.rows(width as usize);
     let (cursor_row, cursor_column) = state.input.position(&rows);
     state.input.viewport_row = state.input.viewport_row.min(cursor_row);
@@ -4828,8 +4982,10 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         .viewport_row
         .min(rows.len().saturating_sub(height));
     let empty = state.input.text.is_empty();
-    let display = if state.running {
+    let display = if state.running && !state.steering_enabled {
         "正在运行 · Esc 取消".to_owned()
+    } else if empty && state.running {
+        "补充当前任务 · Enter 发送 · Alt+Enter 排队".to_owned()
     } else if empty {
         "描述问题，或输入 / 查看命令…".to_owned()
     } else {
@@ -4849,14 +5005,16 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         Rect::new(area.x + 2, area.y + 1, 2, 1),
     );
     frame.render_widget(
-        Paragraph::new(display).style(Style::default().fg(if empty || state.running {
-            theme::MUTED
-        } else {
-            theme::TEXT
-        })),
+        Paragraph::new(display).style(Style::default().fg(
+            if empty || (state.running && !state.steering_enabled) {
+                theme::MUTED
+            } else {
+                theme::TEXT
+            },
+        )),
         Rect::new(area.x + 4, area.y + 1, width, height as u16),
     );
-    if !state.running && rows.len() > height && area.height >= 3 {
+    if (!state.running || state.steering_enabled) && rows.len() > height && area.height >= 3 {
         let hint = format!(
             "{}–{} / {} 行",
             state.input.viewport_row + 1,
@@ -4876,7 +5034,7 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
             );
         }
     }
-    if !state.running
+    if (!state.running || state.steering_enabled)
         && state.management.is_none()
         && state.sessions.is_none()
         && state.models.is_none()
@@ -4903,7 +5061,14 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
             Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
         }
     };
-    let candidates = if state.running {
+    let candidates = if state.running && state.steering_enabled {
+        vec![
+            "Enter 补充 · Alt+Enter 排队 · Ctrl+J 换行 · Esc 取消".to_owned(),
+            "Enter 补充 · Alt+Enter 排队 · Esc 取消".to_owned(),
+            "Enter 补充 · Esc 取消".to_owned(),
+            "Esc 取消".to_owned(),
+        ]
+    } else if state.running {
         vec![
             "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned(),
             "Esc 取消 · Ctrl+C 退出".to_owned(),

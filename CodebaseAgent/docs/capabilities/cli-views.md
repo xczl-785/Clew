@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-16（左下角移除及反馈归属调整：TUI 194 passed / 4 ignored，全工作区 650 passed / 7 ignored，均无失败；待用户体验。既有会话列表及手动重命名已获用户验收）
+- **last_verified**: 2026-10-20（C/D 内部交互及既有 TUI 回归：210 passed / 4 ignored，0 failed；正常入口的 Queue/Steer 尚未开放。既有会话列表及手动重命名已获用户验收）
 
 ## Entries
 
@@ -172,6 +172,14 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 - session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。这些回归已在最新全库测试通过；既有会话交互已获用户验收，新增提示归属仍待体验。
 
+### CV-010: Queue/Steer client projection and serial delivery
+
+内部 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容独立于正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。
+
+客户端在 NoActiveTurn 后保留身份转串行 start，Mismatch 按 actual 最多重试一次，不可 Steer 则保留拒绝项。Queue 只在正常终态和允许提交时逐条启动不同 Turn；普通取消/失败按顺序恢复 Queue 到原草稿之前。实现位于 `tui/pending_inputs.rs`、`tui/steering.rs` 和 `tui.rs::run_loop`，证据位于 `steering_tests.rs`、`steering_integration_tests.rs`、`pending_inputs.rs` 单元测试及 `content_tests.rs` 的回执测试。
+
+该能力的内部接线不代表正常产品入口已开放；pending Steer 中断协调、最终开放及体验验收状态以 [STATUS](../STATUS.md) 为准。
+
 ## Impact Surface
 
 模型搜索字段回归：`search_matches_model_and_connection_names_without_protocol_details`验证仅模型/接入显示名称参与匹配，协议字段不导致误匹配，大小写、清空及可见性规则保持。
@@ -182,6 +190,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 | 用户输出 | `CV-001` |
 | 操作者输出与安全错误原因 | `CV-002`, `CV-005` |
 | 生命周期字段、Trace 时机与 TUI 输入、滚动状态 | `CV-003`, `CV-006`, `CV-009` |
+| 运行中输入、消息回执、Queue 与多消息展示 | `CV-010` |
 | Thread create/show/resume | `CV-007` |
 | 显式 checkpoint | `CV-008` |
 

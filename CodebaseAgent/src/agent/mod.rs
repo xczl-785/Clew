@@ -18,7 +18,9 @@ mod context_limit;
 mod diagnostics;
 use tracing::Instrument;
 mod tool_batch;
+mod turn_input;
 use context_limit::ContextLimit;
+pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 
 const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个只读代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。";
 const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
@@ -578,6 +580,29 @@ pub struct ContentScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
+    /// Sampling has ended; admission is about to close and remaining input will
+    /// be recorded without a model-read guarantee.
+    TurnFinishing {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+    },
+    /// Record acknowledgement; not proof that a model request contains this input.
+    UserMessageRecorded {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+        input_id: String,
+        content: String,
+    },
+    /// One complete reply, which need not end its Turn.
+    AssistantMessageCommitted {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+        step_id: StepId,
+        content: String,
+    },
     ContentStarted(ContentScope),
     ContentSnapshot {
         scope: ContentScope,
@@ -651,6 +676,7 @@ impl From<HistoryError> for TurnError {
 }
 
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
+    turn_input: TurnInputHandle,
     model: M,
     tool_executor: T,
     tool_runner: ToolExecutionRuntime,
@@ -683,6 +709,7 @@ where
     pub fn new(model: M, limits: AgentLimits, identity: SessionIdentity) -> Self {
         Self {
             model,
+            turn_input: TurnInputHandle::default(),
             tool_executor: NoTools,
             tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
             history: InMemoryHistory::new(),
@@ -716,6 +743,7 @@ where
     ) -> Self {
         Self {
             model,
+            turn_input: TurnInputHandle::default(),
             tool_executor,
             tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
             history: InMemoryHistory::new(),
@@ -766,6 +794,7 @@ where
         let mut limits = self.limits;
         limits.auto_compact_threshold_bytes = Some(threshold_bytes);
         Ok(Agent {
+            turn_input: self.turn_input,
             model: self.model,
             tool_executor: self.tool_executor,
             tool_runner: self.tool_runner,
@@ -949,10 +978,34 @@ where
             .await
     }
 
-    #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
+    pub fn turn_input_handle(&self) -> TurnInputHandle {
+        self.turn_input.clone()
+    }
+
+    /// Explicit opt-in; existing callers keep their single-input Turn behavior.
+    pub async fn run_turn_with_steering(
+        &mut self,
+        input: TurnInput,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.run_turn_input(input.content().to_owned(), Some(input), cancellation)
+            .await
+    }
+
     pub async fn run_turn_with_cancellation(
         &mut self,
         question: impl Into<String>,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.run_turn_input(question.into(), None, cancellation)
+            .await
+    }
+
+    #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
+    async fn run_turn_input(
+        &mut self,
+        question: String,
+        initial_input: Option<TurnInput>,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
         if self.persistence_failed {
@@ -963,30 +1016,87 @@ where
         }
         self.trace_records.clear();
         let turn_id = self.allocate_turn_id();
+        let active = self
+            .turn_input
+            .begin(turn_id, initial_input.as_ref().map(TurnInput::id));
+        let steerable = initial_input.is_some();
         tracing::Span::current().record("turn_id", turn_id.value());
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
-        let question = question.into();
-        self.persist_event(
-            turn_id,
-            None,
-            ThreadEvent::UserMessage {
-                content: question.clone(),
-            },
-        )?;
-        self.history.append_user_message(question);
+        if let Some(input) = initial_input {
+            self.record_turn_input(turn_id, input)?;
+        } else {
+            self.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::UserMessage {
+                    content: question.clone(),
+                },
+            )?;
+            self.history.append_user_message(question);
+        }
         let mut step_sequence = 0u64;
+        loop {
+            let answer = self
+                .run_turn_steps(
+                    turn_id,
+                    &mut step_sequence,
+                    cancellation,
+                    &active,
+                    steerable,
+                )
+                .await?;
+            if !steerable {
+                return Ok(answer);
+            }
+            // An outer recheck covers input arriving after the sampling loop returned.
+            if cancellation.is_cancelled() {
+                return self.cancel_turn(turn_id);
+            }
+            if active.has_pending() {
+                continue;
+            }
+            self.observe_run(RunObservation::TurnFinishing {
+                thread_id: self.identity.thread_id.clone(),
+                session_id: self.identity.session_id.clone(),
+                turn_id,
+            });
+            if cancellation.is_cancelled() {
+                return self.cancel_turn(turn_id);
+            }
+            // Admission and close share one lock. Extremely late accepted input is
+            // recorded by terminal persistence, without promising another sampling.
+            self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
+            self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
+            return Ok(answer);
+        }
+    }
+
+    async fn run_turn_steps(
+        &mut self,
+        turn_id: TurnId,
+        step_sequence: &mut u64,
+        cancellation: &TurnCancellation,
+        active: &turn_input::ActiveTurnInput,
+        steerable: bool,
+    ) -> Result<FinalAnswer, TurnError> {
         let mut use_compacted_request_once = false;
 
         loop {
             if cancellation.is_cancelled() {
                 return self.cancel_turn(turn_id);
             }
+            // Initial input receives its first sampling before later supplements.
+            if *step_sequence > 0 {
+                for input in active.take_pending() {
+                    self.record_turn_input(turn_id, input)?;
+                }
+            }
             let prepared = self.prepare_model_request(turn_id);
             let request = prepared.request;
             let request_bytes = prepared.encoded_bytes;
             let request_tokens = prepared.estimated_tokens;
-            let should_auto_compact = step_sequence > 0
+            let should_auto_compact = *step_sequence > 0
                 && !use_compacted_request_once
                 && match (self.limits.token_context, request_tokens) {
                     (Some(policy), Some(tokens)) => tokens >= policy.auto_compact_threshold_tokens,
@@ -1299,8 +1409,8 @@ where
                     actual_bytes,
                 });
             }
-            step_sequence += 1;
-            let step_id = StepId(step_sequence);
+            *step_sequence += 1;
+            let step_id = StepId(*step_sequence);
             self.record_trace(
                 turn_id,
                 Some(step_id),
@@ -1441,7 +1551,34 @@ where
             match response {
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
-                    return self.complete_turn(turn_id, step_id, content, assistant_state);
+                    if !steerable {
+                        return self.complete_turn(turn_id, step_id, content, assistant_state);
+                    }
+                    self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
+                    self.persist_event(
+                        turn_id,
+                        Some(step_id),
+                        ThreadEvent::AssistantMessageCommitted {
+                            content: content.clone(),
+                            assistant_state: assistant_state.clone(),
+                        },
+                    )?;
+                    self.history
+                        .append_assistant_message_with_state(content.clone(), assistant_state);
+                    self.observe_run(RunObservation::AssistantMessageCommitted {
+                        thread_id: self.identity.thread_id.clone(),
+                        session_id: self.identity.session_id.clone(),
+                        turn_id,
+                        step_id,
+                        content: content.clone(),
+                    });
+                    if cancellation.is_cancelled() {
+                        return self.cancel_turn(turn_id);
+                    }
+                    if active.has_pending() {
+                        continue;
+                    }
+                    return Ok(FinalAnswer { content });
                 }
                 ModelResponse::ToolCalls(batch) => {
                     let requested = batch.len();
@@ -1662,12 +1799,47 @@ where
         }
     }
 
+    fn record_turn_input(&mut self, turn_id: TurnId, input: TurnInput) -> Result<(), TurnError> {
+        self.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::UserMessageSubmitted {
+                input_id: input.id().to_owned(),
+                content: input.content().to_owned(),
+            },
+        )?;
+        self.history.append_user_message(input.content());
+        self.observe_run(RunObservation::UserMessageRecorded {
+            thread_id: self.identity.thread_id.clone(),
+            session_id: self.identity.session_id.clone(),
+            turn_id,
+            input_id: input.id().to_owned(),
+            content: input.content().to_owned(),
+        });
+        Ok(())
+    }
+
     fn persist_event(
         &mut self,
         turn_id: TurnId,
         step_id: Option<StepId>,
         event: ThreadEvent,
     ) -> Result<(), TurnError> {
+        if matches!(
+            event,
+            ThreadEvent::TurnCompleted
+                | ThreadEvent::TurnFailed { .. }
+                | ThreadEvent::TurnCancelled
+        ) {
+            let pending = self.turn_input.close();
+            // Cancellation discards unrecorded runtime input; the client retains its
+            // own unacknowledged submissions. Other terminal paths preserve records.
+            if !matches!(event, ThreadEvent::TurnCancelled) {
+                for input in pending {
+                    self.record_turn_input(turn_id, input)?;
+                }
+            }
+        }
         let Some(thread_store) = self.thread_store.as_mut() else {
             return Ok(());
         };
@@ -2326,6 +2498,85 @@ mod tests {
         store
     }
 
+    #[tokio::test]
+    async fn steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop() {
+        use std::sync::{Arc, Mutex};
+        struct Receipts(Arc<Mutex<Vec<super::RunObservation>>>);
+        impl super::RunObserver for Receipts {
+            fn observe(
+                &mut self,
+                event: &super::RunObservation,
+            ) -> Result<(), super::ObservationDeliveryError> {
+                self.0.lock().unwrap().push(event.clone());
+                Ok(())
+            }
+        }
+        // Failure at the input, reply, and terminal writes, respectively.
+        for successful_writes in [1, 2, 3] {
+            let store = failing_thread_store(successful_writes);
+            let path = store.path().to_path_buf();
+            let receipts = Arc::new(Mutex::new(Vec::new()));
+            let mut agent = Agent::new(
+                OneResponseModel(Some(ModelResponse::final_text("committed reply"))),
+                AgentLimits::new(1, 1_000_000).unwrap(),
+                SessionIdentity::new("test-thread", "test-session").unwrap(),
+            )
+            .with_thread_store(store)
+            .unwrap()
+            .with_run_observer(Receipts(receipts.clone()));
+            let handle = agent.turn_input_handle();
+            assert!(matches!(
+                agent
+                    .run_turn_with_steering(
+                        super::TurnInput::new("initial", "question").unwrap(),
+                        &TurnCancellation::new(),
+                    )
+                    .await,
+                Err(TurnError::ThreadStore(_))
+            ));
+            assert!(handle.active_turn_id().is_none());
+            assert_eq!(
+                agent.run_turn("must stop").await,
+                Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+            );
+            let events = receipts.lock().unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, super::RunObservation::UserMessageRecorded { .. }))
+                    .count(),
+                usize::from(successful_writes >= 2)
+            );
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(
+                        e,
+                        super::RunObservation::AssistantMessageCommitted { .. }
+                    ))
+                    .count(),
+                usize::from(successful_writes >= 3)
+            );
+            drop(events);
+            drop(agent);
+            let restored = JsonlThreadStore::open(path).unwrap();
+            assert_eq!(
+                restored
+                    .display_history()
+                    .iter()
+                    .filter(|entry| matches!(
+                        entry,
+                        crate::ThreadDisplayEntry::AssistantMessage {
+                            delivered: true,
+                            ..
+                        }
+                    ))
+                    .count(),
+                usize::from(successful_writes >= 3)
+            );
+        }
+    }
+
     impl Model for EstimatingModel {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
             panic!("the recovery projection must not sample the model")
@@ -2346,6 +2597,7 @@ mod tests {
             .unwrap()
             .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
         let agent = Agent {
+            turn_input: super::TurnInputHandle::default(),
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
             tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
@@ -2407,6 +2659,7 @@ mod tests {
         ))));
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
+            turn_input: super::TurnInputHandle::default(),
             model,
             tool_executor: tool,
             tool_runner: ToolExecutionRuntime::new(1),
