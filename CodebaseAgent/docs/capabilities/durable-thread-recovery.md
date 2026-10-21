@@ -57,7 +57,7 @@ Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 
 
 ### DTR-002: Persistence precedes externally meaningful progress
 
-TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History；AssistantMessage 与 TurnCompleted 在成功返回前依次写入。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。
+TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History。可 Steer 入口使用带身份的 `UserMessageSubmitted` 与独立 `AssistantMessageCommitted`，完整助手消息可先提交而 Turn 继续；旧入口保留 `UserMessage`/`AssistantMessage` 与终态解释。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。逐消息事实与旧事件兼容边界以[持久契约](../PERSISTENCE_CONTRACT.md)为准。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
@@ -67,6 +67,8 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 ### DTR-003: Completed, failed, and interrupted Turns have distinct projections
 
 `TurnCompleted` 与 `TurnFailed` 都提交该 Turn 之前已持久化的 History 事实。没有终态的旧 Turn 会追加 `Interrupted`；其中真实 User、Call 和 Output 继续进入 History，未提交 AssistantMessage 只保留在审计日志中。恢复不会把受控失败误判为中断。
+
+以上未提交助手消息的限制指旧 `AssistantMessage`；新的 `AssistantMessageCommitted` 已是独立提交事实，后续取消、失败或中断不能撤回。证据与兼容规则由[持久契约](../PERSISTENCE_CONTRACT.md)和 [AR-016](agent-runtime.md#ar-016-explicit-running-input-and-per-message-completion)路由，不从缺少 TurnCompleted 推断所有助手消息均未交付。
 
 成功 `TurnCompleted` 的可选 `elapsed_ms` 作为终态元数据恢复，缺失与零值分开处理，旧记录不补造耗时，也不改变模型正文和 History。证据：`tests/turn_elapsed.rs::successful_turn_persists_elapsed_metadata_without_changing_answer`；界面归属见 `cli-views` 的 CV-009。
 

@@ -290,11 +290,11 @@ CodebaseAgent 不加入 Codex workspace：
 
 ## Deferred variation points
 
-以下是后续适配点，不是第一版抽象任务：
+以下为按真实需求扩展的变化维度，不是自动启动的实施清单；启动条件归 STATUS：
 
-- 真实模型供应商；
+- 额外供应商与协议能力；现有 SDK/Custom/SIWC 接入由 model-services 体系承担；
 - SQLite 或其他 Thread store 实现；当前只有 JSONL 消费者，不先抽象通用存储接口；
-- `tracing`、OpenTelemetry 或其他外部遥测后端；M4.0 仅增加进程内实时观察边界；
+- OpenTelemetry 或其他外部遥测后端；现有 tracing 本地日志与进程内观察分别按日志契约及运行时边界维护；
 - Git、CodeGraph、LSP、AST 和编译数据库；
 - 产品化 TUI、Desktop、IDE 或 Server；M4.0 的受限本地观测交互面不扩展为通用客户端平台；
 - 跨 Turn/Agent 调度和 Subagent；当前工具并行限制在单个模型批次。

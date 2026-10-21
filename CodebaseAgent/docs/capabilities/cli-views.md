@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-21（用户体验验收通过；713/0/10 是 d23202b 的自动化结果，其后按键、布局和光标修改仅静态检查，新增测试未运行。验证边界见 STATUS 及交付归档）
+- **last_verified**: 2026-10-21（M0.5 原体验已验收；8f238dc 合并重提有 26 项定向测试通过，用户稍后试用。713/0/10 属于 d23202b 全库结果；按键、布局和光标小修仍有未运行测试。详见下方验证边界）
 
 ## Entries
 
@@ -120,7 +120,7 @@ JSONL 记录携带 EventSequence、ThreadId、SessionId、TurnId 和可选 StepI
 
 ### CV-009: TUI is a sequential Session projection
 
-一个打开的 TUI 会话持有一个 Agent Session；托管外壳可在空闲时切换会话。问题提交后不能提交下一问题，直到 Turn 完成、失败或取消；Session 未因持久化失败停止时可继续提问。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
+一个打开的 TUI 会话持有一个 Agent Session；托管外壳可在空闲时切换会话。同一 Session 不并发启动多个 Turn；运行中输入由 Queue/Steer 交付策略处理，见下文对应能力。Session 未因持久化失败停止时可继续提问。对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
 
 恢复持久 Thread 时，Conversation 使用 Thread store 的持久事实投影，显示旧 Session 消息、checkpoint 分割线、未交付助手消息、失败、取消、中断及未知工具结果。工具在主对话按持久Session/Turn进入过程组，诊断观察区保留；历史成功组收起，异常组展开，工具详情默认折叠，按 SessionId 与 CallId 配对并共享唯一存储；历史事实、本次恢复动作和当前实时事件分别标识，历史顺序来自Call持久记录及批次顺序，不冒充旧Trace重放或完成时序。主动阅读历史详情时，新事件不替换选择。展示不是 Model History；checkpoint 前消息和工具仍可供人查看，但不重新进入模型上下文。TUI不解析JSONL；主会话工具节点仅在用户展开后显示参数和有界输出，不展示checkpoint摘要正文。恢复时显示新的 Session 边界，Agent 使用当前 Model adapter 对重建后的模型请求重新估算 token，立即提供 Estimated 仪表。
 
@@ -224,4 +224,4 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ## Verification limits and history
 
-最新全库回归为 652 通过、0 失败、7 忽略，见[交付记录](../archive/2026-10-16-diagnostics-ui-and-chat-closure.md)。7 项忽略为 3 项显式真实服务测试与 4 项渲染导出，不算通过。自动化结果与用户体验验收分别记录，不能互相替代。早期活动显示离线验证曾跳过3项环境受限测试（受保护凭据存储及Windows符号链接权限）；具体结果、阶段范围和原记录见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。其他独立UI任务仍按各自入口管理，不由本次会话验收代为关闭。
+最后完整回归为 `d23202b` 的 713 通过、0 失败、10 既有忽略，见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。后续 `8f238dc` 的合并重提运行 26 项定向测试，不能替代全库结果；按键、布局、光标小修的未运行项及补跑条件见 [STATUS](../STATUS.md)。652/0/7 属于[更早交付](../archive/2026-10-16-diagnostics-ui-and-chat-closure.md)，不再称为最新。忽略不算通过，自动化结果与用户体验验收不能互相替代。早期环境受限测试和独立 UI 任务的证据边界仍按[原收束记录](../archive/2026-10-16-conversation-and-model-closure.md)及各自任务入口保留。

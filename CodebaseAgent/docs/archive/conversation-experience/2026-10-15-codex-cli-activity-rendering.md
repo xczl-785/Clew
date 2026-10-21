@@ -220,7 +220,7 @@ compact rich 下可鼠标点击 “+ N lines / + Show details / − Show less”
 
 因此，“完成后收起一些工具内容”在本地成立；“每个工具完成自动折叠，整轮完成把所有思考再折叠，按组点开”不成立。主视图、详细记录页、原始输出模式是三个投影，不是同一张卡片的三个动画阶段。
 
-关键证据：[ExecCell 显示分支](/D:/Program/codex/codex-rs/tui/src/exec_cell/render.rs:186)、[打开记录页](/D:/Program/codex/codex-rs/tui/src/app_backtrack.rs:218)、[最终回答流入口](/D:/Program/codex/codex-rs/tui/src/chatwidget/streaming.rs:451)。
+关键证据（本附录固定版本的源码定位，不随现行目录迁移）：`codex-rs/tui/src/exec_cell/render.rs:186` 的 ExecCell 显示分支、`codex-rs/tui/src/app_backtrack.rs:218` 的打开记录页、`codex-rs/tui/src/chatwidget/streaming.rs:451` 的最终回答流入口。行号仅属于该历史版本，不作为当前机器文件链接。
 
 ## 3. 整体渲染框架地图
 

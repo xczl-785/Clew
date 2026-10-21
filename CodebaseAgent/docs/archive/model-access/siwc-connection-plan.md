@@ -156,7 +156,7 @@ SIWC 目录来自所选注册的账号授权，展示 `visibility=list`，保留
 | 路径 | 实际行为与证据 |
 | --- | --- |
 | Codex本地摘要 | [compact.rs](../../../../../codex/codex-rs/core/src/compact.rs)读取当前有效历史生成摘要，然后`build_compacted_history`组装部分用户材料＋摘要＋所需初始上下文，替换模型History；不会原样保留当前Turn全部reasoning/tool项 |
-| Codex远端旧接口 | [compact_remote.rs](../../../../../codex/codex-rs/core/src/compact_remote.rs)调用[responses/compact](../../../../../codex/codex-rs/codex-api/src/endpoint/compact.rs)，安装服务端返回的新的原生窗口，而非仅提取文字摘要 |
+| Codex远端旧接口 | 历史源码 `codex-rs/core/src/compact_remote.rs` 调用 `codex-rs/codex-api/src/endpoint/compact.rs` 的 responses/compact 接口，安装服务端返回的新的原生窗口，而非仅提取文字摘要；当前本地源码已迁移，保留当时路径作检索线索，不作为可点击的现行文件入口 |
 | Codex远端V2 | [compact_remote_v2_attempt.rs](../../../../../codex/codex-rs/core/src/compact_remote_v2_attempt.rs)在Responses输入加入`compaction_trigger`；[compact_remote_v2.rs](../../../../../codex/codex-rs/core/src/compact_remote_v2.rs)要求完整终态及一个compaction输出，保留受限用户/指令材料并加入新的加密compaction项，替换旧原生历史 |
 | Codex选择与恢复 | [turn.rs](../../../../../codex/codex-rs/core/src/session/turn.rs)按提供商能力及开关选择；OpenAI声明支持V2，`remote_compaction_v2`默认开、`token_budget`默认关。`replace_compacted_history`保存结构化replacement_history；[rollout_reconstruction.rs](../../../../../codex/codex-rs/core/src/session/rollout_reconstruction.rs)从它恢复，不是只恢复摘要String |
 

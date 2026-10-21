@@ -32,7 +32,7 @@
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
-| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品实现为 DeepSeek adapter；确定性替身仅在 `tests/support/` |
+| `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品接入见 [model-services](model-services.md)，确定性替身用于测试 |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
 | `Agent::with_run_observer` | Interface 需要在 Turn 返回前消费运行投影 | `src/agent/mod.rs` — `RunObserver`, `RunObservation`, `Agent::with_run_observer` | 观察者不控制 Turn；本地工具详情不进入核心 Trace |
 | `Agent::with_thread_store` | 新 Session 绑定已有或新建的持久 Thread | `src/agent/mod.rs` — `Agent::with_thread_store` | 注入重建 History，并校验 Thread 与 Repository Binding |
@@ -41,13 +41,13 @@
 
 ### AR-016: Explicit running input and per-message completion
 
-显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。现有 CLI/TUI 调用仍使用单问题入口，Queue 与客户端回执协调不在这项运行时能力之内。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
+显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。正常 TUI 已接入该入口，Queue 与客户端回执协调由 [cli-views](cli-views.md)拥有，单次 ask/trace 保持各自入口语义。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
 
 **Evidence**:
 - implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
 - tests: `tests/turn_steering.rs`（工具 gate、目标拒绝、去重、极晚记录、重试快照与压缩交界）；`tests/steer_runtime_edges.rs`（回答后续跑、取消与失败）
 - test: `agent::tests::steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop`（输入/回答/终态提交失败）
-- 验证范围：2026-10-20 的 A/B 确定性库入口；不表示正常 TUI 已开放或完整 M0.5 已关闭。
+- 验证范围：库入口与 TUI 集成证据见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)；客户端后续合并重提的 26 项定向测试不冒充运行时全库重验。
 
 ### AR-001: Agent owns the loop
 
