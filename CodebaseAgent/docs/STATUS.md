@@ -8,9 +8,9 @@
 | --- | --- |
 | State | `M0.5 closed; ready to resume Subagent M1 design` |
 | Active | 用户体验验收与理解确认完成；已补充 Codex a0498ebc7 机制对照并归档 |
-| Recommended action | 恢复 Subagent M1“创建与独立执行”的场景设计，明确创建承诺、容量与失败清理；不直接启动实现 |
+| Recommended action | 先完成新增 Codex 差异讨论，明确取消后普通 Steer 是否合并重提；再恢复 Subagent M1 场景设计，不直接启动实现 |
 | Truth sources | [实践来源与组织](PRACTICE_PLAN.md#实践-0006-的组织)、[交付与复盘记录](archive/2026-10-21-steer-delivery-and-experience.md)、[能力索引](capabilities/README.md)、[协作流程](../../WORKFLOW.md) |
-| Open decision | M0.5 无新增产品语义待决项；Subagent 创建承诺、容量与失败清理保留至 M1 设计 |
+| Open decision | 用户提出取消后普通 Steer 可与 Codex 统一为合并重提，当前为讨论方向，尚未修改；Subagent 创建承诺、容量与失败清理保留至 M1 设计 |
 
 ## Active
 
@@ -34,6 +34,12 @@ M0 已确认决定继续有效，以下属于未来跨 Agent 协作语义，不�
 下一步恢复 M1“创建与独立执行”的场景设计，明确创建承诺、容量占用和创建失败清理；再依实践计划推进通信、取消与恢复。现有身份、严格准入、回执和执行循环可复用，但不能用 TUI 的 Queue/取消重提策略直接定义父子协作行为。当前未授权实现 M1。
 
 ## Deferred
+
+### 后续不可插话任务的输入接续策略
+
+本项适用于整个 CodebaseAgent 演进，不限 Subagent。Codex a0498ebc7 的独立 Review、Compact 任务拒绝 Steer，TUI 可将拒绝项转为后续队列。本地当前非 steerable 主要来自旧执行入口；普通受管 Turn 中的自动压缩不等于独立 Compact 任务，不能把压缩期间输入一律拒绝。
+
+启动条件：新增独立手动压缩、专用审查，或任何暂不允许普通输入进入的专用执行模式、后台维护或协作入口。届时必须明确哪些拒绝属于“暂时不可插话”，这些输入完成后是否自动派发，以及取消、失败、顺序和重复提交如何处理。不得默认沿用当前“保留拒绝项、用户恢复”的兜底，否则输入可能一直滞留；也不得将身份错误、重复输入等所有拒绝一律自动重发。当前没有授权为这些候选功能增加实现。
 
 ### 完整国际化系统与现有文本梳理
 

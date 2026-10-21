@@ -45,3 +45,11 @@
 ## 对后续 Subagent 的含义
 
 严格准入、输入身份、记录回执和执行边界可复用。拒绝后自动排队、取消后合并或逐条重提属于客户端策略，不能未经设计直接迁移成 Agent 协作语义。触发消息带有执行义务，而记录回执不保证采样，因此未来协调层仍须处理与收口竞争的执行接续；这一点不会因参考 Codex 而自动消失。
+
+## 同日追问补充：背景、Esc 与写入恢复
+
+- 不可插话的真实背景是独立 Review、Compact 任务：核心按 TaskKind 拒绝，CompactTask 实现明确调用手动压缩路径。由此可推断，专用任务需要保持自己的输入目标和完成边界，普通用户请求应等待它结束；这是从结构推断的理由，不是上游作者的直接说明。后续本地手动压缩、专用审查及任何不可插话执行模式都可能涉及，不限 Subagent；触发条件已写入 STATUS。普通 Turn 内自动压缩并不因此成为不可 Steer 的独立任务。
+- 取消后合并的对象是 pending Steer，不是普通 Queue。纯 Queue 的 Esc 路径恢复到输入框；存在 pending Steer 时，特定 Esc 路径意在中断当前工作以立即执行插话，普通 Queue 此时仍留队等待。若中断收尾前 Steer 已被回执移除，则不重复重提，并恢复剩余队列。待确认窗口可能跨越模型请求或工具执行，不能假设只持续毫秒。
+- 本地 `finish_input_delivery` 当前保留未记录 Steer 身份，逐条 scheduled start；与 Codex 普通输入合并确有差异。用户提出可以统一，当前记录为待讨论调整；若实施，需要保留原消息到合并提交的关联，并验证迟到回执、Steer 与 Queue 混合、现有草稿和已记录消息不重提，不能只拼接字符串。
+- 持久化补查到 `thread-store/src/local/live_writer.rs::durable_write`：AppendItems 在 record_canonical_items 后会等待 recorder.flush。因此不能把上文描述简化成“Codex 仅入后台队列就通知成功”。`rollout/src/recorder.rs` 的 writer 保存未写完部分，遇错关闭句柄、重新打开重试，后续 persist/flush 仍能重试；普通 I/O 错误不直接终结 writer。当前读取的文件路径使用 file.flush，未见本地实现所用的 sync_data 屏障，不混同两者的系统崩溃保证。
+- 真正关键的区别是错误政策：Codex 用户记录的上层路径先有内存 History，写入尝试失败后记录错误，仍能继续发 item 事件；本地写入失败不发成功回执并 fail-stop。后台 writer 注释明确避免在调用线程执行阻塞 I/O，SQLite 投影注释明确其为可重建视图、不得领先规范 JSONL。由此可推断其设计兼顾执行连续性和存储恢复；不能仅归因于“快”，也不能声称上游承诺永不丢失。
