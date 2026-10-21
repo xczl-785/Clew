@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-21（输入交付与时间线分段集成；全工作区 713 通过、0 失败、10 既有忽略。新增行为待终端体验，真实接入范围不扩大，见 STATUS）
+- **last_verified**: 2026-10-21（用户体验验收通过；713/0/10 是 d23202b 的自动化结果，其后按键、布局和光标修改仅静态检查，新增测试未运行。验证边界见 STATUS 及交付归档）
 
 ## Entries
 
@@ -181,6 +181,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 - session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。这些回归已在最新全库测试通过；既有会话交互已获用户验收，新增提示归属仍待体验。
 
 ### CV-011: Queue/Steer client projection and serial delivery
+
+队列增长只占用输入框上方的对话空间；模型信息始终贴住输入框，宽窗口分列、窄窗口或模型操作提示时分行，不悬浮遮盖正文。证据：tui.rs::draw；queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts 已新增但未运行，用户体验已接受。
 
 工作节点保留稳定身份和显示段归属；迟到工具结果及过程确认更新原节点，重试删除预览不改变后段身份。各段共享折叠，用户消息和最终回答始终在组外；当前采样的过程内容位于最终回答预览之前。实时和恢复按相同消息边界分段，旧日志不补造执行时序。证据：timeline_segment_tests.rs 的 steer_segments_share_disclosure_and_keep_late_tool_output_in_its_original_slot、commentary_precedes_existing_final_preview_and_committed_answer_is_a_boundary、preview_reconciliation_and_retry_preserve_later_segment_node_identity、restored_segments_match_live_durable_message_order_and_share_final_outcome。
 

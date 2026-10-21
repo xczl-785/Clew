@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-21 M0.5 技术与体验交付](2026-10-21-steer-delivery-and-experience.md) | 用户验收、P1–P13 证据、Codex 对照及复盘；保留最后小修未运行测试的限制，理解复核状态仍由 STATUS 管理 |
 | [日志、界面反馈与 Chat 修复交付](2026-10-16-diagnostics-ui-and-chat-closure.md) | 四次已推送提交、阶段验证与真实探针限制；保留原 STATUS 记录，不代表用户验收 |
 | [日志 L0–L5 原实施计划](logging-implementation-plan.md) | 已完成路线与原候选选型，当前参数归日志契约 |
 | [2026-10-16 模型续接与会话体验收束](2026-10-16-conversation-and-model-closure.md) | 用户验收、近期提交、从STATUS及能力文档迁出的过程记录；新增回归未运行与较早离线结果分别保留 |
