@@ -243,7 +243,14 @@ impl ActivityGroup {
                             format!("  {} ", if tool.expanded { "▾" } else { "▸" }),
                             Style::default().fg(Color::Rgb(90, 96, 104)),
                         ),
-                        Span::styled("● ", Style::default().fg(tool.status.color())),
+                        Span::styled(
+                            "● ",
+                            Style::default().fg(if tool.status == ToolStatus::Failure {
+                                Color::Rgb(197, 15, 31)
+                            } else {
+                                tool.status.color()
+                            }),
+                        ),
                         Span::styled(
                             name,
                             Style::default()

@@ -412,9 +412,7 @@ where
 
     loop {
         update_search_cursor(terminal, &state, search_cursor);
-        terminal
-            .draw(|frame| draw(frame, &mut state))
-            .map_err(|error| format!("terminal draw failed: {error}"))?;
+        draw_terminal(terminal, &mut state)?;
         let queued_start = state.next_queued_start();
         let action = if let Some(input) = &queued_start {
             UiAction::Submit(input.content().to_owned())
@@ -505,9 +503,7 @@ where
                     // in the select below; every observation still reaches the timeline.
                     drain_ready_observations(&mut state, observations, 128);
                     state.observe_cancellation(&cancellation);
-                    terminal
-                        .draw(|frame| draw(frame, &mut state))
-                        .map_err(|error| format!("terminal draw failed: {error}"))?;
+                    draw_terminal(terminal, &mut state)?;
                     tokio::select! {
                         _ = activity_tick.tick(), if state.activity_animation_visible() => {}
                         _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); }
@@ -580,6 +576,18 @@ fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
 }
 
 type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
+
+fn draw_terminal(terminal: &mut TuiTerminal, state: &mut TuiState) -> Result<(), String> {
+    // Ratatui writes the buffer diff before restoring the frame's editing cursor.
+    // Hide it during that write so it cannot flash at the end of an activity row.
+    terminal
+        .hide_cursor()
+        .map_err(|error| format!("failed to hide cursor for draw: {error}"))?;
+    terminal
+        .draw(|frame| draw(frame, state))
+        .map_err(|error| format!("terminal draw failed: {error}"))?;
+    Ok(())
+}
 
 fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
     let desired = state
@@ -661,9 +669,7 @@ async fn run_blank_loop(
     }
     loop {
         update_search_cursor(terminal, &state, search_cursor);
-        terminal
-            .draw(|frame| draw(frame, &mut state))
-            .map_err(|error| format!("terminal draw failed: {error}"))?;
+        draw_terminal(terminal, &mut state)?;
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| "terminal event stream closed".to_owned())?.map_err(|error| format!("terminal input failed: {error}"))?,
             _ = configuration_tick.tick() => { refresh_configuration(&mut state, Some(managed), true); continue; }
