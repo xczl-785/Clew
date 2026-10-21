@@ -6,23 +6,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `architecture governance in progress` |
-| Active | 架构报告治理：TUI 状态边界、模型资料依赖和 Agent 私有阶段；不启动 Subagent 产品功能 |
-| Recommended action | 按[渐进计划](architecture/governance-plan.md)连续实施、每两个阶段轻量复核，最后统一交付用户验收 |
-| Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
+| State | `architecture governance technically delivered; user acceptance pending` |
+| Active | 四阶段治理已实现并通过技术验证；等待用户集中体验与理解验收 |
+| Recommended action | 按[交付记录](archive/2026-10-21-architecture-governance-delivery.md)集中验收；反馈只重开相关问题，不自动启动其他专题 |
+| Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
 
-用户于 2026-10-21 授权根据[架构健康报告](architecture/health-analysis.md)制定渐进计划并实施，沿用工作节奏偏好，过程中自行轻量复核，用户仅在全部修改后验收。本轮保持现有可观察行为、公共入口、配置与持久格式；阶段和验证标准见[治理计划](architecture/governance-plan.md)。技术交付与用户体验/理解验收分别记录。以下 M0.5 记录是既有基线，不限制新授权的结构治理。
+用户于 2026-10-21 授权依据[架构健康报告](architecture/health-analysis.md)制定[渐进计划](architecture/governance-plan.md)并实施，过程中自行轻量复核，仅在全部修改后集中验收。四阶段已实现：TUI 交付/导航状态及会话弹窗归属、模型资料单向依赖、Agent 私有上下文/采样阶段、集成与静态检查收尾。既有可观察行为、配置/缓存和持久格式保持兼容；不启动 Subagent 产品功能或独立 interaction-redesign。
 
-M0.5 原交付已获体验验收和理解确认；后续取消后普通 Steer 合并重提已在 `8f238dc` 实现并推送。用户明确稍后自行试用，本轮转入文档治理，不新增功能、不修改 Codex 教学账本。当前规则以主题契约为准，旧阶段计划和比较结论仅作来源。
+技术验证：最终源码 `cargo test --workspace -- --test-threads=1` 共 **721 通过、0 失败、10 既有忽略**，`cargo fmt --all -- --check`、严格 workspace/all-targets Clippy 通过；两次定期轻量复核未发现阻塞问题。首轮默认并行回归因 SIWC 登录测试重绑 1455 端口竞争失败，串行回归不能视为该并行测试可靠性缺口已修复。具体范围、分项提交和集中验收入口见[交付记录](archive/2026-10-21-architecture-governance-delivery.md)。真实 Provider 和实际终端体验本轮未测，用户体验与关键机制理解仍待确认，不能标为完整学习闭环已关闭。
 
-验证边界：合并重提有 26 项定向测试通过；完整回归最近一次为 `d23202b` 的 713 通过、0 失败、10 既有忽略。F7、队列布局和光标小修的相关测试仍有未运行项，补跑条件为相关路径再次修改或用户安排验证；不将原体验验收扩大到后续合并重提，也不把未运行项隐去。具体测试与提交对应关系见上述交付记录。
+既有 M0.5 原交付已获体验和理解确认；后续合并重提和本轮结构治理不据此扩大验收结论。新完整回归补齐了此前 F7、队列布局和光标相关测试未运行的技术证据，但不替代用户实际终端验收。原记录见[Steer 交付](archive/2026-10-21-steer-delivery-and-experience.md)及[补充对照](archive/2026-10-21-steer-codex-comparison.md)。
 
-后续授权范围内的修改沿用“必要验证后直接提交推送，体验有问题再改”的节奏；不增加重复审核。共用流程见 [WORKFLOW](../../WORKFLOW.md)。
-
-文档按契约、架构、操作指南、能力和历史分别维护；[文档入口](README.md)提供按任务选择的路径。M0.5 旧计划已完整归档；本轮进一步拆分混合职责并修复当前表述，历史研究仅检查分类、入口和本地引用，不重新验证外部结论。独立 interaction-redesign 不由本轮推进、改写或验收；其旧入链由根目录两个转址临时兼容。下一次获授权维护该独立目录时更新引用并删除转址，规则始终只在新目录维护。纯文档整理未运行 Cargo。
+当前唯一推荐动作是用户集中验收。后续反馈只重开受影响边界；必要验证后直接提交推送的授权继续有效。独立 interaction-redesign 的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
 
 ### Subagent 后续会话保留输入
 
@@ -38,6 +36,12 @@ M0.5 原交付已获体验验收和理解确认；后续取消后普通 Steer �
 ## Deferred
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
+
+### 并行登录测试的端口释放断言
+
+本轮默认 `cargo test --workspace` 在 `siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate` 重绑回调端口时遇到 Windows `AddrInUse`。多个登录测试优先绑定 1455；监听释放后可能被另一测试占用，重绑断言因此不能可靠识别原监听是否泄漏。串行完整回归通过，本轮未修改登录产品行为或测试隔离策略。
+
+启动条件：修改账号登录/回调测试，或要求默认并行完整回归成为可靠门禁时。届时以测试域隔离或可归属的监听退出证据修复，不用无限重试掩盖竞争；当前可用 `--test-threads=1` 重现技术基线。
 
 ### 后续不可插话任务的输入接续策略
 

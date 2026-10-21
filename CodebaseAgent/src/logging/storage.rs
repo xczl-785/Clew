@@ -525,6 +525,10 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "Windows-only test restores the original writable file attribute"
+    )]
     fn deletion_failure_is_reported_and_recovers() {
         let dir = Directory::new();
         let mut first = dir.store("readonly", small_policy());

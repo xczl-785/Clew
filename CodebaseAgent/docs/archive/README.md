@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-21 架构治理技术交付](2026-10-21-architecture-governance-delivery.md) | TUI/模型资料/Agent 渐进治理、两次轻量复核及721项串行回归证据；用户验收归 STATUS |
 | [2026-10-21 M0.5 原实施计划](2026-10-21-steer-implementation-plan.md) | 从 PRACTICE_PLAN 迁出的 A–E 阶段、代码基线与展示收口两阶段方案；已结束，不作为现行契约 |
 | [2026-10-21 M0.5 与 Codex 机制对照](2026-10-21-steer-codex-comparison.md) | 基于 Codex a0498ebc7 的相同主干、拒绝/取消/持久化差异及理解确认；不覆盖旧版本历史 |
 | [2026-10-21 M0.5 技术与体验交付](2026-10-21-steer-delivery-and-experience.md) | 用户验收、P1–P13 证据、Codex 对照及复盘；保留最后小修未运行测试的限制，理解复核状态仍由 STATUS 管理 |

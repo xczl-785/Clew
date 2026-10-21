@@ -448,10 +448,10 @@ where
         }
     }
     fn on_record(&self, id: &Id, record: &Record<'_>, ctx: Context<'_, S>) {
-        if let Some(span) = ctx.span(id) {
-            if let Some(fields) = span.extensions_mut().get_mut::<SafeFields>() {
-                record.record(fields);
-            }
+        if let Some(span) = ctx.span(id)
+            && let Some(fields) = span.extensions_mut().get_mut::<SafeFields>()
+        {
+            record.record(fields);
         }
     }
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
@@ -461,12 +461,11 @@ where
                 if let Some(parent) = span.extensions().get::<SafeFields>() {
                     if let (Some(previous), Some(current)) =
                         (fields.0.get("operation_id"), parent.0.get("operation_id"))
+                        && previous != current
                     {
-                        if previous != current {
-                            fields
-                                .0
-                                .insert("parent_operation_id".into(), previous.clone());
-                        }
+                        fields
+                            .0
+                            .insert("parent_operation_id".into(), previous.clone());
                     }
                     fields.0.extend(parent.0.clone());
                 }
@@ -475,10 +474,9 @@ where
         let previous_operation = fields.0.get("operation_id").cloned();
         event.record(&mut fields);
         if let (Some(previous), Some(current)) = (previous_operation, fields.0.get("operation_id"))
+            && &previous != current
         {
-            if &previous != current {
-                fields.0.insert("parent_operation_id".into(), previous);
-            }
+            fields.0.insert("parent_operation_id".into(), previous);
         }
         if !fields.0.contains_key("event") {
             return;

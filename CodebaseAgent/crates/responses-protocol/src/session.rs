@@ -63,10 +63,10 @@ impl Session {
                 let mut parts = BTreeMap::new();
                 if let Some(content) = item.and_then(|item| item["content"].as_array()) {
                     for (index, part) in content.iter().enumerate() {
-                        if part["type"] == "output_text" {
-                            if let Some(text) = part["text"].as_str() {
-                                parts.insert(index as u64, text);
-                            }
+                        if part["type"] == "output_text"
+                            && let Some(text) = part["text"].as_str()
+                        {
+                            parts.insert(index as u64, text);
                         }
                     }
                 }
@@ -107,22 +107,21 @@ impl Session {
         let mut response = self.push_event(&event).map_err(Error::Invalid)?;
         // Off providers may omit phase in their terminal snapshot. Preserve an
         // explicit earlier commentary tag so adapters cannot promote it to final.
-        if self.mode == Mode::ResponsesOff {
-            if let Some(output) = response
+        if self.mode == Mode::ResponsesOff
+            && let Some(output) = response
                 .as_mut()
                 .and_then(|value| value["output"].as_array_mut())
-            {
-                for (index, item) in output.iter_mut().enumerate() {
-                    let known_commentary = self.items.get(&(index as u64)).is_some_and(|partial| {
-                        partial
-                            .item
-                            .iter()
-                            .chain(partial.done.iter())
-                            .any(|earlier| earlier["phase"] == "commentary")
-                    });
-                    if item["type"] == "message" && known_commentary {
-                        item["phase"] = Value::String("commentary".to_owned());
-                    }
+        {
+            for (index, item) in output.iter_mut().enumerate() {
+                let known_commentary = self.items.get(&(index as u64)).is_some_and(|partial| {
+                    partial
+                        .item
+                        .iter()
+                        .chain(partial.done.iter())
+                        .any(|earlier| earlier["phase"] == "commentary")
+                });
+                if item["type"] == "message" && known_commentary {
+                    item["phase"] = Value::String("commentary".to_owned());
                 }
             }
         }

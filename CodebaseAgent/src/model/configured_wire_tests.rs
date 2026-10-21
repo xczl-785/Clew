@@ -29,20 +29,6 @@ fn mock_response(
     (format!("http://{addr}/custom/v1"), worker)
 }
 
-pub(crate) fn mock_json_sequence(
-    bodies: Vec<Value>,
-) -> (String, thread::JoinHandle<Vec<(String, Value)>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let worker = thread::spawn(move || {
-        bodies
-            .into_iter()
-            .map(|body| serve_response(&listener, body.to_string(), 200, "application/json"))
-            .collect()
-    });
-    (format!("http://{addr}/custom/v1"), worker)
-}
-
 pub(crate) fn mock_sse_sequence(
     bodies: Vec<String>,
 ) -> (String, thread::JoinHandle<Vec<(String, Value)>>) {

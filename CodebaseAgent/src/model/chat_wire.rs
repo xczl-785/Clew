@@ -484,6 +484,109 @@ impl StreamTurn {
     }
 }
 
+pub(super) fn complete_turn(
+    body: &Value,
+    dialect: crate::ReasoningDialect,
+) -> Result<ProviderTurn, ModelError> {
+    let choices = body["choices"]
+        .as_array()
+        .filter(|choices| choices.len() == 1)
+        .ok_or_else(|| invalid("SDK requires exactly one complete choice"))?;
+    let choice = &choices[0];
+    if !matches!(
+        choice["finish_reason"].as_str(),
+        Some("stop" | "tool_calls")
+    ) {
+        return Err(ModelError::with_reason(
+            ModelErrorKind::InvalidResponse,
+            ModelErrorReason::MissingTerminalEvent,
+            "SDK response has no supported successful terminal reason",
+        ));
+    }
+    let message = choice["message"]
+        .as_object()
+        .ok_or_else(|| invalid("SDK lacks assistant message"))?;
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return Err(invalid(if message.get("role").is_none_or(Value::is_null) {
+            "sdk_complete_role_missing"
+        } else {
+            "sdk_complete_role_invalid"
+        }));
+    }
+    for field in [
+        "reasoning",
+        "refusal",
+        "thought_signature",
+        "thought_signatures",
+    ] {
+        if message
+            .get(field)
+            .is_some_and(|value| !value.is_null() && value != "" && value != &json!([]))
+        {
+            return Err(invalid("SDK reasoning/refusal state is unsupported"));
+        }
+    }
+    let text = match message.get("content") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        _ => return Err(invalid("SDK content is not text")),
+    };
+    let mut tool_calls = Vec::new();
+    if let Some(calls) = message.get("tool_calls").filter(|value| !value.is_null()) {
+        for call in calls
+            .as_array()
+            .ok_or_else(|| invalid("SDK tool_calls is not an array"))?
+        {
+            if call["type"] != "function" {
+                return Err(invalid("SDK unknown tool type"));
+            }
+            let id = call["id"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool lacks identity"))?;
+            let name = call["function"]["name"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool lacks function name"))?;
+            let arguments = call["function"]["arguments"]
+                .as_str()
+                .ok_or_else(|| invalid("SDK tool arguments are not encoded JSON"))?;
+            tool_calls.push(ToolCall {
+                call_id: id.to_owned(),
+                fn_name: name.to_owned(),
+                fn_arguments: Value::String(arguments.to_owned()),
+                thought_signatures: None,
+            });
+        }
+    }
+    if (choice["finish_reason"] == "tool_calls") == tool_calls.is_empty() {
+        return Err(invalid("SDK terminal reason disagrees with tool batch"));
+    }
+    if message
+        .get("function_call")
+        .is_some_and(|value| !value.is_null())
+    {
+        return Err(invalid("SDK legacy function_call is unsupported"));
+    }
+    let reasoning = match message.get("reasoning_content") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(content)) => Some(crate::ReasoningState {
+            dialect,
+            content: content.clone(),
+        }),
+        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
+    };
+    let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
+    Ok(ProviderTurn {
+        text,
+        tool_calls,
+        assistant_state: crate::AssistantState {
+            reasoning,
+            text: assistant_text,
+            responses: None,
+            process_messages: Vec::new(),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::SseDecoder;
@@ -592,7 +695,7 @@ mod tests {
     #[test]
     fn strict_role_diagnostics_distinguish_shape_and_seen_state() {
         use super::{StreamContract, StreamTurn, complete_turn};
-        use serde_json::{Value, json};
+        use serde_json::json;
         for (role, shape) in [
             (json!(""), "empty"),
             (json!(7), "non_string"),
@@ -662,107 +765,4 @@ mod tests {
             );
         }
     }
-}
-
-pub(super) fn complete_turn(
-    body: &Value,
-    dialect: crate::ReasoningDialect,
-) -> Result<ProviderTurn, ModelError> {
-    let choices = body["choices"]
-        .as_array()
-        .filter(|choices| choices.len() == 1)
-        .ok_or_else(|| invalid("SDK requires exactly one complete choice"))?;
-    let choice = &choices[0];
-    if !matches!(
-        choice["finish_reason"].as_str(),
-        Some("stop" | "tool_calls")
-    ) {
-        return Err(ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::MissingTerminalEvent,
-            "SDK response has no supported successful terminal reason",
-        ));
-    }
-    let message = choice["message"]
-        .as_object()
-        .ok_or_else(|| invalid("SDK lacks assistant message"))?;
-    if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return Err(invalid(if message.get("role").is_none_or(Value::is_null) {
-            "sdk_complete_role_missing"
-        } else {
-            "sdk_complete_role_invalid"
-        }));
-    }
-    for field in [
-        "reasoning",
-        "refusal",
-        "thought_signature",
-        "thought_signatures",
-    ] {
-        if message
-            .get(field)
-            .is_some_and(|value| !value.is_null() && value != "" && value != &json!([]))
-        {
-            return Err(invalid("SDK reasoning/refusal state is unsupported"));
-        }
-    }
-    let text = match message.get("content") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text.clone(),
-        _ => return Err(invalid("SDK content is not text")),
-    };
-    let mut tool_calls = Vec::new();
-    if let Some(calls) = message.get("tool_calls").filter(|value| !value.is_null()) {
-        for call in calls
-            .as_array()
-            .ok_or_else(|| invalid("SDK tool_calls is not an array"))?
-        {
-            if call["type"] != "function" {
-                return Err(invalid("SDK unknown tool type"));
-            }
-            let id = call["id"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks identity"))?;
-            let name = call["function"]["name"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool lacks function name"))?;
-            let arguments = call["function"]["arguments"]
-                .as_str()
-                .ok_or_else(|| invalid("SDK tool arguments are not encoded JSON"))?;
-            tool_calls.push(ToolCall {
-                call_id: id.to_owned(),
-                fn_name: name.to_owned(),
-                fn_arguments: Value::String(arguments.to_owned()),
-                thought_signatures: None,
-            });
-        }
-    }
-    if (choice["finish_reason"] == "tool_calls") == tool_calls.is_empty() {
-        return Err(invalid("SDK terminal reason disagrees with tool batch"));
-    }
-    if message
-        .get("function_call")
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(invalid("SDK legacy function_call is unsupported"));
-    }
-    let reasoning = match message.get("reasoning_content") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(content)) => Some(crate::ReasoningState {
-            dialect,
-            content: content.clone(),
-        }),
-        _ => return Err(invalid("SDK reasoning_content is not plaintext")),
-    };
-    let assistant_text = (!tool_calls.is_empty() && !text.is_empty()).then(|| text.clone());
-    Ok(ProviderTurn {
-        text,
-        tool_calls,
-        assistant_state: crate::AssistantState {
-            reasoning,
-            text: assistant_text,
-            responses: None,
-            process_messages: Vec::new(),
-        },
-    })
 }
