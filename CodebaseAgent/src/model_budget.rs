@@ -11,7 +11,7 @@ pub(crate) struct CapacityFacts {
 pub(crate) fn capacity(
     service: &crate::app_config::ServiceSettings,
     id: &str,
-    actual: Option<&crate::model_catalog::CatalogModel>,
+    actual: Option<&crate::model_facts::CatalogModel>,
 ) -> CapacityFacts {
     use crate::access_diagnostics::AccessContext;
     let mut facts = actual.map_or_else(CapacityFacts::default, |model| CapacityFacts {
@@ -53,14 +53,14 @@ pub(crate) fn capacity(
         let source = format!("官方参考（核对2026-10-13；非实时API）：{url}");
         if facts.context.is_none()
             && !actual
-                .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::Context))
+                .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Context))
         {
             facts.context = Some(context);
             facts.context_source = source.clone();
         }
         if facts.output.is_none()
             && !actual
-                .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::Output))
+                .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Output))
         {
             facts.output = Some(output);
             facts.output_source = source;

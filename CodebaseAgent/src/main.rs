@@ -11,6 +11,7 @@ use codebase_agent::{
     TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
 };
 use codebase_agent::{local_data_root::LocalDataRoot, logging};
+use model_management::{DEBUG_OUTPUT_RESERVE_TOKENS, apply_debug_model};
 use serde_json::{Value, json};
 use tracing::Instrument;
 
@@ -23,6 +24,7 @@ mod live_reasoning_tests;
 mod model_budget;
 mod model_capabilities;
 mod model_catalog;
+mod model_facts;
 mod model_management;
 mod model_memory;
 mod model_metadata;
@@ -44,7 +46,6 @@ const MODEL_OUTPUT_RESERVE_TOKENS: u64 = 64 * 1024;
 #[cfg(test)]
 const AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 800_000;
 const DEBUG_CONTEXT_WINDOW_TOKENS: u64 = 64 * 1024;
-const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
 const DEBUG_AUTO_COMPACT_THRESHOLD_TOKENS: u64 = 50 * 1024;
 
 #[cfg(test)]
@@ -627,16 +628,6 @@ fn create_managed_conversation(
     catalog
         .create(&new_runtime_id("thread"))
         .map_err(|error| format!("thread creation failed: {error:?}"))
-}
-
-fn apply_debug_model(
-    mut model: app_config::ResolvedModel,
-    debug_compact: bool,
-) -> app_config::ResolvedModel {
-    if debug_compact {
-        model.max_output_tokens = model.max_output_tokens.min(DEBUG_OUTPUT_RESERVE_TOKENS);
-    }
-    model
 }
 
 fn managed_model_items(management: &model_management::ModelManagement) -> Vec<tui::ModelListItem> {

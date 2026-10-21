@@ -867,6 +867,10 @@ impl SessionFactory {
     }
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The single runtime selection owns its configuration by value; transitions are infrequent and both populated variants are large"
+)]
 enum Selection {
     None,
     Unprepared(ResolvedModel),
@@ -1130,13 +1134,13 @@ impl ModelRuntime {
             return result.map(|warning| (true, warning));
         }
         // Retain the original conversation on failure, and after deleting another row.
-        if let Some(old_path) = self.thread_path.clone() {
-            if let Err(recovery) = self.switch_thread(factory, old_path) {
-                return Err(match result {
-                    Ok(_) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
-                    Err(error) => format!("{error}；当前会话恢复失败：{recovery}"),
-                });
-            }
+        if let Some(old_path) = self.thread_path.clone()
+            && let Err(recovery) = self.switch_thread(factory, old_path)
+        {
+            return Err(match result {
+                Ok(_) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
+                Err(error) => format!("{error}；当前会话恢复失败：{recovery}"),
+            });
         }
         result.map(|warning| (false, warning))
     }

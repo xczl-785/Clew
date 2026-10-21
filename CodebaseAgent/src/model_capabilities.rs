@@ -7,11 +7,7 @@ use serde_json::Value;
 #[cfg(test)]
 use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CapabilityMetadata {
-    pub levels: Vec<String>,
-    pub default_level: Option<String>,
-}
+pub(crate) use crate::model_facts::CapabilityMetadata;
 #[derive(Clone)]
 pub(crate) struct CapabilityView {
     pub available: bool,
@@ -84,9 +80,9 @@ pub(crate) fn parse(body: &Value, model: &str) -> Result<CapabilityMetadata, Str
 }
 pub(crate) fn parse_catalog_effort(
     item: &Value,
-    issues: &mut Vec<crate::model_catalog::FieldIssue>,
+    issues: &mut Vec<crate::model_facts::FieldIssue>,
 ) -> Option<CapabilityMetadata> {
-    use crate::model_catalog::{CatalogField, FieldIssueKind, add_issue};
+    use crate::model_facts::{CatalogField, FieldIssueKind, add_issue};
     let effort = item.get("effort").filter(|value| !value.is_null())?;
     let Some(effort) = effort.as_object() else {
         add_issue(issues, CatalogField::EffortLevels, FieldIssueKind::Invalid);

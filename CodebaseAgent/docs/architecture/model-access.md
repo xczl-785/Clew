@@ -37,3 +37,9 @@
 目录资料更新时间由管理owner在成功接受同作用域快照时生成，`model_memory::Catalog`以可缺失字段持久化，界面仅呈现相对时间；旧cache不补造时刻。目录完成任务在同一owned队列中接受，只有成功补profile事务可返回自己的前后版本，传播到同原版本的未完成任务；外部重载与凭据/端点变化不能产生这种推进。选择器决定SDK刷新目标，获取任务不依赖弹窗存活，同服务被新配置取代时取消旧任务。
 
 `model_catalog`拥有身份失败与字段问题的区分、有界`CatalogField`/`FieldIssueKind`及alias、模态、展示名校验；`model_capabilities`拥有partial effort的档位/默认校验。实际问题附在目录并缓存，损坏字段只阻断对应官网补缺；`model_metadata`派生实际与精确官网参考的差异，复用单一effort参考，不把差异写回实际资料。管理层保护旧profile，只跳过不可初始化成员；选择器逐项呈现问题及目录时间，不持有另一份模型资料或业务配置。
+
+## Model facts and application policy
+
+`src/model_facts.rs` 集中目录记录、字段问题、三态资料与思考档位等共同数据定义，不依赖其他应用模块。目录解析、能力判定和预算计算消费这些定义；资料投影可调用预算计算，预算不依赖目录解析或资料投影。原 `model_catalog`、`model_metadata`、`model_capabilities` 类型路径通过 re-export 兼容，serde 字段及默认行为不变。
+
+`model_management::apply_debug_model` 拥有 debug profile 的模型选择与输出上限策略，CLI 组合入口导入调用；应用服务不再反向引用 main 的策略函数。此归属不改变配置生命周期、接入身份或凭据管理。

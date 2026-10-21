@@ -2,7 +2,9 @@
 use crate::access_diagnostics::{AccessContext, Operation, format_failure};
 use crate::app_config::{Authentication, ServiceBackend, ServiceSettings};
 use crate::credentials::CredentialStore;
-use crate::model_capabilities::CapabilityMetadata;
+pub(crate) use crate::model_facts::{
+    CatalogField, CatalogModel, FieldIssue, FieldIssueKind, MAX_FIELD_ISSUES, add_issue,
+};
 use codebase_agent::{
     ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation,
 };
@@ -44,80 +46,6 @@ impl CatalogScope {
         }
         Ok(scope)
     }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CatalogField {
-    Context,
-    Output,
-    InputModalities,
-    OutputModalities,
-    DisplayName,
-    Name,
-    EffortLevels,
-    EffortDefault,
-}
-impl CatalogField {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Context => "上下文上限",
-            Self::Output => "输出上限",
-            Self::InputModalities => "输入模态",
-            Self::OutputModalities => "输出模态",
-            Self::DisplayName => "显示名",
-            Self::Name => "名称",
-            Self::EffortLevels => "思考档位",
-            Self::EffortDefault => "默认思考档",
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FieldIssueKind {
-    Invalid,
-    Conflict,
-    InsufficientCapacity,
-    ReferenceDifference,
-    Unverifiable,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FieldIssue {
-    pub field: CatalogField,
-    pub kind: FieldIssueKind,
-}
-pub(crate) const MAX_FIELD_ISSUES: usize = 18;
-pub(crate) const MAX_PROJECTED_FIELD_ISSUES: usize = 26;
-impl FieldIssue {
-    pub fn summary(self) -> String {
-        let reason = match self.kind {
-            FieldIssueKind::Invalid => "格式无效",
-            FieldIssueKind::Conflict => "字段值冲突",
-            FieldIssueKind::InsufficientCapacity => "容量不足以用于文本Agent",
-            FieldIssueKind::ReferenceDifference => "与官网参考不同，采用目录",
-            FieldIssueKind::Unverifiable => "缺少有效档位，默认档位未确认",
-        };
-        format!("{}：{reason}", self.field.label())
-    }
-}
-pub(crate) fn add_issue(issues: &mut Vec<FieldIssue>, field: CatalogField, kind: FieldIssueKind) {
-    let issue = FieldIssue { field, kind };
-    if !issues.contains(&issue) && issues.len() < MAX_PROJECTED_FIELD_ISSUES {
-        issues.push(issue);
-    }
-}
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct CatalogModel {
-    pub id: String,
-    pub label: String,
-    pub context: Option<u64>,
-    pub output: Option<u64>,
-    pub effort: Option<CapabilityMetadata>,
-    pub context_source: String,
-    pub output_source: String,
-    #[serde(default)]
-    pub metadata: crate::model_metadata::ModelMetadata,
-    #[serde(default)]
-    pub issues: Vec<FieldIssue>,
 }
 #[derive(Clone)]
 pub(crate) struct CatalogView {
@@ -200,7 +128,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
             effort,
             context_source,
             output_source,
-            metadata: crate::model_metadata::ModelMetadata {
+            metadata: crate::model_facts::ModelMetadata {
                 text_input,
                 text_output,
                 ..Default::default()
@@ -250,11 +178,6 @@ pub(crate) fn parse_siwc(body: &Value) -> Result<Vec<CatalogModel>, String> {
         projected.push(item);
     }
     parse(&serde_json::json!({"data":projected}))
-}
-impl CatalogModel {
-    pub fn has_issue(&self, field: CatalogField) -> bool {
-        self.issues.iter().any(|issue| issue.field == field)
-    }
 }
 fn number(
     item: &Value,
@@ -316,8 +239,8 @@ fn modality(
     name: &str,
     field: CatalogField,
     issues: &mut Vec<FieldIssue>,
-) -> crate::model_metadata::Evidence {
-    use crate::model_metadata::{Evidence, Support};
+) -> crate::model_facts::Evidence {
+    use crate::model_facts::{Evidence, Support};
     let Some(value) = item.get(name).filter(|value| !value.is_null()) else {
         return Evidence::default();
     };
@@ -592,17 +515,17 @@ mod tests {
         assert_eq!(models[0].label, "Good name");
         assert_eq!(
             models[0].metadata.text_input.state,
-            crate::model_metadata::Support::Unknown
+            crate::model_facts::Support::Unknown
         );
         assert_eq!(
             models[0].metadata.text_output.state,
-            crate::model_metadata::Support::Unsupported
+            crate::model_facts::Support::Unsupported
         );
         assert!(models[0].effort.is_none());
         assert_eq!(models[1].label, "empty");
         assert_eq!(
             models[1].metadata.text_input.state,
-            crate::model_metadata::Support::Unsupported
+            crate::model_facts::Support::Unsupported
         );
         assert!(models[1].effort.is_none());
         assert_eq!(models[2].context, Some(1));

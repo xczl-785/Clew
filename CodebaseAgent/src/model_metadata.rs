@@ -1,38 +1,9 @@
 //! Field-level model evidence; official references never grant catalog membership.
 use crate::access_diagnostics::AccessContext;
 use crate::app_config::ServiceSettings;
-use crate::model_catalog::CatalogModel;
+use crate::model_facts::CatalogModel;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Support {
-    Supported,
-    Unsupported,
-    #[default]
-    Unknown,
-}
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Evidence {
-    pub state: Support,
-    pub source: String,
-}
-impl Evidence {
-    pub fn new(state: Support, source: impl Into<String>) -> Self {
-        Self {
-            state,
-            source: source.into(),
-        }
-    }
-}
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub(crate) struct ModelMetadata {
-    pub text_input: Evidence,
-    pub text_output: Evidence,
-    pub tools: Evidence,
-    pub thinking: Evidence,
-    pub chat: Evidence,
-    pub responses: Evidence,
-}
+pub(crate) use crate::model_facts::{Evidence, ModelMetadata, Support};
 impl ModelMetadata {
     fn protocol(&self, protocol: &str) -> &Evidence {
         if protocol == "responses" {
@@ -172,18 +143,18 @@ pub(crate) fn project(
             (
                 &mut result.text_input,
                 false,
-                Some(crate::model_catalog::CatalogField::InputModalities),
+                Some(crate::model_facts::CatalogField::InputModalities),
             ),
             (
                 &mut result.text_output,
                 false,
-                Some(crate::model_catalog::CatalogField::OutputModalities),
+                Some(crate::model_facts::CatalogField::OutputModalities),
             ),
             (&mut result.tools, true, None),
             (
                 &mut result.thinking,
                 true,
-                Some(crate::model_catalog::CatalogField::EffortLevels),
+                Some(crate::model_facts::CatalogField::EffortLevels),
             ),
             (
                 if context == AccessContext::Openai {
@@ -237,11 +208,11 @@ pub(crate) fn project(
 pub(crate) fn reference_effort(
     service: &ServiceSettings,
     id: &str,
-) -> Option<crate::model_capabilities::CapabilityMetadata> {
+) -> Option<crate::model_facts::CapabilityMetadata> {
     if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Deepseek
         && project(service, id, None).thinking.state == Support::Supported
     {
-        Some(crate::model_capabilities::CapabilityMetadata {
+        Some(crate::model_facts::CapabilityMetadata {
             levels: vec!["low".to_owned(), "high".to_owned(), "max".to_owned()],
             default_level: Some("high".to_owned()),
         })
@@ -254,8 +225,8 @@ pub(crate) fn field_issues(
     service: &ServiceSettings,
     id: &str,
     actual: Option<&CatalogModel>,
-) -> Vec<crate::model_catalog::FieldIssue> {
-    use crate::model_catalog::{CatalogField, FieldIssueKind, add_issue};
+) -> Vec<crate::model_facts::FieldIssue> {
+    use crate::model_facts::{CatalogField, FieldIssueKind, add_issue};
     let Some(actual) = actual else {
         return Vec::new();
     };

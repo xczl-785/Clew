@@ -127,7 +127,11 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             let mut request = [0u8; 4096];
-            stream.read(&mut request).unwrap();
+            let bytes_read = stream.read(&mut request).unwrap();
+            assert!(
+                bytes_read > 0,
+                "probe must send a request before the server replies"
+            );
             let body = r#"{"error":{"message":"fake-key private prompt https://user:secret@example.test/?token=hidden"}}"#;
             let reply = format!(
                 "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

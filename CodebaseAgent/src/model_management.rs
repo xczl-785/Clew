@@ -15,6 +15,15 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tracing::Instrument;
 
+pub(crate) const DEBUG_OUTPUT_RESERVE_TOKENS: u64 = 4 * 1024;
+
+pub(crate) fn apply_debug_model(mut model: ResolvedModel, debug_compact: bool) -> ResolvedModel {
+    if debug_compact {
+        model.max_output_tokens = model.max_output_tokens.min(DEBUG_OUTPUT_RESERVE_TOKENS);
+    }
+    model
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ManagementErrorKind {
     SharedConfirmation,
@@ -350,7 +359,7 @@ impl ModelManagement {
             .map(|model| {
                 model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
             })
-            .map(|model| crate::apply_debug_model(model, self.debug_compact))
+            .map(|model| apply_debug_model(model, self.debug_compact))
     }
 
     fn guard_account_access(&self, model: &ResolvedModel) -> Result<(), String> {
@@ -423,7 +432,7 @@ impl ModelManagement {
             .map(|model| {
                 model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
             })
-            .map(|model| crate::apply_debug_model(model, self.debug_compact))
+            .map(|model| apply_debug_model(model, self.debug_compact))
     }
     fn remembered_policy(
         &self,
@@ -1304,6 +1313,10 @@ impl ModelManagement {
         completed
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "Pending returns its owned job for queue reinsertion; boxing would allocate on every pending poll"
+    )]
     fn finish_catalog_job(
         &mut self,
         mut job: CatalogJob,
@@ -1816,10 +1829,9 @@ impl ModelManagement {
             .catalog_job
             .as_ref()
             .is_some_and(|job| job.service == id)
+            && let Some(job) = self.catalog_job.take()
         {
-            if let Some(job) = self.catalog_job.take() {
-                job.cancellation.cancel();
-            }
+            job.cancellation.cancel();
         }
         for job in self
             .background_catalogs
@@ -2807,7 +2819,7 @@ mod tests {
                 .values()
                 .any(|profile| profile.model == "late-model")
         );
-        assert!(manager.memory.catalogs.get("strata").is_none());
+        assert!(!manager.memory.catalogs.contains_key("strata"));
         assert!(manager.catalog_errors["strata"].contains("过期"));
     }
 
@@ -2846,7 +2858,7 @@ mod tests {
                 ))
                 .ok();
             assert!(manager.collect_catalog_with_credentials(&credentials));
-            assert!(manager.memory.catalogs.get("strata").is_none());
+            assert!(!manager.memory.catalogs.contains_key("strata"));
             assert!(manager.catalog_errors["strata"].contains("不可用"));
             assert!(
                 manager
