@@ -83,14 +83,34 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
     );
     let mut ui = state();
     ui.steering_enabled = true;
-    ui.begin_turn("question".into());
+    let initial = codebase_agent::TurnInput::new("input-1", "question").unwrap();
+    ui.begin_input_turn(&initial);
+    let original = ui.conversation.messages.last().unwrap().id;
+    assert_eq!(
+        ui.conversation.messages.last().unwrap().delivery,
+        DeliveryState::Submitting
+    );
+    assert!(ui.pending_lines(100).is_empty());
     let result = runtime
-        .run_turn_with_steering(
-            codebase_agent::TurnInput::new("input-1", "question").unwrap(),
-            &TurnCancellation::new(),
-        )
+        .run_turn_with_steering(initial, &TurnCancellation::new())
         .await;
     while let Some(Some(event)) = events.next().now_or_never() {
+        if let RunObservation::UserMessageRecorded {
+            thread_id,
+            session_id,
+            turn_id,
+            ..
+        } = &event
+        {
+            ui.record_user_message(
+                thread_id.as_str(),
+                session_id.as_str(),
+                *turn_id,
+                "stale-input".into(),
+                "stale".into(),
+            );
+            assert!(ui.pending_inputs.starting());
+        }
         ui.observe(event.clone());
         if matches!(
             event,
@@ -100,6 +120,17 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
             ui.observe(event);
         }
     }
+    let user = ui
+        .conversation
+        .messages
+        .iter()
+        .filter(|m| matches!(m.presentation, MessagePresentation::User))
+        .collect::<Vec<_>>();
+    assert_eq!(user.len(), 1);
+    assert_eq!(user[0].id, original);
+    assert_eq!(user[0].source, "You\nquestion");
+    assert_eq!(user[0].delivery, DeliveryState::Delivered);
+    assert!(!ui.pending_inputs.starting());
     assert!(
         ui.conversation
             .messages

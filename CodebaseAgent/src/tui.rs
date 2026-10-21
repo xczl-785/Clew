@@ -182,7 +182,15 @@ enum SavedSessionList {
 
 impl TuiPreferences {
     pub fn submission_failed(&mut self, question: String, error: String) {
-        self.restore_draft(question);
+        if let Some(state) = self
+            .model_switch_view
+            .as_mut()
+            .filter(|state| state.pending_inputs.starting())
+        {
+            state.fail_start_submission(&error);
+        } else {
+            self.restore_draft(question);
+        }
         self.submission_error = Some(error);
     }
     pub fn model_selection_failed(&mut self, error: String) {
@@ -464,7 +472,9 @@ where
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
                     if let Err(error) = controller.can_submit() {
-                        if let Some(input) = queued_start {
+                        if state.pending_inputs.starting() {
+                            state.fail_start_submission(&error);
+                        } else if let Some(input) = queued_start {
                             state.pending_inputs.register_pending(input.clone(), 0);
                             state.pending_inputs.reject(input.id(), error.clone());
                         } else {
@@ -475,18 +485,23 @@ where
                     }
                 }
                 let steering_input = if state.steering_enabled {
-                    let input = queued_start.unwrap_or_else(|| {
-                        state
-                            .pending_inputs
-                            .create(question.clone())
-                            .expect("nonempty submission")
-                    });
-                    state.pending_inputs.register_pending(input.clone(), 0);
+                    let input = queued_start
+                        .or_else(|| state.pending_inputs.starting_input().cloned())
+                        .unwrap_or_else(|| {
+                            state
+                                .pending_inputs
+                                .create(question.clone())
+                                .expect("nonempty submission")
+                        });
                     Some(input)
                 } else {
                     None
                 };
-                state.begin_turn(question.clone());
+                if let Some(input) = &steering_input {
+                    state.begin_input_turn(input);
+                } else {
+                    state.begin_turn(question.clone());
+                }
                 let cancellation = TurnCancellation::new();
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
                 let input_handle = agent.turn_input_handle();
@@ -680,6 +695,22 @@ async fn run_blank_loop(
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => {
+                if let Some(controller) = managed.model_management.as_ref() {
+                    let mut controller = controller.lock().unwrap();
+                    controller.poll();
+                    if let Err(error) = controller.can_submit() {
+                        state.input = question.into();
+                        state.input_feedback = Some(ComposerFeedback::Submission(error));
+                        continue;
+                    }
+                }
+                state.steering_enabled = true;
+                let input = state
+                    .pending_inputs
+                    .create(question.clone())
+                    .expect("nonempty submission");
+                state.begin_input_turn(&input);
+                draw_terminal(terminal, &mut state)?;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::StartConversation(question));
             }
@@ -2097,7 +2128,7 @@ impl TuiState {
                     }
                     let content = self.input.text.clone();
                     self.input.clear();
-                    if key.modifiers.contains(KeyModifiers::ALT) {
+                    if key.modifiers.contains(KeyModifiers::ALT) || self.pending_inputs.starting() {
                         self.pending_inputs
                             .enqueue(content)
                             .expect("nonempty composer");

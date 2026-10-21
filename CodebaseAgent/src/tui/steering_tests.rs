@@ -7,6 +7,65 @@ fn state() -> TuiState {
 }
 
 #[test]
+fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
+    let mut ui = state();
+    let first = ui.pending_inputs.create("first".into()).unwrap();
+    ui.begin_input_turn(&first);
+    assert!(ui.pending_lines(100).is_empty());
+    for (text, modifiers) in [("second", KeyModifiers::NONE), ("third", KeyModifiers::ALT)] {
+        ui.input = text.to_owned().into();
+        assert!(matches!(
+            ui.handle_key(KeyEvent::new(KeyCode::Enter, modifiers)),
+            UiAction::Continue
+        ));
+    }
+    assert_eq!(ui.pending_inputs.queued().len(), 2);
+    assert_eq!(ui.conversation.messages.len(), 1);
+    ui.finish_turn(Err(TurnError::Cancelled));
+    assert_eq!(
+        ui.conversation.messages[0].delivery,
+        DeliveryState::SubmissionFailed
+    );
+    assert!(ui.pending_lines(100).is_empty());
+    assert_eq!(ui.input.text, "second\nthird");
+    assert!(ui.next_queued_start().is_none());
+    ui.recover_rejected_draft();
+    assert_eq!(ui.input.text, "first\nsecond\nthird");
+}
+
+#[test]
+fn idle_queue_and_managed_handoff_use_the_same_start_identity() {
+    let mut ui = state();
+    ui.input = "first".to_owned().into();
+    let UiAction::Submit(content) = ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))
+    else {
+        panic!("idle Queue starts immediately");
+    };
+    let input = ui.pending_inputs.create(content).unwrap();
+    ui.begin_input_turn(&input);
+    let message = ui.conversation.messages[0].id;
+    let mut preferences = TuiPreferences::default();
+    preferences.model_switch_view = Some(Box::new(ui));
+    let mut resumed = TuiState::with_preferences(super::tests::metadata(), &mut preferences);
+    assert_eq!(resumed.pending_inputs.starting_input(), Some(&input));
+    resumed.begin_input_turn(&input);
+    assert_eq!(resumed.conversation.messages.len(), 1);
+    assert_eq!(resumed.conversation.messages[0].id, message);
+    assert!(resumed.pending_lines(100).is_empty());
+    preferences.model_switch_view = Some(Box::new(resumed));
+    preferences.submission_failed(input.content().into(), "session creation failed".into());
+    let mut failed = TuiState::with_preferences(super::tests::metadata(), &mut preferences);
+    assert_eq!(
+        failed.conversation.messages[0].delivery,
+        DeliveryState::SubmissionFailed
+    );
+    assert!(failed.input.text.is_empty());
+    assert!(failed.pending_lines(100).is_empty());
+    failed.recover_rejected_draft();
+    assert_eq!(failed.input.text, "first");
+}
+
+#[test]
 fn running_composer_keeps_steer_queue_and_draft_separate() {
     let mut ui = state();
     ui.begin_turn("first".into());

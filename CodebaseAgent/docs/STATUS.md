@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `M0.5 input delivery closure design; no implementation started` |
-| Active | 首次空闲提交进入待确认区暴露客户端职责混淆；按 software-architecture 对照 Codex 梳理完整输入交付与展示方案 |
-| Recommended action | 讨论 PRACTICE_PLAN 的“M0.5 输入交付与展示收口方案”，确认后按两个纵向阶段实施；本轮不改生产代码 |
+| State | `M0.5 input delivery closure — phase A complete; phase B next` |
+| Active | 阶段 A 启动交付已实现并通过 TUI 定向回归；继续阶段 B 时间线分段 |
+| Recommended action | 连续完成启动交付与时间线两个切片，各阶段验证后提交推送；两个阶段后一次轻量复核 |
 | Truth sources | [实践来源与组织](PRACTICE_PLAN.md#实践-0006-的组织)、[现有能力索引](capabilities/README.md)、[工作区分工](../../WORKFLOW.md) |
 | Open decision | 无新增产品语义待决项；本地准入/收尾及消息提交格式按 A/B 阶段细化，若证据要求改变既定行为才重新讨论；Subagent 的创建承诺、容量和失败清理保留至恢复讨论 |
 
@@ -18,7 +18,9 @@
 
 ## Active
 
-用户要求从空闲首次提交的短暂待确认现象开始，进入 Steer 最后收口，并完整对照 Codex。架构分析已写入 [PRACTICE_PLAN](PRACTICE_PLAN.md#m05-输入交付与展示收口方案待确认未实施)：区分输入意图、执行阶段、交付确认和显示位置；建议启动输入乐观展示、独立启动承诺、Queue/Steer分流、同Turn显示分段共享折叠。含Codex逐项对照、异常/竞争矩阵、保留与调整清单及两阶段验收。当前仅方案待确认，稳定契约及代码未改；记录回执不等模型已读、极晚输入不保证原Turn重采样等既有边界明确保留。具体停留耗时尚未测量，不断言性能根因。
+阶段 A 已完成：空闲普通/Queue 及托管首问提前显示提交中消息，记录回执原位确认；启动期间后续输入排队；启动失败原位未交付且可取回。托管创建前后沿用同一输入身份，运行时和日志格式未改。TUI 定向回归 226 通过、0 失败、4 既有忽略（target/input-delivery-a-tests.txt），覆盖真实运行时回执、重复/陌生回执、失败取消和 managed handoff；diff 静态检查通过。阶段 B 尚未实现；实际终端体验仍待用户验证。
+
+用户要求从空闲首次提交的短暂待确认现象开始，进入 Steer 最后收口，并完整对照 Codex。架构分析已写入 [PRACTICE_PLAN](PRACTICE_PLAN.md#m05-输入交付与展示收口方案)：区分输入意图、执行阶段、交付确认和显示位置；建议启动输入乐观展示、独立启动承诺、Queue/Steer分流、同Turn显示分段共享折叠。含Codex逐项对照、异常/竞争矩阵、保留与调整清单及两阶段验收。用户已确认方案并授权 subagent 开工；按两个切片连续实施，当前尚未完成新增行为验证；记录回执不等模型已读、极晚输入不保证原Turn重采样等既有边界明确保留。具体停留耗时尚未测量，不断言性能根因。
 
 2026-10-21 两项交付完成：成功回答下的中文耗时提示、第二版过程回复流式展示。完整国际化系统及现有文本梳理另列 Deferred，本轮未加入语言切换。
 

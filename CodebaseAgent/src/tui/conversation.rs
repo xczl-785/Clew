@@ -7,6 +7,8 @@ use std::ops::Index;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeliveryState {
     Delivered,
+    Submitting,
+    SubmissionFailed,
     Audit,
     // Reserved for the later content-observer integration, exercised offline here.
     Preview,
@@ -117,6 +119,20 @@ impl Conversation {
             message.revision += 1;
         }
         true
+    }
+
+    pub fn set_submission_delivery(&mut self, id: usize, delivery: DeliveryState) {
+        if let Some(message) = self.messages.iter_mut().find(|message| message.id == id) {
+            let label = match delivery {
+                DeliveryState::Submitting => "You (提交中)",
+                DeliveryState::SubmissionFailed => "You (未交付 · 空闲时 Ctrl+U 取回)",
+                _ => "You",
+            };
+            message.source = format!("{label}\n{}", &message.source[message.body_start..]);
+            message.body_start = label.len() + 1;
+            message.delivery = delivery;
+            message.revision += 1;
+        }
     }
 
     pub fn push_activity(&mut self, group: ActivityGroup) -> usize {

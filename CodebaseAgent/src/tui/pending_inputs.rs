@@ -19,6 +19,8 @@ pub(super) struct PendingInput {
     pub target_turn: u64,
     pub status: PendingStatus,
     pub is_steer: bool,
+    /// An optimistic start is displayed in the conversation, never in the Steer preview.
+    pub display_message: Option<usize>,
     retried: bool,
 }
 
@@ -92,6 +94,7 @@ impl PendingInputs {
             target_turn,
             status: PendingStatus::AwaitingRecord,
             is_steer: false,
+            display_message: None,
             retried: false,
         });
         true
@@ -108,6 +111,25 @@ impl PendingInputs {
             item.is_steer = false;
             item.target_turn = 0;
         }
+    }
+
+    pub fn display_start(&mut self, id: &str, message: usize) {
+        if let Some(item) = self.pending.iter_mut().find(|item| item.input.id() == id) {
+            item.display_message = Some(message);
+        }
+    }
+
+    pub fn starting(&self) -> bool {
+        self.starting_input().is_some()
+    }
+
+    pub fn starting_input(&self) -> Option<&TurnInput> {
+        self.pending
+            .iter()
+            .find(|item| {
+                item.display_message.is_some() && item.status == PendingStatus::AwaitingRecord
+            })
+            .map(|item| &item.input)
     }
 
     pub fn reject_unrecorded(&mut self, reason: &str) {

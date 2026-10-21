@@ -4,6 +4,30 @@ use codebase_agent::{SteerError, StepId, TurnId, TurnInput, TurnInputHandle};
 use pending_inputs::{PendingStatus, RetryInput};
 
 impl TuiState {
+    /// Called after local prechecks, before the execution future is polled.
+    pub(super) fn begin_input_turn(&mut self, input: &TurnInput) {
+        self.pending_inputs.register_pending(input.clone(), 0);
+        self.pending_inputs.mark_start(input.id());
+        self.begin_turn(input.content().to_owned());
+        if self
+            .pending_inputs
+            .pending()
+            .iter()
+            .any(|item| item.input.id() == input.id() && item.display_message.is_some())
+        {
+            return;
+        }
+        let message = self.conversation.push_message(
+            MessagePresentation::User,
+            "You",
+            input.content(),
+            DeliveryState::Submitting,
+        );
+        self.pending_inputs.display_start(input.id(), message);
+        self.conversation
+            .set_submission_delivery(message, DeliveryState::Submitting);
+    }
+
     fn accepts_receipt(&self, thread: &str, session: &str, turn: TurnId) -> bool {
         self.running
             && thread == self.thread_id
@@ -19,18 +43,38 @@ impl TuiState {
         id: String,
         content: String,
     ) {
+        if self
+            .pending_inputs
+            .starting_input()
+            .is_some_and(|input| input.id() != id)
+        {
+            return;
+        }
         if !self.accepts_receipt(thread, session, turn) || !self.recorded_inputs.insert(id.clone())
         {
             return;
         }
+        let displayed = self
+            .pending_inputs
+            .pending()
+            .iter()
+            .find(|item| item.input.id() == id)
+            .and_then(|item| item.display_message);
         self.pending_inputs.acknowledge(&id);
         self.active_turn_id = Some(turn);
-        self.conversation.push_message(
-            MessagePresentation::User,
-            "You",
-            &content,
-            DeliveryState::Delivered,
-        );
+        if let Some(message) = displayed {
+            self.conversation
+                .replace_body(message, &content, DeliveryState::Delivered);
+            self.conversation
+                .set_submission_delivery(message, DeliveryState::Delivered);
+        } else {
+            self.conversation.push_message(
+                MessagePresentation::User,
+                "You",
+                &content,
+                DeliveryState::Delivered,
+            );
+        }
         if self.active_group.is_none() {
             self.active_group = Some(
                 self.conversation
@@ -130,6 +174,14 @@ impl TuiState {
         &mut self,
         result: &Result<codebase_agent::FinalAnswer, TurnError>,
     ) {
+        if result.is_err() {
+            for item in self.pending_inputs.pending() {
+                if let Some(message) = item.display_message {
+                    self.conversation
+                        .set_submission_delivery(message, DeliveryState::SubmissionFailed);
+                }
+            }
+        }
         if matches!(result, Err(TurnError::Cancelled)) {
             // Receipts have already been drained. Never freeze the list at Esc time.
             self.scheduled_starts = self
@@ -150,6 +202,18 @@ impl TuiState {
             self.pending_inputs
                 .reject_unrecorded("本轮已停止；输入尚未确认记录");
         }
+    }
+
+    pub(super) fn fail_start_submission(&mut self, reason: &str) {
+        for item in self.pending_inputs.pending() {
+            if let Some(message) = item.display_message {
+                self.conversation
+                    .set_submission_delivery(message, DeliveryState::SubmissionFailed);
+            }
+        }
+        self.pending_inputs.reject_unrecorded(reason);
+        self.restore_queue_draft();
+        self.running = false;
     }
 
     pub(super) fn recover_rejected_draft(&mut self) {
@@ -186,6 +250,7 @@ impl TuiState {
             .pending_inputs
             .pending()
             .iter()
+            .filter(|item| item.display_message.is_none())
             .map(|item| {
                 let status = match &item.status {
                     PendingStatus::AwaitingRecord => "待确认",

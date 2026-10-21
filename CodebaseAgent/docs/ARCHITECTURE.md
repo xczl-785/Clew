@@ -228,6 +228,8 @@ model adapters、history implementations、tool handlers
 
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。托管应用在外层循环持有唯一`tui::TerminalHost`，空白页和Agent页借用同一终端及差分缓冲；首条提交、模型/会话切换不退出备用屏幕。Agent/store仍按会话操作释放，不与终端寿命绑定。正常退出和错误返回统一恢复终端，Drop为未正常收尾提供兜底。
 
+客户端输入交付由 TUI 协调：按输入意图、启动承诺和真实执行状态选择 start、Steer 或 Queue；`TurnInputHandle` 仍只负责严格准入。输入副本和显示身份用于关联记录回执，初始消息可在对话区提前显示为未确认，只有 Agent 的记录回执才能确认交付。启动期后续输入排队，不能用句柄暂时无活动 Turn 推断应再启动一轮；拒绝、取消和失败沿既有输入身份收口。此协调不建立第二份 History，也不让界面接管运行时调度。
+
 `tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态及结构化ActivityGroup条目；Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。键盘和鼠标以同一节点身份改变显示状态。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
 
 ## Lifecycle model
