@@ -3656,31 +3656,61 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .len()
         .min(4)
         .min(frame.area().height.saturating_sub(8) as usize) as u16;
-    let pending_lines = state.pending_lines(frame.area().width.saturating_sub(6));
+    let dock_width = frame.area().width;
+    let model_width = compact_model_label(
+        state.model_presentation.as_ref(),
+        dock_width.saturating_sub(4),
+    )
+    .width() as u16;
+    // Share the bottom row only when both columns remain readable. The model
+    // stays anchored to the composer; queue growth consumes conversation space.
+    let shared_dock =
+        state.model_access_notice.is_none() && dock_width >= model_width.saturating_add(40);
+    let pending_width = if shared_dock {
+        dock_width.saturating_sub(model_width + 8)
+    } else {
+        dock_width.saturating_sub(6)
+    };
+    let pending_lines = state.pending_lines(pending_width);
+    let model_height = 1 + u16::from(state.model_access_notice.is_some());
+    let dock_height = if shared_dock {
+        (pending_lines.len() as u16).max(model_height)
+    } else {
+        pending_lines.len() as u16 + model_height
+    };
     let sections = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1 + u16::from(state.model_access_notice.is_some())),
-        Constraint::Length(pending_lines.len() as u16),
+        Constraint::Length(dock_height),
         Constraint::Length(input_lines + 2 + feedback_height),
         Constraint::Length(help_lines),
     ])
     .split(frame.area());
     draw_header(frame, sections[0], state);
     draw_body(frame, sections[1], state);
-    draw_model_summary(frame, sections[2], state);
+    let dock = sections[2];
+    let model_height = model_height.min(dock.height);
+    let model_area = Rect::new(
+        dock.x,
+        dock.bottom().saturating_sub(model_height),
+        dock.width,
+        model_height,
+    );
+    let pending_height = if shared_dock {
+        dock.height
+    } else {
+        dock.height.saturating_sub(model_height)
+    };
     frame.render_widget(
         Paragraph::new(pending_lines.join("\n")).style(Style::default().fg(theme::WARNING)),
-        Rect::new(
-            sections[3].x + 4,
-            sections[3].y,
-            sections[3].width.saturating_sub(6),
-            sections[3].height,
-        ),
+        Rect::new(dock.x + 4, dock.y, pending_width, pending_height),
     );
-    state.input_region = sections[4];
-    draw_input(frame, sections[4], state);
-    draw_help(frame, sections[5], state);
+    if model_height > 0 {
+        draw_model_summary(frame, model_area, state);
+    }
+    state.input_region = sections[3];
+    draw_input(frame, sections[3], state);
+    draw_help(frame, sections[4], state);
     if let Some(management) = state.management.as_mut() {
         modal::dim(frame);
         management.draw(frame);
@@ -3689,7 +3719,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     } else if state.sessions.is_some() {
         draw_sessions(frame, state);
     } else {
-        draw_slash_suggestions(frame, sections[4], state);
+        draw_slash_suggestions(frame, sections[3], state);
     }
 }
 

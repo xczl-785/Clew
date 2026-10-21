@@ -192,6 +192,51 @@ fn recovered_multi_message_turn_has_one_completed_activity_group() {
 }
 
 #[test]
+fn queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts() {
+    for width in [100, 40] {
+        let mut ui = state();
+        ui.begin_turn("first".into());
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+        let mut original = None;
+        for count in 0..5 {
+            if count > 0 {
+                ui.pending_inputs
+                    .enqueue(format!("queued-{count}"))
+                    .unwrap();
+            }
+            terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
+            let rows = terminal
+                .backend()
+                .buffer()
+                .content
+                .chunks(width as usize)
+                .map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>())
+                .collect::<Vec<_>>();
+            let model_row = rows
+                .iter()
+                .position(|line| line.contains("test-model"))
+                .unwrap();
+            assert_eq!(model_row + 1, usize::from(ui.input_region.y));
+            let position = (model_row, ui.input_region.y);
+            assert_eq!(*original.get_or_insert(position), position);
+            if count > 0 {
+                let queue_row = rows
+                    .iter()
+                    .position(|line| line.contains("queued-1"))
+                    .unwrap();
+                assert!(queue_row <= model_row);
+                if width == 40 {
+                    assert!(queue_row < model_row);
+                }
+                if width == 100 && count == 1 {
+                    assert_eq!(queue_row, model_row);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn pending_content_renders_by_composer_without_becoming_conversation() {
     let mut ui = state();
     ui.begin_turn("first".into());
