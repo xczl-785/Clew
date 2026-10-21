@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `architecture governance technically delivered; user acceptance pending` |
-| Active | 四阶段治理已实现并通过技术验证；等待用户集中体验与理解验收 |
-| Recommended action | 按[交付记录](archive/2026-10-21-architecture-governance-delivery.md)集中验收；反馈只重开相关问题，不自动启动其他专题 |
+| State | `architecture governance delivered; follow-up work paused until 2026-10-22; acceptance pending` |
+| Active | 架构治理已技术交付；端口竞争与持久化中途失败注入及相关测试已安排次日继续，今天仅更新记录 |
+| Recommended action | 2026-10-22 恢复会话后，按下方“次日接续”处理两项问题及测试；今天停止实现与测试，用户最终验收仍待安排 |
 | Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
@@ -20,7 +20,16 @@
 
 既有 M0.5 原交付已获体验和理解确认；后续合并重提和本轮结构治理不据此扩大验收结论。新完整回归补齐了此前 F7、队列布局和光标相关测试未运行的技术证据，但不替代用户实际终端验收。原记录见[Steer 交付](archive/2026-10-21-steer-delivery-and-experience.md)及[补充对照](archive/2026-10-21-steer-codex-comparison.md)。
 
-当前唯一推荐动作是用户集中验收。后续反馈只重开受影响边界；必要验证后直接提交推送的授权继续有效。独立 interaction-redesign 的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
+用户于 2026-10-21 明确今天无时间，要求只更新记录并推送；端口竞争、持久化中途失败注入及其相关测试留到明天（2026-10-22）继续。今天不继续实现、故障注入或测试，也不要求用户今天验收。次日恢复时先推进下列已安排事项，最终体验与理解验收仍待用户进行。必要验证后直接提交推送的授权继续有效。独立 interaction-redesign 的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
+
+### 次日接续：2026-10-22
+
+以下两项已由用户安排，属于本轮后续工作，不再等待旧 Deferred 的条件触发；今天暂停，恢复会话后继续，不创建自动执行或提醒任务。
+
+1. **并行登录测试端口竞争及验证**：默认 `cargo test --workspace` 在 `siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate` 重绑回调端口时遇到 Windows `AddrInUse`。多个登录测试优先绑定1455，监听释放后可能被另一测试占用，因此重新绑定失败不能直接证明原监听泄漏。次日先复现并确认竞争来源，再采用测试域隔离或可归属的监听退出证据修正；定向测试后运行默认并行完整回归，保留串行基线对照，不用无限重试掩盖竞争。当前尚未修改生产登录或测试隔离策略。
+2. **持久化中途失败注入及验证**：现有替身主要覆盖 append 写入前失败，恢复测试覆盖无换行尾部和完整坏记录；尚未直接模拟 write 部分写入、flush/sync 失败。次日先检查实际 writer 和提交边界，设计可控注入点，补齐失败后的发布/History 应用、Session fail-stop、后续推进拒绝及重新打开恢复的对应证据。保持已确认的持久化契约；测试暴露实质问题时在该边界内修正，不因补测试自动引入后台写入、重试或存储迁移。
+
+两项都包含必要实现、定向验证和变更后的适当完整回归；按既定节奏自行轻量复核、更新证据、提交推送。已有721项串行通过只覆盖当前已交付源码，不能覆盖次日尚未实施的修改；真实 Provider、实际终端体验和用户理解验收仍未完成。
 
 ### Subagent 后续会话保留输入
 
@@ -37,12 +46,6 @@
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 
-### 并行登录测试的端口释放断言
-
-本轮默认 `cargo test --workspace` 在 `siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate` 重绑回调端口时遇到 Windows `AddrInUse`。多个登录测试优先绑定 1455；监听释放后可能被另一测试占用，重绑断言因此不能可靠识别原监听是否泄漏。串行完整回归通过，本轮未修改登录产品行为或测试隔离策略。
-
-启动条件：修改账号登录/回调测试，或要求默认并行完整回归成为可靠门禁时。届时以测试域隔离或可归属的监听退出证据修复，不用无限重试掩盖竞争；当前可用 `--test-threads=1` 重现技术基线。
-
 ### 后续不可插话任务的输入接续策略
 
 本项适用于整个 CodebaseAgent 演进，不限 Subagent。Codex a0498ebc7 的独立 Review、Compact 任务拒绝 Steer，TUI 可将拒绝项转为后续队列。本地当前非 steerable 主要来自旧执行入口；普通受管 Turn 中的自动压缩不等于独立 Compact 任务，不能把压缩期间输入一律拒绝。
@@ -57,7 +60,7 @@
 
 启动条件：真实存储故障影响使用、需要长时间无人值守运行，或调整存储架构与写入策略时。届时统一评估后台写入与有界缓冲、重试和恢复、故障对用户的可见性、何时必须停止、恢复后去重，以及进程/系统崩溃时的数据一致性；测试应覆盖写入和 flush/sync 中途失败。当前仅保留评估候选，不改变 fail-stop 契约，不承诺引入异步写入或自动重试。
 
-既有证据缺口一并保留：测试替身目前主要覆盖 append 写入前失败，恢复测试覆盖无换行尾部和完整坏记录，尚未直接模拟 write/flush/sync 中途失败。更换 writer、同步策略或存储介质，真实出现写入损坏，或将 durability 设为独立质量门禁时，应补齐该验证。
+write/flush/sync 中途失败的证据补齐已由用户单独安排于2026-10-22继续，见 Active 的“次日接续”，不再受本节延期条件约束。本节仍只管理更广的存储架构与恢复策略设计；补故障测试不自动启动后台写入、自动重试或数据格式迁移。
 
 ### 完整国际化系统与现有文本梳理
 
