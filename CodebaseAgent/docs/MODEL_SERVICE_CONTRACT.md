@@ -19,6 +19,8 @@
 
 ## Chat思考控制与能力来源
 
+面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。
+
 - profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
 - SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。普通API/Custom的Responses开启继续明确拒绝；SIWC另按下文原生状态边界运行。
 - 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。

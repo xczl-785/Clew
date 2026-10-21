@@ -306,10 +306,14 @@ async fn responses_preview_arrives_before_terminal_and_late_commentary_clears_it
             updates: vec![],
             release: Some(release),
         };
-        model(url, ModelAuth::None)
+        let result = model(url, ModelAuth::None)
             .sample_observed(request(), &mut observer)
-            .await
-            .unwrap();
+            .await;
+        if commentary {
+            assert!(result.is_err(), "commentary alone is not a final answer");
+        } else {
+            result.unwrap();
+        }
         worker.join().unwrap();
         assert_eq!(observer.updates[0], Snapshot("hello".into()));
         assert_eq!(
@@ -342,4 +346,36 @@ async fn observed_partial_response_still_fails_without_terminal() {
         observer.updates,
         vec![ModelContentUpdate::Snapshot("unfinished".into())]
     );
+}
+
+#[tokio::test]
+async fn process_reply_off_commentary_is_not_part_of_final_answer() {
+    let body = completed(json!([
+        {"id":"progress","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking files"}]},
+        {"id":"final","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]}
+    ]));
+    let (url, worker) = mock(body, 200);
+    let response = model(url, ModelAuth::None).sample(request()).await.unwrap();
+    worker.join().unwrap();
+    let (reply, state) = response.into_assistant_parts();
+    assert_eq!(reply, ModelResponse::final_text("answer"));
+    assert_eq!(state.process_messages, ["checking files"]);
+}
+
+#[tokio::test]
+async fn process_reply_off_preserves_early_commentary_when_terminal_omits_phase() {
+    let progress = json!({"id":"progress","type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]});
+    let mut early = progress.clone();
+    early["phase"] = json!("commentary");
+    let body = sse(json!({"type":"response.output_item.done","output_index":0,"item":early}))
+        + &completed(json!([
+            progress,
+            {"id":"final","type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}
+        ]));
+    let (url, worker) = mock(body, 200);
+    let response = model(url, ModelAuth::None).sample(request()).await.unwrap();
+    worker.join().unwrap();
+    let (reply, state) = response.into_assistant_parts();
+    assert_eq!(reply, ModelResponse::final_text("answer"));
+    assert_eq!(state.process_messages, ["checking"]);
 }

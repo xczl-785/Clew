@@ -53,7 +53,28 @@ impl Session {
         }
         let event: Value = serde_json::from_str(data)
             .map_err(|_| Error::Invalid(invalid("invalid Responses event JSON")))?;
-        let response = self.push_event(&event).map_err(Error::Invalid)?;
+        let mut response = self.push_event(&event).map_err(Error::Invalid)?;
+        // Off providers may omit phase in their terminal snapshot. Preserve an
+        // explicit earlier commentary tag so adapters cannot promote it to final.
+        if self.mode == Mode::ResponsesOff {
+            if let Some(output) = response
+                .as_mut()
+                .and_then(|value| value["output"].as_array_mut())
+            {
+                for (index, item) in output.iter_mut().enumerate() {
+                    let known_commentary = self.items.get(&(index as u64)).is_some_and(|partial| {
+                        partial
+                            .item
+                            .iter()
+                            .chain(partial.done.iter())
+                            .any(|earlier| earlier["phase"] == "commentary")
+                    });
+                    if item["type"] == "message" && known_commentary {
+                        item["phase"] = Value::String("commentary".to_owned());
+                    }
+                }
+            }
+        }
         if response.is_some() {
             self.completed = true;
             self.completed_preview = response.as_ref().map(|response| {
@@ -525,4 +546,15 @@ fn preview_output(output: &[Value], partials: &BTreeMap<u64, PartialItem>) -> Co
         }
     }
     ContentPreview::Text(text)
+}
+
+#[cfg(test)]
+mod process_tests {
+    #[test]
+    fn accepted_terminal_retains_earlier_commentary_phase() {
+        let mut session = super::Session::new(crate::Mode::ResponsesOff);
+        session.push(r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"m","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking"}]}}"#).unwrap();
+        let response = session.push(r#"{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"checking"}]}]}}"#).unwrap().unwrap();
+        assert_eq!(response["output"][0]["phase"], "commentary");
+    }
 }

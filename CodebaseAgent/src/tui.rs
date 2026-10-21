@@ -1603,7 +1603,7 @@ impl TuiState {
 
         if let Some(restored) = &metadata.restored_session {
             conversation.push(format!(
-                "System\nRecovered {} model-visible history entries into a new Session. 历史工具见工作过程；旧执行过程未保存。",
+                "System\nRecovered {} model-visible history entries into a new Session. 历史工具和已确认过程回复见工作过程；不重放旧运行状态。",
                 restored.history_entries
             ));
             timeline.push(TimelineItem {
@@ -1653,6 +1653,24 @@ impl TuiState {
                     _ => {}
                 }
                 match entry {
+                    RestoredConversationEntry::AssistantProcessMessage {
+                        session_id,
+                        turn_id,
+                        message_id,
+                        content,
+                    } => {
+                        let id = *restored_group.get_or_insert_with(|| {
+                            conversation.push_activity(ActivityGroup::new(
+                                session_id.clone(),
+                                Some(*turn_id),
+                            ))
+                        });
+                        conversation
+                            .group_mut(id)
+                            .unwrap()
+                            .add_process_message(message_id.clone(), content.clone());
+                        continue;
+                    }
                     RestoredConversationEntry::ToolCall(tool) => {
                         let id = *restored_group.get_or_insert_with(|| {
                             conversation.push_activity(ActivityGroup::new(
@@ -1783,7 +1801,7 @@ impl TuiState {
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
                     RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
-                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) => unreachable!("tools are projected into observation"),
+                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) | RestoredConversationEntry::AssistantProcessMessage { .. } => unreachable!("work process entries are projected into their group"),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
                     RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
                     RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
@@ -3165,6 +3183,37 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::AssistantProcessMessageCommitted {
+                thread_id,
+                session_id,
+                turn_id,
+                message_id,
+                content,
+                ..
+            } => {
+                if !self.running
+                    || thread_id.as_str() != self.thread_id
+                    || session_id.as_str() != self.session_id
+                    || self.active_turn_id.is_some_and(|active| active != turn_id)
+                {
+                    return;
+                }
+                let Some(id) = self.active_group else {
+                    return;
+                };
+                let Some(group) = self.conversation.group(id) else {
+                    return;
+                };
+                if group.outcome != GroupOutcome::Running
+                    || group.turn_id.is_some_and(|turn| turn != turn_id.value())
+                {
+                    return;
+                }
+                let group = self.conversation.group_mut(id).unwrap();
+                group.turn_id = Some(turn_id.value());
+                group.add_process_message(message_id, content);
+                self.active_turn_id = Some(turn_id);
+            }
             RunObservation::UserMessageRecorded {
                 thread_id,
                 session_id,

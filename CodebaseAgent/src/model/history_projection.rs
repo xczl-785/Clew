@@ -183,6 +183,7 @@ pub(super) fn project(
                 if let Some(reasoning) = &state.reasoning {
                     parts.push(Part::Reasoning(reasoning.content.clone()));
                 }
+                parts.extend(state.process_messages.iter().cloned().map(Part::Text));
                 parts.push(Part::Text(content.clone()));
                 projected.push(Entry::Assistant(parts));
             }

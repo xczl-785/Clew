@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-16（`b447533`：模型定向 73/73，全库 652 通过 / 0 失败 / 7 忽略；DeepSeek/MiMo 真实探针范围及未验证项见下文，历史结果见归档）
+- **last_verified**: 2026-10-21（过程回复/phase 分离离线回归通过，全工作区 692 通过 / 0 失败 / 10 既有忽略；真实服务探针仍限下文既有范围，过程回复实际产出频率未实测）
 
 ## Current Rules
 
@@ -115,6 +115,8 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 **Evidence**: `model_catalog::tests::optional_catalog_damage_does_not_discard_valid_members_or_fields`、`all_capacity_aliases_are_checked_and_invalid_values_do_not_mask_valid_ones`、`identity_and_array_failures_still_reject_whole_directory`及标签/partial effort回归；`model_metadata::tests::damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual`；`model_memory::tests` — 问题往返、旧字段省略/偏好、无界/重复/派生差异拒收；`model_management::tests::partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_fields`、`all_insufficient_directory_is_cached_and_reported_without_creating_profiles`及原身份失败/作用域/时间保护；`tui::model_selector::tests::field_issues_cycle_without_editing_search_or_model_and_keep_time_visible`、`missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added`。
 
 ### MS-014: OpenAI API SDK与Responses工具恢复
+
+完整 Responses 响应的 `commentary` 独立保存为过程回复，不与最终正文拼接；公共 Session 保留较早事件已确认的 phase，terminal 省略 phase 不会把过程正文变成最终回答。只有 commentary、无工具或有效最终回答时拒绝。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 `cli-views` 的 CV-009，实际供应商产出频率仍待体验。
 
 `/configure`提供OpenAI API SDK的现有密钥表单，普通API认证与订阅登录分开。工程sdk_stream拥有单次原始SSE请求，主模型/压缩仍用同一冻结配置；目录补缺profile采用Responses/Off，应用不换默认或当前模型。精确官网资料与未知三态、旧预算保护和认证/端点缓存作用域沿既有规则。
 

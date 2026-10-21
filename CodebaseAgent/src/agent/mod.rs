@@ -69,13 +69,31 @@ pub struct FinalAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoredConversationEntry {
     SessionBoundary(String),
-    TurnStarted { session_id: String, turn_id: u64 },
+    TurnStarted {
+        session_id: String,
+        turn_id: u64,
+    },
     TurnCompleted,
-    CompactionBoundary { sequence: Option<u64> },
+    CompactionBoundary {
+        sequence: Option<u64>,
+    },
     UserMessage(String),
-    AssistantMessage { content: String, delivered: bool },
-    ToolCalls { count: usize },
-    ToolOutput { is_error: bool },
+    AssistantMessage {
+        content: String,
+        delivered: bool,
+    },
+    AssistantProcessMessage {
+        session_id: String,
+        turn_id: u64,
+        message_id: String,
+        content: String,
+    },
+    ToolCalls {
+        count: usize,
+    },
+    ToolOutput {
+        is_error: bool,
+    },
     ToolCall(crate::thread_store::ThreadToolCall),
     CallOutcomeUnknown,
     TurnFailed(String),
@@ -595,6 +613,15 @@ pub enum RunObservation {
         input_id: String,
         content: String,
     },
+    /// Public process text accepted with the complete response, before tool execution.
+    AssistantProcessMessageCommitted {
+        thread_id: ThreadId,
+        session_id: SessionId,
+        turn_id: TurnId,
+        step_id: StepId,
+        message_id: String,
+        content: String,
+    },
     /// One complete reply, which need not end its Turn.
     AssistantMessageCommitted {
         thread_id: ThreadId,
@@ -918,6 +945,17 @@ where
                                 delivered: *delivered,
                             }
                         }
+                        ThreadDisplayEntry::AssistantProcessMessage {
+                            session_id,
+                            turn_id,
+                            message_id,
+                            content,
+                        } => RestoredConversationEntry::AssistantProcessMessage {
+                            session_id: session_id.clone(),
+                            turn_id: *turn_id,
+                            message_id: message_id.clone(),
+                            content: content.clone(),
+                        },
                         ThreadDisplayEntry::ToolCalls { count } => {
                             RestoredConversationEntry::ToolCalls { count: *count }
                         }
@@ -1563,6 +1601,7 @@ where
                             assistant_state: assistant_state.clone(),
                         },
                     )?;
+                    self.observe_process_messages(turn_id, step_id, &assistant_state, false);
                     self.history
                         .append_assistant_message_with_state(content.clone(), assistant_state);
                     self.observe_run(RunObservation::AssistantMessageCommitted {
@@ -1692,10 +1731,30 @@ where
             },
         )?;
         self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
+        self.observe_process_messages(turn_id, step_id, &assistant_state, false);
         self.history
             .append_assistant_message_with_state(content.clone(), assistant_state);
         self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
         Ok(FinalAnswer { content })
+    }
+
+    fn observe_process_messages(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        state: &crate::AssistantState,
+        tool_batch: bool,
+    ) {
+        for (message_id, content) in state.process_messages(step_id.value(), tool_batch) {
+            self.observe_run(RunObservation::AssistantProcessMessageCommitted {
+                thread_id: self.identity.thread_id.clone(),
+                session_id: self.identity.session_id.clone(),
+                turn_id,
+                step_id,
+                message_id,
+                content,
+            });
+        }
     }
 
     fn commit_call_batch(
@@ -1721,9 +1780,10 @@ where
             Some(step_id),
             ThreadEvent::FunctionCallBatch {
                 calls: calls.iter().map(PersistedCall::from_call).collect(),
-                assistant_state,
+                assistant_state: assistant_state.clone(),
             },
         )?;
+        self.observe_process_messages(turn_id, step_id, &assistant_state, true);
         self.history = updated_history;
         for call in calls {
             self.record_trace(
@@ -2200,6 +2260,7 @@ mod tests {
             }),
             text: None,
             responses: None,
+            process_messages: Vec::new(),
         };
         let store = failing_thread_store(100);
         let path = store.path().to_path_buf();
@@ -2287,6 +2348,7 @@ mod tests {
             }),
             text: None,
             responses: None,
+            process_messages: Vec::new(),
         });
         let mut agent = Agent::with_tool_executor(
             OneResponseModel(Some(response)),
@@ -2312,6 +2374,222 @@ mod tests {
                 .contains("must-not-persist")
         );
     }
+    #[tokio::test]
+    async fn process_reply_receipt_is_atomic_with_batch_and_recovery_preserves_identity() {
+        use std::sync::{Arc, Mutex};
+        struct Capture(
+            Arc<Mutex<Vec<super::RunObservation>>>,
+            Option<TurnCancellation>,
+        );
+        impl super::RunObserver for Capture {
+            fn observe(
+                &mut self,
+                event: &super::RunObservation,
+            ) -> Result<(), super::ObservationDeliveryError> {
+                self.0.lock().unwrap().push(event.clone());
+                if matches!(
+                    event,
+                    super::RunObservation::AssistantProcessMessageCommitted { .. }
+                ) {
+                    if let Some(cancel) = &self.1 {
+                        cancel.cancel();
+                    }
+                }
+                Ok(())
+            }
+        }
+        for native in [false, true] {
+            // No batch commit; crash after batch commit; complete; cancelled after commit.
+            for (writes, cancel_after_commit) in [(2, false), (3, false), (100, false), (100, true)]
+            {
+                let response = if native {
+                    crate::accept_responses_reply(crate::ResponsesReplayScope { connection: "test".into(), endpoint: "https://example.invalid".into(), model: "test".into() }, serde_json::json!({"id":"reply","status":"completed","output":[
+                        {"id":"reasoning","type":"reasoning","summary":[{"type":"summary_text","text":"private"}],"encrypted_content":"secret"},
+                        {"id":"msg","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking files","annotations":[]}]},
+                        {"id":"tool","type":"function_call","call_id":"call","name":"echo","arguments":"{}"}
+                    ]})).unwrap()
+                } else {
+                    ModelResponse::tool_call(ToolCallIntent::new(
+                        ProviderCallId::new("call"),
+                        "echo",
+                        "{}",
+                    ))
+                    .with_state(crate::AssistantState {
+                        text: Some("checking files".into()),
+                        reasoning: Some(crate::ReasoningState {
+                            dialect: crate::ReasoningDialect::Mimo,
+                            content: "private".into(),
+                        }),
+                        ..Default::default()
+                    })
+                };
+                let store = failing_thread_store(writes);
+                let path = store.path().to_path_buf();
+                let events = Arc::new(Mutex::new(Vec::new()));
+                let cancel = TurnCancellation::new();
+                let mut agent = Agent::with_tool_executor(
+                    SequenceModel(VecDeque::from([
+                        response,
+                        ModelResponse::final_text("answer"),
+                    ])),
+                    ScriptedTool::respond_with(ToolResult::success("output")),
+                    AgentLimits::new(1, 1_000_000).unwrap(),
+                    SessionIdentity::new("test-thread", "process-session").unwrap(),
+                )
+                .with_thread_store(store)
+                .unwrap()
+                .with_run_observer(Capture(
+                    events.clone(),
+                    cancel_after_commit.then(|| cancel.clone()),
+                ));
+                let result = agent.run_turn_with_cancellation("question", &cancel).await;
+                if writes < 100 {
+                    assert!(matches!(result, Err(TurnError::ThreadStore(_))));
+                } else if cancel_after_commit {
+                    assert_eq!(result, Err(TurnError::Cancelled));
+                } else {
+                    assert_eq!(result.unwrap().content(), "answer");
+                }
+                let events = events.lock().unwrap();
+                let live: Vec<_> = events
+                    .iter()
+                    .filter_map(|e| match e {
+                        super::RunObservation::AssistantProcessMessageCommitted {
+                            message_id,
+                            content,
+                            ..
+                        } => Some((message_id.clone(), content.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(live.len(), usize::from(writes >= 3));
+                if let Some((_, content)) = live.first() {
+                    assert_eq!(content, "checking files");
+                }
+                let process_index = events.iter().position(|e| {
+                    matches!(
+                        e,
+                        super::RunObservation::AssistantProcessMessageCommitted { .. }
+                    )
+                });
+                let tool_index = events
+                    .iter()
+                    .position(|e| matches!(e, super::RunObservation::ToolInvocation { .. }));
+                if let (Some(process), Some(tool)) = (process_index, tool_index) {
+                    assert!(process < tool);
+                }
+                drop(events);
+                let expected_history = agent.history.entries().to_vec();
+                drop(agent);
+                let restored = JsonlThreadStore::open(path).unwrap();
+                let recovered: Vec<_> = restored
+                    .display_history()
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        crate::ThreadDisplayEntry::AssistantProcessMessage {
+                            message_id,
+                            content,
+                            ..
+                        } => Some((message_id.clone(), content.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(recovered, live);
+                if writes == 100 {
+                    assert_eq!(restored.restored_history().entries(), expected_history);
+                }
+                assert!(!format!("{:?}", restored.display_history()).contains("private"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn process_reply_final_companion_survives_terminal_failure_without_duplication() {
+        use std::sync::{Arc, Mutex};
+        struct Capture(Arc<Mutex<Vec<super::RunObservation>>>);
+        impl super::RunObserver for Capture {
+            fn observe(
+                &mut self,
+                event: &super::RunObservation,
+            ) -> Result<(), super::ObservationDeliveryError> {
+                self.0.lock().unwrap().push(event.clone());
+                Ok(())
+            }
+        }
+        for native in [false, true] {
+            for writes in [2, 3, 100] {
+                let reply = if native {
+                    crate::accept_responses_reply(crate::ResponsesReplayScope { connection: "test".into(), endpoint: "https://example.invalid".into(), model: "test".into() }, serde_json::json!({"id":"r","status":"completed","output":[
+                        {"id":"p1","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checked files","annotations":[]}]},
+                        {"id":"p2","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"verified result","annotations":[]}]},
+                        {"id":"f","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]}
+                    ]})).unwrap()
+                } else {
+                    ModelResponse::final_text("answer").with_state(crate::AssistantState {
+                        process_messages: vec!["checked files".into(), "verified result".into()],
+                        ..Default::default()
+                    })
+                };
+                let store = failing_thread_store(writes);
+                let path = store.path().to_path_buf();
+                let events = Arc::new(Mutex::new(Vec::new()));
+                let mut agent = Agent::new(
+                    OneResponseModel(Some(reply)),
+                    AgentLimits::new(1, 1_000_000).unwrap(),
+                    SessionIdentity::new("test-thread", "process-final").unwrap(),
+                )
+                .with_thread_store(store)
+                .unwrap()
+                .with_run_observer(Capture(events.clone()));
+                let result = agent
+                    .run_turn_with_steering(
+                        super::TurnInput::new("input", "question").unwrap(),
+                        &TurnCancellation::new(),
+                    )
+                    .await;
+                if writes < 100 {
+                    assert!(matches!(result, Err(TurnError::ThreadStore(_))));
+                } else {
+                    assert_eq!(result.unwrap().content(), "answer");
+                }
+                let live: Vec<_> = events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|event| match event {
+                        super::RunObservation::AssistantProcessMessageCommitted {
+                            message_id,
+                            content,
+                            ..
+                        } => Some((message_id.clone(), content.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(live.len(), if writes >= 3 { 2 } else { 0 });
+                drop(agent);
+                let recovered = JsonlThreadStore::open(path).unwrap();
+                let restored: Vec<_> = recovered
+                    .display_history()
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        crate::ThreadDisplayEntry::AssistantProcessMessage {
+                            message_id,
+                            content,
+                            ..
+                        } => Some((message_id.clone(), content.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(restored, live);
+                assert_eq!(
+                    recovered.restored_history().entries().len(),
+                    if writes >= 3 { 2 } else { 1 },
+                    "display messages do not append History rows"
+                );
+            }
+        }
+    }
+
     struct OneResponseModel(Option<ModelResponse>);
 
     fn responses_final() -> ModelResponse {

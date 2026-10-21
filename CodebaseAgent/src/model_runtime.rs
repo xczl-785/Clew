@@ -373,6 +373,7 @@ mod tests {
                             }),
                             text: None,
                             responses: None,
+                            process_messages: Vec::new(),
                         },
                     ),
                 )

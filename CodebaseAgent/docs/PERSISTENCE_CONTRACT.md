@@ -4,6 +4,12 @@
 
 ## Persistence and recovery
 
+### 过程回复的持久来源
+
+过程回复沿完整助手消息或工具批次的 `AssistantState` 保存，不新增重复的 History 消息或独立过程日志。Responses Off 的明确 commentary 保存为 `process_messages`，旧日志缺失该字段时默认为空；Native 从原生 message/phase 投影，Chat 从工具批次的助手正文投影。内部 reasoning 不进入此展示投影。
+
+实时提交回执与恢复投影使用相同的 Step 内消息身份，并由 Session/Turn 限定归属。只有对应事实成功提交后才展示；已提交工具批次和独立助手消息中的过程正文在后续取消、失败或中断后仍可恢复，旧未提交助手消息仍遵守原交付规则。不为展示重复写入模型上下文。
+
 ### M0.5 逐消息提交与兼容
 
 显式可 Steer 执行新增 `UserMessageSubmitted { input_id, content }` 和 `AssistantMessageCommitted { content, assistant_state }`。前者是带提交身份的已记录用户输入，空身份拒绝；后者是完整助手消息的独立提交事实，不表示 Turn 已结束。正文与附属状态在同一事件接受，记录成功后才能更新运行态 History 并发布对应消息回执。

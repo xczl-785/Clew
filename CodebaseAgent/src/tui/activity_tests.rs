@@ -41,6 +41,350 @@ fn tools(state: &mut TuiState) -> usize {
 }
 
 #[tokio::test]
+async fn process_reply_is_readable_inside_work_group_before_tool_and_final_answer() {
+    struct Script(bool);
+    impl Model for Script {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            if self.0 {
+                return Ok(ModelResponse::final_text("final answer"));
+            }
+            self.0 = true;
+            Ok(ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("a"),
+                "read_file",
+                "{}",
+            ))
+            .with_state(codebase_agent::AssistantState {
+                text: Some("先检查 **入口**，再核对配置。".into()),
+                ..Default::default()
+            }))
+        }
+    }
+    let mut state = state();
+    state.begin_turn("question".into());
+    let id = state.active_group.unwrap();
+    let (sender, mut receiver) = observation_channel();
+    let mut agent = Agent::with_tool_executor(
+        Script(false),
+        ScriptedTool::from_results([ToolResult::success("found")]),
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        SessionIdentity::new("thread", "session").unwrap(),
+    )
+    .with_run_observer(sender);
+    let result = agent.run_turn("question").await;
+    let mut process_event = None;
+    while let Some(Some(event)) = receiver.next().now_or_never() {
+        state.observe(event.clone());
+        if matches!(
+            event,
+            RunObservation::AssistantProcessMessageCommitted { .. }
+        ) {
+            process_event = Some(event.clone());
+            state.observe(event);
+        }
+    }
+    assert_eq!(state.conversation.group(id).unwrap().nodes.len(), 2);
+    render(&mut state, 90, 30);
+    let lines = &state.conversation_layout.lines;
+    let process = lines
+        .iter()
+        .position(|line| line.text.contains("先检查 入口"))
+        .expect("accepted process reply should appear inside work group");
+    let tool = lines
+        .iter()
+        .position(|line| line.text.contains("读取文件"))
+        .unwrap();
+    assert!(process < tool);
+    assert_eq!(lines[process].position.entry, id);
+    assert!(
+        lines[process]
+            .spans
+            .iter()
+            .any(|span| span.style.add_modifier.contains(Modifier::BOLD))
+    );
+    state
+        .conversation
+        .group_mut(id)
+        .unwrap()
+        .set_expanded(false);
+    state.finish_turn(result);
+    state.observe(process_event.unwrap());
+    assert_eq!(state.conversation.group(id).unwrap().nodes.len(), 2);
+    render(&mut state, 90, 30);
+    let lines = &state.conversation_layout.lines;
+    assert!(!lines.iter().any(|line| line.text.contains("先检查")));
+    assert!(!lines.iter().any(|line| line.text.contains("读取文件")));
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.text.contains("final answer"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn process_replies_share_manual_fold_and_keep_tool_detail_independent() {
+    let mut state = state();
+    state.begin_turn("question".into());
+    let id = state.active_group.unwrap();
+    let group = state.conversation.group_mut(id).unwrap();
+    group.add_process_message("s1:0".into(), "先查入口".into());
+    group.add_tool(1).expanded = true;
+    group.set_expanded(false);
+    group.add_process_message("s2:0".into(), "接下来核对配置".into());
+    group.add_process_message(
+        "s2:0".into(),
+        "duplicate must not replace committed text".into(),
+    );
+    group.add_tool(2);
+    assert!(!group.expanded);
+    assert_eq!(group.nodes.len(), 4);
+    render(&mut state, 90, 30);
+    assert!(
+        !state
+            .conversation_layout
+            .lines
+            .iter()
+            .any(|l| l.text.contains("先查入口"))
+    );
+    assert!(
+        state
+            .conversation_layout
+            .lines
+            .iter()
+            .any(|l| l.text.contains("工作过程 · 2 次工具调用"))
+    );
+    state.conversation.group_mut(id).unwrap().set_expanded(true);
+    render(&mut state, 90, 30);
+    let group = state.conversation.group(id).unwrap();
+    assert!(matches!(&group.nodes[1], ActivityNode::Tool(t) if t.expanded));
+    assert!(matches!(&group.nodes[3], ActivityNode::Tool(t) if !t.expanded));
+    assert_eq!(state.activity_targets(), vec![(id, 0), (id, 2), (id, 4)]);
+    let visible = state
+        .conversation_layout
+        .lines
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(visible.find("先查入口").unwrap() < visible.find("调用 #1").unwrap());
+    assert!(visible.find("调用 #1").unwrap() < visible.find("接下来核对配置").unwrap());
+    assert!(visible.find("接下来核对配置").unwrap() < visible.find("调用 #2").unwrap());
+    state
+        .conversation
+        .group_mut(id)
+        .unwrap()
+        .finish(GroupOutcome::Completed, false);
+    assert!(state.conversation.group(id).unwrap().expanded);
+}
+
+#[tokio::test]
+async fn process_reply_without_tools_and_final_answer_have_separate_display_lifetimes() {
+    struct Script;
+    impl Model for Script {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(
+                ModelResponse::final_text("最终结论").with_state(codebase_agent::AssistantState {
+                    process_messages: vec!["已核对上下文中的证据。".into()],
+                    ..Default::default()
+                }),
+            )
+        }
+    }
+    let mut state = state();
+    state.steering_enabled = true;
+    state.begin_turn("question".into());
+    let (sender, mut receiver) = observation_channel();
+    let mut agent = Agent::new(
+        Script,
+        AgentLimits::new(1, 1_000_000).unwrap(),
+        SessionIdentity::new("thread", "session").unwrap(),
+    )
+    .with_run_observer(sender);
+    let result = agent
+        .run_turn_with_steering(
+            codebase_agent::TurnInput::new("input", "question").unwrap(),
+            &TurnCancellation::new(),
+        )
+        .await;
+    drain_ready_observations(&mut state, &mut receiver, 128);
+    let id = state.active_group.unwrap();
+    let group = state.conversation.group(id).unwrap();
+    assert_eq!(group.nodes.len(), 1);
+    assert_eq!(group.outcome, GroupOutcome::Running);
+    render(&mut state, 90, 30);
+    assert!(
+        state
+            .conversation_layout
+            .lines
+            .iter()
+            .any(|l| l.text.contains("已核对上下文"))
+    );
+    state.finish_turn(result);
+    render(&mut state, 90, 30);
+    let lines = &state.conversation_layout.lines;
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text.contains("工作过程 · 0 次工具调用"))
+    );
+    assert!(!lines.iter().any(|l| l.text.contains("已核对上下文")));
+    assert_eq!(
+        lines.iter().filter(|l| l.text.contains("最终结论")).count(),
+        1
+    );
+    state.conversation.group_mut(id).unwrap().set_expanded(true);
+    render(&mut state, 90, 30);
+    assert!(
+        state
+            .conversation_layout
+            .lines
+            .iter()
+            .any(|l| l.text.contains("已核对上下文"))
+    );
+}
+
+#[test]
+fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_interrupt() {
+    for terminal in [
+        RestoredConversationEntry::TurnCompleted,
+        RestoredConversationEntry::TurnCancelled,
+        RestoredConversationEntry::TurnFailed("model".into()),
+        RestoredConversationEntry::Interrupted,
+    ] {
+        let completed = matches!(terminal, RestoredConversationEntry::TurnCompleted);
+        let mut metadata = super::tests::metadata();
+        let process = RestoredConversationEntry::AssistantProcessMessage {
+            session_id: "old".into(),
+            turn_id: 1,
+            message_id: "s1:0".into(),
+            content: "检查 **入口**".into(),
+        };
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 3,
+            context: None,
+            conversation: vec![
+                RestoredConversationEntry::TurnStarted {
+                    session_id: "old".into(),
+                    turn_id: 1,
+                },
+                RestoredConversationEntry::UserMessage("question".into()),
+                process.clone(),
+                process,
+                RestoredConversationEntry::ToolCall(codebase_agent::ThreadToolCall {
+                    sequence: 1,
+                    session_id: "old".into(),
+                    turn_id: 1,
+                    step_id: Some(1),
+                    call_id: 1,
+                    tool_name: "read_file".into(),
+                    arguments: "{}".into(),
+                    output: Some("found".into()),
+                    is_error: false,
+                    outcome_unknown: false,
+                }),
+                RestoredConversationEntry::AssistantProcessMessage {
+                    session_id: "old".into(),
+                    turn_id: 1,
+                    message_id: "s2:0".into(),
+                    content: "找到两条路径".into(),
+                },
+                RestoredConversationEntry::AssistantMessage {
+                    content: "final answer".into(),
+                    delivered: true,
+                },
+                terminal,
+            ],
+        });
+        let mut state = TuiState::new(metadata);
+        let groups = state
+            .conversation
+            .messages
+            .iter()
+            .filter_map(|m| m.activity.as_ref())
+            .collect::<Vec<_>>();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].nodes.len(), 3);
+        assert_eq!(groups[0].expanded, !completed);
+        assert!(matches!(
+            groups[0].nodes[0],
+            ActivityNode::ProcessMessage { .. }
+        ));
+        assert!(matches!(groups[0].nodes[1], ActivityNode::Tool(_)));
+        assert!(matches!(
+            groups[0].nodes[2],
+            ActivityNode::ProcessMessage { .. }
+        ));
+        render(&mut state, 90, 30);
+        assert_eq!(
+            state
+                .conversation_layout
+                .lines
+                .iter()
+                .filter(|l| l.text.contains("final answer"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            state
+                .conversation_layout
+                .lines
+                .iter()
+                .any(|l| l.text.contains("检查 入口")),
+            !completed
+        );
+    }
+}
+
+#[test]
+fn process_reply_source_anchor_survives_tools_new_messages_and_resize() {
+    let mut state = state();
+    let id = tools(&mut state);
+    state
+        .conversation
+        .group_mut(id)
+        .unwrap()
+        .add_process_message(
+            "s2:0".into(),
+            (0..40)
+                .map(|n| format!("段落 {n}：检查入口及配置。\n\n"))
+                .collect(),
+        );
+    for n in 0..40 {
+        state.conversation.push(format!("later {n}"));
+    }
+    render(&mut state, 90, 24);
+    let row = state
+        .conversation_layout
+        .lines
+        .iter()
+        .position(|l| l.position.entry == id && l.position.part == 3 && l.position.byte > 150)
+        .unwrap();
+    state.conversation_scroll.offset = row;
+    state.conversation_scroll.follow_tail = false;
+    state.conversation_layout.anchor = None;
+    render(&mut state, 90, 24);
+    let anchor = state.conversation_layout.anchor.unwrap();
+    let group = state.conversation.group_mut(id).unwrap();
+    group.add_tool(1).expanded = true;
+    group.add_process_message("s3:0".into(), "更多发现".into());
+    for width in [45, 100, 60] {
+        render(&mut state, width, 24);
+        assert_eq!(state.conversation_layout.anchor, Some(anchor));
+        let visible = state.conversation_layout.lines[state.conversation_scroll.offset].position;
+        assert_eq!((visible.entry, visible.part, visible.field), (id, 3, 1));
+    }
+    state
+        .conversation
+        .group_mut(id)
+        .unwrap()
+        .set_expanded(false);
+    render(&mut state, 60, 24);
+    assert_eq!(state.conversation_layout.anchor.unwrap().part, 0);
+}
+
+#[tokio::test]
 async fn real_tool_events_update_one_group_and_successful_finish_closes_it() {
     struct Script(bool);
     impl Model for Script {

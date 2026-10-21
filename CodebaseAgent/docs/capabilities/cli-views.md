@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-20（Queue/Steer 的 A–E 已接入正常 TUI；阶段及最终测试证据见 STATUS。既有会话列表及手动重命名已获用户验收，新交互尚待体验）
+- **last_verified**: 2026-10-21（过程回复第一版已集成；全工作区 692 通过、0 失败、10 既有忽略，新增过程正文/折叠尚待用户体验，见 STATUS）
 
 ## Entries
 
@@ -153,6 +153,10 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 **活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。活动显示已获用户体验反馈验收；这些确定性技术证据不覆盖所有宿主终端差异。
 
+过程回复补充：完整响应被接受并提交后，`AssistantProcessMessageCommitted` 在同一工作组建立 Markdown 节点，重复消息身份去重；整组折叠同时隐藏过程正文和工具，单工具详情保持独立，手动折叠不因新增正文解除。最终回答仍在组外，没有工具的过程组也可查看。恢复使用同一身份和 Session/Turn 分组，取消、失败和中断不撤回已确认正文。此通路不展示 reasoning，不是最终回答预览；第二版过程流式尚未实施。
+
+过程回复证据：`src/tui/activity_tests.rs` 的 `process_replies_share_manual_fold_and_keep_tool_detail_independent`、`restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_interrupt`、`process_reply_source_anchor_survives_tools_new_messages_and_resize`，以及 `process_reply_is_readable_inside_work_group_before_tool_and_final_answer` 和 `process_reply_without_tools_and_final_answer_have_separate_display_lifetimes`。当前集成验证与体验边界见 STATUS。
+
 ### CV-010: Managed conversations remain outside the workspace
 
 模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
@@ -172,7 +176,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 - session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。这些回归已在最新全库测试通过；既有会话交互已获用户验收，新增提示归属仍待体验。
 
-### CV-010: Queue/Steer client projection and serial delivery
+### CV-011: Queue/Steer client projection and serial delivery
 
 正常 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容在输入框上方独立显示，无待发项时不留空白，不进入正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。`pending_content_renders_by_composer_without_becoming_conversation` 同时验证待确认和 Queue 所在行位于输入框之外、上方。
 
@@ -190,7 +194,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 | 用户输出 | `CV-001` |
 | 操作者输出与安全错误原因 | `CV-002`, `CV-005` |
 | 生命周期字段、Trace 时机与 TUI 输入、滚动状态 | `CV-003`, `CV-006`, `CV-009` |
-| 运行中输入、消息回执、Queue 与多消息展示 | `CV-010` |
+| 运行中输入、消息回执、Queue 与多消息展示 | `CV-011` |
 | Thread create/show/resume | `CV-007` |
 | 显式 checkpoint | `CV-008` |
 

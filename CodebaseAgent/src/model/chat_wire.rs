@@ -472,6 +472,7 @@ impl StreamTurn {
             reasoning,
             text: (!self.calls.is_empty() && !self.text.is_empty()).then(|| self.text.clone()),
             responses: None,
+            process_messages: Vec::new(),
         };
         options.validate_received(&assistant_state, requested_tools, !self.calls.is_empty())?;
         map_provider_turn(ProviderTurn {
@@ -761,6 +762,7 @@ pub(super) fn complete_turn(
             reasoning,
             text: assistant_text,
             responses: None,
+            process_messages: Vec::new(),
         },
     })
 }

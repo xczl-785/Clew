@@ -84,6 +84,7 @@ impl ToolNode {
     }
 }
 pub(super) enum ActivityNode {
+    ProcessMessage { message_id: String, content: String },
     Tool(ToolNode),
     Checkpoint(String),
 }
@@ -96,6 +97,18 @@ pub(super) struct ActivityGroup {
     pub outcome: GroupOutcome,
 }
 impl ActivityGroup {
+    pub fn add_process_message(&mut self, message_id: String, content: String) {
+        if content.trim().is_empty()
+            || self.nodes.iter().any(|node| matches!(node,
+                ActivityNode::ProcessMessage { message_id: existing, .. } if existing == &message_id))
+        {
+            return;
+        }
+        self.nodes.push(ActivityNode::ProcessMessage {
+            message_id,
+            content,
+        });
+    }
     pub fn new(session_id: String, turn_id: Option<u64>) -> Self {
         Self {
             session_id,
@@ -199,6 +212,25 @@ impl ActivityGroup {
         for (index, node) in self.nodes.iter().enumerate() {
             let part = index + 1;
             match node {
+                ActivityNode::ProcessMessage { content, .. } => {
+                    // Each committed message owns a stable node and source byte range.
+                    // It shares the group's lifetime, but never a tool's disclosure state.
+                    for line in super::markdown::render(content, width.saturating_sub(2).max(1)) {
+                        let mut spans = vec![Span::raw("  ")];
+                        spans.extend(line.spans);
+                        lines.push(ConversationLine {
+                            text: spans.iter().map(|span| span.content.as_ref()).collect(),
+                            spans,
+                            position: ConversationPosition {
+                                entry,
+                                part,
+                                field: 1,
+                                byte: line.byte,
+                            },
+                            presentation: MessagePresentation::Plain,
+                        });
+                    }
+                }
                 ActivityNode::Checkpoint(text) => {
                     lines.extend(rows(entry, part, 0, text, width, theme::MUTED))
                 }

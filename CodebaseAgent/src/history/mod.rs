@@ -32,13 +32,57 @@ pub struct AssistantState {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responses: Option<ResponsesReplyState>,
+    /// Accepted public commentary, separate from final text and private reasoning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub process_messages: Vec<String>,
 }
 impl AssistantState {
     pub fn is_empty(&self) -> bool {
-        self.reasoning.is_none() && self.text.is_none() && self.responses.is_none()
+        self.reasoning.is_none()
+            && self.text.is_none()
+            && self.responses.is_none()
+            && self.process_messages.is_empty()
+    }
+    /// Shared live/recovery projection; never interprets reasoning as public text.
+    pub(crate) fn process_messages(&self, step: u64, tool_batch: bool) -> Vec<(String, String)> {
+        let texts: Vec<String> = if let Some(native) = &self.responses {
+            native
+                .output()
+                .iter()
+                .filter(|item| {
+                    item["type"] == "message"
+                        && (item["phase"] == "commentary"
+                            || (tool_batch && item["phase"].is_null()))
+                })
+                .map(|item| {
+                    item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|part| part["text"].as_str())
+                        .collect()
+                })
+                .collect()
+        } else if !self.process_messages.is_empty() {
+            self.process_messages.clone()
+        } else if tool_batch {
+            self.text.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        texts
+            .into_iter()
+            .enumerate()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .map(|(index, text)| (format!("step-{step}-process-{index}"), text))
+            .collect()
     }
     pub(crate) fn validate_responses_fields(&self) -> Result<(), &'static str> {
-        if self.responses.is_some() && (self.reasoning.is_some() || self.text.is_some()) {
+        if self.responses.is_some()
+            && (self.reasoning.is_some()
+                || self.text.is_some()
+                || !self.process_messages.is_empty())
+        {
             return Err("Responses state cannot be mixed with Chat state");
         }
         Ok(())

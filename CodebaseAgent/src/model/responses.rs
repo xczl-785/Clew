@@ -124,6 +124,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
         .ok_or_else(|| invalid("completed response lacks output array"))?;
     let mut text = String::new();
     let mut calls = Vec::new();
+    let mut messages = Vec::new();
     for item in output {
         match item["type"].as_str() {
             Some("function_call") => calls.push(ToolCall {
@@ -141,6 +142,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                 if item["role"].as_str() != Some("assistant") {
                     return Err(invalid("output message role is not assistant"));
                 }
+                let mut message_text = String::new();
                 for content in item["content"]
                     .as_array()
                     .ok_or_else(|| invalid("output message content is not array"))?
@@ -148,12 +150,16 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
                     if content["type"].as_str() != Some("output_text") {
                         return Err(invalid("unsupported Responses output content"));
                     }
-                    text.push_str(
+                    message_text.push_str(
                         content["text"]
                             .as_str()
                             .ok_or_else(|| invalid("output message text is not text"))?,
                     );
                 }
+                if item["phase"] != "commentary" {
+                    text.push_str(&message_text);
+                }
+                messages.push((item["phase"] == "commentary", message_text));
             }
             _ => return Err(invalid("unsupported Responses output item")),
         }
@@ -164,12 +170,19 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
             usage["output_tokens"].as_u64().unwrap_or(0),
         ))
     });
-    let assistant_text = (!calls.is_empty() && !text.is_empty()).then(|| text.clone());
+    let process_messages = messages
+        .into_iter()
+        .filter(|(commentary, _)| *commentary || !calls.is_empty())
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>();
+    let assistant_text =
+        (!calls.is_empty() && !process_messages.is_empty()).then(|| process_messages.join(""));
     map_provider_turn(ProviderTurn {
         assistant_state: crate::AssistantState {
             reasoning: None,
             text: assistant_text,
             responses: None,
+            process_messages,
         },
         text,
         tool_calls: calls,

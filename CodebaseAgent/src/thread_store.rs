@@ -64,19 +64,41 @@ pub struct JsonlThreadStore {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadDisplayEntry {
-    SessionBoundary { session_id: String },
-    TurnStarted { session_id: String, turn_id: u64 },
+    SessionBoundary {
+        session_id: String,
+    },
+    TurnStarted {
+        session_id: String,
+        turn_id: u64,
+    },
     TurnCompleted,
     UserMessage(String),
-    AssistantMessage { content: String, delivered: bool },
-    ToolCalls { count: usize },
-    ToolOutput { is_error: bool },
+    AssistantMessage {
+        content: String,
+        delivered: bool,
+    },
+    AssistantProcessMessage {
+        session_id: String,
+        turn_id: u64,
+        message_id: String,
+        content: String,
+    },
+    ToolCalls {
+        count: usize,
+    },
+    ToolOutput {
+        is_error: bool,
+    },
     ToolCall(ThreadToolCall),
     CallOutcomeUnknown,
-    TurnFailed { kind: String },
+    TurnFailed {
+        kind: String,
+    },
     TurnCancelled,
     Interrupted,
-    CompactionCheckpoint { sequence: u64 },
+    CompactionCheckpoint {
+        sequence: u64,
+    },
 }
 
 /// Human-visible projection of durable Call/Output facts, not a replayed Trace.

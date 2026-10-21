@@ -126,7 +126,9 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek与MiMo，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。所有采样入口统一单次原始SSE请求，完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
 
-OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。首轮仍关闭Responses思考，不新增历史格式或远端会话owner；模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
+OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
+
+过程回复由模型适配层按正文与 phase 区分，`history::AssistantState` 统一提供有稳定身份的展示投影；Agent 在提交成功后发布 `AssistantProcessMessageCommitted`，Thread 恢复投影生成对应 `AssistantProcessMessage`。TUI 将其作为工作组中的 Markdown 节点，与工具共享组级折叠及阅读锚点，最终回答仍是独立记录。过程消息不另建业务生命周期、不复制 History，也不通过 Trace 携带正文。第一版只消费完整响应的提交回执；现有最终回答预览仍归独立 ModelContentObserver，未来过程流式不借此提前交付未确认正文。
 
 SIWC接入的离线基础与普通OpenAI SDK能力分开：`history::ResponsesReplyState`拥有不可变、已校验的有序原生回复及回放作用域，私有保存原生JSON以保留已支持字段，不能通过任意JSON修改绕过校验；`model::responses_state`拥有显式completed回复接受与History回放。Agent在归一化/提交前核对状态与领域响应，Thread store同事件保存并完整验证后恢复；调用快照仅为协议续接表示，Registry与Call/Output仍是执行真相。原Chat表达维持独立。`model::history_projection`拥有无I/O、不可持久化的目标请求表示，集中校验源状态/工具因果、提取全部受支持的文字/思考/工具记录，按目标scope逐段复用原生状态或生成可移植表示；工具编号碰撞只在请求中成对重映射。Chat、Responses-Off与SIWC共享该投影，接收侧严格验证保持独立。ModelCompactor校验源事实后交当前目标编码；含原生状态的自动压缩沿既有new_context checkpoint，普通Chat无原生状态保持原语义。
 

@@ -178,6 +178,37 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             });
             displayed_session = Some(session_id);
         }
+        // Process messages are projections of accepted response state, not extra model History.
+        let process_state = match &record.event {
+            ThreadEvent::FunctionCallBatch {
+                assistant_state, ..
+            } => Some((assistant_state, true)),
+            ThreadEvent::AssistantMessageCommitted {
+                assistant_state, ..
+            } => Some((assistant_state, false)),
+            ThreadEvent::AssistantMessage {
+                assistant_state, ..
+            } if completed_turns.contains(&(
+                record.session_id.clone().unwrap_or_default(),
+                record.turn_id.unwrap_or_default(),
+            )) =>
+            {
+                Some((assistant_state, false))
+            }
+            _ => None,
+        };
+        if let Some((state, tool_batch)) = process_state {
+            for (message_id, content) in
+                state.process_messages(record.step_id.unwrap_or(record.sequence), tool_batch)
+            {
+                entries.push(ThreadDisplayEntry::AssistantProcessMessage {
+                    session_id: record.session_id.clone().unwrap_or_default(),
+                    turn_id: record.turn_id.unwrap_or_default(),
+                    message_id,
+                    content,
+                });
+            }
+        }
         match &record.event {
             ThreadEvent::TurnStarted => entries.push(ThreadDisplayEntry::TurnStarted {
                 session_id: record.session_id.clone().unwrap_or_default(),
