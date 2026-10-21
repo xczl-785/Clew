@@ -582,6 +582,48 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn fixed_openai_process_stream_precedes_completed_response() {
+        use super::super::configured::wire_tests::{Capture, gated_sse};
+        use crate::ModelContentUpdate;
+        let prefix = sse(
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"process","role":"assistant","phase":"commentary","content":[]}}),
+        ) + &sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"checking"}),
+        );
+        let suffix = sse(
+            json!({"type":"response.completed","response":responses_complete(json!([
+                {"type":"message","id":"process","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking done"}]},
+                {"type":"message","id":"final","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]}
+            ]))}),
+        );
+        let (url, release, worker) = gated_sse(prefix, suffix);
+        let mut observer = Capture {
+            updates: vec![],
+            release: Some(release),
+        };
+        let result = ProductionModel::new(config(SdkProvider::OpenAI, url))
+            .sample_observed(request(), &mut observer)
+            .await
+            .unwrap();
+        worker.join().unwrap();
+        let process = observer
+            .updates
+            .iter()
+            .filter_map(|update| match update {
+                ModelContentUpdate::ProcessSnapshot(messages) => Some(messages),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(process.first().unwrap()[0].content, "checking");
+        assert_eq!(process.first().unwrap()[0].process_index, None);
+        assert_eq!(process.last().unwrap()[0].content, "checking done");
+        assert_eq!(process.last().unwrap()[0].process_index, Some(0));
+        let (reply, state) = result.response.into_assistant_parts();
+        assert_eq!(reply, ModelResponse::final_text("answer"));
+        assert_eq!(state.process_messages, ["checking done"]);
+    }
+
+    #[tokio::test]
     async fn fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta() {
         use super::super::configured::wire_tests::{Capture, gated_sse};
         use crate::ModelContentUpdate;

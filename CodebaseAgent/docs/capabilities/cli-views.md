@@ -21,7 +21,7 @@
   - `CV-003`、`CV-006`、`CV-009`：Trace 生命周期字段、交付时机或交互生命周期变化。
   - `CV-004`：CLI Provider 暴露面变化。
   - `CV-007`、`CV-008`：Thread 生命周期或显式 checkpoint 入口变化。
-- **last_verified**: 2026-10-21（过程回复第一版已集成；全工作区 692 通过、0 失败、10 既有忽略，新增过程正文/折叠尚待用户体验，见 STATUS）
+- **last_verified**: 2026-10-21（第二版过程流式及中文耗时集成；全工作区 707 通过、0 失败、10 既有忽略。第一版已获用户验收，新增行为待体验，真实接入范围不扩大，见 STATUS）
 
 ## Entries
 
@@ -153,9 +153,13 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 **活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。活动显示已获用户体验反馈验收；这些确定性技术证据不覆盖所有宿主终端差异。
 
-过程回复补充：完整响应被接受并提交后，`AssistantProcessMessageCommitted` 在同一工作组建立 Markdown 节点，重复消息身份去重；整组折叠同时隐藏过程正文和工具，单工具详情保持独立，手动折叠不因新增正文解除。最终回答仍在组外，没有工具的过程组也可查看。恢复使用同一身份和 Session/Turn 分组，取消、失败和中断不撤回已确认正文。此通路不展示 reasoning，不是最终回答预览；第二版过程流式尚未实施。
+过程回复在同一工作组中展示：Responses 明确 commentary 在生成期间逐步更新，完整响应接受并提交后由 `AssistantProcessMessageCommitted` 原位确认，重复消息身份去重；Chat 未明确用途时沿用整段提交显示。整组折叠同时隐藏过程正文和工具，单工具详情保持独立，手动折叠不因新增正文解除。最终回答仍在组外，没有工具的过程组也可查看。恢复使用同一身份和 Session/Turn 分组，取消、失败和中断不撤回已确认正文。过程预览与最终候选分别合并，工具出现不撤回已明确的过程正文；重试删除本尝试未确认预览，失败/取消保留本次 Audit，迟到快照不复活。此通路不展示 reasoning，也不把预览写入 History。
 
 过程回复证据：`src/tui/activity_tests.rs` 的 `process_replies_share_manual_fold_and_keep_tool_detail_independent`、`restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_interrupt`、`process_reply_source_anchor_survives_tools_new_messages_and_resize`，以及 `process_reply_is_readable_inside_work_group_before_tool_and_final_answer` 和 `process_reply_without_tools_and_final_answer_have_separate_display_lifetimes`。当前集成验证与体验边界见 STATUS。
+
+流式证据：`src/tui/content_tests.rs` — `process_channel_coalesces_all_messages_and_flushes_before_acceptance`、`process_stream_updates_in_place_promotes_and_preserves_manual_fold`、`process_stream_retry_discards_attempt_and_failure_keeps_audit_without_late_revival`；`tests/process_stream.rs` 验证执行尝试身份、提交映射与取消边界。源消息身份到正式身份由模型投影提供，UI 不靠正文配对。
+
+成功耗时使用独立灰色中文尾注，只附到本 Turn 最后一条最终回答；恢复缺少值时省略，零值仍显示不足一秒，不改变正文。实现：`src/tui/elapsed.rs`、`conversation::Conversation::set_elapsed`；证据：`elapsed_footer_is_muted_metadata_and_invalidates_layout`、`recovered_elapsed_belongs_only_to_last_successful_answer_and_missing_stays_absent` 及该模块实时成功/失败/取消测试。计时来源见 `agent-runtime` 的 AR-001。
 
 ### CV-010: Managed conversations remain outside the workspace
 

@@ -8,7 +8,7 @@
 mod mode;
 mod session;
 pub use mode::{Mode, validate_complete_response};
-pub use session::{ContentPreview, Session};
+pub use session::{ContentPreview, ProcessPreview, Session};
 
 /// Safe protocol diagnostics, without provider message text.
 #[derive(Debug)]

@@ -53,6 +53,8 @@
 
 Agent 决定何时请求 Model、记录 Call、执行工具、记录 Output，以及继续、完成或失败 Turn；Model 和 History 不反向控制生命周期。
 
+成功 Turn 由运行时测量单调时长，普通和 Steer 入口均通过 `FinalAnswer::elapsed_ms` 交付，并随成功终态保存；不从模型正文、单个请求日志或 UI 刷新推算。证据：`tests/turn_elapsed.rs::successful_turn_persists_elapsed_metadata_without_changing_answer`，包含真实等待计时与新旧日志恢复。
+
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`
 - test: `tests/m1_2_tool_loop.rs` — `agent_records_call_before_output_and_samples_again`

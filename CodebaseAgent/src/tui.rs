@@ -49,6 +49,7 @@ mod activity;
 mod activity_tests;
 mod config_files;
 mod conversation;
+mod elapsed;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;
 mod modal;
@@ -1433,6 +1434,7 @@ struct TuiState {
     model_access_notice: Option<ModelAccessNotice>,
     conversation: Conversation,
     active_answer: Option<usize>,
+    process_scope: Option<codebase_agent::ContentScope>,
     content_scope: Option<codebase_agent::ContentScope>,
     last_content_scope: Option<codebase_agent::ContentScope>,
     conversation_layout: ConversationLayoutCache,
@@ -1523,6 +1525,7 @@ impl TuiState {
             state.running = false;
             state.activity = RunActivity::default();
             state.active_answer = None;
+            state.process_scope = None;
             state.content_scope = None;
             state.last_content_scope = None;
             state.active_group = None;
@@ -1606,6 +1609,7 @@ impl TuiState {
         let mut timeline = Vec::new();
         let mut restored_scope: Option<(String, u64)> = None;
         let mut restored_group: Option<usize> = None;
+        let mut restored_answer: Option<usize> = None;
 
         if let Some(restored) = &metadata.restored_session {
             conversation.push(format!(
@@ -1625,9 +1629,14 @@ impl TuiState {
                     } => {
                         restored_scope = Some((session_id.clone(), *turn_id));
                         restored_group = None;
+                        restored_answer = None;
                         continue;
                     }
-                    RestoredConversationEntry::TurnCompleted => {
+                    RestoredConversationEntry::TurnCompleted { elapsed_ms } => {
+                        if let (Some(id), Some(elapsed_ms)) = (restored_answer.take(), *elapsed_ms)
+                        {
+                            conversation.set_elapsed(id, elapsed_ms);
+                        }
                         if let Some(id) = restored_group.take() {
                             conversation
                                 .group_mut(id)
@@ -1784,7 +1793,7 @@ impl TuiState {
                         continue;
                     }
                     RestoredConversationEntry::AssistantMessage { content, delivered } => {
-                        conversation.push_message(
+                        let id = conversation.push_message(
                             MessagePresentation::Agent,
                             if *delivered {
                                 "Agent (recovered)"
@@ -1798,6 +1807,9 @@ impl TuiState {
                                 DeliveryState::Audit
                             },
                         );
+                        if *delivered && restored_scope.is_some() {
+                            restored_answer = Some(id);
+                        }
                         continue;
                     }
                     _ => {}
@@ -1807,7 +1819,7 @@ impl TuiState {
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
                     RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
-                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) | RestoredConversationEntry::AssistantProcessMessage { .. } => unreachable!("work process entries are projected into their group"),
+                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted { .. } | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) | RestoredConversationEntry::AssistantProcessMessage { .. } => unreachable!("work process entries are projected into their group"),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
                     RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
                     RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
@@ -1857,6 +1869,7 @@ impl TuiState {
             model_access_notice: None,
             conversation,
             active_answer: None,
+            process_scope: None,
             content_scope: None,
             last_content_scope: None,
             conversation_layout: ConversationLayoutCache::default(),
@@ -2921,6 +2934,7 @@ impl TuiState {
         self.active_answer = None;
         self.content_scope = None;
         self.last_content_scope = None;
+        self.process_scope = None;
         self.activity = RunActivity {
             phase: RunPhase::Processing("运行中"),
             ..RunActivity::default()
@@ -2944,6 +2958,7 @@ impl TuiState {
     }
 
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
+        self.finish_process_preview(false);
         self.model_access_notice = None;
         if matches!(
             self.input_feedback,
@@ -3006,6 +3021,19 @@ impl TuiState {
                         answer.content(),
                         DeliveryState::Delivered,
                     );
+                }
+                if let Some(id) = self
+                    .conversation
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| {
+                        matches!(message.presentation, MessagePresentation::Agent)
+                            && message.delivery == DeliveryState::Delivered
+                    })
+                    .map(|message| message.id)
+                {
+                    self.conversation.set_elapsed(id, answer.elapsed_ms());
                 }
             }
             Err(TurnError::Cancelled) => {
@@ -3178,6 +3206,16 @@ impl TuiState {
         }
     }
 
+    fn finish_process_preview(&mut self, discard: bool) {
+        self.process_scope = None;
+        if let Some(group) = self
+            .active_group
+            .and_then(|id| self.conversation.group_mut(id))
+        {
+            group.finish_process_preview(discard);
+        }
+    }
+
     fn discard_answer_preview(&mut self) {
         if let Some(id) = self.active_answer.take() {
             self.conversation.messages.retain(|m| m.id != id);
@@ -3189,6 +3227,20 @@ impl TuiState {
     }
     fn observe(&mut self, observation: RunObservation) {
         match observation {
+            RunObservation::ProcessSnapshot { scope, messages } => {
+                if self.running
+                    && self.process_scope.as_ref() == Some(&scope)
+                    && let Some(group) = self
+                        .active_group
+                        .and_then(|id| self.conversation.group_mut(id))
+                    && group.outcome == GroupOutcome::Running
+                {
+                    group.reconcile_process_preview(&scope, &messages);
+                    for message in messages {
+                        group.update_process_preview(&scope, message);
+                    }
+                }
+            }
             RunObservation::AssistantProcessMessageCommitted {
                 thread_id,
                 session_id,
@@ -3268,6 +3320,8 @@ impl TuiState {
                     return;
                 }
                 self.discard_answer_preview();
+                self.finish_process_preview(true);
+                self.process_scope = Some(scope.clone());
                 self.last_content_scope = Some(scope.clone());
                 self.content_scope = Some(scope);
             }
@@ -3304,15 +3358,25 @@ impl TuiState {
                         })
                 {
                     match record.event() {
-                        TraceEvent::ModelRetryScheduled { .. }
-                        | TraceEvent::ModelReturnedToolCalls { .. } => {
-                            self.discard_answer_preview()
+                        TraceEvent::ModelRetryScheduled { .. } => {
+                            self.discard_answer_preview();
+                            self.finish_process_preview(true);
                         }
-                        TraceEvent::ModelReturnedFinalAnswer
-                        | TraceEvent::ModelFailed { .. }
+                        TraceEvent::ModelReturnedToolCalls { .. } => {
+                            self.discard_answer_preview();
+                            self.process_scope = None;
+                        }
+                        TraceEvent::ModelReturnedFinalAnswer => {
+                            self.content_scope = None;
+                            self.process_scope = None;
+                        }
+                        TraceEvent::ModelFailed { .. }
                         | TraceEvent::TurnCompleted
                         | TraceEvent::TurnCancelled
-                        | TraceEvent::TurnFailed { .. } => self.content_scope = None,
+                        | TraceEvent::TurnFailed { .. } => {
+                            self.content_scope = None;
+                            self.finish_process_preview(false);
+                        }
                         _ => {}
                     }
                     self.active_turn_id = Some(record.turn_id());
@@ -4215,6 +4279,7 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
             _ => label.to_owned(),
         };
         let mut label_message = DisplayMessage {
+            elapsed_ms: None,
             activity: None,
             id: entry,
             revision: message.revision,
@@ -4258,6 +4323,9 @@ fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> 
                 presentation,
                 spans: line.spans,
             });
+        }
+        if let Some(elapsed_ms) = message.elapsed_ms {
+            elapsed::append_footer(&mut lines, message, width, elapsed_ms);
         }
         return lines;
     }

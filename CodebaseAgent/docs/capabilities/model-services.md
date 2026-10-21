@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: F4、`/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`、`ProductionModel::sample_with_usage`
 - **shared_with**: `agent-runtime`、`cli-views`
-- **last_verified**: 2026-10-21（过程回复/phase 分离离线回归通过，全工作区 692 通过 / 0 失败 / 10 既有忽略；真实服务探针仍限下文既有范围，过程回复实际产出频率未实测）
+- **last_verified**: 2026-10-21（第二版过程流式及中文耗时集成；全工作区 707 通过、0 失败、10 既有忽略。第一版已获用户验收，新增行为待体验，真实接入范围不扩大，见 STATUS）
 
 ## Current Rules
 
@@ -117,6 +117,8 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 ### MS-014: OpenAI API SDK与Responses工具恢复
 
 完整 Responses 响应的 `commentary` 独立保存为过程回复，不与最终正文拼接；公共 Session 保留较早事件已确认的 phase，terminal 省略 phase 不会把过程正文变成最终回答。只有 commentary、无工具或有效最终回答时拒绝。离线证据：`responses_wire_tests::process_reply_off_commentary_is_not_part_of_final_answer`、`process_reply_off_preserves_early_commentary_when_terminal_omits_phase`；用户可见投影见 `cli-views` 的 CV-009，实际供应商产出频率仍待体验。
+
+明确 commentary 通过公共 Session 的 `process_preview` 提供源消息快照，独立于最终候选；模型适配层在完整响应校验后提供正式过程消息映射，不将应用 History 编号规则放进协议 crate。Custom Responses、固定 OpenAI 接入和 SIWC Native 共用此路径。离线 HTTP gate 证据：`process_stream_off_commentary_arrives_before_terminal_and_survives_tools`、`fixed_openai_process_stream_precedes_completed_response`、`native_preview_separates_process_messages_and_hides_reasoning`；协议多消息、晚 phase、工具并存及终态正文替换由 `session::process_tests` 验证。Chat 保持第一版行为，不能因 Responses 通过就声明所有协议都提供过程流式。
 
 `/configure`提供OpenAI API SDK的现有密钥表单，普通API认证与订阅登录分开。工程sdk_stream拥有单次原始SSE请求，主模型/压缩仍用同一冻结配置；目录补缺profile采用Responses/Off，应用不换默认或当前模型。精确官网资料与未知三态、旧预算保护和认证/端点缓存作用域沿既有规则。
 

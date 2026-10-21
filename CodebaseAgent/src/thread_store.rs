@@ -71,7 +71,9 @@ pub enum ThreadDisplayEntry {
         session_id: String,
         turn_id: u64,
     },
-    TurnCompleted,
+    TurnCompleted {
+        elapsed_ms: Option<u64>,
+    },
     UserMessage(String),
     AssistantMessage {
         content: String,
@@ -248,7 +250,10 @@ pub(crate) enum ThreadEvent {
         )]
         assistant_state: crate::history::AssistantState,
     },
-    TurnCompleted,
+    TurnCompleted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elapsed_ms: Option<u64>,
+    },
     TurnFailed {
         kind: String,
     },
@@ -654,7 +659,7 @@ impl JsonlThreadStore {
             ThreadEvent::FunctionCallOutput { .. } => "tool_output",
             ThreadEvent::AssistantMessage { .. } => "assistant_message",
             ThreadEvent::AssistantMessageCommitted { .. } => "assistant_message_committed",
-            ThreadEvent::TurnCompleted => "turn_completed",
+            ThreadEvent::TurnCompleted { .. } => "turn_completed",
             ThreadEvent::TurnFailed { .. } => "turn_failed",
             ThreadEvent::TurnCancelled => "turn_cancelled",
             ThreadEvent::CallOutcomeUnknown { .. } => "unknown_call_recovery",
@@ -880,7 +885,7 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
-            ThreadEvent::TurnCompleted
+            ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled => {
                 if repair_started {
@@ -992,7 +997,7 @@ fn unresolved_call_ids(
             | ThreadEvent::AssistantMessage { .. }
             | ThreadEvent::AssistantMessageCommitted { .. } => {}
             ThreadEvent::TurnStarted
-            | ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }

@@ -383,9 +383,18 @@ impl ModelResponse {
 
 /// Display-only candidate text. Never reasoning, tool arguments, or a committed answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelProcessMessage {
+    pub output_index: u64,
+    pub content: String,
+    /// Present only after the protocol's complete response has been validated.
+    /// This is a projection ordinal, not permission to commit or execute.
+    pub process_index: Option<usize>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelContentUpdate {
     Snapshot(String),
     Withdrawn,
+    ProcessSnapshot(Vec<ModelProcessMessage>),
 }
 pub trait ModelContentObserver: Send {
     fn observe(&mut self, update: ModelContentUpdate);
@@ -393,12 +402,14 @@ pub trait ModelContentObserver: Send {
 pub(crate) struct ContentPublisher<'a> {
     observer: &'a mut dyn ModelContentObserver,
     last: Option<ModelContentUpdate>,
+    last_process: Vec<ModelProcessMessage>,
 }
 impl<'a> ContentPublisher<'a> {
     fn new(observer: &'a mut dyn ModelContentObserver) -> Self {
         Self {
             observer,
             last: None,
+            last_process: Vec::new(),
         }
     }
     fn publish(&mut self, update: ModelContentUpdate) {
@@ -423,6 +434,51 @@ impl<'a> ContentPublisher<'a> {
             responses_protocol::ContentPreview::Text(text) => ModelContentUpdate::Snapshot(text),
             responses_protocol::ContentPreview::ToolCalls => ModelContentUpdate::Withdrawn,
         });
+    }
+    fn process(&mut self, preview: Vec<responses_protocol::ProcessPreview>) {
+        let messages = preview
+            .into_iter()
+            .map(|message| ModelProcessMessage {
+                output_index: message.output_index,
+                content: message.text,
+                process_index: None,
+            })
+            .collect::<Vec<_>>();
+        self.process_messages(messages);
+    }
+    fn process_completed(&mut self, output: &[Value], native: bool) {
+        let tool_batch = output.iter().any(|item| item["type"] == "function_call");
+        let messages = output
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item["type"] == "message"
+                    && (item["phase"] == "commentary"
+                        || (tool_batch && (!native || item["phase"].is_null())))
+            })
+            .enumerate()
+            .map(
+                |(process_index, (output_index, item))| ModelProcessMessage {
+                    output_index: output_index as u64,
+                    content: item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|part| part["type"] == "output_text")
+                        .filter_map(|part| part["text"].as_str())
+                        .collect(),
+                    process_index: Some(process_index),
+                },
+            )
+            .collect();
+        self.process_messages(messages);
+    }
+    fn process_messages(&mut self, messages: Vec<ModelProcessMessage>) {
+        if self.last_process != messages {
+            self.last_process = messages.clone();
+            self.observer
+                .observe(ModelContentUpdate::ProcessSnapshot(messages));
+        }
     }
 }
 pub(crate) struct IgnoreModelContent;
@@ -569,3 +625,58 @@ mod tests {
 
 #[cfg(test)]
 mod responses_wire_tests;
+
+#[cfg(test)]
+mod process_projection_tests {
+    use super::*;
+
+    #[test]
+    fn process_stream_terminal_mapping_matches_durable_projection_with_unphased_items() {
+        let output = json!([
+            {"type":"message","id":"empty","role":"assistant","content":[{"type":"output_text","text":""}]},
+            {"type":"message","id":"progress","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"progress"}]},
+            {"type":"function_call","id":"tool","call_id":"call","name":"read_file","arguments":"{}"}
+        ]).as_array().unwrap().clone();
+        for native in [false, true] {
+            let mut observer = configured::wire_tests::Capture {
+                updates: vec![],
+                release: None,
+            };
+            ContentPublisher::new(&mut observer).process_completed(&output, native);
+            let ModelContentUpdate::ProcessSnapshot(messages) = &observer.updates[0] else {
+                panic!("process mapping");
+            };
+            assert_eq!(messages[1].output_index, 1);
+            assert_eq!(messages[1].process_index, Some(1));
+            let state = if native {
+                crate::AssistantState {
+                    responses: Some(
+                        crate::ResponsesReplyState::new(
+                            crate::ResponsesReplayScope {
+                                connection: "fixture".into(),
+                                endpoint: "https://fixture.invalid".into(),
+                                model: "fixture".into(),
+                            },
+                            "r".into(),
+                            output.clone(),
+                        )
+                        .unwrap(),
+                    ),
+                    ..Default::default()
+                }
+            } else {
+                crate::AssistantState {
+                    process_messages: vec![String::new(), "progress".into()],
+                    ..Default::default()
+                }
+            };
+            assert_eq!(
+                state.process_messages(7, true),
+                vec![(
+                    format!("step-7-process-{}", messages[1].process_index.unwrap()),
+                    messages[1].content.clone()
+                )]
+            );
+        }
+    }
+}

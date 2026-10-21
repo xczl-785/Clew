@@ -88,8 +88,14 @@ pub(super) async fn read_stream(
         for data in decoder.push(&chunk)? {
             let response = turn.push(&data).map_err(protocol_error)?;
             publisher.responses(turn.content_preview());
+            publisher.process(turn.process_preview());
             if let Some(response) = response {
-                return project_response(&response);
+                let sample = project_response(&response)?;
+                publisher.process_completed(
+                    response["output"].as_array().expect("validated output"),
+                    false,
+                );
+                return Ok(sample);
             }
         }
     }

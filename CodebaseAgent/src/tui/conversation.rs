@@ -27,6 +27,7 @@ pub(super) struct DisplayMessage {
     pub body_start: usize,
     pub delivery: DeliveryState,
     pub format: ContentFormat,
+    pub elapsed_ms: Option<u64>,
 }
 
 #[derive(Default)]
@@ -87,6 +88,7 @@ impl Conversation {
         let id = self.next_id;
         self.next_id += 1;
         self.messages.push(DisplayMessage {
+            elapsed_ms: None,
             activity: None,
             id,
             revision: 0,
@@ -126,6 +128,16 @@ impl Conversation {
         );
         self.messages.last_mut().unwrap().activity = Some(group);
         id
+    }
+
+    pub fn set_elapsed(&mut self, id: usize, elapsed_ms: u64) {
+        if let Some(message) = self.messages.iter_mut().find(|message| message.id == id)
+            && message.delivery == DeliveryState::Delivered
+            && message.elapsed_ms != Some(elapsed_ms)
+        {
+            message.elapsed_ms = Some(elapsed_ms);
+            message.revision += 1;
+        }
     }
     pub fn group_mut(&mut self, id: usize) -> Option<&mut ActivityGroup> {
         let message = self.messages.iter_mut().find(|m| m.id == id)?;

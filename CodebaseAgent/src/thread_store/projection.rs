@@ -61,7 +61,7 @@ pub(super) fn restore_history(
                 active_turn = Some((session_id, turn_id));
                 pending.clear();
             }
-            ThreadEvent::TurnCompleted
+            ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled => {
                 ensure_active_scope(record, active_turn.as_ref())?;
@@ -158,7 +158,7 @@ pub(super) fn restore_history(
 pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDisplayEntry> {
     let completed_turns = records
         .iter()
-        .filter(|record| matches!(record.event, ThreadEvent::TurnCompleted))
+        .filter(|record| matches!(record.event, ThreadEvent::TurnCompleted { .. }))
         .map(|record| {
             (
                 record.session_id.clone().unwrap_or_default(),
@@ -214,7 +214,11 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 session_id: record.session_id.clone().unwrap_or_default(),
                 turn_id: record.turn_id.unwrap_or_default(),
             }),
-            ThreadEvent::TurnCompleted => entries.push(ThreadDisplayEntry::TurnCompleted),
+            ThreadEvent::TurnCompleted { elapsed_ms } => {
+                entries.push(ThreadDisplayEntry::TurnCompleted {
+                    elapsed_ms: *elapsed_ms,
+                })
+            }
             ThreadEvent::UserMessage { content }
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
@@ -448,7 +452,7 @@ fn replay_turn(
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::TurnStarted
-            | ThreadEvent::TurnCompleted
+            | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }

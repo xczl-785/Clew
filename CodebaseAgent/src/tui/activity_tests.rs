@@ -248,12 +248,12 @@ async fn process_reply_without_tools_and_final_answer_have_separate_display_life
 #[test]
 fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_interrupt() {
     for terminal in [
-        RestoredConversationEntry::TurnCompleted,
+        RestoredConversationEntry::TurnCompleted { elapsed_ms: None },
         RestoredConversationEntry::TurnCancelled,
         RestoredConversationEntry::TurnFailed("model".into()),
         RestoredConversationEntry::Interrupted,
     ] {
-        let completed = matches!(terminal, RestoredConversationEntry::TurnCompleted);
+        let completed = matches!(terminal, RestoredConversationEntry::TurnCompleted { .. });
         let mut metadata = super::tests::metadata();
         let process = RestoredConversationEntry::AssistantProcessMessage {
             session_id: "old".into(),
@@ -570,7 +570,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
                     content: "answer".into(),
                     delivered: true,
                 },
-                RestoredConversationEntry::TurnCompleted,
+                RestoredConversationEntry::TurnCompleted { elapsed_ms: None },
             ]);
         } else {
             entries.push(RestoredConversationEntry::Interrupted);

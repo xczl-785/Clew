@@ -443,7 +443,8 @@ pub(crate) struct Capture {
 }
 impl crate::ModelContentObserver for Capture {
     fn observe(&mut self, update: crate::ModelContentUpdate) {
-        if matches!(&update,crate::ModelContentUpdate::Snapshot(text) if !text.is_empty())
+        if (matches!(&update,crate::ModelContentUpdate::Snapshot(text) if !text.is_empty())
+            || matches!(&update,crate::ModelContentUpdate::ProcessSnapshot(messages) if !messages.is_empty()))
             && let Some(release) = self.release.take()
         {
             release.send(()).unwrap();

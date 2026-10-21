@@ -36,6 +36,9 @@ impl Stream {
     pub(super) fn content_preview(&self) -> responses_protocol::ContentPreview {
         self.session.content_preview()
     }
+    pub(super) fn process_preview(&self) -> Vec<responses_protocol::ProcessPreview> {
+        self.session.process_preview()
+    }
     pub(super) fn finish(&self) -> Result<(), ModelError> {
         self.session.finish().map_err(protocol_error)
     }

@@ -317,10 +317,64 @@ async fn responses_preview_arrives_before_terminal_and_late_commentary_clears_it
         worker.join().unwrap();
         assert_eq!(observer.updates[0], Snapshot("hello".into()));
         assert_eq!(
-            observer.updates.last(),
+            observer
+                .updates
+                .iter()
+                .rev()
+                .find(|update| matches!(update, Snapshot(_))),
             Some(&Snapshot(if commentary { "" } else { "hello" }.into()))
         );
     }
+}
+
+#[tokio::test]
+async fn process_stream_off_commentary_arrives_before_terminal_and_survives_tools() {
+    use super::configured::wire_tests::{Capture, gated_sse};
+    use crate::ModelContentUpdate::*;
+    let progress = json!({"type":"message","id":"progress","role":"assistant","phase":"commentary","content":[]});
+    let call = json!({"type":"function_call","id":"tool","call_id":"call","name":"read_file","arguments":"{}"});
+    let prefix = sse(json!({"type":"response.output_item.added","output_index":0,"item":progress}))
+        + &sse(
+            json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"checking"}),
+        )
+        + &sse(json!({"type":"response.output_item.added","output_index":1,"item":call}));
+    let mut accepted = progress;
+    accepted["content"] = json!([{"type":"output_text","text":"checking complete"}]);
+    let suffix = completed(json!([accepted, call]));
+    let (url, release, worker) = gated_sse(prefix, suffix);
+    let mut observer = Capture {
+        updates: vec![],
+        release: Some(release),
+    };
+    let sample = model(url, ModelAuth::None)
+        .sample_observed(request(), &mut observer)
+        .await
+        .unwrap();
+    worker.join().unwrap();
+    let updates = observer
+        .updates
+        .iter()
+        .filter_map(|update| match update {
+            ProcessSnapshot(messages) => Some(messages),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(updates.first().unwrap()[0].content, "checking");
+    assert_eq!(updates.first().unwrap()[0].process_index, None);
+    assert_eq!(updates.last().unwrap()[0].content, "checking complete");
+    assert_eq!(updates.last().unwrap()[0].process_index, Some(0));
+    let withdrawn = observer
+        .updates
+        .iter()
+        .position(|update| matches!(update, Withdrawn))
+        .unwrap();
+    assert!(
+        observer.updates[withdrawn + 1..]
+            .iter()
+            .any(|update| matches!(update, ProcessSnapshot(_)))
+    );
+    let (_, state) = sample.response.into_assistant_parts();
+    assert_eq!(state.process_messages, ["checking complete"]);
 }
 
 #[tokio::test]

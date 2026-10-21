@@ -84,9 +84,36 @@ impl ToolNode {
     }
 }
 pub(super) enum ActivityNode {
-    ProcessMessage { message_id: String, content: String },
+    ProcessMessage {
+        message_id: String,
+        content: String,
+        stream_order: Option<(codebase_agent::ContentScope, u64)>,
+    },
+    ProcessPreview {
+        scope: codebase_agent::ContentScope,
+        output_index: u64,
+        message_id: Option<String>,
+        content: String,
+        audit: bool,
+    },
     Tool(ToolNode),
     Checkpoint(String),
+}
+impl ActivityNode {
+    fn stream_order(&self) -> Option<(&codebase_agent::ContentScope, u64)> {
+        match self {
+            Self::ProcessPreview {
+                scope,
+                output_index,
+                ..
+            } => Some((scope, *output_index)),
+            Self::ProcessMessage {
+                stream_order: Some((scope, output_index)),
+                ..
+            } => Some((scope, *output_index)),
+            _ => None,
+        }
+    }
 }
 pub(super) struct ActivityGroup {
     pub session_id: String,
@@ -104,10 +131,85 @@ impl ActivityGroup {
         {
             return;
         }
-        self.nodes.push(ActivityNode::ProcessMessage {
-            message_id,
-            content,
+        let stream_order = self.nodes.iter().find_map(|node| match node {
+            ActivityNode::ProcessPreview {
+                scope,
+                output_index,
+                message_id: Some(existing),
+                ..
+            } if existing == &message_id => Some((scope.clone(), *output_index)),
+            _ => None,
         });
+        let committed = ActivityNode::ProcessMessage {
+            message_id: message_id.clone(),
+            content,
+            stream_order,
+        };
+        if let Some(node) = self.nodes.iter_mut().find(|node| matches!(node,
+            ActivityNode::ProcessPreview { message_id: Some(existing), .. } if existing == &message_id)) {
+            *node = committed;
+        } else {
+            self.nodes.push(committed);
+        }
+    }
+    pub fn reconcile_process_preview(
+        &mut self,
+        scope: &codebase_agent::ContentScope,
+        messages: &[codebase_agent::ProcessContent],
+    ) {
+        // Snapshots are authoritative for this attempt, including an empty
+        // terminal replacement. Never let a discarded candidate become Audit.
+        self.nodes.retain(|node| {
+            !matches!(node,
+            ActivityNode::ProcessPreview { scope: existing, output_index, audit: false, .. }
+            if existing == scope && !messages.iter().any(|message|
+                message.output_index == *output_index && !message.content.trim().is_empty()))
+        });
+    }
+    pub fn update_process_preview(
+        &mut self,
+        scope: &codebase_agent::ContentScope,
+        message: codebase_agent::ProcessContent,
+    ) {
+        if message.content.trim().is_empty() || message.message_id.as_ref().is_some_and(|id|
+            self.nodes.iter().any(|node| matches!(node, ActivityNode::ProcessMessage { message_id, .. } if message_id == id))) {
+            return;
+        }
+        if let Some(node) = self.nodes.iter_mut().find(|node| {
+            matches!(node,
+            ActivityNode::ProcessPreview { scope: existing, output_index, audit: false, .. }
+            if existing == scope && *output_index == message.output_index)
+        }) {
+            if let ActivityNode::ProcessPreview {
+                content,
+                message_id,
+                ..
+            } = node
+            {
+                *content = message.content;
+                *message_id = message.message_id;
+            }
+        } else {
+            self.nodes.push(ActivityNode::ProcessPreview {
+                scope: scope.clone(),
+                output_index: message.output_index,
+                message_id: message.message_id,
+                content: message.content,
+                audit: false,
+            });
+        }
+    }
+    pub fn finish_process_preview(&mut self, discard: bool) {
+        if discard {
+            self.nodes
+                .retain(|node| !matches!(node, ActivityNode::ProcessPreview { audit: false, .. }));
+        } else {
+            for node in &mut self.nodes {
+                if let ActivityNode::ProcessPreview { audit, .. } = node {
+                    *audit = true;
+                }
+            }
+        }
     }
     pub fn new(session_id: String, turn_id: Option<u64>) -> Self {
         Self {
@@ -209,10 +311,29 @@ impl ActivityGroup {
         if !self.expanded {
             return lines;
         }
-        for (index, node) in self.nodes.iter().enumerate() {
+        // Presentation order may become known after the first snapshot. Keep the
+        // physical index as the source anchor while ordering each response's messages.
+        let mut ordered: Vec<_> = self.nodes.iter().enumerate().collect();
+        for chunk in ordered.chunk_by_mut(|(_, left), (_, right)| {
+            matches!((left.stream_order(), right.stream_order()), (Some((a, _)), Some((b, _))) if a == b)
+        }) {
+            chunk.sort_by_key(|(_, node)| node.stream_order().map(|(_, index)| index));
+        }
+        for (index, node) in ordered {
             let part = index + 1;
             match node {
-                ActivityNode::ProcessMessage { content, .. } => {
+                ActivityNode::ProcessMessage { content, .. }
+                | ActivityNode::ProcessPreview { content, .. } => {
+                    if matches!(node, ActivityNode::ProcessPreview { audit: true, .. }) {
+                        lines.extend(rows(
+                            entry,
+                            part,
+                            0,
+                            "  未确认的过程内容",
+                            width,
+                            theme::MUTED,
+                        ));
+                    }
                     // Each committed message owns a stable node and source byte range.
                     // It shares the group's lifetime, but never a tool's disclosure state.
                     for line in super::markdown::render(content, width.saturating_sub(2).max(1)) {

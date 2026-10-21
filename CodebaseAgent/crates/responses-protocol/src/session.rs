@@ -28,14 +28,64 @@ pub enum ContentPreview {
     ToolCalls,
 }
 
+/// Public commentary only, keyed by its source output item throughout streaming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessPreview {
+    pub output_index: u64,
+    pub text: String,
+}
+
 pub struct Session {
     mode: Mode,
     items: BTreeMap<u64, PartialItem>,
     response_id: Option<String>,
     completed: bool,
     completed_preview: Option<ContentPreview>,
+    completed_process_preview: Option<Vec<ProcessPreview>>,
 }
 impl Session {
+    pub fn process_preview(&self) -> Vec<ProcessPreview> {
+        if let Some(preview) = &self.completed_process_preview {
+            return preview.clone();
+        }
+        self.items
+            .iter()
+            .filter_map(|(output_index, partial)| {
+                let item = partial.done.as_ref().or(partial.item.as_ref());
+                let commentary = partial
+                    .item
+                    .iter()
+                    .chain(partial.done.iter())
+                    .any(|item| item["type"] == "message" && item["phase"] == "commentary");
+                if !commentary || item.is_none_or(|item| item["role"] != "assistant") {
+                    return None;
+                }
+                let mut parts = BTreeMap::new();
+                if let Some(content) = item.and_then(|item| item["content"].as_array()) {
+                    for (index, part) in content.iter().enumerate() {
+                        if part["type"] == "output_text" {
+                            if let Some(text) = part["text"].as_str() {
+                                parts.insert(index as u64, text);
+                            }
+                        }
+                    }
+                }
+                if partial.done.is_none() {
+                    for (index, text) in &partial.text {
+                        parts.insert(*index, text.as_str());
+                    }
+                    for (index, text) in &partial.done_text {
+                        parts.insert(*index, text.as_str());
+                    }
+                }
+                let text = parts.values().copied().collect::<String>();
+                (!text.is_empty()).then_some(ProcessPreview {
+                    output_index: *output_index,
+                    text,
+                })
+            })
+            .collect()
+    }
     pub fn new(mode: Mode) -> Self {
         Self {
             mode,
@@ -43,6 +93,7 @@ impl Session {
             response_id: None,
             completed: false,
             completed_preview: None,
+            completed_process_preview: None,
         }
     }
     pub fn push(&mut self, data: &str) -> Result<Option<Value>, Error> {
@@ -82,6 +133,29 @@ impl Session {
                     response["output"].as_array().expect("validated output"),
                     &self.items,
                 )
+            });
+            self.completed_process_preview = response.as_ref().map(|response| {
+                let output = response["output"].as_array().expect("validated output");
+                output
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, item)| {
+                        if item["type"] != "message" || item["phase"] != "commentary" {
+                            return None;
+                        }
+                        let text = item["content"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|part| part["type"] == "output_text")
+                            .filter_map(|part| part["text"].as_str())
+                            .collect();
+                        Some(ProcessPreview {
+                            output_index: index as u64,
+                            text,
+                        })
+                    })
+                    .collect()
             });
         }
         Ok(response)
@@ -550,6 +624,96 @@ fn preview_output(output: &[Value], partials: &BTreeMap<u64, PartialItem>) -> Co
 
 #[cfg(test)]
 mod process_tests {
+    #[test]
+    fn process_snapshots_preserve_multiple_items_and_late_phase_without_reasoning() {
+        let mut session = super::Session::new(crate::Mode::Native);
+        for event in [
+            serde_json::json!({"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning","id":"private","summary":[]}}),
+            serde_json::json!({"type":"response.reasoning_summary_text.delta","output_index":0,"item_id":"private","summary_index":0,"delta":"never display"}),
+            serde_json::json!({"type":"response.output_text.delta","output_index":1,"item_id":"late","content_index":0,"delta":"late phase"}),
+        ] {
+            session.push(&event.to_string()).unwrap();
+        }
+        assert!(session.process_preview().is_empty());
+        session.push(&serde_json::json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"late","role":"assistant","phase":"commentary","content":[]}}).to_string()).unwrap();
+        session.push(&serde_json::json!({"type":"response.output_item.done","output_index":2,"item":{"type":"message","id":"second","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"second"}]}}).to_string()).unwrap();
+        assert_eq!(
+            session.process_preview(),
+            vec![
+                super::ProcessPreview {
+                    output_index: 1,
+                    text: "late phase".into()
+                },
+                super::ProcessPreview {
+                    output_index: 2,
+                    text: "second".into()
+                },
+            ]
+        );
+        assert!(
+            session.finish().is_err(),
+            "item done is not response completion"
+        );
+    }
+
+    #[test]
+    fn terminal_commentary_preserves_source_identity_and_final_separation() {
+        let mut session = super::Session::new(crate::Mode::ResponsesOff);
+        let response = serde_json::json!({"id":"r","status":"completed","output":[
+            {"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":""}]},
+            {"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer"}]},
+            {"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"progress"}]}
+        ]});
+        session
+            .push(&serde_json::json!({"type":"response.completed","response":response}).to_string())
+            .unwrap();
+        assert_eq!(
+            session.process_preview()[1],
+            super::ProcessPreview {
+                output_index: 2,
+                text: "progress".into()
+            }
+        );
+        assert_eq!(
+            session.content_preview(),
+            super::ContentPreview::Text("answer".into())
+        );
+    }
+    #[test]
+    fn commentary_stream_survives_tools_and_terminal_text_replacement() {
+        for mode in [crate::Mode::Native, crate::Mode::ResponsesOff] {
+            let mut session = super::Session::new(mode);
+            for event in [
+                serde_json::json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"first","role":"assistant","content":[]}}),
+                serde_json::json!({"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"progress","role":"assistant","phase":"commentary","content":[]}}),
+                serde_json::json!({"type":"response.output_text.delta","output_index":1,"item_id":"progress","content_index":0,"delta":"checking"}),
+                serde_json::json!({"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"tool","call_id":"call","name":"read_file","arguments":""}}),
+            ] {
+                session.push(&event.to_string()).unwrap();
+            }
+            assert_eq!(
+                session.process_preview(),
+                vec![super::ProcessPreview {
+                    output_index: 1,
+                    text: "checking".into()
+                }]
+            );
+            assert_eq!(session.content_preview(), super::ContentPreview::ToolCalls);
+            let output = serde_json::json!([
+                {"type":"message","id":"first","role":"assistant","content":[{"type":"output_text","text":"earlier"}]},
+                {"type":"message","id":"progress","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"checking done"}]},
+                {"type":"function_call","id":"tool","call_id":"call","name":"read_file","arguments":"{}"}
+            ]);
+            session.push(&serde_json::json!({"type":"response.completed","response":{"id":"r","status":"completed","output":output}}).to_string()).unwrap();
+            assert_eq!(
+                session.process_preview(),
+                vec![super::ProcessPreview {
+                    output_index: 1,
+                    text: "checking done".into()
+                }]
+            );
+        }
+    }
     #[test]
     fn accepted_terminal_retains_earlier_commentary_phase() {
         let mut session = super::Session::new(crate::Mode::ResponsesOff);

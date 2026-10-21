@@ -18,10 +18,10 @@ pub use agent::{
     Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContentScope,
     ContextTokenSource, EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming,
     ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
-    RestoredContextState, RestoredConversationEntry, RestoredSessionView, RunObservation,
-    RunObserver, SessionId, SessionIdentity, SessionIdentityError, SteerError, StepId, ThreadId,
-    TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation, TurnError,
-    TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
+    ProcessContent, RestoredContextState, RestoredConversationEntry, RestoredSessionView,
+    RunObservation, RunObserver, SessionId, SessionIdentity, SessionIdentityError, SteerError,
+    StepId, ThreadId, TokenContextPolicy, ToolOutcome, TraceEvent, TraceRecord, TurnCancellation,
+    TurnError, TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
 };
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
@@ -37,10 +37,10 @@ pub use history::{
 pub use model::{
     ConfiguredModel, ConfiguredModelConfig, ConfiguredModelConfigError, Model, ModelAuth,
     ModelContentObserver, ModelContentUpdate, ModelError, ModelErrorKind, ModelErrorReason,
-    ModelFailureFacts, ModelProtocol, ModelRequest, ModelResponse, ModelSample, ModelTransportKind,
-    ProductionModel, ProductionModelConfig, ReasoningDeclaration, ReasoningOptions,
-    ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig, TokenUsage,
-    ToolCallBatch, ToolCallBatchError, ToolCallIntent, accept_responses_reply,
+    ModelFailureFacts, ModelProcessMessage, ModelProtocol, ModelRequest, ModelResponse,
+    ModelSample, ModelTransportKind, ProductionModel, ProductionModelConfig, ReasoningDeclaration,
+    ReasoningOptions, ReasoningPolicy, SdkModelConfig, SdkProvider, SiwcModel, SiwcModelConfig,
+    TokenUsage, ToolCallBatch, ToolCallBatchError, ToolCallIntent, accept_responses_reply,
     replay_responses_history,
 };
 pub use repository::{

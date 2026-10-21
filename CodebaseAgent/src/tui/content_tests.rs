@@ -6,6 +6,75 @@ use codebase_agent::{
 use std::collections::VecDeque;
 
 #[tokio::test]
+async fn process_channel_coalesces_all_messages_and_flushes_before_acceptance() {
+    let (observer, mut seed) = observation_channel();
+    let mut runtime = agent(
+        script(vec![Ok(ModelResponse::final_text("answer"))]),
+        observer,
+    );
+    runtime.run_turn("question").await.unwrap();
+    let mut scope = None;
+    let mut accepted = None;
+    while let Some(Some(event)) = seed.next().now_or_never() {
+        match &event {
+            RunObservation::ContentStarted(value) => scope = Some(value.clone()),
+            RunObservation::Trace(record)
+                if matches!(record.event(), TraceEvent::ModelReturnedFinalAnswer) =>
+            {
+                accepted = Some(event)
+            }
+            _ => {}
+        }
+    }
+    let scope = scope.unwrap();
+    let (mut sender, mut receiver) = observation_channel();
+    sender
+        .observe(&RunObservation::ContentStarted(scope.clone()))
+        .unwrap();
+    sender
+        .observe(&RunObservation::ContentWithdrawn(scope.clone()))
+        .unwrap();
+    for n in 0..10_000 {
+        sender
+            .observe(&RunObservation::ProcessSnapshot {
+                scope: scope.clone(),
+                messages: vec![
+                    codebase_agent::ProcessContent {
+                        output_index: 1,
+                        content: "first".into(),
+                        message_id: Some("step-1-process-0".into()),
+                    },
+                    codebase_agent::ProcessContent {
+                        output_index: 3,
+                        content: format!("second {n}"),
+                        message_id: Some("step-1-process-1".into()),
+                    },
+                ],
+            })
+            .unwrap();
+    }
+    let accepted = accepted.unwrap();
+    sender.observe(&accepted).unwrap();
+    sender
+        .observe(&RunObservation::ProcessSnapshot {
+            scope,
+            messages: vec![],
+        })
+        .unwrap();
+    let mut events = Vec::new();
+    while let Some(Some(event)) = receiver.next().now_or_never() {
+        events.push(event);
+    }
+    assert_eq!(events.len(), 4);
+    let RunObservation::ProcessSnapshot { messages, .. } = &events[2] else {
+        panic!("process mapping precedes acceptance");
+    };
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].content, "second 9999");
+    assert_eq!(events[3], accepted);
+}
+
+#[tokio::test]
 async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplicates() {
     let (observer, mut events) = observation_channel();
     let mut runtime = agent(
@@ -468,5 +537,179 @@ async fn queued_attempt_start_always_precedes_its_latest_snapshot() {
     assert!(matches!(receiver.next().await,Some(RunObservation::ContentStarted(s)) if s==next));
     assert!(
         matches!(receiver.next().await,Some(RunObservation::ContentSnapshot{scope:s,text}) if s==next && text=="new")
+    );
+}
+
+#[tokio::test]
+async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
+    let (sender, mut receiver) = observation_channel();
+    let mut runtime = agent(script(vec![Ok(ModelResponse::final_text("done"))]), sender);
+    let mut ui = state();
+    ui.begin_turn("question".into());
+    let _ = runtime.run_turn("question").await;
+    let scope = loop {
+        let event = receiver.next().await.unwrap();
+        ui.observe(event.clone());
+        if let RunObservation::ContentStarted(scope) = event {
+            break scope;
+        }
+    };
+    let id = ui.active_group.unwrap();
+    let snapshot = |content: &str, message_id: Option<&str>| RunObservation::ProcessSnapshot {
+        scope: scope.clone(),
+        messages: vec![codebase_agent::ProcessContent {
+            output_index: 3,
+            content: content.into(),
+            message_id: message_id.map(str::to_owned),
+        }],
+    };
+    ui.observe(snapshot("first", None));
+    ui.conversation.group_mut(id).unwrap().set_expanded(false);
+    ui.observe(RunObservation::ContentWithdrawn(scope.clone()));
+    ui.observe(snapshot("complete", Some("step-1-process-0")));
+    assert_eq!(ui.conversation.group(id).unwrap().nodes.len(), 1);
+    assert!(!ui.conversation.group(id).unwrap().expanded);
+    ui.observe(RunObservation::AssistantProcessMessageCommitted {
+        thread_id: scope.thread_id.clone(),
+        session_id: scope.session_id.clone(),
+        turn_id: scope.turn_id,
+        step_id: scope.step_id,
+        message_id: "step-1-process-0".into(),
+        content: "committed".into(),
+    });
+    ui.observe(snapshot("late", Some("step-1-process-0")));
+    let group = ui.conversation.group_mut(id).unwrap();
+    assert_eq!(group.nodes.len(), 1);
+    assert!(
+        matches!(&group.nodes[0], ActivityNode::ProcessMessage { content, .. } if content == "committed")
+    );
+    group.set_expanded(true);
+    let lines = group.lines(id, 50, &Default::default(), None, false);
+    assert!(lines.iter().any(|line| line.text.contains("committed")));
+    assert_eq!(
+        lines
+            .iter()
+            .find(|line| line.text.contains("committed"))
+            .unwrap()
+            .position
+            .part,
+        1
+    );
+    // An earlier output item can acquire its phase only at the terminal snapshot.
+    group.update_process_preview(
+        &scope,
+        codebase_agent::ProcessContent {
+            output_index: 0,
+            content: "earlier".into(),
+            message_id: Some("earlier-id".into()),
+        },
+    );
+    group.add_process_message("earlier-id".into(), "earlier".into());
+    let lines = group.lines(id, 50, &Default::default(), None, false);
+    let earlier = lines
+        .iter()
+        .position(|line| line.text.contains("earlier"))
+        .unwrap();
+    let committed = lines
+        .iter()
+        .position(|line| line.text.contains("committed"))
+        .unwrap();
+    assert!(earlier < committed);
+    assert_eq!(lines[committed].position.part, 1);
+    for replacement in [
+        vec![codebase_agent::ProcessContent {
+            output_index: 9,
+            content: String::new(),
+            message_id: Some("discarded".into()),
+        }],
+        vec![],
+    ] {
+        ui.observe(RunObservation::ProcessSnapshot {
+            scope: scope.clone(),
+            messages: vec![codebase_agent::ProcessContent {
+                output_index: 9,
+                content: "candidate only".into(),
+                message_id: None,
+            }],
+        });
+        assert_eq!(ui.conversation.group(id).unwrap().nodes.len(), 3);
+        ui.observe(RunObservation::ProcessSnapshot {
+            scope: scope.clone(),
+            messages: replacement,
+        });
+        assert_eq!(
+            ui.conversation.group(id).unwrap().nodes.len(),
+            2,
+            "empty/missing candidates disappear while committed messages survive"
+        );
+    }
+}
+
+#[tokio::test]
+async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_late_revival() {
+    let (sender, mut receiver) = observation_channel();
+    let mut runtime = agent(
+        script(vec![
+            Err(ModelError::transient(ModelErrorKind::Unavailable, "retry")),
+            Err(ModelError::new(ModelErrorKind::InvalidResponse, "terminal")),
+        ]),
+        sender,
+    )
+    .with_model_request_timing(
+        codebase_agent::ModelRequestTiming::new(Duration::from_secs(2), Duration::from_secs(10))
+            .unwrap(),
+    )
+    .with_model_retry_policy(
+        codebase_agent::ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap(),
+    )
+    .unwrap();
+    let mut ui = state();
+    ui.begin_turn("question".into());
+    let result = runtime.run_turn("question").await;
+    let id = ui.active_group.unwrap();
+    let mut old_scope = None;
+    let mut starts = 0;
+    while let Some(Some(event)) = receiver.next().now_or_never() {
+        ui.observe(event.clone());
+        if let RunObservation::ContentStarted(scope) = &event {
+            starts += 1;
+            ui.observe(RunObservation::ProcessSnapshot {
+                scope: scope.clone(),
+                messages: vec![codebase_agent::ProcessContent {
+                    output_index: 0,
+                    content: format!("attempt {}", scope.attempt),
+                    message_id: None,
+                }],
+            });
+            old_scope = Some(scope.clone());
+        }
+        if matches!(&event, RunObservation::Trace(record) if matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
+        {
+            assert!(ui.conversation.group(id).unwrap().nodes.is_empty());
+            ui.observe(RunObservation::ProcessSnapshot {
+                scope: old_scope.clone().unwrap(),
+                messages: vec![codebase_agent::ProcessContent {
+                    output_index: 0,
+                    content: "stale".into(),
+                    message_id: None,
+                }],
+            });
+            assert!(ui.conversation.group(id).unwrap().nodes.is_empty());
+        }
+    }
+    assert_eq!(starts, 2);
+    ui.finish_turn(result);
+    ui.observe(RunObservation::ProcessSnapshot {
+        scope: old_scope.unwrap(),
+        messages: vec![codebase_agent::ProcessContent {
+            output_index: 0,
+            content: "late".into(),
+            message_id: None,
+        }],
+    });
+    let group = ui.conversation.group(id).unwrap();
+    assert_eq!(group.nodes.len(), 1);
+    assert!(
+        matches!(&group.nodes[0], ActivityNode::ProcessPreview { content, audit: true, .. } if content == "attempt 2")
     );
 }

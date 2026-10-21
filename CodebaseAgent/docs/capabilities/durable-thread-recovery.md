@@ -68,6 +68,8 @@ TurnStarted 与 UserMessage 在请求 Model 前写入；FunctionCallBatch 和 Fu
 
 `TurnCompleted` 与 `TurnFailed` 都提交该 Turn 之前已持久化的 History 事实。没有终态的旧 Turn 会追加 `Interrupted`；其中真实 User、Call 和 Output 继续进入 History，未提交 AssistantMessage 只保留在审计日志中。恢复不会把受控失败误判为中断。
 
+成功 `TurnCompleted` 的可选 `elapsed_ms` 作为终态元数据恢复，缺失与零值分开处理，旧记录不补造耗时，也不改变模型正文和 History。证据：`tests/turn_elapsed.rs::successful_turn_persists_elapsed_metadata_without_changing_answer`；界面归属见 `cli-views` 的 CV-009。
+
 **Evidence**:
 - implementation: `src/thread_store/projection.rs` — `restore_history`
 - tests: `tests/m3_1_thread_recovery.rs` — `completed_thread_facts_are_rebuilt_for_a_fresh_session`, `a_failed_turn_is_terminal_and_recoverable`

@@ -64,6 +64,7 @@ impl TurnCancellation {
 #[derive(Debug, PartialEq, Eq)]
 pub struct FinalAnswer {
     content: String,
+    elapsed_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +74,9 @@ pub enum RestoredConversationEntry {
         session_id: String,
         turn_id: u64,
     },
-    TurnCompleted,
+    TurnCompleted {
+        elapsed_ms: Option<u64>,
+    },
     CompactionBoundary {
         sequence: Option<u64>,
     },
@@ -119,6 +122,11 @@ pub struct RestoredContextState {
 impl FinalAnswer {
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    /// Total execution time of the successfully completed Turn, excluding client queues.
+    pub fn elapsed_ms(&self) -> u64 {
+        self.elapsed_ms
     }
 }
 
@@ -596,6 +604,15 @@ pub struct ContentScope {
     pub attempt: u8,
 }
 
+/// Display-only public commentary. The canonical id appears after complete
+/// protocol validation; only AssistantProcessMessageCommitted makes it durable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessContent {
+    pub output_index: u64,
+    pub content: String,
+    pub message_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunObservation {
     /// Sampling has ended; admission is about to close and remaining input will
@@ -636,6 +653,10 @@ pub enum RunObservation {
         text: String,
     },
     ContentWithdrawn(ContentScope),
+    ProcessSnapshot {
+        scope: ContentScope,
+        messages: Vec<ProcessContent>,
+    },
     Trace(TraceRecord),
     /// Accepted call details, published once before scheduling; not proof of execution.
     ToolInvocation {
@@ -933,8 +954,10 @@ where
                             session_id: session_id.clone(),
                             turn_id: *turn_id,
                         },
-                        ThreadDisplayEntry::TurnCompleted => {
-                            RestoredConversationEntry::TurnCompleted
+                        ThreadDisplayEntry::TurnCompleted { elapsed_ms } => {
+                            RestoredConversationEntry::TurnCompleted {
+                                elapsed_ms: *elapsed_ms,
+                            }
                         }
                         ThreadDisplayEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
@@ -1053,6 +1076,7 @@ where
             return Err(TurnError::Cancelled);
         }
         self.trace_records.clear();
+        let started = std::time::Instant::now();
         let turn_id = self.allocate_turn_id();
         let active = self
             .turn_input
@@ -1075,9 +1099,10 @@ where
         }
         let mut step_sequence = 0u64;
         loop {
-            let answer = self
+            let mut answer = self
                 .run_turn_steps(
                     turn_id,
+                    started,
                     &mut step_sequence,
                     cancellation,
                     &active,
@@ -1104,7 +1129,14 @@ where
             }
             // Admission and close share one lock. Extremely late accepted input is
             // recorded by terminal persistence, without promising another sampling.
-            self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
+            answer.elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            self.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::TurnCompleted {
+                    elapsed_ms: Some(answer.elapsed_ms),
+                },
+            )?;
             self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
             return Ok(answer);
         }
@@ -1113,6 +1145,7 @@ where
     async fn run_turn_steps(
         &mut self,
         turn_id: TurnId,
+        started: std::time::Instant,
         step_sequence: &mut u64,
         cancellation: &TurnCancellation,
         active: &turn_input::ActiveTurnInput,
@@ -1506,6 +1539,33 @@ where
                         }
                         return;
                     }
+                    ModelSamplingEvent::Content {
+                        attempt,
+                        update: crate::model::ModelContentUpdate::ProcessSnapshot(messages),
+                    } => {
+                        let scope = ContentScope {
+                            thread_id: identity.thread_id.clone(),
+                            session_id: identity.session_id.clone(),
+                            turn_id,
+                            step_id,
+                            attempt,
+                        };
+                        let messages = messages
+                            .into_iter()
+                            .map(|message| ProcessContent {
+                                output_index: message.output_index,
+                                content: message.content,
+                                message_id: message.process_index.map(|index| {
+                                    format!("step-{}-process-{index}", step_id.value())
+                                }),
+                            })
+                            .collect();
+                        if let Some(observer) = run_observer.as_mut() {
+                            let _ = observer
+                                .observe(&RunObservation::ProcessSnapshot { scope, messages });
+                        }
+                        return;
+                    }
                 };
                 record_trace_into(
                     identity,
@@ -1590,7 +1650,13 @@ where
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
                     if !steerable {
-                        return self.complete_turn(turn_id, step_id, content, assistant_state);
+                        return self.complete_turn(
+                            turn_id,
+                            step_id,
+                            content,
+                            assistant_state,
+                            started,
+                        );
                     }
                     self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
                     self.persist_event(
@@ -1617,7 +1683,10 @@ where
                     if active.has_pending() {
                         continue;
                     }
-                    return Ok(FinalAnswer { content });
+                    return Ok(FinalAnswer {
+                        content,
+                        elapsed_ms: 0,
+                    });
                 }
                 ModelResponse::ToolCalls(batch) => {
                     let requested = batch.len();
@@ -1720,6 +1789,7 @@ where
         step_id: StepId,
         content: String,
         assistant_state: crate::history::AssistantState,
+        started: std::time::Instant,
     ) -> Result<FinalAnswer, TurnError> {
         self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
         self.persist_event(
@@ -1730,12 +1800,22 @@ where
                 assistant_state: assistant_state.clone(),
             },
         )?;
-        self.persist_event(turn_id, None, ThreadEvent::TurnCompleted)?;
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        self.persist_event(
+            turn_id,
+            None,
+            ThreadEvent::TurnCompleted {
+                elapsed_ms: Some(elapsed_ms),
+            },
+        )?;
         self.observe_process_messages(turn_id, step_id, &assistant_state, false);
         self.history
             .append_assistant_message_with_state(content.clone(), assistant_state);
         self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
-        Ok(FinalAnswer { content })
+        Ok(FinalAnswer {
+            content,
+            elapsed_ms,
+        })
     }
 
     fn observe_process_messages(
@@ -1887,7 +1967,7 @@ where
     ) -> Result<(), TurnError> {
         if matches!(
             event,
-            ThreadEvent::TurnCompleted
+            ThreadEvent::TurnCompleted { .. }
                 | ThreadEvent::TurnFailed { .. }
                 | ThreadEvent::TurnCancelled
         ) {

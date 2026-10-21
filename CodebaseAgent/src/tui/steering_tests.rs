@@ -104,7 +104,7 @@ fn recovered_multi_message_turn_has_one_completed_activity_group() {
                 content: "reply two".into(),
                 delivered: true,
             },
-            RestoredConversationEntry::TurnCompleted,
+            RestoredConversationEntry::TurnCompleted { elapsed_ms: None },
         ],
     });
     let ui = TuiState::new(metadata);

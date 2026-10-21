@@ -581,7 +581,7 @@ async fn actual_http_cancel_during_summary_preserves_outputs_without_a_checkpoin
 }
 
 #[tokio::test]
-async fn native_preview_uses_session_and_hides_commentary_and_reasoning() {
+async fn native_preview_separates_process_messages_and_hides_reasoning() {
     use super::super::configured::wire_tests::{Capture, gated_sse};
     use crate::ModelContentUpdate::*;
     let case = Case::new();
@@ -611,7 +611,29 @@ async fn native_preview_uses_session_and_hides_commentary_and_reasoning() {
         .await
         .unwrap();
     worker.join().unwrap();
-    assert_eq!(observer.updates, vec![Snapshot("hello".into())]);
+    assert_eq!(
+        observer
+            .updates
+            .iter()
+            .filter(|update| !matches!(update, ProcessSnapshot(_)))
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![Snapshot("hello".into())]
+    );
+    let process = observer
+        .updates
+        .iter()
+        .filter_map(|update| match update {
+            ProcessSnapshot(messages) => Some(messages),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(process.len(), 2);
+    assert_eq!(process[0][0].content, "private commentary");
+    assert_eq!(process[0][0].output_index, 1);
+    assert_eq!(process[0][0].process_index, None);
+    assert_eq!(process[1][0].process_index, Some(0));
+    assert!(!format!("{:?}", observer.updates).contains("private ciphertext"));
     assert!(
         matches!(result.response,ModelResponse::WithState{reply,..} if matches!(*reply,ModelResponse::FinalText(ref text) if text=="hello"))
     );

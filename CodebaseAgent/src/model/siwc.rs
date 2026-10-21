@@ -259,7 +259,13 @@ async fn send_native(
         for data in decoder.push(&chunk)? {
             let sample = turn.push(&data)?;
             publisher.responses(turn.content_preview());
+            publisher.process(turn.process_preview());
             if let Some(sample) = sample {
+                if let ModelResponse::WithState { state, .. } = &sample.response {
+                    if let Some(native) = &state.responses {
+                        publisher.process_completed(native.output(), true);
+                    }
+                }
                 return Ok(sample);
             }
         }

@@ -128,7 +128,11 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
 
-过程回复由模型适配层按正文与 phase 区分，`history::AssistantState` 统一提供有稳定身份的展示投影；Agent 在提交成功后发布 `AssistantProcessMessageCommitted`，Thread 恢复投影生成对应 `AssistantProcessMessage`。TUI 将其作为工作组中的 Markdown 节点，与工具共享组级折叠及阅读锚点，最终回答仍是独立记录。过程消息不另建业务生命周期、不复制 History，也不通过 Trace 携带正文。第一版只消费完整响应的提交回执；现有最终回答预览仍归独立 ModelContentObserver，未来过程流式不借此提前交付未确认正文。
+过程回复由模型适配层按正文与 phase 区分，`history::AssistantState` 统一提供有稳定身份的展示投影；Agent 在提交成功后发布 `AssistantProcessMessageCommitted`，Thread 恢复投影生成对应 `AssistantProcessMessage`。TUI 将其作为工作组中的 Markdown 节点，与工具共享组级折叠及阅读锚点，最终回答仍是独立记录。过程消息不另建业务生命周期、不复制 History，也不通过 Trace 携带正文。
+
+过程流式复用 Responses Session 的解析状态和独立 ModelContentObserver，明确 commentary 与最终正文候选分别投影；适配器提供消息身份，Agent 加执行尝试作用域，TUI 更新预览并消费提交回执原位确认。快照可合并，生命周期事实保持有序；工具到达不能撤回已明确的 commentary。单条供应商消息完成不能代替整次响应接受与持久提交，预览/Audit 不是 Thread 事实。Chat 无明确 phase 时保持完整响应后的既有过程投影。
+
+执行耗时由 Agent 的 Turn 生命周期计量，成功终态持有可选时长并经实时/恢复投影交给 TUI；显示层只负责将时长附到本 Turn 最后一条最终回答及中文格式化。它不进入模型正文或 History，也不由终端刷新频率、文件修改时间或单个模型请求的耗时推算。
 
 SIWC接入的离线基础与普通OpenAI SDK能力分开：`history::ResponsesReplyState`拥有不可变、已校验的有序原生回复及回放作用域，私有保存原生JSON以保留已支持字段，不能通过任意JSON修改绕过校验；`model::responses_state`拥有显式completed回复接受与History回放。Agent在归一化/提交前核对状态与领域响应，Thread store同事件保存并完整验证后恢复；调用快照仅为协议续接表示，Registry与Call/Output仍是执行真相。原Chat表达维持独立。`model::history_projection`拥有无I/O、不可持久化的目标请求表示，集中校验源状态/工具因果、提取全部受支持的文字/思考/工具记录，按目标scope逐段复用原生状态或生成可移植表示；工具编号碰撞只在请求中成对重映射。Chat、Responses-Off与SIWC共享该投影，接收侧严格验证保持独立。ModelCompactor校验源事实后交当前目标编码；含原生状态的自动压缩沿既有new_context checkpoint，普通Chat无原生状态保持原语义。
 
