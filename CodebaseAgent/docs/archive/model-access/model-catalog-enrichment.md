@@ -1,8 +1,8 @@
 # 模型发现与资料补全
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文是已结束的模型资料探索与实施方案依据（traceback-only），保留分片设计、调查来源及预算范围纠正的依据，不作为当前待执行计划。当前动作及Deferred启动条件只看[STATUS](../../STATUS.md)，已落地规则归[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。初始源码基线为`bf37d02`，官方资料于2026-10-13重新核对。下文探索阶段的缺口、推荐顺序及早期4k预算表述不能替代当前契约；SDK与Custom的有效预算范围以契约为准。错误反馈由[独立方案](model-access-diagnostics.md)保留来源，不合并实施主题。原未知项仅供追溯，不自动启动后续工作。
+本文是已结束的模型资料探索与实施方案依据（traceback-only），保留分片设计、调查来源及预算范围纠正的依据，不作为当前待执行计划。当前动作及Deferred启动条件只看[STATUS](../../STATUS.md)，已落地规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。初始源码基线为`bf37d02`，官方资料于2026-10-13重新核对。下文探索阶段的缺口、推荐顺序及早期4k预算表述不能替代当前契约；SDK与Custom的有效预算范围以契约为准。错误反馈由[独立方案](model-access-diagnostics.md)保留来源，不合并实施主题。原未知项仅供追溯，不自动启动后续工作。
 
 ## 目标和范围
 

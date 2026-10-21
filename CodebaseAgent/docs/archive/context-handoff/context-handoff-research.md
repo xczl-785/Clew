@@ -1,6 +1,6 @@
 # 同一会话跨模型续接调研
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
 调研日期：2026-10-16。本文提供固定版本的源码证据、损失边界和设计建议；不代表已批准实施或已有能力。当前动作归[STATUS](../../STATUS.md)。本次只阅读源码和测试，未运行测试、未调用真实模型。
 

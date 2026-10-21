@@ -2,7 +2,7 @@
 
 来自真实Ratatui TestBackend字符/样式缓冲，使用既有Pillow导出脚本；不模拟光标、鼠标、加粗/下划线，也不代表用户终端手动验收。数据只在测试导出入口。
 
-这些图保存选择/配置分离前的菜单，是traceback-only，不是当前`/models`界面或模型接入规格。当前布局查[界面契约](../../INTERFACE_CONTRACT.md)，操作查[人工流程](../../model-service-testing.md)，阶段来源查[归档](../../archive/2026-10-10-model-access-closure.md)。
+这些图保存选择/配置分离前的菜单，是traceback-only，不是当前`/models`界面或模型接入规格。当前布局查[界面契约](../../contracts/INTERFACE_CONTRACT.md)，操作查[人工流程](../../guides/model-service-testing.md)，阶段来源查[归档](../../archive/2026-10-10-model-access-closure.md)。
 
 | 场景 | 图 |
 | --- | --- |

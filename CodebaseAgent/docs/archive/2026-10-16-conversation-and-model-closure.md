@@ -1,6 +1,6 @@
 # 模型续接与会话体验收束记录
 
-本记录封存截至2026-10-16的阶段证据，仅供追溯。当前状态见[STATUS](../STATUS.md)，稳定行为见[界面契约](../INTERFACE_CONTRACT.md)和[模型服务契约](../MODEL_SERVICE_CONTRACT.md)。下方迁入原文中的“当前”“待验收”“未提交”等是当时记录，不是新的执行指令。
+本记录封存截至2026-10-16的阶段证据，仅供追溯。当前状态见[STATUS](../STATUS.md)，稳定行为见[界面契约](../contracts/INTERFACE_CONTRACT.md)和[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。下方迁入原文中的“当前”“待验收”“未提交”等是当时记录，不是新的执行指令。
 
 ## 关闭结论与验证边界
 
@@ -17,7 +17,7 @@
 
 2026-10-16用户确认连续删除和首条消息闪刷修复验证通过，本批验收关闭。实现提交`0dd7bff`已推送；此前会话交互与警告清理`48b1863`、默认标题/即时搜索/Ctrl+D/命令别名`41450d8`均已推送。
 
-最终行为：删除当前对话后后台清空并保留仓库和模型，session列表继续打开，保留查询及相邻候选，Enter才加载，删空仍保留列表。运行中、取消后工具未退出及外部文件锁保护不变。应用级TerminalHost覆盖空白态和Agent态的整个托管循环，避免首条提交及内部切换退出/重入备用屏幕；Agent/store释放、懒创建、失败恢复及真正退出时的终端恢复保持。稳定规则见[界面观测契约](../INTERFACE_CONTRACT.md)，实现及回归入口见[界面能力](../capabilities/cli-views.md)。
+最终行为：删除当前对话后后台清空并保留仓库和模型，session列表继续打开，保留查询及相邻候选，Enter才加载，删空仍保留列表。运行中、取消后工具未退出及外部文件锁保护不变。应用级TerminalHost覆盖空白态和Agent态的整个托管循环，避免首条提交及内部切换退出/重入备用屏幕；Agent/store释放、懒创建、失败恢复及真正退出时的终端恢复保持。稳定规则见[界面观测契约](../contracts/INTERFACE_CONTRACT.md)，实现及回归入口见[界面能力](../capabilities/cli-views.md)。
 
 验证边界：用户已完成实际体验验证；Agent完成格式与静态复核，新增自动化回归仅编写，未编译、未执行测试、未替换程序或调用真实模型。模型自动生成标题和日志体系继续Deferred，不随本次验收自动启动。
 
@@ -70,7 +70,7 @@ SIWC账号、目录、模型/工具和管理界面已完成生产接入，离线
 
 2026-10-14登录实测修正：用户截图显示浏览器未打开、授权准备失败与随机空连接。复现Rust默认公开discovery403，系统HTTP客户端通过已有分协议代理200；统一HTTP入口正确解析Windows手动代理后，Rust无需临时配置即200/JSON。授权、SDK/Custom模型、目录/能力与草稿测试采用同入口，标准环境代理及NO_PROXY优先，系统绕过仅作用于系统路由。本地服务直连保留，不硬编码端口、不修改系统设置。初次失败/取消的代数记录仍保留，但未经验证的attempt不再列为账号，编号标为连接编号；HTTP拒绝显示实际状态，不宣称整个授权服务宕机。
 
-前次代理修复基线回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](../capabilities/model-services.md)，用户步骤归[SIWC人工测试](../model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
+前次代理修复基线回归515通过、0失败、6忽略（lib87、bin280通过/6忽略）；最后等价静态整理后5项代理专项复跑通过，全目标check无警告，格式与差异检查通过，库及Responses严格Clippy通过，既有全目标8项问题未扩大修改。已构建`target/debug/codebase-agent.exe`。独立窄审收敛环境代理与系统绕过的来源边界；新增真实本地代理HTTP/CONNECT及绕过回归，授权公共请求实机200不代表真实OAuth或推理已验收。证据归[模型服务能力](../capabilities/model-services.md)，用户步骤归[SIWC人工测试](../guides/model-service-testing.md#chatgpt账号siwc接入)。未读取真实账号凭据、登录或调用模型；此前S0a和接入基线回归归原始记录。
 
 此前独立抽离/转换及结构整理已技术验收：174项冻结对照一致，默认库20项、fixtures31项；TypeScript184项通过。正式协议库直接提升已验证Responses/js_json核心，当时源码核对确认js_json一致、Responses仅新增take_events；当前基线只保留在独立移植实验，生产兼容入口已按用户要求移除；不从`.scratch`建立源码依赖，冻结实验不改。模块原认证/重试/实验驱动不进入生产，应用保留已确认的请求、OAuth身份/轮换和History/工具职责。正式入口见[协议库README](../../crates/responses-protocol/README.md)，层级归ARCHITECTURE；实验结果仍归[行为基线](model-access/siwc-port-behavior.md)和[验证快照](../../.scratch/siwc-port-lab/RESULTS.md)。此前S0a离线468通过/6忽略作为有序状态基础，当前回归以新交付结果为准。
 

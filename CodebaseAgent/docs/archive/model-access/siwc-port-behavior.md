@@ -1,6 +1,6 @@
 # SIWC 隔离转换的行为基线
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
 本文是独立于实现语言的行为重建和等价验收依据，不是 CodebaseAgent 当前能力契约，也不是生产接入批准。当前动作与门禁只看 [STATUS](../../STATUS.md)。实验入口是 [.scratch/siwc-port-lab](../../../.scratch/siwc-port-lab/README.md)。
 

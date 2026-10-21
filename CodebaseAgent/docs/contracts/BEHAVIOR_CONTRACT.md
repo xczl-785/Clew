@@ -8,11 +8,13 @@
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
-| 输入输出、CLI/TUI 与 Trace | [界面观测契约](INTERFACE_CONTRACT.md) |
-| 模型服务配置、选择、认证与协议接入 | [模型服务契约](MODEL_SERVICE_CONTRACT.md) |
+| 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
+| Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |
+| 模型服务配置、选择、认证与目录 | [模型接入契约](MODEL_SERVICE_CONTRACT.md) |
+| 模型请求、完整响应与历史状态续接 | [模型协议契约](MODEL_PROTOCOL_CONTRACT.md) |
 | 全体系本地诊断日志、过滤、保留与故障隔离 | [日志契约](LOGGING_CONTRACT.md) |
 
-每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](capabilities/README.md)描述当前实现与回归证据，[STATUS](STATUS.md)决定当前切片，[ARCHITECTURE](ARCHITECTURE.md)说明模块责任。
+每条规则以所属主题文件为唯一权威；跨主题引用只给出链接，不复制规则。[能力索引](../capabilities/README.md)描述当前实现与回归证据，[STATUS](../STATUS.md)决定当前切片，[ARCHITECTURE](../architecture/ARCHITECTURE.md)说明模块责任。
 
 ## Core entities
 
@@ -38,7 +40,9 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 组装 Agent instructions、历史和工具说明
   ↓
 请求 Model
-  ├─ 最终回答且无待处理调用 → 完成 Turn
+  ├─ 完整回答且无待处理调用 → 提交助手消息
+  │    ├─ 可 Steer 入口有待输入 → 记录输入，继续下一 Step
+  │    └─ 无后续采样 → 关闭准入、处理剩余输入并完成 Turn
   └─ 一个或多个 FunctionCall
        ↓
      为整个批次分配 CallId，并原子记录批次
@@ -68,7 +72,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。
 13. Session 关闭不会删除已经记录的 Thread 事实，也不会假装旧文件句柄和异步任务可以恢复。
 14. Turn 不设置模型请求次数或工具调用总次数门禁。模型提出合法工具批次时继续执行和回传，完整回答按上述待输入及收尾边界结束；StepId 和 CallId 只表达执行事实，不承担次数预算。每次模型请求前仍检查当前上下文容量。
-15. Agent 必须配置正数 `max_parallel_tool_calls`。0005 的目标为按下节执行有界并行；上限为 `1` 时保持已有串行执行及逐项提交行为。目标契约不表示实现已经完成，实际阶段与验证证据见 STATUS。
+15. Agent 必须配置正数 `max_parallel_tool_calls`。按下节执行有界并行；上限为 `1` 时保持已有串行执行及逐项提交行为。实现证据见[运行时能力](../capabilities/agent-runtime.md)，当前工作见 STATUS。
 
 ## Bounded tool scheduling — practice 0005
 
@@ -105,7 +109,7 @@ History 拒绝记录 Call 时，不得执行对应工具；History 拒绝记录�
 
 ## Acceptance scenarios
 
-确定性 fixture 的文件树、问题、标准答案和正常事件剧本见 [fixture repositories](../tests/fixtures/repositories/README.md)。该文件提供测试输入，不取代本节的稳定验收语义。
+确定性 fixture 的文件树、问题、标准答案和正常事件剧本见 [fixture repositories](../../tests/fixtures/repositories/README.md)。该文件提供测试输入，不取代本节的稳定验收语义。
 
 1. 搜索候选、读取精确范围，并让关键结论尽可能带相对路径和行号。
 2. 模型请求不存在路径，收到错误后修正。

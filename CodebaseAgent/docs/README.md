@@ -9,20 +9,22 @@
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定；按 Active / Deferred / Closed 管理主题 | 每次开始工作时 | 工作流状态、主题生命周期或开放决定变化后 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
-| [BEHAVIOR_CONTRACT.md](BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
-| [TURN_CONTROL_CONTRACT.md](TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
-| [PERSISTENCE_CONTRACT.md](PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
-| [REPOSITORY_CONTRACT.md](REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
-| [MODEL_SERVICE_CONTRACT.md](MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、思考续接、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
-| [INTERFACE_CONTRACT.md](INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为、错误呈现与 Trace | 修改对外视图或观测时 | 相应行为经确认后变化时 |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
-| [LOGGING_CONTRACT.md](LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
-| [LOGGING.md](LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
+| [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
+| [TURN_CONTROL_CONTRACT.md](contracts/TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
+| [PERSISTENCE_CONTRACT.md](contracts/PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
+| [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
+| [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
+| [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |
+| [MODEL_PROTOCOL_CONTRACT.md](contracts/MODEL_PROTOCOL_CONTRACT.md) | 完整响应接受、思考状态与跨协议历史投影 | 修改模型协议或续接时 | 已确认协议行为改变时 |
+| [OBSERVABILITY_CONTRACT.md](contracts/OBSERVABILITY_CONTRACT.md) | Trace 生产、作用域、顺序与安全诊断 | 修改运行观察时 | 事件语义经确认后变化时 |
+| [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
+| [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
+| [LOGGING.md](guides/LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |
 | [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |
-| [model-service-testing.md](model-service-testing.md) | 当前接入操作、人工验收步骤与记录方式 | 配置、切换或验证模型时 | 用户操作实际改变时；结束样本归archive |
+| [model-service-testing.md](guides/model-service-testing.md) | 当前接入操作、人工验收步骤与记录方式 | 配置、切换或验证模型时 | 用户操作实际改变时；结束样本归archive |
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
 
@@ -34,7 +36,10 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 | 位置 | 职责与使用方式 |
 | --- | --- |
-| docs根目录 | 稳定目标、契约、架构、操作方法与唯一当前状态；按上表选取相关所有者 |
+| docs 根目录 | 总入口、目标、当前状态、实践来源与 Codex 关系；WORKFLOW 仅为旧入口转址；ARCHITECTURE / INTERFACE_CONTRACT 两个转址临时兼容独立任务的旧入链，移除条件见各文件 |
+| contracts/ | 必须遵守的行为；从 BEHAVIOR_CONTRACT 进入相关领域，规则只在唯一主题维护 |
+| architecture/ | 系统责任与实现设计；从 ARCHITECTURE 总览进入模型接入、模型协议或交互展示细节 |
+| guides/ | 操作者的接入、人工验收与排障步骤；不承担实现契约或验证流水 |
 | capabilities/ | 当前能力与源码/测试证据；区分已运行验证、静态检查和用户验收 |
 | archive/ | 已结束阶段的计划、调研、取舍和验证快照；只用于追溯，不据旧“待办”开启工作 |
 | archive/2026-10-21-steer-*.md | M0.5 原实施计划、交付证据及固定版本 Codex 对照；现行规则仍在主题契约，历史比较不覆盖后续已实施决定 |
@@ -43,7 +48,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | archive/conversation-experience/ | 已结束体验切片的整包设计及固定版本CLI研究；未采纳推荐仍保留为历史候选 |
 | assets/model-service/ | 有日期边界的早期菜单渲染样本；README明确其历史用途，不代表当前界面 |
 
-通常从[STATUS](STATUS.md)确认有无活动切片，再查相关契约与能力。日常配置和验收从[操作流程](model-service-testing.md)进入；历史方案、固定外部源码证据与阶段结果统一由[Archive](archive/README.md)路由。文档归档不扩大验收范围，不把未采纳建议变为决定。
+通常从[STATUS](STATUS.md)确认有无活动切片，再查相关契约与能力。日常配置和验收从[操作流程](guides/model-service-testing.md)进入，会话目录操作见[会话检查](guides/conversation-testing.md)，排障见[日志使用](guides/LOGGING.md)；历史方案、固定外部源码证据与阶段结果统一由[Archive](archive/README.md)路由。文档归档不扩大验收范围，不把未采纳建议变为决定。
 
 工程外层另有独立管理的UI改造任务，其本地入口和阶段状态保持原管理边界；本次会话体验验收不代为关闭该任务。fixture、运行时prompt和本地临时导出仍按各自职责使用，不提升为项目指令。共用工作流唯一所有者为AgentLab根目录WORKFLOW，本目录同名文件仅为迁移入口。
 

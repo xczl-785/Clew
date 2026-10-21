@@ -1,8 +1,8 @@
 # 模型服务管理：目标方案
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文保留2026-10-08/09已接受方案的设计来源；对应管理实现已完成，后续思考与选择/配置分离已演进，本文不再承担实施计划或当前规则职责。2026-10-08用户授权独立subagent实施、主Agent轻量复核。以下“首轮关闭思考”“完整表单”等描述当时基线；当前规则归[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)与[界面契约](../../INTERFACE_CONTRACT.md)，剩余项只见[STATUS](../../STATUS.md)，阶段证据见[归档](../2026-10-10-model-access-closure.md)。
+本文保留2026-10-08/09已接受方案的设计来源；对应管理实现已完成，后续思考与选择/配置分离已演进，本文不再承担实施计划或当前规则职责。2026-10-08用户授权独立subagent实施、主Agent轻量复核。以下“首轮关闭思考”“完整表单”等描述当时基线；当前规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)与[界面契约](../../contracts/INTERFACE_CONTRACT.md)，剩余项只见[STATUS](../../STATUS.md)，阶段证据见[归档](../2026-10-10-model-access-closure.md)。
 
 用户明确开发状态不需要兼容旧逻辑，数据可重建；旧provider/model/env-file与导入不保留。2026-10-09进一步澄清：取消旧入口兼容不等于取消厂商专项，目标是SDK专项与自定义服务在新管理体系内共存。SDK适配能力通过统一新入口恢复，不复活原CLI或两套模型库；当前已保存的自定义配置和凭据保留。基线对照中的旧实现只用于定位处置，不构成兼容义务。
 

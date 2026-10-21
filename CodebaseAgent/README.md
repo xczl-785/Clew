@@ -14,7 +14,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 - Agent 或自动化工具准备工作：先遵守 [AGENTS.md](AGENTS.md)，由它按任务路由所需文档。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
-- 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/LOGGING.md)。
+- 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
 - 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
 
@@ -32,18 +32,15 @@ CodebaseAgent/
 │  ├─ MISSION.md
 │  ├─ STATUS.md
 │  ├─ WORKFLOW.md
-│  ├─ BEHAVIOR_CONTRACT.md
-│  ├─ TURN_CONTROL_CONTRACT.md
-│  ├─ PERSISTENCE_CONTRACT.md
-│  ├─ REPOSITORY_CONTRACT.md
-│  ├─ MODEL_SERVICE_CONTRACT.md
-│  ├─ INTERFACE_CONTRACT.md
-│  ├─ ARCHITECTURE.md
 │  ├─ PRACTICE_PLAN.md
-│  ├─ model-service-testing.md # 当前接入操作与人工测试
+│  ├─ contracts/            # 行为契约总入口与领域规则
+│  ├─ architecture/         # 系统总览与模型/交互详细设计
+│  ├─ guides/               # 接入、人工验收与日志排障
 │  ├─ capabilities/         # 已实现能力及回归证据
 │  ├─ archive/              # 阶段总结、已结束方案/调研与验证快照
+│  ├─ assets/               # 辅助图片及用途说明
 │  └─ CODEX_RELATIONSHIP.md
+├─ crates/responses-protocol/ # 独立 Responses 流校验库
 ├─ src/
 │  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
@@ -115,14 +112,14 @@ Custom分类的`custom`入口新增自定义接入，已有项显示用户名称
 $env:DEEPSEEK_API_KEY='你的本地密钥'
 ```
 
-托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；普通API/Custom的Responses仍关闭思考；ChatGPT账号(SIWC)可按账号实际目录使用思考模型、代码工具及持久恢复，复用本地摘要。`/configure`中的OpenAI API SDK使用普通API key、Responses和已有genai Rust SDK，支持代码工具及本地会话恢复；它不使用ChatGPT订阅登录。ChatGPT订阅登录由独立的`ChatGPT账号(SIWC)`入口提供，操作与验证见[SIWC人工测试](docs/model-service-testing.md#chatgpt账号siwc接入)。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
+托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；普通API/Custom的Responses仍关闭思考；ChatGPT账号(SIWC)可按账号实际目录使用思考模型、代码工具及持久恢复，复用本地摘要。`/configure`中的OpenAI API SDK使用普通API key、Responses和工程维护的HTTP/SSE适配器，支持代码工具及本地会话恢复；它不使用ChatGPT订阅登录。ChatGPT订阅登录由独立的`ChatGPT账号(SIWC)`入口提供，操作与验证见[SIWC人工测试](docs/guides/model-service-testing.md#chatgpt账号siwc接入)。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata
 cargo run -- ask --profile strata --repo D:\path\to\repository "请读取代码并说明程序入口"
 ```
 
-模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一运行快照。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整接入、测试及来回切换步骤见[人工测试流程](docs/model-service-testing.md)。
+模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一运行快照。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整接入、测试及来回切换步骤见[人工测试流程](docs/guides/model-service-testing.md)。
 
 托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项配置已变化时重新选择并Enter应用，不增加二次确认；缺少凭据会显示原因。重启优先显式profile/启动默认，二者未设时恢复最后成功工作模型；显式`tui`入口使用`--profile`重启选择。
 
@@ -159,7 +156,7 @@ cargo run -- config restore
 
 `parallel_limit`是批次并行上限，默认2，改成1即串行；`execution_capacity`包含取消后尚未退出的旧工作，省略时为`max(2, parallel_limit)`。两者必须为正整数，执行容量不能小于批次上限。调度参数只在启动生效，托管TUI切换继续共享实际执行容量。坏配置和读取错误在托管界面提供修复，非交互CLI明确失败。
 
-服务/profile的map key是稳定标识，可选`display_name`用于改展示名。服务`backend`可选`custom`（省略时的值）、`deepseek_sdk`、`mimo_api_sdk`或`mimo_token_plan_sdk`。认证可选`none`、`bearer_env`（`variable`）或`local_credential`（`reference`）；SDK要求密钥来源。Windows本机凭据保存在Credential Manager，配置只含引用；其他平台当前使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则见[模型服务契约](docs/MODEL_SERVICE_CONTRACT.md)。
+服务/profile的map key是稳定标识，可选`display_name`用于改展示名。服务`backend`可选`custom`（省略时的值）、`deepseek_sdk`、`mimo_api_sdk`或`mimo_token_plan_sdk`。认证可选`none`、`bearer_env`（`variable`）或`local_credential`（`reference`）；SDK要求密钥来源。Windows本机凭据保存在Credential Manager，配置只含引用；其他平台当前使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。
 
 每个profile使用自身容量。需要快速验收自动压缩时，显式打开调试profile（只向下收紧，不扩大模型窗口）：
 
@@ -205,4 +202,4 @@ TUI 操作：
 
 ## 边界与进一步阅读
 
-Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。列表与文件发现支持有界分页。工具始终限于绑定仓库，不修改目标仓库、不执行 Shell 或编译测试。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；产品化客户端和 Subagent 不在当前范围。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/BEHAVIOR_CONTRACT.md)。
+Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。列表与文件发现支持有界分页。工具始终限于绑定仓库，不修改目标仓库、不执行 Shell 或编译测试。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；产品化客户端和 Subagent 不在当前范围。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/contracts/BEHAVIOR_CONTRACT.md)。

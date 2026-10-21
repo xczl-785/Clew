@@ -1,6 +1,6 @@
 # M0.5 原实施计划与输入展示收口方案
 
-本记录从 PRACTICE_PLAN 迁出，保留实施前的行为切片、代码基线、取舍和验收设计，仅用于追溯。对应实现已交付，取消后的逐条重提随后被合并重提替代；不得把原文中的建议、待办或旧快捷键当成当前规则。现行行为见 [界面契约](../INTERFACE_CONTRACT.md)与 [Turn 控制契约](../TURN_CONTROL_CONTRACT.md)，交付证据见 [交付记录](2026-10-21-steer-delivery-and-experience.md)及 [Codex 对照](2026-10-21-steer-codex-comparison.md)。
+本记录从 PRACTICE_PLAN 迁出，保留实施前的行为切片、代码基线、取舍和验收设计，仅用于追溯。对应实现已交付，取消后的逐条重提随后被合并重提替代；不得把原文中的建议、待办或旧快捷键当成当前规则。现行行为见 [界面契约](../contracts/INTERFACE_CONTRACT.md)与 [Turn 控制契约](../contracts/TURN_CONTROL_CONTRACT.md)，交付证据见 [交付记录](2026-10-21-steer-delivery-and-experience.md)及 [Codex 对照](2026-10-21-steer-codex-comparison.md)。
 
 ### M0.5 行为主线与切片
 
@@ -55,9 +55,9 @@
 
 ## M0.5 输入交付与展示收口方案
 
-本节保留已接受方案与设计时的对照依据；实现及体验交付见[归档](../archive/2026-10-21-steer-delivery-and-experience.md)，理解复核与下一动作以 STATUS 为准，不从下文基线缺口推断当前仍未实现。
+本节保留已接受方案与设计时的对照依据；实现及体验交付见[归档](2026-10-21-steer-delivery-and-experience.md)，理解复核与下一动作以 STATUS 为准，不从下文基线缺口推断当前仍未实现。
 
-后续决定：用户于收尾对照后明确要求取消后普通 Steer 改为合并重提；下表“保留原身份逐条重提”为当时取舍，已被新决定替代。现行行为见 [INTERFACE_CONTRACT](../INTERFACE_CONTRACT.md)，实施结果见 STATUS，不据旧取舍阻止本次修改。
+后续决定：用户于收尾对照后明确要求取消后普通 Steer 改为合并重提；下表“保留原身份逐条重提”为当时取舍，已被新决定替代。现行行为见 [INTERFACE_CONTRACT](../contracts/INTERFACE_CONTRACT.md)，实施结果见 STATUS，不据旧取舍阻止本次修改。
 
 本节由首次空闲提交短暂出现在“待确认”区的体验反馈触发。目标是让输入意图、执行阶段、记录确认和显示位置各有明确责任，同时收口 Steer 在历史中的顺序。方案已获用户确认，按以下两个纵向切片实施；已确认行为归入对应契约。当前动作由 STATUS 管理。
 

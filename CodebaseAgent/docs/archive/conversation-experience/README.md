@@ -1,6 +1,6 @@
 # 对话区域体验专题
 
-本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
+本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../contracts/INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
 
 本专题用于持续梳理 CodebaseAgent 对话区域的使用体验：保存背景、目标、候选交互、取舍与确认结果，让后续讨论不依赖旧聊天。它是探索与提案，不是已批准的实现规格。
 
@@ -10,7 +10,7 @@
 
 目标是让用户在等待时知道 Agent 正在做什么，在任务结束后容易阅读结论，在需要时能追溯执行过程。颜色、节点、流式文字和折叠都是实现这一目标的候选手段。
 
-项目已有 TUI、工具运行观察与对话显示模型，因此本专题讨论的是现有对话区域的体验演进。已有能力查[cli-views](../../capabilities/cli-views.md)，生产可见行为仍以[界面契约](../../INTERFACE_CONTRACT.md)为准。
+项目已有 TUI、工具运行观察与对话显示模型，因此本专题讨论的是现有对话区域的体验演进。已有能力查[cli-views](../../capabilities/cli-views.md)，生产可见行为仍以[界面契约](../../contracts/INTERFACE_CONTRACT.md)为准。
 
 ## 已确认的范围和工作边界
 

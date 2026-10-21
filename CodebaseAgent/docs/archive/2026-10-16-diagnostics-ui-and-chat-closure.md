@@ -11,7 +11,7 @@
 
 后三次全库执行均无失败；7 项忽略不宣称通过。真实探针仅验证关闭思考的 DeepSeek Flash 和 MiMo Flash Token Plan 接受工具意图，未执行工具；MiMo 默认思考额外探针超出 120 秒预算，未得验证结论。
 
-日志行为归[日志契约](../LOGGING_CONTRACT.md)，界面归[界面契约](../INTERFACE_CONTRACT.md)，协议归[模型契约](../MODEL_SERVICE_CONTRACT.md)。原日志候选设计见[已完成计划](logging-implementation-plan.md)，不得用候选参数覆盖正式契约。
+日志行为归[日志契约](../contracts/LOGGING_CONTRACT.md)，界面归[界面契约](../contracts/INTERFACE_CONTRACT.md)，协议归[模型契约](../contracts/MODEL_SERVICE_CONTRACT.md)。原日志候选设计见[已完成计划](logging-implementation-plan.md)，不得用候选参数覆盖正式契约。
 
 下述 target/ 路径是当时本地未跟踪输出，可能被清理，不是仓库携带的可移植证据；可复跑测试入口由能力文档维护。
 

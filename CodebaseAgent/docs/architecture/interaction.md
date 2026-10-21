@@ -1,0 +1,31 @@
+# Interaction architecture
+
+本文说明 CLI/TUI 与应用组合入口如何投影运行事实、管理输入和终端资源；不拥有模型循环或持久事实。整体依赖见[架构总览](ARCHITECTURE.md)，用户行为见[界面契约](../contracts/INTERFACE_CONTRACT.md)，事件生产规则见[观测契约](../contracts/OBSERVABILITY_CONTRACT.md)。模型管理页面与配置事务的协作另见[模型接入架构](model-access.md)。
+
+## Client inputs and application ownership
+
+`tui/pending_inputs.rs` 拥有客户端输入身份、待确认/拒绝副本、有限重试预算与普通 Queue；这些副本不等于持久对话。`tui/steering.rs` 将准入拒绝映射为保留或后续提交，并按记录回执更新展示；助手提交与预览槽分离。`tui.rs::run_loop` 继续拥有唯一 Agent future，仅在旧 future 返回并处理已到回执后串行启动下一项，运行中通过独立输入句柄提交。客户端不直接改 History，也不复制模型循环。正常托管入口已接入该协调；当前活动工作仍以 STATUS 为准。
+
+界面反馈按操作所有者组织：会话弹窗持有会话操作失败与确认提示，模型/配置管理页面投影配置问题，输入区域持有发送与命令错误；应用组合根跨界面重建传递的结果也按这些归属处理。运行事实仍只有 RunActivity 投影，不借通用 status 字符串或文案前缀控制显隐、颜色。左下角通用状态文本移除，成功操作优先由实际界面状态表达；不引入全局通知队列，也不以日志作为界面反馈的来源。
+
+`ConversationCatalog`拥有会话列表的自定义标题，单独保存在应用数据目录的`<thread-id>.title.json`中，不写入Thread事件或Provider消息。TUI只管理编辑草稿与候选路径；保存成功后重新投影列表，沿用原JSONL修改时间排序。标题写入采用同目录临时文件、sync和原子替换；独立的元数据锁串行化改名与删除，不占用当前对话的Thread锁。删除先确认事实文件删除成功，再清理标题，清理失败单独回报，不能将已经删除的会话当作仍存在。锁文件保留供后续进程协调，不作为会话条目。
+
+`TerminalHost`由托管组合入口持有，覆盖空白页和Agent页的整个交互循环；会话切换释放Agent/store，不重复创建终端，真正退出时统一恢复终端状态。
+
+## Terminal, delivery and conversation projection
+
+`main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。托管应用在外层循环持有唯一`tui::TerminalHost`，空白页和Agent页借用同一终端及差分缓冲；首条提交、模型/会话切换不退出备用屏幕。Agent/store仍按会话操作释放，不与终端寿命绑定。正常退出和错误返回统一恢复终端，Drop为未正常收尾提供兜底。
+
+实际终端绘制统一经过 tui.rs::draw_terminal 与 tui/cursor_backend.rs：绘制前隐藏光标，绘制作用域内暂存显示请求，后端定位成功才显示；错误或退出清理取消暂存。此适配修正依赖的显示/定位顺序，输入框和弹窗仍通过 Frame 声明编辑位置，不让业务状态行自行管理宿主光标。
+
+客户端输入交付由 TUI 协调：按输入意图、启动承诺和真实执行状态选择 start、Steer 或 Queue；`TurnInputHandle` 仍只负责严格准入。输入副本和显示身份用于关联记录回执，初始消息可在对话区提前显示为未确认，只有 Agent 的记录回执才能确认交付。启动期后续输入排队，不能用句柄暂时无活动 Turn 推断应再启动一轮。取消收尾先消费最终回执，`PendingInputs` 将剩余多个普通 Steer 合成一个带新身份及本地来源身份关联的提交，单条保留身份；`steering` 负责旧执行结束后串行启动该提交。来源关联随待确认副本完成或恢复而清理，不扩充核心输入或持久格式，Queue 仍独立。此协调不建立第二份 History，也不让界面接管运行时调度。
+
+`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态，以及唯一的逻辑 ActivityGroup 存储；对话活动条目只引用组的显示段，用户补充和已提交回答形成分段边界。同组各段共享折叠和终态，组变更使相关段的布局缓存失效。节点持有稳定身份和段归属，删除重试预览不移动其他节点的身份，迟到工具结果仍更新原节点。Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui.rs`拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。键盘和鼠标以同一节点身份改变显示状态。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
+
+## Process messages and elapsed time
+
+过程回复由模型适配层按正文与 phase 区分，`history::AssistantState` 统一提供有稳定身份的展示投影；Agent 在提交成功后发布 `AssistantProcessMessageCommitted`，Thread 恢复投影生成对应 `AssistantProcessMessage`。TUI 将其作为工作组中的 Markdown 节点，与工具共享组级折叠及阅读锚点，最终回答仍是独立记录。过程消息不另建业务生命周期、不复制 History，也不通过 Trace 携带正文。
+
+过程流式复用 Responses Session 的解析状态和独立 ModelContentObserver，明确 commentary 与最终正文候选分别投影；适配器提供消息身份，Agent 加执行尝试作用域，TUI 更新预览并消费提交回执原位确认。快照可合并，生命周期事实保持有序；工具到达不能撤回已明确的 commentary。单条供应商消息完成不能代替整次响应接受与持久提交，预览/Audit 不是 Thread 事实。Chat 无明确 phase 时保持完整响应后的既有过程投影。
+
+执行耗时由 Agent 的 Turn 生命周期计量，成功终态持有可选时长并经实时/恢复投影交给 TUI；显示层只负责将时长附到本 Turn 最后一条最终回答及中文格式化。它不进入模型正文或 History，也不由终端刷新频率、文件修改时间或单个模型请求的耗时推算。

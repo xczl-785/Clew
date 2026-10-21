@@ -1,8 +1,8 @@
 # SIWC 正式接入方案：连接、使用与恢复
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本提案选择已进入生产接入实现；当前行为与交付证据归[SIWC服务契约](../../MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)和[STATUS](../../STATUS.md)，下文的分步安排不是新的审批队列。
+本提案选择已进入生产接入实现；当前行为与交付证据归[SIWC服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)和[STATUS](../../STATUS.md)，下文的分步安排不是新的审批队列。
 
 本文是 2026-10-14 的接入提案，回答“接入后怎么用、哪些地方不兼容、如何分步实现”。用户已认可空闲时断开、本地输出预留，并要求按其日常思考模型继续推进；首版纳入必要的Responses思考续接。下面尚未验收的行为与结构不自动成为生产能力；启停与开放决定只看 [STATUS](../../STATUS.md)，实施遵守 [WORKFLOW](../../../../WORKFLOW.md)。
 

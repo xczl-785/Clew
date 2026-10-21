@@ -1,6 +1,6 @@
 # CLI 活动过程展示比较：折叠、摘要与详细记录
 
-本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
+本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../contracts/INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
 
 日期：2026-10-15。用途：为 CodebaseAgent 对话体验讨论提供外部事实，不是实施方案或已接受设计。追加引导不在本轮范围。
 

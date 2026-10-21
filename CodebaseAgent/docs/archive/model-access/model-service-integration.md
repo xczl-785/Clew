@@ -1,8 +1,8 @@
 # 可配置模型服务：目标架构与工作量评估
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文为2026-10-07接入评估的历史来源，方案选择及对应实施已结束，仅供追溯。后续管理、思考与交互已演进；旧DeepSeek包装与兼容参数按用户要求退役。当前规则见[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)，操作见[人工流程](../../model-service-testing.md)，剩余项见[STATUS](../../STATUS.md)，验收见[归档](../2026-10-10-model-access-closure.md)。
+本文为2026-10-07接入评估的历史来源，方案选择及对应实施已结束，仅供追溯。后续管理、思考与交互已演进；旧DeepSeek包装与兼容参数按用户要求退役。当前规则见[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)，操作见[人工流程](../../guides/model-service-testing.md)，剩余项见[STATUS](../../STATUS.md)，验收见[归档](../2026-10-10-model-access-closure.md)。
 
 当时的交付顺序为Chat接入→模型选择体验→Responses，以下“当前”“保留兼容”及工时均描述该评估基线，不是新任务或兼容门禁。依据：2026-10-07源码、锁定genai 0.6.5、用户提供的Strata接入文档及本地健康检查。本主题独立于interaction-redesign。
 

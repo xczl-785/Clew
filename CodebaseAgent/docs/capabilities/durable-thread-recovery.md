@@ -22,7 +22,8 @@
   - `DTR-001`、`DTR-003`、`DTR-006`、`DTR-010`：事实日志、恢复投影、修复或 checkpoint 变化。
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
-- **last_verified**: 2026-09-29（并行取消/内存丢失/有序前缀失败专项及既有恢复回归）
+  - `DTR-011`、`DTR-012`：取消终态、逐消息提交及旧事件兼容变化。
+- **verification**: 2026-09-29 为并行取消/内存丢失/有序前缀失败专项记录；2026-10-20 逐消息提交证据见 DTR-012，后续全库范围见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。本次文档整理未重跑测试。
 
 ## Entries
 
@@ -37,15 +38,6 @@
 
 ## Current Rules
 
-### DTR-011: Explicit message commits survive unfinished Turns
-
-新增带输入身份的用户记录与独立 committed 助手消息；新消息完成事实不依赖 TurnCompleted，后续取消、失败或 Interrupted 保留它。旧候选回答不因新事件存在而自动提升为已交付。新实现读取旧日志，旧二进制识别新事件不在保证范围内。
-
-**Evidence**:
-- implementation: `src/thread_store.rs` — `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`, `replay_turn`, `project_display_history`
-- tests: `tests/steer_recovery.rs`、`tests/steer_runtime_edges.rs`；原 `tests/m3_1_thread_recovery.rs`、`tests/m3_2_crash_recovery.rs`、`tests/recovery_tool_display.rs` 保持兼容验证。
-- 验证范围：2026-10-20，逐消息提交与旧日志恢复；不包含客户端断线恢复或跨重启自动执行。
-
 ### DTR-001: Durable facts and runtime History are separate
 
 Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 Session 从已提交事实重建自己的 `InMemoryHistory`。日志不序列化 `ModelRequest`、TraceRecord、Session 对象或运行资源。
@@ -57,7 +49,7 @@ Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 
 
 ### DTR-002: Persistence precedes externally meaningful progress
 
-TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History。可 Steer 入口使用带身份的 `UserMessageSubmitted` 与独立 `AssistantMessageCommitted`，完整助手消息可先提交而 Turn 继续；旧入口保留 `UserMessage`/`AssistantMessage` 与终态解释。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。逐消息事实与旧事件兼容边界以[持久契约](../PERSISTENCE_CONTRACT.md)为准。
+TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch 和 FunctionCallOutput 先持久化、再应用到运行态 History。可 Steer 入口使用带身份的 `UserMessageSubmitted` 与独立 `AssistantMessageCommitted`，完整助手消息可先提交而 Turn 继续；旧入口保留 `UserMessage`/`AssistantMessage` 与终态解释。每条 JSONL 追加都会 flush 并同步数据。任一追加或同步失败都会毒化当前 Session，后续 Turn 必须通过重新打开 Thread 恢复，不能沿用可能与持久事实分歧的运行态。逐消息事实与旧事件兼容边界以[持久契约](../contracts/PERSISTENCE_CONTRACT.md)为准。
 
 **Evidence**:
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
@@ -66,11 +58,9 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 ### DTR-003: Completed, failed, and interrupted Turns have distinct projections
 
-`TurnCompleted` 与 `TurnFailed` 都提交该 Turn 之前已持久化的 History 事实。没有终态的旧 Turn 会追加 `Interrupted`；其中真实 User、Call 和 Output 继续进入 History，未提交 AssistantMessage 只保留在审计日志中。恢复不会把受控失败误判为中断。
+终态区分成功、受控失败、取消和中断：没有终态的旧 Turn 恢复时追加 `Interrupted`，受控失败不误判为中断。此前持久化的 User、Call 和 Output 继续投影；助手消息按事件种类解释：旧 `AssistantMessage` 是待终态确认的候选，缺少提交条件时只留审计记录；新 `AssistantMessageCommitted` 自身已经完成提交，后续取消、失败或中断不撤回。不能从缺少 `TurnCompleted` 推断所有助手消息均未交付。逐消息证据见 DTR-012，规范归[持久契约](../contracts/PERSISTENCE_CONTRACT.md)。
 
-以上未提交助手消息的限制指旧 `AssistantMessage`；新的 `AssistantMessageCommitted` 已是独立提交事实，后续取消、失败或中断不能撤回。证据与兼容规则由[持久契约](../PERSISTENCE_CONTRACT.md)和 [AR-016](agent-runtime.md#ar-016-explicit-running-input-and-per-message-completion)路由，不从缺少 TurnCompleted 推断所有助手消息均未交付。
-
-成功 `TurnCompleted` 的可选 `elapsed_ms` 作为终态元数据恢复，缺失与零值分开处理，旧记录不补造耗时，也不改变模型正文和 History。证据：`tests/turn_elapsed.rs::successful_turn_persists_elapsed_metadata_without_changing_answer`；界面归属见 `cli-views` 的 CV-009。
+成功 `TurnCompleted` 的可选 `elapsed_ms` 作为终态元数据恢复，缺失与零值分开处理，旧记录不补造耗时，也不改变模型正文和 History。证据：`tests/turn_elapsed.rs::successful_turn_persists_elapsed_metadata_without_changing_answer`；界面归属见 [tui-conversation](tui-conversation.md) 的 CV-009。
 
 **Evidence**:
 - implementation: `src/thread_store/projection.rs` — `restore_history`
@@ -131,7 +121,7 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 checkpoint 可以在 Turn 外显式追加，也可以在活跃 Turn 的工具 Output 已持久化、下一 Step 尚未采样时自动追加。摘要不得为空，`compacted_through_sequence` 必须恰好指向 checkpoint 的前一条记录。自动路径先持久化 checkpoint、再替换 Agent 运行态 History；恢复先校验完整前缀，再用最近 checkpoint 的 `CompactionSummary` 加后续事实重建 History。此前 User、Assistant、Call 和 Output 仍留在 JSONL 中可审计。
 
-Responses新上下文摘要通过`compact_new_model_context`提交显式`model_context=new_context`；字段缺失的旧checkpoint保持原语义，不能用它覆盖Responses状态。准入和恢复边界由[持久恢复契约](../PERSISTENCE_CONTRACT.md)拥有；回归见`tests/responses_state.rs::local_summary_explicitly_starts_new_context_and_continues_the_same_turn`及`src/model/siwc/tests.rs`的真实HTTP摘要/失败/取消场景。
+Responses新上下文摘要通过`compact_new_model_context`提交显式`model_context=new_context`；字段缺失的旧checkpoint保持原语义，不能用它覆盖Responses状态。准入和恢复边界由[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md)拥有；回归见`tests/responses_state.rs::local_summary_explicitly_starts_new_context_and_continues_the_same_turn`及`src/model/siwc/tests.rs`的真实HTTP摘要/失败/取消场景。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::compact`; `src/thread_store/projection.rs` — `ensure_valid_checkpoint`, `restore_history`
@@ -145,11 +135,22 @@ Responses新上下文摘要通过`compact_new_model_context`提交显式`model_c
 - implementation: `src/thread_store.rs`, `src/thread_store/projection.rs`
 - tests: `tests/turn_cancellation.rs` — `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
+### DTR-012: Explicit message commits survive unfinished Turns
+
+新增带输入身份的用户记录与独立 committed 助手消息；新消息完成事实不依赖 TurnCompleted，后续取消、失败或 Interrupted 保留它。旧候选回答不因新事件存在而自动提升为已交付。新实现读取旧日志，旧二进制识别新事件不在保证范围内。
+
+**Evidence**:
+- implementation: `src/thread_store.rs` — `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`, `replay_turn`, `project_display_history`
+- tests: `tests/steer_recovery.rs`、`tests/steer_runtime_edges.rs`；原 `tests/m3_1_thread_recovery.rs`、`tests/m3_2_crash_recovery.rs`、`tests/recovery_tool_display.rs` 保持兼容验证。
+- 验证范围：2026-10-20，逐消息提交与旧日志恢复；不包含客户端断线恢复或跨重启自动执行。
+
+
 ## Impact Surface
 
 | Change area | Recheck |
 | --- | --- |
-| Agent 提交顺序 | `DTR-002` |
+| Agent 提交顺序与逐消息完成 | `DTR-002`, `DTR-012` |
+| 取消终态与恢复 | `DTR-011`, `DTR-003` |
 | History 与终态投影 | `DTR-001`, `DTR-003` |
 | Repository Binding 与状态文件位置 | `DTR-004`; [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-003` |
 | 日志校验与崩溃修复 | `DTR-005`, `DTR-006` |

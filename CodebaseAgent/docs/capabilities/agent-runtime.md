@@ -25,7 +25,8 @@
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
-- **last_verified**: 2026-09-29（并行调度、恢复、观察面及离线回归；Windows 符号链接权限用例未运行）
+  - `AR-014`、`AR-016`：取消后 worker、运行中输入、回执与逐消息完成。
+- **verification**: 2026-09-29 是并行调度与恢复专项的既有记录，不覆盖后来新增全部能力；M0.5 的全库及定向执行范围见 [交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)和 [TUI 验证边界](tui-conversation.md#verification-limits-and-history)。文档整理不构成重验。
 
 ## Entries
 
@@ -38,16 +39,6 @@
 | `Agent::with_thread_store` | 新 Session 绑定已有或新建的持久 Thread | `src/agent/mod.rs` — `Agent::with_thread_store` | 注入重建 History，并校验 Thread 与 Repository Binding |
 
 ## Current Rules
-
-### AR-016: Explicit running input and per-message completion
-
-显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。正常 TUI 已接入该入口，Queue 与客户端回执协调由 [cli-views](cli-views.md)拥有，单次 ask/trace 保持各自入口语义。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
-
-**Evidence**:
-- implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
-- tests: `tests/turn_steering.rs`（工具 gate、目标拒绝、去重、极晚记录、重试快照与压缩交界）；`tests/steer_runtime_edges.rs`（回答后续跑、取消与失败）
-- test: `agent::tests::steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop`（输入/回答/终态提交失败）
-- 验证范围：库入口与 TUI 集成证据见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)；客户端后续合并重提的 26 项定向测试不冒充运行时全库重验。
 
 ### AR-001: Agent owns the loop
 
@@ -150,7 +141,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 
 ### AR-013: Inline automatic compaction is bounded and durable
 
-模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多接受一个 Compactor 候选；候选摘要必须非空、确实缩减请求并通过硬上限。`sample_compactor` 复用显式请求计时和重试配置，但为本次压缩独立启动期限，只对结构化且可重试的模型错误再次尝试；`ModelCompactor` 不自行重试。候选返回即退出请求重试边界，校验或提交失败不会重发。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。最终请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。具体尝试和取消规则由 [Turn 控制契约](../TURN_CONTROL_CONTRACT.md#compaction-request-retry)拥有。
+模型返回工具调用后，现有 loop 本身表达还需要下一 Step。若下一次完整请求达到显式阈值，Agent 每个容量检查点最多接受一个 Compactor 候选；候选摘要必须非空、确实缩减请求并通过硬上限。`sample_compactor` 复用显式请求计时和重试配置，但为本次压缩独立启动期限，只对结构化且可重试的模型错误再次尝试；`ModelCompactor` 不自行重试。候选返回即退出请求重试边界，校验或提交失败不会重发。Agent 先将 checkpoint 持久化，再替换运行态 History，并在原 Turn 中继续采样。最终请求失败、无有效缩减或缩减后仍超限分别稳定终止；无效候选不写 checkpoint。活跃 Turn checkpoint 后崩溃时，恢复从 replacement history 开始，只修复 checkpoint 后的未完成事实。具体尝试和取消规则由 [Turn 控制契约](../contracts/TURN_CONTROL_CONTRACT.md#compaction-request-retry)拥有。
 
 低敏感 Trace 记录压缩开始、重试安排／开始、一次等待阈值、成功或稳定失败原因；总期限超时使用 `RequestDeadlineExceeded`，与取消区分。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文与模型诊断不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
 
@@ -185,11 +176,23 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 - implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/main.rs` — production composition and Trace projection
 - tests: `tests/model_retry.rs` — 请求一致性、分类、期限、取消与策略校验；`src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`
 
+### AR-016: Explicit running input and per-message completion
+
+显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。正常 TUI 已接入该入口，Queue 与客户端回执协调由 [tui-conversation](tui-conversation.md)拥有，单次 ask/trace 保持各自入口语义。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
+
+**Evidence**:
+- implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
+- tests: `tests/turn_steering.rs`（工具 gate、目标拒绝、去重、极晚记录、重试快照与压缩交界）；`tests/steer_runtime_edges.rs`（回答后续跑、取消与失败）
+- test: `agent::tests::steer_submission_and_answer_receipts_follow_durable_commit_and_fail_stop`（输入/回答/终态提交失败）
+- 验证范围：库入口与 TUI 集成证据见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)；客户端后续合并重提的 26 项定向测试不冒充运行时全库重验。
+
+
 ## Impact Surface
 
 | Change area | Recheck |
 | --- | --- |
-| Agent 循环与模型输出 | `AR-001`, `AR-003` |
+| Agent 循环与模型输出 | `AR-001`, `AR-003`, `AR-016` |
+| 取消、运行中输入与逐消息提交 | `AR-014`, `AR-016`；durable-thread-recovery DTR-011/012；tui-conversation CV-011 |
 | ModelRequest 上下文与 History | `AR-002`, `AR-010` |
 | 上下文容量与自动压缩 | `AR-011`, `AR-013` |
 | 工具批次与持续执行 | `AR-004`, `AR-008`, `AR-009` |
@@ -214,4 +217,4 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
 | CLI composition root | 组装 Model、ToolRegistry、上下文门禁和 SessionIdentity | `src/main.rs` — `run`, `CliArguments::parse` |
-| 本地观测 TUI | 实时消费低敏感 Trace 和按需工具详情，不反向控制 Turn | `src/tui.rs` — `ChannelObserver`, `run_loop`, `TuiState::observe` |
+| 本地观测 TUI | 消费 Trace 和工具详情；输入/取消经独立控制入口提交，观察者不反向控制 Turn | `src/tui.rs` — `ChannelObserver`, `run_loop`, `TuiState::observe` |

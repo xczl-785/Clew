@@ -77,7 +77,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 
 **Evidence**:
 - implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::read_text`
-- contract: `docs/REPOSITORY_CONTRACT.md` — `Repository safety rules`
+- contract: `docs/contracts/REPOSITORY_CONTRACT.md` — `Repository safety rules`
 
 ## Impact Surface
 

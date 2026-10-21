@@ -9,7 +9,7 @@
 | Exit condition | 本轮实现和确定性验证完成，记录截止到提交前 |
 | Post-exit disposition | 保留历史记录；新证据写入对应当前事实来源，不续写本快照 |
 
-当前阶段、待验证项和下一动作以 [STATUS](../STATUS.md) 为准；行为以 [契约](../BEHAVIOR_CONTRACT.md) 为准。
+当前阶段、待验证项和下一动作以 [STATUS](../STATUS.md) 为准；行为以 [契约](../contracts/BEHAVIOR_CONTRACT.md) 为准。
 
 ## 事件与证据
 

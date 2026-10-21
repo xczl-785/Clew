@@ -14,11 +14,11 @@
 
 学习者已复核：候选返回后不再因校验或提交失败重发；提交前取消可丢弃候选，写入开始后先处理结果；持久化失败停止原 Session，重新打开按有效 checkpoint 或此前事实恢复，不自动重做旧请求，新 Turn 可触发新压缩。摘要语义纠错不在范围内。
 
-实现与测试已提交并推送为 `e4919df`。自动压缩专项 13 项、模型重试 10 项、取消 7 项及库单元 19 项通过；跳过已知 Windows 符号链接权限项后完整离线回归通过，格式和差异检查通过。未调用真实 Provider。自动 checkpoint 写入失败的直接注入已覆盖，部分 I/O 损坏仍属 Deferred。稳定规则与证据见 [压缩请求重试契约](../TURN_CONTROL_CONTRACT.md#compaction-request-retry)和 [AR-013](../capabilities/agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)。
+实现与测试已提交并推送为 `e4919df`。自动压缩专项 13 项、模型重试 10 项、取消 7 项及库单元 19 项通过；跳过已知 Windows 符号链接权限项后完整离线回归通过，格式和差异检查通过。未调用真实 Provider。自动 checkpoint 写入失败的直接注入已覆盖，部分 I/O 损坏仍属 Deferred。稳定规则与证据见 [压缩请求重试契约](../contracts/TURN_CONTROL_CONTRACT.md#compaction-request-retry)和 [AR-013](../capabilities/agent-runtime.md#ar-013-inline-automatic-compaction-is-bounded-and-durable)。
 
 ### Practice 0004-B：同一 Step 的模型请求重试
 
-Agent 对同一请求仅在速率限制或明确临时性的服务端／传输故障时重试，生产入口最多尝试 3 次，1 秒起始倍增退避，共享 300 秒总期限；取消阻止后续尝试，完整响应进入提交路径后不再重发。确定性专项测试及离线完整回归通过（跳过已知 Windows 符号链接权限项）。学习者明确免除手动测试；当前行为和证据见 [Turn 控制契约](../TURN_CONTROL_CONTRACT.md#model-request-retry)与 [agent-runtime](../capabilities/agent-runtime.md#ar-015-model-retry-stays-within-one-step-and-one-deadline)。
+Agent 对同一请求仅在速率限制或明确临时性的服务端／传输故障时重试，生产入口最多尝试 3 次，1 秒起始倍增退避，共享 300 秒总期限；取消阻止后续尝试，完整响应进入提交路径后不再重发。确定性专项测试及离线完整回归通过（跳过已知 Windows 符号链接权限项）。学习者明确免除手动测试；当前行为和证据见 [Turn 控制契约](../contracts/TURN_CONTROL_CONTRACT.md#model-request-retry)与 [agent-runtime](../capabilities/agent-runtime.md#ar-015-model-retry-stays-within-one-step-and-one-deadline)。
 
 ### Practice 0004-A：协作式取消与遗留工具管理
 

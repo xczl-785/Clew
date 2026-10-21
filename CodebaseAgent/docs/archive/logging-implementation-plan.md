@@ -1,6 +1,6 @@
 # 全体系日志渐进计划（历史）
 
-2026-10-16 L0–L5 已实现，traceback-only。以下保留选型与候选参数的原始语境，不是待办或当前运行规则。正式行为见[日志契约](../LOGGING_CONTRACT.md)，交付证据见[近期记录](2026-10-16-diagnostics-ui-and-chat-closure.md)，当前动作见[STATUS](../STATUS.md)。
+2026-10-16 L0–L5 已实现，traceback-only。以下保留选型与候选参数的原始语境，不是待办或当前运行规则。正式行为见[日志契约](../contracts/LOGGING_CONTRACT.md)，交付证据见[近期记录](2026-10-16-diagnostics-ui-and-chat-closure.md)，当前动作见[STATUS](../STATUS.md)。
 
 
 ### 目标与范围

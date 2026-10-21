@@ -1,6 +1,6 @@
 # SIWC 接入兼容性调查
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
 本文保存 2026-10-13 对 Sign in with ChatGPT（SIWC）的外部证据、CodebaseAgent 适配差异和架构建议，不是已接受的实现方案或当前能力说明。当前动作、方案选择及启动门禁只看 [STATUS](../../STATUS.md)。初次兼容性矩阵的源码基线为共享确认修正提交 `ef909d9`；后续OpenAI API接入的实际能力由源码、契约及能力文档拥有，不据下文旧基线判断其是否完成。没有进行真实登录、账号权限验证或模型调用。
 

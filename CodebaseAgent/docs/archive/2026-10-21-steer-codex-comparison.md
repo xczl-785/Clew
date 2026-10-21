@@ -42,7 +42,7 @@
 | `codex-rs/core/src/session/mod.rs`：`record_prepared_conversation_items`、`persist_rollout_items`、`record_user_prompt_and_emit_turn_item`（约 3639、4748、5256） | History、rollout 追加结果、item 事件与 materialization 的顺序 |
 | `codex-rs/tui/src/chatwidget.rs::on_committed_user_message`（约 1330） | client_id 关联及旧服务端内容比较回退 |
 
-本地责任映射、测试名称与证据见[交付记录](2026-10-21-steer-delivery-and-experience.md)及[架构](../ARCHITECTURE.md)。Codex 为源码静态对照，未运行其构建或测试；本地后续运行的 26 项定向测试不覆盖原交付全部小修限制。
+本地责任映射、测试名称与证据见[交付记录](2026-10-21-steer-delivery-and-experience.md)及[架构](../architecture/ARCHITECTURE.md)。Codex 为源码静态对照，未运行其构建或测试；本地后续运行的 26 项定向测试不覆盖原交付全部小修限制。
 
 ## 对后续 Subagent 的含义
 

@@ -1,6 +1,6 @@
 # 对话区域技术实现方案
 
-本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
+本包保留已结束的P1–P5与SDK流式切片的设计和调研来源（traceback-only）。阶段证据见[收束记录](../2026-10-16-conversation-and-model-closure.md)，当前行为见[界面契约](../../contracts/INTERFACE_CONTRACT.md)。未采纳推荐仍是历史候选，不因归档变为接受或已实现；后续启动只看[STATUS](../../STATUS.md)。
 
 本方案承接[已确认的交互方向](README.md)，用于安排实现和验证，不代表功能已经完成。分析基线：AgentLab HEAD 4d3601057ce1687df18ad6eb085cc02300967bd9，2026-10-15 当前磁盘源码；CodeGraph先用于定位，但部分索引行号漂移，以下结论以实际文件为准。调查时工作区仅有本专题及文档索引变更，前一线程的协议整理已进入当前基线。实施前仍需复核差异。
 
@@ -28,7 +28,7 @@
 
 ## 实施收敛说明
 
-以下是实施中收敛的细节；实际交付状态仍只见[STATUS](../../STATUS.md)，正式行为见[界面契约](../../INTERFACE_CONTRACT.md)。
+以下是实施中收敛的细节；实际交付状态仍只见[STATUS](../../STATUS.md)，正式行为见[界面契约](../../contracts/INTERFACE_CONTRACT.md)。
 
 - 活动焦点采用F6进入/退出，Esc保留原运行取消语义，F4继续模型选择。
 - 高频正文保留最新快照并按约33ms节流；事实队列检查与快照领取共用发送端锁，保证开始、撤回和终态边界先于对应正文消费。

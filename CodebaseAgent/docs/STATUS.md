@@ -1,6 +1,6 @@
 # Current Status
 
-本文拥有当前动作、开放决定和延期启动条件。稳定规则见[行为契约入口](BEHAVIOR_CONTRACT.md)，能力与证据见[Capability Index](capabilities/README.md)，历史见[Archive](archive/README.md)。
+本文拥有当前动作、开放决定和延期启动条件。稳定规则见[行为契约入口](contracts/BEHAVIOR_CONTRACT.md)，能力与证据见[Capability Index](capabilities/README.md)，历史见[Archive](archive/README.md)。
 
 ## Current
 
@@ -9,7 +9,7 @@
 | State | `M0.5 delivered; documentation governance complete` |
 | Active | 无活动实现切片；文档盘点与治理已完成，本轮不推进 Subagent 设计或实现 |
 | Recommended action | 结束本轮文档工作，等待用户安排新主题或反馈；用户稍后自行试用合并重提，不将试用设为文档收尾门禁 |
-| Truth sources | [界面契约](INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
+| Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
@@ -20,7 +20,7 @@ M0.5 原交付已获体验验收和理解确认；后续取消后普通 Steer �
 
 后续授权范围内的修改沿用“必要验证后直接提交推送，体验有问题再改”的节奏；不增加重复审核。共用流程见 [WORKFLOW](../../WORKFLOW.md)。
 
-本次文档治理覆盖 docs 的目录/入口/生命周期盘点及本地链接检查，重点修正 M0.5 计划残留、能力描述滞后和重复 Deferred。141 行原计划完整迁入归档；docs 与工程入口共 60 份 Markdown 的本地链接和标题锚点检查通过。历史研究只检查分类、入口和本地引用，不重新验证外部结论；独立 interaction-redesign 仅检查管理边界，内部过程和验收不由本轮改写。未修改运行代码或运行 Cargo。
+文档按契约、架构、操作指南、能力和历史分别维护；[文档入口](README.md)提供按任务选择的路径。M0.5 旧计划已完整归档；本轮进一步拆分混合职责并修复当前表述，历史研究仅检查分类、入口和本地引用，不重新验证外部结论。独立 interaction-redesign 不由本轮推进、改写或验收；其旧入链由根目录两个转址临时兼容。下一次获授权维护该独立目录时更新引用并删除转址，规则始终只在新目录维护。纯文档整理未运行 Cargo。
 
 ### Subagent 后续会话保留输入
 
@@ -75,7 +75,7 @@ M0.5 原交付已获体验验收和理解确认；后续取消后普通 Steer �
 
 ### 新增修改类工具时补齐活动界面（Deferred）
 
-用户确认此前对话体验功能通过，后续新增文件修改等工具时，需要同步补充工具活动的名称、状态、摘要和详情展示，按实际工具语义设计，例如修改内容或差异的回看；不把当前只读工具展示视为未来写入工具的完整方案。启动条件为新增相应工具的实际任务，本轮只记录，不提前实现。既有活动显示基线见[界面能力](capabilities/cli-views.md)。
+用户确认此前对话体验功能通过，后续新增文件修改等工具时，需要同步补充工具活动的名称、状态、摘要和详情展示，按实际工具语义设计，例如修改内容或差异的回看；不把当前只读工具展示视为未来写入工具的完整方案。启动条件为新增相应工具的实际任务，本轮只记录，不提前实现。既有活动显示基线见[界面能力](capabilities/tui-conversation.md)。
 
 ### 模型接入生命周期与配置流程再盘点（Deferred）
 

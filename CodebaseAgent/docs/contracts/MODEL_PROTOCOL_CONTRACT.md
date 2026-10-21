@@ -1,0 +1,61 @@
+# 模型协议与历史投影契约
+
+本文拥有生产请求编码、流式完整响应接受、思考策略与跨协议历史投影；服务配置、身份与目录资料见[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)，事实提交与恢复见[持久恢复契约](PERSISTENCE_CONTRACT.md)，用户呈现见[界面契约](INTERFACE_CONTRACT.md)。发送侧兼容不放宽接收侧原子接受。
+
+## OpenAI API 接入范围
+
+- OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；原始SSE的完整成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
+- OpenAI已核对的无思考精确模型`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数，其他ID显式发送`reasoning.effort=none`；未知模型标未确认，不保证接受该参数，拒绝后不隐式改为服务默认思考。普通API SDK的Responses思考仍须另行扩展；SIWC账号路径独立支持原生状态。输出预算作为`max_output_tokens`发送，不改变本地预留语义。
+
+## Chat思考控制与能力来源
+
+面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。
+
+- profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
+- SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。当前映射固定为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板、token预算、签名或加密状态；未知服务不猜能力。普通API/Custom的Responses开启继续明确拒绝；SIWC另按下文原生状态边界运行。
+- 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
+- 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
+- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
+- 思考正文可见性不等于实际启用；本轮不增加复杂思考正文展示，不将正文写入低敏感Trace或协议错误提示。
+
+## Chat协议
+
+以下SSE规则适用于自定义Chat和固定SDK接入。共享聚合器显式区分Custom兼容策略与SdkStrict严格准入；二者都保持完整工具批次与供应商调用身份。
+
+- 发送系统指令、完整本地模型History及ToolSpec，工具结果用原ProviderCallId回传，不发送Agent内部CallId替代供应商身份。
+- SSE按完整响应聚合正文或一个有序工具批次，同一帧的多个调用及跨帧参数碎片都不得丢失；批次整体通过身份/JSON及重复ID校验后才交给Agent。
+- 明确终态和结束标记缺失、损坏JSON、未知调用类型、无效身份及重复ID形成协议失败，不接受截断结果。usage-only尾帧可更新计量，不追加工具或正文。
+- 不把thinking等厂商选项发送给无关服务，不假定普通聊天成功即可支持工具调用。真实联调与确定性wire回归分别提供证据。
+
+## SDK专项响应
+
+- 所有生产采样统一一次原始SSE请求，完整返回入口委托空正文观察者，Agent、探针与压缩使用相同路径。工程维护固定厂商请求映射、HTTP及错误分类，genai仅保留共享转换类型，不升级依赖或另发请求。Chat每条delta聚合全部工具调用，再经完整批次准入；OpenAI复用公共ResponsesOff Session。正文候选不替代终态权威。
+- Chat增量的`role:null`与缺省role均表示未更新，保留此前观察的assistant角色；不伪造默认角色，完整流必须曾给出合法assistant。空串、非字符串和其他非空角色仍拒绝。
+- Chat工具调用增量的可选身份、类型及函数字段为 null 时表示本片未更新，不清除已聚合值；参数文本仍按分片追加。该兼容规则不放宽最终准入：调用必须具有完整且稳定的身份和函数名、合法 JSON 参数，SdkStrict 仍要求已观察合法工具类型及连续索引；错误的非 null 类型、身份变化和不完整调用仍拒绝。固定 DeepSeek/MiMo 与 Custom Chat 共用这一聚合规则。
+- 只接受一个完整assistant choice及成功终态；stop对应文本、tool_calls对应非空完整工具批次。缺失/失败终态、批次不一致、未知类型、重复ID及畸形参数明确失败，不提交部分调用。
+- 供应商call_id、usage和完整本地History继续使用统一模型契约；推理、拒绝、签名状态不隐式丢弃。SDK不自行接管Turn重试、取消、工具或持久会话。
+
+## Responses协议
+
+- profile显式选择`responses`，发送完整本地History、instructions和函数工具；function_call_output使用原call_id。请求使用`store=false`，不依赖previous_response_id或服务端会话。
+- 仅接受`response.completed`且status为completed、error/incomplete_details均缺省或为null的完整output；终态output是权威结果，已收到的增量身份、参数和正文必须与其一致。完整终态中的所有工具调用都必须保留。
+- EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
+- 当前支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
+
+协议选择不自动探测或回退；其他协议与reasoning状态需独立实施和验证。
+
+## Responses有序状态基础
+
+显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses-Off与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
+
+- 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
+- 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。
+- 原生回放仅在连接、端点和精确模型scope相同，且原生item/call编号无跨历史冲突时复用完整原件。其他段保留全部受支持message（含commentary）、summary/content和真实工具事实，密文和原生item身份留在原件而不送给异源。Chat文字reasoning作为标注资料，不能冒充Responses原生状态。普通工具批次可编码成function_call/function_call_output，无须伪造原生item。
+- 领域CallId及实际Output各自唯一并成对，ProviderCallId仅批内唯一。跨批编号碰撞时生成确定性wire ID并同步映射调用和结果；受冲突影响的原生段降为可移植表示，不改变其他无冲突原生段，不改持久编号。
+- 请求投影不得跨过未收口调用追加用户/助手消息，不得接受重复/未知Output、重复领域Call或未完成调用链；不制造工具执行结果。目标投影不修改原始历史，切回或重启仍重新按目标判断原生复用。
+- Chat及Responses-Off的本地token启发式基于目标实际请求表示，SIWC继续使用wire字节代理；两者都不冒充精确tokenizer。规范ModelRequest字节硬限保留；目标编码另限制为规范字节数的8倍加64KiB固定余量，防止意外超线性膨胀。
+- 规范字节门禁含原状态；token估算不把密文字节解释为实际推理token。SIWC沿用Provider usage锚点及保守的本地估算，线上计量与实际账号资格仍由人工验证。
+
+## SIWC 原生协议
+
+- 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。Native模式接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，其他未知事件仍拒绝。非空终态output须与流事实一致；只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。

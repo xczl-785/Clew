@@ -19,7 +19,7 @@
 
 ## 核心机制与代码入口
 
-稳定语义以 [Turn 控制契约](../TURN_CONTROL_CONTRACT.md#running-input--practice-0006-m05)、[界面契约](../INTERFACE_CONTRACT.md#queuesteer-client-delivery) 和 [架构](../ARCHITECTURE.md) 为准。
+稳定语义以 [Turn 控制契约](../contracts/TURN_CONTROL_CONTRACT.md#running-input--practice-0006-m05)、[界面契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery) 和 [架构](../architecture/ARCHITECTURE.md) 为准。
 
 | 责任 | 代码入口 | 关键区别 |
 | --- | --- | --- |

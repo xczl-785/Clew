@@ -4,7 +4,7 @@
 
 ## 已完成的日志专题
 
-L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging-implementation-plan.md)。当前能力见[本地诊断](capabilities/local-diagnostics.md)，运行参数以[日志契约](LOGGING_CONTRACT.md)为准；不再按原候选计划启动实施。
+L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging-implementation-plan.md)。当前能力见[本地诊断](capabilities/local-diagnostics.md)，运行参数以[日志契约](contracts/LOGGING_CONTRACT.md)为准；不再按原候选计划启动实施。
 
 ## 从学习进入实践
 
@@ -56,7 +56,7 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 单 Agent Queue/Steer 的原阶段 A–E、输入展示两阶段方案及设计时源码基线已归入[原实施计划](archive/2026-10-21-steer-implementation-plan.md)。实施结果与验证限制见[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)，固定版本机制差异见[Codex 对照](archive/2026-10-21-steer-codex-comparison.md)。
 
-现行运行中输入与收尾语义由 [Turn 控制契约](TURN_CONTROL_CONTRACT.md)拥有；启动、Queue、取消后合并重提和显示由 [界面契约](INTERFACE_CONTRACT.md)拥有；类型和状态责任由 [架构](ARCHITECTURE.md)拥有。本文件不再维护另一套行为矩阵或实施检查清单。
+现行运行中输入与收尾语义由 [Turn 控制契约](contracts/TURN_CONTROL_CONTRACT.md)拥有；启动、Queue、取消后合并重提和显示由 [界面契约](contracts/INTERFACE_CONTRACT.md)拥有；类型和状态责任由 [架构](architecture/ARCHITECTURE.md)拥有。本文件不再维护另一套行为矩阵或实施检查清单。
 
 ## 实践区工程改进
 
@@ -64,8 +64,8 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 ## 保留的设计原则
 
-- 工程目标与只读约束：由 [MISSION](MISSION.md) 与 [BEHAVIOR_CONTRACT](BEHAVIOR_CONTRACT.md) 拥有。
-- 工具与 Harness 的隔离、可替换接口和状态责任：由 [ARCHITECTURE](ARCHITECTURE.md) 拥有。
+- 工程目标与只读约束：由 [MISSION](MISSION.md) 与 [BEHAVIOR_CONTRACT](contracts/BEHAVIOR_CONTRACT.md) 拥有。
+- 工具与 Harness 的隔离、可替换接口和状态责任：由 [ARCHITECTURE](architecture/ARCHITECTURE.md) 拥有。
 - 能力是否已经实现及回归影响面：由 [Capability Index](capabilities/README.md) 路由。
 - 取消、权限、沙盒等控制面沿用学习者表达语义、Agent 对抗审查与实现、学习者复核的闭环。
 

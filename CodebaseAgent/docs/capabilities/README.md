@@ -1,12 +1,14 @@
 # Capability Index
 
-本索引只负责把“工程当前已经实现并验证了什么”路由到对应能力文档。稳定行为要求仍以 [Behavior Contract](../BEHAVIOR_CONTRACT.md) 为准，模块所有权以 [Architecture](../ARCHITECTURE.md) 为准，进行中的工作和候选方案以 [Current Status](../STATUS.md) 为准。
+本索引只负责把“工程当前已经实现并验证了什么”路由到对应能力文档。稳定行为要求仍以 [Behavior Contract](../contracts/BEHAVIOR_CONTRACT.md) 为准，模块所有权以 [Architecture](../architecture/ARCHITECTURE.md) 为准，进行中的工作和候选方案以 [Current Status](../STATUS.md) 为准。
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
-| `model-services` | SDK/Custom共存，独立选择与接入配置、目录补全、思考续接及跨重启记忆 | F4、`/models`、`/configure`、`--config`、`--profile`、`ProductionModel::sample_with_usage` | `agent-runtime`调度，`cli-views`展示 | [model-services.md](model-services.md) |
-| `agent-runtime` | 确定性执行 Model—Tool 循环与批次内有界工具并行，组装并约束供应商无关 ModelRequest，并维护 Call/Output 因果、上下文容量边界、生命周期 Trace 和进程内实时观察投影 | `Agent::run_turn`、`Model::sample`、`Agent::with_run_observer` | 使用 `bounded-repository-access` 执行获准工具；将提交事实交给 `durable-thread-recovery`；由 `cli-views` 展示结果 | [agent-runtime.md](agent-runtime.md) |
+| `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | F4、`/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |
+| `model-protocols` | 完整响应、工具身份、思考状态与跨协议历史投影 | `ProductionModel`、Responses `Session` | `agent-runtime`调度，`durable-thread-recovery`保存事实，`tui-conversation`展示 | [model-protocols.md](model-protocols.md) |
+| `agent-runtime` | 确定性执行 Model—Tool 循环与批次内有界工具并行，组装并约束供应商无关 ModelRequest，并维护 Call/Output 因果、上下文容量边界、生命周期 Trace 和进程内实时观察投影 | `Agent::run_turn`、`Model::sample`、`Agent::with_run_observer` | 使用 `bounded-repository-access` 执行获准工具；将提交事实交给 `durable-thread-recovery`；由 `cli-views` / `tui-conversation` 展示结果 | [agent-runtime.md](agent-runtime.md) |
 | `bounded-repository-access` | 将所有文件操作约束在绑定仓库内，提供四个有界只读工具及文件发现分页 | `RepositoryBinding::new`、`ToolRegistry::execute` | 由 `agent-runtime` 调度；`durable-thread-recovery` 复用绑定并在恢复时复验 | [bounded-repository-access.md](bounded-repository-access.md) |
-| `durable-thread-recovery` | 将完整 Turn 追加为持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |
-| `cli-views` | 分离最终回答与结构化 Trace，提供同 Session 多 Turn 的本地观测 TUI，并管理持久 Thread 的创建、查看、显式压缩和恢复入口 | `codebase-agent ask`、`codebase-agent trace`、`codebase-agent tui`、`codebase-agent thread` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
+| `durable-thread-recovery` | 追加消息与 Turn 终态等持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |
+| `cli-views` | 分离命令行回答与 Trace，提供 Thread 创建、查看、显式压缩与恢复命令 | `ask`、`trace`、`thread` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
+| `tui-conversation` | 实时/恢复对话、工作过程、Queue/Steer 与会话管理 | 托管启动、`tui`、Enter/F7/Esc、会话命令 | 消费 `agent-runtime` 与 `durable-thread-recovery`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |

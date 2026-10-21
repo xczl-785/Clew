@@ -1,8 +1,8 @@
 # 模型接入错误反馈与修复引导
 
-本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)及[架构](../../ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
+本材料对应的实施阶段已结束，保留调研基线、取舍和历史验证依据（traceback-only）。当前行为以[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)及[架构](../../architecture/ARCHITECTURE.md)为准，启停只看[STATUS](../../STATUS.md)；下文旧计划不构成当前任务。
 
-本文是已结束的接入错误反馈方案依据（traceback-only），保留分片设计与调查来源，不作为当前能力说明或待执行计划。当前动作及Deferred启动条件由[STATUS](../../STATUS.md)维护；已落地规则归[模型服务契约](../../MODEL_SERVICE_CONTRACT.md)、[界面契约](../../INTERFACE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。下文“当前行为和信息丢失”是探索时的`bf37d02`基线，不用于判断后续E1/E2/E3是否实现；官方资料核对日期为2026-10-10。原设计与未知项保留用于追溯，不由本方案自动启动后续工作。
+本文是已结束的接入错误反馈方案依据（traceback-only），保留分片设计与调查来源，不作为当前能力说明或待执行计划。当前动作及Deferred启动条件由[STATUS](../../STATUS.md)维护；已落地规则归[模型服务契约](../../contracts/MODEL_SERVICE_CONTRACT.md)、[界面契约](../../contracts/INTERFACE_CONTRACT.md)，实现与验证证据见[模型服务能力](../../capabilities/model-services.md)。下文“当前行为和信息丢失”是探索时的`bf37d02`基线，不用于判断后续E1/E2/E3是否实现；官方资料核对日期为2026-10-10。原设计与未知项保留用于追溯，不由本方案自动启动后续工作。
 
 ## 目标和范围
 

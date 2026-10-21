@@ -18,8 +18,8 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | --- | --- |
 | 初次了解项目用途 | [README.md](README.md) |
 | 判断目标、范围或非目标 | [docs/MISSION.md](docs/MISSION.md) |
-| 实现、修改或评审可观察行为、工具、安全和测试 | 从 [行为契约总入口](docs/BEHAVIOR_CONTRACT.md)进入对应主题契约；只读任务相关文件 |
-| 决定模块责任、类型归属或依赖方向 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 实现、修改或评审可观察行为、工具、安全和测试 | 从 [行为契约总入口](docs/contracts/BEHAVIOR_CONTRACT.md)进入对应主题契约；只读任务相关文件 |
+| 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
 | 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
 | 追溯阶段结果、旧计划或验收来源 | [docs/archive/README.md](docs/archive/README.md)，再按索引读取记录；不得用归档判断当前状态 |

@@ -1,6 +1,16 @@
 # 本地模型接入与人工测试流程
 
-本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](STATUS.md)，字段见[`config.example.json`](../config.example.json)，协议边界见[模型服务契约](MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见[验收归档](archive/2026-10-10-model-access-closure.md#真实服务样本原文)。
+本文负责当前接入操作与人工验收步骤。当前工作见[STATUS](../STATUS.md)，字段见[`config.example.json`](../../config.example.json)，协议边界见[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)；已结束的真实样本和阶段结果见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)。
+
+## 清理与准备
+
+“清理”分为三件独立的事：
+
+1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧exe后才能更新默认debug程序。
+2. 用`/new`新建空白会话，保留以前历史。要删除人工测试会话，先切离该会话，再在`/sessions`选择明确的测试条目，按既有二次确认删除；不批量清空真实会话目录。
+3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭CodebaseAgent不会停止Strata服务。
+
+为每次人工测试使用已知的小仓库，建议`tests/fixtures/repositories/rust-sample`。记录测试会话名称、当前profile、问题与结果，避免和真实研究历史混淆。
 
 ## 界面接入任意兼容服务
 
@@ -24,7 +34,7 @@
 2. 打开`/configure`，搜索ChatGPT，选择`ChatGPT账号(SIWC)`，按`Continue with ChatGPT`。在浏览器完成登录和额度共享授权，返回程序。没有自动打开浏览器时使用页面的重新打开动作。取消后可重试；不会占用或终止其他进程的回调监听。
 3. 核对状态：仅身份登录应提示尚未开放共享额度；可用时确认首次ChatGPT计划提示。登录只添加接入，保持原当前模型和默认。后台读取目录后，用F4选择实际提供的模型和思考档位；没有none的模型不出现关闭选项，未知档位保留服务默认。
 4. 新建测试会话，提问“请读取src/main.rs，解释程序入口并给出行号”，检查工具活动、真实文件结果和最终回答。再追问一次，退出重开后通过`/sessions`恢复该会话继续问；不应重新执行旧工具或丢掉上下文。
-5. 用同一模型切换有效思考档位继续；切换账号或不兼容模型时须显式新会话，不能丢原状态续问。空闲后在`/configure`断开，原记录和默认仍保留，下一请求应要求登录。重新登录同一注册后可恢复；Manage usage打开ChatGPT共享额度设置。
+5. 用同一模型切换有效思考档位继续；切换账号、模型或协议时通过目标请求投影继续同一 Thread；仅 scope 兼容时复用原生状态。历史完整性或投影失败时保留旧会话并明确报错，可由用户另选新会话，不能丢原状态强行续问。空闲后在`/configure`断开，原记录和默认仍保留，下一请求应要求登录。重新登录同一注册后可恢复；Manage usage打开ChatGPT共享额度设置。
 6. 若要验证压缩，独立启动增加`--debug-compact`，提出需要多次读取文件的任务，观察摘要后继续和重开后的上下文。摘要建立新的模型上下文；远端压缩仍延期。真实共享额度到限无需人为制造，若出现，应得到Manage usage提示。
 
 账号保护目录为`<配置文件>.siwc/`，令牌不进入配置、研究Thread或模型缓存。离线回归入口：`cargo test --offline --lib siwc`、`cargo test --offline --bin codebase-agent siwc`及`cargo test --offline --test responses_state`。这些测试采用虚构账号、真实本地HTTP/SSE、loopback和系统保护存储，不代表真实账号与网络体验已验收。
@@ -33,17 +43,17 @@
 
 代理检查：系统代理支持HTTP/HTTPS分别指定；显式环境代理配置优先，`NO_PROXY`和系统绕过各按来源生效，本地服务仍直连。不需要填写或硬编码本机代理端口。浏览器未打开时，先看授权准备的HTTP状态提示；可显式运行`cargo run --offline --example siwc_discovery_check`，只访问公开授权服务资料，不读取账号凭据、不登录或调用模型。HTTP200/JSON只证明授权准备网络通，不代替登录和共享额度权限验收。失败登录不再显示随机空连接。
 
-流式收尾回归：`cargo test --offline -p responses-protocol`独立验证公共Session的ResponsesOff/Native模式差异、完整SDK体、原生事实及公开面；原Pi兼容对照仍归独立移植实验，生产库不提供兼容特性；`actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state`覆盖生产模型在结束包output为空时的回答、工具执行、下一轮回传和重启恢复。修改后按原`cargo cba <仓库路径>`重启，先短问题，再只读工具问题和继续追问。临时协议日志入口已移除，不再生成model-diagnostics.jsonl；实际线上成功仍由操作者确认。
+流式收尾人工检查：按原 `cargo cba <仓库路径>` 重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)。临时协议日志入口已移除，不再生成 model-diagnostics.jsonl；实际线上成功仍由操作者确认。
 
 ## OpenAI普通API接入
 
 1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。
 2. 保存后后台读取实际`/models`，再用F4选择本账号提供的文本函数工具模型。新profile默认Responses/Off；GPT-5.4、GPT-4.1及已核对快照有精确官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
-3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](capabilities/model-services.md)。
+3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](../capabilities/model-services.md)。
 
-OpenAI接入由工程的固定接入 HTTP/SSE 适配器承接，genai 0.6.5 仅保留共享转换类型；[官方SDK列表](https://developers.openai.com/api/docs/libraries)没有官方Rust SDK。首轮不提供Responses思考；GPT-5.4显式发送`reasoning.effort=none`，精确GPT-4.1无思考模型省略该参数。其他ID不保证接受none；服务器拒绝或返回未支持状态时明确失败，不切换协议或偷偷启用默认思考。初始输出8192为客户端预算，不冒充服务默认。模型与容量依据见[GPT-5.4](https://developers.openai.com/api/docs/models/gpt-5.4)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)；工具协议依据见[Responses迁移说明](https://developers.openai.com/api/docs/guides/migrate-to-responses)。
+普通 OpenAI API 当前只开放 Responses/Off；GPT-5.4 显式关闭思考，精确 GPT-4.1 无思考模型不发送该参数，其他 ID 不保证接受 none。服务器拒绝或返回未支持状态时应明确失败，不切换协议或偷偷启用默认思考。初始输出 8192 是客户端预算。适配实现、官方依据与离线覆盖见[模型协议能力](../capabilities/model-protocols.md)，不以固定接入名称中的 SDK 推断官方 Rust SDK 支持。
 
-离线入口：`cargo test --offline --lib openai_sdk`、`cargo test --offline --bin codebase-agent openai`。这些验证正式SDK请求、真实本地只读工具闭环、原子拒绝未知/不透明响应、完整助手伴随文本、持久恢复、usage、压缩实例、目录预算保护及密钥表单，不需要真实密钥。
+OpenAI 的无凭据离线验证与覆盖边界见[模型协议能力](../capabilities/model-protocols.md)；人工操作验证只记录本次实际执行的模型和路径。
 
 ## 跨重启记忆检查
 
@@ -67,16 +77,6 @@ SDK后台目录只为适用或未知成员补缺模型；MiMo音频记录保留�
 
 对新建SDK模型，使用可靠上下文窗口及精确官方非思考默认输出，不统一压成256k/4k。例如当前精确DeepSeek Flash/Pro为1048576/8192，MiMo v2.6-pro/flash为1048576/131072，实际端点较小限制仍优先。资料缺失/覆盖地址只采用262144/8192客户端兜底，Custom留空仍262144/4096。旧profile的预算、预留、阈值和默认不改，即使原值恰好等于默认；思考切换不自动修改显式预算。无凭据的确定性验证见`model_metadata::tests`、`model_budget::tests`、manager的混合目录/初始化回归及selector来源/错误优先级回归。
 
-## 清理与准备
-
-“清理”分为三件独立的事：
-
-1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧exe后才能更新默认debug程序。
-2. 用`/new`新建空白会话，保留以前历史。要删除人工测试会话，先切离该会话，再在`/sessions`选择明确的测试条目，按既有二次确认删除；不批量清空真实会话目录。
-3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭CodebaseAgent不会停止Strata服务。
-
-为每次人工测试使用已知的小仓库，建议`tests/fixtures/repositories/rust-sample`。记录测试会话名称、当前profile、问题与结果，避免和真实研究历史混淆。
-
 ## 服务设置和检查
 
 在Strata目录依次运行停止脚本、上下文256K脚本、启动脚本；这一步用于需要重置缓存/确认服务窗口的人工测试，服务已就绪时不必反复重启。运行中改窗口会中断其他请求。
@@ -89,7 +89,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
 
 ## 接入和最小测试
 
-启用模型示例前选择独立配置文件；默认用户级位置见[README](../README.md)。测试用`--config`明确指定，不从启动目录或被分析仓库搜索。密钥通过环境或本机凭据引用，不写入示例配置。主推理与自动压缩使用同一运行快照。
+启用模型示例前选择独立配置文件；默认用户级位置见[README](../../README.md)。测试用`--config`明确指定，不从启动目录或被分析仓库搜索。密钥通过环境或本机凭据引用，不写入示例配置。主推理与自动压缩使用同一运行快照。
 
 使用`--profile`选择模型，F3查看身份，F4空闲时切换。使用项目目录的PowerShell，退出旧程序后先构建：
 
@@ -159,15 +159,10 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 先检查同一Thread的SIWC/GPT→DeepSeek Chat→SIWC/GPT，再覆盖Custom与固定SDK：旧用户/助手内容、过程文字、可读思考及工具结果应继续可用；切换不执行旧工具、不新增摘要、不改写原始记录。切回兼容账号/端点/模型可复用旧原生状态；关闭并重启后目标请求应等价。不同scope、重复供应商调用编号、混合原生/普通批次需分别覆盖。
 
-离线测试入口包含`history_projection`、`responses_state`、`reasoning_history_switches`、`native_history_projection_admission`及`switched_chat_compaction`，覆盖请求内容、编号配对、坏历史拒绝、容量与new_context checkpoint。对应离线回归已通过；证据和真实端点限制见[模型能力](capabilities/model-services.md)，后续执行范围仍由[STATUS](STATUS.md)决定。
+跨协议续接的自动化入口、既有通过证据和真实端点限制见[模型协议能力](../capabilities/model-protocols.md)；后续执行范围仍由[STATUS](../STATUS.md)决定。
 
 真实端点专项核对DeepSeek缺失思考时的请求空字段、异源可读思考的接受情况，以及SIWC混合原生/可移植工具历史；HTTP失败应保留所选模型并报告该请求失败，不自动改为其他服务。容量阈值触发压缩时，含原生历史使用明确new_context checkpoint，旧日志保留密文；纯Chat历史保持旧checkpoint语义。人工测试不要把正文、思考或凭据加入诊断输出。
 
-SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整交付，再复测跨模型续接；附加元数据不能作为成功终态，仍需收到有效完成事件。已结束的故障与验收记录见[收束记录](archive/2026-10-16-conversation-and-model-closure.md)。
+SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整交付，再复测跨模型续接；附加元数据不能作为成功终态，仍需收到有效完成事件。已结束的故障与验收记录见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
 
-## 会话列表交互检查
-
-1. 打开`/sessions`，直接输入标题或原始用户提问搜索；方向键只选候选，Enter才打开。`/clear`与`/new`一致，空白态重复执行不创建记录。
-2. Ctrl+R编辑候选标题，检查中文、光标移动、粘贴、Enter保存及Esc取消；清空后保存应恢复默认标题。重新打开程序后自定义标题仍在，活动顺序不因改名改变。
-3. 在过滤结果中改名，检查搜索保留、无匹配时移到相邻候选或显示空结果；保存不加载其他对话。失败提示后应保留输入，可重试或取消。
-4. Ctrl+D两次确认删除；删除当前空闲对话后后台变空，列表仍打开，可连续删除。运行中对话拒绝删除；Esc取消确认。候选不会自动加载，删除最后一项保留空列表。
+会话列表的搜索、改名与删除验收另见[会话操作检查](conversation-testing.md)，无需在每次模型接入验收时重复执行。
