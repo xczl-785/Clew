@@ -275,15 +275,15 @@ async fn accepted_extremely_late_input_is_recorded_without_claiming_model_consum
 struct SteerDuringRetry(TurnInputHandle);
 impl RunObserver for SteerDuringRetry {
     fn observe(&mut self, event: &RunObservation) -> Result<(), ObservationDeliveryError> {
-        if let RunObservation::Trace(record) = event {
-            if matches!(
+        if let RunObservation::Trace(record) = event
+            && matches!(
                 record.event(),
                 codebase_agent::TraceEvent::ModelRetryScheduled { .. }
-            ) {
-                self.0
-                    .steer(record.turn_id(), input("retry-s", "later input"))
-                    .unwrap();
-            }
+            )
+        {
+            self.0
+                .steer(record.turn_id(), input("retry-s", "later input"))
+                .unwrap();
         }
         Ok(())
     }

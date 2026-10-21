@@ -1,0 +1,175 @@
+//! Private sampling phase, including attempt observations and response acceptance.
+use super::*;
+
+impl<M, T, C> Agent<M, T, C>
+where
+    M: Model + Send,
+    T: ToolExecutor,
+    C: Compactor,
+{
+    pub(super) async fn sample_step(
+        &mut self,
+        turn_id: TurnId,
+        step_id: StepId,
+        prepared: PreparedModelRequest,
+        cancellation: &TurnCancellation,
+    ) -> Result<(ModelResponse, crate::history::AssistantState), TurnError> {
+        let request = prepared.request;
+        let request_tokens = prepared.estimated_tokens;
+        let timing = self.model_request_timing;
+        let retry_policy = self.model_retry_policy;
+        let model = &mut self.model;
+        let identity = &self.identity;
+        let next_event_sequence = &mut self.next_event_sequence;
+        let trace_records = &mut self.trace_records;
+        let run_observer = &mut self.run_observer;
+        let model_request = sample_model(model, request, timing, retry_policy, |event| {
+            let event = match event {
+                ModelSamplingEvent::Trace(event) => event,
+                ModelSamplingEvent::Started(attempt)
+                | ModelSamplingEvent::Content {
+                    attempt,
+                    update: crate::model::ModelContentUpdate::Withdrawn,
+                } => {
+                    let scope = ContentScope {
+                        thread_id: identity.thread_id.clone(),
+                        session_id: identity.session_id.clone(),
+                        turn_id,
+                        step_id,
+                        attempt,
+                    };
+                    let observation = if matches!(event, ModelSamplingEvent::Started(_)) {
+                        RunObservation::ContentStarted(scope)
+                    } else {
+                        RunObservation::ContentWithdrawn(scope)
+                    };
+                    if let Some(observer) = run_observer.as_mut() {
+                        let _ = observer.observe(&observation);
+                    }
+                    return;
+                }
+                ModelSamplingEvent::Content {
+                    attempt,
+                    update: crate::model::ModelContentUpdate::Snapshot(text),
+                } => {
+                    let scope = ContentScope {
+                        thread_id: identity.thread_id.clone(),
+                        session_id: identity.session_id.clone(),
+                        turn_id,
+                        step_id,
+                        attempt,
+                    };
+                    if let Some(observer) = run_observer.as_mut() {
+                        let _ = observer.observe(&RunObservation::ContentSnapshot { scope, text });
+                    }
+                    return;
+                }
+                ModelSamplingEvent::Content {
+                    attempt,
+                    update: crate::model::ModelContentUpdate::ProcessSnapshot(messages),
+                } => {
+                    let scope = ContentScope {
+                        thread_id: identity.thread_id.clone(),
+                        session_id: identity.session_id.clone(),
+                        turn_id,
+                        step_id,
+                        attempt,
+                    };
+                    let messages = messages
+                        .into_iter()
+                        .map(|message| ProcessContent {
+                            output_index: message.output_index,
+                            content: message.content,
+                            message_id: message
+                                .process_index
+                                .map(|index| format!("step-{}-process-{index}", step_id.value())),
+                        })
+                        .collect();
+                    if let Some(observer) = run_observer.as_mut() {
+                        let _ =
+                            observer.observe(&RunObservation::ProcessSnapshot { scope, messages });
+                    }
+                    return;
+                }
+            };
+            record_trace_into(
+                identity,
+                next_event_sequence,
+                trace_records,
+                run_observer,
+                turn_id,
+                Some(step_id),
+                event,
+            );
+        })
+        .instrument(tracing::info_span!(
+            "model_request",
+            step_id = step_id.value()
+        ));
+        let model_result = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return self.cancel_turn(turn_id),
+            result = model_request => result,
+        };
+        if cancellation.is_cancelled() {
+            return self.cancel_turn(turn_id);
+        }
+
+        let sample = match model_result {
+            Ok(sample) => sample,
+            Err(error) => {
+                let facts = error.facts();
+                let (kind, reason, diagnostic) = error.into_parts();
+                self.record_trace(
+                    turn_id,
+                    Some(step_id),
+                    TraceEvent::ModelFailed { kind, reason },
+                );
+                self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::TurnFailed {
+                        kind: TurnFailureKind::Model,
+                    },
+                );
+                return Err(TurnError::Model {
+                    kind,
+                    diagnostic,
+                    facts,
+                });
+            }
+        };
+
+        let (response, usage) = sample.into_parts();
+        if let (Some(usage), Some(estimate)) = (usage, request_tokens) {
+            self.token_anchor = Some((usage, estimate));
+        }
+
+        let (response, assistant_state) = match crate::model::normalize_responses_reply(response) {
+            Ok(parts) => parts,
+            Err(error) => {
+                let (kind, reason, diagnostic) = error.into_parts();
+                self.record_trace(
+                    turn_id,
+                    Some(step_id),
+                    TraceEvent::ModelFailed { kind, reason },
+                );
+                self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
+                self.record_trace(
+                    turn_id,
+                    None,
+                    TraceEvent::TurnFailed {
+                        kind: TurnFailureKind::Model,
+                    },
+                );
+                return Err(TurnError::Model {
+                    kind,
+                    diagnostic,
+                    facts: None,
+                });
+            }
+        };
+        Ok((response, assistant_state))
+    }
+}
