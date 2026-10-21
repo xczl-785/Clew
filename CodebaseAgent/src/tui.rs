@@ -2128,13 +2128,13 @@ impl TuiState {
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
-                KeyCode::Enter if self.running && self.steering_enabled => {
+                KeyCode::Enter | KeyCode::F(7) if self.running && self.steering_enabled => {
                     if self.activity.cancellation_requested || self.input.text.trim().is_empty() {
                         return UiAction::Continue;
                     }
                     let content = self.input.text.clone();
                     self.input.clear();
-                    if key.modifiers.contains(KeyModifiers::ALT) || self.pending_inputs.starting() {
+                    if key.code == KeyCode::F(7) || self.pending_inputs.starting() {
                         self.pending_inputs
                             .enqueue(content)
                             .expect("nonempty composer");
@@ -2143,7 +2143,7 @@ impl TuiState {
                         UiAction::Submit(content)
                     }
                 }
-                KeyCode::Enter => {
+                KeyCode::Enter | KeyCode::F(7) => {
                     let is_exact_command = self.managed_commands
                         && SLASH_COMMANDS
                             .iter()
@@ -5169,7 +5169,7 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
     let display = if state.running && !state.steering_enabled {
         "正在运行 · Esc 取消".to_owned()
     } else if empty && state.running {
-        "补充当前任务 · Enter 发送 · Alt+Enter 排队".to_owned()
+        "补充当前任务 · Enter 发送 · F7 排队".to_owned()
     } else if empty {
         "描述问题，或输入 / 查看命令…".to_owned()
     } else {
@@ -5247,8 +5247,8 @@ fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     };
     let candidates = if state.running && state.steering_enabled {
         vec![
-            "Enter 补充 · Alt+Enter 排队 · Ctrl+J 换行 · Esc 取消".to_owned(),
-            "Enter 补充 · Alt+Enter 排队 · Esc 取消".to_owned(),
+            "Enter 补充 · F7 排队 · Ctrl+J 换行 · Esc 取消".to_owned(),
+            "Enter 补充 · F7 排队 · Esc 取消".to_owned(),
             "Enter 补充 · Esc 取消".to_owned(),
             "Esc 取消".to_owned(),
         ]

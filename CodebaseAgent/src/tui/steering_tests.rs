@@ -12,10 +12,10 @@ fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
     let first = ui.pending_inputs.create("first".into()).unwrap();
     ui.begin_input_turn(&first);
     assert!(ui.pending_lines(100).is_empty());
-    for (text, modifiers) in [("second", KeyModifiers::NONE), ("third", KeyModifiers::ALT)] {
+    for (text, code) in [("second", KeyCode::Enter), ("third", KeyCode::F(7))] {
         ui.input = text.to_owned().into();
         assert!(matches!(
-            ui.handle_key(KeyEvent::new(KeyCode::Enter, modifiers)),
+            ui.handle_key(KeyEvent::new(code, KeyModifiers::NONE)),
             UiAction::Continue
         ));
     }
@@ -37,7 +37,7 @@ fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
 fn idle_queue_and_managed_handoff_use_the_same_start_identity() {
     let mut ui = state();
     ui.input = "first".to_owned().into();
-    let UiAction::Submit(content) = ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))
+    let UiAction::Submit(content) = ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE))
     else {
         panic!("idle Queue starts immediately");
     };
@@ -76,7 +76,7 @@ fn running_composer_keeps_steer_queue_and_draft_separate() {
     );
     ui.handle_event(Event::Paste("next".into()));
     assert!(matches!(
-        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)),
         UiAction::Continue
     ));
     assert_eq!(ui.pending_inputs.queued()[0].content(), "next");
