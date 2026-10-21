@@ -11,12 +11,14 @@ struct Case {
 
 impl Case {
     fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().join(format!(
-            "codebase-agent-conversation-catalog-{}-{nonce}",
+            "codebase-agent-conversation-catalog-{}-{nonce}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();

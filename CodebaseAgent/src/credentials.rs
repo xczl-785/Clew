@@ -137,6 +137,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires Windows Credential Manager access; run explicitly with --ignored on a supported host"]
     fn protected_store_roundtrip_uses_only_a_new_fake_credential() {
         let store = SystemCredentials;
         let reference = store.create("codebase-agent-fake-test-key").unwrap();

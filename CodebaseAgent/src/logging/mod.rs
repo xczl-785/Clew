@@ -183,7 +183,12 @@ fn prepare(
     };
     // Identity spans must survive WARN/ERROR filtering; filtering decides which
     // events are emitted, not which causal fields those events can retain.
-    let event_filter = env_filter.or(filter_fn(|metadata| metadata.is_span()));
+    // A per-layer filter owns callsite interest caching. Keeping this allowlist
+    // only in SafeLayer::enabled can be bypassed by a cached `always` interest.
+    let event_filter = filter_fn(|metadata| {
+        metadata.target() == "codebase_agent" || metadata.target().starts_with("codebase_agent::")
+    })
+    .and(env_filter.or(filter_fn(|metadata| metadata.is_span())));
     let subscriber = tracing_subscriber::registry().with(layer.with_filter(event_filter));
     let guard = LogGuard {
         directory,

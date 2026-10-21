@@ -152,6 +152,20 @@ fn pending_content_renders_by_composer_without_becoming_conversation() {
     assert!(text.replace(' ', "").contains("待确认·steerbody"));
     assert!(text.replace(' ', "").contains("排队1·queuebody"));
     assert!(text.contains("still editing"));
+    let rows = terminal
+        .backend()
+        .buffer()
+        .content
+        .chunks(100)
+        .map(|cells| cells.iter().map(|cell| cell.symbol()).collect::<String>())
+        .collect::<Vec<_>>();
+    for content in ["steer body", "queue body"] {
+        let row = rows.iter().position(|line| line.contains(content)).unwrap();
+        assert!(
+            row < usize::from(ui.input_region.y),
+            "pending content must be above the composer"
+        );
+    }
     assert!(ui.conversation.messages.is_empty());
     ui.pending_inputs.reject(input.id(), "task not steerable");
     assert!(ui.pending_lines(100)[0].contains("未发送"));

@@ -749,11 +749,31 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
 }
 
 fn new_runtime_id(prefix: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    format!("{prefix}-{}-{nanos}", std::process::id())
+    let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{prefix}-{}-{nanos}-{sequence}", std::process::id())
+}
+
+#[test]
+fn runtime_ids_are_unique_across_rapid_calls() {
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                (0..10_000)
+                    .map(|_| new_runtime_id("identity-test"))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let ids: std::collections::HashSet<_> = workers
+        .into_iter()
+        .flat_map(|worker| worker.join().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 80_000);
 }
 
 #[cfg(test)]

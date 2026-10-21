@@ -3487,27 +3487,31 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .len()
         .min(4)
         .min(frame.area().height.saturating_sub(8) as usize) as u16;
+    let pending_lines = state.pending_lines(frame.area().width.saturating_sub(6));
     let sections = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
         Constraint::Length(1 + u16::from(state.model_access_notice.is_some())),
-        Constraint::Length(
-            input_lines
-                + 2
-                + feedback_height
-                + state
-                    .pending_lines(frame.area().width.saturating_sub(6))
-                    .len() as u16,
-        ),
+        Constraint::Length(pending_lines.len() as u16),
+        Constraint::Length(input_lines + 2 + feedback_height),
         Constraint::Length(help_lines),
     ])
     .split(frame.area());
     draw_header(frame, sections[0], state);
     draw_body(frame, sections[1], state);
     draw_model_summary(frame, sections[2], state);
-    state.input_region = sections[3];
-    draw_input(frame, sections[3], state);
-    draw_help(frame, sections[4], state);
+    frame.render_widget(
+        Paragraph::new(pending_lines.join("\n")).style(Style::default().fg(theme::WARNING)),
+        Rect::new(
+            sections[3].x + 4,
+            sections[3].y,
+            sections[3].width.saturating_sub(6),
+            sections[3].height,
+        ),
+    );
+    state.input_region = sections[4];
+    draw_input(frame, sections[4], state);
+    draw_help(frame, sections[5], state);
     if let Some(management) = state.management.as_mut() {
         modal::dim(frame);
         management.draw(frame);
@@ -3516,7 +3520,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     } else if state.sessions.is_some() {
         draw_sessions(frame, state);
     } else {
-        draw_slash_suggestions(frame, sections[3], state);
+        draw_slash_suggestions(frame, sections[4], state);
     }
 }
 
@@ -4970,32 +4974,7 @@ fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) 
         Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
         feedback_area,
     );
-    let pending_lines = state.pending_lines(width);
-    let pending_height = pending_lines
-        .len()
-        .min(area.height.saturating_sub(3 + feedback_height) as usize)
-        as u16;
-    frame.render_widget(
-        Paragraph::new(
-            pending_lines
-                .into_iter()
-                .take(pending_height as usize)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-        .style(Style::default().fg(theme::WARNING)),
-        Rect::new(
-            area.x + 4,
-            area.bottom()
-                .saturating_sub(feedback_height + pending_height + 1),
-            width,
-            pending_height,
-        ),
-    );
-    let height = area
-        .height
-        .saturating_sub(2 + feedback_height + pending_height)
-        .max(1) as usize;
+    let height = area.height.saturating_sub(2 + feedback_height).max(1) as usize;
     let rows = state.input.rows(width as usize);
     let (cursor_row, cursor_column) = state.input.position(&rows);
     state.input.viewport_row = state.input.viewport_row.min(cursor_row);

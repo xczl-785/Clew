@@ -174,7 +174,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ### CV-010: Queue/Steer client projection and serial delivery
 
-正常 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容独立于正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。
+正常 TUI 入口支持运行中编辑、Enter Steer、Alt+Enter Queue，待发内容在输入框上方独立显示，无待发项时不留空白，不进入正式对话；按提交身份消费记录回执，重复回执不重复展示，同文不同身份保留独立消息。已提交回答不被后续预览覆盖；同 Turn 多条输入在实时和恢复中保持一个活动组。`pending_content_renders_by_composer_without_becoming_conversation` 同时验证待确认和 Queue 所在行位于输入框之外、上方。
 
 客户端在 NoActiveTurn 后保留身份转串行 start，Mismatch 按 actual 最多重试一次，不可 Steer 则保留拒绝项。Queue 只在正常终态和允许提交时逐条启动不同 Turn；普通取消/失败按顺序恢复 Queue 到原草稿之前。实现位于 `tui/pending_inputs.rs`、`tui/steering.rs` 和 `tui.rs::run_loop`，证据位于 `steering_tests.rs`、`steering_integration_tests.rs`、`pending_inputs.rs` 单元测试及 `content_tests.rs` 的回执测试。
 

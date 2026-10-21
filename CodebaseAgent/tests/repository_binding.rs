@@ -102,6 +102,10 @@ fn rejects_absolute_paths_and_parent_traversal_before_resolution() {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "requires Windows symbolic-link privilege; run explicitly with --ignored on a supported host"
+)]
 fn allows_internal_symlinks_and_rejects_external_symlinks() {
     let repository = TempRepository::new();
     let internal_target = repository.root.join("inside.txt");

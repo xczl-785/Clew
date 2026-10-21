@@ -79,13 +79,21 @@ Harness 的正常、失败、预算和工具循环回归使用 `tests/support/` 
 cargo test
 ```
 
+Windows 的受保护凭据及符号链接验证依赖宿主权限，默认明确忽略，不算通过。具备相应权限时可单独运行（不会使用真实凭据）：
+
+```powershell
+cargo test --offline --bin codebase-agent credentials::tests::protected_store_roundtrip_uses_only_a_new_fake_credential -- --ignored --exact
+cargo test --offline --bin codebase-agent config_store::tests::repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard -- --ignored --exact
+cargo test --offline --test repository_binding allows_internal_symlinks_and_rejects_external_symlinks -- --ignored --exact
+```
+
 上下文扩展项另提供两个显式线上诊断入口：`cargo run --example model_token_calibration` 比较估算与 Provider usage，`cargo run --example model_compaction_quality` 用纯虚构数据检查摘要事实保留。两者使用通用配置模型，默认测试和日常启动不会运行它们；规模恢复回归可离线运行 `cargo test --test history_display_scale`。
 
 诊断示例独立于应用配置：运行前设置`MODEL_ID`与`MODEL_BASE_URL`；认证可选`MODEL_API_KEY`，协议可选`MODEL_PROTOCOL`，关闭思考等服务参数可用JSON格式的`MODEL_EXTRA_BODY`。它们只读取进程环境，不加载环境文件。
 
 ### 托管 TUI
 
-运行中可继续编辑：Enter 补充当前任务（Steer），Alt+Enter 排队等待下一轮，Ctrl+J 或 Shift+Enter 换行。待发内容在输入区附近显示，确认记录后进入正式对话。Esc 取消时，尚未记录的 Steer 会在收尾后重新提交；没有此类输入时，Queue 恢复到草稿且不自动发送。未发送的拒绝项可在空闲时按 Ctrl+U 取回草稿。
+运行中可继续编辑：Enter 补充当前任务（Steer），Alt+Enter 排队等待下一轮，Ctrl+J 或 Shift+Enter 换行。待发内容在输入框上方独立显示，确认记录后进入正式对话。Esc 取消时，尚未记录的 Steer 会在收尾后重新提交；没有此类输入时，Queue 恢复到草稿且不自动发送。未发送的拒绝项可在空闲时按 Ctrl+U 取回草稿。
 
 日常运行`cargo cba <代码库路径>`。F4或`/models`打开工作模型选择器：按用户接入名称分组，可直接输入搜索；Enter选择模型，再选实际可用思考选项，Enter直接使用并回原对话。无思考能力时跳过该页，Esc逐级返回且不改变旧选择。每模型成功使用的思考偏好跨重启记忆，不改启动默认或profile文件中的思考设置；日常状态右侧只显示名称与思考，容量在顶部，完整身份由F3查看；新对话沿用工作模型，恢复旧会话不会自动改模型。历史不兼容时可返回选择或按`n`明确在新对话使用。
 

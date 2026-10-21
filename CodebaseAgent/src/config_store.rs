@@ -1001,6 +1001,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "requires Windows symbolic-link privilege; run explicitly with --ignored on a supported host"
+    )]
     fn repository_aliases_and_auxiliary_symlinks_cannot_bypass_write_guard() {
         let fixture = Fixture::new();
         let repo = fixture.0.join("repo");
