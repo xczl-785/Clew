@@ -36,7 +36,7 @@ impl Model for GatedReplies {
 
 fn state() -> TuiState {
     let mut ui = TuiState::new(super::tests::metadata());
-    ui.steering_enabled = true;
+    ui.delivery.steering_enabled = true;
     ui
 }
 
@@ -93,8 +93,14 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
     let mut agent = runtime(model, observer);
     let handle = agent.turn_input_handle();
     let mut ui = state();
-    let initial = ui.pending_inputs.create("question".into()).unwrap();
-    ui.pending_inputs.register_pending(initial.clone(), 0);
+    let initial = ui
+        .delivery
+        .pending_inputs
+        .create("question".into())
+        .unwrap();
+    ui.delivery
+        .pending_inputs
+        .register_pending(initial.clone(), 0);
     ui.begin_turn(initial.content().into());
     let cancellation = TurnCancellation::new();
     let run = agent.run_turn_with_steering(initial, &cancellation);
@@ -104,10 +110,11 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
         sequence = entered.recv() => assert_eq!(sequence, Some(1)),
     }
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    let turn = ui.active_turn_id.unwrap();
+    let turn = ui.delivery.active_turn_id.unwrap();
     ui.submit_steer(&handle, "same supplement".into());
     ui.submit_steer(&handle, "same supplement".into());
     let ids = ui
+        .delivery
         .pending_inputs
         .pending()
         .iter()
@@ -121,7 +128,7 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
         sequence = entered.recv() => assert_eq!(sequence, Some(2)),
     }
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    assert!(ui.pending_inputs.pending().is_empty());
+    assert!(ui.delivery.pending_inputs.pending().is_empty());
     assert_eq!(
         ui.conversation
             .messages
@@ -130,7 +137,7 @@ async fn same_turn_receipts_keep_equal_text_distinct_and_protect_two_committed_a
             .count(),
         2
     );
-    assert_eq!(ui.active_turn_id, Some(turn));
+    assert_eq!(ui.delivery.active_turn_id, Some(turn));
     ui.submit_steer(&handle, "continue again".into());
     release.add_permits(1);
     tokio::select! {
@@ -187,12 +194,20 @@ async fn queue_starts_serial_distinct_turns_and_is_absent_from_earlier_requests(
     let (observer, mut events) = observation_channel();
     let mut agent = runtime(model, observer);
     let mut ui = state();
-    ui.pending_inputs.enqueue("queued one".into()).unwrap();
-    ui.pending_inputs.enqueue("queued two".into()).unwrap();
-    let mut input = ui.pending_inputs.create("initial".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .enqueue("queued one".into())
+        .unwrap();
+    ui.delivery
+        .pending_inputs
+        .enqueue("queued two".into())
+        .unwrap();
+    let mut input = ui.delivery.pending_inputs.create("initial".into()).unwrap();
     let mut turns = Vec::new();
     for sequence in 1..=3 {
-        ui.pending_inputs.register_pending(input.clone(), 0);
+        ui.delivery
+            .pending_inputs
+            .register_pending(input.clone(), 0);
         ui.begin_turn(input.content().into());
         let cancellation = TurnCancellation::new();
         let result = {
@@ -203,7 +218,7 @@ async fn queue_starts_serial_distinct_turns_and_is_absent_from_earlier_requests(
                 actual = entered.recv() => assert_eq!(actual, Some(sequence)),
             }
             drain_with_duplicate_receipts(&mut ui, &mut events);
-            turns.push(ui.active_turn_id.unwrap());
+            turns.push(ui.delivery.active_turn_id.unwrap());
             assert!(ui.next_queued_start().is_none());
             release.add_permits(1);
             run.await
@@ -247,8 +262,8 @@ async fn closed_turn_steer_schedules_same_input_only_after_old_future_is_finishe
     drain_with_duplicate_receipts(&mut ui, &mut events);
     assert!(handle.active_turn_id().is_none());
     ui.submit_steer(&handle, "arrived during closing".into());
-    let pending = ui.pending_inputs.pending()[0].input.clone();
-    assert_eq!(ui.scheduled_starts.front(), Some(&pending));
+    let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
+    assert_eq!(ui.delivery.scheduled_starts.front(), Some(&pending));
     assert!(ui.next_queued_start().is_none());
     ui.finish_turn(result);
     assert_eq!(ui.next_queued_start(), Some(pending));
@@ -273,7 +288,7 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         .await;
     assert_eq!(entered.recv().await, Some(1));
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    let old = ui.active_turn_id.unwrap();
+    let old = ui.delivery.active_turn_id.unwrap();
     ui.finish_turn(result);
     ui.begin_turn("new".into());
     let cancellation = TurnCancellation::new();
@@ -287,9 +302,9 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         }
         let actual = handle.active_turn_id().unwrap();
         assert_ne!(actual, old);
-        ui.active_turn_id = Some(old);
+        ui.delivery.active_turn_id = Some(old);
         ui.submit_steer(&handle, "retry supplement".into());
-        let pending = &ui.pending_inputs.pending()[0];
+        let pending = &ui.delivery.pending_inputs.pending()[0];
         assert_eq!(pending.target_turn, actual.value());
         assert_eq!(
             pending.status,
@@ -297,7 +312,8 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         );
         let input = pending.input.clone();
         assert!(
-            ui.pending_inputs
+            ui.delivery
+                .pending_inputs
                 .retry(
                     input.id(),
                     &codebase_agent::SteerError::ExpectedTurnMismatch {
@@ -320,13 +336,13 @@ async fn stale_turn_retries_actual_turn_once_and_legacy_rejection_retains_input(
         sequence = entered.recv() => assert_eq!(sequence, Some(3)),
     }
     legacy_ui.submit_steer(&handle, "retained".into());
-    let pending = &legacy_ui.pending_inputs.pending()[0];
+    let pending = &legacy_ui.delivery.pending_inputs.pending()[0];
     assert_eq!(pending.input.content(), "retained");
     assert!(matches!(
         pending.status,
         pending_inputs::PendingStatus::Rejected(_)
     ));
-    assert!(legacy_ui.scheduled_starts.is_empty());
+    assert!(legacy_ui.delivery.scheduled_starts.is_empty());
     cancellation.cancel();
     let _ = run.await;
 }
@@ -340,7 +356,10 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
     let mut agent = runtime(model, observer);
     let handle = agent.turn_input_handle();
     let mut ui = state();
-    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .enqueue("later queue".into())
+        .unwrap();
     ui.begin_turn("first".into());
     let cancellation = TurnCancellation::new();
     let (pending, old_turn, result) = {
@@ -352,9 +371,9 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
             sequence = entered.recv() => assert_eq!(sequence, Some(1)),
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
-        let old_turn = ui.active_turn_id.unwrap();
+        let old_turn = ui.delivery.active_turn_id.unwrap();
         ui.submit_steer(&handle, "unrecorded supplement".into());
-        let pending = ui.pending_inputs.pending()[0].input.clone();
+        let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
         cancellation.cancel();
         ui.observe_cancellation(&cancellation);
         assert!(ui.next_queued_start().is_none());
@@ -362,7 +381,7 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
     };
     assert!(matches!(result, Err(TurnError::Cancelled)));
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    assert_eq!(ui.pending_inputs.pending()[0].input, pending);
+    assert_eq!(ui.delivery.pending_inputs.pending()[0].input, pending);
     ui.finish_turn(result);
     let next = ui
         .next_queued_start()
@@ -380,8 +399,8 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
             sequence = entered.recv() => assert_eq!(sequence, Some(2)),
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
-        assert_ne!(ui.active_turn_id.unwrap(), old_turn);
-        assert!(ui.pending_inputs.pending().is_empty());
+        assert_ne!(ui.delivery.active_turn_id.unwrap(), old_turn);
+        assert!(ui.delivery.pending_inputs.pending().is_empty());
         assert_eq!(
             ui.conversation
                 .messages
@@ -411,7 +430,10 @@ async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
     let mut agent = runtime(model, observer);
     let handle = agent.turn_input_handle();
     let mut ui = state();
-    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .enqueue("later queue".into())
+        .unwrap();
     ui.begin_turn("first".into());
     let cancellation = TurnCancellation::new();
     let (pending, old_turn, result) = {
@@ -423,10 +445,10 @@ async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
             sequence = entered.recv() => assert_eq!(sequence, Some(1)),
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
-        let old_turn = ui.active_turn_id.unwrap();
+        let old_turn = ui.delivery.active_turn_id.unwrap();
         ui.submit_steer(&handle, "unrecorded supplement".into());
         ui.submit_steer(&handle, "second supplement".into());
-        let pending = ui.pending_inputs.pending()[0].input.clone();
+        let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
         cancellation.cancel();
         ui.observe_cancellation(&cancellation);
         assert!(ui.next_queued_start().is_none());
@@ -434,7 +456,7 @@ async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
     };
     assert!(matches!(result, Err(TurnError::Cancelled)));
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    assert_eq!(ui.pending_inputs.pending()[0].input, pending);
+    assert_eq!(ui.delivery.pending_inputs.pending()[0].input, pending);
     ui.finish_turn(result);
     let next = ui
         .next_queued_start()
@@ -453,8 +475,8 @@ async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
             sequence = entered.recv() => assert_eq!(sequence, Some(2)),
         }
         drain_with_duplicate_receipts(&mut ui, &mut events);
-        assert_ne!(ui.active_turn_id.unwrap(), old_turn);
-        assert!(ui.pending_inputs.pending().is_empty());
+        assert_ne!(ui.delivery.active_turn_id.unwrap(), old_turn);
+        assert!(ui.delivery.pending_inputs.pending().is_empty());
         assert_eq!(
             ui.conversation
                 .messages
@@ -488,7 +510,10 @@ async fn receipt_arriving_after_escape_removes_pending_before_cancellation_resub
     let mut agent = runtime(model, observer);
     let handle = agent.turn_input_handle();
     let mut ui = state();
-    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .enqueue("later queue".into())
+        .unwrap();
     ui.input = "draft".to_owned().into();
     ui.begin_turn("first".into());
     let cancellation = TurnCancellation::new();
@@ -509,18 +534,18 @@ async fn receipt_arriving_after_escape_removes_pending_before_cancellation_resub
         }
         // Runtime has already recorded this input, but the UI has not yet
         // processed the receipt when Escape is pressed.
-        assert_eq!(ui.pending_inputs.pending().len(), 1);
+        assert_eq!(ui.delivery.pending_inputs.pending().len(), 1);
         cancellation.cancel();
         ui.observe_cancellation(&cancellation);
-        assert_eq!(ui.pending_inputs.pending().len(), 1);
+        assert_eq!(ui.delivery.pending_inputs.pending().len(), 1);
         run.await
     };
     assert!(matches!(result, Err(TurnError::Cancelled)));
     drain_with_duplicate_receipts(&mut ui, &mut events);
-    assert!(ui.pending_inputs.pending().is_empty());
+    assert!(ui.delivery.pending_inputs.pending().is_empty());
     ui.finish_turn(result);
     assert_eq!(ui.input.text, "later queue\ndraft");
-    assert!(ui.scheduled_starts.is_empty());
+    assert!(ui.delivery.scheduled_starts.is_empty());
     assert!(
         ui.next_queued_start().is_none(),
         "receipted input must not start another Turn"

@@ -193,7 +193,7 @@ async fn process_reply_without_tools_and_final_answer_have_separate_display_life
         }
     }
     let mut state = state();
-    state.steering_enabled = true;
+    state.delivery.steering_enabled = true;
     state.begin_turn("question".into());
     let (sender, mut receiver) = observation_channel();
     let mut agent = Agent::new(

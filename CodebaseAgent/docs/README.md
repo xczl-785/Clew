@@ -19,6 +19,7 @@
 | [OBSERVABILITY_CONTRACT.md](contracts/OBSERVABILITY_CONTRACT.md) | Trace 生产、作用域、顺序与安全诊断 | 修改运行观察时 | 事件语义经确认后变化时 |
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
 | [架构与代码健康度分析](architecture/health-analysis.md) | 带评估日期的健康度评分、代码依据与治理建议，不替代架构定义或实施计划 | 评估层级、耦合和代码文件维护负担时 | 重新评估时同步修改评分、统计、依据和建议 |
+| [架构治理渐进计划](architecture/governance-plan.md) | 本轮报告治理的阶段、保护边界和验证方法；当前进度仍由 STATUS 管理 | 接手本轮结构治理或最终验收时 | 本轮范围或验证方法改变时 |
 | [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
 | [LOGGING.md](guides/LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |

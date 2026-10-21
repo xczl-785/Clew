@@ -2,14 +2,14 @@ use super::*;
 
 fn state() -> TuiState {
     let mut state = TuiState::new(super::tests::metadata());
-    state.steering_enabled = true;
+    state.delivery.steering_enabled = true;
     state
 }
 
 #[test]
 fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
     let mut ui = state();
-    let first = ui.pending_inputs.create("first".into()).unwrap();
+    let first = ui.delivery.pending_inputs.create("first".into()).unwrap();
     ui.begin_input_turn(&first);
     assert!(ui.pending_lines(100).is_empty());
     for (text, code) in [("second", KeyCode::Enter), ("third", KeyCode::F(7))] {
@@ -19,7 +19,7 @@ fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
             UiAction::Continue
         ));
     }
-    assert_eq!(ui.pending_inputs.queued().len(), 2);
+    assert_eq!(ui.delivery.pending_inputs.queued().len(), 2);
     assert_eq!(ui.conversation.messages.len(), 1);
     ui.finish_turn(Err(TurnError::Cancelled));
     assert_eq!(
@@ -41,13 +41,18 @@ fn idle_queue_and_managed_handoff_use_the_same_start_identity() {
     else {
         panic!("idle Queue starts immediately");
     };
-    let input = ui.pending_inputs.create(content).unwrap();
+    let input = ui.delivery.pending_inputs.create(content).unwrap();
     ui.begin_input_turn(&input);
     let message = ui.conversation.messages[0].id;
-    let mut preferences = TuiPreferences::default();
-    preferences.model_switch_view = Some(Box::new(ui));
+    let mut preferences = TuiPreferences {
+        model_switch_view: Some(Box::new(ui)),
+        ..Default::default()
+    };
     let mut resumed = TuiState::with_preferences(super::tests::metadata(), &mut preferences);
-    assert_eq!(resumed.pending_inputs.starting_input(), Some(&input));
+    assert_eq!(
+        resumed.delivery.pending_inputs.starting_input(),
+        Some(&input)
+    );
     resumed.begin_input_turn(&input);
     assert_eq!(resumed.conversation.messages.len(), 1);
     assert_eq!(resumed.conversation.messages[0].id, message);
@@ -79,7 +84,7 @@ fn running_composer_keeps_steer_queue_and_draft_separate() {
         ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)),
         UiAction::Continue
     ));
-    assert_eq!(ui.pending_inputs.queued()[0].content(), "next");
+    assert_eq!(ui.delivery.pending_inputs.queued()[0].content(), "next");
     assert!(ui.conversation.messages.is_empty());
     ui.handle_event(Event::Paste("draft".into()));
     ui.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -90,8 +95,8 @@ fn running_composer_keeps_steer_queue_and_draft_separate() {
 fn ordinary_cancel_restores_queue_before_existing_draft_without_sending() {
     let mut ui = state();
     ui.begin_turn("first".into());
-    ui.pending_inputs.enqueue("one".into()).unwrap();
-    ui.pending_inputs.enqueue("two".into()).unwrap();
+    ui.delivery.pending_inputs.enqueue("one".into()).unwrap();
+    ui.delivery.pending_inputs.enqueue("two".into()).unwrap();
     ui.input = "draft".to_owned().into();
     ui.finish_turn(Err(TurnError::Cancelled));
     assert_eq!(ui.input.text, "one\ntwo\ndraft");
@@ -105,24 +110,26 @@ fn ordinary_cancel_restores_queue_before_existing_draft_without_sending() {
 #[test]
 fn cancelled_initial_submission_does_not_restart_and_rejected_text_can_be_recovered() {
     let mut ui = state();
-    let initial = ui.pending_inputs.create("initial".into()).unwrap();
-    ui.pending_inputs.register_pending(initial.clone(), 0);
+    let initial = ui.delivery.pending_inputs.create("initial".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .register_pending(initial.clone(), 0);
     ui.begin_turn(initial.content().into());
     ui.input = "draft".to_owned().into();
     ui.finish_turn(Err(TurnError::Cancelled));
     assert!(ui.next_queued_start().is_none());
-    assert_eq!(ui.pending_inputs.pending().len(), 1);
+    assert_eq!(ui.delivery.pending_inputs.pending().len(), 1);
     ui.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
     assert_eq!(ui.input.text, "initial\ndraft");
-    assert!(ui.pending_inputs.pending().is_empty());
-    assert!(!ui.queue_ready);
+    assert!(ui.delivery.pending_inputs.pending().is_empty());
+    assert!(!ui.delivery.queue_ready);
 }
 
 #[test]
 fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
     let mut ui = state();
-    ui.pending_inputs.enqueue("next".into()).unwrap();
-    ui.queue_ready = true;
+    ui.delivery.pending_inputs.enqueue("next".into()).unwrap();
+    ui.delivery.queue_ready = true;
     ui.running = true;
     assert!(ui.next_queued_start().is_none());
     ui.running = false;
@@ -135,10 +142,16 @@ fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
     ui.open_model_popup(None);
     assert!(ui.next_queued_start().is_none());
     ui.models = None;
-    let pending = ui.pending_inputs.create("unresolved".into()).unwrap();
-    ui.pending_inputs.register_pending(pending.clone(), 1);
+    let pending = ui
+        .delivery
+        .pending_inputs
+        .create("unresolved".into())
+        .unwrap();
+    ui.delivery
+        .pending_inputs
+        .register_pending(pending.clone(), 1);
     assert!(ui.next_queued_start().is_none());
-    ui.pending_inputs.acknowledge(pending.id());
+    ui.delivery.pending_inputs.acknowledge(pending.id());
     assert_eq!(ui.next_queued_start().unwrap().content(), "next");
 }
 
@@ -148,16 +161,23 @@ fn merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting
         let mut ui = state();
         ui.begin_turn("first".into());
         for content in ["one", "two"] {
-            let input = ui.pending_inputs.create(content.into()).unwrap();
-            ui.pending_inputs.register_pending(input.clone(), 1);
-            ui.pending_inputs.mark_steer(input.id());
+            let input = ui.delivery.pending_inputs.create(content.into()).unwrap();
+            ui.delivery
+                .pending_inputs
+                .register_pending(input.clone(), 1);
+            ui.delivery.pending_inputs.mark_steer(input.id());
         }
-        ui.pending_inputs.enqueue("queued".into()).unwrap();
+        ui.delivery.pending_inputs.enqueue("queued".into()).unwrap();
         ui.finish_turn(Err(TurnError::Cancelled));
         let merged = ui.next_queued_start().unwrap();
         assert_eq!(merged.content(), "one\ntwo");
-        assert_eq!(ui.pending_inputs.pending().len(), 1);
-        assert_eq!(ui.pending_inputs.pending()[0].source_input_ids.len(), 3);
+        assert_eq!(ui.delivery.pending_inputs.pending().len(), 1);
+        assert_eq!(
+            ui.delivery.pending_inputs.pending()[0]
+                .source_input_ids
+                .len(),
+            3
+        );
         ui.begin_input_turn(&merged);
         if fail_start {
             ui.fail_start_submission("unavailable");
@@ -167,7 +187,7 @@ fn merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting
         assert!(ui.next_queued_start().is_none());
         ui.recover_rejected_draft();
         assert_eq!(ui.input.text, "one\ntwo\nqueued");
-        assert!(ui.pending_inputs.pending().is_empty());
+        assert!(ui.delivery.pending_inputs.pending().is_empty());
     }
 }
 
@@ -229,7 +249,8 @@ fn queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts() {
         let mut original = None;
         for count in 0..5 {
             if count > 0 {
-                ui.pending_inputs
+                ui.delivery
+                    .pending_inputs
                     .enqueue(format!("queued-{count}"))
                     .unwrap();
             }
@@ -269,9 +290,18 @@ fn queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts() {
 fn pending_content_renders_by_composer_without_becoming_conversation() {
     let mut ui = state();
     ui.begin_turn("first".into());
-    let input = ui.pending_inputs.create("steer body".into()).unwrap();
-    ui.pending_inputs.register_pending(input.clone(), 1);
-    ui.pending_inputs.enqueue("queue body".into()).unwrap();
+    let input = ui
+        .delivery
+        .pending_inputs
+        .create("steer body".into())
+        .unwrap();
+    ui.delivery
+        .pending_inputs
+        .register_pending(input.clone(), 1);
+    ui.delivery
+        .pending_inputs
+        .enqueue("queue body".into())
+        .unwrap();
     ui.input = "still editing".to_owned().into();
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
@@ -300,7 +330,9 @@ fn pending_content_renders_by_composer_without_becoming_conversation() {
         );
     }
     assert!(ui.conversation.messages.is_empty());
-    ui.pending_inputs.reject(input.id(), "task not steerable");
+    ui.delivery
+        .pending_inputs
+        .reject(input.id(), "task not steerable");
     assert!(ui.pending_lines(100)[0].contains("未发送"));
     for (width, height) in [(12, 9), (30, 12), (60, 16)] {
         let mut terminal =

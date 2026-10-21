@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `M0.5 delivered; documentation governance complete` |
-| Active | 无活动实现切片；文档盘点与治理已完成，本轮不推进 Subagent 设计或实现 |
-| Recommended action | 结束本轮文档工作，等待用户安排新主题或反馈；用户稍后自行试用合并重提，不将试用设为文档收尾门禁 |
+| State | `architecture governance in progress` |
+| Active | 架构报告治理：TUI 状态边界、模型资料依赖和 Agent 私有阶段；不启动 Subagent 产品功能 |
+| Recommended action | 按[渐进计划](architecture/governance-plan.md)连续实施、每两个阶段轻量复核，最后统一交付用户验收 |
 | Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
+
+用户于 2026-10-21 授权根据[架构健康报告](architecture/health-analysis.md)制定渐进计划并实施，沿用工作节奏偏好，过程中自行轻量复核，用户仅在全部修改后验收。本轮保持现有可观察行为、公共入口、配置与持久格式；阶段和验证标准见[治理计划](architecture/governance-plan.md)。技术交付与用户体验/理解验收分别记录。以下 M0.5 记录是既有基线，不限制新授权的结构治理。
 
 M0.5 原交付已获体验验收和理解确认；后续取消后普通 Steer 合并重提已在 `8f238dc` 实现并推送。用户明确稍后自行试用，本轮转入文档治理，不新增功能、不修改 Codex 教学账本。当前规则以主题契约为准，旧阶段计划和比较结论仅作来源。
 

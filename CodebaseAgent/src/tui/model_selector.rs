@@ -647,13 +647,33 @@ impl Selector {
         self.list_area = Rect::default();
         match &self.page {
             Page::Models => {
-                let header = Rect::new(area.x, area.y, area.width, area.height.min(if area.height >= 7 { 2 } else { 1 }));
+                let header = Rect::new(
+                    area.x,
+                    area.y,
+                    area.width,
+                    area.height.min(if area.height >= 7 { 2 } else { 1 }),
+                );
                 draw_search(frame, header, &self.query);
                 let field_notice = self.issue_notice();
                 let lifecycle = self.catalog_lifecycle();
                 let evidence_line = field_notice.as_deref().or(lifecycle.as_deref());
-                let footer_height = area.height.saturating_sub(header.height).min(if lifecycle.is_some() && field_notice.is_some() && area.height >= 9 { 5 } else if evidence_line.is_some() && area.height >= 8 { 4 } else if area.height >= 7 { 3 } else { 1 });
-                let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
+                let footer_height = area.height.saturating_sub(header.height).min(
+                    if lifecycle.is_some() && field_notice.is_some() && area.height >= 9 {
+                        5
+                    } else if evidence_line.is_some() && area.height >= 8 {
+                        4
+                    } else if area.height >= 7 {
+                        3
+                    } else {
+                        1
+                    },
+                );
+                let body = Rect::new(
+                    area.x,
+                    header.bottom(),
+                    area.width,
+                    area.height.saturating_sub(header.height + footer_height),
+                );
                 let rows = self.filtered();
                 let mut items = Vec::new();
                 let mut targets = Vec::new();
@@ -662,50 +682,216 @@ impl Selector {
                 let mut detail = String::new();
                 for row in rows {
                     if group.as_ref() != Some(&row.service_id) {
-                        let same_name = self.view.rows.iter().any(|other| other.service_label == row.service_label && other.service_id != row.service_id);
-                        let title = if same_name { format!("{} [{}]", row.service_label, row.service_id) } else { row.service_label.clone() };
-                        items.push(ListItem::new(format!("── {title} ──")).style(Style::default().fg(theme::ACCENT)));
+                        let same_name = self.view.rows.iter().any(|other| {
+                            other.service_label == row.service_label
+                                && other.service_id != row.service_id
+                        });
+                        let title = if same_name {
+                            format!("{} [{}]", row.service_label, row.service_id)
+                        } else {
+                            row.service_label.clone()
+                        };
+                        items.push(
+                            ListItem::new(format!("── {title} ──"))
+                                .style(Style::default().fg(theme::ACCENT)),
+                        );
                         targets.push(None);
                         group = Some(row.service_id.clone());
                     }
                     if Some(&row.id) == self.selected_id.as_ref() {
                         selected = Some(items.len());
-                        detail = super::truncate_columns(&model_detail(&self.view, row), area.width);
+                        detail =
+                            super::truncate_columns(&model_detail(&self.view, row), area.width);
                     }
                     let target = RowTarget::Model(row.id.clone());
-                    let style = if self.hovered.as_ref() == Some(&target) { Style::default().bg(theme::SELECTED) } else { Style::default() };
+                    let style = if self.hovered.as_ref() == Some(&target) {
+                        Style::default().bg(theme::SELECTED)
+                    } else {
+                        Style::default()
+                    };
                     targets.push(Some(target));
-                    items.push(ListItem::new(format!("{} {}{}{}", if row.current { "✓" } else { " " }, row.label, if row.uses_chatgpt_plan { " [使用ChatGPT计划]" } else { "" }, if row.metadata.refusal_for(&row.protocol).is_some() { " [不适用]" } else if row.unavailable.is_some() { " [缺凭据]" } else if row.current && row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [当前] [能力未确认]" } else if row.current { " [当前]" } else if row.metadata.applicability_for(&row.protocol) == crate::model_metadata::Support::Unknown { " [能力未确认]" } else { "" })).style(style));
+                    items.push(
+                        ListItem::new(format!(
+                            "{} {}{}{}",
+                            if row.current { "✓" } else { " " },
+                            row.label,
+                            if row.uses_chatgpt_plan {
+                                " [使用ChatGPT计划]"
+                            } else {
+                                ""
+                            },
+                            if row.metadata.refusal_for(&row.protocol).is_some() {
+                                " [不适用]"
+                            } else if row.unavailable.is_some() {
+                                " [缺凭据]"
+                            } else if row.current
+                                && row.metadata.applicability_for(&row.protocol)
+                                    == crate::model_metadata::Support::Unknown
+                            {
+                                " [当前] [能力未确认]"
+                            } else if row.current {
+                                " [当前]"
+                            } else if row.metadata.applicability_for(&row.protocol)
+                                == crate::model_metadata::Support::Unknown
+                            {
+                                " [能力未确认]"
+                            } else {
+                                ""
+                            }
+                        ))
+                        .style(style),
+                    );
                 }
-                if items.is_empty() { items.push(ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED))); }
+                if items.is_empty() {
+                    items.push(
+                        ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED)),
+                    );
+                }
                 self.list.select(selected);
-                frame.render_stateful_widget(List::new(items).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                frame.render_stateful_widget(
+                    List::new(items)
+                        .highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)),
+                    body,
+                    &mut self.list,
+                );
                 self.list_area = body;
                 self.rendered_rows = targets;
-                self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
+                self.visible_rows = self
+                    .rendered_rows
+                    .iter()
+                    .skip(self.list.offset())
+                    .take(usize::from(body.height))
+                    .cloned()
+                    .collect();
                 let catalog_notice = self.catalog_notice();
-                let budget_notice = self.view.rows.iter().find(|row| Some(&row.id) == self.selected_id.as_ref()).and_then(|row| self.view.document.as_ref()?.models.profiles.get(&row.id).map(|profile| row.capacity.summary(profile)));
-                let notice = if self.status.is_empty() { catalog_notice.as_deref().or(self.view.memory_notice.as_deref()).or(if footer_height < 4 { field_notice.as_deref() } else { None }).or(budget_notice.as_deref()).unwrap_or("") } else { &self.status };
+                let budget_notice = self
+                    .view
+                    .rows
+                    .iter()
+                    .find(|row| Some(&row.id) == self.selected_id.as_ref())
+                    .and_then(|row| {
+                        self.view
+                            .document
+                            .as_ref()?
+                            .models
+                            .profiles
+                            .get(&row.id)
+                            .map(|profile| row.capacity.summary(profile))
+                    });
+                let notice = if self.status.is_empty() {
+                    catalog_notice
+                        .as_deref()
+                        .or(self.view.memory_notice.as_deref())
+                        .or(if footer_height < 4 {
+                            field_notice.as_deref()
+                        } else {
+                            None
+                        })
+                        .or(budget_notice.as_deref())
+                        .unwrap_or("")
+                } else {
+                    &self.status
+                };
                 let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints = if self.view.rows.iter().any(|row| Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan) { "↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回" } else if self.refresh_target().is_some() { "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回" } else { "↑↓选择 · Enter继续 · Esc返回" };
-                let footer_text = if footer_height >= 5 { format!("{detail}\n{notice}\n{}\n{}\n{hints}", super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width), super::truncate_columns(field_notice.as_deref().unwrap_or(""), area.width)) } else if footer_height >= 4 { format!("{detail}\n{notice}\n{}\n{hints}", super::truncate_columns(evidence_line.unwrap_or(""), area.width)) } else if footer_height >= 3 { format!("{detail}\n{notice}\n{hints}") } else if !notice.is_empty() { notice.to_owned() } else { hints.to_owned() };
-                frame.render_widget(Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)), footer);
+                let hints =
+                    if self.view.rows.iter().any(|row| {
+                        Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan
+                    }) {
+                        "↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回"
+                    } else if self.refresh_target().is_some() {
+                        "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回"
+                    } else {
+                        "↑↓选择 · Enter继续 · Esc返回"
+                    };
+                let footer_text = if footer_height >= 5 {
+                    format!(
+                        "{detail}\n{notice}\n{}\n{}\n{hints}",
+                        super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width),
+                        super::truncate_columns(field_notice.as_deref().unwrap_or(""), area.width)
+                    )
+                } else if footer_height >= 4 {
+                    format!(
+                        "{detail}\n{notice}\n{}\n{hints}",
+                        super::truncate_columns(evidence_line.unwrap_or(""), area.width)
+                    )
+                } else if footer_height >= 3 {
+                    format!("{detail}\n{notice}\n{hints}")
+                } else if !notice.is_empty() {
+                    notice.to_owned()
+                } else {
+                    hints.to_owned()
+                };
+                frame.render_widget(
+                    Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)),
+                    footer,
+                );
             }
-            Page::Thinking { label, options, selected, .. } => {
-                let header = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(2).min(3));
-                frame.render_widget(Paragraph::new(label.as_str()).wrap(Wrap { trim: false }).style(Style::default().fg(theme::MUTED)), header);
+            Page::Thinking {
+                label,
+                options,
+                selected,
+                ..
+            } => {
+                let header = Rect::new(
+                    area.x,
+                    area.y,
+                    area.width,
+                    area.height.saturating_sub(2).min(3),
+                );
+                frame.render_widget(
+                    Paragraph::new(label.as_str())
+                        .wrap(Wrap { trim: false })
+                        .style(Style::default().fg(theme::MUTED)),
+                    header,
+                );
                 let footer_height = area.height.saturating_sub(header.height).min(1);
-                let body = Rect::new(area.x, header.bottom(), area.width, area.height.saturating_sub(header.height + footer_height));
+                let body = Rect::new(
+                    area.x,
+                    header.bottom(),
+                    area.width,
+                    area.height.saturating_sub(header.height + footer_height),
+                );
                 self.list.select(Some(*selected));
-                frame.render_stateful_widget(List::new(options.iter().enumerate().map(|(index, policy)| {
-                    let style = if self.hovered == Some(RowTarget::Thinking(index)) { Style::default().bg(theme::SELECTED) } else { Style::default() };
-                    ListItem::new(format!("  {}", policy_label(policy))).style(style)
-                }).collect::<Vec<_>>()).highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)), body, &mut self.list);
+                frame.render_stateful_widget(
+                    List::new(
+                        options
+                            .iter()
+                            .enumerate()
+                            .map(|(index, policy)| {
+                                let style = if self.hovered == Some(RowTarget::Thinking(index)) {
+                                    Style::default().bg(theme::SELECTED)
+                                } else {
+                                    Style::default()
+                                };
+                                ListItem::new(format!("  {}", policy_label(policy))).style(style)
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .highlight_style(Style::default().fg(theme::TEXT).bg(theme::SELECTED)),
+                    body,
+                    &mut self.list,
+                );
                 self.list_area = body;
-                self.rendered_rows = (0..options.len()).map(|index| Some(RowTarget::Thinking(index))).collect();
-                self.visible_rows = self.rendered_rows.iter().skip(self.list.offset()).take(usize::from(body.height)).cloned().collect();
-                frame.render_widget(Paragraph::new(if area.width >= 50 { "↑↓选择 · Enter使用并回对话 · Esc返回模型" } else { "↑↓选择 · Enter使用 · Esc返回" }).style(Style::default().fg(theme::MUTED)), Rect::new(area.x, body.bottom(), area.width, footer_height));
+                self.rendered_rows = (0..options.len())
+                    .map(|index| Some(RowTarget::Thinking(index)))
+                    .collect();
+                self.visible_rows = self
+                    .rendered_rows
+                    .iter()
+                    .skip(self.list.offset())
+                    .take(usize::from(body.height))
+                    .cloned()
+                    .collect();
+                frame.render_widget(
+                    Paragraph::new(if area.width >= 50 {
+                        "↑↓选择 · Enter使用并回对话 · Esc返回模型"
+                    } else {
+                        "↑↓选择 · Enter使用 · Esc返回"
+                    })
+                    .style(Style::default().fg(theme::MUTED)),
+                    Rect::new(area.x, body.bottom(), area.width, footer_height),
+                );
             }
             Page::Problem { message, .. } => frame.render_widget(
                 Paragraph::new(format!(
@@ -1624,7 +1810,8 @@ mod tests {
             }
             text
         }
-        for (reason, expected) in [(ModelErrorReason::HistoryProjectionInvalid, "历史完整性")] {
+        for (reason, expected) in [(ModelErrorReason::HistoryProjectionInvalid, "历史完整性")]
+        {
             for restored in [true, false] {
                 let mut selector = Selector::new(view());
                 selector.selected_id = Some("strata".to_owned());

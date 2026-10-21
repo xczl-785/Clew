@@ -82,7 +82,7 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
         observer,
     );
     let mut ui = state();
-    ui.steering_enabled = true;
+    ui.delivery.steering_enabled = true;
     let initial = codebase_agent::TurnInput::new("input-1", "question").unwrap();
     ui.begin_input_turn(&initial);
     let original = ui.conversation.messages.last().unwrap().id;
@@ -109,7 +109,7 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
                 "stale-input".into(),
                 "stale".into(),
             );
-            assert!(ui.pending_inputs.starting());
+            assert!(ui.delivery.pending_inputs.starting());
         }
         ui.observe(event.clone());
         if matches!(
@@ -130,7 +130,7 @@ async fn steering_receipts_commit_messages_before_turn_finish_and_ignore_duplica
     assert_eq!(user[0].id, original);
     assert_eq!(user[0].source, "You\nquestion");
     assert_eq!(user[0].delivery, DeliveryState::Delivered);
-    assert!(!ui.pending_inputs.starting());
+    assert!(!ui.delivery.pending_inputs.starting());
     assert!(
         ui.conversation
             .messages

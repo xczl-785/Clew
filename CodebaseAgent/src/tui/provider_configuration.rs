@@ -553,14 +553,14 @@ impl Configuration {
                 *self.list.offset_mut() = offset;
                 let visible = &self.rendered_targets
                     [offset..(offset + height).min(self.rendered_targets.len())];
-                if !visible.iter().any(|target| *target == Some(self.selected)) {
-                    if let Some(selected) = if mouse.kind == MouseEventKind::ScrollUp {
+                if !visible.contains(&Some(self.selected))
+                    && let Some(selected) = if mouse.kind == MouseEventKind::ScrollUp {
                         visible.iter().rev().find_map(|r| *r)
                     } else {
                         visible.iter().find_map(|r| *r)
-                    } {
-                        self.selected = selected;
                     }
+                {
+                    self.selected = selected;
                 }
                 self.targets.clear();
                 self.hover = None;

@@ -184,6 +184,36 @@ fn provider_action(action: super::provider_configuration::Action) -> Action {
         super::provider_configuration::Action::Command(command) => Action::Command(command),
     }
 }
+
+/// Read-only configuration conditions, kept separate from local operation results.
+pub(super) fn configuration_details(view: &View) -> Option<String> {
+    let mut issues = Vec::new();
+    if let Some(error) = &view.session_error {
+        issues.push(format!(
+            "会话恢复失败：{error}；/sessions 重新打开或 /new 新建"
+        ));
+    }
+    if view.current_invalid {
+        issues.push("当前模型配置已移除；F4 选择或修复后才能发送新问题".to_owned());
+    }
+    if let Some(error) = &view.file_error {
+        issues.push(format!("配置文件未接受；旧设置保留：{error}"));
+    }
+    if view
+        .rows
+        .iter()
+        .any(|row| row.current && row.pending_update)
+    {
+        issues.push("配置更新待应用；当前运行保持原快照，空闲后 F4 选择当前模型并确认".to_owned());
+    }
+    if view.restart_required {
+        issues.push("工具调度设置已修改；重启后生效，当前执行域保持".to_owned());
+    }
+    if let Some(notice) = &view.memory_notice {
+        issues.push(notice.clone());
+    }
+    (!issues.is_empty()).then(|| issues.join("\n"))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,34 +321,4 @@ mod tests {
         assert!(matches!(state.page, Page::Provider { files: None, .. }));
         assert!(matches!(state.handle_key(key(KeyCode::Esc)), Action::Close));
     }
-}
-
-/// Read-only configuration conditions, kept separate from local operation results.
-pub(super) fn configuration_details(view: &View) -> Option<String> {
-    let mut issues = Vec::new();
-    if let Some(error) = &view.session_error {
-        issues.push(format!(
-            "会话恢复失败：{error}；/sessions 重新打开或 /new 新建"
-        ));
-    }
-    if view.current_invalid {
-        issues.push("当前模型配置已移除；F4 选择或修复后才能发送新问题".to_owned());
-    }
-    if let Some(error) = &view.file_error {
-        issues.push(format!("配置文件未接受；旧设置保留：{error}"));
-    }
-    if view
-        .rows
-        .iter()
-        .any(|row| row.current && row.pending_update)
-    {
-        issues.push("配置更新待应用；当前运行保持原快照，空闲后 F4 选择当前模型并确认".to_owned());
-    }
-    if view.restart_required {
-        issues.push("工具调度设置已修改；重启后生效，当前执行域保持".to_owned());
-    }
-    if let Some(notice) = &view.memory_notice {
-        issues.push(notice.clone());
-    }
-    (!issues.is_empty()).then(|| issues.join("\n"))
 }

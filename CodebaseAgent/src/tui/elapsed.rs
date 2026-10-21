@@ -36,7 +36,7 @@ pub(super) fn append_footer(
     lines.push(ConversationLine {
         text: String::new(),
         spans: Vec::new(),
-        position: position.clone(),
+        position,
         presentation: MessagePresentation::Plain,
     });
     for mut line in message_lines(&footer, width) {
@@ -129,7 +129,7 @@ mod tests {
     async fn live_success_attaches_once_and_cancellation_never_marks_committed_answers() {
         for outcome in 0..3 {
             let mut ui = TuiState::new(super::super::tests::metadata());
-            ui.steering_enabled = true;
+            ui.delivery.steering_enabled = true;
             ui.begin_turn("question".into());
             let mut agent = Agent::new(
                 Reply,
@@ -138,9 +138,9 @@ mod tests {
             );
             let result = agent.run_turn("question").await;
             let turn = agent.trace_records()[0].turn_id();
-            ui.active_turn_id = Some(turn);
-            ui.committed_answers.insert((turn.value(), 1));
-            ui.committed_answers.insert((turn.value(), 2));
+            ui.delivery.active_turn_id = Some(turn);
+            ui.delivery.committed_answers.insert((turn.value(), 1));
+            ui.delivery.committed_answers.insert((turn.value(), 2));
             for body in ["first", "last"] {
                 ui.conversation.push_message(
                     MessagePresentation::Agent,

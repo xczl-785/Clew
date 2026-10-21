@@ -647,10 +647,9 @@ impl ActivityGroup {
                 .find(|node| node.id == position.part - 1)
                 .map(|node| &node.content)
             && tool.status == ToolStatus::Running
+            && let Some(index) = tool_dot_span(position, spans)
         {
-            if let Some(index) = tool_dot_span(position, spans) {
-                spans[index].style = spans[index].style.fg(color);
-            }
+            spans[index].style = spans[index].style.fg(color);
         }
     }
 }

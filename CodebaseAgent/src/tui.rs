@@ -60,8 +60,13 @@ mod model_management;
 mod model_selector;
 mod pending_inputs;
 mod provider_configuration;
+mod session_picker;
 mod siwc_configuration;
+use session_picker::{SessionAction, SessionPopup};
+mod observation_navigation;
+mod rendering;
 mod steering;
+use rendering::*;
 #[cfg(test)]
 mod steering_integration_tests;
 #[cfg(test)]
@@ -182,7 +187,7 @@ pub struct TuiPreferences {
 
 enum SavedSessionList {
     Conversation(Box<TuiState>),
-    Blank(SessionPopup),
+    Blank(Box<SessionPopup>),
 }
 
 impl TuiPreferences {
@@ -190,7 +195,7 @@ impl TuiPreferences {
         if let Some(state) = self
             .model_switch_view
             .as_mut()
-            .filter(|state| state.pending_inputs.starting())
+            .filter(|state| state.delivery.pending_inputs.starting())
         {
             state.fail_start_submission(&error);
         } else {
@@ -229,9 +234,11 @@ impl TuiPreferences {
         self.model_switch_view = None;
         self.selection_failure = None;
         self.session_list_view = self.session_list_view.take().and_then(|saved| match saved {
-            SavedSessionList::Conversation(mut state) => {
-                state.sessions.take().map(SavedSessionList::Blank)
-            }
+            SavedSessionList::Conversation(mut state) => state
+                .sessions
+                .take()
+                .map(Box::new)
+                .map(SavedSessionList::Blank),
             SavedSessionList::Blank(popup) => Some(SavedSessionList::Blank(popup)),
         });
     }
@@ -257,10 +264,10 @@ impl SlashCommand {
         self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
     }
     fn description_for(&self, input: &str) -> String {
-        if self.aliases.contains(&input) || !self.name.starts_with(input) {
-            if let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input)) {
-                return format!("别名 {alias} · {}", self.description);
-            }
+        if (self.aliases.contains(&input) || !self.name.starts_with(input))
+            && let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input))
+        {
+            return format!("别名 {alias} · {}", self.description);
         }
         self.description.to_owned()
     }
@@ -410,7 +417,7 @@ where
 {
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
-    state.steering_enabled = true;
+    state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let active_cancellation = Arc::new(Mutex::new(None));
@@ -477,11 +484,17 @@ where
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
                     if let Err(error) = controller.can_submit() {
-                        if state.pending_inputs.starting() {
+                        if state.delivery.pending_inputs.starting() {
                             state.fail_start_submission(&error);
                         } else if let Some(input) = queued_start {
-                            state.pending_inputs.register_pending(input.clone(), 0);
-                            state.pending_inputs.reject(input.id(), error.clone());
+                            state
+                                .delivery
+                                .pending_inputs
+                                .register_pending(input.clone(), 0);
+                            state
+                                .delivery
+                                .pending_inputs
+                                .reject(input.id(), error.clone());
                         } else {
                             state.input = question.into();
                         }
@@ -489,11 +502,12 @@ where
                         continue;
                     }
                 }
-                let steering_input = if state.steering_enabled {
+                let steering_input = if state.delivery.steering_enabled {
                     let input = queued_start
-                        .or_else(|| state.pending_inputs.starting_input().cloned())
+                        .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
                         .unwrap_or_else(|| {
                             state
+                                .delivery
                                 .pending_inputs
                                 .create(question.clone())
                                 .expect("nonempty submission")
@@ -544,7 +558,7 @@ where
                                 state.observe_cancellation(&cancellation);
                             }
                             if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
-                                && state.steering_enabled {
+                                && state.delivery.steering_enabled {
                                 state.submit_steer(&input_handle, content);
                             }
                         }
@@ -565,7 +579,7 @@ where
                                     return Ok(TuiOutcome::Exit);
                                 }
                                 if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
-                                    && state.steering_enabled {
+                                    && state.delivery.steering_enabled {
                                     state.submit_steer(&input_handle, content);
                                 }
                             }
@@ -713,8 +727,9 @@ async fn run_blank_loop(
                         continue;
                     }
                 }
-                state.steering_enabled = true;
+                state.delivery.steering_enabled = true;
                 let input = state
+                    .delivery
                     .pending_inputs
                     .create(question.clone())
                     .expect("nonempty submission");
@@ -1073,53 +1088,6 @@ struct ModelPopup {
     error: Option<String>,
 }
 
-struct SessionRename {
-    path: PathBuf,
-    editor: InputEditor,
-}
-
-struct SessionPopup {
-    items: Vec<SessionListItem>,
-    selected: usize,
-    delete_armed: bool,
-    area: Rect,
-    offset: usize,
-    query: InputEditor,
-    rename: Option<SessionRename>,
-    filtered: Vec<usize>,
-    feedback: Option<String>,
-    list_error: Option<String>,
-    feedback_scroll: u16,
-    feedback_max_scroll: u16,
-}
-
-impl SessionPopup {
-    fn selected_item(&self) -> Option<&SessionListItem> {
-        self.filtered
-            .get(self.selected)
-            .and_then(|index| self.items.get(*index))
-    }
-    fn filter(&mut self, preferred: Option<&std::path::Path>, fallback: usize) {
-        let query = self.query.text.to_lowercase();
-        self.filtered = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| {
-                item.label.to_lowercase().contains(&query) || item.search_text.contains(&query)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        self.selected = self
-            .filtered
-            .iter()
-            .position(|index| Some(self.items[*index].path.as_path()) == preferred)
-            .unwrap_or(fallback.min(self.filtered.len().saturating_sub(1)));
-        self.offset = 0;
-        self.area = Rect::default();
-    }
-}
-
 #[derive(Default)]
 struct ToolDetail {
     tool_name: String,
@@ -1462,13 +1430,6 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
-    steering_enabled: bool,
-    pending_inputs: pending_inputs::PendingInputs,
-    scheduled_starts: std::collections::VecDeque<codebase_agent::TurnInput>,
-    queue_ready: bool,
-    recorded_inputs: std::collections::HashSet<String>,
-    committed_answers: std::collections::HashSet<(u64, u64)>,
-    active_turn_id: Option<codebase_agent::TurnId>,
     input_feedback: Option<ComposerFeedback>,
     submission_blocked: Option<String>,
     model_access_notice: Option<ModelAccessNotice>,
@@ -1479,15 +1440,12 @@ struct TuiState {
     last_content_scope: Option<codebase_agent::ContentScope>,
     conversation_layout: ConversationLayoutCache,
     activity_clock: Instant,
-    timeline: Vec<TimelineItem>,
     active_group: Option<usize>,
     selected_activity: Option<(usize, usize)>,
-    selected_timeline: Option<usize>,
     focus: Focus,
     running: bool,
     detail_expanded: bool,
     conversation_scroll: ScrollViewport,
-    detail_scroll: ScrollViewport,
     regions: TuiRegions,
     configuration_details: Option<String>,
     sessions: Option<SessionPopup>,
@@ -1502,10 +1460,6 @@ struct TuiState {
     conversation_unread: usize,
     latest_region: Rect,
     input_region: Rect,
-    timeline_latest_region: Rect,
-    timeline_list: ListState,
-    timeline_follow: bool,
-    timeline_unread: usize,
     observation_area: Rect,
     observation_toggle: Rect,
     observation_auto: Rect,
@@ -1513,6 +1467,8 @@ struct TuiState {
     metadata_region: Rect,
     metadata_expanded: bool,
     metadata_scroll: ScrollViewport,
+    delivery: steering::InputDelivery,
+    navigation: observation_navigation::ObservationNavigation,
 }
 
 impl TuiState {
@@ -1602,7 +1558,7 @@ impl TuiState {
                         state.context_gauge = fresh.context_gauge;
                     }
                 }
-                SavedSessionList::Blank(popup) => state.sessions = Some(popup),
+                SavedSessionList::Blank(popup) => state.sessions = Some(*popup),
             }
             if let Some(popup) = &mut state.sessions {
                 popup.delete_armed = false;
@@ -1900,14 +1856,6 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
-            // Blank/legacy views stay compatible; run_loop enables client delivery.
-            steering_enabled: false,
-            pending_inputs: pending_inputs::PendingInputs::default(),
-            scheduled_starts: Default::default(),
-            queue_ready: false,
-            recorded_inputs: Default::default(),
-            committed_answers: Default::default(),
-            active_turn_id: None,
             input_feedback: None,
             submission_blocked: None,
             model_access_notice: None,
@@ -1918,15 +1866,12 @@ impl TuiState {
             last_content_scope: None,
             conversation_layout: ConversationLayoutCache::default(),
             activity_clock: Instant::now(),
-            timeline,
             active_group: None,
             selected_activity: None,
-            selected_timeline: None,
             focus: Focus::Input,
             running: false,
             detail_expanded: false,
             conversation_scroll: ScrollViewport::new_following_tail(),
-            detail_scroll: ScrollViewport::new_following_tail(),
             regions: TuiRegions::default(),
             configuration_details: None,
             sessions: None,
@@ -1941,10 +1886,6 @@ impl TuiState {
             conversation_unread: 0,
             latest_region: Rect::default(),
             input_region: Rect::default(),
-            timeline_latest_region: Rect::default(),
-            timeline_list: ListState::default(),
-            timeline_follow: true,
-            timeline_unread: 0,
             observation_area: Rect::default(),
             observation_toggle: Rect::default(),
             observation_auto: Rect::default(),
@@ -1952,9 +1893,11 @@ impl TuiState {
             metadata_region: Rect::default(),
             metadata_expanded: false,
             metadata_scroll: ScrollViewport::new_following_tail(),
+            delivery: steering::InputDelivery::default(),
+            navigation: observation_navigation::ObservationNavigation::new(timeline),
         };
         for event in metadata.recovery_events {
-            state.timeline.push(TimelineItem {
+            state.navigation.timeline.push(TimelineItem {
                 summary: Some(format!(
                     "恢复 · {}",
                     match &event {
@@ -1975,8 +1918,8 @@ impl TuiState {
                 call_id: None,
             });
         }
-        if !state.timeline.is_empty() {
-            state.selected_timeline = Some(state.timeline.len() - 1);
+        if !state.navigation.timeline.is_empty() {
+            state.navigation.selected_timeline = Some(state.navigation.timeline.len() - 1);
         }
         state
     }
@@ -2116,9 +2059,9 @@ impl TuiState {
         }
 
         match self.focus {
-            Focus::Input if !self.running || self.steering_enabled => match key.code {
+            Focus::Input if !self.running || self.delivery.steering_enabled => match key.code {
                 KeyCode::Char('u')
-                    if self.steering_enabled
+                    if self.delivery.steering_enabled
                         && !self.running
                         && key.modifiers.contains(KeyModifiers::CONTROL) =>
                 {
@@ -2135,14 +2078,17 @@ impl TuiState {
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
-                KeyCode::Enter | KeyCode::F(7) if self.running && self.steering_enabled => {
+                KeyCode::Enter | KeyCode::F(7)
+                    if self.running && self.delivery.steering_enabled =>
+                {
                     if self.activity.cancellation_requested || self.input.text.trim().is_empty() {
                         return UiAction::Continue;
                     }
                     let content = self.input.text.clone();
                     self.input.clear();
-                    if key.code == KeyCode::F(7) || self.pending_inputs.starting() {
-                        self.pending_inputs
+                    if key.code == KeyCode::F(7) || self.delivery.pending_inputs.starting() {
+                        self.delivery
+                            .pending_inputs
                             .enqueue(content)
                             .expect("nonempty composer");
                         UiAction::Continue
@@ -2273,43 +2219,43 @@ impl TuiState {
             },
             Focus::Timeline => {
                 match key.code {
-                    KeyCode::Up => self.select_previous_timeline(),
-                    KeyCode::Down => self.select_next_timeline(),
+                    KeyCode::Up => self.navigation.select_previous_timeline(),
+                    KeyCode::Down => self.navigation.select_next_timeline(),
                     KeyCode::Enter => {
                         self.detail_expanded = !self.detail_expanded;
-                        self.detail_scroll.jump_to_start();
+                        self.navigation.detail_scroll.jump_to_start();
                         self.update_regions();
                         if self.detail_expanded {
-                            self.timeline_follow = false;
+                            self.navigation.timeline_follow = false;
                             self.focus = Focus::Detail;
                         }
                     }
                     KeyCode::PageUp => {
                         for _ in 0..timeline_content_height(self.regions.timeline).max(1) {
-                            self.select_previous_timeline();
+                            self.navigation.select_previous_timeline();
                         }
                     }
                     KeyCode::PageDown => {
                         for _ in 0..timeline_content_height(self.regions.timeline).max(1) {
-                            self.select_next_timeline();
+                            self.navigation.select_next_timeline();
                         }
                     }
-                    KeyCode::End => self.timeline_to_latest(),
+                    KeyCode::End => self.navigation.timeline_to_latest(),
                     _ => {}
                 }
                 UiAction::Continue
             }
             Focus::Detail => {
                 match key.code {
-                    KeyCode::Up => self.detail_scroll.scroll_up(1),
-                    KeyCode::Down => self.detail_scroll.scroll_down(1),
-                    KeyCode::PageUp => self.detail_scroll.page_up(),
-                    KeyCode::PageDown => self.detail_scroll.page_down(),
+                    KeyCode::Up => self.navigation.detail_scroll.scroll_up(1),
+                    KeyCode::Down => self.navigation.detail_scroll.scroll_down(1),
+                    KeyCode::PageUp => self.navigation.detail_scroll.page_up(),
+                    KeyCode::PageDown => self.navigation.detail_scroll.page_down(),
                     KeyCode::Enter => {
                         self.detail_expanded = false;
                         self.update_regions();
                     }
-                    KeyCode::End => self.timeline_to_latest(),
+                    KeyCode::End => self.navigation.timeline_to_latest(),
                     _ => {}
                 }
                 UiAction::Continue
@@ -2339,18 +2285,7 @@ impl TuiState {
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
             Event::Paste(text) if self.sessions.is_some() => {
-                let popup = self.sessions.as_mut().unwrap();
-                if let Some(rename) = &mut popup.rename {
-                    rename
-                        .editor
-                        .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
-                } else if !popup.delete_armed {
-                    popup
-                        .query
-                        .insert(&text.split_whitespace().collect::<Vec<_>>().join(" "));
-                    popup.filter(None, 0);
-                    popup.feedback = None;
-                }
+                self.sessions.as_mut().unwrap().paste(&text);
                 UiAction::Continue
             }
             Event::Paste(text) if self.management.is_some() => {
@@ -2358,7 +2293,7 @@ impl TuiState {
                 UiAction::Continue
             }
             Event::Paste(text)
-                if (!self.running || self.steering_enabled)
+                if (!self.running || self.delivery.steering_enabled)
                     && self.sessions.is_none()
                     && self.models.is_none()
                     && self.focus == Focus::Input =>
@@ -2404,30 +2339,9 @@ impl TuiState {
             }
             return;
         }
-        if self.sessions.is_some() {
+        if let Some(popup) = &mut self.sessions {
             self.scroll_drag = None;
-            if self
-                .sessions
-                .as_ref()
-                .is_some_and(|popup| popup.delete_armed || popup.rename.is_some())
-            {
-                return;
-            }
-            match mouse.kind {
-                MouseEventKind::ScrollUp => self.move_session_selection(-1),
-                MouseEventKind::ScrollDown => self.move_session_selection(1),
-                MouseEventKind::Down(MouseButton::Left) => {
-                    let popup = self.sessions.as_mut().unwrap();
-                    if popup.area.contains((mouse.column, mouse.row).into()) {
-                        let index = popup.offset + usize::from(mouse.row - popup.area.y) / 2;
-                        if index < popup.filtered.len() {
-                            popup.selected = index;
-                            popup.feedback = None;
-                        }
-                    }
-                }
-                _ => {}
-            }
+            popup.handle_mouse(mouse);
             return;
         }
         if !self.slash_suggestions().is_empty() {
@@ -2456,8 +2370,12 @@ impl TuiState {
                 self.focus = Focus::Input;
                 return;
             }
-            if contains(self.timeline_latest_region, mouse.column, mouse.row) {
-                self.timeline_to_latest();
+            if contains(
+                self.navigation.timeline_latest_region,
+                mouse.column,
+                mouse.row,
+            ) {
+                self.navigation.timeline_to_latest();
                 self.focus = if self.regions.timeline.height > 0 {
                     Focus::Timeline
                 } else {
@@ -2479,15 +2397,16 @@ impl TuiState {
                     mouse.row,
                 )
             {
-                let index = self.timeline_list.offset() + usize::from(mouse.row - timeline.y - 1);
-                if index < self.timeline.len() {
-                    self.select_timeline(index);
+                let index = self.navigation.timeline_list.offset()
+                    + usize::from(mouse.row - timeline.y - 1);
+                if index < self.navigation.timeline.len() {
+                    self.navigation.select_timeline(index);
                 }
                 self.focus = Focus::Timeline;
                 return;
             }
             if contains(self.regions.detail, mouse.column, mouse.row) {
-                self.timeline_follow = false;
+                self.navigation.timeline_follow = false;
                 self.focus = Focus::Detail;
                 return;
             }
@@ -2589,31 +2508,17 @@ impl TuiState {
             }
         } else if contains(self.regions.timeline, mouse.column, mouse.row) {
             if direction < 0 {
-                self.select_previous_timeline();
+                self.navigation.select_previous_timeline();
             } else {
-                self.select_next_timeline();
+                self.navigation.select_next_timeline();
             }
         } else if contains(self.regions.detail, mouse.column, mouse.row) {
             if direction < 0 {
-                self.detail_scroll.scroll_up(3);
+                self.navigation.detail_scroll.scroll_up(3);
             } else {
-                self.detail_scroll.scroll_down(3);
+                self.navigation.detail_scroll.scroll_down(3);
             }
         }
-    }
-
-    fn move_session_selection(&mut self, direction: i8) {
-        let Some(popup) = self.sessions.as_mut() else {
-            return;
-        };
-        if direction < 0 {
-            popup.selected = popup.selected.saturating_sub(1);
-        } else if !popup.filtered.is_empty() {
-            popup.selected = (popup.selected + 1).min(popup.filtered.len() - 1);
-        }
-        popup.delete_armed = false;
-        popup.feedback = None;
-        popup.feedback_scroll = 0;
     }
 
     fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
@@ -2714,173 +2619,31 @@ impl TuiState {
 
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
         self.scroll_drag = None;
-        self.sessions = Some(SessionPopup {
-            selected: items.iter().position(|item| item.current).unwrap_or(0),
-            filtered: (0..items.len()).collect(),
-            feedback: None,
-            list_error: None,
-            feedback_scroll: 0,
-            feedback_max_scroll: 0,
-            items,
-            query: InputEditor::default(),
-            rename: None,
-            delete_armed: false,
-            area: Rect::default(),
-            offset: 0,
-        });
+        self.sessions = Some(SessionPopup::new(items));
     }
 
     fn refresh_session_items(&mut self, items: Vec<SessionListItem>) {
         if let Some(popup) = &mut self.sessions {
-            let path = popup.selected_item().map(|item| item.path.clone());
-            let selected = popup.selected;
-            popup.items = items;
-            popup.list_error = None;
-            popup.delete_armed = false;
-            popup.filter(path.as_deref(), selected);
+            popup.refresh(items);
         } else {
             self.open_sessions(items);
         }
     }
 
     fn handle_session_key(&mut self, key: KeyEvent) -> UiAction {
-        let popup = self.sessions.as_mut().expect("session popup is open");
-        if key.code == KeyCode::PageUp {
-            popup.feedback_scroll = popup.feedback_scroll.saturating_sub(1);
-            return UiAction::Continue;
-        }
-        if key.code == KeyCode::PageDown {
-            popup.feedback_scroll = popup
-                .feedback_scroll
-                .saturating_add(1)
-                .min(popup.feedback_max_scroll);
-            return UiAction::Continue;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.code == KeyCode::Char('l')
-            && popup.rename.is_none()
-            && !popup.delete_armed
+        match self
+            .sessions
+            .as_mut()
+            .expect("session popup is open")
+            .handle_key(key, self.running)
         {
-            return UiAction::OpenSessions;
-        }
-        if let Some(rename) = &mut popup.rename {
-            match key.code {
-                KeyCode::Esc => {
-                    popup.rename = None;
-                    popup.feedback = None;
-                }
-                KeyCode::Enter => {
-                    return UiAction::RenameConversation {
-                        path: rename.path.clone(),
-                        title: rename.editor.text.clone(),
-                    };
-                }
-                KeyCode::Char(ch)
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    rename.editor.insert(&ch.to_string())
-                }
-                KeyCode::Backspace
-                | KeyCode::Delete
-                | KeyCode::Left
-                | KeyCode::Right
-                | KeyCode::Home
-                | KeyCode::End => {
-                    rename.editor.edit_key(key.code, usize::MAX);
-                }
-                _ => {}
-            }
-            return UiAction::Continue;
-        }
-        if !popup.delete_armed
-            && matches!(key.code, KeyCode::Char('r' | 'R'))
-            && key.modifiers.contains(KeyModifiers::CONTROL)
-        {
-            if let Some(item) = popup.selected_item() {
-                popup.rename = Some(SessionRename {
-                    path: item.path.clone(),
-                    editor: item.label.clone().into(),
-                });
-                popup.feedback = None;
-            }
-            return UiAction::Continue;
-        }
-        let delete = matches!(key.code, KeyCode::Char('d' | 'D'))
-            && key.modifiers.contains(KeyModifiers::CONTROL);
-        if popup.delete_armed && !delete && key.code != KeyCode::Esc {
-            return UiAction::Continue;
-        }
-        if delete {
-            let Some(item) = popup.selected_item() else {
-                return UiAction::Continue;
-            };
-            if item.current && self.running {
-                popup.feedback = Some("此会话仍在运行，结束后才能删除".to_owned());
-                popup.delete_armed = false;
-            } else if popup.delete_armed {
-                let path = item.path.clone();
-                popup.delete_armed = false;
-                return UiAction::DeleteConversation(path);
-            } else {
-                popup.feedback = None;
-                popup.delete_armed = true;
-            }
-            return UiAction::Continue;
-        }
-        match key.code {
-            KeyCode::Esc if popup.delete_armed => {
-                popup.delete_armed = false;
-                popup.feedback = None;
-            }
-            KeyCode::Esc if !popup.query.text.is_empty() => {
-                popup.query.clear();
-                popup.filter(None, 0);
-                popup.feedback = None;
-            }
-            KeyCode::Esc => {
+            SessionAction::Continue => UiAction::Continue,
+            SessionAction::Close => {
                 self.sessions = None;
+                UiAction::Continue
             }
-            KeyCode::Up => self.move_session_selection(-1),
-            KeyCode::Down => self.move_session_selection(1),
-            KeyCode::Enter => {
-                let Some(item) = popup.selected_item() else {
-                    return UiAction::Continue;
-                };
-                if item.current {
-                    self.sessions = None;
-                } else if !item.available {
-                    popup.feedback = Some("此会话无法恢复，仍可删除".to_owned());
-                } else {
-                    return UiAction::SwitchConversation(item.path.clone());
-                }
-            }
-            KeyCode::Char(ch)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                popup.query.insert(&ch.to_string());
-                popup.filter(None, 0);
-                popup.feedback = None;
-            }
-            KeyCode::Backspace
-            | KeyCode::Delete
-            | KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Home
-            | KeyCode::End => {
-                let before = popup.query.text.clone();
-                popup.query.edit_key(key.code, usize::MAX);
-                if popup.query.text != before {
-                    popup.filter(None, 0);
-                }
-                popup.feedback = None;
-            }
-            _ => {}
+            SessionAction::Ui(action) => action,
         }
-        UiAction::Continue
     }
 
     fn activity_targets(&self) -> Vec<(usize, usize)> {
@@ -2983,10 +2746,9 @@ impl TuiState {
             phase: RunPhase::Processing("运行中"),
             ..RunActivity::default()
         };
-        self.active_turn_id = None;
-        self.queue_ready = false;
+        self.delivery.begin_turn();
         self.active_group = None;
-        if !self.steering_enabled {
+        if !self.delivery.steering_enabled {
             self.conversation.push_message(
                 MessagePresentation::User,
                 "You",
@@ -3022,8 +2784,8 @@ impl TuiState {
                 .unwrap()
                 .finish(outcome, reading);
         }
-        self.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
-        if self.steering_enabled {
+        self.delivery.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
+        if self.delivery.steering_enabled {
             self.finish_input_delivery(&result);
         }
         self.content_scope = None;
@@ -3045,8 +2807,9 @@ impl TuiState {
         match result {
             Ok(answer) => {
                 self.activity.finish(RunPhase::Completed);
-                let already_committed = self.active_turn_id.is_some_and(|turn| {
-                    self.committed_answers
+                let already_committed = self.delivery.active_turn_id.is_some_and(|turn| {
+                    self.delivery
+                        .committed_answers
                         .iter()
                         .any(|(id, _)| *id == turn.value())
                 });
@@ -3219,7 +2982,7 @@ impl TuiState {
         if self.regions != regions {
             self.scroll_drag = None;
             self.latest_region = Rect::default();
-            self.timeline_latest_region = Rect::default();
+            self.navigation.timeline_latest_region = Rect::default();
         }
         self.regions = regions;
         match self.focus {
@@ -3302,7 +3065,10 @@ impl TuiState {
                 if !self.running
                     || thread_id.as_str() != self.thread_id
                     || session_id.as_str() != self.session_id
-                    || self.active_turn_id.is_some_and(|active| active != turn_id)
+                    || self
+                        .delivery
+                        .active_turn_id
+                        .is_some_and(|active| active != turn_id)
                 {
                     return;
                 }
@@ -3323,7 +3089,7 @@ impl TuiState {
                 let group = self.conversation.group_mut(id).unwrap();
                 group.turn_id = Some(turn_id.value());
                 group.add_process_message(message_id, content);
-                self.active_turn_id = Some(turn_id);
+                self.delivery.active_turn_id = Some(turn_id);
             }
             RunObservation::UserMessageRecorded {
                 thread_id,
@@ -3432,7 +3198,7 @@ impl TuiState {
                         }
                         _ => {}
                     }
-                    self.active_turn_id = Some(record.turn_id());
+                    self.delivery.active_turn_id = Some(record.turn_id());
                     self.activity.observe(record.event());
                     if let Some(id) = self.active_group {
                         let group = self.conversation.group_mut(id).unwrap();
@@ -3447,15 +3213,16 @@ impl TuiState {
                 self.observe_context(record.event());
                 let call_id = trace_call_id(record.event())
                     .map(|call| (record.session_id().as_str().to_owned(), call));
-                self.timeline.push(TimelineItem {
+                self.navigation.timeline.push(TimelineItem {
                     summary: Some(format!("实时 · {}", timeline::summarize(record.event()),)),
                     label: format!("实时 {}", format_trace(&record)),
                     call_id,
                 });
-                if self.timeline_follow {
-                    self.selected_timeline = Some(self.timeline.len() - 1);
+                if self.navigation.timeline_follow {
+                    self.navigation.selected_timeline = Some(self.navigation.timeline.len() - 1);
                 } else {
-                    self.timeline_unread = self.timeline_unread.saturating_add(1);
+                    self.navigation.timeline_unread =
+                        self.navigation.timeline_unread.saturating_add(1);
                 }
             }
             RunObservation::ToolInvocation {
@@ -3571,1499 +3338,15 @@ impl TuiState {
         }
     }
 
-    fn select_previous_timeline(&mut self) {
-        if let Some(selected) = self.selected_timeline {
-            self.select_timeline(selected.saturating_sub(1));
-        }
-    }
-
-    fn select_next_timeline(&mut self) {
-        if self.timeline.is_empty() {
-            return;
-        }
-        self.select_timeline(
-            self.selected_timeline
-                .map(|selected| (selected + 1).min(self.timeline.len() - 1))
-                .unwrap_or(0),
-        );
-    }
-
-    fn select_timeline(&mut self, index: usize) {
-        self.timeline_follow = false;
-        if self.selected_timeline != Some(index) {
-            self.selected_timeline = Some(index);
-            self.detail_scroll.jump_to_start();
-        }
-    }
-
-    fn timeline_to_latest(&mut self) {
-        self.timeline_follow = true;
-        self.timeline_unread = 0;
-        self.selected_timeline = self.timeline.len().checked_sub(1);
-        self.detail_scroll.jump_to_start();
-        self.timeline_latest_region = Rect::default();
-    }
-
     fn selected_detail(&self) -> Option<&ToolDetail> {
         let call_id = self
+            .navigation
             .selected_timeline
-            .and_then(|selected| self.timeline.get(selected))?
+            .and_then(|selected| self.navigation.timeline.get(selected))?
             .call_id
             .as_ref()?;
         self.conversation.tools.get(call_id)
     }
-}
-
-fn help_height(terminal_height: u16) -> u16 {
-    if terminal_height >= 16 {
-        3
-    } else if terminal_height >= 12 {
-        2
-    } else {
-        1
-    }
-}
-
-fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    if let Some(popup) = &mut state.sessions {
-        popup.area = Rect::default();
-    }
-    state.input_region = Rect::default();
-    state.observation_toggle = Rect::default();
-    state.observation_auto = Rect::default();
-    if frame.area().width < 12 || frame.area().height < 9 {
-        state.body_area = Rect::default();
-        state.update_regions();
-        state.scroll_drag = None;
-        frame.render_widget(Paragraph::new("Resize terminal (min 12 x 9)"), frame.area());
-        if let Some(management) = state.management.as_mut() {
-            modal::dim(frame);
-            management.draw(frame);
-        }
-        return;
-    }
-    frame.render_widget(
-        Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BACKGROUND)),
-        frame.area(),
-    );
-    let help_lines = help_height(frame.area().height);
-    let input_lines = if state.running && !state.steering_enabled {
-        1
-    } else {
-        state
-            .input
-            .rows(frame.area().width.saturating_sub(6) as usize)
-            .len()
-            .min(5)
-    }
-    .min(usize::from(
-        frame.area().height.saturating_sub(6 + help_lines).max(1),
-    )) as u16;
-    let feedback_height = composer_feedback_lines(state, frame.area().width.saturating_sub(6))
-        .len()
-        .min(4)
-        .min(frame.area().height.saturating_sub(8) as usize) as u16;
-    let dock_width = frame.area().width;
-    let model_width = compact_model_label(
-        state.model_presentation.as_ref(),
-        dock_width.saturating_sub(4),
-    )
-    .width() as u16;
-    // Share the bottom row only when both columns remain readable. The model
-    // stays anchored to the composer; queue growth consumes conversation space.
-    let shared_dock =
-        state.model_access_notice.is_none() && dock_width >= model_width.saturating_add(40);
-    let pending_width = if shared_dock {
-        dock_width.saturating_sub(model_width + 8)
-    } else {
-        dock_width.saturating_sub(6)
-    };
-    let pending_lines = state.pending_lines(pending_width);
-    let model_height = 1 + u16::from(state.model_access_notice.is_some());
-    let dock_height = if shared_dock {
-        (pending_lines.len() as u16).max(model_height)
-    } else {
-        pending_lines.len() as u16 + model_height
-    };
-    let sections = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(0),
-        Constraint::Length(dock_height),
-        Constraint::Length(input_lines + 2 + feedback_height),
-        Constraint::Length(help_lines),
-    ])
-    .split(frame.area());
-    draw_header(frame, sections[0], state);
-    draw_body(frame, sections[1], state);
-    let dock = sections[2];
-    let model_height = model_height.min(dock.height);
-    let model_area = Rect::new(
-        dock.x,
-        dock.bottom().saturating_sub(model_height),
-        dock.width,
-        model_height,
-    );
-    let pending_height = if shared_dock {
-        dock.height
-    } else {
-        dock.height.saturating_sub(model_height)
-    };
-    frame.render_widget(
-        Paragraph::new(pending_lines.join("\n")).style(Style::default().fg(theme::WARNING)),
-        Rect::new(dock.x + 4, dock.y, pending_width, pending_height),
-    );
-    if model_height > 0 {
-        draw_model_summary(frame, model_area, state);
-    }
-    state.input_region = sections[3];
-    draw_input(frame, sections[3], state);
-    draw_help(frame, sections[4], state);
-    if let Some(management) = state.management.as_mut() {
-        modal::dim(frame);
-        management.draw(frame);
-    } else if state.models.is_some() {
-        draw_models(frame, state);
-    } else if state.sessions.is_some() {
-        draw_sessions(frame, state);
-    } else {
-        draw_slash_suggestions(frame, sections[3], state);
-    }
-}
-
-fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    let popup = state.models.as_mut().unwrap();
-    let screen = frame.area();
-    let width = screen.width.saturating_sub(2).min(90);
-    let height = screen.height.saturating_sub(2).min(18);
-    let area = Rect::new(
-        screen.x + (screen.width - width) / 2,
-        screen.y + (screen.height - height) / 2,
-        width,
-        height,
-    );
-    frame.render_widget(Clear, area);
-    let block = Block::default()
-        .title("模型配置 · ↑↓选择 Enter确认 Esc返回")
-        .borders(Borders::ALL)
-        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let rows = Layout::vertical([
-        Constraint::Length(
-            inner
-                .height
-                .saturating_sub(4)
-                .min(state.model_profiles.len() as u16)
-                .max(1),
-        ),
-        Constraint::Min(1),
-        Constraint::Length(1),
-    ])
-    .split(inner);
-    let items = state
-        .model_profiles
-        .iter()
-        .map(|item| {
-            ListItem::new(format!(
-                "{} {}{}",
-                if item.current { "●" } else { " " },
-                item.profile_name,
-                if item.unavailable_reason.is_some() {
-                    " · 不可用"
-                } else {
-                    ""
-                }
-            ))
-        })
-        .collect::<Vec<_>>();
-    let mut selection = ListState::default().with_selected(Some(popup.selected));
-    frame.render_stateful_widget(
-        List::new(items).highlight_style(Style::default().bg(theme::SELECTED)),
-        rows[0],
-        &mut selection,
-    );
-    let detail = state
-        .model_profiles
-        .get(popup.selected)
-        .map(|item| {
-            format!(
-                "{}\n{}",
-                item.model_identity
-                    .replace(" / ", "\n")
-                    .replace(" · ", "\n"),
-                item.unavailable_reason
-                    .as_deref()
-                    .unwrap_or(if item.current {
-                        "当前模型；确认不会创建新会话"
-                    } else {
-                        "切换后保留历史与草稿"
-                    })
-            )
-        })
-        .unwrap_or_else(|| "未配置模型".to_owned());
-    let detail = popup
-        .error
-        .as_ref()
-        .map_or(detail.clone(), |error| format!("{error}\n\n{detail}"));
-    let detail_lines = wrap_conversation(&detail, rows[1].width);
-    popup.detail_max_scroll = detail_lines
-        .len()
-        .saturating_sub(usize::from(rows[1].height))
-        .min(usize::from(u16::MAX)) as u16;
-    popup.detail_scroll = popup.detail_scroll.min(popup.detail_max_scroll);
-    frame.render_widget(
-        Paragraph::new(detail_lines.join("\n"))
-            .wrap(ratatui::widgets::Wrap { trim: false })
-            .scroll((popup.detail_scroll, 0)),
-        rows[1],
-    );
-    frame.render_widget(
-        Paragraph::new(if rows[2].width < 30 {
-            "↑↓ Enter Esc · PgDn"
-        } else {
-            "↑↓ 选择 · Enter 确认 · Esc 返回 · PgUp/PgDn 阅读详情"
-        })
-        .style(Style::default().fg(theme::MUTED)),
-        rows[2],
-    );
-}
-
-fn draw_slash_suggestions(frame: &mut ratatui::Frame<'_>, input_area: Rect, state: &TuiState) {
-    let suggestions = state.slash_suggestions();
-    if suggestions.is_empty() {
-        return;
-    }
-    let width = input_area.width.min(60);
-    let item_lines = if width >= 42 { 1 } else { 2 };
-    let height = (suggestions.len() as u16 * item_lines + 2)
-        .min(9)
-        .min(input_area.y);
-    if height < 3 {
-        return;
-    }
-    let area = Rect::new(
-        input_area.x,
-        input_area.y.saturating_sub(height),
-        width,
-        height,
-    );
-    let items = suggestions
-        .iter()
-        .map(|command| {
-            let available = width.saturating_sub(4);
-            let name_style = Style::default().fg(theme::ACCENT);
-            let description_style = Style::default().fg(theme::MUTED);
-            let lines = if item_lines == 1 {
-                vec![Line::from(vec![
-                    Span::styled(format!("{:<12}", command.name), name_style),
-                    Span::styled(
-                        truncate_columns(
-                            &command.description_for(&state.input.text),
-                            available.saturating_sub(12),
-                        ),
-                        description_style,
-                    ),
-                ])]
-            } else {
-                vec![
-                    Line::styled(truncate_columns(command.name, available), name_style),
-                    Line::styled(
-                        truncate_columns(&command.description_for(&state.input.text), available),
-                        description_style,
-                    ),
-                ]
-            };
-            ListItem::new(lines)
-        })
-        .collect::<Vec<_>>();
-    let mut list_state = ListState::default().with_selected(Some(
-        state
-            .slash_selection
-            .min(suggestions.len().saturating_sub(1)),
-    ));
-    frame.render_widget(Clear, area);
-    frame.render_stateful_widget(
-        List::new(items)
-            .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(Style::default().fg(theme::LINE))
-                    .title_style(Style::default().fg(theme::ACCENT))
-                    .title(" 命令 "),
-            )
-            .highlight_symbol("> ")
-            .highlight_style(
-                Style::default()
-                    .bg(theme::SELECTED)
-                    .fg(theme::ACCENT)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        area,
-        &mut list_state,
-    );
-}
-
-fn truncate_columns(text: &str, width: u16) -> String {
-    if text.width() <= usize::from(width) {
-        return text.to_owned();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut result = String::new();
-    let mut columns = 0;
-    for ch in text.chars() {
-        let size = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if columns + size > usize::from(width - 1) {
-            break;
-        }
-        result.push(ch);
-        columns += size;
-    }
-    result.push('…');
-    result
-}
-
-fn draw_sessions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    let popup = state.sessions.as_mut().expect("session popup is open");
-    let area = centered_rect(80, 75, frame.area());
-    frame.render_widget(Clear, area);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
-        .border_style(Style::default().fg(theme::LINE))
-        .title(if popup.delete_armed {
-            " 会话 · 确认删除 "
-        } else if popup.rename.is_some() {
-            " 会话 · 重命名 "
-        } else {
-            " 会话 "
-        })
-        .title_bottom(if popup.delete_armed {
-            " 再按 Ctrl+D 删除（不可恢复） · Esc 取消 "
-        } else if popup.rename.is_some() {
-            " Enter保存 · 空标题恢复默认 · Esc取消 "
-        } else if area.width >= 78 {
-            " 输入搜索 · ↑↓选择 · Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
-        } else {
-            " Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
-        });
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let feedback = [popup.feedback.as_deref(), popup.list_error.as_deref()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n");
-    let feedback_lines = if feedback.is_empty() {
-        Vec::new()
-    } else {
-        wrap_conversation(&feedback, inner.width)
-    };
-    let feedback_height = (feedback_lines.len() as u16).min(inner.height.saturating_sub(3).min(4));
-    let feedback_area = Rect::new(
-        inner.x,
-        inner.bottom().saturating_sub(feedback_height),
-        inner.width,
-        feedback_height,
-    );
-    popup.feedback_max_scroll = feedback_lines
-        .len()
-        .saturating_sub(feedback_height as usize)
-        .min(u16::MAX as usize) as u16;
-    popup.feedback_scroll = popup.feedback_scroll.min(popup.feedback_max_scroll);
-    frame.render_widget(
-        Paragraph::new(feedback_lines.join("\n"))
-            .style(Style::default().fg(theme::ERROR))
-            .scroll((popup.feedback_scroll, 0)),
-        feedback_area,
-    );
-    if popup.feedback_max_scroll > 0 && inner.height > feedback_height {
-        frame.render_widget(
-            Paragraph::new("PgUp/PgDn 阅读提示").style(Style::default().fg(theme::MUTED)),
-            Rect::new(inner.x, feedback_area.y.saturating_sub(1), inner.width, 1),
-        );
-    }
-    popup.area = Rect::new(
-        inner.x,
-        inner.y.saturating_add(2),
-        inner.width,
-        inner
-            .height
-            .saturating_sub(2 + feedback_height + u16::from(popup.feedback_max_scroll > 0)),
-    );
-    if inner.width == 0 || inner.height == 0 {
-        return;
-    }
-    // Keep the editable cursor visible while horizontally scrolling a single line.
-    let search_area = Rect::new(inner.x, inner.y, inner.width, 1);
-    let (prefix, editor) = match &popup.rename {
-        Some(rename) => ("标题: ", &rename.editor),
-        None => ("搜索: ", &popup.query),
-    };
-    let available = usize::from(inner.width).saturating_sub(prefix.width());
-    let mut start = 0;
-    while start < editor.cursor_byte
-        && editor.text[start..editor.cursor_byte].width() >= available.max(1)
-    {
-        start += editor.text[start..].chars().next().unwrap().len_utf8();
-    }
-    let visible = truncate_columns(&editor.text[start..], available as u16);
-    frame.render_widget(Paragraph::new(format!("{prefix}{visible}")), search_area);
-    if !popup.delete_armed && available > 0 {
-        let x = inner.x + (prefix.width() + editor.text[start..editor.cursor_byte].width()) as u16;
-        frame.set_cursor_position((x.min(inner.right().saturating_sub(1)), inner.y));
-    }
-    if popup.area.height == 0 {
-        return;
-    }
-    let items = popup
-        .filtered
-        .iter()
-        .map(|index| {
-            let item = &popup.items[*index];
-            let suffix = if item.current {
-                "当前 · "
-            } else if !item.available {
-                "不可恢复 · "
-            } else {
-                ""
-            };
-            let color = if item.current {
-                theme::ACCENT
-            } else if !item.available {
-                theme::ERROR
-            } else {
-                theme::TEXT
-            };
-            ListItem::new(vec![
-                Line::styled(
-                    truncate_columns(&item.label, inner.width.saturating_sub(2)),
-                    Style::default().fg(color),
-                ),
-                Line::styled(
-                    truncate_columns(
-                        &format!("{suffix}{}", item.detail),
-                        inner.width.saturating_sub(2),
-                    ),
-                    Style::default().fg(theme::MUTED),
-                ),
-            ])
-        })
-        .collect::<Vec<_>>();
-    let mut list_state =
-        ListState::default().with_selected((!popup.filtered.is_empty()).then_some(popup.selected));
-    frame.render_stateful_widget(
-        List::new(items).highlight_symbol("> ").highlight_style(
-            Style::default()
-                .bg(theme::SELECTED)
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD),
-        ),
-        popup.area,
-        &mut list_state,
-    );
-    popup.offset = list_state.offset();
-    if popup.filtered.is_empty() {
-        frame.render_widget(
-            Paragraph::new(if popup.items.is_empty() {
-                "暂无历史会话，Esc 返回后输入问题即可开始"
-            } else {
-                "没有匹配的会话，修改搜索或按 Esc 清空"
-            })
-            .style(Style::default().fg(theme::MUTED)),
-            popup.area,
-        );
-    }
-}
-
-fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
-    let vertical = Layout::vertical([
-        Constraint::Percentage((100 - percent_y) / 2),
-        Constraint::Percentage(percent_y),
-        Constraint::Percentage((100 - percent_y) / 2),
-    ])
-    .split(area);
-    Layout::horizontal([
-        Constraint::Percentage((100 - percent_x) / 2),
-        Constraint::Percentage(percent_x),
-        Constraint::Percentage((100 - percent_x) / 2),
-    ])
-    .split(vertical[1])[1]
-}
-
-fn contains(area: Rect, column: u16, row: u16) -> bool {
-    column >= area.x
-        && column < area.x.saturating_add(area.width)
-        && row >= area.y
-        && row < area.y.saturating_add(area.height)
-}
-
-fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
-    state.observation_toggle = Rect::default();
-    state.observation_auto = Rect::default();
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::BACKGROUND)),
-        area,
-    );
-    if area.height == 0 {
-        return;
-    }
-    let columns = Layout::horizontal([
-        Constraint::Percentage(33),
-        Constraint::Percentage(34),
-        Constraint::Percentage(33),
-    ])
-    .split(Rect::new(area.x, area.y, area.width, 1));
-    let context = context_summary(state, columns[1].width);
-    let context_color = if state
-        .context_gauge
-        .is_some_and(|gauge| gauge.phase != ContextGaugePhase::Normal)
-    {
-        theme::WARNING
-    } else {
-        theme::MUTED
-    };
-    frame.render_widget(
-        Paragraph::new(context)
-            .alignment(Alignment::Center)
-            .style(Style::default().fg(context_color)),
-        columns[1],
-    );
-    let mode = match state.observation_mode {
-        ObservationMode::Auto => "自动",
-        ObservationMode::Hidden => "隐藏",
-        ObservationMode::Open => "打开",
-    };
-    let controls = format!("[观察:{mode} F2]");
-    let controls_width = controls.width() as u16;
-    let control_space = controls_width + 9;
-    let brand_width = columns[0].width.saturating_sub(2);
-    let short = state
-        .repository_root
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(&state.repository_root);
-    let brand = if brand_width > 22 {
-        format!("CodebaseAgent / {short}")
-    } else {
-        "CodebaseAgent".to_owned()
-    };
-    frame.render_widget(
-        Paragraph::new(brand).style(
-            Style::default()
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Rect::new(columns[0].x + 2, area.y, brand_width, 1),
-    );
-    if columns[2].width >= control_space + 2 {
-        state.observation_toggle =
-            Rect::new(area.right() - control_space - 1, area.y, controls_width, 1);
-        state.observation_auto = Rect::new(area.right() - 7, area.y, 6, 1);
-        frame.render_widget(
-            Paragraph::new(controls).style(Style::default().fg(theme::ACCENT)),
-            state.observation_toggle,
-        );
-        frame.render_widget(
-            Paragraph::new("[自动]").style(Style::default().fg(theme::MUTED)),
-            state.observation_auto,
-        );
-    } else if columns[2].width >= 5 {
-        state.observation_toggle = Rect::new(area.right() - 5, area.y, 4, 1);
-        frame.render_widget(
-            Paragraph::new("[F2]").style(Style::default().fg(theme::ACCENT)),
-            state.observation_toggle,
-        );
-    }
-}
-
-fn metadata_text(state: &TuiState) -> String {
-    let identity = if state.thread_id == "new" && state.session_id == "not-started" {
-        "New conversation (not created yet)".to_owned()
-    } else {
-        format!("Thread: {}\nSession: {}", state.thread_id, state.session_id)
-    };
-    let context = state
-        .context_gauge
-        .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
-    let guidance = context_guidance(state.context_gauge).unwrap_or("");
-    format!(
-        "运行状态: {}\n输入反馈: {}\nRepository: {}\nModel: {}\n配置状态: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
-        state.activity.label(),
-        composer_feedback_text(state).unwrap_or_else(|| "无".to_owned()),
-        state.repository_root,
-        state.model_identity,
-        state
-            .configuration_details
-            .as_deref()
-            .unwrap_or("当前快照有效")
-    )
-}
-
-fn context_summary(state: &TuiState, width: u16) -> String {
-    state
-        .context_gauge
-        .map(|gauge| {
-            let percentage =
-                100.0 * gauge.tokens as f64 / gauge.input_capacity_tokens.max(1) as f64;
-            let values = format!(
-                "Context {} / {} | {percentage:.1}%",
-                format_tokens(gauge.tokens),
-                format_tokens(gauge.input_capacity_tokens)
-            );
-            let phase = match gauge.phase {
-                ContextGaugePhase::Normal => {
-                    return [
-                        values,
-                        format!("Context {percentage:.1}%"),
-                        format!("{percentage:.1}%"),
-                    ]
-                    .into_iter()
-                    .find(|text| text.width() <= usize::from(width))
-                    .unwrap_or_else(|| format!("{percentage:.0}%"));
-                }
-                ContextGaugePhase::Approaching => "接近阈值",
-                ContextGaugePhase::AtThreshold => "达到阈值",
-                ContextGaugePhase::Compacting => "压缩中",
-                ContextGaugePhase::CompactionFailed => "压缩失败",
-            };
-            [
-                format!("{phase} | {values}"),
-                values,
-                format!("{phase} | {percentage:.1}%"),
-                phase.to_owned(),
-            ]
-            .into_iter()
-            .find(|text| text.width() <= usize::from(width))
-            .unwrap_or_else(|| phase.to_owned())
-        })
-        .unwrap_or_else(|| "Context: 未测量".to_owned())
-}
-
-fn compact_model_label(
-    presentation: Option<&crate::app_config::ModelPresentation>,
-    width: u16,
-) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    let Some(model) = presentation else {
-        return truncate_columns("未选模型", width);
-    };
-    let policy = match &model.reasoning {
-        codebase_agent::ReasoningPolicy::Off => "思考关".to_owned(),
-        codebase_agent::ReasoningPolicy::ServiceDefault => "思考默认".to_owned(),
-        codebase_agent::ReasoningPolicy::Enabled { effort: None } => "思考开".to_owned(),
-        codebase_agent::ReasoningPolicy::Enabled {
-            effort: Some(effort),
-        } => format!("思考{effort}"),
-    };
-    if usize::from(width) <= policy.width() + 3 {
-        return truncate_columns(&policy, width);
-    }
-    format!(
-        "{} · {policy}",
-        truncate_columns(&model.name, width.saturating_sub(policy.width() as u16 + 3))
-    )
-}
-
-fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let available = area.width.saturating_sub(4);
-    if let Some(notice) = state.model_access_notice {
-        let text = notice.label(available);
-        frame.render_widget(
-            Paragraph::new(text)
-                .alignment(Alignment::Right)
-                .style(Style::default().fg(theme::WARNING)),
-            Rect::new(area.x + 2, area.y, available, 1),
-        );
-    }
-    let model = compact_model_label(state.model_presentation.as_ref(), available);
-    let width = (model.width() as u16).min(available);
-    frame.render_widget(
-        Paragraph::new(model).style(Style::default().fg(theme::MUTED)),
-        Rect::new(
-            area.right().saturating_sub(width + 2),
-            area.bottom().saturating_sub(1),
-            width,
-            1,
-        ),
-    );
-}
-
-fn context_guidance(gauge: Option<ContextGauge>) -> Option<&'static str> {
-    matches!(
-        gauge.map(|value| value.phase),
-        Some(ContextGaugePhase::Approaching | ContextGaugePhase::AtThreshold)
-    )
-    .then_some("auto-compaction will run at threshold; /new starts empty")
-}
-
-fn format_context_gauge(gauge: ContextGauge) -> String {
-    let percentage = if gauge.input_capacity_tokens == 0 {
-        0.0
-    } else {
-        gauge.tokens as f64 * 100.0 / gauge.input_capacity_tokens as f64
-    };
-    format!(
-        "Context {} / {} input · {percentage:.1}% · compact at {} · {:?} · {:?}",
-        format_tokens(gauge.tokens),
-        format_tokens(gauge.input_capacity_tokens),
-        format_tokens(gauge.threshold_tokens),
-        gauge.source,
-        gauge.phase,
-    )
-}
-
-fn format_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.2}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}K", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
-    }
-}
-
-#[cfg(test)]
-fn conversation_lines(entries: &[String], width: u16) -> Vec<ConversationLine> {
-    let conversation = Conversation::from(entries.to_vec());
-    let mut lines = Vec::new();
-    for message in &conversation.messages {
-        lines.extend(message_lines(message, width));
-        if message.id + 1 < entries.len() {
-            lines.push(ConversationLine {
-                text: String::new(),
-                spans: Vec::new(),
-                position: ConversationPosition {
-                    part: 0,
-                    field: 0,
-                    entry: message.id,
-                    byte: message.source.len() + 1,
-                },
-                presentation: MessagePresentation::Plain,
-            });
-        }
-    }
-    lines
-}
-
-fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> {
-    let mut lines = Vec::new();
-    let entry = message.id;
-    let text = &message.source;
-    let presentation = message.presentation;
-    if matches!(message.format, ContentFormat::Markdown)
-        && text[..message.body_start].ends_with('\n')
-    {
-        let label = text[..message.body_start].trim_end_matches('\n');
-        let displayed_label = match message.delivery {
-            DeliveryState::Preview => format!("{label} (生成中 · 未交付)"),
-            DeliveryState::Audit if !label.contains("not delivered") => format!("{label} (未交付)"),
-            _ => label.to_owned(),
-        };
-        let mut label_message = DisplayMessage {
-            elapsed_ms: None,
-            activity: None,
-            id: entry,
-            revision: message.revision,
-            source: displayed_label,
-            presentation,
-            body_start: label.len(),
-            delivery: message.delivery,
-            format: ContentFormat::Plain,
-        };
-        label_message.presentation = MessagePresentation::Plain;
-        let mut label_lines = message_lines(&label_message, width);
-        for line in &mut label_lines {
-            line.presentation = presentation;
-            line.position.byte = line.position.byte.min(label.len());
-        }
-        lines.extend(label_lines);
-        lines.push(ConversationLine {
-            text: String::new(),
-            spans: Vec::new(),
-            position: ConversationPosition {
-                part: 0,
-                field: 0,
-                entry,
-                byte: label.len(),
-            },
-            presentation,
-        });
-        for line in markdown::render(&text[message.body_start..], width) {
-            lines.push(ConversationLine {
-                text: line
-                    .spans
-                    .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect(),
-                position: ConversationPosition {
-                    part: 0,
-                    field: 0,
-                    entry,
-                    byte: message.body_start + line.byte,
-                },
-                presentation,
-                spans: line.spans,
-            });
-        }
-        if let Some(elapsed_ms) = message.elapsed_ms {
-            elapsed::append_footer(&mut lines, message, width, elapsed_ms);
-        }
-        return lines;
-    }
-    let width = if matches!(
-        presentation,
-        MessagePresentation::User | MessagePresentation::Error
-    ) {
-        width.saturating_sub(2).max(1)
-    } else {
-        width
-    };
-    let mut byte = 0;
-    for logical_line in text.split('\n') {
-        let mut start = 0;
-        let mut columns = 0;
-        for (index, character) in logical_line.char_indices() {
-            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
-            if index > start && columns + character_width > usize::from(width) {
-                lines.push(ConversationLine {
-                    spans: Vec::new(),
-                    text: logical_line[start..index].to_owned(),
-                    position: ConversationPosition {
-                        part: 0,
-                        field: 0,
-                        entry,
-                        byte: byte + start,
-                    },
-                    presentation,
-                });
-                start = index;
-                columns = 0;
-            }
-            columns += character_width;
-        }
-        lines.push(ConversationLine {
-            spans: Vec::new(),
-            text: logical_line[start..].to_owned(),
-            position: ConversationPosition {
-                part: 0,
-                field: 0,
-                entry,
-                byte: byte + start,
-            },
-            presentation,
-        });
-        if byte == 0
-            && matches!(
-                presentation,
-                MessagePresentation::User
-                    | MessagePresentation::Agent
-                    | MessagePresentation::Error
-                    | MessagePresentation::System
-            )
-        {
-            lines.push(ConversationLine {
-                spans: Vec::new(),
-                text: String::new(),
-                position: ConversationPosition {
-                    part: 0,
-                    field: 0,
-                    entry,
-                    byte: logical_line.len(),
-                },
-                presentation,
-            });
-        }
-        byte += logical_line.len() + 1;
-    }
-    lines
-}
-
-fn update_conversation_viewport(state: &mut TuiState) {
-    let conversation = state.regions.conversation;
-    if conversation.width <= 4 || conversation.height <= 2 {
-        return;
-    }
-    let cache = &mut state.conversation_layout;
-    let viewport = &mut state.conversation_scroll;
-    if viewport.follow_tail {
-        cache.anchor = None;
-        state.conversation_unread = 0;
-    } else {
-        if viewport.offset != cache.projected_offset || cache.anchor.is_none() {
-            cache.anchor = cache.lines.get(viewport.offset).map(|line| line.position);
-        }
-        state.conversation_unread = state.conversation_unread.saturating_add(
-            state
-                .conversation
-                .messages
-                .iter()
-                .enumerate()
-                .filter(|(index, message)| {
-                    cache.messages.get(*index).is_none_or(|cached| {
-                        cached.id != message.id || cached.revision != message.revision
-                    })
-                })
-                .count(),
-        );
-    }
-    let content_width = conversation.width - 4;
-    let changed = cache.messages.len() != state.conversation.len()
-        || cache
-            .messages
-            .iter()
-            .zip(&state.conversation.messages)
-            .any(|(cached, message)| {
-                cached.id != message.id || cached.revision != message.revision
-            });
-    if changed || cache.width != content_width {
-        let previous = std::mem::take(&mut cache.messages);
-        let width_changed = cache.width != content_width;
-        cache.lines.clear();
-        for (index, message) in state.conversation.messages.iter().enumerate() {
-            let lines = if !width_changed {
-                previous
-                    .get(index)
-                    .filter(|cached| cached.id == message.id && cached.revision == message.revision)
-                    .map(|cached| cached.lines.clone())
-            } else {
-                None
-            }
-            .unwrap_or_else(|| match state.conversation.group(message.id) {
-                Some(group) => group.lines(
-                    message.id,
-                    content_width,
-                    &state.conversation.tools,
-                    if state
-                        .conversation
-                        .is_group_segment(message.id, state.active_group)
-                    {
-                        Some(&state.activity)
-                    } else {
-                        None
-                    },
-                    state
-                        .conversation
-                        .is_group_segment(message.id, state.active_group)
-                        && state.active_answer.is_some()
-                        && state.running,
-                ),
-                None => message_lines(message, content_width),
-            });
-            cache.lines.extend(lines.iter().cloned());
-            cache.messages.push(CachedMessageLayout {
-                id: message.id,
-                revision: message.revision,
-                lines,
-            });
-            if index + 1 < state.conversation.len() && message.activity.is_none() {
-                cache.lines.push(ConversationLine {
-                    text: String::new(),
-                    spans: Vec::new(),
-                    position: ConversationPosition {
-                        part: 0,
-                        field: 0,
-                        entry: message.id,
-                        byte: message.source.len() + 1,
-                    },
-                    presentation: MessagePresentation::Plain,
-                });
-            }
-        }
-        cache.width = content_width;
-    }
-    viewport.set_dimensions(cache.lines.len(), usize::from(conversation.height - 2));
-    if !viewport.follow_tail
-        && let Some(anchor) = cache.anchor
-    {
-        // Keep the original source position across repeated reflows. Replacing
-        // it with each newly rounded line start would gradually drift backwards.
-        let resolved = if anchor.part > 0
-            && !cache
-                .lines
-                .iter()
-                .any(|l| l.position.entry == anchor.entry && l.position.part == anchor.part)
-        {
-            ConversationPosition {
-                entry: anchor.entry,
-                part: 0,
-                field: 0,
-                byte: 0,
-            }
-        } else if anchor.field > 0
-            && !cache.lines.iter().any(|l| {
-                l.position.entry == anchor.entry
-                    && l.position.part == anchor.part
-                    && l.position.field == anchor.field
-            })
-        {
-            ConversationPosition {
-                field: 0,
-                byte: 0,
-                ..anchor
-            }
-        } else {
-            anchor
-        };
-        cache.anchor = Some(resolved);
-        let row = cache
-            .lines
-            .partition_point(|line| line.position <= resolved)
-            .saturating_sub(1);
-        viewport.offset = row.min(viewport.max_offset);
-    }
-    cache.projected_offset = viewport.offset;
-}
-
-fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
-    state.latest_region = Rect::default();
-    state.timeline_latest_region = Rect::default();
-    state.body_area = area;
-    state.update_regions();
-    draw_observation_header(frame, state);
-    let conversation = state.regions.conversation;
-    let activity_color = activity::breathing_color(state.activity_clock.elapsed());
-    if conversation.width > 0 && conversation.height > 0 {
-        update_conversation_viewport(state);
-        frame.render_widget(
-            Paragraph::new(
-                state
-                    .conversation_layout
-                    .lines
-                    .iter()
-                    .skip(state.conversation_scroll.offset)
-                    .take(state.conversation_scroll.viewport_lines)
-                    .map(|line| {
-                        let mut rendered = conversation_display_line(line);
-                        if state.running
-                            && state
-                                .conversation
-                                .is_group_segment(line.position.entry, state.active_group)
-                            && let Some(group) = state.conversation.group(line.position.entry)
-                        {
-                            group.animate_line(
-                                line.position,
-                                &mut rendered.spans,
-                                &state.activity,
-                                state.active_answer.is_some(),
-                                activity_color,
-                            );
-                        }
-                        if state.focus == Focus::Activity
-                            && state.selected_activity
-                                == Some((line.position.entry, line.position.part))
-                            && line.position.field == 0
-                        {
-                            rendered = rendered.style(Style::default().bg(theme::SELECTED));
-                        }
-                        rendered
-                    })
-                    .collect::<Vec<_>>(),
-            )
-            .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
-            conversation,
-        );
-        if state.conversation.is_empty() && conversation.width > 8 && conversation.height > 4 {
-            frame.render_widget(
-                Paragraph::new(vec![
-                    Line::styled(
-                        "◇ CodebaseAgent",
-                        Style::default()
-                            .fg(theme::ACCENT)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Line::raw(""),
-                    Line::raw("从一个问题开始，理解这份代码。"),
-                    Line::raw(""),
-                    Line::styled(
-                        "在底部输入问题；/sessions 查看历史会话。",
-                        Style::default().fg(theme::MUTED),
-                    ),
-                ])
-                .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
-                conversation,
-            );
-        }
-        let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
-        if let Some(ScrollDrag::Conversation {
-            geometry: captured, ..
-        }) = state.scroll_drag
-            && !geometry.is_some_and(|current| current.same_track(captured))
-        {
-            state.scroll_drag = None;
-        }
-        if let Some(geometry) = geometry {
-            for row in 0..geometry.track.height {
-                let symbol = if row >= geometry.thumb_start
-                    && row < geometry.thumb_start + geometry.thumb_len
-                {
-                    "█"
-                } else {
-                    "│"
-                };
-                frame.buffer_mut()[(geometry.track.x, geometry.track.y + row)]
-                    .set_symbol(symbol)
-                    .set_fg(if symbol == "█" {
-                        theme::MUTED
-                    } else {
-                        theme::LINE
-                    });
-            }
-        }
-        if !state.conversation_scroll.follow_tail
-            && conversation.width >= 10
-            && conversation.height > 2
-        {
-            let label = if state.conversation_unread > 0 {
-                format!("[{} 条新消息 · Ctrl+End 最新]", state.conversation_unread)
-            } else {
-                "[Ctrl+End 最新]".to_owned()
-            };
-            let available = conversation.width - 2;
-            let label = if label.width() <= usize::from(available) {
-                label
-            } else {
-                "[最新]".to_owned()
-            };
-            let width = label.width() as u16;
-            state.latest_region = Rect::new(
-                conversation.right() - 1 - width,
-                conversation.bottom() - 1,
-                width,
-                1,
-            );
-            frame.render_widget(
-                Paragraph::new(label).style(Style::default().fg(theme::ACCENT).bg(theme::SELECTED)),
-                state.latest_region,
-            );
-        }
-    }
-    let right = [state.regions.timeline, state.regions.detail];
-    if right[0].width > 0 && right[0].height > 0 {
-        let footer = if state.detail_expanded {
-            "时间线 Enter · 收起详情"
-        } else {
-            "时间线 Enter · 展开详情"
-        };
-        let inset_footer = right[0].height >= 6;
-        let block = Block::default()
-            .borders(if inset_footer {
-                Borders::TOP | Borders::LEFT
-            } else {
-                Borders::TOP | Borders::BOTTOM | Borders::LEFT
-            })
-            .padding(Padding::new(0, 1, 0, if inset_footer { 3 } else { 0 }))
-            .border_style(focused_border(state.focus == Focus::Timeline))
-            .title_style(Style::default().fg(theme::MUTED))
-            .title(" 观察记录 ");
-        let block = if inset_footer {
-            block
-        } else {
-            block.title_bottom(format!(" {footer} "))
-        };
-        let items = state
-            .timeline
-            .iter()
-            .map(|item| {
-                ListItem::new(timeline::display(
-                    item,
-                    &state.conversation.tools,
-                    right[0].width.saturating_sub(4),
-                ))
-            })
-            .collect::<Vec<_>>();
-        state.timeline_list.select(state.selected_timeline);
-        frame.render_stateful_widget(
-            List::new(items)
-                .style(Style::default().fg(theme::MUTED).bg(theme::PANEL))
-                .block(block)
-                .highlight_symbol("› ")
-                .highlight_style(
-                    Style::default()
-                        .bg(theme::SELECTED)
-                        .fg(theme::TEXT)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            right[0],
-            &mut state.timeline_list,
-        );
-        if inset_footer {
-            frame.render_widget(
-                Paragraph::new("─".repeat(usize::from(right[0].width.saturating_sub(4))))
-                    .style(Style::default().fg(theme::LINE).bg(theme::PANEL)),
-                Rect::new(
-                    right[0].x + 2,
-                    right[0].bottom() - 3,
-                    right[0].width.saturating_sub(4),
-                    1,
-                ),
-            );
-            frame.render_widget(
-                Paragraph::new(footer).style(Style::default().fg(theme::MUTED).bg(theme::PANEL)),
-                Rect::new(
-                    right[0].x + 2,
-                    right[0].bottom() - 2,
-                    right[0].width.saturating_sub(4),
-                    1,
-                ),
-            );
-        }
-        if state.timeline.is_empty() && timeline_content_height(right[0]) >= 2 {
-            frame.render_widget(
-                Paragraph::new("当前会话暂无执行事件。").style(Style::default().fg(theme::MUTED)),
-                Rect::new(
-                    right[0].x + 2,
-                    right[0].y + 2,
-                    right[0].width.saturating_sub(4),
-                    1,
-                ),
-            );
-        }
-    }
-    if right[1].width == 0 || right[1].height == 0 {
-        draw_timeline_latest(frame, state);
-        return;
-    }
-    let details = if !state.detail_expanded {
-        "Select a tool event and press Enter to expand its local details.".to_owned()
-    } else if let Some(detail) = state.selected_detail() {
-        let (session, call) = state.timeline[state.selected_timeline.unwrap()]
-            .call_id
-            .as_ref()
-            .unwrap();
-        format!(
-            "Session: {session}\nCall: {call}\ntool: {}\narguments:\n{}\n\noutput{}:\n{}",
-            detail.tool_name,
-            detail.arguments.as_deref().unwrap_or("<pending>"),
-            if detail.is_error { " (error)" } else { "" },
-            detail.output.as_deref().unwrap_or("<pending>")
-        )
-    } else {
-        state
-            .selected_timeline
-            .and_then(|index| state.timeline.get(index))
-            .map_or_else(
-                || "尚未选择记录。".to_owned(),
-                |item| {
-                    if item.summary.is_none() {
-                        format!("记录: {}\n\n此记录没有工具正文。", item.label)
-                    } else {
-                        "此记录没有工具正文。".to_owned()
-                    }
-                },
-            )
-    };
-    let details = if let Some(item) = state
-        .selected_timeline
-        .and_then(|index| state.timeline.get(index))
-        && let Some(summary) = &item.summary
-    {
-        if item.call_id.is_some() {
-            format!("{details}\n\n摘要: {summary}\n完整记录: {}", item.label)
-        } else {
-            format!("{summary}\n完整记录: {}\n\n{details}", item.label)
-        }
-    } else {
-        details
-    };
-    let wrapped_details = wrap_conversation(&details, right[1].width.saturating_sub(2));
-    state.detail_scroll.set_dimensions(
-        wrapped_details.len(),
-        usize::from(right[1].height.saturating_sub(2)),
-    );
-    frame.render_widget(
-        Paragraph::new(
-            wrapped_details
-                .into_iter()
-                .skip(state.detail_scroll.offset)
-                .take(state.detail_scroll.viewport_lines)
-                .map(|text| {
-                    let style = if text.starts_with("tool:")
-                        || text == "arguments:"
-                        || text.starts_with("output") && text.ends_with(':')
-                    {
-                        Style::default()
-                            .fg(if text == "output (error):" {
-                                theme::ERROR
-                            } else {
-                                theme::ACCENT
-                            })
-                            .add_modifier(Modifier::BOLD)
-                    } else if text.starts_with("Session:") || text.starts_with("Call:") {
-                        Style::default().fg(theme::MUTED)
-                    } else {
-                        Style::default().fg(theme::TEXT)
-                    };
-                    Line::styled(text, style)
-                })
-                .collect::<Vec<_>>(),
-        )
-        .block(
-            Block::default()
-                .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
-                .padding(Padding::new(0, 1, 0, 0))
-                .border_style(focused_border(state.focus == Focus::Detail))
-                .title_style(Style::default().fg(theme::MUTED))
-                .title(" 详情 · Enter 返回 "),
-        )
-        .style(Style::default().fg(theme::TEXT).bg(theme::PANEL)),
-        right[1],
-    );
-    draw_timeline_latest(frame, state);
-}
-
-fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
-    if !line.spans.is_empty() {
-        return Line::from(line.spans.clone());
-    }
-    let label = line.position.byte == 0;
-    let color = match line.presentation {
-        MessagePresentation::Error => theme::ERROR,
-        MessagePresentation::Checkpoint | MessagePresentation::System => theme::MUTED,
-        MessagePresentation::User if label => theme::MUTED,
-        MessagePresentation::Agent if label => theme::ACCENT,
-        _ => theme::TEXT,
-    };
-    let text = if label {
-        match line.text.as_str() {
-            "You" => "你",
-            "Agent" => "◇ Agent",
-            "Error" => "错误",
-            "System" => "状态",
-            _ => &line.text,
-        }
-    } else {
-        &line.text
-    };
-    let style = Style::default().fg(color);
-    let style = if label && !matches!(line.presentation, MessagePresentation::Plain) {
-        style.add_modifier(Modifier::BOLD)
-    } else {
-        style
-    };
-    if matches!(
-        line.presentation,
-        MessagePresentation::User | MessagePresentation::Error
-    ) {
-        Line::from(vec![
-            Span::styled(
-                "│ ",
-                Style::default().fg(if matches!(line.presentation, MessagePresentation::Error) {
-                    theme::ERROR
-                } else {
-                    theme::LINE
-                }),
-            ),
-            Span::styled(text, style),
-        ])
-    } else {
-        Line::styled(text, style)
-    }
-}
-
-fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    let area = state.observation_area;
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::PANEL)),
-        area,
-    );
-    let content_bottom = state
-        .regions
-        .timeline
-        .bottom()
-        .max(state.regions.detail.bottom());
-    frame.render_widget(
-        Block::default()
-            .borders(Borders::LEFT)
-            .border_style(Style::default().fg(theme::LINE)),
-        Rect::new(
-            area.x,
-            area.y,
-            area.width,
-            content_bottom.saturating_sub(area.y),
-        ),
-    );
-    if area.height < 5 {
-        return;
-    }
-    frame.render_widget(
-        Paragraph::new("观察面板").style(Style::default().fg(theme::ACCENT)),
-        Rect::new(area.x + 2, area.y, area.width.saturating_sub(4), 1),
-    );
-    let toggle = if state.metadata_expanded {
-        "[-] 会话与上下文  F3"
-    } else {
-        "[+] 会话与上下文  F3"
-    };
-    frame.render_widget(
-        Paragraph::new(toggle).style(Style::default().fg(theme::MUTED)),
-        state.metadata_toggle,
-    );
-    let meta = state.metadata_region;
-    if meta.height > 0 {
-        let lines = wrap_conversation(&metadata_text(state), meta.width.saturating_sub(2));
-        state
-            .metadata_scroll
-            .set_dimensions(lines.len(), usize::from(meta.height));
-        frame.render_widget(
-            Paragraph::new(
-                lines
-                    .into_iter()
-                    .skip(state.metadata_scroll.offset)
-                    .take(usize::from(meta.height))
-                    .map(Line::raw)
-                    .collect::<Vec<_>>(),
-            )
-            .block(Block::default().padding(Padding::horizontal(1)))
-            .style(Style::default().fg(theme::MUTED).bg(theme::PANEL)),
-            meta,
-        );
-    }
-}
-
-fn timeline_content_height(area: Rect) -> u16 {
-    area.height
-        .saturating_sub(if area.height >= 6 { 4 } else { 2 })
-}
-
-fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
-    let area = if state.regions.timeline.height > 0 {
-        state.regions.timeline
-    } else {
-        state.regions.detail
-    };
-    if state.timeline_follow || area.width < 10 || area.height < 3 {
-        return;
-    }
-    let label = if state.timeline_unread > 0 {
-        format!("[{} 条新记录 · End 最新]", state.timeline_unread)
-    } else {
-        "[End 最新]".to_owned()
-    };
-    let label = if label.width() <= usize::from(area.width - 2) {
-        label
-    } else {
-        "[最新]".to_owned()
-    };
-    let width = label.width() as u16;
-    let row = if state.regions.timeline.height >= 6 {
-        area.bottom() - 3
-    } else {
-        area.bottom() - 1
-    };
-    state.timeline_latest_region = Rect::new(area.right() - 1 - width, row, width, 1);
-    frame.render_widget(
-        Paragraph::new(label).style(Style::default().fg(theme::ACCENT)),
-        state.timeline_latest_region,
-    );
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5109,243 +3392,6 @@ impl ScrollbarGeometry {
             && self.thumb_len == other.thumb_len
             && self.max_offset == other.max_offset
     }
-}
-
-fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
-    if width == 0 {
-        return Vec::new();
-    }
-    let width = usize::from(width);
-    let mut wrapped = Vec::new();
-    for logical_line in content.split('\n') {
-        if logical_line.is_empty() {
-            wrapped.push(String::new());
-            continue;
-        }
-        let mut line = String::new();
-        let mut line_width = 0usize;
-        for character in logical_line.chars() {
-            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
-            if !line.is_empty() && line_width.saturating_add(character_width) > width {
-                wrapped.push(line);
-                line = String::new();
-                line_width = 0;
-            }
-            line.push(character);
-            line_width = line_width.saturating_add(character_width);
-        }
-        wrapped.push(line);
-    }
-    wrapped
-}
-
-fn composer_feedback_text(state: &TuiState) -> Option<String> {
-    state
-        .input_feedback
-        .as_ref()
-        .map(ComposerFeedback::text)
-        .or_else(|| {
-            (!state.running)
-                .then(|| state.submission_blocked.clone())
-                .flatten()
-        })
-}
-
-fn composer_feedback_lines(state: &TuiState, width: u16) -> Vec<String> {
-    composer_feedback_text(state)
-        .map(|text| wrap_conversation(&text, width))
-        .unwrap_or_default()
-}
-
-fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
-    frame.render_widget(
-        Block::default().style(Style::default().bg(theme::COMPOSER)),
-        Rect::new(
-            area.x + 1,
-            area.y,
-            area.width.saturating_sub(2),
-            area.height,
-        ),
-    );
-    let width = area.width.saturating_sub(6);
-    let mut feedback_lines = composer_feedback_lines(state, width);
-    let feedback_height = feedback_lines
-        .len()
-        .min(4)
-        .min(area.height.saturating_sub(3) as usize) as u16;
-    let feedback_area = Rect::new(
-        area.x + 4,
-        area.bottom().saturating_sub(feedback_height + 1),
-        width,
-        feedback_height,
-    );
-    if feedback_lines.len() > usize::from(feedback_height) && feedback_height > 0 {
-        feedback_lines.truncate(usize::from(feedback_height));
-        *feedback_lines.last_mut().unwrap() = if width >= 14 {
-            "… F3 查看完整提示".to_owned()
-        } else {
-            "… F3".to_owned()
-        };
-    }
-    frame.render_widget(
-        Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
-        feedback_area,
-    );
-    let height = area.height.saturating_sub(2 + feedback_height).max(1) as usize;
-    let rows = state.input.rows(width as usize);
-    let (cursor_row, cursor_column) = state.input.position(&rows);
-    state.input.viewport_row = state.input.viewport_row.min(cursor_row);
-    if cursor_row >= state.input.viewport_row + height {
-        state.input.viewport_row = cursor_row + 1 - height;
-    }
-    state.input.viewport_row = state
-        .input
-        .viewport_row
-        .min(rows.len().saturating_sub(height));
-    let empty = state.input.text.is_empty();
-    let display = if state.running && !state.steering_enabled {
-        "正在运行 · Esc 取消".to_owned()
-    } else if empty && state.running {
-        "补充当前任务 · Enter 发送 · F7 排队".to_owned()
-    } else if empty {
-        "描述问题，或输入 / 查看命令…".to_owned()
-    } else {
-        rows.iter()
-            .skip(state.input.viewport_row)
-            .take(height)
-            .map(|row| &state.input.text[row.start..row.end])
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    frame.render_widget(
-        Paragraph::new("> ").style(Style::default().fg(if state.focus == Focus::Input {
-            theme::ACCENT
-        } else {
-            theme::MUTED
-        })),
-        Rect::new(area.x + 2, area.y + 1, 2, 1),
-    );
-    frame.render_widget(
-        Paragraph::new(display).style(Style::default().fg(
-            if empty || (state.running && !state.steering_enabled) {
-                theme::MUTED
-            } else {
-                theme::TEXT
-            },
-        )),
-        Rect::new(area.x + 4, area.y + 1, width, height as u16),
-    );
-    if (!state.running || state.steering_enabled) && rows.len() > height && area.height >= 3 {
-        let hint = format!(
-            "{}–{} / {} 行",
-            state.input.viewport_row + 1,
-            (state.input.viewport_row + height).min(rows.len()),
-            rows.len()
-        );
-        if hint.width() + 4 <= usize::from(area.width) {
-            frame.render_widget(
-                Paragraph::new(hint.clone())
-                    .style(Style::default().fg(theme::MUTED).bg(theme::COMPOSER)),
-                Rect::new(
-                    area.right() - 2 - hint.width() as u16,
-                    area.bottom() - 1,
-                    hint.width() as u16,
-                    1,
-                ),
-            );
-        }
-    }
-    if (!state.running || state.steering_enabled)
-        && state.management.is_none()
-        && state.sessions.is_none()
-        && state.models.is_none()
-        && state.focus == Focus::Input
-        && area.width >= 7
-        && area.height >= 3
-    {
-        frame.set_cursor_position((
-            area.x + 4 + (cursor_column as u16).min(width),
-            area.y + 1 + (cursor_row - state.input.viewport_row) as u16,
-        ));
-    }
-}
-
-fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
-    let mode = if !state.slash_suggestions().is_empty() {
-        "方向键选择 · Enter 填入 · Esc 关闭"
-    } else {
-        match state.focus {
-            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F6 活动 · PgUp/PgDn 阅读",
-            Focus::Timeline => "方向键选择 · Enter 详情 · End 最新",
-            Focus::Detail => "方向键/翻页 阅读 · Enter 返回 · End 最新",
-            Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
-            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
-        }
-    };
-    let candidates = if state.running && state.steering_enabled {
-        vec![
-            "Enter 补充 · F7 排队 · Ctrl+J 换行 · Esc 取消".to_owned(),
-            "Enter 补充 · F7 排队 · Esc 取消".to_owned(),
-            "Enter 补充 · Esc 取消".to_owned(),
-            "Esc 取消".to_owned(),
-        ]
-    } else if state.running {
-        vec![
-            "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned(),
-            "Esc 取消 · Ctrl+C 退出".to_owned(),
-            "Esc 取消".to_owned(),
-            "Esc".to_owned(),
-        ]
-    } else if !state.slash_suggestions().is_empty() {
-        vec![
-            mode.to_owned(),
-            "↑↓ 选择 · Enter 填入 · Esc 关闭".to_owned(),
-            "Enter 填入 · Esc 关闭".to_owned(),
-            "Enter".to_owned(),
-        ]
-    } else {
-        let short = match state.focus {
-            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F2 观察",
-            Focus::Timeline => "↑↓ 选择 · Enter 详情 · End 最新",
-            Focus::Detail => "↑↓ 阅读 · Enter 返回 · End 最新",
-            Focus::Metadata => "↑↓ 阅读 · F3 收起",
-            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
-        };
-        let minimal = match state.focus {
-            Focus::Input => "Enter 提交",
-            Focus::Timeline => "Enter 详情",
-            Focus::Detail => "Enter 返回",
-            Focus::Metadata => "F3 收起",
-            Focus::Activity => "F6 输入",
-        };
-        let key = if state.focus == Focus::Metadata {
-            "F3"
-        } else {
-            "Enter"
-        };
-        let mut candidates = vec![format!("{mode} · F2 观察 · F4 模型 · Ctrl+Q 退出")];
-        if state.focus == Focus::Input {
-            candidates.push("Enter 提交 · F4 模型 · Ctrl+Q 退出".to_owned());
-        }
-        candidates.extend([short.to_owned(), minimal.to_owned(), key.to_owned()]);
-        candidates
-    };
-    let text = candidates
-        .into_iter()
-        .find(|text| text.width() <= usize::from(area.width.saturating_sub(4)))
-        .unwrap_or_default();
-    let top = u16::from(area.height >= 3);
-    let bottom = u16::from(area.height >= 2);
-    frame.render_widget(
-        Paragraph::new(text)
-            .block(Block::default().padding(Padding::new(2, 2, top, bottom)))
-            .style(Style::default().fg(theme::MUTED).bg(theme::BACKGROUND)),
-        area,
-    );
-}
-
-fn focused_border(focused: bool) -> Style {
-    Style::default().fg(if focused { theme::ACCENT } else { theme::LINE })
 }
 
 fn trace_call_id(event: &TraceEvent) -> Option<u64> {
@@ -5760,7 +3806,7 @@ mod tests {
                     let mut visible_background = 0;
                     for y in 0..height {
                         for x in 0..width {
-                            if x < 20 || x >= 100 {
+                            if !(20..100).contains(&x) {
                                 assert_eq!(buffer[(x, y)].symbol(), background[(x, y)].symbol());
                                 if buffer[(x, y)].symbol() != " " {
                                     assert_eq!(buffer[(x, y)].fg, super::theme::LINE);
@@ -6471,7 +4517,7 @@ mod tests {
             super::drain_ready_observations(&mut batched, &mut receiver, 2),
             2
         );
-        assert_eq!(batched.timeline.len(), 2);
+        assert_eq!(batched.navigation.timeline.len(), 2);
         assert_eq!(batched.activity.summary(), "正在思考中");
         // Yield point between bounded batches: input/cancellation remains actionable.
         let cancellation = TurnCancellation::new();
@@ -6481,6 +4527,7 @@ mod tests {
         super::drain_ready_observations(&mut batched, &mut receiver, 128);
         assert_eq!(
             batched
+                .navigation
                 .timeline
                 .iter()
                 .map(|item| item.label.clone())
@@ -6995,7 +5042,7 @@ mod tests {
                     "You\n介绍一下这个程序，入口在哪里？".to_owned(),
                     "Agent\n这是一个小型 Rust 二进制示例工程。\n\n程序从 src/main.rs 的 main 函数开始执行。\n它读取配置，初始化运行环境，然后进入交互循环。\n\n目录结构\nCargo.toml  — 工程配置\nsrc/main.rs — 程序入口\n\n接下来可以继续查看入口调用的函数。".to_owned(),
                 ].into();
-                state.timeline = vec![
+                state.navigation.timeline = vec![
                     TimelineItem {
                         summary: None,
                         label: "#041 T2 S2 · call 5 allocated".to_owned(),
@@ -7012,7 +5059,7 @@ mod tests {
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                 ];
-                state.selected_timeline = Some(2);
+                state.navigation.selected_timeline = Some(2);
                 state.conversation.tools.insert(
                     (state.session_id.clone(), 5),
                     ToolDetail {
@@ -7082,11 +5129,12 @@ mod tests {
                         "old-two"
                     };
                     let selected = state
+                        .navigation
                         .timeline
                         .iter()
                         .position(|item| item.call_id == Some((session.to_owned(), 1)))
                         .unwrap();
-                    state.select_timeline(selected);
+                    state.navigation.select_timeline(selected);
                     state.detail_expanded = true;
                 }
             }
@@ -7219,7 +5267,7 @@ mod tests {
                     );
                 } else if name.starts_with("p10-timeline") {
                     state.observation_mode = super::ObservationMode::Open;
-                    state.timeline = [
+                    state.navigation.timeline = [
                         ("实时 · 工具开始 · #7 · 读取文件", Some(7)),
                         ("实时 · 工具错误 · #7", Some(7)),
                         ("实时 · 模型仍在处理 · 已达 2000 ms", None),
@@ -7251,8 +5299,8 @@ mod tests {
                             ..ToolDetail::default()
                         },
                     );
-                    state.selected_timeline = Some(1);
-                    state.timeline_follow = false;
+                    state.navigation.selected_timeline = Some(1);
+                    state.navigation.timeline_follow = false;
                     state.detail_expanded = name == "p10-timeline-detail";
                 } else {
                     state.input = "/".to_owned().into();
@@ -7367,14 +5415,14 @@ mod tests {
     #[test]
     fn timeline_click_uses_visible_list_offset_and_detail_click_reads_without_tab() {
         let mut state = state();
-        state.timeline = (0..80)
+        state.navigation.timeline = (0..80)
             .map(|n| TimelineItem {
                 summary: None,
                 label: format!("event {n}"),
                 call_id: Some((state.session_id.clone(), 7)),
             })
             .collect();
-        state.selected_timeline = Some(79);
+        state.navigation.selected_timeline = Some(79);
         state.conversation.tools.insert(
             (state.session_id.clone(), 7),
             ToolDetail {
@@ -7384,7 +5432,7 @@ mod tests {
             },
         );
         render_at(&mut state, 140, 30);
-        let first_visible = state.timeline_list.offset();
+        let first_visible = state.navigation.timeline_list.offset();
         assert!(first_visible > 0);
         let timeline = state.regions.timeline;
         state.handle_mouse(MouseEvent {
@@ -7393,9 +5441,9 @@ mod tests {
             row: timeline.y + 2,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(state.selected_timeline, Some(first_visible + 1));
+        assert_eq!(state.navigation.selected_timeline, Some(first_visible + 1));
         assert_eq!(state.focus, Focus::Timeline);
-        assert!(!state.timeline_follow);
+        assert!(!state.navigation.timeline_follow);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 140, 30);
         state.focus = Focus::Input;
@@ -7408,8 +5456,8 @@ mod tests {
         });
         assert_eq!(state.focus, Focus::Detail);
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
-        assert!(state.detail_scroll.offset() > 0);
-        let selected = state.selected_timeline;
+        assert!(state.navigation.detail_scroll.offset() > 0);
+        let selected = state.navigation.selected_timeline;
         state.focus = Focus::Input;
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::ScrollDown,
@@ -7418,7 +5466,7 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert_eq!(state.focus, Focus::Input);
-        assert_eq!(state.selected_timeline, selected);
+        assert_eq!(state.navigation.selected_timeline, selected);
     }
 
     #[test]
@@ -7469,32 +5517,32 @@ mod tests {
         render_at(&mut reading_latest, 100, 30);
         reading_latest.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         reading_latest.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(!reading_latest.timeline_follow);
+        assert!(!reading_latest.navigation.timeline_follow);
         reading_latest.observe(codebase_agent::RunObservation::Trace(records[1].clone()));
-        assert_eq!(reading_latest.selected_timeline, Some(0));
+        assert_eq!(reading_latest.navigation.selected_timeline, Some(0));
         assert_eq!(reading_latest.focus, Focus::Detail);
         reading_latest.finish_turn(Err(codebase_agent::TurnError::Cancelled));
         assert_eq!(reading_latest.focus, Focus::Detail);
         let mut state = state();
         state.observe(codebase_agent::RunObservation::Trace(records[0].clone()));
-        state.select_timeline(0);
+        state.navigation.select_timeline(0);
         state.detail_expanded = true;
-        state.detail_scroll.set_dimensions(100, 10);
-        state.detail_scroll.scroll_up(20);
-        let offset = state.detail_scroll.offset();
+        state.navigation.detail_scroll.set_dimensions(100, 10);
+        state.navigation.detail_scroll.scroll_up(20);
+        let offset = state.navigation.detail_scroll.offset();
         state.observation_mode = super::ObservationMode::Hidden;
         for record in &records[1..] {
             state.observe(codebase_agent::RunObservation::Trace(record.clone()));
         }
-        assert_eq!(state.selected_timeline, Some(0));
-        assert_eq!(state.timeline_unread, records.len() - 1);
+        assert_eq!(state.navigation.selected_timeline, Some(0));
+        assert_eq!(state.navigation.timeline_unread, records.len() - 1);
         assert!(state.detail_expanded);
-        assert_eq!(state.detail_scroll.offset(), offset);
+        assert_eq!(state.navigation.detail_scroll.offset(), offset);
         render_at(&mut state, 140, 30);
         state.handle_key(KeyEvent::new(KeyCode::F(2), KeyModifiers::NONE));
         render_at(&mut state, 140, 30);
-        assert_eq!(state.selected_timeline, Some(0));
-        let latest = state.timeline_latest_region;
+        assert_eq!(state.navigation.selected_timeline, Some(0));
+        let latest = state.navigation.timeline_latest_region;
         assert!(latest.width > 0);
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -7502,12 +5550,12 @@ mod tests {
             row: latest.y,
             modifiers: KeyModifiers::NONE,
         });
-        assert!(state.timeline_follow);
-        assert_eq!(state.selected_timeline, Some(records.len() - 1));
-        assert_eq!(state.timeline_unread, 0);
-        state.select_timeline(0);
+        assert!(state.navigation.timeline_follow);
+        assert_eq!(state.navigation.selected_timeline, Some(records.len() - 1));
+        assert_eq!(state.navigation.timeline_unread, 0);
+        state.navigation.select_timeline(0);
         state.handle_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-        assert!(state.timeline_follow);
+        assert!(state.navigation.timeline_follow);
     }
 
     #[test]
@@ -7536,7 +5584,7 @@ mod tests {
         state.sessions = None;
         state.detail_expanded = true;
         render_at(&mut state, 140, 30);
-        state.timeline_follow = true;
+        state.navigation.timeline_follow = true;
         let detail = state.regions.detail;
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -7544,7 +5592,7 @@ mod tests {
             row: detail.y + 2,
             modifiers: KeyModifiers::NONE,
         });
-        assert!(!state.timeline_follow);
+        assert!(!state.navigation.timeline_follow);
         state.running = true;
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
@@ -7580,10 +5628,10 @@ mod tests {
         for command in ["/new", "/sessions"] {
             let mut session = TuiState::with_preferences(metadata(), &mut preferences);
             assert_eq!(session.observation_mode, super::ObservationMode::Hidden);
-            assert!(session.timeline.is_empty());
+            assert!(session.navigation.timeline.is_empty());
             assert!(session.conversation.tools.is_empty());
             assert!(session.conversation.is_empty());
-            assert!(session.timeline_follow);
+            assert!(session.navigation.timeline_follow);
             assert!(!session.detail_expanded);
             session.managed_commands = true;
             session.input = command.to_owned().into();
@@ -7686,10 +5734,10 @@ mod tests {
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
         assert_eq!(state.regions.detail.height, 7);
-        state.detail_scroll.set_dimensions(100, 8);
-        state.detail_scroll.jump_to_start();
+        state.navigation.detail_scroll.set_dimensions(100, 8);
+        state.navigation.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
-        assert_eq!(state.detail_scroll.offset(), 6);
+        assert_eq!(state.navigation.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
         assert_eq!(state.regions.timeline.height, 7);
@@ -8089,16 +6137,16 @@ mod tests {
         };
         state.conversation_scroll.set_dimensions(40, 10);
         state.conversation_scroll.jump_to_end();
-        state.detail_scroll.set_dimensions(30, 8);
-        state.detail_scroll.jump_to_end();
-        state.timeline = (0..8)
+        state.navigation.detail_scroll.set_dimensions(30, 8);
+        state.navigation.detail_scroll.jump_to_end();
+        state.navigation.timeline = (0..8)
             .map(|index| TimelineItem {
                 summary: None,
                 label: format!("event {index}"),
                 call_id: None,
             })
             .collect();
-        state.selected_timeline = Some(4);
+        state.navigation.selected_timeline = Some(4);
 
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::ScrollUp,
@@ -8114,17 +6162,17 @@ mod tests {
             row: 5,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(state.selected_timeline, Some(3));
+        assert_eq!(state.navigation.selected_timeline, Some(3));
 
-        state.detail_scroll.set_dimensions(30, 8);
-        state.detail_scroll.jump_to_end();
+        state.navigation.detail_scroll.set_dimensions(30, 8);
+        state.navigation.detail_scroll.jump_to_end();
         state.handle_mouse(MouseEvent {
             kind: MouseEventKind::ScrollUp,
             column: 50,
             row: 15,
             modifiers: KeyModifiers::NONE,
         });
-        assert_eq!(state.detail_scroll.offset(), 19);
+        assert_eq!(state.navigation.detail_scroll.offset(), 19);
     }
 
     #[test]
@@ -8450,12 +6498,12 @@ mod tests {
                 is_error: false,
             },
         );
-        state.timeline.push(TimelineItem {
+        state.navigation.timeline.push(TimelineItem {
             summary: None,
             label: "tool finished".to_owned(),
             call_id: Some((state.session_id.clone(), call_id)),
         });
-        state.selected_timeline = Some(0);
+        state.navigation.selected_timeline = Some(0);
 
         assert!(!state.detail_expanded);
         state.focus = Focus::Timeline;
@@ -8484,12 +6532,12 @@ mod tests {
                 is_error: false,
             },
         );
-        state.timeline.push(TimelineItem {
+        state.navigation.timeline.push(TimelineItem {
             summary: None,
             label: "tool finished".to_owned(),
             call_id: Some((state.session_id.clone(), 7)),
         });
-        state.selected_timeline = Some(0);
+        state.navigation.selected_timeline = Some(0);
         state.focus = Focus::Timeline;
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -8510,10 +6558,10 @@ mod tests {
         let expected_lines =
             wrap_conversation(&text, state.regions.detail.width.saturating_sub(2)).len();
 
-        assert_eq!(state.detail_scroll.content_lines, expected_lines);
-        assert!(state.detail_scroll.max_offset > 0);
-        assert_eq!(state.detail_scroll.offset(), 0);
-        assert!(!state.detail_scroll.follows_tail());
+        assert_eq!(state.navigation.detail_scroll.content_lines, expected_lines);
+        assert!(state.navigation.detail_scroll.max_offset > 0);
+        assert_eq!(state.navigation.detail_scroll.offset(), 0);
+        assert!(!state.navigation.detail_scroll.follows_tail());
     }
 
     #[test]
@@ -8634,18 +6682,20 @@ mod tests {
                 .all(|text| !text.contains("1: fn main()") && !text.contains("Recovered tool"))
         );
         let first = state
+            .navigation
             .timeline
             .iter()
             .position(|item| item.call_id == Some(("old-one".to_owned(), 1)))
             .unwrap();
         let second = state
+            .navigation
             .timeline
             .iter()
             .position(|item| item.call_id == Some(("old-two".to_owned(), 1)))
             .unwrap();
         assert!(first < second);
-        assert!(state.timeline[second].label.contains("结果未知"));
-        state.select_timeline(first);
+        assert!(state.navigation.timeline[second].label.contains("结果未知"));
+        state.navigation.select_timeline(first);
         state.observation_mode = super::ObservationMode::Open;
         render_at(&mut state, 150, 38);
         state.focus = Focus::Timeline;
@@ -8654,10 +6704,10 @@ mod tests {
             state.selected_detail().unwrap().output.as_deref(),
             Some("1: fn main() {}")
         );
-        state.select_timeline(second);
+        state.navigation.select_timeline(second);
         assert!(state.selected_detail().unwrap().is_error);
         assert_eq!(state.selected_detail().unwrap().tool_name, "search_text");
-        state.select_timeline(first);
+        state.navigation.select_timeline(first);
         let old_output = state.selected_detail().unwrap().output.clone();
         let (sender, mut receiver) = super::observation_channel();
         let mut agent = Agent::with_tool_executor(
@@ -8670,7 +6720,7 @@ mod tests {
         state.begin_turn("next".to_owned());
         agent.run_turn("next").await.unwrap();
         super::drain_ready_observations(&mut state, &mut receiver, 128);
-        assert_eq!(state.selected_timeline, Some(first));
+        assert_eq!(state.navigation.selected_timeline, Some(first));
         assert_eq!(state.selected_detail().unwrap().output, old_output);
         assert_eq!(
             state
@@ -8683,10 +6733,18 @@ mod tests {
             Some("live output")
         );
         assert_eq!(state.conversation.tools.len(), 3);
-        assert!(state.timeline_unread > 0);
-        state.timeline_to_latest();
-        assert!(state.timeline.last().unwrap().label.starts_with("实时"));
-        assert!(state.timeline_follow);
+        assert!(state.navigation.timeline_unread > 0);
+        state.navigation.timeline_to_latest();
+        assert!(
+            state
+                .navigation
+                .timeline
+                .last()
+                .unwrap()
+                .label
+                .starts_with("实时")
+        );
+        assert!(state.navigation.timeline_follow);
     }
 
     #[test]
@@ -8721,8 +6779,9 @@ mod tests {
         ] {
             assert!(conversation.contains(marker), "missing {marker}");
         }
-        state.select_timeline(
+        state.navigation.select_timeline(
             state
+                .navigation
                 .timeline
                 .iter()
                 .position(|item| item.call_id.is_some())
@@ -8779,14 +6838,15 @@ mod tests {
             initial_question: None,
         });
 
-        assert!(state.timeline[0].label.contains("历史事实"));
+        assert!(state.navigation.timeline[0].label.contains("历史事实"));
         let recovery = state
+            .navigation
             .timeline
             .iter()
             .position(|item| item.label.contains("recovery"))
             .unwrap();
         assert!(recovery > 0);
-        assert!(state.timeline[recovery].label.contains("turn 3"));
+        assert!(state.navigation.timeline[recovery].label.contains("turn 3"));
         assert!(state.conversation[0].contains("3 model-visible history entries"));
         assert!(state.conversation[1].contains("历史已压缩"));
         assert!(state.conversation[1].contains("checkpoint #12"));
@@ -8979,7 +7039,7 @@ mod tests {
             field: 0,
             byte: 3,
         });
-        state.timeline.push(TimelineItem {
+        state.navigation.timeline.push(TimelineItem {
             label: "real earlier event".into(),
             summary: None,
             call_id: Some(("old-session".into(), 1)),
@@ -8991,7 +7051,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        state.selected_timeline = Some(0);
+        state.navigation.selected_timeline = Some(0);
         state.detail_expanded = true;
         state.context_gauge = Some(super::ContextGauge {
             tokens: 100,
@@ -9564,8 +7624,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         state.open_sessions(rows());
-        state.move_session_selection(1);
-        state.move_session_selection(1);
+        state.sessions.as_mut().unwrap().move_selection(1);
+        state.sessions.as_mut().unwrap().move_selection(1);
         state.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
         state.refresh_session_items(rows());
         assert_eq!(state.sessions.as_ref().unwrap().selected, 2);
@@ -9683,8 +7743,10 @@ mod tests {
         };
         old.open_sessions(vec![row("old", true), row("next", false)]);
         old.handle_event(Event::Paste("会话".to_owned()));
-        let mut preferences = super::TuiPreferences::default();
-        preferences.session_list_view = Some(super::SavedSessionList::Conversation(Box::new(old)));
+        let mut preferences = super::TuiPreferences {
+            session_list_view: Some(super::SavedSessionList::Conversation(Box::new(old))),
+            ..Default::default()
+        };
         preferences.deleted_current_conversation();
         let mut fresh = metadata();
         fresh.thread_id = "new".to_owned();
@@ -9765,9 +7827,10 @@ mod tests {
     fn scoped_feedback_session_failure_survives_refresh_and_is_local() {
         let mut state = state();
         state.open_sessions(Vec::new());
-        let mut preferences = super::TuiPreferences::default();
-        preferences.session_list_view =
-            Some(super::SavedSessionList::Conversation(Box::new(state)));
+        let mut preferences = super::TuiPreferences {
+            session_list_view: Some(super::SavedSessionList::Conversation(Box::new(state))),
+            ..Default::default()
+        };
         preferences.session_operation_failed("删除失败：请稍后重试".into());
         let mut restored = TuiState::with_preferences(metadata(), &mut preferences);
         restored.refresh_session_items(Vec::new());
@@ -9785,9 +7848,10 @@ mod tests {
             .push("old conversation must not reappear".to_owned());
         state.input = "keep draft".to_owned().into();
         state.open_sessions(Vec::new());
-        let mut preferences = super::TuiPreferences::default();
-        preferences.session_list_view =
-            Some(super::SavedSessionList::Conversation(Box::new(state)));
+        let mut preferences = super::TuiPreferences {
+            session_list_view: Some(super::SavedSessionList::Conversation(Box::new(state))),
+            ..Default::default()
+        };
         preferences.session_operation_failed("删除失败；当前会话恢复失败".into());
         let mut fresh = metadata();
         fresh.thread_id = "unrecovered".into();
@@ -9838,8 +7902,10 @@ mod tests {
             UiAction::Submit(question) => question,
             _ => panic!("question must be offered for admission"),
         };
-        let mut preferences = super::TuiPreferences::default();
-        preferences.model_switch_view = Some(Box::new(state));
+        let mut preferences = super::TuiPreferences {
+            model_switch_view: Some(Box::new(state)),
+            ..Default::default()
+        };
         preferences.submission_failed(question, "missing credentials".to_owned());
         let mut fresh = metadata();
         fresh.model_profiles = model_items();
@@ -9929,8 +7995,10 @@ mod tests {
             available: true,
             current: false,
         }]);
-        let mut preferences = super::TuiPreferences::default();
-        preferences.switched_session_popup = old.sessions.take();
+        let mut preferences = super::TuiPreferences {
+            switched_session_popup: old.sessions.take(),
+            ..Default::default()
+        };
         preferences.session_operation_failed("无法恢复目标会话".into());
         let mut restored = TuiState::with_preferences(metadata(), &mut preferences);
         assert!(restored.conversation.is_empty());

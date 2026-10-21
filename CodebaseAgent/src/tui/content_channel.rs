@@ -99,32 +99,32 @@ impl RunObserver for ChannelObserver {
             }
             _ => {}
         }
-        if let RunObservation::Trace(record) = event {
-            if state.process_scope.as_ref().is_some_and(|scope| {
+        if let RunObservation::Trace(record) = event
+            && state.process_scope.as_ref().is_some_and(|scope| {
                 scope.session_id == *record.session_id() && scope.turn_id == record.turn_id()
-            }) {
-                match record.event() {
-                    TraceEvent::ModelRetryScheduled { .. } => {
-                        state.process_latest = None;
-                        state.process_scope = None;
-                    }
-                    TraceEvent::ModelReturnedToolCalls { .. }
-                    | TraceEvent::ModelReturnedFinalAnswer
-                    | TraceEvent::ModelFailed { .. }
-                    | TraceEvent::TurnCompleted
-                    | TraceEvent::TurnFailed { .. }
-                    | TraceEvent::TurnCancelled => {
-                        // In particular deliver the canonical mapping before the
-                        // accepted-response fact and ensuing committed messages.
-                        if let Some(snapshot) = state.process_latest.take() {
-                            self.facts
-                                .unbounded_send(snapshot)
-                                .map_err(|_| ObservationDeliveryError)?;
-                        }
-                        state.process_scope = None;
-                    }
-                    _ => {}
+            })
+        {
+            match record.event() {
+                TraceEvent::ModelRetryScheduled { .. } => {
+                    state.process_latest = None;
+                    state.process_scope = None;
                 }
+                TraceEvent::ModelReturnedToolCalls { .. }
+                | TraceEvent::ModelReturnedFinalAnswer
+                | TraceEvent::ModelFailed { .. }
+                | TraceEvent::TurnCompleted
+                | TraceEvent::TurnFailed { .. }
+                | TraceEvent::TurnCancelled => {
+                    // In particular deliver the canonical mapping before the
+                    // accepted-response fact and ensuing committed messages.
+                    if let Some(snapshot) = state.process_latest.take() {
+                        self.facts
+                            .unbounded_send(snapshot)
+                            .map_err(|_| ObservationDeliveryError)?;
+                    }
+                    state.process_scope = None;
+                }
+                _ => {}
             }
         }
         self.facts

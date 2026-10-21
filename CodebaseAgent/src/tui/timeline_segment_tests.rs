@@ -21,8 +21,12 @@ async fn started() -> (TuiState, ContentScope, RunObservation) {
         }
     }
     let mut ui = TuiState::new(super::tests::metadata());
-    ui.steering_enabled = true;
-    let input = ui.pending_inputs.create("question".into()).unwrap();
+    ui.delivery.steering_enabled = true;
+    let input = ui
+        .delivery
+        .pending_inputs
+        .create("question".into())
+        .unwrap();
     ui.begin_input_turn(&input);
     let (observer, mut receiver) = observation_channel();
     let mut agent = Agent::with_tool_executor(

@@ -3,13 +3,55 @@ use super::*;
 use codebase_agent::{SteerError, StepId, TurnId, TurnInput, TurnInputHandle};
 use pending_inputs::{PendingStatus, RetryInput};
 
+/// Client delivery bookkeeping. These identities are receipts and pending copies,
+/// never a second History or an independently running Turn.
+#[derive(Default)]
+pub(super) struct InputDelivery {
+    pub(super) steering_enabled: bool,
+    pub(super) pending_inputs: pending_inputs::PendingInputs,
+    pub(super) scheduled_starts: std::collections::VecDeque<TurnInput>,
+    pub(super) queue_ready: bool,
+    pub(super) recorded_inputs: std::collections::HashSet<String>,
+    pub(super) committed_answers: std::collections::HashSet<(u64, u64)>,
+    pub(super) active_turn_id: Option<TurnId>,
+}
+
+impl InputDelivery {
+    pub(super) fn begin_turn(&mut self) {
+        self.active_turn_id = None;
+        self.queue_ready = false;
+    }
+
+    pub(super) fn accepts_receipt(&self, thread_matches: bool, turn: TurnId) -> bool {
+        thread_matches && self.active_turn_id.is_none_or(|active| active == turn)
+    }
+
+    /// The caller supplies the UI's readiness; only the outer loop starts futures.
+    pub(super) fn next_start(&mut self, ready: bool) -> Option<TurnInput> {
+        if !self.steering_enabled || !self.queue_ready || !ready {
+            return None;
+        }
+        if let Some(input) = self.scheduled_starts.pop_front() {
+            self.pending_inputs.mark_start(input.id());
+            return Some(input);
+        }
+        if !self.pending_inputs.pending().is_empty() {
+            return None;
+        }
+        self.pending_inputs.pop_queue()
+    }
+}
+
 impl TuiState {
     /// Called after local prechecks, before the execution future is polled.
     pub(super) fn begin_input_turn(&mut self, input: &TurnInput) {
-        self.pending_inputs.register_pending(input.clone(), 0);
-        self.pending_inputs.mark_start(input.id());
+        self.delivery
+            .pending_inputs
+            .register_pending(input.clone(), 0);
+        self.delivery.pending_inputs.mark_start(input.id());
         self.begin_turn(input.content().to_owned());
         if self
+            .delivery
             .pending_inputs
             .pending()
             .iter()
@@ -23,16 +65,18 @@ impl TuiState {
             input.content(),
             DeliveryState::Submitting,
         );
-        self.pending_inputs.display_start(input.id(), message);
+        self.delivery
+            .pending_inputs
+            .display_start(input.id(), message);
         self.conversation
             .set_submission_delivery(message, DeliveryState::Submitting);
     }
 
     fn accepts_receipt(&self, thread: &str, session: &str, turn: TurnId) -> bool {
-        self.running
-            && thread == self.thread_id
-            && session == self.session_id
-            && self.active_turn_id.is_none_or(|active| active == turn)
+        self.delivery.accepts_receipt(
+            self.running && thread == self.thread_id && session == self.session_id,
+            turn,
+        )
     }
 
     pub(super) fn record_user_message(
@@ -44,24 +88,27 @@ impl TuiState {
         content: String,
     ) {
         if self
+            .delivery
             .pending_inputs
             .starting_input()
             .is_some_and(|input| input.id() != id)
         {
             return;
         }
-        if !self.accepts_receipt(thread, session, turn) || !self.recorded_inputs.insert(id.clone())
+        if !self.accepts_receipt(thread, session, turn)
+            || !self.delivery.recorded_inputs.insert(id.clone())
         {
             return;
         }
         let displayed = self
+            .delivery
             .pending_inputs
             .pending()
             .iter()
             .find(|item| item.input.id() == id)
             .and_then(|item| item.display_message);
-        self.pending_inputs.acknowledge(&id);
-        self.active_turn_id = Some(turn);
+        self.delivery.pending_inputs.acknowledge(&id);
+        self.delivery.active_turn_id = Some(turn);
         if let Some(message) = displayed {
             self.conversation
                 .replace_body(message, &content, DeliveryState::Delivered);
@@ -92,11 +139,14 @@ impl TuiState {
         content: String,
     ) {
         if !self.accepts_receipt(thread, session, turn)
-            || !self.committed_answers.insert((turn.value(), step.value()))
+            || !self
+                .delivery
+                .committed_answers
+                .insert((turn.value(), step.value()))
         {
             return;
         }
-        self.active_turn_id = Some(turn);
+        self.delivery.active_turn_id = Some(turn);
         self.content_scope = None;
         if !self.active_answer.take().is_some_and(|id| {
             self.conversation
@@ -112,13 +162,17 @@ impl TuiState {
     }
 
     pub(super) fn submit_steer(&mut self, handle: &TurnInputHandle, content: String) {
-        let Ok(input) = self.pending_inputs.create(content) else {
+        let Ok(input) = self.delivery.pending_inputs.create(content) else {
             return;
         };
-        let expected = self.active_turn_id.or_else(|| handle.active_turn_id());
-        self.pending_inputs
+        let expected = self
+            .delivery
+            .active_turn_id
+            .or_else(|| handle.active_turn_id());
+        self.delivery
+            .pending_inputs
             .register_pending(input.clone(), expected.map_or(0, TurnId::value));
-        self.pending_inputs.mark_steer(input.id());
+        self.delivery.pending_inputs.mark_steer(input.id());
         let result = expected.map_or(Err(SteerError::NoActiveTurn), |turn| {
             handle.steer(turn, input.clone())
         });
@@ -133,41 +187,34 @@ impl TuiState {
         input: &TurnInput,
         error: SteerError,
     ) {
-        match self.pending_inputs.retry(input.id(), &error) {
+        match self.delivery.pending_inputs.retry(input.id(), &error) {
             Some(RetryInput::Start(input)) => {
                 // The outer loop starts this only after the old future has finished.
-                self.scheduled_starts.push_back(input);
+                self.delivery.scheduled_starts.push_back(input);
             }
             Some(RetryInput::Steer { target, input }) => {
                 if let Err(error) = handle.steer(target, input.clone()) {
-                    self.pending_inputs.reject(input.id(), format!("{error:?}"));
+                    self.delivery
+                        .pending_inputs
+                        .reject(input.id(), format!("{error:?}"));
                 }
             }
             None => {
-                self.pending_inputs.reject(input.id(), format!("{error:?}"));
+                self.delivery
+                    .pending_inputs
+                    .reject(input.id(), format!("{error:?}"));
             }
         }
     }
 
     pub(super) fn next_queued_start(&mut self) -> Option<TurnInput> {
-        if !self.steering_enabled
-            || self.running
-            || !self.queue_ready
-            || self.submission_blocked.is_some()
-            || self.management.is_some()
-            || self.models.is_some()
-            || self.sessions.is_some()
-        {
-            return None;
-        }
-        if let Some(input) = self.scheduled_starts.pop_front() {
-            self.pending_inputs.mark_start(input.id());
-            return Some(input);
-        }
-        if !self.pending_inputs.pending().is_empty() {
-            return None;
-        }
-        self.pending_inputs.pop_queue()
+        self.delivery.next_start(
+            !self.running
+                && self.submission_blocked.is_none()
+                && self.management.is_none()
+                && self.models.is_none()
+                && self.sessions.is_none(),
+        )
     }
 
     pub(super) fn finish_input_delivery(
@@ -175,7 +222,7 @@ impl TuiState {
         result: &Result<codebase_agent::FinalAnswer, TurnError>,
     ) {
         if result.is_err() {
-            for item in self.pending_inputs.pending() {
+            for item in self.delivery.pending_inputs.pending() {
                 if let Some(message) = item.display_message {
                     self.conversation
                         .set_submission_delivery(message, DeliveryState::SubmissionFailed);
@@ -184,38 +231,40 @@ impl TuiState {
         }
         if matches!(result, Err(TurnError::Cancelled)) {
             // Receipts have already been drained. Never freeze the list at Esc time.
-            self.scheduled_starts = self
+            self.delivery.scheduled_starts = self
+                .delivery
                 .pending_inputs
                 .merge_cancelled_steers()
                 .into_iter()
                 .collect();
-            if !self.scheduled_starts.is_empty() {
-                self.queue_ready = true;
+            if !self.delivery.scheduled_starts.is_empty() {
+                self.delivery.queue_ready = true;
                 return;
             }
         }
         if result.is_err() || self.activity.cancellation_requested {
             self.restore_queue_draft();
-            self.scheduled_starts.clear();
-            self.pending_inputs
+            self.delivery.scheduled_starts.clear();
+            self.delivery
+                .pending_inputs
                 .reject_unrecorded("本轮已停止；输入尚未确认记录");
         }
     }
 
     pub(super) fn fail_start_submission(&mut self, reason: &str) {
-        for item in self.pending_inputs.pending() {
+        for item in self.delivery.pending_inputs.pending() {
             if let Some(message) = item.display_message {
                 self.conversation
                     .set_submission_delivery(message, DeliveryState::SubmissionFailed);
             }
         }
-        self.pending_inputs.reject_unrecorded(reason);
+        self.delivery.pending_inputs.reject_unrecorded(reason);
         self.restore_queue_draft();
         self.running = false;
     }
 
     pub(super) fn recover_rejected_draft(&mut self) {
-        let text = self.pending_inputs.take_rejected_text();
+        let text = self.delivery.pending_inputs.take_rejected_text();
         if !text.is_empty() {
             self.input = if self.input.text.is_empty() {
                 text
@@ -223,12 +272,12 @@ impl TuiState {
                 format!("{text}\n{}", self.input.text)
             }
             .into();
-            self.queue_ready = false;
+            self.delivery.queue_ready = false;
         }
     }
 
     pub(super) fn restore_queue_draft(&mut self) {
-        let queued = self.pending_inputs.drain_queue_to_draft();
+        let queued = self.delivery.pending_inputs.drain_queue_to_draft();
         if !queued.is_empty() {
             self.input = if self.input.text.is_empty() {
                 queued
@@ -237,14 +286,15 @@ impl TuiState {
             }
             .into();
         }
-        self.queue_ready = false;
+        self.delivery.queue_ready = false;
     }
 
     pub(super) fn pending_lines(&self, width: u16) -> Vec<String> {
-        if !self.steering_enabled {
+        if !self.delivery.steering_enabled {
             return Vec::new();
         }
         let mut lines = self
+            .delivery
             .pending_inputs
             .pending()
             .iter()
@@ -267,7 +317,8 @@ impl TuiState {
                 )
             })
             .chain(
-                self.pending_inputs
+                self.delivery
+                    .pending_inputs
                     .queued()
                     .iter()
                     .enumerate()
