@@ -612,7 +612,7 @@ async fn process_stream_updates_in_place_promotes_and_preserves_manual_fold() {
     let group = ui.conversation.group_mut(id).unwrap();
     assert_eq!(group.nodes.len(), 1);
     assert!(
-        matches!(&group.nodes[0], ActivityNode::ProcessMessage { content, .. } if content == "committed")
+        matches!(&group.nodes[0].content, ActivityNode::ProcessMessage { content, .. } if content == "committed")
     );
     group.set_expanded(true);
     let lines = group.lines(id, 50, &Default::default(), None, false);
@@ -741,6 +741,6 @@ async fn process_stream_retry_discards_attempt_and_failure_keeps_audit_without_l
     let group = ui.conversation.group(id).unwrap();
     assert_eq!(group.nodes.len(), 1);
     assert!(
-        matches!(&group.nodes[0], ActivityNode::ProcessPreview { content, audit: true, .. } if content == "attempt 2")
+        matches!(&group.nodes[0].content, ActivityNode::ProcessPreview { content, audit: true, .. } if content == "attempt 2")
     );
 }

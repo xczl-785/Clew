@@ -21,7 +21,8 @@ pub(super) enum ContentFormat {
 }
 
 pub(super) struct DisplayMessage {
-    pub activity: Option<ActivityGroup>,
+    /// The group owns its nodes and disclosure state; this entry is only a segment.
+    pub activity: Option<usize>,
     pub id: usize,
     pub revision: u64,
     pub source: String,
@@ -35,6 +36,7 @@ pub(super) struct DisplayMessage {
 #[derive(Default)]
 pub(super) struct Conversation {
     pub messages: Vec<DisplayMessage>,
+    groups: BTreeMap<usize, ActivityGroup>,
     next_id: usize,
     pub tools: BTreeMap<(String, u64), ToolDetail>,
 }
@@ -135,15 +137,54 @@ impl Conversation {
         }
     }
 
-    pub fn push_activity(&mut self, group: ActivityGroup) -> usize {
+    pub fn push_activity(&mut self, mut group: ActivityGroup) -> usize {
         let id = self.insert(
             String::new(),
             MessagePresentation::Plain,
             0,
             DeliveryState::Delivered,
         );
-        self.messages.last_mut().unwrap().activity = Some(group);
+        self.messages.last_mut().unwrap().activity = Some(id);
+        group.segment = id;
+        self.groups.insert(id, group);
         id
+    }
+
+    /// New work follows the latest durable conversation boundary. A provisional
+    /// final answer remains after the work belonging to the same sample.
+    pub fn continue_activity(&mut self, id: usize, before: Option<usize>) {
+        let Some(group_id) = self.group_id(id) else {
+            return;
+        };
+        let boundary = before
+            .and_then(|entry| self.messages.iter().position(|m| m.id == entry))
+            .unwrap_or(self.messages.len());
+        if let Some(message) = boundary
+            .checked_sub(1)
+            .and_then(|index| self.messages.get(index))
+            && message.activity == Some(group_id)
+        {
+            self.groups.get_mut(&group_id).unwrap().segment = message.id;
+            return;
+        }
+        let entry = self.insert(
+            String::new(),
+            MessagePresentation::Plain,
+            0,
+            DeliveryState::Delivered,
+        );
+        let mut message = self.messages.pop().unwrap();
+        message.activity = Some(group_id);
+        self.messages.insert(boundary, message);
+        self.groups.get_mut(&group_id).unwrap().segment = entry;
+    }
+
+    fn group_id(&self, id: usize) -> Option<usize> {
+        self.messages.iter().find(|m| m.id == id)?.activity
+    }
+
+    pub fn is_group_segment(&self, entry: usize, group: Option<usize>) -> bool {
+        group.is_some_and(|group| self.group_id(entry) == Some(group))
     }
 
     pub fn set_elapsed(&mut self, id: usize, elapsed_ms: u64) {
@@ -156,12 +197,16 @@ impl Conversation {
         }
     }
     pub fn group_mut(&mut self, id: usize) -> Option<&mut ActivityGroup> {
-        let message = self.messages.iter_mut().find(|m| m.id == id)?;
-        message.revision += 1;
-        message.activity.as_mut()
+        let group = self.group_id(id)?;
+        for message in &mut self.messages {
+            if message.activity == Some(group) {
+                message.revision += 1;
+            }
+        }
+        self.groups.get_mut(&group)
     }
     pub fn group(&self, id: usize) -> Option<&ActivityGroup> {
-        self.messages.iter().find(|m| m.id == id)?.activity.as_ref()
+        self.groups.get(&self.group_id(id)?)
     }
     pub fn len(&self) -> usize {
         self.messages.len()

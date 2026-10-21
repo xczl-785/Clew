@@ -107,7 +107,7 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 本节由首次空闲提交短暂出现在“待确认”区的体验反馈触发。目标是让输入意图、执行阶段、记录确认和显示位置各有明确责任，同时收口 Steer 在历史中的顺序。方案已获用户确认，按以下两个纵向切片实施；已确认行为归入对应契约。当前动作由 STATUS 管理。
 
-### 事实与缺口
+### 设计时的基线事实与缺口
 
 - TUI 的普通 Submit 在启用 Steer 后也调用 `register_pending(input, 0)`；`begin_turn` 不显示用户消息，且在首次轮询执行 future 前先绘制。收到 `UserMessageRecorded` 才移除 pending 并追加对话。初始输入已经用 target=0、is_steer=false 区别，问题不是完全没有区分，而是统一等待回执的展示规则覆盖了所有输入。
 - `running` 在真实 Turn 开始前就置位；`TurnFinishing` 目前不参与客户端投影。单独检查 running/active_turn_id 都不足以表达启动、准入和终态。TurnFinishing 发出时准入尚可能开放，不能把它冒充“已关闭”。严格准入以句柄原子结果为准。
@@ -117,7 +117,7 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 ### 与 Codex 的逐项对照
 
-| 机制 | Codex 本地源码 | 本工程现状与取舍 |
+| 机制 | Codex 本地源码 | 设计时本工程基线与取舍 |
 | --- | --- | --- |
 | 空闲提交 | `chatwidget/input_submission.rs`：render_in_history 时提前显示，独立 pending-start/client-id；直连路径在 submit 成功后显示 | 当前统一等记录回执；建议提前显示但保留未确认交付状态，不提前写模型 History |
 | 启动中再次输入 | `input_flow.rs::handle_composer_input_result`：pending-start 且未 running 时走 queue；`is_user_turn_pending_or_running` 覆盖启动中 | 当前 running 先置位，可能依句柄时机变成 Steer 或补救 start；建议明确排后续 Turn |

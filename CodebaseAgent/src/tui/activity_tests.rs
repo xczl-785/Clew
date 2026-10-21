@@ -158,8 +158,8 @@ fn process_replies_share_manual_fold_and_keep_tool_detail_independent() {
     state.conversation.group_mut(id).unwrap().set_expanded(true);
     render(&mut state, 90, 30);
     let group = state.conversation.group(id).unwrap();
-    assert!(matches!(&group.nodes[1], ActivityNode::Tool(t) if t.expanded));
-    assert!(matches!(&group.nodes[3], ActivityNode::Tool(t) if !t.expanded));
+    assert!(matches!(&group.nodes[1].content, ActivityNode::Tool(t) if t.expanded));
+    assert!(matches!(&group.nodes[3].content, ActivityNode::Tool(t) if !t.expanded));
     assert_eq!(state.activity_targets(), vec![(id, 0), (id, 2), (id, 4)]);
     let visible = state
         .conversation_layout
@@ -302,18 +302,18 @@ fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_inter
             .conversation
             .messages
             .iter()
-            .filter_map(|m| m.activity.as_ref())
+            .filter_map(|m| state.conversation.group(m.id))
             .collect::<Vec<_>>();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].nodes.len(), 3);
         assert_eq!(groups[0].expanded, !completed);
         assert!(matches!(
-            groups[0].nodes[0],
+            groups[0].nodes[0].content,
             ActivityNode::ProcessMessage { .. }
         ));
-        assert!(matches!(groups[0].nodes[1], ActivityNode::Tool(_)));
+        assert!(matches!(groups[0].nodes[1].content, ActivityNode::Tool(_)));
         assert!(matches!(
-            groups[0].nodes[2],
+            groups[0].nodes[2].content,
             ActivityNode::ProcessMessage { .. }
         ));
         render(&mut state, 90, 30);
@@ -416,8 +416,12 @@ async fn real_tool_events_update_one_group_and_successful_finish_closes_it() {
     let group = state.conversation.group(id).unwrap();
     assert_eq!(group.turn_id, Some(1));
     assert_eq!(group.nodes.len(), 2);
-    assert!(matches!(&group.nodes[0],ActivityNode::Tool(t) if t.status==ToolStatus::Failure));
-    assert!(matches!(&group.nodes[1],ActivityNode::Tool(t) if t.status==ToolStatus::Success));
+    assert!(
+        matches!(&group.nodes[0].content,ActivityNode::Tool(t) if t.status==ToolStatus::Failure)
+    );
+    assert!(
+        matches!(&group.nodes[1].content,ActivityNode::Tool(t) if t.status==ToolStatus::Success)
+    );
     assert_eq!(state.conversation.tools.len(), 2);
     state.finish_turn(result);
     let group = state.conversation.group(id).unwrap();
@@ -455,7 +459,7 @@ fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
     assert_eq!(state.selected_activity, Some((id, 2)));
     state.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
     assert!(
-        matches!(&state.conversation.group(id).unwrap().nodes[1],ActivityNode::Tool(t) if t.expanded)
+        matches!(&state.conversation.group(id).unwrap().nodes[1].content,ActivityNode::Tool(t) if t.expanded)
     );
     state.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
     render(&mut state, 90, 32);
@@ -473,7 +477,7 @@ fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
     });
     assert_eq!(state.selected_activity, Some((id, 1)));
     assert!(
-        matches!(&state.conversation.group(id).unwrap().nodes[0],ActivityNode::Tool(t) if t.expanded)
+        matches!(&state.conversation.group(id).unwrap().nodes[0].content,ActivityNode::Tool(t) if t.expanded)
     );
     state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
     assert_eq!(state.focus, Focus::Input);
@@ -494,7 +498,7 @@ fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
 fn node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary() {
     let mut state = state();
     let id = tools(&mut state);
-    if let ActivityNode::Tool(t) = &mut state.conversation.group_mut(id).unwrap().nodes[1] {
+    if let ActivityNode::Tool(t) = &mut state.conversation.group_mut(id).unwrap().nodes[1].content {
         t.expanded = true;
     }
     for n in 0..60 {
@@ -517,7 +521,7 @@ fn node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary()
     state.conversation_layout.anchor = None;
     render(&mut state, 90, 24);
     let anchor = state.conversation_layout.anchor.unwrap();
-    if let ActivityNode::Tool(t) = &mut state.conversation.group_mut(id).unwrap().nodes[0] {
+    if let ActivityNode::Tool(t) = &mut state.conversation.group_mut(id).unwrap().nodes[0].content {
         t.expanded = true;
     }
     for width in [45, 100, 60, 90] {
@@ -587,14 +591,17 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
         .conversation
         .messages
         .iter()
-        .filter_map(|m| m.activity.as_ref())
+        .filter_map(|m| state.conversation.group(m.id))
         .collect::<Vec<_>>();
     assert_eq!(groups.len(), 2);
     assert!(!groups[0].expanded);
     assert!(groups[1].expanded);
     assert_eq!(groups[0].outcome, GroupOutcome::Completed);
     assert_eq!(groups[1].outcome, GroupOutcome::Interrupted);
-    assert!(matches!(groups[0].nodes[1], ActivityNode::Checkpoint(_)));
+    assert!(matches!(
+        groups[0].nodes[1].content,
+        ActivityNode::Checkpoint(_)
+    ));
     assert_eq!(state.conversation.tools.len(), 2);
     assert_eq!(
         state.conversation.tools[&("old-a".into(), 1)]
@@ -669,7 +676,7 @@ async fn export_conversation_experience_renderings() {
         let id = tools(&mut state);
         if name == "details-narrow"
             && let ActivityNode::Tool(tool) =
-                &mut state.conversation.group_mut(id).unwrap().nodes[0]
+                &mut state.conversation.group_mut(id).unwrap().nodes[0].content
         {
             tool.expanded = true;
         }

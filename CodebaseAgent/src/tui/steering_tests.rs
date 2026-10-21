@@ -171,7 +171,7 @@ fn recovered_multi_message_turn_has_one_completed_activity_group() {
         .conversation
         .messages
         .iter()
-        .filter_map(|m| m.activity.as_ref())
+        .filter_map(|m| ui.conversation.group(m.id))
         .collect::<Vec<_>>();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].turn_id, Some(7));

@@ -64,6 +64,8 @@ mod steering_integration_tests;
 #[cfg(test)]
 mod steering_tests;
 mod timeline;
+#[cfg(test)]
+mod timeline_segment_tests;
 use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 
 mod content_channel;
@@ -1529,7 +1531,8 @@ impl TuiState {
             .skip(self.conversation_scroll.offset)
             .take(usize::from(self.regions.conversation.height - 2))
             .any(|line| {
-                line.position.entry == id
+                self.conversation
+                    .is_group_segment(line.position.entry, Some(id))
                     && group.has_breathing_line(
                         line.position,
                         &line.spans,
@@ -1711,6 +1714,7 @@ impl TuiState {
                                 Some(*turn_id),
                             ))
                         });
+                        conversation.continue_activity(id, None);
                         conversation
                             .group_mut(id)
                             .unwrap()
@@ -1724,6 +1728,7 @@ impl TuiState {
                                 Some(tool.turn_id),
                             ))
                         });
+                        conversation.continue_activity(id, None);
                         let group = conversation.group_mut(id).unwrap();
                         let node = group.add_tool(tool.call_id);
                         node.status = if tool.outcome_unknown || tool.output.is_none() {
@@ -1780,7 +1785,8 @@ impl TuiState {
                     }
                     RestoredConversationEntry::CompactionBoundary { sequence } => {
                         if let Some(id) = restored_group {
-                            conversation.group_mut(id).unwrap().nodes.push(
+                            conversation.continue_activity(id, None);
+                            conversation.group_mut(id).unwrap().push_node(
                                 ActivityNode::Checkpoint(format!(
                                     "── 历史已压缩{} ──",
                                     sequence.map_or_else(String::new, |s| format!(
@@ -2873,14 +2879,14 @@ impl TuiState {
     fn activity_targets(&self) -> Vec<(usize, usize)> {
         let mut targets = Vec::new();
         for message in &self.conversation.messages {
-            if let Some(group) = &message.activity
-                && !group.nodes.is_empty()
+            if let Some(group) = self.conversation.group(message.id)
+                && group.nodes.iter().any(|node| node.segment == message.id)
             {
                 targets.push((message.id, 0));
                 if group.expanded {
-                    for (index, node) in group.nodes.iter().enumerate() {
-                        if matches!(node, ActivityNode::Tool(_)) {
-                            targets.push((message.id, index + 1));
+                    for node in group.nodes.iter().filter(|node| node.segment == message.id) {
+                        if matches!(&node.content, ActivityNode::Tool(_)) {
+                            targets.push((message.id, node.id + 1));
                         }
                     }
                 }
@@ -2919,7 +2925,7 @@ impl TuiState {
             group.manual = true;
             if part == 0 {
                 group.set_expanded(expanded.unwrap_or(!group.expanded));
-            } else if let Some(ActivityNode::Tool(tool)) = group.nodes.get_mut(part - 1) {
+            } else if let Some(ActivityNode::Tool(tool)) = group.node_mut(part - 1) {
                 tool.expanded = expanded.unwrap_or(!tool.expanded);
             }
         }
@@ -3261,11 +3267,17 @@ impl TuiState {
             RunObservation::ProcessSnapshot { scope, messages } => {
                 if self.running
                     && self.process_scope.as_ref() == Some(&scope)
-                    && let Some(group) = self
-                        .active_group
-                        .and_then(|id| self.conversation.group_mut(id))
+                    && let Some(id) = self.active_group
+                    && let Some(group) = self.conversation.group(id)
                     && group.outcome == GroupOutcome::Running
                 {
+                    if messages.iter().any(|message| {
+                        !message.content.trim().is_empty()
+                            && !group.has_process_preview(&scope, message)
+                    }) {
+                        self.conversation.continue_activity(id, self.active_answer);
+                    }
+                    let group = self.conversation.group_mut(id).unwrap();
                     group.reconcile_process_preview(&scope, &messages);
                     for message in messages {
                         group.update_process_preview(&scope, message);
@@ -3297,6 +3309,9 @@ impl TuiState {
                     || group.turn_id.is_some_and(|turn| turn != turn_id.value())
                 {
                     return;
+                }
+                if !content.trim().is_empty() && !group.has_process_message(&message_id) {
+                    self.conversation.continue_activity(id, self.active_answer);
                 }
                 let group = self.conversation.group_mut(id).unwrap();
                 group.turn_id = Some(turn_id.value());
@@ -3419,7 +3434,7 @@ impl TuiState {
                         }
                         if group.turn_id == Some(record.turn_id().value())
                             && let Some(call_id) = trace_call_id(record.event())
-                            && let Some(ActivityNode::Tool(tool))=group.nodes.iter_mut().find(|node|matches!(node,ActivityNode::Tool(tool) if tool.call_id==call_id)) {tool.observe(record.event());}
+                            && let Some(ActivityNode::Tool(tool))=group.nodes.iter_mut().map(|node| &mut node.content).find(|node|matches!(node,ActivityNode::Tool(tool) if tool.call_id==call_id)) {tool.observe(record.event());}
                     }
                 }
                 self.observe_context(record.event());
@@ -3453,6 +3468,10 @@ impl TuiState {
                     {
                         return;
                     }
+                    if !group.nodes.iter().any(|node| matches!(&node.content, ActivityNode::Tool(tool) if tool.call_id == call_id.value())) {
+                        self.conversation.continue_activity(id, self.active_answer);
+                    }
+                    let group = self.conversation.group_mut(id).unwrap();
                     group.add_tool(call_id.value());
                 }
                 let detail = self
@@ -3520,11 +3539,11 @@ impl TuiState {
                     "---------------- 历史已压缩 · checkpoint #{checkpoint_sequence} ----------------"
                 );
                 if let Some(id) = self.active_group.filter(|_| self.running) {
+                    self.conversation.continue_activity(id, self.active_answer);
                     self.conversation
                         .group_mut(id)
                         .unwrap()
-                        .nodes
-                        .push(ActivityNode::Checkpoint(text));
+                        .push_node(ActivityNode::Checkpoint(text));
                 } else {
                     self.conversation.push(text);
                 }
@@ -4478,17 +4497,22 @@ fn update_conversation_viewport(state: &mut TuiState) {
             } else {
                 None
             }
-            .unwrap_or_else(|| match &message.activity {
+            .unwrap_or_else(|| match state.conversation.group(message.id) {
                 Some(group) => group.lines(
                     message.id,
                     content_width,
                     &state.conversation.tools,
-                    if state.active_group == Some(message.id) {
+                    if state
+                        .conversation
+                        .is_group_segment(message.id, state.active_group)
+                    {
                         Some(&state.activity)
                     } else {
                         None
                     },
-                    state.active_group == Some(message.id)
+                    state
+                        .conversation
+                        .is_group_segment(message.id, state.active_group)
                         && state.active_answer.is_some()
                         && state.running,
                 ),
@@ -4580,7 +4604,9 @@ fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut TuiState) {
                     .map(|line| {
                         let mut rendered = conversation_display_line(line);
                         if state.running
-                            && state.active_group == Some(line.position.entry)
+                            && state
+                                .conversation
+                                .is_group_segment(line.position.entry, state.active_group)
                             && let Some(group) = state.conversation.group(line.position.entry)
                         {
                             group.animate_line(

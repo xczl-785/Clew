@@ -115,23 +115,66 @@ impl ActivityNode {
         }
     }
 }
+pub(super) struct ActivityItem {
+    /// Stable across preview reconciliation and retries; never a vector index.
+    pub id: usize,
+    pub segment: usize,
+    pub content: ActivityNode,
+}
+
 pub(super) struct ActivityGroup {
     pub session_id: String,
     pub turn_id: Option<u64>,
-    pub nodes: Vec<ActivityNode>,
+    pub nodes: Vec<ActivityItem>,
+    pub segment: usize,
+    next_node_id: usize,
     pub expanded: bool,
     pub manual: bool,
     pub outcome: GroupOutcome,
 }
 impl ActivityGroup {
+    pub fn push_node(&mut self, content: ActivityNode) {
+        let id = self.next_node_id;
+        self.next_node_id += 1;
+        self.nodes.push(ActivityItem {
+            id,
+            segment: self.segment,
+            content,
+        });
+    }
+
+    pub fn node_mut(&mut self, id: usize) -> Option<&mut ActivityNode> {
+        self.nodes
+            .iter_mut()
+            .find(|node| node.id == id)
+            .map(|node| &mut node.content)
+    }
+    pub fn has_process_message(&self, id: &str) -> bool {
+        self.nodes.iter().any(|node| match &node.content {
+            ActivityNode::ProcessMessage { message_id, .. } => message_id == id,
+            ActivityNode::ProcessPreview {
+                message_id: Some(message_id),
+                ..
+            } => message_id == id,
+            _ => false,
+        })
+    }
+    pub fn has_process_preview(
+        &self,
+        scope: &codebase_agent::ContentScope,
+        message: &codebase_agent::ProcessContent,
+    ) -> bool {
+        message.message_id.as_deref().is_some_and(|id| self.has_process_message(id)) || self.nodes.iter().any(|node| matches!(&node.content,
+            ActivityNode::ProcessPreview { scope: existing, output_index, .. } if existing == scope && *output_index == message.output_index))
+    }
     pub fn add_process_message(&mut self, message_id: String, content: String) {
         if content.trim().is_empty()
-            || self.nodes.iter().any(|node| matches!(node,
+            || self.nodes.iter().any(|node| matches!(&node.content,
                 ActivityNode::ProcessMessage { message_id: existing, .. } if existing == &message_id))
         {
             return;
         }
-        let stream_order = self.nodes.iter().find_map(|node| match node {
+        let stream_order = self.nodes.iter().find_map(|node| match &node.content {
             ActivityNode::ProcessPreview {
                 scope,
                 output_index,
@@ -145,11 +188,11 @@ impl ActivityGroup {
             content,
             stream_order,
         };
-        if let Some(node) = self.nodes.iter_mut().find(|node| matches!(node,
+        if let Some(node) = self.nodes.iter_mut().find(|node| matches!(&node.content,
             ActivityNode::ProcessPreview { message_id: Some(existing), .. } if existing == &message_id)) {
-            *node = committed;
+            node.content = committed;
         } else {
-            self.nodes.push(committed);
+            self.push_node(committed);
         }
     }
     pub fn reconcile_process_preview(
@@ -160,7 +203,7 @@ impl ActivityGroup {
         // Snapshots are authoritative for this attempt, including an empty
         // terminal replacement. Never let a discarded candidate become Audit.
         self.nodes.retain(|node| {
-            !matches!(node,
+            !matches!(&node.content,
             ActivityNode::ProcessPreview { scope: existing, output_index, audit: false, .. }
             if existing == scope && !messages.iter().any(|message|
                 message.output_index == *output_index && !message.content.trim().is_empty()))
@@ -172,11 +215,11 @@ impl ActivityGroup {
         message: codebase_agent::ProcessContent,
     ) {
         if message.content.trim().is_empty() || message.message_id.as_ref().is_some_and(|id|
-            self.nodes.iter().any(|node| matches!(node, ActivityNode::ProcessMessage { message_id, .. } if message_id == id))) {
+            self.nodes.iter().any(|node| matches!(&node.content, ActivityNode::ProcessMessage { message_id, .. } if message_id == id))) {
             return;
         }
         if let Some(node) = self.nodes.iter_mut().find(|node| {
-            matches!(node,
+            matches!(&node.content,
             ActivityNode::ProcessPreview { scope: existing, output_index, audit: false, .. }
             if existing == scope && *output_index == message.output_index)
         }) {
@@ -184,13 +227,13 @@ impl ActivityGroup {
                 content,
                 message_id,
                 ..
-            } = node
+            } = &mut node.content
             {
                 *content = message.content;
                 *message_id = message.message_id;
             }
         } else {
-            self.nodes.push(ActivityNode::ProcessPreview {
+            self.push_node(ActivityNode::ProcessPreview {
                 scope: scope.clone(),
                 output_index: message.output_index,
                 message_id: message.message_id,
@@ -201,11 +244,15 @@ impl ActivityGroup {
     }
     pub fn finish_process_preview(&mut self, discard: bool) {
         if discard {
-            self.nodes
-                .retain(|node| !matches!(node, ActivityNode::ProcessPreview { audit: false, .. }));
+            self.nodes.retain(|node| {
+                !matches!(
+                    &node.content,
+                    ActivityNode::ProcessPreview { audit: false, .. }
+                )
+            });
         } else {
             for node in &mut self.nodes {
-                if let ActivityNode::ProcessPreview { audit, .. } = node {
+                if let ActivityNode::ProcessPreview { audit, .. } = &mut node.content {
                     *audit = true;
                 }
             }
@@ -216,6 +263,8 @@ impl ActivityGroup {
             session_id,
             turn_id,
             nodes: Vec::new(),
+            segment: 0,
+            next_node_id: 0,
             expanded: true,
             manual: false,
             outcome: GroupOutcome::Running,
@@ -225,12 +274,14 @@ impl ActivityGroup {
         let index = self
             .nodes
             .iter()
-            .position(|node| matches!(node, ActivityNode::Tool(tool) if tool.call_id == call_id))
+            .position(
+                |node| matches!(&node.content, ActivityNode::Tool(tool) if tool.call_id == call_id),
+            )
             .unwrap_or_else(|| {
-                self.nodes.push(ActivityNode::Tool(ToolNode::new(call_id)));
+                self.push_node(ActivityNode::Tool(ToolNode::new(call_id)));
                 self.nodes.len() - 1
             });
-        match &mut self.nodes[index] {
+        match &mut self.nodes[index].content {
             ActivityNode::Tool(tool) => tool,
             _ => unreachable!(),
         }
@@ -242,7 +293,7 @@ impl ActivityGroup {
     pub fn finish(&mut self, outcome: GroupOutcome, reading: bool) {
         self.outcome = outcome;
         for node in &mut self.nodes {
-            if let ActivityNode::Tool(tool) = node
+            if let ActivityNode::Tool(tool) = &mut node.content
                 && matches!(tool.status, ToolStatus::Queued | ToolStatus::Running)
             {
                 tool.status = ToolStatus::Unknown;
@@ -260,7 +311,8 @@ impl ActivityGroup {
         activity: Option<&RunActivity>,
         preview_active: bool,
     ) -> Vec<ConversationLine> {
-        if self.nodes.is_empty() && self.outcome != GroupOutcome::Running {
+        let segment_empty = !self.nodes.iter().any(|node| node.segment == entry);
+        if segment_empty && (self.outcome != GroupOutcome::Running || entry != self.segment) {
             return Vec::new();
         }
         let label = match self.outcome {
@@ -271,19 +323,19 @@ impl ActivityGroup {
             GroupOutcome::Cancelled => "已取消",
             GroupOutcome::Interrupted => "已中断",
         };
-        if self.nodes.is_empty() {
+        if segment_empty {
             return rows(entry, 0, 0, label, width, theme::MUTED);
         }
         let count = self
             .nodes
             .iter()
-            .filter(|n| matches!(n, ActivityNode::Tool(_)))
+            .filter(|n| n.segment == entry && matches!(&n.content, ActivityNode::Tool(_)))
             .count();
-        let issues = self.nodes.iter().any(|n| matches!(n,ActivityNode::Tool(t) if !matches!(t.status,ToolStatus::Queued|ToolStatus::Running|ToolStatus::Success)));
+        let issues = self.nodes.iter().any(|n| n.segment == entry && matches!(&n.content,ActivityNode::Tool(t) if !matches!(t.status,ToolStatus::Queued|ToolStatus::Running|ToolStatus::Success)));
         let checkpoint = self
             .nodes
             .iter()
-            .any(|n| matches!(n, ActivityNode::Checkpoint(_)));
+            .any(|n| n.segment == entry && matches!(&n.content, ActivityNode::Checkpoint(_)));
         let title = format!(
             "{} 工作过程 · {} 次工具调用{}{}{}",
             if self.expanded { "▾" } else { "▸" },
@@ -312,8 +364,13 @@ impl ActivityGroup {
             return lines;
         }
         // Presentation order may become known after the first snapshot. Keep the
-        // physical index as the source anchor while ordering each response's messages.
-        let mut ordered: Vec<_> = self.nodes.iter().enumerate().collect();
+        // stable node identity as the source anchor while ordering each response's messages.
+        let mut ordered: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|node| node.segment == entry)
+            .map(|node| (node.id, &node.content))
+            .collect();
         for chunk in ordered.chunk_by_mut(|(_, left), (_, right)| {
             matches!((left.stream_order(), right.stream_order()), (Some((a, _)), Some((b, _))) if a == b)
         }) {
@@ -406,13 +463,14 @@ impl ActivityGroup {
             }
         }
         if self.outcome == GroupOutcome::Running
+            && entry == self.segment
             && !preview_active
             && let Some(activity) = activity
             && (activity.executing.is_empty() || activity.cancellation_requested)
         {
             lines.extend(rows(
                 entry,
-                self.nodes.len() + 1,
+                self.next_node_id + 1,
                 0,
                 activity.summary(),
                 width,
@@ -557,10 +615,10 @@ impl ActivityGroup {
         }
         (activity.thinking()
             && !preview_active
-            && (self.nodes.is_empty() || (self.expanded && position.part == self.nodes.len() + 1)))
+            && (self.nodes.is_empty() || (self.expanded && position.part == self.next_node_id + 1)))
             || (self.expanded
                 && position.part > 0
-                && matches!(self.nodes.get(position.part-1),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
+                && matches!(self.nodes.iter().find(|node| node.id == position.part-1).map(|node| &node.content),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
                 && tool_dot_span(position, spans).is_some())
     }
     pub(super) fn animate_line(
@@ -576,14 +634,18 @@ impl ActivityGroup {
         }
         let thinking = activity.thinking() && !preview_active;
         if thinking
-            && (self.nodes.is_empty() || (self.expanded && position.part == self.nodes.len() + 1))
+            && (self.nodes.is_empty() || (self.expanded && position.part == self.next_node_id + 1))
         {
             for span in spans {
                 span.style = span.style.fg(color);
             }
         } else if self.expanded
             && position.part > 0
-            && let Some(ActivityNode::Tool(tool)) = self.nodes.get(position.part - 1)
+            && let Some(ActivityNode::Tool(tool)) = self
+                .nodes
+                .iter()
+                .find(|node| node.id == position.part - 1)
+                .map(|node| &node.content)
             && tool.status == ToolStatus::Running
         {
             if let Some(index) = tool_dot_span(position, spans) {
@@ -791,6 +853,7 @@ mod tests {
     #[test]
     fn expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets() {
         let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
         group.add_tool(1).status = ToolStatus::Success;
         let detail = ToolDetail {
             tool_name: "find_files".into(),
@@ -875,6 +938,7 @@ mod tests {
             Color::Rgb(132, 132, 132)
         );
         let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
         group.add_tool(1).status = ToolStatus::Running;
         let activity = RunActivity {
             phase: RunPhase::Tools,
@@ -906,13 +970,16 @@ mod tests {
     #[test]
     fn automatic_close_respects_manual_choice_and_reading() {
         let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
         group.finish(GroupOutcome::Completed, false);
         assert!(!group.expanded);
         let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
         group.set_expanded(true);
         group.finish(GroupOutcome::Completed, false);
         assert!(group.expanded);
         let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
         group.finish(GroupOutcome::Completed, true);
         assert!(group.expanded);
         group.set_expanded(false);
