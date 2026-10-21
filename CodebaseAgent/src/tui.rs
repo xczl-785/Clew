@@ -28,6 +28,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Padding, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod cursor_backend;
+use cursor_backend::CursorBackend;
+
 mod theme {
     use ratatui::style::Color;
     // Neutral dark base matches the observed Windows Terminal default gutter.
@@ -392,7 +395,7 @@ impl Drop for TerminalHost {
 }
 
 async fn run_loop<M, T, C>(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut TuiTerminal,
     agent: &mut Agent<M, T, C>,
     observations: &mut ObservationReceiver,
     mut metadata: TuiMetadata,
@@ -593,18 +596,20 @@ fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
     consumed
 }
 
-type TuiTerminal = Terminal<CrosstermBackend<io::Stdout>>;
+type TuiTerminal = Terminal<CursorBackend<CrosstermBackend<io::Stdout>>>;
 
 fn draw_terminal(terminal: &mut TuiTerminal, state: &mut TuiState) -> Result<(), String> {
-    // Ratatui writes the buffer diff before restoring the frame's editing cursor.
-    // Hide it during that write so it cannot flash at the end of an activity row.
+    // Hide throughout the diff; the backend defers Show until MoveTo succeeds.
     terminal
         .hide_cursor()
         .map_err(|error| format!("failed to hide cursor for draw: {error}"))?;
-    terminal
+    terminal.backend_mut().begin_draw();
+    let result = terminal
         .draw(|frame| draw(frame, state))
-        .map_err(|error| format!("terminal draw failed: {error}"))?;
-    Ok(())
+        .map(|_| ())
+        .map_err(|error| format!("terminal draw failed: {error}"));
+    terminal.backend_mut().end_draw();
+    result
 }
 
 fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
@@ -638,7 +643,7 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
     }
     // Some Windows backends explicitly return Unsupported. Paste support is optional.
     let _ = execute!(stdout, EnableBracketedPaste);
-    Terminal::new(CrosstermBackend::new(stdout)).map_err(|error| {
+    Terminal::new(CursorBackend::new(CrosstermBackend::new(stdout))).map_err(|error| {
         let mut stdout = io::stdout();
         let _ = execute!(stdout, DisableBracketedPaste);
         let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
@@ -648,6 +653,8 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
 }
 
 fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) -> Result<T, String> {
+    // Cleanup also runs during unwinding, possibly before draw_terminal resets its scope.
+    terminal.backend_mut().end_draw();
     let _ = execute!(
         terminal.backend_mut(),
         DisableBracketedPaste,
@@ -669,7 +676,7 @@ fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) ->
 }
 
 async fn run_blank_loop(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut TuiTerminal,
     metadata: TuiMetadata,
     managed: &ManagedTuiContext,
     preferences: &mut TuiPreferences,
