@@ -192,7 +192,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 客户端在 NoActiveTurn 后保留身份转串行 start，Mismatch 按 actual 最多重试一次，不可 Steer 则保留拒绝项。Queue 只在正常终态和允许提交时逐条启动不同 Turn；普通取消/失败按顺序恢复 Queue 到原草稿之前。实现位于 `tui/pending_inputs.rs`、`tui/steering.rs` 和 `tui.rs::run_loop`，证据位于 `steering_tests.rs`、`steering_integration_tests.rs`、`pending_inputs.rs` 单元测试及 `content_tests.rs` 的回执测试。
 
-取消完成时，先处理记录回执，仅将剩余未确认 Steer 按原身份串行重新提交；初始 start 或拒绝项不自动重发，全部确认后不启动空 Turn。拒绝项可在空闲时 Ctrl+U 取回草稿。P12/P13 由 `steering_integration_tests.rs` 的两项 cancellation 测试验证；产品体验与理解复核状态以 [STATUS](../STATUS.md) 为准。
+取消完成时，先处理记录回执，剩余多个未确认普通 Steer 按顺序换行合并成一次新提交，单条保留身份；客户端保留合并来源身份关联，成功后不留下原待确认项。Queue 不参与合并，初始 start 或拒绝项不自动重发，全部确认后不启动空 Turn。合并启动失败或再次取消后完整文本可用 Ctrl+U 恢复。证据：`steering_integration_tests.rs` 的 `cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn`、单条取消重提及迟到回执测试，`steering_tests.rs` 的 `merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting`，以及 `pending_inputs.rs` 的部分确认与合并来源去重测试；产品体验与理解复核状态以 [STATUS](../STATUS.md) 为准。
 
 ## Impact Surface
 

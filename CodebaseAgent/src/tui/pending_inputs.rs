@@ -21,6 +21,8 @@ pub(super) struct PendingInput {
     pub is_steer: bool,
     /// An optimistic start is displayed in the conversation, never in the Steer preview.
     pub display_message: Option<usize>,
+    /// Client identities represented by this submission, never separate history facts.
+    pub source_input_ids: Vec<String>,
     retried: bool,
 }
 
@@ -84,12 +86,13 @@ impl PendingInputs {
             || self
                 .pending
                 .iter()
-                .any(|item| item.input.id() == input.id())
+                .any(|item| item.source_input_ids.iter().any(|id| id == input.id()))
             || self.queue.iter().any(|item| item.id() == input.id())
         {
             return false;
         }
         self.pending.push(PendingInput {
+            source_input_ids: vec![input.id().to_owned()],
             input,
             target_turn,
             status: PendingStatus::AwaitingRecord,
@@ -104,6 +107,42 @@ impl PendingInputs {
         if let Some(item) = self.pending.iter_mut().find(|item| item.input.id() == id) {
             item.is_steer = true;
         }
+    }
+
+    /// Called only after cancellation completes and all final receipts are drained.
+    pub fn merge_cancelled_steers(&mut self) -> Option<TurnInput> {
+        let eligible =
+            |item: &&PendingInput| item.is_steer && item.status == PendingStatus::AwaitingRecord;
+        let inputs: Vec<_> = self.pending.iter().filter(eligible).collect();
+        if inputs.len() == 1 {
+            return Some(inputs[0].input.clone());
+        }
+        if inputs.is_empty() {
+            return None;
+        }
+        let content = inputs
+            .iter()
+            .map(|item| item.input.content())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let source_input_ids = inputs
+            .iter()
+            .flat_map(|item| item.source_input_ids.clone())
+            .collect();
+        // Existing inputs are nonempty, so joining them cannot fail validation.
+        let input = self
+            .create(content)
+            .expect("merged Steer content is nonempty");
+        self.pending
+            .retain(|item| !(item.is_steer && item.status == PendingStatus::AwaitingRecord));
+        self.register_pending(input.clone(), 0);
+        let merged = self
+            .pending
+            .last_mut()
+            .expect("new merged input is registered");
+        merged.source_input_ids = source_input_ids;
+        merged.source_input_ids.push(input.id().to_owned());
+        Some(input)
     }
 
     pub fn mark_start(&mut self, id: &str) {
@@ -162,8 +201,8 @@ impl PendingInputs {
         else {
             return false;
         };
-        self.pending.remove(index);
-        self.acknowledged.insert(input_id.to_owned());
+        let item = self.pending.remove(index);
+        self.acknowledged.extend(item.source_input_ids);
         true
     }
 
@@ -222,6 +261,43 @@ impl PendingInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancelled_merge_excludes_recorded_rejected_and_start_inputs_and_retires_sources() {
+        let mut inputs = PendingInputs::default();
+        let mut originals = Vec::new();
+        for content in ["recorded", "rejected", "start", "one", "two"] {
+            let input = inputs.create(content.into()).unwrap();
+            inputs.register_pending(input.clone(), 1);
+            if content != "start" {
+                inputs.mark_steer(input.id());
+            }
+            originals.push(input);
+        }
+        inputs.acknowledge(originals[0].id());
+        inputs.reject(originals[1].id(), "not steerable");
+        let merged = inputs.merge_cancelled_steers().unwrap();
+        assert_eq!(merged.content(), "one\ntwo");
+        assert_eq!(inputs.pending().len(), 3);
+        assert!(!inputs.register_pending(originals[3].clone(), 0));
+        assert!(inputs.acknowledge(merged.id()));
+        assert!(!inputs.register_pending(originals[4].clone(), 0));
+        assert_eq!(inputs.pending().len(), 2);
+        assert!(inputs.merge_cancelled_steers().is_none());
+    }
+
+    #[test]
+    fn partial_confirmation_keeps_remaining_steer_identity() {
+        let mut inputs = PendingInputs::default();
+        let first = inputs.create("same".into()).unwrap();
+        let second = inputs.create("same".into()).unwrap();
+        for input in [&first, &second] {
+            inputs.register_pending(input.clone(), 1);
+            inputs.mark_steer(input.id());
+        }
+        inputs.acknowledge(first.id());
+        assert_eq!(inputs.merge_cancelled_steers(), Some(second));
+    }
 
     #[test]
     fn queue_and_steer_are_separate_and_cancel_preserves_queue_order() {

@@ -186,10 +186,8 @@ impl TuiState {
             // Receipts have already been drained. Never freeze the list at Esc time.
             self.scheduled_starts = self
                 .pending_inputs
-                .pending()
-                .iter()
-                .filter(|item| item.is_steer && item.status == PendingStatus::AwaitingRecord)
-                .map(|item| item.input.clone())
+                .merge_cancelled_steers()
+                .into_iter()
                 .collect();
             if !self.scheduled_starts.is_empty() {
                 self.queue_ready = true;

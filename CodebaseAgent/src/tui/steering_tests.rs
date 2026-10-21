@@ -143,6 +143,35 @@ fn queue_does_not_start_during_run_or_while_submission_is_blocked() {
 }
 
 #[test]
+fn merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting() {
+    for fail_start in [false, true] {
+        let mut ui = state();
+        ui.begin_turn("first".into());
+        for content in ["one", "two"] {
+            let input = ui.pending_inputs.create(content.into()).unwrap();
+            ui.pending_inputs.register_pending(input.clone(), 1);
+            ui.pending_inputs.mark_steer(input.id());
+        }
+        ui.pending_inputs.enqueue("queued".into()).unwrap();
+        ui.finish_turn(Err(TurnError::Cancelled));
+        let merged = ui.next_queued_start().unwrap();
+        assert_eq!(merged.content(), "one\ntwo");
+        assert_eq!(ui.pending_inputs.pending().len(), 1);
+        assert_eq!(ui.pending_inputs.pending()[0].source_input_ids.len(), 3);
+        ui.begin_input_turn(&merged);
+        if fail_start {
+            ui.fail_start_submission("unavailable");
+        } else {
+            ui.finish_turn(Err(TurnError::Cancelled));
+        }
+        assert!(ui.next_queued_start().is_none());
+        ui.recover_rejected_draft();
+        assert_eq!(ui.input.text, "one\ntwo\nqueued");
+        assert!(ui.pending_inputs.pending().is_empty());
+    }
+}
+
+#[test]
 fn recovered_multi_message_turn_has_one_completed_activity_group() {
     let mut metadata = super::tests::metadata();
     metadata.restored_session = Some(RestoredSessionView {

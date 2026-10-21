@@ -403,6 +403,84 @@ async fn cancelled_turn_resubmits_unrecorded_steer_with_original_identity_in_nex
 }
 
 #[tokio::test]
+async fn cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn() {
+    let (model, mut entered) = model();
+    let release = model.release.clone();
+    let requests = model.requests.clone();
+    let (observer, mut events) = observation_channel();
+    let mut agent = runtime(model, observer);
+    let handle = agent.turn_input_handle();
+    let mut ui = state();
+    ui.pending_inputs.enqueue("later queue".into()).unwrap();
+    ui.begin_turn("first".into());
+    let cancellation = TurnCancellation::new();
+    let (pending, old_turn, result) = {
+        let run = agent
+            .run_turn_with_steering(TurnInput::new("initial", "first").unwrap(), &cancellation);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("first request should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(1)),
+        }
+        drain_with_duplicate_receipts(&mut ui, &mut events);
+        let old_turn = ui.active_turn_id.unwrap();
+        ui.submit_steer(&handle, "unrecorded supplement".into());
+        ui.submit_steer(&handle, "second supplement".into());
+        let pending = ui.pending_inputs.pending()[0].input.clone();
+        cancellation.cancel();
+        ui.observe_cancellation(&cancellation);
+        assert!(ui.next_queued_start().is_none());
+        (pending, old_turn, run.await)
+    };
+    assert!(matches!(result, Err(TurnError::Cancelled)));
+    drain_with_duplicate_receipts(&mut ui, &mut events);
+    assert_eq!(ui.pending_inputs.pending()[0].input, pending);
+    ui.finish_turn(result);
+    let next = ui
+        .next_queued_start()
+        .expect("unrecorded Steer must be scheduled after cancellation completes");
+    assert_ne!(next.id(), pending.id());
+    assert_eq!(next.content(), "unrecorded supplement\nsecond supplement");
+    assert!(ui.next_queued_start().is_none());
+
+    ui.begin_input_turn(&next);
+    let cancellation = TurnCancellation::new();
+    let result = {
+        let run = agent.run_turn_with_steering(next, &cancellation);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("replacement Turn should wait: {result:?}"),
+            sequence = entered.recv() => assert_eq!(sequence, Some(2)),
+        }
+        drain_with_duplicate_receipts(&mut ui, &mut events);
+        assert_ne!(ui.active_turn_id.unwrap(), old_turn);
+        assert!(ui.pending_inputs.pending().is_empty());
+        assert_eq!(
+            ui.conversation
+                .messages
+                .iter()
+                .filter(|message| message.source == "You\nunrecorded supplement\nsecond supplement")
+                .count(),
+            1
+        );
+        release.add_permits(1);
+        run.await
+    };
+    drain_with_duplicate_receipts(&mut ui, &mut events);
+    ui.finish_turn(result);
+    assert_eq!(ui.next_queued_start().unwrap().content(), "later queue");
+    let requests = requests.lock().unwrap();
+    assert!(!has_user(&requests[0], pending.content()));
+    assert!(has_user(
+        &requests[1],
+        "unrecorded supplement\nsecond supplement"
+    ));
+    assert!(!has_user(&requests[1], pending.content()));
+    assert_eq!(requests.len(), 2);
+    assert!(!has_user(&requests[1], "later queue"));
+}
+
+#[tokio::test]
 async fn receipt_arriving_after_escape_removes_pending_before_cancellation_resubmission() {
     let (model, mut entered) = model();
     let release = model.release.clone();
