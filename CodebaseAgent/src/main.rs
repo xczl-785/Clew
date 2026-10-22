@@ -17,6 +17,7 @@ use tracing::Instrument;
 mod access_diagnostics;
 mod app_config;
 mod config_store;
+mod conversation_title;
 mod credentials;
 #[cfg(test)]
 mod live_reasoning_tests;
@@ -451,6 +452,7 @@ async fn run_managed_tui(
                     .snapshot()
                     .expect("prepared session has a frozen model")
                     .clone();
+                terminal.titles.model = Some(snapshot.config.clone());
                 let agent = prepared
                     .agent
                     .map_tool_executor(|tools| {

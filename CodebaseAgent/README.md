@@ -15,6 +15,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 - 日常开发、安装更新与启动：使用下方[构建并安装](#构建并安装日常开发主入口)。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
+- 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
 - 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
@@ -141,6 +142,8 @@ cargo test --offline --test repository_binding allows_internal_symlinks_and_reje
 ### 托管 TUI
 
 工作过程包含模型实际返回的过程回复和工具调用。Responses 明确标记的过程正文在生成期间逐步显示，完整响应接受后原位确认；Chat 未明确用途时仍在完整响应接受后整段显示。最终回答单独显示。F6 进入活动焦点，选择工作组后用 Enter 或左右键整体展开/收起；组内工具详情可独立展开。手动收起后，新过程文字不会强制展开。模型没有返回过程说明时仍只显示真实运行状态和工具。
+
+新会话首个成功回合后，后台使用当前模型尝试生成一次会话标题，最多增加一次请求；失败保留本地标题，不阻塞对话。手动改名优先，清空标题恢复本地默认且不再自动生成。已完成回合的旧会话不批量补生成。
 
 成功完成一轮后，最后一条回答下用灰色中文显示“耗时 2 分 13 秒”等提示，包含模型、工具、重试及上下文整理，不含排队和编辑时间。耗时独立于回答正文；重开会话可恢复已保存的耗时，旧记录没有该数据时不显示。
 

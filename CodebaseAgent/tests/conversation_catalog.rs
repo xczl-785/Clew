@@ -43,6 +43,63 @@ fn file_name(path: &Path) -> String {
 }
 
 #[test]
+fn generated_titles_are_once_only_and_manual_reset_rejects_late_results() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(case.root.join("data"), case.repository("repo")).unwrap();
+    let store = catalog.create("automatic-title").unwrap();
+    let path = store.path().to_path_buf();
+    let original = fs::read(&path).unwrap();
+    assert!(catalog.begin_generated_title(&path, "request-1").unwrap());
+    assert!(!catalog.begin_generated_title(&path, "request-2").unwrap());
+    assert!(
+        catalog
+            .finish_generated_title(&path, "request-1", "代码调用分析")
+            .unwrap()
+    );
+    assert_eq!(
+        catalog.list().unwrap()[0].custom_title(),
+        Some("代码调用分析")
+    );
+    assert!(!catalog.begin_generated_title(&path, "request-3").unwrap());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    catalog.rename(&path, "手动命名").unwrap();
+    assert!(
+        !catalog
+            .finish_generated_title(&path, "request-1", "迟到结果")
+            .unwrap()
+    );
+    catalog.rename(&path, "").unwrap();
+    assert!(catalog.list().unwrap()[0].custom_title().is_none());
+    assert!(!catalog.begin_generated_title(&path, "request-4").unwrap());
+    assert!(
+        !catalog
+            .finish_generated_title(&path, "request-1", "迟到结果")
+            .unwrap()
+    );
+    drop(store);
+}
+
+#[test]
+fn generated_title_cannot_revive_deleted_thread_or_override_legacy_manual_title() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(case.root.join("data"), case.repository("repo")).unwrap();
+    let store = catalog.create("deleted-title").unwrap();
+    let path = store.path().to_path_buf();
+    drop(store);
+    fs::write(path.with_extension("title.json"), "\"旧版手动标题\"").unwrap();
+    assert!(!catalog.begin_generated_title(&path, "request").unwrap());
+    fs::remove_file(path.with_extension("title.json")).unwrap();
+    assert!(catalog.begin_generated_title(&path, "request").unwrap());
+    catalog.delete(&path, None).unwrap();
+    assert!(
+        catalog
+            .finish_generated_title(&path, "request", "过期")
+            .is_err()
+    );
+    assert!(!path.with_extension("title.json").exists());
+}
+
+#[test]
 fn managed_threads_live_outside_the_repository_and_lists_are_workspace_scoped() {
     let case = Case::new();
     let first_repository = case.repository("first-repository");
@@ -198,7 +255,8 @@ fn custom_titles_are_independent_of_history_and_survive_reopening() {
     drop(metadata_lock);
     catalog.rename(&path, "   ").unwrap();
     assert_eq!(catalog.list().unwrap()[0].custom_title(), None);
-    assert!(!path.with_extension("title.json").exists());
+    // A manual reset must also supersede background title generation.
+    assert!(path.with_extension("title.json").exists());
     catalog.rename(&path, "删除时清理").unwrap();
     drop(store);
     assert_eq!(catalog.delete(&path, None).unwrap(), None);

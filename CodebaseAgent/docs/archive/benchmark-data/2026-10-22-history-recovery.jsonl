@@ -1,0 +1,3 @@
+{"benchmark":"large_history_recovery","profile":"release","turns":500,"file_bytes":897684,"samples":5,"p50_ms":6.1770000000000005,"p95_ms":6.604900000000001,"max_ms":6.604900000000001}
+{"benchmark":"large_history_recovery","profile":"release","turns":5000,"file_bytes":9014690,"samples":5,"p50_ms":72.7253,"p95_ms":77.2456,"max_ms":77.2456}
+{"benchmark":"large_history_recovery","profile":"release","turns":10000,"file_bytes":18044694,"samples":5,"p50_ms":148.764,"p95_ms":163.0268,"max_ms":163.0268}

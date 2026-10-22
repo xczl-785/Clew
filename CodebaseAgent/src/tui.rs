@@ -79,6 +79,8 @@ use conversation::{ContentFormat, Conversation, DeliveryState, DisplayMessage};
 mod content_channel;
 #[cfg(test)]
 mod content_tests;
+#[cfg(test)]
+mod performance_tests;
 pub use content_channel::{ObservationReceiver, observation_channel};
 
 struct EventReader {
@@ -350,6 +352,7 @@ where
 
 /// Owns the terminal for the application, independently of individual Agent lifetimes.
 pub struct TerminalHost {
+    pub(crate) titles: crate::conversation_title::TitleTasks,
     terminal: TuiTerminal,
     search_cursor: bool,
     restored: bool,
@@ -357,6 +360,7 @@ pub struct TerminalHost {
 impl TerminalHost {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
+            titles: Default::default(),
             terminal: initialize_terminal()?,
             search_cursor: false,
             restored: false,
@@ -376,13 +380,12 @@ impl TerminalHost {
         C: Compactor,
     {
         run_loop(
-            &mut self.terminal,
+            self,
             &mut agent,
             &mut observations,
             metadata,
             managed.as_ref(),
             preferences,
-            &mut self.search_cursor,
         )
         .await
     }
@@ -392,14 +395,7 @@ impl TerminalHost {
         managed: ManagedTuiContext,
         preferences: &mut TuiPreferences,
     ) -> Result<TuiOutcome, String> {
-        run_blank_loop(
-            &mut self.terminal,
-            metadata,
-            &managed,
-            preferences,
-            &mut self.search_cursor,
-        )
-        .await
+        run_blank_loop(self, metadata, &managed, preferences).await
     }
     pub fn finish<T>(mut self, result: Result<T, String>) -> Result<T, String> {
         self.restored = true;
@@ -415,19 +411,26 @@ impl Drop for TerminalHost {
 }
 
 async fn run_loop<M, T, C>(
-    terminal: &mut TuiTerminal,
+    host: &mut TerminalHost,
     agent: &mut Agent<M, T, C>,
     observations: &mut ObservationReceiver,
     mut metadata: TuiMetadata,
     managed: Option<&ManagedTuiContext>,
     preferences: &mut TuiPreferences,
-    search_cursor: &mut bool,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
 {
+    let TerminalHost {
+        terminal,
+        search_cursor,
+        titles,
+        ..
+    } = host;
+    let mut title_eligible =
+        crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.delivery.steering_enabled = true;
@@ -445,6 +448,9 @@ where
     }
 
     loop {
+        if titles.poll() && state.sessions.is_some() {
+            refresh_sessions(&mut state, managed);
+        }
         update_search_cursor(terminal, &state, search_cursor);
         draw_terminal(terminal, &mut state)?;
         let queued_start = state.next_queued_start();
@@ -491,6 +497,7 @@ where
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
             UiAction::Submit(question) => {
+                let title_question = title_eligible.then(|| question.clone());
                 if let Some(controller) =
                     managed.and_then(|context| context.model_management.as_ref())
                 {
@@ -594,6 +601,13 @@ where
                                 if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
                                     && state.delivery.steering_enabled {
                                     state.submit_steer(&input_handle, content);
+                                }
+                            }
+                            if result.is_ok() && title_eligible {
+                                title_eligible = false;
+                                if let (Some(context), Some(question), Ok(answer)) = (managed, title_question, &result)
+                                    && let Some(path) = &context.current_path {
+                                    titles.start(context.catalog.clone(), path.clone(), &question, answer.content());
                                 }
                             }
                             state.finish_turn(result);
@@ -703,12 +717,17 @@ fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) ->
 }
 
 async fn run_blank_loop(
-    terminal: &mut TuiTerminal,
+    host: &mut TerminalHost,
     metadata: TuiMetadata,
     managed: &ManagedTuiContext,
     preferences: &mut TuiPreferences,
-    search_cursor: &mut bool,
 ) -> Result<TuiOutcome, String> {
+    let TerminalHost {
+        terminal,
+        search_cursor,
+        titles,
+        ..
+    } = host;
     let mut state = TuiState::with_preferences(metadata, preferences);
     state.managed_commands = true;
     state.management_available = managed.model_management.is_some();
@@ -720,6 +739,9 @@ async fn run_blank_loop(
         refresh_sessions(&mut state, Some(managed));
     }
     loop {
+        if titles.poll() && state.sessions.is_some() {
+            refresh_sessions(&mut state, Some(managed));
+        }
         update_search_cursor(terminal, &state, search_cursor);
         draw_terminal(terminal, &mut state)?;
         let event = tokio::select! {

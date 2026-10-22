@@ -1,0 +1,142 @@
+//! Opt-in, offline release benchmarks of the real TUI projection and renderer.
+use super::*;
+use ratatui::backend::TestBackend;
+use std::hint::black_box;
+
+fn elapsed_ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn report(turns: usize, operation: &str, mut samples: Vec<f64>) {
+    samples.sort_by(f64::total_cmp);
+    let percentile = |p: f64| samples[((samples.len() - 1) as f64 * p).ceil() as usize];
+    println!(
+        "{}",
+        serde_json::json!({"turns":turns,"operation":operation,
+        "samples":samples.len(),"p50_ms":percentile(0.50),"p95_ms":percentile(0.95),
+        "max_ms":samples.last().unwrap()})
+    );
+}
+
+fn answer(turn: usize) -> String {
+    format!(
+        "## 研究结果 {turn}\n\n{}\n\n```rust\nfn example() -> usize {{ 42 }}\n```\n\n- 证据：`src/main.rs:42`\n- 保留不确定性\n\nENDMARKER{turn}\n",
+        "中文 English 🙂 e\u{301}：分析调用关系与失败恢复。 ".repeat(12)
+    )
+}
+
+#[test]
+#[ignore = "offline performance measurement; run with --release --ignored --exact --nocapture"]
+fn large_history_tui_benchmark() {
+    println!(
+        "{}",
+        serde_json::json!({"benchmark":"large_history_tui", "profile":if cfg!(debug_assertions){"debug"}else{"release"},
+        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,"viewport":"120x40", "backend":"ratatui TestBackend; excludes terminal I/O and provider latency"})
+    );
+    for turns in [500, 5_000, 10_000] {
+        let mut conversation = Vec::with_capacity(turns * 3);
+        for turn in 0..turns {
+            let session_id = format!("session-{}", turn / 1000);
+            if turn % 1000 == 0 {
+                conversation.push(RestoredConversationEntry::SessionBoundary(
+                    session_id.clone(),
+                ));
+            }
+            conversation.push(RestoredConversationEntry::TurnStarted {
+                session_id: session_id.clone(),
+                turn_id: turn as u64 + 1,
+            });
+            conversation.push(RestoredConversationEntry::UserMessage(format!(
+                "研究问题 {turn}"
+            )));
+            if turn % 10 == 0 {
+                conversation.push(RestoredConversationEntry::AssistantProcessMessage {
+                    session_id: session_id.clone(),
+                    turn_id: turn as u64 + 1,
+                    message_id: format!("process-{turn}"),
+                    content: "检查调用关系和失败分支".into(),
+                });
+                conversation.push(RestoredConversationEntry::ToolCall(
+                    codebase_agent::ThreadToolCall {
+                        sequence: turn as u64 * 10 + 1,
+                        session_id,
+                        turn_id: turn as u64 + 1,
+                        step_id: Some(1),
+                        call_id: turn as u64 + 1,
+                        tool_name: "read_file".into(),
+                        arguments: r#"{"path":"src/main.rs"}"#.into(),
+                        output: Some("fn example() -> usize { 42 }".into()),
+                        is_error: false,
+                        outcome_unknown: false,
+                    },
+                ));
+            }
+            conversation.push(RestoredConversationEntry::AssistantMessage {
+                content: answer(turn),
+                delivered: true,
+            });
+            conversation.push(RestoredConversationEntry::TurnCompleted {
+                elapsed_ms: Some(1200),
+            });
+            if (turn + 1) % 1000 == 0 {
+                conversation.push(RestoredConversationEntry::CompactionBoundary {
+                    sequence: Some(turn as u64 * 10 + 9),
+                });
+            }
+        }
+        let mut metadata = super::tests::metadata();
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: turns * 2,
+            conversation,
+            context: None,
+        });
+        let started = Instant::now();
+        let mut state = TuiState::new(metadata);
+        report(turns, "restored_view_projection", vec![elapsed_ms(started)]);
+        state.observation_mode = ObservationMode::Hidden;
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let started = Instant::now();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        report(turns, "cold_draw", vec![elapsed_ms(started)]);
+        assert!(state.conversation_layout.lines.len() > turns * 2);
+        let visible = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(
+            visible.contains(&format!("ENDMARKER{}", turns - 1)),
+            "benchmark must render the real tail"
+        );
+        for operation in ["steady_draw", "scroll_draw", "append_draw"] {
+            let mut samples = Vec::new();
+            for index in 0..if operation == "append_draw" { 8 } else { 30 } {
+                if operation == "scroll_draw" {
+                    state.conversation_scroll.jump_to_start();
+                    state.conversation_scroll.scroll_down(index * 17);
+                } else if operation == "append_draw" {
+                    state.conversation_scroll.jump_to_end();
+                    state
+                        .conversation
+                        .push(format!("You\nadditional message {index}"));
+                }
+                let started = Instant::now();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                black_box(terminal.backend().buffer());
+                samples.push(elapsed_ms(started));
+            }
+            report(turns, operation, samples);
+        }
+        let mut samples = Vec::new();
+        for width in [80, 160, 120] {
+            terminal.resize(Rect::new(0, 0, width, 40)).unwrap();
+            terminal.backend_mut().resize(width, 40);
+            let started = Instant::now();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            samples.push(elapsed_ms(started));
+        }
+        report(turns, "width_reflow", samples);
+    }
+}

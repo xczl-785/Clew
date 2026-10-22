@@ -1,0 +1,19 @@
+{"benchmark":"large_history_tui","profile":"release","os":"windows","arch":"x86_64","viewport":"120x40","backend":"ratatui TestBackend; excludes terminal I/O and provider latency"}
+{"turns":500,"operation":"restored_view_projection","samples":1,"p50_ms":1.3853,"p95_ms":1.3853,"max_ms":1.3853}
+{"turns":500,"operation":"cold_draw","samples":1,"p50_ms":59.949799999999996,"p95_ms":59.949799999999996,"max_ms":59.949799999999996}
+{"turns":500,"operation":"steady_draw","samples":30,"p50_ms":0.1974,"p95_ms":0.265,"max_ms":0.34650000000000003}
+{"turns":500,"operation":"scroll_draw","samples":30,"p50_ms":0.2193,"p95_ms":0.31179999999999997,"max_ms":0.35159999999999997}
+{"turns":500,"operation":"append_draw","samples":8,"p50_ms":2.7963,"p95_ms":5.6913,"max_ms":5.6913}
+{"turns":500,"operation":"width_reflow","samples":3,"p50_ms":37.8042,"p95_ms":38.109700000000004,"max_ms":38.109700000000004}
+{"turns":5000,"operation":"restored_view_projection","samples":1,"p50_ms":69.1837,"p95_ms":69.1837,"max_ms":69.1837}
+{"turns":5000,"operation":"cold_draw","samples":1,"p50_ms":431.0678,"p95_ms":431.0678,"max_ms":431.0678}
+{"turns":5000,"operation":"steady_draw","samples":30,"p50_ms":0.21350000000000002,"p95_ms":0.38499999999999995,"max_ms":0.41609999999999997}
+{"turns":5000,"operation":"scroll_draw","samples":30,"p50_ms":0.2448,"p95_ms":0.2992,"max_ms":0.4165}
+{"turns":5000,"operation":"append_draw","samples":8,"p50_ms":68.3562,"p95_ms":73.3854,"max_ms":73.3854}
+{"turns":5000,"operation":"width_reflow","samples":3,"p50_ms":458.8738,"p95_ms":465.7894,"max_ms":465.7894}
+{"turns":10000,"operation":"restored_view_projection","samples":1,"p50_ms":338.7079,"p95_ms":338.7079,"max_ms":338.7079}
+{"turns":10000,"operation":"cold_draw","samples":1,"p50_ms":1121.5782000000002,"p95_ms":1121.5782000000002,"max_ms":1121.5782000000002}
+{"turns":10000,"operation":"steady_draw","samples":30,"p50_ms":0.2306,"p95_ms":0.3235,"max_ms":0.3239}
+{"turns":10000,"operation":"scroll_draw","samples":30,"p50_ms":0.272,"p95_ms":0.3079,"max_ms":0.3094}
+{"turns":10000,"operation":"append_draw","samples":8,"p50_ms":138.001,"p95_ms":141.3436,"max_ms":141.3436}
+{"turns":10000,"operation":"width_reflow","samples":3,"p50_ms":1197.189,"p95_ms":1210.6116,"max_ms":1210.6116}

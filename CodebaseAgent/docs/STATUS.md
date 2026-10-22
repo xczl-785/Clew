@@ -6,15 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent delivery complete; user trial ended` |
-| Active | 本轮实现和用户试用已结束；文档整体治理完成，不自动启动新功能 |
-| Recommended action | 后续按用户选择推进主题；若GPT协议错误再次出现，按下方Deferred收集现场证据 |
-| Truth sources | [交付与试用记录](archive/2026-10-22-subagent-delivery.md)、[能力索引](capabilities/README.md)、[架构](architecture/ARCHITECTURE.md) |
+| State | `large-history benchmark complete; automatic title technically delivered and installed` |
+| Active | 两项技术交付及安装完成，无待实施切片；自动标题尚无真实模型/终端体验反馈 |
+| Recommended action | 正常新建会话体验首个成功回合后的自动标题；性能优化需另行选题，若GPT协议错误复现则按Deferred取证 |
+| Truth sources | [标题与性能交付](archive/2026-10-22-titles-and-tui-performance.md)、[能力索引](capabilities/README.md)、[架构](architecture/ARCHITECTURE.md) |
 | Open decision | 偶发Responses事件兼容问题尚未定根因；专用协作界面等候选维持Deferred |
 
 ## Active
 
-没有待实施的Subagent阶段。M4恢复修复已安装，用户随后表示“测试完毕”；该反馈结束本轮试用，不补造逐项验收或机制理解确认。阶段实现、测试与安装证据已归入[交付记录](archive/2026-10-22-subagent-delivery.md)，日常操作见[协作指南](guides/subagent-testing.md)。
+超大历史TUI性能基准与模型自动标题均已技术交付，通过开发安装脚本更新本机debug程序。完整离线回归796通过、0失败、12忽略（10项既有忽略、2项新增显式性能基准），两个release性能基准已单独通过，格式及文档链接检查通过；Clippy完成但保留既有告警，无本次文件新增告警。参考用户Codex fork、设计来源、原始数据和测试边界见[交付记录](archive/2026-10-22-titles-and-tui-performance.md)。
+
+用户明确选择标题只在首个成功回合后生成一次；当前模型后台生成、失败本地回退、手动决定优先已实现。没有主动调用真实模型探针，尚未获得真实模型/终端体验及机制理解反馈，不据离线结果宣称整个实践学习闭环已关闭。性能基准已完成，暴露首次布局、追加和宽度重排成本；未开展虚拟化或分页。
+
+Subagent阶段实现、测试与安装证据见[交付记录](archive/2026-10-22-subagent-delivery.md)，日常操作见[协作指南](guides/subagent-testing.md)。
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态与流程，不因本工程交付或文档治理而代为关闭。10项既有忽略测试暂不处理；必要验证后提交推送的既有授权继续有效。日常工作按[工作区流程](../../WORKFLOW.md)执行，历史阶段计划不授权重新开工。
 
@@ -78,12 +82,6 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 历史调用与修复证据见[交付记录](archive/2026-10-16-diagnostics-ui-and-chat-closure.md)；该未决验证不重新开启已完成的日志、SDK 或 SIWC 实现。
 
-### 模型自动生成会话标题（Deferred）
-
-背景：当前默认标题取首条非空用户消息；如果首句只是“你好”或泛泛开场，标题不能准确概括后续主题，影响辨识和查找。用户明确要求模型生成标题延期，本地默认标题、用户消息搜索及手动重命名已实现并获用户验收。
-
-启动时再调研生成时机、输入范围、模型与费用、异步失败和重试、标题更新规则、持久位置，以及与手动标题的优先级。标题生成属于显示元数据，不应改写对话事实、触发工具或阻塞正常对话；无模型/离线/生成失败时保留本地标题。启动条件为用户明确安排本专题，不自动调用模型生成标题。
-
 ### 远端原生压缩（Deferred）
 
 用户选择延期，当前接入不探测或依赖`compaction_trigger`、`/responses/compact`及原生压缩窗口。启动条件为用户明确选择该扩展，或本地摘要在真实长任务暴露值得处理的质量/容量问题且所选提供商已有可核验通道依据；届时独立定义原生replacement窗口、checkpoint与恢复，不要求DeepSeek/MiMo等具备同一能力。
@@ -136,7 +134,7 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| 超大历史 TUI 性能与虚拟化 | 500 Turn、5 Session、5 checkpoint 已验证正确性；没有证据表明当前需要分页或虚拟化 | 实际大 Thread 出现可感知卡顿，或学习者明确选择性能基准专题 |
+| 超大历史 TUI 增量/按需布局优化 | 基准已完成；10,000回合首次绘制约1.12秒、追加p50约138ms、宽度重排p50约1.20秒，滚动低于1ms；来源见[性能记录](archive/2026-10-22-titles-and-tui-performance.md) | 用户明确选择优化专题；优先检查追加全历史布局复制及恢复投影，再评估可见区布局，不因基准完成自动开工 |
 | 恢复修复详情展示 | 时间线已区分 `Interrupted`、`CallOutcomeUnknown`、失败 Turn 和未交付消息；目前没有诊断不足证据 | 真实损坏 Thread 无法凭现有状态定位恢复动作 |
 
 ### 0003 交互与适配器增强
@@ -150,6 +148,7 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 | 范围 | 结论与来源 |
 | --- | --- |
+| 超大历史性能基准与自动标题技术交付 | 两项技术交付并安装；基准原始数据、外部参考和796项离线回归见[交付记录](archive/2026-10-22-titles-and-tui-performance.md)。标题真实体验与理解反馈仍见Active，性能优化独立留在Deferred |
 | Subagent M1–M4与试用修复 | 技术交付并安装，用户结束本轮测试；真实场景覆盖与机制理解不作额外推断，见[交付记录](archive/2026-10-22-subagent-delivery.md)。偶发Responses错误与专用协作界面仍归Deferred |
 | 开发构建安装与启动目录 | `1b0e753` 已交付，用户反馈“我试过了，可以了”，本专题体验通过；CLI退役、脚本与路径证据见[近期交付](archive/2026-10-22-development-workflow-delivery.md)，不扩大为其他专题或平台验收 |
 | 2026-10-22 登录隔离、持久故障与CLI清理 | 已技术交付；验证边界见[登录](archive/2026-10-22-login-test-isolation.md)、[持久化](archive/2026-10-22-persistence-fault-injection.md)及[CLI交付](archive/2026-10-22-development-workflow-delivery.md)，10项忽略测试仍按用户要求不处理 |

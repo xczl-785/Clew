@@ -95,13 +95,14 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 生产执行预算来自实际选中的模型 profile，不存在统一的 1M/64K/800K 默认。`--debug-compact` 是仅作用于当前进程的验收开关，将窗口、输出预留与压缩阈值分别限制到原值与 64K/4K/50K 的较小者（`main::execution_limits_for_model`）；关闭方式是省略该参数，不读取或持久化环境状态。示例：`cargo cba <repository-path> --debug-compact`。
 
-无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示自定义标题或首条非空原始用户消息，附当前/不可恢复状态、会话ID及基于JSONL修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表默认聚焦搜索，按标题和原始用户提问过滤，支持鼠标选择、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录，/clear沿用/new。Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独立持久化，不改变事实、活动排序或后台会话。保存保持搜索和列表；失败保留草稿。应用级TerminalHost跨空白态和Agent态保持终端，首次提交和内部切换不重入备用屏幕。完整交互规则归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
+无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示手动标题、自动生成标题或首条非空原始用户消息，附当前/不可恢复状态、会话ID及基于JSONL修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表默认聚焦搜索，按标题和原始用户提问过滤，支持鼠标选择、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录，/clear沿用/new。Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独立持久化，不改变事实、活动排序或后台会话。保存保持搜索和列表；失败保留草稿。应用级TerminalHost跨空白态和Agent态保持终端，首次提交和内部切换不重入备用屏幕。完整交互规则归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
 
 **Evidence**:
 - implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`；`src/tui/session_picker.rs` — `SessionPopup::handle_key`、`filter`；`src/tui/rendering.rs` — `draw`
 - command presentation: `src/tui.rs` — `TuiState::slash_suggestions`；`src/tui/rendering.rs` — `draw_slash_suggestions`；`src/tui.rs` — `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
 - tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
 
+- automatic title: `src/conversation_title.rs` — `TitleTasks`、`generate`、`eligible`及6项离线测试；`tests/conversation_catalog.rs` — `generated_titles_are_once_only_and_manual_reset_rejects_late_results`、`generated_title_cannot_revive_deleted_thread_or_override_legacy_manual_title`。首个成功回合触发、后台失败回退、手动决定优先及调用边界归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
 - session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。既有会话交互已获用户验收；这些测试的阶段执行记录及终端体验边界见文末验证记录。
 
 
@@ -119,6 +120,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 取消完成时，先处理记录回执，剩余多个未确认普通 Steer 按顺序换行合并成一次新提交，单条保留身份；客户端保留合并来源身份关联，成功后不留下原待确认项。Queue 不参与合并，初始 start 或拒绝项不自动重发，全部确认后不启动空 Turn。合并启动失败或再次取消后完整文本可用 Ctrl+U 恢复。证据：`steering_integration_tests.rs` 的 `cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn`、单条取消重提及迟到回执测试，`steering_tests.rs` 的 `merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting`，以及 `pending_inputs.rs` 的部分确认与合并来源去重测试；产品体验与理解复核状态以 [STATUS](../STATUS.md) 为准。
 
+
+规模性能可通过[性能基准指南](../guides/tui-performance.md)复跑；该测量不宣称已完成布局虚拟化，也不替代真实终端体验。
 
 ## Impact Surface
 

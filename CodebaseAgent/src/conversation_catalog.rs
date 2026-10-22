@@ -216,11 +216,74 @@ impl ConversationCatalog {
             acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
         self.validate_path(path)?; // A concurrent deletion may have won before the lock.
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        if title.is_empty() {
-            return remove_title(&title_path)
-                .map_err(|error| ConversationCatalogError::Io(error.kind()));
+        // A manual reset is also a decision: retain a tombstone to reject late
+        // automatic results and prevent generation after restarting.
+        self.write_title(
+            &title_path,
+            &TitleMetadata {
+                title: (!title.is_empty()).then_some(title),
+                generation_request: None,
+            },
+        )
+    }
+
+    /// Claim the single automatic attempt before issuing any provider request.
+    pub fn begin_generated_title(
+        &self,
+        path: &Path,
+        request: &str,
+    ) -> Result<bool, ConversationCatalogError> {
+        self.validate_path(path)?;
+        let title_path = path.with_extension("title.json");
+        let _lock =
+            acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
+        self.validate_path(path)?;
+        if read_title_metadata(path).is_some() {
+            return Ok(false);
         }
-        let bytes = serde_json::to_vec(&title).expect("a string is serializable");
+        self.write_title(
+            &title_path,
+            &TitleMetadata {
+                title: None,
+                generation_request: Some(request.to_owned()),
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Commit only to the originating attempt; manual edits and deletion win.
+    pub fn finish_generated_title(
+        &self,
+        path: &Path,
+        request: &str,
+        title: &str,
+    ) -> Result<bool, ConversationCatalogError> {
+        self.validate_path(path)?;
+        let title_path = path.with_extension("title.json");
+        let _lock =
+            acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
+        self.validate_path(path)?;
+        let Some(mut metadata) = read_title_metadata(path) else {
+            return Ok(false);
+        };
+        if metadata.generation_request.as_deref() != Some(request) || metadata.title.is_some() {
+            return Ok(false);
+        }
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Ok(false);
+        }
+        metadata.title = Some(title);
+        self.write_title(&title_path, &metadata)?;
+        Ok(true)
+    }
+
+    fn write_title(
+        &self,
+        title_path: &Path,
+        metadata: &TitleMetadata,
+    ) -> Result<(), ConversationCatalogError> {
+        let bytes = serde_json::to_vec(metadata).expect("title metadata is serializable");
         let temporary = title_path.with_extension(format!(
             "tmp-{}-{}",
             std::process::id(),
@@ -236,7 +299,7 @@ impl ConversationCatalog {
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
         let result = file.write_all(&bytes).and_then(|_| file.sync_all());
         drop(file);
-        let result = result.and_then(|_| replace_title(&temporary, &title_path));
+        let result = result.and_then(|_| replace_title(&temporary, title_path));
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
         }
@@ -315,13 +378,31 @@ impl ConversationCatalog {
 }
 
 fn read_title(path: &Path) -> Option<String> {
+    let title = read_title_metadata(path)?.title?;
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TitleMetadata {
+    title: Option<String>,
+    generation_request: Option<String>,
+}
+
+fn read_title_metadata(path: &Path) -> Option<TitleMetadata> {
     let path = path.with_extension("title.json");
     if !fs::symlink_metadata(&path).ok()?.file_type().is_file() {
         return None;
     }
-    let title: String = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!title.is_empty()).then_some(title)
+    let bytes = fs::read(path).ok()?;
+    // Previously saved manual titles were plain JSON strings.
+    if let Ok(title) = serde_json::from_slice::<String>(&bytes) {
+        return Some(TitleMetadata {
+            title: Some(title),
+            generation_request: None,
+        });
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn remove_title(path: &Path) -> std::io::Result<()> {
