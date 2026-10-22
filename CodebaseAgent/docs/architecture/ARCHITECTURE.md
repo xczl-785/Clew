@@ -135,6 +135,8 @@ M3 将历史相关责任分成两个层次：
 
 `JsonlThreadStore` 是文件、锁、append 和恢复写入的唯一所有者；内部 `thread_store::projection` 只做无 I/O 的 History 重建、恢复作用域校验和展示投影。投影模块不能取得文件句柄或决定修复写入策略。
 
+写入器只在整条记录完成写入、flush 和 sync_data 后重新交回 store；失败时用 `BufWriter::into_parts` 拆除缓冲，丢弃尚未写出的尾部并关闭写入句柄，保留独占锁到 store 释放。后续追加被拒绝，恢复仍由重新打开完成。测试专用 `thread_store::fault_injection` 在真实 BufWriter 下包装 File，注入一次性部分写入、flush、sync 错误；生产不引入动态存储接口、重试或后台 writer。
+
 该模块在独占写权下修剪未形成完整 JSONL 记录的末尾字节，并为没有终态的旧 Turn 幂等追加 `CallOutcomeUnknown` 和 `Interrupted`。旧成对格式中尚未提交的 AssistantMessage 留在日志但不进入 History 投影；显式逐消息提交的助手事实独立于 Turn 终态，恢复时保留，见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md)。显式 checkpoint 摘要由调用者提供并接受，store 不负责生成或判断摘要质量。该模块不持久化 Session 对象，也不恢复旧文件句柄、模型连接或工具执行现场。
 
 ### `src/local_data_root.rs`

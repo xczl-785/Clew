@@ -1859,6 +1859,7 @@ async fn sample_model<M: Model + Send>(
 
 #[cfg(test)]
 mod tests {
+    mod persistence_faults;
     use std::collections::VecDeque;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};

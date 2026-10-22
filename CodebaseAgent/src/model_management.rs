@@ -3150,12 +3150,16 @@ mod tests {
     }
     impl Fixture {
         fn new(contents: Option<&str>) -> Self {
+            static NEXT_CASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let case = NEXT_CASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let directory = std::env::temp_dir()
-                .join(format!("model-management-{}-{stamp}", std::process::id()));
+            let directory = std::env::temp_dir().join(format!(
+                "model-management-{}-{stamp}-{case}",
+                std::process::id()
+            ));
             fs::create_dir(&directory).unwrap();
             let path = directory.join("config.json");
             if let Some(contents) = contents {

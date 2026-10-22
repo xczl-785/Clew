@@ -23,7 +23,7 @@
   - `DTR-004`、`DTR-005`：仓库、身份、schema、顺序或引用校验变化。
   - `DTR-007`、`DTR-008`、`DTR-009`：写权、只读查看或恢复报告变化。
   - `DTR-011`、`DTR-012`：取消终态、逐消息提交及旧事件兼容变化。
-- **verification**: 2026-09-29 为并行取消/内存丢失/有序前缀失败专项记录；2026-10-20 逐消息提交证据见 DTR-012，后续全库范围见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。本次文档整理未重跑测试。
+- **verification**: 2026-10-22 write/flush/sync故障注入及失败writer修正已验证，默认并行完整回归729通过；范围与限制见[故障注入交付](../archive/2026-10-22-persistence-fault-injection.md)。此前逐消息提交证据见 DTR-012，历史全库范围见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。
 
 ## Entries
 
@@ -55,6 +55,8 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 - implementation: `src/agent/mod.rs` — `Agent::run_turn`, `persist_event`; `src/thread_store.rs` — `JsonlThreadStore::append_scoped`
 - tests: `tests/m3_1_thread_recovery.rs` — `durable_facts_precede_model_tool_and_success_boundaries`; `src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`, `failed_output_persistence_does_not_advance_runtime_history`
 - tests: `src/agent/mod.rs` — `parallel_output_write_failure_preserves_only_the_durable_prefix`（并行结果按序提交中途失败，仅保留已落盘前缀，Session fail-stop）
+- tests: `src/thread_store/fault_injection.rs` — 部分写入失败后销毁不补写、序列化中的I/O错误分类、失效writer拒绝后续追加。
+- tests: `src/agent/tests/persistence_faults.rs` — write/flush/sync故障覆盖Turn开始、用户/助手消息、终态、Call/Output及checkpoint；验证回执、History、副作用、fail-stop、完整或残缺记录恢复、重复恢复幂等及新Session继续。
 
 ### DTR-003: Completed, failed, and interrupted Turns have distinct projections
 

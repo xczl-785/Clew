@@ -46,6 +46,7 @@
 - 压缩请求最终失败、没有有效缩减、缩减后仍超过硬上限分别以稳定失败结束当前 Turn；既有 UserMessage、Call 和 Output 保留，不安装无效 checkpoint。每个容量检查点最多接受一次自动压缩结果，不进入无限压缩循环；请求尝试、取消与提交竞争按[压缩请求重试契约](TURN_CONTROL_CONTRACT.md#compaction-request-retry)执行。
 - 最小持久事件显式表达 ThreadCreated；Session 本身不作为可恢复对象写入持久日志，也不需要 SessionStarted/SessionEnded 领域事件。Turn、Call 和恢复事实可以携带产生它们的 SessionId 作为来源与局部 ID 作用域，但这只是事实归属，不代表旧 Session 仍然存在。恢复记录明确引用被中断的旧 Turn。
 - UserMessage 必须在请求 Model 前持久化，FunctionCallBatch 必须在执行任何工具前持久化，FunctionCallOutput 必须在下一次模型请求前持久化，AssistantMessage 和 TurnCompleted 必须在向用户宣告成功前依次持久化。进程只能在已持久化事实的基础上推进副作用。
+- 写入、flush 或同步中途失败后，不发布该次提交的成功回执、不应用对应运行态 History，当前 Session 停止推进；失效写入器不得继续追加或在销毁时重试尚未写出的缓冲内容。已经写出的字节不回滚：失败可能留下残缺尾部，也可能留下完整但未确认同步成功的记录。重新打开按实际可读且通过校验的日志恢复，不把“调用返回失败”解释为记录一定不存在，也不把进程内可读性等同断电后的耐久性。
 
 ### Parallel result durability — practice 0005
 

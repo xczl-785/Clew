@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod fault_injection;
 mod projection;
 
 use std::collections::HashSet;
@@ -14,6 +16,17 @@ use projection::{
     ensure_active_scope, ensure_recovery_scope, ensure_valid_checkpoint, project_display_history,
     restore_history,
 };
+
+#[cfg(test)]
+use fault_injection::FaultFile as StoreFile;
+#[cfg(not(test))]
+type StoreFile = File;
+
+fn buffered_writer(file: File) -> BufWriter<StoreFile> {
+    #[cfg(test)]
+    let file = StoreFile::new(file);
+    BufWriter::new(file)
+}
 
 const THREAD_SCHEMA_VERSION: u32 = 1;
 const OUTCOME_UNKNOWN_CONTENT: &str = r#"{"error":{"code":"CallOutcomeUnknown","message":"tool outcome is unknown after session interruption; do not treat it as repository evidence"}}"#;
@@ -49,7 +62,8 @@ pub(crate) enum ModelContextTransition {
 pub struct JsonlThreadStore {
     path: PathBuf,
     _lock: File,
-    writer: BufWriter<File>,
+    // None after a failed commit: reopening is required before any more writes.
+    writer: Option<BufWriter<StoreFile>>,
     thread_id: String,
     repository: RepositoryBinding,
     restored_history: InMemoryHistory,
@@ -60,6 +74,8 @@ pub struct JsonlThreadStore {
     responses_state_seen: bool,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
+    #[cfg(test)]
+    io_failure_after_appends: Option<(usize, fault_injection::IoFault)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -348,7 +364,7 @@ impl JsonlThreadStore {
         let mut store = Self {
             path,
             _lock: lock,
-            writer: BufWriter::new(file),
+            writer: Some(buffered_writer(file)),
             thread_id,
             repository: repository.clone(),
             restored_history: InMemoryHistory::new(),
@@ -359,6 +375,8 @@ impl JsonlThreadStore {
             next_call_id: 1,
             #[cfg(test)]
             successful_appends_before_failure: None,
+            #[cfg(test)]
+            io_failure_after_appends: None,
         };
         store.append_scoped(
             None,
@@ -460,7 +478,7 @@ impl JsonlThreadStore {
         let mut store = Self {
             path,
             _lock: lock,
-            writer: BufWriter::new(file),
+            writer: Some(buffered_writer(file)),
             thread_id,
             repository,
             restored_history,
@@ -471,6 +489,8 @@ impl JsonlThreadStore {
             next_call_id,
             #[cfg(test)]
             successful_appends_before_failure: None,
+            #[cfg(test)]
+            io_failure_after_appends: None,
         };
         if let Some(repair) = repair {
             for call_id in repair.unresolved_call_ids {
@@ -639,6 +659,12 @@ impl JsonlThreadStore {
         self.successful_appends_before_failure = Some(count);
     }
 
+    #[cfg(test)]
+    pub(crate) fn inject_io_failure(&mut self, count: usize, fault: fault_injection::IoFault) {
+        self.successful_appends_before_failure = None;
+        self.io_failure_after_appends = Some((count, fault));
+    }
+
     fn append_recovery(&mut self, event: ThreadEvent) -> Result<(), ThreadStoreError> {
         self.append_scoped(None, None, None, event)
     }
@@ -726,18 +752,44 @@ impl JsonlThreadStore {
             step_id,
             event,
         };
-        serde_json::to_writer(&mut self.writer, &record)
-            .map_err(|_| ThreadStoreError::InvalidRecord)?;
-        self.writer
-            .write_all(b"\n")
-            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        self.writer
-            .flush()
-            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
-        self.writer
-            .get_ref()
-            .sync_data()
-            .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+        let mut writer = self
+            .writer
+            .take()
+            .ok_or(ThreadStoreError::Io(ErrorKind::BrokenPipe))?;
+        #[cfg(test)]
+        if let Some((remaining, fault)) = self.io_failure_after_appends.as_mut() {
+            if *remaining == 0 {
+                writer.get_ref().inject(*fault);
+                self.io_failure_after_appends = None;
+            } else {
+                *remaining -= 1;
+            }
+        }
+        let result = (|| {
+            serde_json::to_writer(&mut writer, &record).map_err(|error| {
+                error
+                    .io_error_kind()
+                    .map(ThreadStoreError::Io)
+                    .unwrap_or(ThreadStoreError::InvalidRecord)
+            })?;
+            writer
+                .write_all(b"\n")
+                .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+            writer
+                .flush()
+                .map_err(|error| ThreadStoreError::Io(error.kind()))?;
+            writer
+                .get_ref()
+                .sync_data()
+                .map_err(|error| ThreadStoreError::Io(error.kind()))
+        })();
+        if let Err(error) = result {
+            // BufWriter::drop would retry any buffered suffix after a short write.
+            // Preserve only bytes already written; recovery owns the on-disk tail.
+            let (_file, _unwritten) = writer.into_parts();
+            return Err(error);
+        }
+        self.writer = Some(writer);
         self.next_sequence += 1;
         if matches!(
             &record.event,
