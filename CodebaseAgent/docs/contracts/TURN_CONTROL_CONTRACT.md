@@ -71,4 +71,4 @@ Model adapter 不自行重试；Agent 的显式策略在同一 Step 内有界重
 
 ## Model response normalization
 
-DeepSeek 首版使用流式协议但只向 Agent 交付聚合后的 `ModelResponse`。最终文本原样返回；一个或多个工具调用转换为保持 Provider 顺序的 ToolCallBatch。批次中任一空工具身份、畸形 JSON 参数或重复 ProviderCallId，以及空响应或无终止事件，均属于 `InvalidResponse`，整个响应不产生工具动作。工具调用随附的文本不作为最终回答。thinking 必须显式关闭，直到 History 能完整保存并回传供应商要求的 reasoning 状态。
+Model adapter 只有在完整响应通过所属协议校验后，才向 Agent 交付回答或保持供应商顺序的工具批次；正文预览不构成接受或工具执行许可。Chat、Responses 及 SIWC 的准入、过程正文和思考策略由[模型协议契约](MODEL_PROTOCOL_CONTRACT.md)统一规定，助手状态的原子提交与续接由[持久恢复契约](PERSISTENCE_CONTRACT.md)规定。本契约只拥有请求尝试与取消边界，不另设厂商思考开关或响应解析规则。

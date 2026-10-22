@@ -50,6 +50,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | archive/2026-10-21-architecture-*.md | 治理前健康评估、已执行计划与技术交付；评分和旧验证缺口均有日期边界，不作为当前健康结论或新待办 |
 | archive/model-access/ | 模型接入、资料补全、诊断、思考与SIWC的历史方案和行为基线 |
 | archive/context-handoff/ | 已落地跨协议续接的调研、设计和渐进计划，持久事实与请求投影的选择依据 |
+| archive/subagents/ | 已结束M1–M4阶段的原场景、架构取舍与渐进计划；当前行为归协作契约，操作归协作指南 |
 | archive/conversation-experience/ | 已结束体验切片的整包设计及固定版本CLI研究；未采纳推荐仍保留为历史候选 |
 | [assets/model-service/](assets/model-service/README.md) | 有日期边界的早期菜单渲染样本；README明确其历史用途，不代表当前界面 |
 

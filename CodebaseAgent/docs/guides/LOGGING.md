@@ -17,7 +17,7 @@ $env:CODEBASE_AGENT_LOG = 'codebase_agent=debug'
 
 INFO/WARN/ERROR 默认开启；DEBUG 不由错误自动触发，与 `--debug-compact` 无关。过滤使用 tracing EnvFilter 语法，第三方 target 始终关闭，TRACE 也不解禁正文/凭据。日志选项只作为命令前缀识别，不从问题正文中提取。
 
-按 run_id 选择文件，再用 fields 中 operation_id 或 Thread/Session/Turn/Step/Call 身份关联。事件覆盖与诊断限制见[本地诊断能力](../capabilities/local-diagnostics.md)。日志不保存原始响应或底层 diagnostic；仅有宽泛原因码时，仍可能需要受控的最小探针定位具体字段。日志不替代 Thread 文件，不用于恢复。
+按run_id选择文件，再用fields中operation_id或Thread/Session/Turn/Step/Call身份关联。事件覆盖与诊断限制见[本地诊断能力](../capabilities/local-diagnostics.md)。日志不保存原始响应或任意底层diagnostic。GPT账号协议错误先查`temporary_siwc_protocol_failure`的stage/reason/kind/result/sequence，并关联`temporary_siwc_request_shape`；它们默认INFO过滤即可保留，具体未决问题及移除条件见[STATUS](../STATUS.md#gpt账号偶发responses未知事件拒绝)。若仍是未映射原因，再针对缺口补证据，不直接重复真实模型探测。日志不替代Thread文件，不用于恢复。
 
 `logs` 的 `completed_runs` 列出最近 20 次已结束运行（按 run_id 去重），查询不创建新日志。当前活动文件会被跳过；该命令不是在线监控另一 TUI。每次正常退出直接记录 `logging_health`，即使 `--log-filter off` 也保留健康摘要。没有摘要可能是强杀、写入失败或退出超时，不能当作零故障。
 

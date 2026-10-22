@@ -1,6 +1,8 @@
 # Subagent M2 渐进式计划
 
-本文件拥有M2行为核对、架构选择与实施顺序；当前门禁见[STATUS](STATUS.md)，已确认目标见[协作契约](contracts/SUBAGENT_CONTRACT.md)，M1现有能力见[能力说明](capabilities/subagents.md)。按software-architecture分析形成；每个M阶段一份计划，内部增量不递归建立计划或审批。
+本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](../2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
+
+本文件拥有M2行为核对、架构选择与实施顺序；当前门禁见[STATUS](../../STATUS.md)，已确认目标见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)，M1现有能力见[能力说明](../../capabilities/subagents.md)。按software-architecture分析形成；每个M阶段一份计划，内部增量不递归建立计划或审批。
 
 ## 要交付的完整场景
 
@@ -88,6 +90,6 @@ M2开放`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait
 
 ## 参考与边界
 
-实施结果：三个增量均已完成；增量2后的轻量复核及最终集成修复已闭环。完整回归787通过、10忽略，日常版本已安装。测试批次、技术完成与用户试用状态以[STATUS](STATUS.md)为准，操作场景见[试用指南](guides/subagent-testing.md)。
+实施结果：三个增量均已完成；增量2后的轻量复核及最终集成修复已闭环。完整回归787通过、10忽略，日常版本已安装。测试批次、技术完成与用户试用状态以[STATUS](../../STATUS.md)为准，操作场景见[试用指南](../../guides/subagent-testing.md)。
 
 本地Codex学习资料：`docs/learning/lessons/0021-subagent-message-delivery-and-execution.md`、`practice/0006-subagent-lifecycle-lab.md`及其验收材料。课程明确QueueOnly/TriggerTurn、最终答复附近普通消息留待下一轮、wait观察调用方输入活动及通知尽力交付。定向源码核对本地`cb552fb7e`的`codex-rs/core/src/tools/handlers/multi_agents_v2/{send_message,wait}.rs`确认消息标记与等待行为。这里只引用行为，不复制源码、不修改学习账本，不据资料prepared状态否定本地已完成阶段。

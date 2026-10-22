@@ -1,7 +1,8 @@
 # Responses protocol core
 
 This application-independent library owns one raw Responses stream state. Its
-public API is `Session`, `Mode`, `Error` and `validate_complete_response`. It has
+public API includes `Session`, `Mode`, `Error`, `ContentPreview`, `ProcessPreview`
+and `validate_complete_response`. It has
 no dependency on CodebaseAgent, accounts, HTTP, UI, tool execution or `.scratch`.
 
 A caller selects one fixed mode when creating a session:
@@ -19,9 +20,13 @@ let mut session = Session::new(Mode::ResponsesOff);
 // session.finish() rejects EOF before completion.
 ```
 
-The SDK continues to return a complete, non-streaming body. Call
-`validate_complete_response(Mode::ResponsesOff, &body)` directly; no synthetic
-SSE event or change in SDK transport is needed.
+Production Custom Responses and fixed OpenAI adapters feed raw SSE payloads to
+`Session` in `ResponsesOff` mode; SIWC uses `Native`. Preview values project the
+session's parsed state and do not authorize tool execution or durable delivery.
+For a complete response body already obtained by a caller, use
+`validate_complete_response(Mode::ResponsesOff, &body)` directly without
+constructing synthetic SSE events. Application transport and acceptance owners
+are described in the [model protocol architecture](../../docs/architecture/model-protocols.md).
 
 The core verifies protocol consistency and supported output kinds. It does not
 turn raw facts into application answers, execute tools, normalize arguments or
@@ -38,12 +43,15 @@ errors never include provider message text or arbitrary event names.
 ## Source and experimental baseline
 
 The original Pi-compatible Rust port and frozen comparisons remain in the
-independent [port experiment](../../.scratch/siwc-port-lab/RESULTS.md). This
+independent local experiment at `.scratch/siwc-port-lab/RESULTS.md` when available.
+That scratch directory is not a portable repository dependency; the retained
+[behavior baseline](../../docs/archive/model-access/siwc-port-behavior.md) records
+its scope and provenance. This
 production library has no compatibility feature, request converters, callbacks,
 UTF-16 JSON layer, partial-JSON repair, answer snapshots or cost calculations.
 
 Historical source hashes and the pinned upstream revision are recorded in
-[SOURCE.json](SOURCE.json). The Pi MIT notice remains in [LICENSES](LICENSES).
+[SOURCE.json](SOURCE.json). The Pi MIT notice remains in [LICENSES/pi.txt](LICENSES/pi.txt).
 The shared core was extracted from the native session and the application's
 existing Responses-Off stream checks, preserving their distinct dialect rules.
 

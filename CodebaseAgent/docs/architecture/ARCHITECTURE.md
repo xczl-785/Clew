@@ -131,12 +131,12 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 历史格式不能反向控制 Agent 生命周期，也不拥有某次模型请求的上下文选择策略。
 
-M3 将历史相关责任分成两个层次：
+历史相关责任分成两个层次：
 
 - 持久 Thread store 追加领域事实、恢复元数据和 Thread 范围记录顺序，是恢复的唯一事实来源；
 - Session history projector 校验日志并重建模型可见运行态，包括对 Interrupted Turn 和 CallOutcomeUnknown 的协议完整投影。
 
-生命周期发起者负责决定何时创建或恢复 Thread、何时创建新 Session，以及何时提出新问题。当前只有一个 JSONL 实现和一个真实消费者，因此 `JsonlThreadStore::open` 作为恢复组合边界，代调用者取得 OS 独占写权并执行已经固定的尾部修复政策；Agent 仍决定运行中 Turn 的提交时机。出现第二种存储实现前不为机制与恢复服务增加空抽象。Trace 继续是观察通道，不能作为恢复输入。
+生命周期发起者负责决定何时创建或恢复 Thread、何时创建新 Session，以及何时提出新问题。当前只有JSONL存储实现；普通会话和子方恢复均复用`JsonlThreadStore::open`取得OS独占写权并执行固定的尾部修复政策，Agent仍决定运行中Turn的提交时机。出现第二种存储实现前不增加通用存储抽象。Trace继续是观察通道，不能作为恢复输入。
 
 ### `src/thread_store.rs`
 
@@ -169,7 +169,7 @@ M3 将历史相关责任分成两个层次：
 - 用户路径和问题转换为应用输入；
 - 最终回答和错误的展示。
 - 普通受管界面与文件恢复界面消费同一 Agent 结果及 store 报告的实际恢复动作；早期 ask/trace 命令及专属输出投影已退役，不复制执行或恢复逻辑。
-- M4.0 `tui` 的输入状态、当前 Session 对话投影、实时 Trace/恢复时间线和本地工具详情展开；界面只在前一 Turn 终止后提交下一问题。
+- `tui` 的输入状态、当前Session对话投影、实时Trace/恢复时间线和本地工具详情展开；运行中输入区分当前Turn的Steer与下一Turn的Queue，下一Turn只在当前Turn终止后开始。
 - 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Esc` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。`Ctrl+C` 退出 TUI，不向 Agent 伪造取消请求；持久 Thread 中的未完成 Turn 在下次打开时交由中断恢复。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
@@ -239,7 +239,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 
 重复状态只允许是可重建投影，不得形成两个可独立修改的事实来源。
 
-核心 Trace 的密度按控制面状态转换约束，而不是按底层活动量增长：Model 请求/结果、Call、工具执行和 History 写入形成事件；token、SSE chunk、文件行与扫描项不形成核心事件。M4.0 的工具详情是本地、显式展开的运行投影，不扩大核心 Trace；高频遥测以后由独立 metrics 或采样诊断承担，避免改变审计轨迹的语义与容量模型。
+核心 Trace 的密度按控制面状态转换约束，而不是按底层活动量增长：Model 请求/结果、Call、工具执行和 History 写入形成事件；token、SSE chunk、文件行与扫描项不形成核心事件。TUI工具详情是本地、显式展开的运行投影，不扩大核心 Trace；高频遥测以后由独立 metrics 或采样诊断承担，避免改变审计轨迹的语义与容量模型。
 
 ## Why an independent project
 
@@ -258,8 +258,8 @@ CodebaseAgent 不加入 Codex workspace：
 - SQLite 或其他 Thread store 实现；当前只有 JSONL 消费者，不先抽象通用存储接口；
 - OpenTelemetry 或其他外部遥测后端；现有 tracing 本地日志与进程内观察分别按日志契约及运行时边界维护；
 - Git、CodeGraph、LSP、AST 和编译数据库；
-- 产品化 TUI、Desktop、IDE 或 Server；M4.0 的受限本地观测交互面不扩展为通用客户端平台；
-- 跨 Turn/Agent 调度和 Subagent；当前工具并行限制在单个模型批次。
+- 通用客户端平台、Desktop、IDE 或 Server；现有本地TUI与普通受管协作入口不构成这些扩展；
+- 递归协作、远程调度、可靠跨重启邮箱与自动重放；已实现的直接子方协作由本页Subagent运行时与应用适配节拥有，不属于待实现项。
 - 系统化摘要质量判断和更复杂的上下文选择策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。

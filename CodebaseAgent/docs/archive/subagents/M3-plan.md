@@ -1,6 +1,8 @@
 # Subagent M3：中断、再次派工与关闭
 
-用户在了解M2/M3/M4边界后授权完成M3，与M2一起试用。本文结合software-architecture记录本阶段方案和渐进实施；沿用[协作契约](contracts/SUBAGENT_CONTRACT.md)，不重新开放已确认选择。当前执行状态只见[STATUS](STATUS.md)。
+本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](../2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
+
+用户在了解M2/M3/M4边界后授权完成M3，与M2一起试用。本文结合software-architecture记录本阶段方案和渐进实施；沿用[协作契约](../../contracts/SUBAGENT_CONTRACT.md)，不重新开放已确认选择。当前执行状态只见[STATUS](../../STATUS.md)。
 
 ## 目标与场景
 
@@ -40,4 +42,4 @@
 
 必要定向测试、既有单Agent及M2回归、fmt、文档链接和完整测试通过；日常安装使用dev-install脚本。技术完成与用户真实模型试用、理解复核分别记录。异常退出恢复与协作重建留M4，关闭子方历史保留不代表已交付M4。
 
-实施结果：两个增量均完成，轻量复核无阻塞项；完整回归796通过、10忽略，日常版本已安装。首次CLI日志诊断干扰及复跑证据见[STATUS](STATUS.md)，M2/M3联合操作见[试用指南](guides/subagent-testing.md)。
+实施结果：两个增量均完成，轻量复核无阻塞项；完整回归796通过、10忽略，日常版本已安装。首次CLI日志诊断干扰及复跑证据见[交付记录](../2026-10-22-subagent-delivery.md)，M2/M3联合操作见[试用指南](../../guides/subagent-testing.md)。

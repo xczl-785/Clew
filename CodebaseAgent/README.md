@@ -206,7 +206,7 @@ codebase-agent config restore
 
 `parallel_limit`是批次并行上限，默认2，改成1即串行；`execution_capacity`包含取消后尚未退出的旧工作，省略时为`max(2, parallel_limit)`。两者必须为正整数，执行容量不能小于批次上限。调度参数只在启动生效，托管TUI切换继续共享实际执行容量。坏配置和读取错误在托管界面提供修复，非交互CLI明确失败。
 
-服务/profile的map key是稳定标识，可选`display_name`用于改展示名。服务`backend`可选`custom`（省略时的值）、`deepseek_sdk`、`mimo_api_sdk`或`mimo_token_plan_sdk`。认证可选`none`、`bearer_env`（`variable`）或`local_credential`（`reference`）；SDK要求密钥来源。Windows本机凭据保存在Credential Manager，配置只含引用；其他平台当前使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。
+服务/profile的map key是稳定标识，可选`display_name`用于改展示名。SDK、Custom及ChatGPT账号的backend与认证组合见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)；账号登录不等于普通API key认证。Windows本机API凭据保存在Credential Manager，配置只含引用；其他平台的API接入使用环境或无认证。不要把密钥正文写入JSON。缺凭据不等于配置格式无效，提交及备份规则也由该契约拥有。
 
 每个profile使用自身容量。需要快速验收自动压缩时，显式打开调试profile（只向下收紧，不扩大模型窗口）：
 
@@ -233,7 +233,7 @@ codebase-agent --repo D:\path\to\repository
 
 输入 `/` 会显示按前缀筛选的本地命令候选；方向键选择，`Enter` 先填入候选，完整命令再次按 `Enter` 执行。日常只需记住：
 
-- `/sessions`：打开当前 workspace 的会话列表，查看 History 数量和最近活动时间；方向键选择、`Enter` 切换、连续两次 `d` 确认删除、`Esc` 取消。
+- `/sessions`：打开当前 workspace 的会话列表，查看 History 数量和最近活动时间；方向键选择、`Enter` 切换、连续两次 `Ctrl+D` 确认删除、`Esc` 取消。
 - `/new`：进入新的空白会话。
 
 TUI 操作：

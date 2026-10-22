@@ -20,12 +20,14 @@
   - `bounded-repository-access`
   - `durable-thread-recovery`
   - `cli-views`
+  - [subagents](subagents.md)：独立子方复用公共循环、协作输入与协调工具执行边界；跨Turn驱动不归本能力拥有。
 - **check_on_change**:
   - `AR-001`、`AR-002`、`AR-008`：循环、工具调用排序或 Call/Output 因果变化。
   - `AR-003`、`AR-004`、`AR-009`、`AR-011`：失败、上下文容量或批次边界变化。
   - `AR-005`、`AR-007`：生命周期归属、EventSequence 或 Trace 转换变化。
   - `AR-006`、`AR-012`、`AR-015`：模型等待阈值、请求期限、重试或实时观察投递变化。
   - `AR-014`、`AR-016`：取消后 worker、运行中输入、回执与逐消息完成。
+  - 协作输入、请求覆盖反馈或协调工具变更时，同时复核[subagents验证入口](subagents.md#验证入口与影响面)，避免只覆盖单Agent路径。
 - **verification**: 2026-09-29 是并行调度与恢复专项的既有记录，不覆盖后来新增全部能力；M0.5 的全库及定向执行范围见 [交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)和 [TUI 验证边界](tui-conversation.md#verification-limits-and-history)。文档整理不构成重验。
 
 ## Entries

@@ -1,20 +1,20 @@
 # Subagent 协作契约
 
-M1至M4范围已获用户确认，本文记录目标契约，实现和安装进度只见[STATUS](../STATUS.md)。实施顺序见[M1计划](../SUBAGENT_M1_PLAN.md)、[M2计划](../SUBAGENT_M2_PLAN.md)、[M3计划](../SUBAGENT_M3_PLAN.md)及[M4计划](../SUBAGENT_M4_PLAN.md)。参考为Codex MultiAgent V2，不要求复制内部实现。
+本文拥有已确认的直接子方协作行为。当前能力和验证入口见[Subagent能力](../capabilities/subagents.md)，工作状态只见[STATUS](../STATUS.md)，原阶段方案与交付证据见[归档](../archive/2026-10-22-subagent-delivery.md)。参考为Codex MultiAgent V2，不要求复制内部实现。
 
 ## 身份与创建
 
-计划中的模型协作工具共7个；下面是功能边界与实施归属，不表示目前已向日常模型开放：
+普通受管父会话提供七个协作工具；子方只获得对父通信与等待能力，文件级resume不开放协作工具。
 
-| 工具 | 职责 | 阶段 |
-| --- | --- | --- |
-| `spawn_agent` | 创建直接子方并提交初始输入 | M1内部验证，M2随结果闭环开放 |
-| `send_message` | 普通消息；空闲接收方不自动执行 | M2 |
-| `followup_task` | 触发执行或向忙碌子方追加输入 | M2 |
-| `list_agents` | 查看直接子方及生命周期状态 | M2 |
-| `wait_agent` | 等待协作活动或超时 | M2 |
-| `interrupt_agent` | 请求中断当前执行，保留子身份 | M3 |
-| `close_agent` | 关闭子运行体并释放驻留名额 | M3 |
+| 工具 | 职责 |
+| --- | --- |
+| `spawn_agent` | 创建直接子方并提交初始输入 |
+| `send_message` | 普通消息；空闲接收方不自动执行，未加载子方不隐式恢复 |
+| `followup_task` | 触发执行、追加输入或显式恢复未加载子方 |
+| `list_agents` | 查看直接子方的驻留状态与可发现历史关系 |
+| `wait_agent` | 等待调用方协作活动或超时 |
+| `interrupt_agent` | 请求中断当前执行，保留子身份 |
+| `close_agent` | 永久关闭身份；驻留运行体收口后释放名额 |
 
 `close_agent`对应参考实现中的关闭能力，不据此断言当前Codex会话一定暴露同名工具；M4以`followup_task`作为显式恢复入口，工具总数保持七个。
 
@@ -55,7 +55,7 @@ M1至M4范围已获用户确认，本文记录目标契约，实现和安装进�
 - 关闭先禁止新输入，完成驱动收口后释放驻留名额；取消关闭工具的等待不撤销已接纳关闭，运行时保留收口责任。关闭等待不阻塞其他子方通信。驻留名额释放不承诺远端请求或遗留同步工具停止，遗留工作仍由共享工具域监督并占用其容量。
 - 恢复保留已记录关系和Thread事实，显式继续才重建运行体；不静默重放旧工作，不恢复活动句柄，不保证运行时未消费邮箱跨重启存活。
 
-## M4持久关系与显式继续
+## 持久关系与显式继续
 
 - `list_agents`合并当前驻留与同仓库、同父Thread的历史关系。有效未加载子方显示`Unloaded`及`loaded: false`，不占容量；发现不修复历史、不启动模型、不重投结果。永久关闭身份不列出；已知关系的损坏历史显示`Unavailable`。
 - `followup_task`恢复前重新准入容量，沿用子Thread、创建新Session，再提交本次带父方来源的触发输入，不重放旧工作。`send_message`对未加载子方返回`SubagentUnloaded`；`interrupt_agent`不加载，返回未请求中断；`close_agent`可以直接关闭未加载子方。

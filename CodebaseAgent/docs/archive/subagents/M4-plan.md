@@ -1,6 +1,8 @@
 # Subagent M4：关系发现、显式继续与恢复收口
 
-用户授权在M2/M3试用期间推进M4，可编译和测试，禁止替换日常程序。本计划结合software-architecture梳理职责及两个渐进增量，继承[协作契约](contracts/SUBAGENT_CONTRACT.md)。不增加专用UI、递归协作、可靠邮箱或自动任务重放。
+本阶段实施计划已结束，原场景、取舍和当时限制保留供追溯，不作为当前开工或安装指令。阶段证据见[交付记录](../2026-10-22-subagent-delivery.md)，当前状态见[STATUS](../../STATUS.md)，现行规则见[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。
+
+用户授权在M2/M3试用期间推进M4，可编译和测试，禁止替换日常程序。本计划结合software-architecture梳理职责及两个渐进增量，继承[协作契约](../../contracts/SUBAGENT_CONTRACT.md)。不增加专用UI、递归协作、可靠邮箱或自动任务重放。
 
 ## 对外行为
 

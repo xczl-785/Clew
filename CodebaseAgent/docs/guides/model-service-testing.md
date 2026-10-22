@@ -43,7 +43,7 @@
 
 代理检查：系统代理支持HTTP/HTTPS分别指定；显式环境代理配置优先，`NO_PROXY`和系统绕过各按来源生效，本地服务仍直连。不需要填写或硬编码本机代理端口。浏览器未打开时，先看授权准备的HTTP状态提示；可显式运行`cargo run --offline --example siwc_discovery_check`，只访问公开授权服务资料，不读取账号凭据、不登录或调用模型。HTTP200/JSON只证明授权准备网络通，不代替登录和共享额度权限验收。失败登录不再显示随机空连接。
 
-流式收尾人工检查：按原 `cargo cba <仓库路径>` 重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)。临时协议日志入口已移除，不再生成 model-diagnostics.jsonl；实际线上成功仍由操作者确认。
+流式收尾人工检查：使用`codebase-agent --repo <仓库路径>`重启，先短问题，再只读工具问题和继续追问。检查结束包后的回答、工具执行与重启恢复；自动化证据见[模型协议能力](../capabilities/model-protocols.md)，故障定位使用[统一日志入口](LOGGING.md)，不再查找历史临时文件model-diagnostics.jsonl。实际线上成功仍由操作者确认。
 
 ## OpenAI普通API接入
 

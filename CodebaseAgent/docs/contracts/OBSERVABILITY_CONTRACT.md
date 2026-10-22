@@ -28,6 +28,6 @@
 
 `ToolFinished` 按 Agent 接受真实结果的顺序发布，`OutputRecorded` 按稳定 Call 顺序发布。前者不证明结果已经落盘。取消时继续使用 `ToolSkipped`/`ToolAborted` 分类，拒绝使用 `ToolRejected`；所有事件通过 call_id 关联入队能力与批次位置，不重复保存工具参数或正文。TUI 时间线投影这些事件，Trace 不作为持久恢复输入，不回流 Model，也不进入最终回答正文。
 
-## 固定接入失败诊断
+## 模型失败与本地日志
 
-固定接入的失败采样默认追加一条安全诊断到`std::env::temp_dir()/CodebaseAgent/diagnostics/model-failures.jsonl`（Windows通常为`%TEMP%\CodebaseAgent\diagnostics\model-failures.jsonl`）。记录固定provider/protocol、History/Request/Send/Response阶段、时间、错误kind/reason、固定白名单拒绝码及有界安全facts；未知诊断只记`unmapped_diagnostic`，不保存原始错误、请求/响应、模型名、地址、认证、正文或思考。进程内串行追加，写失败不影响原结果；每次失败采样一行，Agent重试可产生多行，不改变Thread事实或重试语义。该观测用于当前故障取证，源码和静态检查不等同实际复现通过。
+模型失败通过既有 Trace 和应用本地日志表达安全分类，不再写独立的临时目录 `model-failures.jsonl`。日志的字段准入、存储、过滤和故障隔离由[日志契约](LOGGING_CONTRACT.md)统一规定，实际诊断覆盖见[本地诊断能力](../capabilities/local-diagnostics.md)，定位方法见[日志使用](../guides/LOGGING.md)。协议诊断不能改变响应接受、重试或 Thread 事实；没有记录具体原因时不得根据宽泛错误码推定根因。
