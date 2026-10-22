@@ -20,7 +20,7 @@ M2开放`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait
 
 ## 本阶段集中核对的具体行为
 
-下表将已确认原则展开为M2实施场景；新展开的取舍在实现前集中交由用户纠偏，不把内部增量变为新的审批节点。
+下表将已确认原则展开为M2实施场景，已获用户集中确认；内部增量不构成新的审批节点。
 
 | 场景 | 建议行为与验收证据 |
 | --- | --- |
@@ -87,5 +87,7 @@ M2开放`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait
 - 技术完成、用户试用与理解复核分别记录。用户首次试用检查：两个子方调研、途中补充、等待后整合、超时后仍可继续；不要求验证尚未开放的中断/恢复工具。
 
 ## 参考与边界
+
+实施结果：三个增量均已完成；增量2后的轻量复核及最终集成修复已闭环。完整回归787通过、10忽略，日常版本已安装。测试批次、技术完成与用户试用状态以[STATUS](STATUS.md)为准，操作场景见[试用指南](guides/subagent-testing.md)。
 
 本地Codex学习资料：`docs/learning/lessons/0021-subagent-message-delivery-and-execution.md`、`practice/0006-subagent-lifecycle-lab.md`及其验收材料。课程明确QueueOnly/TriggerTurn、最终答复附近普通消息留待下一轮、wait观察调用方输入活动及通知尽力交付。定向源码核对本地`cb552fb7e`的`codex-rs/core/src/tools/handlers/multi_agents_v2/{send_message,wait}.rs`确认消息标记与等待行为。这里只引用行为，不复制源码、不修改学习账本，不据资料prepared状态否定本地已完成阶段。

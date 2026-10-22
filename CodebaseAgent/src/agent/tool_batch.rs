@@ -1,7 +1,7 @@
 //! Private Agent stage: workers return results; only Agent changes history.
 
 use super::*;
-use crate::tools::{ToolConcurrency, ToolResult};
+use crate::tools::{ToolConcurrency, ToolExecutionKind, ToolFuture, ToolResult};
 use futures::FutureExt;
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::oneshot;
@@ -13,14 +13,16 @@ enum CallState {
     Recorded,
 }
 
-async fn receive_result(
-    index: usize,
-    receiver: oneshot::Receiver<ToolResult>,
-) -> (usize, ToolResult) {
-    let result = receiver
-        .await
-        .unwrap_or_else(|_| ToolResult::failure("tool worker ended without a result"));
-    (index, result)
+async fn receive_result(index: usize, result: ToolFuture) -> (usize, ToolResult) {
+    (index, result.await)
+}
+
+fn worker_result(receiver: oneshot::Receiver<ToolResult>) -> ToolFuture {
+    Box::pin(async move {
+        receiver
+            .await
+            .unwrap_or_else(|_| ToolResult::failure("tool worker ended without a result"))
+    })
 }
 
 impl<M, T, C> Agent<M, T, C>
@@ -125,21 +127,44 @@ where
                     call_id = call.id().value()
                 );
                 let admission = worker_span.in_scope(|| {
-                    self.tool_runner.start_in_context(
-                        &mut self.tool_executor,
-                        self.identity.thread_id().as_str(),
-                        call.tool_name(),
-                        call.arguments(),
-                        capabilities[next],
-                        cancellation.clone(),
-                        Some(crate::tools::ToolCallContext {
-                            identity: &self.identity,
-                            turn_id,
-                            step_id,
-                            call_id: call.id(),
-                            history: self.history.entries(),
-                        }),
-                    )
+                    let context = crate::tools::ToolCallContext {
+                        identity: &self.identity,
+                        turn_id,
+                        step_id,
+                        call_id: call.id(),
+                        history: self.history.entries(),
+                        turn_input: self.turn_input.clone(),
+                    };
+                    if self.tool_executor.execution_kind(call.tool_name())
+                        == ToolExecutionKind::Coordination
+                    {
+                        let future = self.tool_executor.prepare_coordination(
+                            call.tool_name(),
+                            call.arguments(),
+                            context,
+                            cancellation.clone(),
+                        );
+                        let guarded: ToolFuture = Box::pin(async move {
+                            std::panic::AssertUnwindSafe(future)
+                                .catch_unwind()
+                                .await
+                                .unwrap_or_else(|_| {
+                                    ToolResult::failure("coordination tool panicked")
+                                })
+                        });
+                        return Ok(guarded);
+                    }
+                    self.tool_runner
+                        .start_in_context(
+                            &mut self.tool_executor,
+                            self.identity.thread_id().as_str(),
+                            call.tool_name(),
+                            call.arguments(),
+                            capabilities[next],
+                            cancellation.clone(),
+                            Some(context),
+                        )
+                        .map(worker_result)
                 });
                 match admission {
                     Ok(receiver) => {
@@ -200,8 +225,8 @@ where
             }
         }
 
-        // Dropping receivers isolates late results, not the actual workers.
-        // Their handles and permits remain with the execution supervisor until join.
+        // Dropping coordination futures cancels them. Dropping worker receivers
+        // isolates late results; actual workers retain supervised permits until join.
         drop(running);
         for (call, state) in calls.iter().zip(&mut states) {
             self.commit_batch_slot(turn_id, step_id, call, state)?;

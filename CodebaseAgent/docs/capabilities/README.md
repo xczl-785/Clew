@@ -4,7 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
-| `subagents` | 内部子方创建、独立执行、容量、过滤背景与持久关系；尚未开放日常协作工具 | `SubagentRuntime`、`SubagentTools` 内部适配 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
+| `subagents` | 直接子方创建、通信、连续派工、结果回流与等待；进程内会话协作 | 普通受管会话五个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
 | `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | F4、`/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |
 | `model-protocols` | 完整响应、工具身份、思考状态与跨协议历史投影 | `ProductionModel`、Responses `Session` | `agent-runtime`调度，`durable-thread-recovery`保存事实，`tui-conversation`展示 | [model-protocols.md](model-protocols.md) |

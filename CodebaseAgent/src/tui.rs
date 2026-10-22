@@ -1736,7 +1736,10 @@ impl TuiState {
                         continue;
                     }
                     RestoredConversationEntry::ToolCalls { .. }
-                    | RestoredConversationEntry::ToolOutput { .. } => continue,
+                    | RestoredConversationEntry::ToolOutput { .. }
+                    // Dedicated collaboration activity UI is deferred; never render
+                    // an agent-supplied message as a human user's recovered input.
+                    | RestoredConversationEntry::CollaborationMessage(_) => continue,
                     RestoredConversationEntry::SessionBoundary(session_id) => {
                         restored_scope = None;
                         restored_group = None;
@@ -1818,6 +1821,7 @@ impl TuiState {
                     RestoredConversationEntry::SessionBoundary(session_id) => format!("---------------- Session {session_id} ----------------"),
                     RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
                     RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
+                    RestoredConversationEntry::CollaborationMessage(_) => unreachable!("collaboration entries are not user chat entries"),
                     RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
                     RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted { .. } | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) | RestoredConversationEntry::AssistantProcessMessage { .. } => unreachable!("work process entries are projected into their group"),
                     RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),

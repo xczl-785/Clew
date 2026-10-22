@@ -31,6 +31,12 @@ where
         prepared: &PreparedModelRequest,
         cancellation: &TurnCancellation,
     ) -> Result<(), TurnError> {
+        // Snapshot only already-recorded input. Messages arriving while the compactor
+        // awaits remain queued and are recorded at the next normal boundary.
+        let pending_collaboration = self
+            .collaboration_inbox
+            .as_ref()
+            .map_or_else(Vec::new, |inbox| inbox.recorded_unsampled());
         let request = &prepared.request;
         let request_bytes = prepared.encoded_bytes;
         let request_tokens = prepared.estimated_tokens;
@@ -70,13 +76,27 @@ where
                 before_bytes: request_bytes,
             },
         );
+        // Unsampled input is not summarizable history yet. Preserve it verbatim
+        // beside the summary rather than asking the compactor to interpret it.
+        let preserved_content: Vec<_> = pending_collaboration
+            .iter()
+            .map(|message| message.model_content())
+            .collect();
+        let summarized_history = request.history().iter().filter(|entry| {
+            !matches!(entry, crate::history::HistoryEntry::UserMessage(content) if preserved_content.contains(content))
+        }).cloned().collect();
+        let compaction_source = ModelRequest::new(
+            request.instructions().to_owned(),
+            summarized_history,
+            self.tool_executor.specifications(),
+        );
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
         let run_observer = &mut self.run_observer;
         let compaction_request = sample_compactor(
             &mut self.compactor,
-            request,
+            &compaction_source,
             self.model_request_timing,
             self.model_retry_policy,
             |event| {
@@ -139,11 +159,17 @@ where
                 ));
             }
         };
+        let mut replacement = vec![crate::history::HistoryEntry::CompactionSummary(
+            summary.clone(),
+        )];
+        replacement.extend(
+            pending_collaboration
+                .iter()
+                .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
+        );
         let compacted_request = ModelRequest::new(
             CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
-            vec![crate::history::HistoryEntry::CompactionSummary(
-                summary.clone(),
-            )],
+            replacement,
             self.tool_executor.specifications(),
         );
         let compacted_bytes = compacted_request.encoded_size_bytes();
@@ -249,11 +275,11 @@ where
                 },
             ));
         };
-        let receipt = match if establishes_new_context {
-            thread_store.compact_new_model_context(summary.clone())
-        } else {
-            thread_store.compact(summary.clone())
-        } {
+        let receipt = match thread_store.compact_with_pending_collaboration(
+            summary.clone(),
+            establishes_new_context,
+            pending_collaboration.clone(),
+        ) {
             Ok(receipt) => receipt,
             Err(error) => {
                 self.persistence_failed = true;
@@ -269,6 +295,9 @@ where
             }
         };
         self.history.replace_with_compaction_summary(summary);
+        for message in pending_collaboration {
+            self.history.append_user_message(message.model_content());
+        }
         self.token_anchor = None;
         self.record_trace(
             turn_id,

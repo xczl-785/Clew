@@ -40,6 +40,11 @@ pub(super) fn restore_history(
                     .map_err(|_| ThreadStoreError::InvalidRecord)?;
             }
         }
+        if let ThreadEvent::CollaborationMessage { message } = &record.event
+            && !message.is_valid()
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         if let ThreadEvent::UserMessageSubmitted { input_id, .. } = &record.event
             && input_id.trim().is_empty()
         {
@@ -119,6 +124,12 @@ pub(super) fn restore_history(
                 compacted_through_sequence,
                 summary,
                 model_context,
+            }
+            | ThreadEvent::CollaborationCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                model_context,
+                ..
             } => {
                 if responses_state_seen && model_context.is_none() {
                     return Err(ThreadStoreError::ResponsesCompactionUnsupported);
@@ -139,6 +150,19 @@ pub(super) fn restore_history(
                     responses_state_seen = false;
                 }
                 history.replace_with_compaction_summary(summary.clone());
+                if let ThreadEvent::CollaborationCompactionCheckpoint {
+                    pending_collaboration,
+                    ..
+                } = &record.event
+                {
+                    let mut ids = HashSet::new();
+                    for message in pending_collaboration {
+                        if !message.is_valid() || !ids.insert(&message.id) {
+                            return Err(ThreadStoreError::InvalidRecord);
+                        }
+                        history.append_user_message(message.model_content());
+                    }
+                }
                 pending.clear();
                 call_ids.clear();
                 next_call_id = 1;
@@ -224,6 +248,9 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
             }
+            ThreadEvent::CollaborationMessage { message } => {
+                entries.push(ThreadDisplayEntry::CollaborationMessage(message.clone()))
+            }
             ThreadEvent::AssistantMessageCommitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::AssistantMessage {
                     content: content.clone(),
@@ -291,7 +318,8 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             }
             ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
-            ThreadEvent::CompactionCheckpoint { .. } => {
+            ThreadEvent::CompactionCheckpoint { .. }
+            | ThreadEvent::CollaborationCompactionCheckpoint { .. } => {
                 entries.push(ThreadDisplayEntry::CompactionCheckpoint {
                     sequence: record.sequence,
                 })
@@ -362,6 +390,9 @@ fn replay_turn(
             ThreadEvent::UserMessage { content }
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 history.append_user_message(content.clone())
+            }
+            ThreadEvent::CollaborationMessage { message } => {
+                history.append_user_message(message.model_content())
             }
             ThreadEvent::FunctionCallBatch {
                 calls,
@@ -458,6 +489,7 @@ fn replay_turn(
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
+            | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
         }
     }

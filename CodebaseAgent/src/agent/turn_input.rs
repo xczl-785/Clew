@@ -48,6 +48,7 @@ pub enum SteerError {
 #[derive(Default)]
 struct InputState {
     active: Option<ActiveInput>,
+    generation: u64,
 }
 
 struct ActiveInput {
@@ -62,9 +63,33 @@ struct ActiveInput {
 #[derive(Clone, Default)]
 pub struct TurnInputHandle {
     state: Arc<Mutex<InputState>>,
+    notify: Arc<tokio::sync::Notify>,
 }
 
 impl TurnInputHandle {
+    pub fn has_pending_input(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .is_some_and(|a| !a.pending.is_empty())
+    }
+    pub fn activity(&self) -> u64 {
+        self.state.lock().unwrap().generation
+    }
+    pub async fn changed(&self, since: u64) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.activity() != since {
+                return;
+            }
+            notified.await;
+        }
+    }
+
     pub fn active_turn_id(&self) -> Option<TurnId> {
         self.state
             .lock()
@@ -96,16 +121,24 @@ impl TurnInputHandle {
             return Err(SteerError::DuplicateInput);
         }
         active.pending.push_back(input);
-        Ok(active.turn_id)
+        let turn_id = active.turn_id;
+        state.generation += 1;
+        self.notify.notify_waiters();
+        Ok(turn_id)
     }
 
-    pub(super) fn begin(&self, turn_id: TurnId, initial_id: Option<&str>) -> ActiveTurnInput {
+    pub(super) fn begin(
+        &self,
+        turn_id: TurnId,
+        initial_id: Option<&str>,
+        steerable: bool,
+    ) -> ActiveTurnInput {
         let mut state = self.state.lock().unwrap();
         assert!(state.active.is_none(), "one active Turn per Agent");
         state.active = Some(ActiveInput {
             turn_id,
             accepting: true,
-            steerable: initial_id.is_some(),
+            steerable,
             pending: VecDeque::new(),
             ids: initial_id.into_iter().map(str::to_owned).collect(),
         });

@@ -96,6 +96,7 @@ pub enum ThreadDisplayEntry {
         elapsed_ms: Option<u64>,
     },
     UserMessage(String),
+    CollaborationMessage(crate::collaboration_input::CollaborationMessage),
     AssistantMessage {
         content: String,
         delivered: bool,
@@ -240,6 +241,9 @@ pub(crate) enum ThreadEvent {
     UserMessage {
         content: String,
     },
+    CollaborationMessage {
+        message: crate::collaboration_input::CollaborationMessage,
+    },
     UserMessageSubmitted {
         input_id: String,
         content: String,
@@ -289,6 +293,12 @@ pub(crate) enum ThreadEvent {
     Interrupted {
         interrupted_session_id: String,
         interrupted_turn_id: u64,
+    },
+    CollaborationCompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     },
     CompactionCheckpoint {
         compacted_through_sequence: u64,
@@ -495,6 +505,10 @@ impl JsonlThreadStore {
                 ThreadEvent::CompactionCheckpoint {
                     model_context: Some(ModelContextTransition::NewContext),
                     ..
+                }
+                | ThreadEvent::CollaborationCompactionCheckpoint {
+                    model_context: Some(ModelContextTransition::NewContext),
+                    ..
                 } => false,
                 ThreadEvent::FunctionCallBatch {
                     assistant_state, ..
@@ -625,7 +639,7 @@ impl JsonlThreadStore {
         if self.responses_state_seen {
             return Err(ThreadStoreError::ResponsesCompactionUnsupported);
         }
-        self.commit_compaction(summary.into(), None)
+        self.commit_compaction(summary.into(), None, Vec::new())
     }
 
     /// Installs a local summary as an explicitly fresh model context. Durable facts remain intact.
@@ -633,6 +647,15 @@ impl JsonlThreadStore {
         &mut self,
         summary: impl Into<String>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
+        self.validate_new_model_context()?;
+        self.commit_compaction(
+            summary.into(),
+            Some(ModelContextTransition::NewContext),
+            Vec::new(),
+        )
+    }
+
+    fn validate_new_model_context(&self) -> Result<(), ThreadStoreError> {
         let bytes = fs::read(&self.path).map_err(|error| ThreadStoreError::Io(error.kind()))?;
         let (mut records, valid_length) = parse_records(&bytes)?;
         if valid_length != bytes.len() {
@@ -645,26 +668,58 @@ impl JsonlThreadStore {
             extend_with_repair_records(&mut records, &self.thread_id, &repair);
         }
         restore_history(&records[1..], header_origin(&records))?;
-        self.commit_compaction(summary.into(), Some(ModelContextTransition::NewContext))
+        Ok(())
+    }
+    pub(crate) fn compact_with_pending_collaboration(
+        &mut self,
+        summary: String,
+        new_context: bool,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        if new_context {
+            self.validate_new_model_context()?;
+        } else if self.responses_state_seen {
+            return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+        }
+        self.commit_compaction(
+            summary,
+            new_context.then_some(ModelContextTransition::NewContext),
+            pending,
+        )
     }
 
     fn commit_compaction(
         &mut self,
         summary: String,
         model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
         if summary.trim().is_empty() {
             return Err(ThreadStoreError::EmptyCompactionSummary);
         }
         let compacted_through_sequence = self.next_sequence - 1;
         let checkpoint_sequence = self.next_sequence;
-        self.append_recovery(ThreadEvent::CompactionCheckpoint {
-            compacted_through_sequence,
-            summary: summary.clone(),
-            model_context,
-        })?;
+        let checkpoint = if pending_collaboration.is_empty() {
+            ThreadEvent::CompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context,
+            }
+        } else {
+            ThreadEvent::CollaborationCompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context,
+                pending_collaboration: pending_collaboration.clone(),
+            }
+        };
+        self.append_recovery(checkpoint)?;
         self.restored_history
             .replace_with_compaction_summary(summary.clone());
+        for message in pending_collaboration {
+            self.restored_history
+                .append_user_message(message.model_content());
+        }
         self.next_call_id = 1;
         Ok(CompactionReceipt {
             checkpoint_sequence,
@@ -718,6 +773,7 @@ impl JsonlThreadStore {
             ThreadEvent::TurnStarted => "turn_started",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
+            ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
             ThreadEvent::FunctionCallBatch { .. } => "call_batch",
             ThreadEvent::FunctionCallOutput { .. } => "tool_output",
             ThreadEvent::AssistantMessage { .. } => "assistant_message",
@@ -728,6 +784,9 @@ impl JsonlThreadStore {
             ThreadEvent::CallOutcomeUnknown { .. } => "unknown_call_recovery",
             ThreadEvent::Interrupted { .. } => "interrupted_recovery",
             ThreadEvent::CompactionCheckpoint { .. } => "compaction_checkpoint",
+            ThreadEvent::CollaborationCompactionCheckpoint { .. } => {
+                "collaboration_compaction_checkpoint"
+            }
         };
         let span = tracing::info_span!(
             "thread_commit",
@@ -769,6 +828,9 @@ impl JsonlThreadStore {
         step_id: Option<u64>,
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
+        if matches!(&event, ThreadEvent::CollaborationMessage { message } if !message.is_valid()) {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         if matches!(&event, ThreadEvent::UserMessageSubmitted { input_id, .. } if input_id.trim().is_empty())
         {
             return Err(ThreadStoreError::InvalidRecord);
@@ -835,6 +897,9 @@ impl JsonlThreadStore {
         if matches!(
             &record.event,
             ThreadEvent::CompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
+            } | ThreadEvent::CollaborationCompactionCheckpoint {
                 model_context: Some(ModelContextTransition::NewContext),
                 ..
             }
@@ -1053,6 +1118,11 @@ fn find_incomplete_turn(
                 compacted_through_sequence,
                 summary,
                 ..
+            }
+            | ThreadEvent::CollaborationCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                ..
             } => {
                 if repair_started {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -1120,6 +1190,7 @@ fn unresolved_call_ids(
             }
             ThreadEvent::UserMessage { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
+            | ThreadEvent::CollaborationMessage { .. }
             | ThreadEvent::AssistantMessage { .. }
             | ThreadEvent::AssistantMessageCommitted { .. } => {}
             ThreadEvent::TurnStarted
@@ -1128,6 +1199,7 @@ fn unresolved_call_ids(
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
+            | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
         }
     }

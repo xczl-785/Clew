@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M2 plan ready; scenario alignment` |
-| Active | 用户要求继续M2；已结合software-architecture完成现有责任与Codex资料核对，形成三个内部增量的计划；本轮尚未修改行为代码 |
-| Recommended action | 集中核对[M2计划](SUBAGENT_M2_PLAN.md)的普通消息收尾、未采样followup接续及空闲父方结果行为，然后连续实现；M2结束首次完整试用 |
+| State | `subagent M2 technically complete; user trial pending` |
+| Active | M2三个增量已完成并通过完整回归；五个协作工具已接入普通受管会话，等待用户试用与理解复核 |
+| Recommended action | 按[Subagent试用指南](guides/subagent-testing.md)体验完整协作；M3开始前结合software-architecture制定阶段渐进式计划 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
-| Open decision | M1与M0既定原则不重开；M2具体场景展开待集中纠偏。M3/M4各在开始前结合software-architecture制定阶段计划 |
+| Open decision | M2场景已确认；仅新证据改变重要边界时局部重开。M3/M4各在开始前结合software-architecture制定阶段计划 |
 
 ## Active
 
@@ -21,6 +21,14 @@
 独立 `interaction-redesign` 任务保持其本地生命周期，当前不代为关闭，也不修改其目录。文档转址兼容边界见[文档入口](README.md)。
 
 ### Subagent 本轮规划输入
+
+M2技术交付（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。专用协作UI仍延期，M3中断/关闭工具与M4协作恢复未提前开放。
+
+本阶段轻量复核修正了两个边界：压缩必须保留已记录但未采样的协作原文与来源，并计入完整容量；不可用子方先关闭邮箱准入，再收集未处理触发，避免并发发送遗漏。定向测试固定这两条竞争路径；实际ModelRuntime转换测试覆盖换模型、切换失败、删除其它/当前会话和新建。
+
+M2最终回归：隔离可写LOCALAPPDATA下运行`cargo test --workspace --quiet -- --test-threads=1`，787通过、10忽略、0失败；fmt及diff空白检查通过。生产装配集成使用本地HTTP gate，未调用外部模型；真实模型体验及用户理解复核尚未完成。已通过`scripts/dev-install.ps1`构建并安装debug日常版本到`C:/Users/Admin/.cargo/bin/codebase-agent.exe`。
+
+以下保留M1交付基线；其中尚未接入日常入口的说明仅指M1结束时，已由上述M2交付推进。
 
 M1技术结果：创建独立子方、初始输入提交ACK、启动容量、none/all过滤背景、schema 2持久关系、生产模型装配及内部spawn工具已完成。应用适配具备shutdown并永久关闭准入；实际CLI/TUI注册与切换/退出调用在M2日常开放时接线。内部列表、join和close是生命周期基础，不表示M2/M3模型工具提前交付。入口与证据见[Subagent能力](capabilities/subagents.md)。
 

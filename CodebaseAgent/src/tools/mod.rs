@@ -26,12 +26,21 @@ pub enum ToolConcurrency {
     Exclusive,
 }
 
+/// Local scheduling policy. Coordination futures do not perform blocking repository work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolExecutionKind {
+    #[default]
+    Worker,
+    Coordination,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
     name: String,
     description: String,
     parameters: Value,
     concurrency: ToolConcurrency,
+    execution_kind: ToolExecutionKind,
 }
 
 impl ToolSpec {
@@ -41,6 +50,7 @@ impl ToolSpec {
             description: description.into(),
             parameters,
             concurrency: ToolConcurrency::Exclusive,
+            execution_kind: ToolExecutionKind::Worker,
         }
     }
 
@@ -64,6 +74,15 @@ impl ToolSpec {
 
     pub fn concurrency(&self) -> ToolConcurrency {
         self.concurrency
+    }
+
+    pub fn with_execution_kind(mut self, kind: ToolExecutionKind) -> Self {
+        self.execution_kind = kind;
+        self
+    }
+
+    pub fn execution_kind(&self) -> ToolExecutionKind {
+        self.execution_kind
     }
 }
 
@@ -98,6 +117,8 @@ impl ToolResult {
 }
 
 pub type ToolJob = Box<dyn FnOnce(TurnCancellation) -> ToolResult + Send + 'static>;
+pub type ToolFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult> + Send + 'static>>;
 
 /// Read-only facts at admission. A job must own any snapshot it needs after preparation.
 pub struct ToolCallContext<'a> {
@@ -106,6 +127,7 @@ pub struct ToolCallContext<'a> {
     pub step_id: crate::StepId,
     pub call_id: crate::CallId,
     pub history: &'a [crate::HistoryEntry],
+    pub turn_input: crate::TurnInputHandle,
 }
 
 pub trait ToolExecutor {
@@ -119,6 +141,32 @@ pub trait ToolExecutor {
             .find(|spec| spec.name() == tool_name)
             .map(ToolSpec::concurrency)
             .unwrap_or_default()
+    }
+
+    fn execution_kind(&self, tool_name: &str) -> ToolExecutionKind {
+        self.specifications()
+            .iter()
+            .find(|spec| spec.name() == tool_name)
+            .map(ToolSpec::execution_kind)
+            .unwrap_or_default()
+    }
+
+    /// Prepared at batch admission and polled only by the owning Agent. The
+    /// future must own its context snapshot; dropping it cancels coordination.
+    /// Blocking or detached repository work belongs in the supervised Worker path.
+    fn prepare_coordination(
+        &mut self,
+        _tool_name: &str,
+        _arguments: &str,
+        _context: ToolCallContext<'_>,
+        _cancellation: TurnCancellation,
+    ) -> ToolFuture {
+        Box::pin(async {
+            failure(
+                "UnsupportedCoordinationTool",
+                "coordination is not implemented",
+            )
+        })
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob;

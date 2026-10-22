@@ -29,9 +29,7 @@ mod model_memory;
 mod model_metadata;
 mod model_probe;
 mod model_runtime;
-// M1 integration is exercised offline; daily exposure waits for the M2 result loop.
 mod siwc_management;
-#[allow(dead_code)]
 mod subagent_tools;
 mod tui;
 
@@ -327,6 +325,9 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
             .expect("legacy TUI requires --resume"),
     )
     .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+    if store.subagent_origin().is_some() {
+        return Err("子 Agent 记录由父会话管理，不能作为普通用户会话打开".to_owned());
+    }
     let repository = store.repository().clone();
     let thread_id = store.thread_id().to_owned();
     let recovery_events = store.recovery_events().to_vec();
@@ -401,7 +402,7 @@ async fn run_managed_tui(
     let tool_runtime = startup_settings.execution_runtime();
     let factory = model_runtime::SessionFactory::new(
         repository,
-        startup_settings,
+        startup_settings.clone(),
         tool_runtime,
         arguments.debug_compact,
     );
@@ -409,10 +410,14 @@ async fn run_managed_tui(
     let mut runtime = model_runtime::ModelRuntime::new(selected_model);
     let mut initial_question = None;
     let mut preferences = tui::TuiPreferences::default();
+    let mut collaboration = subagent_tools::CollaborationOwner::default();
 
     let mut terminal = tui::TerminalHost::new()?;
     let result = async {
         loop {
+            collaboration
+                .retain_parent(runtime.thread_id.as_deref())
+                .await;
             management.lock().unwrap().publish_current(
                 runtime.current(),
                 runtime.ready(),
@@ -431,13 +436,40 @@ async fn run_managed_tui(
                 model_management: Some(management.clone()),
             };
             let outcome = if let Some(prepared) = runtime.take_prepared() {
+                let session = collaboration.attach(&prepared.thread_id, &factory, &catalog);
+                let inbox = session.inbox();
+                let (settings, accounts_root) = {
+                    let management = management.lock().unwrap();
+                    (
+                        management
+                            .config()
+                            .unwrap_or_else(|_| startup_settings.clone()),
+                        management.accounts_root(),
+                    )
+                };
+                let snapshot = runtime
+                    .snapshot()
+                    .expect("prepared session has a frozen model")
+                    .clone();
+                let agent = prepared
+                    .agent
+                    .map_tool_executor(|tools| {
+                        subagent_tools::SubagentTools::new(
+                            tools,
+                            session,
+                            snapshot,
+                            settings,
+                            accounts_root,
+                        )
+                    })
+                    .with_collaboration_inbox(inbox);
                 let restored_session = initial_question
                     .is_none()
-                    .then(|| prepared.agent.restored_session_view());
+                    .then(|| agent.restored_session_view());
                 let (observer, receiver) = tui::observation_channel();
                 terminal
                     .run_agent(
-                        prepared.agent.with_run_observer(observer),
+                        agent.with_run_observer(observer),
                         receiver,
                         tui::TuiMetadata {
                             access_context: runtime
@@ -556,6 +588,7 @@ async fn run_managed_tui(
         }
     }
     .await;
+    collaboration.shutdown().await;
     terminal.finish(result)
 }
 

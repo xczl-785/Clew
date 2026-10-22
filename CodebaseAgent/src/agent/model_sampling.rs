@@ -18,12 +18,18 @@ where
         let request_tokens = prepared.estimated_tokens;
         let timing = self.model_request_timing;
         let retry_policy = self.model_retry_policy;
+        let collaboration_inbox = self.collaboration_inbox.clone();
         let model = &mut self.model;
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
         let run_observer = &mut self.run_observer;
         let model_request = sample_model(model, request, timing, retry_policy, |event| {
+            if matches!(event, ModelSamplingEvent::Started(1)) {
+                if let Some(inbox) = &collaboration_inbox {
+                    inbox.sampled();
+                }
+            }
             let event = match event {
                 ModelSamplingEvent::Trace(event) => event,
                 ModelSamplingEvent::Started(attempt)

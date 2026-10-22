@@ -312,6 +312,10 @@ impl ModelManagement {
         )
     }
 
+    pub fn accounts_root(&self) -> std::path::PathBuf {
+        crate::siwc_management::accounts_root(self.store.path())
+    }
+
     pub fn selection(&self, explicit: Option<&str>) -> Result<Option<ResolvedModel>, String> {
         if let Some(name) = explicit {
             return self.resolve_working(name).map(Some);

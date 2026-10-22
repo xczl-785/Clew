@@ -83,6 +83,7 @@ pub enum RestoredConversationEntry {
         sequence: Option<u64>,
     },
     UserMessage(String),
+    CollaborationMessage(crate::collaboration_input::CollaborationMessage),
     AssistantMessage {
         content: String,
         delivered: bool,
@@ -726,6 +727,7 @@ impl From<HistoryError> for TurnError {
 }
 
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
+    collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
     turn_input: TurnInputHandle,
     model: M,
     tool_executor: T,
@@ -759,6 +761,7 @@ where
     pub fn new(model: M, limits: AgentLimits, identity: SessionIdentity) -> Self {
         Self {
             model,
+            collaboration_inbox: None,
             turn_input: TurnInputHandle::default(),
             tool_executor: NoTools,
             tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
@@ -793,6 +796,7 @@ where
     ) -> Self {
         Self {
             model,
+            collaboration_inbox: None,
             turn_input: TurnInputHandle::default(),
             tool_executor,
             tool_runner: ToolExecutionRuntime::new(limits.max_parallel_tool_calls().max(2)),
@@ -820,6 +824,45 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
+    pub fn map_tool_executor<U: ToolExecutor>(self, map: impl FnOnce(T) -> U) -> Agent<M, U, C> {
+        Agent {
+            collaboration_inbox: self.collaboration_inbox,
+            turn_input: self.turn_input,
+            model: self.model,
+            tool_executor: map(self.tool_executor),
+            tool_runner: self.tool_runner,
+            history: self.history,
+            limits: self.limits,
+            next_call_id: self.next_call_id,
+            identity: self.identity,
+            next_turn_id: self.next_turn_id,
+            next_event_sequence: self.next_event_sequence,
+            trace_records: self.trace_records,
+            run_observer: self.run_observer,
+            model_request_timing: self.model_request_timing,
+            model_retry_policy: self.model_retry_policy,
+            thread_store: self.thread_store,
+            compactor: self.compactor,
+            token_anchor: self.token_anchor,
+            persistence_failed: self.persistence_failed,
+        }
+    }
+    pub fn with_collaboration_inbox(
+        mut self,
+        inbox: crate::collaboration_input::CollaborationInbox,
+    ) -> Self {
+        self.collaboration_inbox = Some(inbox);
+        self
+    }
+    pub fn is_unavailable(&self) -> bool {
+        self.persistence_failed
+    }
+    pub async fn run_collaboration_turn(
+        &mut self,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.run_turn_input(None, None, cancellation, None).await
+    }
     /// Bind a shared execution owner before running this Agent.
     pub fn with_tool_execution_runtime(mut self, runtime: ToolExecutionRuntime) -> Self {
         assert_eq!(
@@ -844,6 +887,7 @@ where
         let mut limits = self.limits;
         limits.auto_compact_threshold_bytes = Some(threshold_bytes);
         Ok(Agent {
+            collaboration_inbox: self.collaboration_inbox,
             turn_input: self.turn_input,
             model: self.model,
             tool_executor: self.tool_executor,
@@ -964,6 +1008,9 @@ where
                         ThreadDisplayEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
+                        ThreadDisplayEntry::CollaborationMessage(message) => {
+                            RestoredConversationEntry::CollaborationMessage(message.clone())
+                        }
                         ThreadDisplayEntry::AssistantMessage { content, delivered } => {
                             RestoredConversationEntry::AssistantMessage {
                                 content: content.clone(),
@@ -1056,13 +1103,8 @@ where
         cancellation: &TurnCancellation,
         committed: impl FnOnce(TurnId) + Send + 'static,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(
-            input.content().to_owned(),
-            Some(input),
-            cancellation,
-            Some(Box::new(committed)),
-        )
-        .await
+        self.run_turn_input(None, Some(input), cancellation, Some(Box::new(committed)))
+            .await
     }
 
     /// Explicit opt-in; existing callers keep their single-input Turn behavior.
@@ -1071,7 +1113,7 @@ where
         input: TurnInput,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(input.content().to_owned(), Some(input), cancellation, None)
+        self.run_turn_input(None, Some(input), cancellation, None)
             .await
     }
 
@@ -1080,14 +1122,14 @@ where
         question: impl Into<String>,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(question.into(), None, cancellation, None)
+        self.run_turn_input(Some(question.into()), None, cancellation, None)
             .await
     }
 
     #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
     async fn run_turn_input(
         &mut self,
-        question: String,
+        question: Option<String>,
         initial_input: Option<TurnInput>,
         cancellation: &TurnCancellation,
         committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
@@ -1101,10 +1143,12 @@ where
         self.trace_records.clear();
         let started = std::time::Instant::now();
         let turn_id = self.allocate_turn_id();
-        let active = self
-            .turn_input
-            .begin(turn_id, initial_input.as_ref().map(TurnInput::id));
-        let steerable = initial_input.is_some();
+        let steerable = initial_input.is_some() || self.collaboration_inbox.is_some();
+        let active = self.turn_input.begin(
+            turn_id,
+            initial_input.as_ref().map(TurnInput::id),
+            steerable,
+        );
         tracing::Span::current().record("turn_id", turn_id.value());
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
@@ -1113,7 +1157,7 @@ where
             if let Some(committed) = committed {
                 committed(turn_id);
             }
-        } else {
+        } else if let Some(question) = question {
             self.persist_event(
                 turn_id,
                 None,
@@ -1142,7 +1186,12 @@ where
             if cancellation.is_cancelled() {
                 return self.cancel_turn(turn_id);
             }
-            if active.has_pending() {
+            if active.has_pending()
+                || self
+                    .collaboration_inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.has_pending_trigger())
+            {
                 continue;
             }
             self.observe_run(RunObservation::TurnFinishing {
@@ -1189,6 +1238,7 @@ where
                     self.record_turn_input(turn_id, input)?;
                 }
             }
+            self.record_collaboration_input(turn_id)?;
             let prepared = self.prepare_model_request(turn_id);
             let request_bytes = prepared.encoded_bytes;
             let request_tokens = prepared.estimated_tokens;
@@ -1252,7 +1302,12 @@ where
                     if cancellation.is_cancelled() {
                         return self.cancel_turn(turn_id);
                     }
-                    if active.has_pending() {
+                    if active.has_pending()
+                        || self
+                            .collaboration_inbox
+                            .as_ref()
+                            .is_some_and(|inbox| inbox.has_pending_trigger())
+                    {
                         continue;
                     }
                     return Ok(FinalAnswer {
@@ -1509,6 +1564,24 @@ where
         if let Some(observer) = self.run_observer.as_mut() {
             let _ = observer.observe(&observation);
         }
+    }
+
+    fn record_collaboration_input(&mut self, turn_id: TurnId) -> Result<(), TurnError> {
+        let Some(inbox) = self.collaboration_inbox.clone() else {
+            return Ok(());
+        };
+        for message in inbox.unrecorded() {
+            self.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::CollaborationMessage {
+                    message: message.clone(),
+                },
+            )?;
+            self.history.append_user_message(message.model_content());
+            inbox.recorded(&message.id);
+        }
+        Ok(())
     }
 
     fn record_turn_input(&mut self, turn_id: TurnId, input: TurnInput) -> Result<(), TurnError> {
@@ -2527,6 +2600,7 @@ mod tests {
             .unwrap()
             .with_token_context(TokenContextPolicy::new(1_000, 100, 800).unwrap());
         let agent = Agent {
+            collaboration_inbox: None,
             turn_input: super::TurnInputHandle::default(),
             model: EstimatingModel,
             tool_executor: ScriptedTool::respond_with(ToolResult::success("unused")),
@@ -2589,6 +2663,7 @@ mod tests {
         ))));
         let tool = ScriptedTool::respond_with(ToolResult::success("must not be used"));
         let mut agent = Agent {
+            collaboration_inbox: None,
             turn_input: super::TurnInputHandle::default(),
             model,
             tool_executor: tool,

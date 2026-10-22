@@ -1,6 +1,7 @@
 //! Deterministic harness for learning and validating code-understanding agent behavior.
 
 mod agent;
+pub mod collaboration_input;
 mod compaction;
 mod conversation_catalog;
 mod history;
@@ -54,7 +55,7 @@ pub use thread_store::{
     ThreadStoreError, ThreadToolCall,
 };
 pub use tools::{
-    NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionRuntime,
-    ToolExecutionSnapshot, ToolExecutor, ToolInvocation, ToolJob, ToolRegistry, ToolResult,
-    ToolSpec,
+    NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionKind,
+    ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor, ToolFuture, ToolInvocation, ToolJob,
+    ToolRegistry, ToolResult, ToolSpec,
 };

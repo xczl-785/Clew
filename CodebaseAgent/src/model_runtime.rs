@@ -911,6 +911,7 @@ pub(crate) struct PreparedSession {
     pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SessionFactory {
     repository: RepositoryBinding,
     startup_settings: AppConfig,
@@ -965,12 +966,28 @@ impl SessionFactory {
     }
 
     /// The application keeps this owner across parent Turns and model changes.
+    #[cfg(test)]
     pub fn subagent_runtime(
         &self,
         parent_thread_id: &str,
     ) -> codebase_agent::subagents::SubagentRuntime<
         ProductionModel,
         ToolRegistry,
+        ModelCompactor<ProductionModel>,
+    > {
+        codebase_agent::subagents::SubagentRuntime::new(
+            parent_thread_id,
+            self.startup_settings.max_subagents(),
+            self.tool_runtime.clone(),
+        )
+    }
+
+    pub fn subagent_runtime_for<T: codebase_agent::ToolExecutor + Send + 'static>(
+        &self,
+        parent_thread_id: &str,
+    ) -> codebase_agent::subagents::SubagentRuntime<
+        ProductionModel,
+        T,
         ModelCompactor<ProductionModel>,
     > {
         codebase_agent::subagents::SubagentRuntime::new(

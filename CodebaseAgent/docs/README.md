@@ -27,6 +27,7 @@
 | [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |
 | [model-service-testing.md](guides/model-service-testing.md) | 当前接入操作、人工验收步骤与记录方式 | 配置、切换或验证模型时 | 用户操作实际改变时；结束样本归archive |
 | [conversation-testing.md](guides/conversation-testing.md) | 会话目录、搜索、改名、切换和删除的人工检查路径 | 验证会话管理操作时 | 会话操作或检查入口变化时 |
+| [subagent-testing.md](guides/subagent-testing.md) | 日常委派、消息、等待和会话收口试用 | 体验已开放的协作闭环时 | 协作操作或验证边界变化时 |
 | [开发构建并安装](../README.md#构建并安装日常开发主入口) | 日常构建更新、独立安装及启动工作区选择 | 开发构建或换机器使用时 | 脚本参数、安装或启动规则改变时 |
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
