@@ -167,7 +167,7 @@ Responses新上下文摘要通过`compact_new_model_context`提交显式`model_c
 | --- | --- |
 | Turn 与副作用顺序 | [`agent-runtime`](agent-runtime.md): `AR-001`, `AR-002`；本能力持久化规则为 `DTR-002` |
 | Repository Binding | [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-003` |
-| CLI 生命周期与投影 | [`cli-views`](cli-views.md): `CV-002`, `CV-007`, `CV-008` |
+| CLI 生命周期与投影 | [`cli-views`](cli-views.md): `CV-007`, `CV-008`；恢复展示见tui-conversation |
 
 ## Known Consumers
 

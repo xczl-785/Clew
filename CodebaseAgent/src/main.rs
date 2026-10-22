@@ -6,13 +6,12 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::{
-    Agent, AgentLimits, ConversationCatalog, FinalAnswer, JsonlThreadStore, ModelCompactor,
-    ModelRetryPolicy, ProductionModel, RepositoryBinding, SessionIdentity, ThreadRecoveryEvent,
-    TokenContextPolicy, ToolRegistry, TraceEvent, TraceRecord, TurnError,
+    Agent, AgentLimits, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
+    ProductionModel, RepositoryBinding, SessionIdentity, TokenContextPolicy, ToolRegistry,
 };
 use codebase_agent::{local_data_root::LocalDataRoot, logging};
 use model_management::{DEBUG_OUTPUT_RESERVE_TOKENS, apply_debug_model};
-use serde_json::{Value, json};
+use serde_json::json;
 use tracing::Instrument;
 
 mod access_diagnostics;
@@ -111,7 +110,7 @@ fn resolve_model_selection(
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
-    // Logging options are a global prefix, never interpreted inside a question.
+    // Logging options are a global prefix, parsed before command dispatch.
     let explicit_filter = if raw_arguments
         .first()
         .is_some_and(|value| value == "--log-filter")
@@ -163,8 +162,6 @@ async fn main() -> ExitCode {
         }
     }
     let command = match raw_arguments.first().map(String::as_str) {
-        Some("ask") => "ask",
-        Some("trace") => "trace",
         Some("thread") => "thread",
         Some("config") => "config",
         Some("logs") => "logs",
@@ -320,37 +317,16 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
     selected_model = apply_debug_model(selected_model, arguments.debug_compact);
     let model_config = selected_model.model_config()?;
 
-    let (repository, thread_store, thread_id, recovery_events, restored_history_entries) =
-        if let Some(path) = &arguments.resume_path {
-            let store = JsonlThreadStore::open(path)
-                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
-            let repository = store.repository().clone();
-            let thread_id = store.thread_id().to_owned();
-            let recovery_events = store.recovery_events().to_vec();
-            let history_entries = store.history_len();
-            (
-                repository,
-                Some(store),
-                thread_id,
-                recovery_events,
-                Some(history_entries),
-            )
-        } else {
-            let repository = RepositoryBinding::new(
-                arguments
-                    .repository_root
-                    .as_deref()
-                    .expect("a non-resume command requires --repo"),
-            )
-            .map_err(|error| format!("repository binding failed: {error:?}"))?;
-            (
-                repository,
-                None,
-                new_runtime_id("ephemeral-thread"),
-                Vec::new(),
-                None,
-            )
-        };
+    let store = JsonlThreadStore::open(
+        arguments
+            .resume_path
+            .as_ref()
+            .expect("legacy TUI requires --resume"),
+    )
+    .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+    let repository = store.repository().clone();
+    let thread_id = store.thread_id().to_owned();
+    let recovery_events = store.recovery_events().to_vec();
     let repository_root = repository.root().display().to_string();
     let timing = selected_model.timing();
     let model = ProductionModel::new(model_config.clone());
@@ -370,68 +346,31 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
                 .expect("fixed model retry policy must be valid"),
         )
         .expect("model retries require configured request timing");
-    if let Some(store) = thread_store {
-        agent = agent
-            .with_thread_store(store)
-            .map_err(|error| format!("thread recovery failed: {error:?}"))?;
-    }
-    let restored_session = restored_history_entries
-        .is_some()
-        .then(|| agent.restored_session_view());
-
-    if arguments.view == "tui" {
-        let (observer, receiver) = tui::observation_channel();
-        agent = agent.with_run_observer(observer);
-        return tui::run(
-            agent,
-            receiver,
-            tui::TuiMetadata {
-                access_context: access_diagnostics::AccessContext::from_model(&selected_model),
-                thread_id,
-                session_id,
-                repository_root,
-                model_identity: selected_model.identity(),
-                model_presentation: Some(selected_model.presentation()),
-                model_profiles: Vec::new(),
-                restored_session,
-                recovery_events,
-                initial_question: None,
-            },
-            None,
-        )
-        .await
-        .map(|_| ());
-    }
-
-    let result = agent
-        .run_turn(
-            arguments
-                .question
-                .expect("ask and trace require a question"),
-        )
-        .await;
-
-    match arguments.view.as_str() {
-        "ask" => println!(
-            "{}",
-            project_ask_with_context(
-                result,
-                access_diagnostics::AccessContext::from_model(&selected_model)
-            )?
-        ),
-        "trace" => {
-            for line in project_trace(
-                &thread_id,
-                &recovery_events,
-                agent.trace_records(),
-                result.is_ok(),
-            ) {
-                println!("{line}");
-            }
-        }
-        _ => unreachable!(),
-    }
-    Ok(())
+    agent = agent
+        .with_thread_store(store)
+        .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+    let restored_session = Some(agent.restored_session_view());
+    let (observer, receiver) = tui::observation_channel();
+    agent = agent.with_run_observer(observer);
+    tui::run(
+        agent,
+        receiver,
+        tui::TuiMetadata {
+            access_context: access_diagnostics::AccessContext::from_model(&selected_model),
+            thread_id,
+            session_id,
+            repository_root,
+            model_identity: selected_model.identity(),
+            model_presentation: Some(selected_model.presentation()),
+            model_profiles: Vec::new(),
+            restored_session,
+            recovery_events,
+            initial_question: None,
+        },
+        None,
+    )
+    .await
+    .map(|_| ())
 }
 
 async fn run_managed_tui(
@@ -767,91 +706,10 @@ fn runtime_ids_are_unique_across_rapid_calls() {
     assert_eq!(ids.len(), 80_000);
 }
 
-#[cfg(test)]
-fn project_ask(result: Result<FinalAnswer, TurnError>) -> Result<String, String> {
-    project_ask_with_context(result, access_diagnostics::AccessContext::Generic)
-}
-
-fn project_ask_with_context(
-    result: Result<FinalAnswer, TurnError>,
-    context: access_diagnostics::AccessContext,
-) -> Result<String, String> {
-    result
-        .map(|answer| answer.content().to_owned())
-        .map_err(|error| user_error_with_context(error, context))
-}
-
-#[cfg(test)]
-#[test]
-fn ask_diagnostic_matches_live_generation_and_ignores_raw_error_text() {
-    let error = codebase_agent::ModelError::new(
-        codebase_agent::ModelErrorKind::Authentication,
-        "fake-secret-and-prompt",
-    )
-    .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(401));
-    let text = project_ask_with_context(
-        Err(error.into()),
-        access_diagnostics::AccessContext::MimoTokenPlan,
-    )
-    .unwrap_err();
-    assert!(text.contains("模型请求失败"));
-    assert!(text.contains("HTTP 401"));
-    assert!(text.contains("配对"));
-    assert!(!text.contains("fake-secret"));
-}
-
-fn project_trace(
-    thread_id: &str,
-    recovery_events: &[ThreadRecoveryEvent],
-    records: &[TraceRecord],
-    succeeded: bool,
-) -> Vec<String> {
-    recovery_events
-        .iter()
-        .map(|event| recovery_trace_json(thread_id, event).to_string())
-        .chain(records.iter().map(|record| trace_json(record).to_string()))
-        .chain(std::iter::once(
-            json!({ "status": if succeeded { "completed" } else { "failed" } }).to_string(),
-        ))
-        .collect()
-}
-
-fn recovery_trace_json(thread_id: &str, event: &ThreadRecoveryEvent) -> Value {
-    match event {
-        ThreadRecoveryEvent::TailBytesDiscarded { bytes } => json!({
-            "event": "recovery_tail_bytes_discarded",
-            "thread_id": thread_id,
-            "bytes": bytes
-        }),
-        ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
-            interrupted_session_id,
-            interrupted_turn_id,
-            call_id,
-        } => json!({
-            "event": "recovery_call_outcome_unknown_recorded",
-            "thread_id": thread_id,
-            "interrupted_session_id": interrupted_session_id,
-            "interrupted_turn_id": interrupted_turn_id,
-            "call_id": call_id
-        }),
-        ThreadRecoveryEvent::InterruptedRecorded {
-            interrupted_session_id,
-            interrupted_turn_id,
-        } => json!({
-            "event": "recovery_interrupted_recorded",
-            "thread_id": thread_id,
-            "interrupted_session_id": interrupted_session_id,
-            "interrupted_turn_id": interrupted_turn_id
-        }),
-    }
-}
-
 struct CliArguments {
-    view: String,
     profile_name: Option<String>,
     repository_root: Option<String>,
     resume_path: Option<String>,
-    question: Option<String>,
     managed_tui: bool,
     debug_compact: bool,
     config_path: Option<String>,
@@ -859,49 +717,23 @@ struct CliArguments {
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
-        let usage = "usage: codebase-agent <ask|trace|tui> [--config <file>] [--profile <name>] [--debug-compact] (--repo <repository-root> | --resume <thread.jsonl>) [question]";
-        if arguments
+        let explicit_tui = arguments.first().is_some_and(|value| value == "tui");
+        if let Some(command) = arguments
             .first()
-            .is_some_and(|argument| argument.starts_with("--"))
+            .filter(|value| !value.starts_with("--") && !explicit_tui)
         {
-            if arguments.iter().any(|argument| argument == "--resume") {
-                return Err(
-                    "managed TUI does not accept --resume; use --repo and select the conversation with /sessions"
-                        .to_owned(),
-                );
-            }
-            let has_repository = arguments.iter().any(|argument| argument == "--repo");
-            let mut explicit_tui = vec!["tui".to_owned()];
-            explicit_tui.extend(arguments);
-            if !has_repository {
-                explicit_tui.extend(["--repo".to_owned(), ".".to_owned()]);
-            }
-            let mut parsed = Self::parse(explicit_tui)?;
-            parsed.managed_tui = true;
-            return Ok(parsed);
-        }
-        let Some(view) = arguments.first().cloned() else {
-            return Ok(Self {
-                view: "tui".to_owned(),
-                profile_name: None,
-                repository_root: Some(".".to_owned()),
-                resume_path: None,
-                question: None,
-                managed_tui: true,
-                debug_compact: false,
-                config_path: None,
+            return Err(if matches!(command.as_str(), "ask" | "trace") {
+                format!("{command} command retired; use codebase-agent for interactive sessions")
+            } else {
+                "unknown command; use codebase-agent [tui], thread, config, or logs".to_owned()
             });
-        };
-        if !matches!(view.as_str(), "ask" | "trace" | "tui") {
-            return Err("command must be ask, trace, or tui".to_owned());
         }
-
         let mut profile_name = None;
         let mut repository_root = None;
         let mut resume_path = None;
         let mut debug_compact = false;
         let mut config_path = None;
-        let mut index = 1;
+        let mut index = usize::from(explicit_tui);
         while index < arguments.len() {
             match arguments[index].as_str() {
                 "--config" => {
@@ -931,6 +763,7 @@ impl CliArguments {
                     repository_root = Some(
                         arguments
                             .get(index)
+                            .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
                             .ok_or_else(|| "--repo requires a repository root".to_owned())?,
                     );
@@ -941,6 +774,7 @@ impl CliArguments {
                     resume_path = Some(
                         arguments
                             .get(index)
+                            .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
                             .ok_or_else(|| "--resume requires a thread state path".to_owned())?,
                     );
@@ -957,29 +791,26 @@ impl CliArguments {
             }
         }
 
-        if repository_root.is_some() == resume_path.is_some() {
-            return Err(usage.to_owned());
+        if resume_path.is_some() && !explicit_tui {
+            return Err("managed TUI does not accept --resume; use tui --resume <thread.jsonl> for file recovery or /sessions for workspace conversations".to_owned());
         }
-        let question = arguments[index..].join(" ");
-        let question = if view == "tui" {
-            if !question.trim().is_empty() {
-                return Err(
-                    "tui accepts questions interactively; remove the trailing question".to_owned(),
-                );
-            }
-            None
-        } else if question.trim().is_empty() {
-            return Err(usage.to_owned());
-        } else {
-            Some(question)
-        };
+        if repository_root.is_some() && resume_path.is_some() {
+            return Err("--repo and --resume are mutually exclusive".to_owned());
+        }
+        if index < arguments.len() {
+            return Err(
+                "tui accepts questions interactively; remove the trailing question".to_owned(),
+            );
+        }
+        let managed_tui = resume_path.is_none();
+        if managed_tui && repository_root.is_none() {
+            repository_root = Some(".".to_owned());
+        }
         Ok(Self {
-            view,
             profile_name,
             repository_root,
             resume_path,
-            question,
-            managed_tui: false,
+            managed_tui,
             debug_compact,
             config_path,
         })
@@ -1031,285 +862,22 @@ fn run_config_command(
     Ok(())
 }
 
-fn user_error_with_context(error: TurnError, context: access_diagnostics::AccessContext) -> String {
-    match error {
-        TurnError::Cancelled => "turn cancelled".to_owned(),
-        TurnError::Model { kind, facts, .. } => access_diagnostics::format_failure(
-            kind,
-            facts,
-            context,
-            access_diagnostics::Operation::Generation,
-        ),
-        TurnError::History(_) => "internal history consistency failure".to_owned(),
-        TurnError::ContextLimitExceeded {
-            limit_bytes,
-            actual_bytes,
-        } => format!(
-            "model request context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"
-        ),
-        TurnError::ContextTokenLimitExceeded {
-            limit_tokens,
-            actual_tokens,
-        } => format!(
-            "model request context limit exceeded: {actual_tokens} tokens exceeds {limit_tokens}"
-        ),
-        TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
-        TurnError::IneffectiveCompaction { .. } => {
-            "automatic context compaction did not reduce the request".to_owned()
-        }
-        TurnError::ContextLimitExceededAfterCompaction { .. } => {
-            "model request still exceeds the context limit after automatic compaction".to_owned()
-        }
-        TurnError::ContextTokenLimitExceededAfterCompaction { .. } => {
-            "model request still exceeds the token context limit after automatic compaction"
-                .to_owned()
-        }
-        TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
-        TurnError::SessionUnavailableAfterPersistenceFailure => {
-            "session unavailable after thread persistence failure".to_owned()
-        }
-    }
-}
-
-fn trace_json(record: &TraceRecord) -> Value {
-    let mut value = match record.event() {
-        TraceEvent::TurnStarted => json!({ "event": "turn_started" }),
-        TraceEvent::ModelRequested { history_len } => {
-            json!({ "event": "model_requested", "history_len": history_len })
-        }
-        TraceEvent::ModelWaitThresholdReached { threshold_millis } => json!({
-            "event": "model_wait_threshold_reached",
-            "threshold_millis": threshold_millis
-        }),
-        TraceEvent::ModelRetryScheduled {
-            failed_attempt,
-            kind,
-            delay_millis,
-        } => json!({
-            "event": "model_retry_scheduled",
-            "failed_attempt": failed_attempt,
-            "kind": format!("{kind:?}"),
-            "delay_millis": delay_millis
-        }),
-        TraceEvent::ModelRetryStarted { attempt } => json!({
-            "event": "model_retry_started",
-            "attempt": attempt
-        }),
-        TraceEvent::CompactionWaitThresholdReached { threshold_millis } => json!({
-            "event": "compaction_wait_threshold_reached",
-            "threshold_millis": threshold_millis
-        }),
-        TraceEvent::CompactionRetryScheduled {
-            failed_attempt,
-            kind,
-            delay_millis,
-        } => json!({
-            "event": "compaction_retry_scheduled",
-            "failed_attempt": failed_attempt,
-            "kind": format!("{kind:?}"),
-            "delay_millis": delay_millis
-        }),
-        TraceEvent::CompactionRetryStarted { attempt } => json!({
-            "event": "compaction_retry_started",
-            "attempt": attempt
-        }),
-        TraceEvent::ModelReturnedToolCalls { count } => {
-            json!({ "event": "model_returned_tool_calls", "count": count })
-        }
-        TraceEvent::ModelReturnedFinalAnswer => {
-            json!({ "event": "model_returned_final_answer" })
-        }
-        TraceEvent::ModelFailed { kind, reason } => {
-            let mut value = json!({
-                "event": "model_failed",
-                "kind": format!("{kind:?}")
-            });
-            if let Some(reason) = reason {
-                value
-                    .as_object_mut()
-                    .expect("model failure JSON must be an object")
-                    .insert("reason".to_owned(), json!(format!("{reason:?}")));
-            }
-            value
-        }
-        TraceEvent::ContextTokensMeasured {
-            tokens,
-            input_capacity_tokens,
-            threshold_tokens,
-            source,
-        } => json!({
-            "event": "context_tokens_measured",
-            "tokens": tokens,
-            "input_capacity_tokens": input_capacity_tokens,
-            "threshold_tokens": threshold_tokens,
-            "source": format!("{source:?}").to_lowercase()
-        }),
-        TraceEvent::ContextLimitReached {
-            limit_bytes,
-            actual_bytes,
-        } => json!({
-            "event": "context_limit_reached",
-            "limit_bytes": limit_bytes,
-            "actual_bytes": actual_bytes
-        }),
-        TraceEvent::ContextTokenLimitReached {
-            limit_tokens,
-            actual_tokens,
-        } => json!({
-            "event": "context_token_limit_reached",
-            "limit_tokens": limit_tokens,
-            "actual_tokens": actual_tokens
-        }),
-        TraceEvent::CompactionStarted {
-            history_entries,
-            before_tokens,
-            before_bytes,
-        } => json!({
-            "event": "compaction_started",
-            "history_entries": history_entries,
-            "before_tokens": before_tokens,
-            "before_bytes": before_bytes
-        }),
-        TraceEvent::CompactionSucceeded {
-            history_entries_before,
-            history_entries_after,
-            before_tokens,
-            after_tokens,
-            before_bytes,
-            after_bytes,
-            checkpoint_sequence,
-        } => json!({
-            "event": "compaction_succeeded",
-            "history_entries_before": history_entries_before,
-            "history_entries_after": history_entries_after,
-            "before_tokens": before_tokens,
-            "after_tokens": after_tokens,
-            "before_bytes": before_bytes,
-            "after_bytes": after_bytes,
-            "checkpoint_sequence": checkpoint_sequence
-        }),
-        TraceEvent::CompactionFailed {
-            reason,
-            before_tokens,
-            after_tokens,
-            before_bytes,
-            after_bytes,
-        } => json!({
-            "event": "compaction_failed",
-            "reason": format!("{reason:?}").to_lowercase(),
-            "before_tokens": before_tokens,
-            "after_tokens": after_tokens,
-            "before_bytes": before_bytes,
-            "after_bytes": after_bytes
-        }),
-        TraceEvent::CallIdAllocated {
-            call_id,
-            provider_call_id,
-        } => json!({
-            "event": "call_id_allocated",
-            "call_id": call_id.value(),
-            "provider_call_id": provider_call_id.as_str()
-        }),
-        TraceEvent::CallRecorded { call_id } => {
-            json!({ "event": "call_recorded", "call_id": call_id.value() })
-        }
-        TraceEvent::ToolQueued {
-            call_id,
-            batch_position,
-            concurrency,
-            parallel_limit,
-            execution_capacity,
-        } => json!({
-            "event": "tool_queued",
-            "call_id": call_id.value(),
-            "batch_position": batch_position,
-            "concurrency": format!("{concurrency:?}").to_lowercase(),
-            "parallel_limit": parallel_limit,
-            "execution_capacity": execution_capacity
-        }),
-        TraceEvent::ToolAdmitted {
-            call_id,
-            batch_in_flight,
-        } => json!({
-            "event": "tool_admitted",
-            "call_id": call_id.value(),
-            "batch_in_flight": batch_in_flight
-        }),
-        TraceEvent::ToolStarted { call_id, tool_name } => json!({
-            "event": "tool_started",
-            "call_id": call_id.value(),
-            "tool_name": tool_name
-        }),
-        TraceEvent::ToolFinished { call_id, outcome } => json!({
-            "event": "tool_finished",
-            "call_id": call_id.value(),
-            "outcome": format!("{outcome:?}").to_lowercase()
-        }),
-        TraceEvent::OutputRecorded { call_id } => {
-            json!({ "event": "output_recorded", "call_id": call_id.value() })
-        }
-        TraceEvent::ToolSkipped { call_id } => {
-            json!({ "event": "tool_skipped", "call_id": call_id.value(), "reason": "cancelled" })
-        }
-        TraceEvent::ToolAborted { call_id } => {
-            json!({ "event": "tool_aborted", "call_id": call_id.value(), "reason": "result_unconfirmed" })
-        }
-        TraceEvent::ToolRejected { call_id } => {
-            json!({ "event": "tool_rejected", "call_id": call_id.value(), "reason": "execution_unavailable" })
-        }
-        TraceEvent::HistoryRejected { operation, error } => json!({
-            "event": "history_rejected",
-            "operation": format!("{operation:?}"),
-            "error": format!("{error:?}")
-        }),
-        TraceEvent::TurnCompleted => json!({ "event": "turn_completed" }),
-        TraceEvent::TurnCancelled => json!({ "event": "turn_cancelled" }),
-        TraceEvent::TurnFailed { kind } => {
-            json!({ "event": "turn_failed", "kind": format!("{kind:?}") })
-        }
-    };
-    let object = value
-        .as_object_mut()
-        .expect("trace event JSON must be an object");
-    object.insert(
-        "event_sequence".to_owned(),
-        json!(record.event_sequence().value()),
-    );
-    object.insert("thread_id".to_owned(), json!(record.thread_id().as_str()));
-    object.insert("session_id".to_owned(), json!(record.session_id().as_str()));
-    object.insert("turn_id".to_owned(), json!(record.turn_id().value()));
-    object.insert(
-        "step_id".to_owned(),
-        record
-            .step_id()
-            .map(|step_id| json!(step_id.value()))
-            .unwrap_or(Value::Null),
-    );
-    value
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
 
     use codebase_agent::{
-        Agent, AgentLimits, Model, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest,
-        ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity, ThreadRecoveryEvent,
-        ToolCallIntent, ToolResult,
+        Agent, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId, ScriptedTool,
+        SessionIdentity, ToolCallIntent, ToolResult,
     };
-    use serde_json::Value;
 
-    use super::{CliArguments, project_ask, project_trace, token_profile, trace_json};
+    use super::{CliArguments, token_profile};
 
     struct DeterministicModel(VecDeque<Result<ModelResponse, ModelError>>);
 
     impl DeterministicModel {
         fn from_responses(responses: impl IntoIterator<Item = ModelResponse>) -> Self {
             Self(responses.into_iter().map(Ok).collect())
-        }
-
-        fn fail_with(error: ModelError) -> Self {
-            Self(VecDeque::from([Err(error)]))
         }
     }
 
@@ -1386,6 +954,69 @@ mod tests {
     }
 
     #[test]
+    fn retired_commands_are_rejected_and_tui_is_a_managed_alias() {
+        for command in ["ask", "trace"] {
+            let error = CliArguments::parse(vec![
+                command.into(),
+                "--repo".into(),
+                ".".into(),
+                "question".into(),
+            ])
+            .err()
+            .unwrap();
+            assert!(error.contains("retired"));
+        }
+        for args in [
+            vec!["tui".into()],
+            vec!["tui".into(), "--repo".into(), ".".into()],
+        ] {
+            let parsed = CliArguments::parse(args).unwrap();
+            assert!(parsed.managed_tui);
+            assert_eq!(parsed.repository_root.as_deref(), Some("."));
+        }
+    }
+
+    #[test]
+    fn file_resume_keeps_saved_binding_and_rejects_conflicting_or_missing_paths() {
+        let parsed =
+            CliArguments::parse(vec!["tui".into(), "--resume".into(), "saved.jsonl".into()])
+                .unwrap();
+        assert!(!parsed.managed_tui);
+        assert_eq!(parsed.repository_root, None);
+        assert_eq!(parsed.resume_path.as_deref(), Some("saved.jsonl"));
+        for args in [
+            vec!["--resume", "saved.jsonl"],
+            vec!["tui", "--repo", ".", "--resume", "saved.jsonl"],
+            vec!["tui", "--repo", "--debug-compact"],
+            vec!["tui", "--resume", "--debug-compact"],
+            vec!["tui", "question"],
+        ] {
+            assert!(CliArguments::parse(args.into_iter().map(str::to_owned).collect()).is_err());
+        }
+    }
+
+    #[test]
+    fn resumed_logging_scope_uses_persisted_repository() {
+        let directory = std::env::temp_dir().join(super::new_runtime_id("resume-scope"));
+        std::fs::create_dir(&directory).unwrap();
+        let repository = codebase_agent::RepositoryBinding::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/repositories/rust-sample"),
+        )
+        .unwrap();
+        let path = directory.join("thread.jsonl");
+        drop(codebase_agent::JsonlThreadStore::create(&path, "resume-scope", &repository).unwrap());
+        let roots = super::logging_repositories(&[
+            "tui".into(),
+            "--resume".into(),
+            path.display().to_string(),
+        ])
+        .unwrap();
+        assert_eq!(roots, vec![repository.root().to_owned()]);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn scheduling_settings_are_not_command_line_options() {
         for flag in ["--parallel-tools", "--tool-execution-capacity"] {
             assert!(CliArguments::parse(vec![flag.into(), "2".into()]).is_err());
@@ -1395,13 +1026,8 @@ mod tests {
     #[tokio::test]
     async fn configured_parallel_limits_reach_runtime_and_trace() {
         for source in ["--repo", "--resume"] {
-            let arguments = CliArguments::parse(vec![
-                "trace".into(),
-                source.into(),
-                "fixture".into(),
-                "question".into(),
-            ])
-            .unwrap();
+            let arguments =
+                CliArguments::parse(vec!["tui".into(), source.into(), "fixture".into()]).unwrap();
             let app_config = super::app_config::AppConfig::parse(
                 r#"{"tools":{"parallel_limit":3,"execution_capacity":4}}"#,
             )
@@ -1426,14 +1052,16 @@ mod tests {
             let queued: Vec<_> = agent
                 .trace_records()
                 .iter()
-                .map(super::trace_json)
-                .filter(|record| record["event"] == "tool_queued")
+                .filter_map(|record| match record.event() {
+                    codebase_agent::TraceEvent::ToolQueued {
+                        parallel_limit,
+                        execution_capacity,
+                        ..
+                    } => Some((*parallel_limit, *execution_capacity)),
+                    _ => None,
+                })
                 .collect();
-            assert_eq!(queued.len(), 3);
-            for record in queued {
-                assert_eq!(record["parallel_limit"], 3);
-                assert_eq!(record["execution_capacity"], 4);
-            }
+            assert_eq!(queued, vec![(3, 4); 3]);
             assert_eq!(runtime.snapshot().completed, 3);
             assert_eq!(runtime.snapshot().running, 0);
         }
@@ -1448,20 +1076,16 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(arguments.view, "tui");
         assert_eq!(arguments.repository_root.as_deref(), Some("fixture"));
-        assert_eq!(arguments.question, None);
     }
 
     #[test]
     fn no_arguments_selects_managed_tui_for_the_current_directory() {
         let arguments = CliArguments::parse(Vec::new()).unwrap();
 
-        assert_eq!(arguments.view, "tui");
         assert_eq!(arguments.repository_root.as_deref(), Some("."));
         assert!(arguments.managed_tui);
         assert_eq!(arguments.resume_path, None);
-        assert_eq!(arguments.question, None);
     }
 
     #[test]
@@ -1472,14 +1096,12 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(arguments.view, "tui");
         assert_eq!(
             arguments.repository_root.as_deref(),
             Some("D:\\target-repository")
         );
         assert!(arguments.managed_tui);
         assert_eq!(arguments.resume_path, None);
-        assert_eq!(arguments.question, None);
         assert!(!arguments.debug_compact);
     }
 
@@ -1505,7 +1127,7 @@ mod tests {
     #[test]
     fn rejects_scripted_as_a_cli_provider() {
         let result = CliArguments::parse(vec![
-            "ask".to_owned(),
+            "tui".to_owned(),
             "--provider".to_owned(),
             "scripted".to_owned(),
             "--repo".to_owned(),
@@ -1519,151 +1141,6 @@ mod tests {
 
         assert_eq!(error, "unknown option: --provider");
     }
-
-    #[tokio::test]
-    async fn ask_projection_contains_only_the_successful_answer() {
-        let expected_answer = "private final answer";
-        let model =
-            DeterministicModel::from_responses([ModelResponse::final_text(expected_answer)]);
-        let identity = SessionIdentity::new("ask-thread", "ask-session").unwrap();
-        let mut agent = Agent::new(model, AgentLimits::new(1, 1024 * 1024).unwrap(), identity);
-
-        let output = project_ask(agent.run_turn("private question").await).unwrap();
-
-        assert_eq!(output, expected_answer);
-        assert!(!output.contains("turn_started"));
-        assert!(!output.contains("model_returned_final_answer"));
-    }
-
-    #[tokio::test]
-    async fn trace_projection_keeps_success_events_and_scope_without_private_content() {
-        let private_question = "private question body";
-        let private_arguments = r#"{"path":"private-source.rs"}"#;
-        let private_output = "private tool output";
-        let private_answer = "private final answer";
-        let model = DeterministicModel::from_responses([
-            ModelResponse::tool_call(ToolCallIntent::new(
-                ProviderCallId::new("provider-call-1"),
-                "read_file",
-                private_arguments,
-            )),
-            ModelResponse::final_text(private_answer),
-        ]);
-        let tool = ScriptedTool::respond_with(ToolResult::success(private_output));
-        let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent = Agent::with_tool_executor(
-            model,
-            tool,
-            AgentLimits::new(1, 1024 * 1024).unwrap(),
-            identity,
-        );
-
-        let result = agent.run_turn(private_question).await;
-        let lines = project_trace("trace-thread", &[], agent.trace_records(), result.is_ok());
-        let output = lines.join("\n");
-
-        assert!(output.contains(r#""event":"tool_started""#));
-        assert!(output.contains(r#""event":"output_recorded""#));
-        assert_eq!(lines.last().unwrap(), r#"{"status":"completed"}"#);
-        assert!(!output.contains(private_question));
-        assert!(!output.contains(private_arguments));
-        assert!(!output.contains(private_output));
-        assert!(!output.contains(private_answer));
-
-        let records = lines
-            .iter()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .collect::<Vec<_>>();
-        let queued = records
-            .iter()
-            .find(|record| record["event"] == "tool_queued")
-            .unwrap();
-        assert_eq!(queued["batch_position"], 1);
-        assert_eq!(queued["concurrency"], "shared");
-        assert_eq!(queued["parallel_limit"], 1);
-        assert_eq!(queued["execution_capacity"], 2);
-        assert_eq!(queued["step_id"], 1);
-        let admitted = records
-            .iter()
-            .find(|record| record["event"] == "tool_admitted")
-            .unwrap();
-        assert_eq!(admitted["call_id"], queued["call_id"]);
-        assert_eq!(admitted["batch_in_flight"], 1);
-        assert_eq!(records[0]["event_sequence"], 1);
-        assert_eq!(records[0]["thread_id"], "trace-thread");
-        assert_eq!(records[0]["session_id"], "trace-session");
-        assert_eq!(records[0]["turn_id"], 1);
-        assert_eq!(records[0]["step_id"], Value::Null);
-        assert_eq!(records[1]["step_id"], 1);
-    }
-
-    #[tokio::test]
-    async fn trace_exposes_a_safe_model_reason_without_the_raw_diagnostic() {
-        let model = DeterministicModel::fail_with(ModelError::with_reason(
-            ModelErrorKind::InvalidResponse,
-            ModelErrorReason::DuplicateToolCallId,
-            "provider returned 2 calls with private payload details",
-        ));
-        let identity = SessionIdentity::new("trace-thread", "trace-session").unwrap();
-        let mut agent = Agent::new(model, AgentLimits::new(1, 1024 * 1024).unwrap(), identity);
-
-        let _ = agent.run_turn("private question").await;
-        let model_failure = agent
-            .trace_records()
-            .iter()
-            .find(|record| {
-                matches!(
-                    record.event(),
-                    codebase_agent::TraceEvent::ModelFailed { .. }
-                )
-            })
-            .map(trace_json)
-            .unwrap();
-
-        assert_eq!(model_failure["kind"], "InvalidResponse");
-        assert_eq!(model_failure["reason"], "DuplicateToolCallId");
-        assert_eq!(model_failure["thread_id"], "trace-thread");
-        assert_eq!(model_failure["session_id"], "trace-session");
-        assert_eq!(model_failure["turn_id"], 1);
-        assert_eq!(model_failure["step_id"], 1);
-        assert!(!model_failure.to_string().contains("private"));
-        assert!(!model_failure.to_string().contains("provider returned"));
-    }
-
-    #[test]
-    fn trace_projects_recovery_events_before_the_run_status() {
-        let recovery_events = vec![
-            ThreadRecoveryEvent::TailBytesDiscarded { bytes: 17 },
-            ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
-                interrupted_session_id: "old-session".to_owned(),
-                interrupted_turn_id: 3,
-                call_id: 8,
-            },
-            ThreadRecoveryEvent::InterruptedRecorded {
-                interrupted_session_id: "old-session".to_owned(),
-                interrupted_turn_id: 3,
-            },
-        ];
-
-        let lines = project_trace("recovery-thread", &recovery_events, &[], true);
-        let records = lines
-            .iter()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .collect::<Vec<_>>();
-
-        assert_eq!(records[0]["event"], "recovery_tail_bytes_discarded");
-        assert_eq!(records[0]["thread_id"], "recovery-thread");
-        assert_eq!(records[0]["bytes"], 17);
-        assert_eq!(
-            records[1]["event"],
-            "recovery_call_outcome_unknown_recorded"
-        );
-        assert_eq!(records[1]["interrupted_session_id"], "old-session");
-        assert_eq!(records[1]["interrupted_turn_id"], 3);
-        assert_eq!(records[1]["call_id"], 8);
-        assert_eq!(records[2]["event"], "recovery_interrupted_recorded");
-        assert_eq!(records[3]["status"], "completed");
-    }
 }
 #[cfg(test)]
 #[test]
@@ -1673,26 +1150,21 @@ fn model_profile_selection_reaches_each_cli_entry() {
         ("strata", codebase_agent::ModelProtocol::ChatCompletions),
         ("strata-responses", codebase_agent::ModelProtocol::Responses),
     ] {
-        for view in ["ask", "trace", "tui"] {
-            for binding in ["--repo", "--resume"] {
-                let mut args = vec![
-                    view.into(),
-                    "--profile".into(),
-                    profile.into(),
-                    binding.into(),
-                    "fixture".into(),
-                ];
-                if view != "tui" {
-                    args.push("question".into());
-                }
-                let parsed = CliArguments::parse(args).unwrap();
-                let selected = config
-                    .resolve_model(parsed.profile_name.as_deref())
-                    .unwrap();
-                assert_eq!(selected.context_window_tokens, 262144);
-                assert_eq!(selected.model_config().unwrap().protocol(), protocol);
-                let _limits = execution_limits_for_model(&config, parsed.debug_compact, &selected);
-            }
+        for binding in ["--repo", "--resume"] {
+            let args = vec![
+                "tui".into(),
+                "--profile".into(),
+                profile.into(),
+                binding.into(),
+                "fixture".into(),
+            ];
+            let parsed = CliArguments::parse(args).unwrap();
+            let selected = config
+                .resolve_model(parsed.profile_name.as_deref())
+                .unwrap();
+            assert_eq!(selected.context_window_tokens, 262144);
+            assert_eq!(selected.model_config().unwrap().protocol(), protocol);
+            let _limits = execution_limits_for_model(&config, parsed.debug_compact, &selected);
         }
         let managed = CliArguments::parse(vec!["--profile".into(), profile.into()]).unwrap();
         assert!(managed.managed_tui);
@@ -1702,7 +1174,7 @@ fn model_profile_selection_reaches_each_cli_entry() {
     }
     assert!(
         CliArguments::parse(vec![
-            "ask".into(),
+            "tui".into(),
             "--profile".into(),
             "--repo".into(),
             "fixture".into(),
@@ -1712,7 +1184,7 @@ fn model_profile_selection_reaches_each_cli_entry() {
     );
     assert!(
         CliArguments::parse(vec![
-            "ask".into(),
+            "tui".into(),
             "--provider".into(),
             "deepseek".into(),
             "--profile".into(),

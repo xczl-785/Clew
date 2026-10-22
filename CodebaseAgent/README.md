@@ -66,7 +66,7 @@ CodebaseAgent/
 
 本节开发命令均在`CodebaseAgent/`工程目录执行。从AgentLab顶层开始时，先运行`cd .\CodebaseAgent`。`--repo`指定只读目标代码库，不改变用户级应用配置位置。
 
-当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。`ask`、`trace`、显式 `tui` 与底层 `thread` 子命令不是日常启动流程；需要机器可读 Trace、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
+当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
 ### 离线确定性验证
 
@@ -112,16 +112,16 @@ Custom分类的`custom`入口新增自定义接入，已有项显示用户名称
 $env:DEEPSEEK_API_KEY='你的本地密钥'
 ```
 
-托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，非交互命令提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；普通API/Custom的Responses仍关闭思考；ChatGPT账号(SIWC)可按账号实际目录使用思考模型、代码工具及持久恢复，复用本地摘要。`/configure`中的OpenAI API SDK使用普通API key、Responses和工程维护的HTTP/SSE适配器，支持代码工具及本地会话恢复；它不使用ChatGPT订阅登录。ChatGPT订阅登录由独立的`ChatGPT账号(SIWC)`入口提供，操作与验证见[SIWC人工测试](docs/guides/model-service-testing.md#chatgpt账号siwc接入)。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
+托管启动优先`--profile`，其次显式启动默认，无默认时恢复最后成功工作模型及有效思考偏好；失效或无可恢复模型时提示选择，文件恢复入口提示配置默认或使用`--profile`。`config.example.json`提供具名服务与模型示例，不含密钥；模型ID和容量须按服务实际提供的值填写。支持显式`chat_completions`与`responses`协议，支持文本与函数调用；Chat可按模型设置思考，DeepSeek提供真实档位、MiMo仅启停，自定义需明确兼容声明；普通API/Custom的Responses仍关闭思考；ChatGPT账号(SIWC)可按账号实际目录使用思考模型、代码工具及持久恢复，复用本地摘要。`/configure`中的OpenAI API SDK使用普通API key、Responses和工程维护的HTTP/SSE适配器，支持代码工具及本地会话恢复；它不使用ChatGPT订阅登录。ChatGPT订阅登录由独立的`ChatGPT账号(SIWC)`入口提供，操作与验证见[SIWC人工测试](docs/guides/model-service-testing.md#chatgpt账号siwc接入)。未知自定义服务可在文件的受限`extra_body`设置不添加厂商参数、`thinking.type=disabled`或`reasoning_effort=none`；明确思考声明也通过配置文件设置。详细边界见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。配置默认后日常启动无需重复填写地址；托管界面使用该模型时恢复有效的思考偏好；临时选择使用`--profile <name>`。本地none认证无需API key。
 
 ```powershell
 cargo cba D:\path\to\repository --profile strata
-cargo run -- ask --profile strata --repo D:\path\to\repository "请读取代码并说明程序入口"
+cargo run -- --profile strata --repo D:\path\to\repository
 ```
 
 模型profile包含远端模型ID、协议、实际上下文窗口、输出上限/预留与压缩阈值；主推理和自动压缩使用同一运行快照。服务地址填写API根地址（例如`http://127.0.0.1:8081/v1`）；服务端窗口也须匹配配置。完整接入、测试及来回切换步骤见[人工测试流程](docs/guides/model-service-testing.md)。
 
-托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项配置已变化时重新选择并Enter应用，不增加二次确认；缺少凭据会显示原因。重启优先显式profile/启动默认，二者未设时恢复最后成功工作模型；显式`tui`入口使用`--profile`重启选择。
+托管TUI空闲时可按F4或提交`/models`（别名`/model`）打开模型列表。F4保留正在编辑的草稿；选择其他profile后保留同一Thread历史，重新建立Session，主推理与压缩一并切换。当前项配置已变化时重新选择并Enter应用，不增加二次确认；缺少凭据会显示原因。重启优先显式profile/启动默认，二者未设时恢复最后成功工作模型；文件恢复`tui --resume`入口使用`--profile`重启选择。
 
 从本工程运行时，用 `--repo` 指定只读目标仓库：
 

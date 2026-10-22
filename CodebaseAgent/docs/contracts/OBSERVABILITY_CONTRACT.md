@@ -5,7 +5,7 @@
 ## Minimal trace boundary
 
 - Trace 描述 Agent 的执行过程，History 保存 Model 可见的对话事实；Trace 不回流给 Model。
-- Thread recovery event 描述 `open` 在新 Agent 建立前实际执行的修复；它与带 Session/Turn 作用域的 Agent TraceRecord 分开建模，但可以由 `trace --resume` 投影到同一操作者 JSONL 流。
+- Thread recovery event 描述 `open` 在新 Agent 建立前实际执行的修复；它与带 Session/Turn 作用域的 Agent TraceRecord 分开建模，由恢复界面在新 Session 事件前展示。
 - Agent 发出的每条 TraceRecord 包含 Session 内单调递增的 `event_sequence`、ThreadId、SessionId、TurnId、可选 StepId 和一个 TraceEvent。`event_sequence` 表达顺序，生命周期 ID 只表达归属。
 - Turn 开始、完成和 Turn 级失败不冒充某个 Step；模型请求/结果、Call、工具和 History 操作携带产生它们的 StepId。StepId 在每个 Turn 内从 1 重新开始。
 - 最小确定性 Trace 覆盖 Turn 开始/结束、模型请求/结果及返回的工具批次数量、内部 CallId 分配及其 ProviderCallId 映射、Call 记录、工具开始/结束、Output 记录、上下文容量拒绝和 History 拒绝。
@@ -26,7 +26,7 @@
 
 执行层成功接受工作后记录 `ToolAdmitted`，携带本批次在途调用数，再发布既有 `ToolStarted`。这表示 Harness 已接纳并派发工作，不是工作线程获得 CPU 的时间戳。在途数包含尚未被 Agent 接收结果的调用，不等于执行域的实际运行线程数。未启动取消和执行层拒绝均不得生成准入/启动事件。
 
-`ToolFinished` 按 Agent 接受真实结果的顺序发布，`OutputRecorded` 按稳定 Call 顺序发布。前者不证明结果已经落盘。取消时继续使用 `ToolSkipped`/`ToolAborted` 分类，拒绝使用 `ToolRejected`；所有事件通过 call_id 关联入队能力与批次位置，不重复保存工具参数或正文。CLI JSON 和 TUI 时间线投影这些事件，Trace 不作为持久恢复输入，不回流 Model，也不进入 ask 的回答正文。
+`ToolFinished` 按 Agent 接受真实结果的顺序发布，`OutputRecorded` 按稳定 Call 顺序发布。前者不证明结果已经落盘。取消时继续使用 `ToolSkipped`/`ToolAborted` 分类，拒绝使用 `ToolRejected`；所有事件通过 call_id 关联入队能力与批次位置，不重复保存工具参数或正文。TUI 时间线投影这些事件，Trace 不作为持久恢复输入，不回流 Model，也不进入最终回答正文。
 
 ## 固定接入失败诊断
 

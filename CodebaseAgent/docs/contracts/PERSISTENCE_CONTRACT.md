@@ -38,7 +38,7 @@
 - 每个持久事件独占一条 JSONL 记录。恢复只可忽略文件末尾被中断写入的不完整记录；中间损坏、未知 schema、顺序倒退或非法引用必须稳定失败，不得跳过后继续。
 - Repository Binding 描述随 Thread 持久化。恢复时路径不存在、不可读或规范化后不再指向已绑定目标，必须在模型和工具运行前失败；不得自动搜索、猜测或静默改绑仓库。
 - 恢复修复必须幂等：重复恢复不能重复写入 Interrupted、CallOutcomeUnknown 或等价修复记录。新 Session 建立后，只有收到新的用户问题才创建新 Turn；只读查看不创建 Session 或 Turn。
-- 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；`trace --resume` 在当前运行的 Agent TraceEvent 之前投影这些动作，`ask --resume` 不显示它们。
+- 恢复入口必须报告本次实际执行的低敏感修复动作，至少区分残缺尾部修剪、CallOutcomeUnknown 记录和 Interrupted 记录。报告不是持久事实源，不回流给 Model；恢复界面在当前运行的 Agent TraceEvent 之前展示这些动作。
 - Thread 日志永久保留全量事实。每个 Step 在调用 Provider 前，以完整供应商无关 `ModelRequest`（instructions、History 投影和 ToolSpec）的规范 JSON UTF-8 字节数做容量判断；限制由 composition root 通过 `AgentLimits` 显式提供，不冒充供应商 tokenizer 或精确 token window。超限时 UserMessage 已作为事实持久化，但不得记录 `ModelRequested` 或调用 Model；Agent 记录 `ContextLimitReached`，持久化 `TurnFailed(context_limit)`，并返回带限制值和实际值的稳定失败。
 - compaction checkpoint 包含其直接覆盖的最后一个 Thread 记录序号和一份可独立替代此前模型上下文的完整摘要，摘要不得为空，覆盖序号必须紧邻 checkpoint。显式 checkpoint 在 Turn 外追加；自动 checkpoint 可以在工具 Output 已持久化、下一 Step 尚未采样时追加。恢复仍校验此前全量日志，然后用最近有效 checkpoint 的摘要加其后事实重建 History；若进程在活跃 Turn checkpoint 后崩溃，只修复 checkpoint 后的悬空事实，不重新执行已被 replacement history 覆盖的工具。旧日志不删除，摘要不伪装为 UserMessage 或 AssistantMessage。
 - Responses本地摘要必须由支持新上下文压缩的Model显式准入，摘要请求经过当前目标的统一投影，兼容scope复用原生状态、异源使用完整可读内容与工具事实；工具结果未收口时不得压缩。自动checkpoint记录`model_context="new_context"`，明确摘要建立新的模型上下文，在同一Turn继续，不能宣称保留原思考链。Production Custom/SDK/SIWC及直接Configured接入均可显式支持该路径；无原生状态的普通Chat压缩保持旧checkpoint和usage比较语义，不因能力声明新增new_context标记。切换本身不触发压缩，仍按原容量阈值运行。旧日志保留全部状态和真实Output；恢复仍校验旧事实，再从摘要和其后事实重建。旧checkpoint字段缺失保持旧语义，不能覆盖Responses状态；普通显式Thread压缩仍拒绝此状态，防止泛用命令偷偷丢链。

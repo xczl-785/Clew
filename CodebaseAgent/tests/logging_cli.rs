@@ -54,19 +54,23 @@ fn config_command_is_logged_and_stdout_keeps_its_path_contract() {
 }
 
 #[test]
-fn startup_config_failure_is_logged_without_body_or_question() {
+fn startup_config_failure_is_logged_without_config_body() {
     let root = fixture();
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
+    let binding = codebase_agent::RepositoryBinding::new(&repo).unwrap();
+    drop(
+        codebase_agent::JsonlThreadStore::create(root.join("thread.jsonl"), "logging", &binding)
+            .unwrap(),
+    );
     let config = root.join("bad.json");
     fs::write(&config, "SECRET_CONFIG_BODY").unwrap();
     let output = command(&root)
-        .arg("ask")
-        .arg("--repo")
-        .arg(&repo)
+        .arg("tui")
+        .arg("--resume")
+        .arg(root.join("thread.jsonl"))
         .arg("--config")
         .arg(&config)
-        .arg("SECRET_QUESTION")
         .output()
         .unwrap();
     assert!(!output.status.success());

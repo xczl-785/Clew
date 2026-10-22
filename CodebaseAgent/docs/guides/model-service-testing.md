@@ -111,12 +111,10 @@ Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/co
 $manualExe = (Resolve-Path target/debug/codebase-agent.exe).Path
 $manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
 $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
-& $manualExe ask --config $manualConfig --profile strata --repo $manualRepo '只输出17乘23的结果。'
-& $manualExe trace --config $manualConfig --profile strata --repo $manualRepo '请实际读取src/main.rs和src/app.rs，说明main到配置加载的调用关系。'
 & $manualExe --config $manualConfig --profile strata --repo $manualRepo
 ```
 
-最后一条进入托管TUI，F2查看工具事件，F3查看当前profile/模型与容量。`trace`只输出事件，不输出回答正文；`ask`只输出回答。每天使用自己的仓库时可改为其路径。
+进入托管TUI后，可先输入“只输出17乘23的结果”，再输入“请实际读取src/main.rs和src/app.rs，说明main到配置加载的调用关系”。F2查看工具事件，F3查看当前profile/模型与容量。早期ask/trace命令已退役。每天使用自己的仓库时可改为其路径。
 
 日常用户级配置若需要默认本地模型，可通过配置文件将`models.default_profile`改为`strata`。独立文件始终传`--config`；测试可始终传`--profile`，无需覆盖日常默认选择。
 

@@ -23,11 +23,11 @@ Question：需要通过代码证据回答的问题
 
 ### User and operator views
 
-- `ask` 命令接收 RepositoryRoot 和 Question，只输出最终回答或面向用户的稳定错误；不得混入 TraceEvent、底层诊断或工具正文。
-- `trace` 命令使用相同的执行契约，只输出操作者可见的结构化恢复事件、Agent TraceEvent 和结束状态；不得回显问题正文、工具正文、最终回答或底层模型诊断。
-- 两种视图都只能消费 store 已报告的实际恢复动作、Agent 已产生的结果和 Trace，不得自行推断修复动作或实现另一套生命周期与工具循环。
-- 当前不持久化 Trace；两个命令分别启动一次独立的真实 Provider 运行。Thread 领域事实可以跨进程恢复，`trace --resume` 会先展示本次 `open` 实际执行的恢复动作，再展示新 Session 的 Agent Trace，但不会重放旧 Session 的 Trace。
-- 正常`ask`和`trace`只组装真实模型服务；配置、默认选择和`--profile`以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准。确定性Model替身只用于测试，不是可选产品Provider。
+- 普通启动 `codebase-agent [tui] [--repo <root>]` 使用同一受管界面；显式目录优先，否则绑定启动时当前目录。`tui` 是别名，不再创建临时 Thread。
+- 早期 `ask`、`trace` 命令已退役，不再提供单次无界面执行及 JSONL 输出；底层 Agent 执行、Trace 与恢复能力保留。
+- 文件恢复入口为 `tui --resume <thread.jsonl>`，沿用文件中的仓库绑定并创建新 Session；与 `--repo` 互斥，顶层 `--resume` 仍不开放。完整恢复入口整理另行安排。
+- 界面只能消费 store 已报告的恢复动作、Agent 结果和 Trace，不得推断修复动作或实现另一套生命周期。Trace 不持久化，也不重放旧 Session Trace。
+- 模型配置与选择以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准。普通入口允许进入配置修复界面；文件恢复入口仍要求有效模型。确定性 Model 替身只用于测试。
 
 ### Local observability interaction surface
 
@@ -75,9 +75,9 @@ Agent回答正文（含恢复回答）可使用Markdown显示投影，用户输�
 
 ### TUI session and viewport
 
-- `tui` 使用与 `ask`、`trace` 相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
+- 普通界面与文件恢复使用相同的 Agent、Repository Binding、Provider 和 Thread 恢复契约；它不得实现另一套生命周期、History 或工具循环。
 - 一次打开的 TUI 会话只持有一个 Session，下一 Turn 必须等前一 Turn 到达终态后串行启动。旧入口在运行期间不接受提交；启用 Queue/Steer 的入口按下节处理忙时输入。`Esc` 可请求协作式取消，进程强制终止仍按崩溃恢复处理。
-- `tui --repo <root>` 创建临时 Thread；持久场景继续先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
+- 普通启动由会话目录管理持久 Thread；底层文件场景仍可先用 `thread create`，再由 `tui --resume <thread.jsonl>` 打开。恢复必须创建新 Session，并在新 Turn 事件之前展示恢复后的模型可见 History 条目数、新 SessionId 和本次实际发生的恢复动作；不把旧对话正文复制成当前 Session 对话。
 - 顶部仅一行：品牌/仓库在左，容量/压缩状态居中，观察控制在右；窄屏缩短容量文字与观察按钮，不换行。日常状态条右侧只显示独立名称与实际思考策略（关闭/默认/开启或真实effort），不得拆解identity字符串或重复协议/backend。详细身份保留F3。窄屏按列宽裁剪名称并保护策略/观察点击区域，不改变事实计量或最小终端尺寸。
 - 对话区可以显示当前 Session 中的用户问题、最终回答和稳定用户错误；控制时间线只显示低敏感 Trace 与恢复动作。工具参数和有界 Output 可以由本地详情投影按显式展开显示，但不得因此写入核心 Trace、持久 Thread 之外的新事实源或底层诊断。
 - 对话区是默认阅读视口，不要求先离开输入区取得焦点：输入区保持焦点时，即使 Turn 正在运行，`PageUp`/`PageDown` 仍按实际视口高度翻阅；`Ctrl+Home`/`Ctrl+End` 全局跳转首尾。视口位于底部时随新增内容继续跟随；用户向上阅读后保持当前位置，直到主动回到底部。鼠标滚轮按指针所在的 Conversation、Timeline 或 Local detail 区域路由，不改变 Agent 生命周期或事实状态。

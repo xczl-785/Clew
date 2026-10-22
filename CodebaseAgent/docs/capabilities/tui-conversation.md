@@ -123,7 +123,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 | Conversation、Markdown、滚动、过程组与预览 | CV-009、CV-011 |
 | workspace 会话目录、删除、重命名及切换 | CV-010；durable-thread-recovery DTR-003/008/009 |
 | 启动、Steer、Queue、取消、迟到回执与恢复草稿 | CV-011；agent-runtime AR-016 |
-| 事件字段或 Trace 时机 | cli-views CV-003/006；agent-runtime AR-005/007/012 |
+| 事件字段或 Trace 时机 | agent-runtime AR-005/007/012；观测契约 |
 | 模型选择与接入弹窗 | model-services MS-003/005/008 |
 
 ## Verification limits and history

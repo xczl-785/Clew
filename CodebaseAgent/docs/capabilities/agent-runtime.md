@@ -178,7 +178,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 
 ### AR-016: Explicit running input and per-message completion
 
-显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。正常 TUI 已接入该入口，Queue 与客户端回执协调由 [tui-conversation](tui-conversation.md)拥有，单次 ask/trace 保持各自入口语义。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
+显式库入口可在模型/工具等待中按预期 Turn 接收带身份输入，下一边界记录并纳入请求；完整回答可提交后继续同 Turn，极晚输入只保留记录。正常 TUI 已接入该入口，Queue 与客户端回执协调由 [tui-conversation](tui-conversation.md)拥有；早期单次 ask/trace 入口已退役。旧句柄在执行结束后拒绝提交，失败保存剩余输入，取消不为未记录输入制造回执。
 
 **Evidence**:
 - implementation: `src/agent/turn_input.rs`; `src/agent/mod.rs` — `run_turn_input`, `run_turn_steps`, `record_turn_input`
@@ -205,7 +205,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 | Shared boundary | Canonical rules |
 | --- | --- |
 | Repository Binding 只读边界 | [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-005` |
-| 用户/操作者视图隔离 | [`cli-views`](cli-views.md): `CV-001`–`CV-005` |
+| 用户/操作者视图隔离 | [TUI](tui-conversation.md) 与观测契约（早期CLI输出已退役） |
 | 持久事实提交与恢复 | [`durable-thread-recovery`](durable-thread-recovery.md): `DTR-002`, `DTR-003` |
 
 ## Uncertainties

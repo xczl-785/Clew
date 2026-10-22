@@ -5,8 +5,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-const QUESTION: &str = "这个程序的可执行入口在哪里？";
-
 #[test]
 fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_startup() {
     let stamp = SystemTime::now()
@@ -21,7 +19,7 @@ fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_st
     // An invalid binding deliberately stops before terminal initialization, after the repaired
     // configuration lifecycle has handed control to the managed shell.
     let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["--config"])
+        .args(["tui", "--config"])
         .arg(&config)
         .args(["--repo", "a-repository-that-does-not-exist"])
         .output()
@@ -65,9 +63,9 @@ fn configured_models_without_default_do_not_fall_back_to_a_cloud_service() {
         include_str!("../config.example.json").replace("\"default_profile\": \"deepseek\",", "");
     fs::write(&path, text).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(&path)
-        .args(["--repo", "missing", "question"])
+        .args(["--resume", "missing"])
         .env("DEEPSEEK_API_KEY", " ")
         .output()
         .unwrap();
@@ -93,9 +91,9 @@ fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
     fs::write(&selected, "broken selected config").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
         .current_dir(&root)
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(&selected)
-        .args(["--repo", "missing", "question"])
+        .args(["--resume", "missing"])
         .output()
         .unwrap();
     assert!(
@@ -110,9 +108,9 @@ fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
     fs::write(&selected, "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
         .current_dir(&root)
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(&selected)
-        .args(["--profile", "missing", "--repo", "missing", "question"])
+        .args(["--profile", "missing", "--resume", "missing"])
         .output()
         .unwrap();
     assert_eq!(
@@ -136,23 +134,8 @@ fn unknown_profile_is_rejected_before_repository_or_thread_access() {
     )
     .unwrap();
     for arguments in [
-        vec![
-            "ask",
-            "--profile",
-            "missing",
-            "--repo",
-            "nonexistent",
-            "question",
-        ],
-        vec![
-            "trace",
-            "--profile",
-            "missing",
-            "--resume",
-            "nonexistent",
-            "question",
-        ],
         vec!["tui", "--profile", "missing", "--repo", "nonexistent"],
+        vec!["tui", "--profile", "missing", "--resume", "nonexistent"],
         vec!["--profile", "missing"],
     ] {
         let mut arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
@@ -201,34 +184,21 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
         r#"{"tools":{"parallel_limit":0}}"#,
     )
     .unwrap();
-    for arguments in [
-        vec!["ask", "--repo", "missing", "question"],
-        vec!["trace", "--resume", "missing", "question"],
-        vec!["tui", "--repo", "missing"],
-    ] {
-        let mut arguments: Vec<String> = arguments.into_iter().map(str::to_owned).collect();
-        let index = if arguments.is_empty() { 0 } else { 1 };
-        arguments.splice(
-            index..index,
-            [
-                "--config".to_owned(),
-                root.join("config.json").display().to_string(),
-            ],
-        );
-        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-            .current_dir(&root)
-            .args(arguments)
-            .env("DEEPSEEK_API_KEY", " ")
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(output.stdout.is_empty());
-        assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("invalid application config")
-        );
-    }
+    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        .current_dir(&root)
+        .args(["tui", "--config"])
+        .arg(root.join("config.json"))
+        .args(["--resume", "missing"])
+        .env("DEEPSEEK_API_KEY", " ")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("invalid application config")
+    );
     fs::remove_file(root.join("config.json")).unwrap();
     fs::remove_dir(root).unwrap();
 }
@@ -252,11 +222,10 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     }});
     fs::write(&config, document.to_string()).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(&config)
         .arg("--repo")
         .arg(&repository)
-        .arg(QUESTION)
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -272,11 +241,10 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     drop(codebase_agent::JsonlThreadStore::create(&log, "fixture-thread", &binding).unwrap());
     let before = fs::read(&log).unwrap();
     let resumed = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(&config)
         .arg("--resume")
         .arg(&log)
-        .arg(QUESTION)
         .output()
         .unwrap();
     assert!(!resumed.status.success());
@@ -302,9 +270,8 @@ fn run(arguments: &[&str]) -> std::process::Output {
     command
         .args(arguments)
         .args(["--config", "test-config-that-does-not-exist.json"])
-        .args(["--repo"])
+        .args(["--resume"])
         .arg(repository)
-        .arg(QUESTION)
         .env("DEEPSEEK_API_KEY", " ")
         .output()
         .expect("CLI should run")
@@ -312,7 +279,7 @@ fn run(arguments: &[&str]) -> std::process::Output {
 
 #[test]
 fn empty_configuration_requires_native_model_selection() {
-    let output = run(&["ask"]);
+    let output = run(&["tui"]);
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
@@ -324,7 +291,7 @@ fn empty_configuration_requires_native_model_selection() {
 
 #[test]
 fn removed_vendor_switch_is_not_a_cli_entry() {
-    let output = run(&["ask", "--provider", "scripted"]);
+    let output = run(&["tui", "--provider", "scripted"]);
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
@@ -377,11 +344,10 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     );
 
     let resume = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
-        .args(["ask", "--config"])
+        .args(["tui", "--config"])
         .arg(state_root.join("missing-config.json"))
         .arg("--resume")
         .arg(&state)
-        .arg(QUESTION)
         .env("DEEPSEEK_API_KEY", " ")
         .output()
         .unwrap();
@@ -450,4 +416,23 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
     assert!(log.contains("accepted complete summary"));
 
     fs::remove_dir_all(state_root).unwrap();
+}
+
+#[test]
+fn retired_commands_fail_before_configuration_or_provider_access() {
+    for command in ["ask", "trace"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            .args([
+                command, "--config", "missing", "--repo", "missing", "question",
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("command retired")
+        );
+    }
 }
