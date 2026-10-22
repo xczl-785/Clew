@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M1 technically complete; M2 planning next` |
-| Active | M1三个内部增量已实现并通过回归；日常模型工具尚未开放，完整协作体验及理解复核尚未完成 |
-| Recommended action | 结合software-architecture制定M2渐进式计划，集中核对消息、触发、等待和结果回流场景后实施；M2结束首次完整试用 |
+| State | `subagent M2 plan ready; scenario alignment` |
+| Active | 用户要求继续M2；已结合software-architecture完成现有责任与Codex资料核对，形成三个内部增量的计划；本轮尚未修改行为代码 |
+| Recommended action | 集中核对[M2计划](SUBAGENT_M2_PLAN.md)的普通消息收尾、未采样followup接续及空闲父方结果行为，然后连续实现；M2结束首次完整试用 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
-| Open decision | M1场景与推荐行为已获确认；新证据改变重要行为/边界时局部重开。M2—M4各在开始前结合software-architecture制定阶段计划 |
+| Open decision | M1与M0既定原则不重开；M2具体场景展开待集中纠偏。M3/M4各在开始前结合software-architecture制定阶段计划 |
 
 ## Active
 
