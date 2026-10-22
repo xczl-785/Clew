@@ -12,6 +12,8 @@
 
 自动压缩遇到已记录但尚未采样的协作输入时，原文和来源必须保留在摘要之外，并一并参与容量及有效缩减检查。专用CollaborationCompactionCheckpoint保存摘要及保留尾部；恢复投影与运行态替换一致，不追加第二条消息事实。普通checkpoint与手动compact保持原规则，不补造模型已读证据。
 
+M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。发现仅inspect，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可恢复；旧子日志保留可读性，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent契约](SUBAGENT_CONTRACT.md)。
+
 ### 过程回复的持久来源
 
 过程回复沿完整助手消息或工具批次的 `AssistantState` 保存，不新增重复的 History 消息或独立过程日志。Responses Off 的明确 commentary 保存为 `process_messages`，旧日志缺失该字段时默认为空；Native 从原生 message/phase 投影，Chat 从工具批次的助手正文投影。内部 reasoning 不进入此展示投影。

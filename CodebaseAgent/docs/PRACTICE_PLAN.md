@@ -44,7 +44,7 @@ L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging
 
 ## 实践 0006 的组织
 
-整体本地行为草案与范围见[Subagent契约](contracts/SUBAGENT_CONTRACT.md)，M1分为三个内部增量，见[M1渐进式计划](SUBAGENT_M1_PLAN.md)。每个M里程碑都结合software-architecture核对目标、现有所有者、边界和风险，形成一份场景与渐进计划，集中纠偏后再实施；内部增量不递归建立计划或审批关卡。M2/M3/M4在各自开始前再展开。当前是否实施只由STATUS决定。
+整体本地行为草案与范围见[Subagent契约](contracts/SUBAGENT_CONTRACT.md)，M1分为三个内部增量，见[M1渐进式计划](SUBAGENT_M1_PLAN.md)。每个M里程碑都结合software-architecture核对目标、现有所有者、边界和风险，形成一份场景与渐进计划，集中纠偏后再实施；内部增量不递归建立计划或审批关卡。[M2](SUBAGENT_M2_PLAN.md)、[M3](SUBAGENT_M3_PLAN.md)及[M4](SUBAGENT_M4_PLAN.md)分别维护阶段计划；M4分为恢复基础、七工具恢复闭环两个增量。当前是否实施只由STATUS决定。
 
 上游资料位于与 AgentLab 同级的 Codex 学习仓库；上述相对链接依赖这一目录布局，其他机器按 `docs/learning/practice/` 路径定位资料。上游拥有学习目标与验收输入，本工程拥有已确认的行为契约、实现、测试证据和当前状态，不复制一套上游资料。
 

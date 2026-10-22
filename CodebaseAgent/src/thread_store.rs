@@ -185,9 +185,13 @@ pub struct ThreadInspection {
     history_len: usize,
     recovery_required: bool,
     user_messages: Vec<String>,
+    subagent_origin: Option<SubagentOrigin>,
 }
 
 impl ThreadInspection {
+    pub fn subagent_origin(&self) -> Option<&SubagentOrigin> {
+        self.subagent_origin.as_ref()
+    }
     /// Original user messages, independent of model context compaction.
     pub fn user_messages(&self) -> &[String] {
         &self.user_messages
@@ -601,6 +605,7 @@ impl JsonlThreadStore {
             history_len: history.entries().len(),
             recovery_required,
             user_messages,
+            subagent_origin: header_origin(&virtual_records).cloned(),
         })
     }
 

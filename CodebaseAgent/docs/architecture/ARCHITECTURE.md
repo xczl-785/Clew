@@ -26,6 +26,8 @@ M3运行时分别持有驱动关闭令牌和每Turn取消令牌。中断在状�
 
 应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供七个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及只读工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
 
+M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、保存的模型身份和永久关闭sidecar；只读inspect与有副作用的恢复open分开。Thread store仍独占对话事实与崩溃修复，元数据不争写JSONL。`SessionFactory::reopen_subagent`在Thread锁前后验证父关系、仓库、身份及关闭状态，以旧Thread、新Session装配历史；凭据从当前配置取得。`SubagentRuntime::restore_with_inbox`先准入容量再装配空闲驱动，不伪造初始输入。工具恢复适配器负责显式followup及新来源消息；普通消息不隐式恢复。永久close先保存标记再停止驱动，未加载close先取Thread锁；会话shutdown只卸载，不永久关闭身份。
+
 ### `src/logging/`
 
 `tracing` 的 span/event 是运行日志入口；专用 subscriber Layer 投影允许字段并通过有界队列交给后台 Store。Store 只拥有日志文件轮转、跨进程锁、容量预算与清理，日志 guard 由 main 持有至退出。日志不依赖配置文件成功加载，不拥有领域状态，也不把 UI 观察正文序列化。初始化安全校验使用该命令的只读仓库根；无法识别根时停用日志，业务路径继续。具体规则见[日志契约](../contracts/LOGGING_CONTRACT.md)。

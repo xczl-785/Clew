@@ -14,13 +14,18 @@
 
 每个进程内邮箱默认128项，正文最多64KiB，消息ID最多256字节；满额明确拒绝。去重包含所有待处理ID与最近1024个已接受ID，不承诺无限期或跨重启去重。普通消息、触发输入和结果均带来源；接收、记录和进入请求是三个不同事实。自动结果通知尽力交付，父方空闲时保留到下一次执行；未消费邮箱不保证重启保留。
 
+重新打开父会话后，`list_agents`只读发现同仓库、同父Thread的历史子方：未加载有效身份显示`Unloaded`、`loaded: false`，不占容量。`followup_task`重新准入后恢复同Thread与新Session，提交本次要求；不会重放旧工作或未消费邮箱。普通消息对未加载子方报`SubagentUnloaded`，中断不加载；关闭可以直接持久关闭未加载身份。永久关闭不再列出，后续派工报`SubagentClosed`。名称歧义时须改用子Thread ID。
+
+恢复保留创建时的profile、service、model、protocol与reasoning，从当前账号配置取得接入与凭据。配置缺失或身份改变明确失败，不回退到父模型。M1至M3子日志缺少持久关闭事实，显示`Unavailable`及`LegacyLifecycleUnknown`；历史仍可读，但不能作为可恢复身份。已知子方的损坏历史或元数据也不可恢复。这里只描述源码能力，日常安装是否包含M4以STATUS为准。
+
 ## 责任和兼容
 
 M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或名称），父方共七个协作工具。中断回执含`previous_state`与`interrupt_requested`：状态在请求时取得，是否发出请求不代表取消已完成；空闲中断无副作用，保留身份、历史与驻留容量，后续followup串行继续。关闭先禁止输入，驱动退出后返回`closed: true`并释放驻留容量，保留历史；取消等待不撤销已接纳关闭。关闭中的子方显示Closing，已收口子方不再列出，后续创建会清理其登记；旧ID不能继续派工。遗留同步工具仍占共享执行域容量。
 
 - `src/subagents.rs`：容量、身份、独立执行、连续派工、来源结果和运行时收口。父Turn结束/取消不停止子方；应用关闭协作会话则禁止新创建并停止子方。
 - `src/collaboration_input.rs`：有界收件箱、去重和活动通知；公共Agent独占History提交，并在请求实际开始时反馈输入覆盖。协作记录恢复为明确来源，不显示为真人用户输入。
-- `src/subagent_context.rs`：背景过滤；`src/thread_store.rs`和`thread_store/projection.rs`：来源及背景持久化。普通日志schema 1保持，子日志schema 2由旧二进制明确拒绝。新实现可重建背景，但M4前不宣称可恢复整个协作组。
+- `src/subagent_context.rs`：背景过滤；`src/thread_store.rs`和`thread_store/projection.rs`：来源及背景持久化。普通日志schema 1保持，子日志schema 2由旧二进制明确拒绝。恢复重建历史投影，不恢复活动句柄或邮箱。
+- `src/subagent_catalog.rs`：受仓库及父身份约束的关系发现、模型身份与生命周期sidecar。发现只读；关闭未加载身份须取得Thread锁，永久关闭在停止运行体前持久化。`src/subagent_tools/recovery.rs`组合发现、模型身份校验和显式继续；运行时登记空闲恢复体后才接纳本次触发。
 - `src/model_runtime.rs`：生产模型配置、同仓库只读绑定、共享工具域及`workspace/subagents/`受控存储。普通会话目录不枚举子文件。
 - `src/subagent_tools.rs`：七个父工具、两个子通信工具及应用协作组所有者。`src/main.rs`按实际父Thread切换收口；同Thread换模型保留组及邮箱，切换失败不关闭原组。正常/错误退出均收口；shutdown后拒绝迟到请求。实际模型HTTP、压缩及文件访问仍由原模块负责。
 
@@ -35,3 +40,5 @@ M2定向入口：`tests/collaboration_input.rs`验证消息与请求覆盖、收
 修改创建ACK、工具准入、History投影、存储schema、模型配置或会话生命周期时，须复核上述测试，并保持既有单Agent回归。全量回归批次与技术交付结果见STATUS。
 
 M3验证入口：`tests/subagent_lifecycle.rs`固定中断后立即派工、关闭等待丢弃、重复关闭及遗留工具容量；`src/subagent_tools/lifecycle_tests.rs`通过实际模型工具循环与本地HTTP服务验证中断/追问/关闭、身份限制、历史保留和名额复用。取消关闭等待后协作组锁仍可取得，已接纳关闭继续由运行时收口。
+
+M4验证入口：`tests/subagent_catalog.rs`覆盖发现、父归属、坏记录、占用关闭和legacy；`tests/subagent_restoration.rs`覆盖空闲恢复、容量、无自动执行与新来源。`model_runtime`测试固定模型身份与恢复边界，并以未闭合Turn及未配对Call证明发现不写入、显式修复一次、真实输出保留。`src/subagent_tools/recovery_tests.rs`用本地HTTP验证重开→发现→同历史跟进→关闭不复活，以及满额和模型身份变化拒绝且不调用模型。

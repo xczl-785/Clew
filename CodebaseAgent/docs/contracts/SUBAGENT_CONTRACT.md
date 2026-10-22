@@ -1,6 +1,6 @@
 # Subagent 协作契约
 
-M1、M2及M3中断/关闭范围已获用户确认，本文记录目标契约，不表示全部已经实现；M4仍按阶段计划核对新增场景。实现进度只见[STATUS](../STATUS.md)，实施顺序见[M1计划](../SUBAGENT_M1_PLAN.md)、[M2计划](../SUBAGENT_M2_PLAN.md)及[M3计划](../SUBAGENT_M3_PLAN.md)。参考为Codex MultiAgent V2，不要求复制内部实现。
+M1至M4范围已获用户确认，本文记录目标契约，实现和安装进度只见[STATUS](../STATUS.md)。实施顺序见[M1计划](../SUBAGENT_M1_PLAN.md)、[M2计划](../SUBAGENT_M2_PLAN.md)、[M3计划](../SUBAGENT_M3_PLAN.md)及[M4计划](../SUBAGENT_M4_PLAN.md)。参考为Codex MultiAgent V2，不要求复制内部实现。
 
 ## 身份与创建
 
@@ -16,7 +16,7 @@ M1、M2及M3中断/关闭范围已获用户确认，本文记录目标契约，�
 | `interrupt_agent` | 请求中断当前执行，保留子身份 | M3 |
 | `close_agent` | 关闭子运行体并释放驻留名额 | M3 |
 
-`close_agent`对应参考实现中的关闭能力，不据此断言当前Codex会话一定暴露同名工具；M4的显式恢复入口结合恢复场景再定，不预增工具。
+`close_agent`对应参考实现中的关闭能力，不据此断言当前Codex会话一定暴露同名工具；M4以`followup_task`作为显式恢复入口，工具总数保持七个。
 
 - 子 Agent 是独立 Thread，拥有自己的 Session、Turn、History，复用公共 Agent 循环。首轮只开放父方与多个直接子方，不开放递归创建与兄弟自由派工。
 - 创建包含初始触发输入。成功表示必要的子身份、关系和初始输入记录完成，执行已交给运行时负责；不表示模型已读或业务完成。创建 Call 只有一个 Output，终结结果通过后续协作通知返回。
@@ -54,6 +54,15 @@ M1、M2及M3中断/关闭范围已获用户确认，本文记录目标契约，�
 - 显式关闭释放登记及运行资源，保留历史；关闭身份不再派工，需要新协作者时创建新身份。
 - 关闭先禁止新输入，完成驱动收口后释放驻留名额；取消关闭工具的等待不撤销已接纳关闭，运行时保留收口责任。关闭等待不阻塞其他子方通信。驻留名额释放不承诺远端请求或遗留同步工具停止，遗留工作仍由共享工具域监督并占用其容量。
 - 恢复保留已记录关系和Thread事实，显式继续才重建运行体；不静默重放旧工作，不恢复活动句柄，不保证运行时未消费邮箱跨重启存活。
+
+## M4持久关系与显式继续
+
+- `list_agents`合并当前驻留与同仓库、同父Thread的历史关系。有效未加载子方显示`Unloaded`及`loaded: false`，不占容量；发现不修复历史、不启动模型、不重投结果。永久关闭身份不列出；已知关系的损坏历史显示`Unavailable`。
+- `followup_task`恢复前重新准入容量，沿用子Thread、创建新Session，再提交本次带父方来源的触发输入，不重放旧工作。`send_message`对未加载子方返回`SubagentUnloaded`；`interrupt_agent`不加载，返回未请求中断；`close_agent`可以直接关闭未加载子方。
+- 创建时保存profile、service、model、protocol及reasoning身份，不保存凭据。恢复从当前配置解析原profile；缺失返回`SubagentModelUnavailable`，身份变化返回`SubagentModelChanged`，不回退到父方模型。
+- 生命周期sidecar先持久保存永久关闭意图，再停止驻留驱动。持久化失败不得报告关闭成功。关闭未加载子方先取得独占Thread锁；切换父会话与退出只卸载，不写永久关闭。关闭身份后续派工返回`SubagentClosed`。
+- M1至M3日志缺少可信关闭事实，标为`LegacyLifecycleUnknown`，可读历史但不可恢复；M4元数据缺失或损坏也不推定为开放身份。
+- 名称对应多个可发现子方时返回`AmbiguousSubagentUseId`，调用方须使用明确子Thread ID。
 
 ## 界面与证据
 

@@ -81,6 +81,200 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn subagent_crash_discovery_is_read_only_and_explicit_reopen_repairs_once() {
+        use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        use std::io::Write;
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        drop(
+            fixture
+                .factory
+                .prepare_subagent(
+                    &fixture.catalog,
+                    SessionIdentity::new("child", "crashed").unwrap(),
+                    &snapshot,
+                    SubagentOrigin::from_history("parent", "reader", ForkHistory::None, &[])
+                        .unwrap(),
+                )
+                .unwrap(),
+        );
+        let path = fixture
+            .catalog
+            .workspace_dir()
+            .join("subagents/child.jsonl");
+        let events = [
+            serde_json::json!({"event":"turn_started"}),
+            serde_json::json!({"event":"user_message","content":"previous work"}),
+            serde_json::json!({"event":"function_call_batch","calls":[
+                {"call_id":1,"provider_call_id":"done","tool_name":"read_file","arguments":"{}"},
+                {"call_id":2,"provider_call_id":"unknown","tool_name":"read_file","arguments":"{}"}]}),
+            serde_json::json!({"event":"function_call_output","call_id":1,"content":"real evidence","is_error":false}),
+        ];
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for (index, event) in events.into_iter().enumerate() {
+            let mut record = serde_json::json!({"schema_version":2,"sequence":index+2,"thread_id":"child","session_id":"crashed","turn_id":1});
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(event.as_object().unwrap().clone());
+            writeln!(file, "{record}").unwrap();
+        }
+        file.sync_all().unwrap();
+        drop(file);
+        let original = fs::read(&path).unwrap();
+        let children = SubagentCatalog::new(&fixture.catalog);
+        assert_eq!(
+            children.list("parent").unwrap()[0].state,
+            SubagentRecordState::Restorable
+        );
+        assert_eq!(original, fs::read(&path).unwrap());
+        let resumed = fixture
+            .factory
+            .reopen_subagent(
+                &fixture.catalog,
+                "parent",
+                SessionIdentity::new("child", "resumed").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(resumed.recovery_events.len(), 2);
+        assert!(resumed.recovery_events.iter().any(|event|matches!(event,codebase_agent::ThreadRecoveryEvent::CallOutcomeUnknownRecorded{interrupted_session_id,call_id:2,..} if interrupted_session_id=="crashed")));
+        let (_, _, history) = resumed.agent.into_parts();
+        assert!(history.entries().iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::FunctionCallOutput(output) if output.content()=="real evidence")));
+        let repaired = fs::read(&path).unwrap();
+        let again = fixture
+            .factory
+            .reopen_subagent(
+                &fixture.catalog,
+                "parent",
+                SessionIdentity::new("child", "again").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert!(again.recovery_events.is_empty());
+        drop(again);
+        assert_eq!(repaired, fs::read(&path).unwrap());
+        let records: String = String::from_utf8(repaired).unwrap();
+        let events: Vec<serde_json::Value> = records
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|record| record["event"] == "turn_started")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|record| record["event"] == "interrupted")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|record| record["event"] == "call_outcome_unknown")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn subagent_reopen_preserves_thread_and_history_without_starting_a_turn() {
+        use codebase_agent::subagent_catalog::SubagentCatalog;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let original = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("child", "old-session").unwrap(),
+                &snapshot,
+                SubagentOrigin::from_history(
+                    "parent",
+                    "reader",
+                    ForkHistory::All,
+                    &[codebase_agent::HistoryEntry::UserMessage("ancestor".into())],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let path = fixture
+            .catalog
+            .workspace_dir()
+            .join("subagents/child.jsonl");
+        let bytes = fs::read(&path).unwrap();
+        assert!(
+            fixture
+                .factory
+                .reopen_subagent(
+                    &fixture.catalog,
+                    "parent",
+                    SessionIdentity::new("child", "new-session").unwrap(),
+                    &snapshot
+                )
+                .is_err()
+        );
+        drop(original);
+        let reopened = fixture
+            .factory
+            .reopen_subagent(
+                &fixture.catalog,
+                "parent",
+                SessionIdentity::new("child", "new-session").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(reopened.thread_id, "child");
+        assert_eq!(reopened.session_id, "new-session");
+        assert_eq!(bytes, fs::read(&path).unwrap());
+        assert!(reopened.agent.into_parts().2.entries().iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::UserMessage(text) if text.contains("ancestor"))));
+        let mut changed = snapshot.clone();
+        changed.model.model = "different".into();
+        assert!(
+            fixture
+                .factory
+                .reopen_subagent(
+                    &fixture.catalog,
+                    "parent",
+                    SessionIdentity::new("child", "other-session").unwrap(),
+                    &changed
+                )
+                .is_err()
+        );
+        assert!(
+            fixture
+                .factory
+                .reopen_subagent(
+                    &fixture.catalog,
+                    "wrong-parent",
+                    SessionIdentity::new("child", "other-session").unwrap(),
+                    &snapshot
+                )
+                .is_err()
+        );
+        SubagentCatalog::new(&fixture.catalog)
+            .close("parent", "child", true)
+            .unwrap();
+        assert!(
+            fixture
+                .factory
+                .reopen_subagent(
+                    &fixture.catalog,
+                    "parent",
+                    SessionIdentity::new("child", "other-session").unwrap(),
+                    &snapshot
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
     fn subagent_preparation_uses_controlled_storage_and_exact_runtime_identity() {
         use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
         let fixture = Fixture::new();
@@ -892,6 +1086,15 @@ mod tests {
 }
 
 impl ModelSnapshot {
+    pub fn saved_identity(&self) -> codebase_agent::subagent_catalog::SavedModelIdentity {
+        codebase_agent::subagent_catalog::SavedModelIdentity {
+            profile_name: self.model.profile_name.clone(),
+            service_id: self.model.service_id.clone(),
+            model: self.model.model.clone(),
+            protocol: self.model.access_settings().1,
+            reasoning: self.model.reasoning.clone(),
+        }
+    }
     pub fn prepare(model: ResolvedModel) -> Result<Self, String> {
         Self::prepare_with_credentials(model, &crate::credentials::SystemCredentials)
     }
@@ -1037,11 +1240,53 @@ impl SessionFactory {
             directory.join(format!("{id}.jsonl")),
             id,
             &self.repository,
-            origin,
+            origin.clone(),
         )
         .map_err(|error| format!("subagent thread creation failed: {error:?}"))?;
         // A later assembly failure releases the store lock; its durable creation
         // record remains truthful rather than being deleted as if it never existed.
+        let prepared = self.assemble_with_identity(store, snapshot, identity)?;
+        codebase_agent::subagent_catalog::SubagentCatalog::new(catalog).register(
+            origin.parent_thread_id(),
+            &prepared.thread_id,
+            origin.name(),
+            snapshot.saved_identity(),
+        )?;
+        Ok(prepared)
+    }
+
+    pub fn reopen_subagent(
+        &self,
+        catalog: &ConversationCatalog,
+        parent: &str,
+        identity: SessionIdentity,
+        snapshot: &ModelSnapshot,
+    ) -> Result<PreparedSession, SessionPreparationError> {
+        use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+        if catalog.repository() != &self.repository {
+            return Err("subagent catalog repository mismatch".to_owned().into());
+        }
+        let children = SubagentCatalog::new(catalog);
+        let entry = children.lookup(parent, identity.thread_id().as_str())?;
+        if entry.state != SubagentRecordState::Restorable {
+            return Err(format!("subagent is not restorable: {:?}", entry.state).into());
+        }
+        if entry.model.as_ref() != Some(&snapshot.saved_identity()) {
+            return Err("saved child model identity changed".to_owned().into());
+        }
+        let store = JsonlThreadStore::open(&entry.path)
+            .map_err(|error| format!("subagent reopen failed: {error:?}"))?;
+        if store.thread_id() != identity.thread_id().as_str()
+            || store.repository() != &self.repository
+            || store.subagent_origin().is_none_or(|origin| {
+                origin.parent_thread_id() != parent || origin.name() != entry.name
+            })
+            || children.lookup(parent, &entry.thread_id)?.state != SubagentRecordState::Restorable
+        {
+            return Err("subagent identity or lifecycle changed during reopen"
+                .to_owned()
+                .into());
+        }
         self.assemble_with_identity(store, snapshot, identity)
     }
 

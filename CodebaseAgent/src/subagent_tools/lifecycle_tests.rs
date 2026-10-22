@@ -162,7 +162,7 @@ async fn model_tools_interrupt_resume_and_close_a_real_child_then_reuse_capacity
     )
     .await;
     assert!(old.is_error());
-    assert!(old.content().contains("UnknownSubagent"));
+    assert!(old.content().contains("SubagentClosed"));
     let (_, replacement) = call(
         tools,
         "parent",

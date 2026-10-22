@@ -168,8 +168,42 @@ where
         input: TurnInput,
         factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
     ) -> Result<SubagentInfo, SubagentCreationError> {
+        let (id, receiver) = self.register(name.into(), identity, Some(input), factory)?;
+        let child = self.children.get_mut(&id).unwrap();
+        let committed = tokio::select! {
+            biased;
+            _ = child.worker.clone() => child.state.lock().unwrap().committed,
+            result = receiver => result.is_ok(),
+        };
+        if !committed {
+            self.close(&id).await;
+            return Err(SubagentCreationError::InitialInputNotCommitted);
+        }
+        Ok(self
+            .list()
+            .into_iter()
+            .find(|info| info.thread_id == id)
+            .unwrap())
+    }
+    /// Register a restored Agent without starting a Turn or replaying old input.
+    /// Success acknowledges residency only; explicit followup must supply a trigger.
+    pub fn restore_with_inbox(
+        &mut self,
+        name: impl Into<String>,
+        identity: SessionIdentity,
+        factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
+    ) -> Result<SubagentInfo, SubagentCreationError> {
+        let (id, _) = self.register(name.into(), identity, None, factory)?;
+        Ok(self.children.get(&id).unwrap().info.clone())
+    }
+    fn register(
+        &mut self,
+        name: String,
+        identity: SessionIdentity,
+        initial: Option<TurnInput>,
+        factory: impl FnOnce(SessionIdentity, CollaborationInbox) -> Result<Agent<M, T, C>, String>,
+    ) -> Result<(String, oneshot::Receiver<()>), SubagentCreationError> {
         self.reap_finished();
-        let name = name.into();
         if name.trim().is_empty() {
             return Err(SubagentCreationError::InvalidName);
         }
@@ -177,7 +211,7 @@ where
         if id == self.parent_thread_id || self.children.contains_key(&id) {
             return Err(SubagentCreationError::DuplicateIdentity);
         }
-        if self.children.values().any(|child| child.info.name == name) {
+        if initial.is_some() && self.children.values().any(|child| child.info.name == name) {
             return Err(SubagentCreationError::DuplicateName);
         }
         if self.children.len() >= self.maximum {
@@ -192,13 +226,18 @@ where
         let agent = agent
             .with_tool_execution_runtime(self.tools.clone())
             .with_collaboration_inbox(inbox.clone());
-        let initial_cancellation = TurnCancellation::new();
+        let phase = if initial.is_some() {
+            SubagentState::Creating
+        } else {
+            SubagentState::Idle
+        };
+        let initial_cancellation = initial.as_ref().map(|_| TurnCancellation::new());
         let state = Arc::new(Mutex::new(ChildState {
-            phase: SubagentState::Creating,
-            committed: false,
+            phase,
+            committed: initial.is_none(),
             runnable: true,
             notification_delivered: None,
-            active_turn: Some(initial_cancellation.clone()),
+            active_turn: initial_cancellation.clone(),
         }));
         let changed = Arc::new(Notify::new());
         let cancellation = TurnCancellation::new();
@@ -212,14 +251,14 @@ where
             let result = AssertUnwindSafe(drive_child(
                 agent,
                 identity.clone(),
-                input,
-                sender,
+                initial
+                    .zip(initial_cancellation)
+                    .map(|(input, cancellation)| (input, sender, cancellation)),
                 worker_state.clone(),
                 worker_changed.clone(),
                 worker_inbox.clone(),
                 parent_inbox.clone(),
                 worker_cancel,
-                initial_cancellation,
             ))
             .catch_unwind()
             .await;
@@ -265,7 +304,7 @@ where
             parent_thread_id: self.parent_thread_id.clone(),
             thread_id: id.clone(),
             name,
-            state: SubagentState::Creating,
+            state: phase,
             last_notification_delivered: None,
         };
         self.children.insert(
@@ -280,21 +319,7 @@ where
                 abort,
             },
         );
-        let child = self.children.get_mut(&id).unwrap();
-        let committed = tokio::select! {
-            biased;
-            _ = child.worker.clone() => child.state.lock().unwrap().committed,
-            result = receiver => result.is_ok(),
-        };
-        if !committed {
-            self.close(&id).await;
-            return Err(SubagentCreationError::InitialInputNotCommitted);
-        }
-        Ok(self
-            .list()
-            .into_iter()
-            .find(|info| info.thread_id == id)
-            .unwrap())
+        Ok((id, receiver))
     }
     fn reap_finished(&mut self) {
         self.children.retain(|_, child| {
@@ -402,44 +427,56 @@ fn close_failed_input(state: &Mutex<ChildState>, inbox: &CollaborationInbox) -> 
 async fn drive_child<M, T, C>(
     mut agent: Agent<M, T, C>,
     identity: SessionIdentity,
-    initial: TurnInput,
-    committed: oneshot::Sender<()>,
+    initial: Option<(TurnInput, oneshot::Sender<()>, TurnCancellation)>,
     state: Arc<Mutex<ChildState>>,
     changed: Arc<Notify>,
     inbox: CollaborationInbox,
     parent: CollaborationInbox,
     cancellation: TurnCancellation,
-    initial_cancellation: TurnCancellation,
 ) where
     M: Model + Send + 'static,
     T: ToolExecutor + Send + 'static,
     C: Compactor + Send + 'static,
 {
-    let initial_id = initial.id().to_owned();
-    let committed_state = state.clone();
-    let committed_changed = changed.clone();
-    let initial_turn = AssertUnwindSafe(agent.run_turn_with_initial_commit(
-        initial,
-        &initial_cancellation,
-        move |_| {
-            {
-                let mut state = committed_state.lock().unwrap();
-                state.committed = true;
-                if state.phase != SubagentState::Closing {
-                    state.phase = SubagentState::Running;
+    // A restored Agent can retain an old trace; never attribute a pre-start
+    // cancellation to that previous Session/Turn.
+    let mut previous_trace_turn = agent
+        .trace_records()
+        .first()
+        .map(|record| record.turn_id().value());
+    let mut initial_trigger = None;
+    let initial_turn = if let Some((initial, committed, initial_cancellation)) = initial {
+        initial_trigger = Some(initial.id().to_owned());
+        let committed_state = state.clone();
+        let committed_changed = changed.clone();
+        AssertUnwindSafe(agent.run_turn_with_initial_commit(
+            initial,
+            &initial_cancellation,
+            move |_| {
+                {
+                    let mut state = committed_state.lock().unwrap();
+                    state.committed = true;
+                    if state.phase != SubagentState::Closing {
+                        state.phase = SubagentState::Running;
+                    }
                 }
-            }
-            committed_changed.notify_waiters();
-            let _ = committed.send(());
-        },
-    ))
-    .catch_unwind()
-    .await;
+                committed_changed.notify_waiters();
+                let _ = committed.send(());
+            },
+        ))
+        .catch_unwind()
+        .await
+    } else {
+        let Some(token) = next_child_turn(&state, &changed, &inbox, &cancellation).await else {
+            return;
+        };
+        AssertUnwindSafe(agent.run_collaboration_turn(&token))
+            .catch_unwind()
+            .await
+    };
     let mut panicked = initial_turn.is_err();
     let mut result =
         initial_turn.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
-    let mut initial_trigger = Some(initial_id);
-    let mut previous_trace_turn = None;
     let mut notification_sequence = 0_u64;
     loop {
         notification_sequence += 1;
@@ -509,30 +546,47 @@ async fn drive_child<M, T, C>(
         if unavailable || cancellation.is_cancelled() {
             break;
         }
-        loop {
-            let activity = inbox.activity();
-            if inbox.has_pending_trigger() {
-                break;
-            }
-            tokio::select! { _ = cancellation.cancelled() => return, _ = inbox.changed(activity) => {} }
-        }
-        let turn_cancellation = {
-            let mut state = state.lock().unwrap();
-            if cancellation.is_cancelled() {
-                break;
-            }
-            let token = TurnCancellation::new();
-            state.active_turn = Some(token.clone());
-            state.phase = SubagentState::Running;
-            token
+        let Some(turn_cancellation) =
+            next_child_turn(&state, &changed, &inbox, &cancellation).await
+        else {
+            break;
         };
-        changed.notify_waiters();
         let outcome = AssertUnwindSafe(agent.run_collaboration_turn(&turn_cancellation))
             .catch_unwind()
             .await;
         panicked = outcome.is_err();
         result = outcome.unwrap_or(Err(TurnError::SessionUnavailableAfterPersistenceFailure));
     }
+}
+/// Shared admission boundary for initial restored work and all later Turns.
+async fn next_child_turn(
+    state: &Mutex<ChildState>,
+    changed: &Notify,
+    inbox: &CollaborationInbox,
+    cancellation: &TurnCancellation,
+) -> Option<TurnCancellation> {
+    loop {
+        let activity = inbox.activity();
+        if cancellation.is_cancelled() {
+            return None;
+        }
+        if inbox.has_pending_trigger() {
+            break;
+        }
+        tokio::select! { _ = cancellation.cancelled() => return None, _ = inbox.changed(activity) => {} }
+    }
+    let token = {
+        let mut state = state.lock().unwrap();
+        if cancellation.is_cancelled() {
+            return None;
+        }
+        let token = TurnCancellation::new();
+        state.active_turn = Some(token.clone());
+        state.phase = SubagentState::Running;
+        token
+    };
+    changed.notify_waiters();
+    Some(token)
 }
 impl<M: Send + 'static, T: Send + 'static, C: Send + 'static> Drop for SubagentRuntime<M, T, C> {
     fn drop(&mut self) {

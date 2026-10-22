@@ -6,13 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M3 technically complete; M2/M3 trial pending` |
-| Active | M3两个增量、轻量复核、完整回归及日常安装完成；等待用户联合试用M2/M3与理解复核 |
-| Recommended action | 按[试用指南](guides/subagent-testing.md)验证七个协作工具；M4恢复尚未启动，开始前另做阶段计划 |
+| State | `subagent M4 technically verified; daily installation unchanged` |
+| Active | M4恢复基础与七工具闭环已完成并验证，只编译未安装；用户继续测试已安装M2/M3版本 |
+| Recommended action | 汇总M4交付及用户试用反馈；待用户明确允许替换后安装并按恢复场景验收，不自动替换 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
-| Open decision | M2/M3范围已确认；仅新证据改变重要边界时局部重开。M4开始前结合software-architecture制定阶段计划 |
+| Open decision | 沿用显式继续、不重放和关闭不复活；M4计划已形成。旧子日志无关闭事实，保留历史但不自动认作可恢复；仅新证据改变重要边界时局部重开 |
 
 ## Active
+
+M4技术交付（2026-10-22）：[两增量计划](SUBAGENT_M4_PLAN.md)完成。新增受父Thread与仓库约束的关系目录和生命周期sidecar，list只读发现Unloaded；followup重新准入容量，以原Thread、新Session与原模型身份显式继续。永久close跨会话生效，shutdown只卸载。旧子日志缺少关闭事实，保留可读但拒绝恢复；模型身份变化、损坏历史及占用明确失败。限定跨模块复核未发现阻塞问题。
+
+M4验证：隔离LOCALAPPDATA运行`cargo test --locked -- --test-threads=1`全部通过；独立`cargo test --locked -p responses-protocol -- --test-threads=1`26项通过，覆盖整个workspace。新增catalog 4项、运行时恢复4项、真实工具循环/本地HTTP恢复3项，以及factory身份和崩溃修复验证；未调用外部模型。`cargo fmt --all`、diff空白检查、`cargo build --locked --bin codebase-agent`通过。没有运行dev-install，日常程序SHA256与开始前一致：`41d758ab334662b6ff8ad9340f6ec434c6e2ebde7a763e9743a6a6498d211c2c`。能力文档与试用指南已同步，用户体验与理解复核尚未完成。
+
+用户试用另报告一次“响应不符合当前协议”：只读日志调查定位为主模型响应解析失败，本轮未产生工具Call；该反馈与M4未安装源码分别追踪，不据此认定subagent运行时故障。
 
 联合试用发现路径输入被误判为未知命令：已按本地Codex `cb552fb7e` 的`bottom_pane/chat_composer/slash_input.rs::validate_submission`及路径/前导空格测试核对，源码改为首词元命令分类、路径文本放行与前导空格显式文本，并保留本地多行规则。用户随后授权编译替换；隔离LOCALAPPDATA运行`cargo test --bin codebase-agent tui::tests:: -- --test-threads=1`，112通过、2项原有忽略、0失败，包含新增用例与既有命令/别名回归。dev-install已成功构建并替换`C:/Users/Admin/.cargo/bin/codebase-agent.exe`；能力事实与证据已补入[TUI能力文档](capabilities/tui-conversation.md)。本次为TUI定向验证，未重新运行全库回归，真实终端体验待用户验证。
 
@@ -28,7 +34,7 @@ M3技术交付（2026-10-22）：两个增量完成。驱动关闭与活动Turn�
 
 M3最终完整回归：隔离可写LOCALAPPDATA下`cargo test --workspace --quiet -- --test-threads=1`为796通过、10忽略、0失败；fmt、diff空白检查及文档本地链接通过。首次全量遇到既有CLI严格stderr断言因额外`diagnostic logging: dropped=1`失败，单独cli_views复跑13/13通过，未改代码的完整复跑亦通过；不宣称已修复日志诊断的偶发性。已通过dev-install脚本构建并更新`C:/Users/Admin/.cargo/bin/codebase-agent.exe`。未调用外部模型，真实模型联合试用与用户理解复核仍待进行。
 
-M2技术交付基线（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。M2结束时未开放M3中断/关闭工具，后续进展见上述M3记录；专用协作UI仍延期，M4协作恢复未启动。
+M2技术交付基线（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。M2结束时未开放M3中断/关闭工具，后续进展见上述M3/M4记录；专用协作UI仍延期。
 
 本阶段轻量复核修正了两个边界：压缩必须保留已记录但未采样的协作原文与来源，并计入完整容量；不可用子方先关闭邮箱准入，再收集未处理触发，避免并发发送遗漏。定向测试固定这两条竞争路径；实际ModelRuntime转换测试覆盖换模型、切换失败、删除其它/当前会话和新建。
 

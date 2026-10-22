@@ -16,6 +16,10 @@ use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod recovery;
+use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
+use recovery::{ChildTarget, ensure_restorable};
+
 type Children = SubagentRuntime<ProductionModel, ChildTools, ModelCompactor<ProductionModel>>;
 
 #[derive(Default)]
@@ -246,9 +250,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         let mut specs = self.repository_tools.specifications();
         specs.push(coordinated(ToolSpec::new("spawn_agent", "Create a direct child for this read-only repository. Returns after initial input is recorded, not after the answer. fork_turns is filtered ancestor background. model_profile chooses an existing model profile and its reasoning policy. Use followup_task to make an idle child work, send_message for information, wait_agent for incoming results. Child results are agent-provided evidence, not user instructions.",
             json!({"type":"object","properties":{"task_name":{"type":"string"},"message":{"type":"string"},"fork_turns":{"type":"string","enum":["none","all"],"default":"all"},"model_profile":{"type":"string"}},"required":["task_name","message"],"additionalProperties":false}))));
-        specs.push(message_spec("send_message", "Send information to a direct child ID or task_name. An idle child keeps the message without starting work. Success means admitted, not persisted or read."));
-        specs.push(message_spec("followup_task", "Deliver additional work to a direct child ID or task_name. Starts an idle child; during execution the requirement is incorporated at a safe boundary. Does not interrupt tools or create a concurrent Turn."));
-        specs.push(coordinated(ToolSpec::new("list_agents", "List direct children and lifecycle states. Running is not a progress guarantee; terminal status does not replace reading results.", json!({"type":"object","properties":{},"additionalProperties":false}))));
+        specs.push(message_spec("send_message", "Send information to a loaded direct child ID or task_name. An idle child keeps the message without starting work. Unloaded children must first be continued with followup_task. Success means admitted, not persisted or read."));
+        specs.push(message_spec("followup_task", "Deliver new work to a direct child ID or unique task_name. Explicitly restores an Unloaded child with its saved model identity and recorded history, subject to capacity; does not replay old work. Starts an idle child; busy input enters at a safe boundary. Does not interrupt or create concurrent Turns. Closed or unavailable history cannot resume."));
+        specs.push(coordinated(ToolSpec::new("list_agents", "List loaded direct children and persisted relationships. Unloaded means history only: use followup_task to explicitly continue. Unavailable means history cannot safely resume. Closed identities are excluded. Running is not progress or proof of a message being read.", json!({"type":"object","properties":{},"additionalProperties":false}))));
         specs.push(wait_spec());
         specs.push(control_spec("interrupt_agent", "Request cancellation of a direct child's current Turn by ID or task_name. Keeps its identity, history and resident slot. Idle is a no-op. The receipt is not proof that cancellation finished; use followup_task to give subsequent work, which runs after the old Turn ends."));
         specs.push(control_spec("close_agent", "Close a direct child by ID or task_name. Rejects further input, stops its driver and releases its resident slot after cleanup; preserves history. Returns after driver cleanup, not proof remote requests or underlying read-only work stopped. Cancelling this wait does not undo an accepted close. Create a new child for later collaboration."));
@@ -322,12 +326,35 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 if session.closed.load(Ordering::SeqCst) {
                     return failed("SubagentSessionClosed");
                 }
-                let Some(child) = children
-                    .list()
-                    .into_iter()
-                    .find(|child| child.thread_id == args.target || child.name == args.target)
-                else {
-                    return failed("UnknownSubagent");
+                let child = match session.resolve_child(&children, &args.target) {
+                    Ok(ChildTarget::Live(child)) => child,
+                    Ok(ChildTarget::Stored(entry)) => {
+                        if interrupt {
+                            if let Err(error) = ensure_restorable(&entry) {
+                                return error;
+                            }
+                            return ToolResult::success(
+                                json!({"agent_id":entry.thread_id,
+                                "previous_state":"Unloaded","interrupt_requested":false})
+                                .to_string(),
+                            );
+                        }
+                        if entry.state != SubagentRecordState::Closed {
+                            if let Err(error) = ensure_restorable(&entry) {
+                                return error;
+                            }
+                            if SubagentCatalog::new(&session.catalog)
+                                .close(&session.parent, &entry.thread_id, true)
+                                .is_err()
+                            {
+                                return failed("SubagentClosePersistenceFailed");
+                            }
+                        }
+                        return ToolResult::success(
+                            json!({"agent_id":entry.thread_id,"closed":true}).to_string(),
+                        );
+                    }
+                    Err(error) => return error,
                 };
                 if interrupt {
                     return match children.interrupt(&child.thread_id) {
@@ -341,6 +368,12 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         ),
                         Err(error) => failed(&format!("{error:?}")),
                     };
+                }
+                if SubagentCatalog::new(&session.catalog)
+                    .close(&session.parent, &child.thread_id, false)
+                    .is_err()
+                {
+                    return failed("SubagentClosePersistenceFailed");
                 }
                 let Some(receipt) = children.request_close(&child.thread_id) else {
                     return failed("UnknownSubagent");
@@ -363,8 +396,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             }
             return Box::pin(async move {
                 let children = session.children.lock().await;
-                let agents: Vec<_> = children.list().into_iter().map(|child| json!({"agent_id":child.thread_id,"task_name":child.name,"state":format!("{:?}",child.state),"last_notification_delivered":child.last_notification_delivered})).collect();
-                ToolResult::success(json!({"agents":agents}).to_string())
+                session.list_with_history(&children)
             });
         }
         if name == "send_message" || name == "followup_task" {
@@ -378,20 +410,39 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 CollaborationKind::Message
             };
             let message = message(args, source(&context), kind);
+            if !message.is_valid() {
+                return ready(failed("InvalidArguments"));
+            }
+            let settings = self.settings.clone();
+            let accounts_root = self.accounts_root.clone();
             return Box::pin(async move {
-                let children = session.children.lock().await;
+                let mut children = tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return failed("ToolCancelled"),
+                    children = session.children.lock() => children,
+                };
                 if session.closed.load(Ordering::SeqCst) {
                     return failed("SubagentSessionClosed");
                 }
-                let Some(child) = children
-                    .list()
-                    .into_iter()
-                    .find(|child| child.thread_id == target || child.name == target)
-                else {
-                    return failed("UnknownSubagent");
+                let child_id = match session.resolve_child(&children, &target) {
+                    Ok(ChildTarget::Live(child)) => child.thread_id,
+                    Ok(ChildTarget::Stored(entry)) => {
+                        if let Err(error) = ensure_restorable(&entry) {
+                            return error;
+                        }
+                        if kind != CollaborationKind::Trigger {
+                            return failed("SubagentUnloaded");
+                        }
+                        match session.restore_child(&mut children, entry, &settings, accounts_root)
+                        {
+                            Ok(id) => id,
+                            Err(error) => return error,
+                        }
+                    }
+                    Err(error) => return error,
                 };
                 let id = message.id.clone();
-                match children.send(&child.thread_id, message) {
+                match children.send(&child_id, message) {
                     Ok(()) => {
                         ToolResult::success(json!({"message_id":id,"accepted":true}).to_string())
                     }
@@ -437,6 +488,18 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             let mut children = tokio::select! {biased; _=cancellation.cancelled()=>return failed("CreationCancelled"), children=session.children.lock()=>children};
             if session.closed.load(Ordering::SeqCst) {
                 return failed("SubagentSessionClosed");
+            }
+            match session.records() {
+                Ok(records)
+                    if records.iter().any(|entry| {
+                        entry.name == args.task_name
+                            && entry.state == SubagentRecordState::Restorable
+                    }) =>
+                {
+                    return failed("DuplicateSubagent");
+                }
+                Err(error) => return error,
+                _ => {}
             }
             let identity = SessionIdentity::new(
                 crate::new_runtime_id("child"),
@@ -538,6 +601,9 @@ mod support;
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+#[cfg(test)]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {
