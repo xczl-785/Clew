@@ -6,21 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `large-history benchmark complete; automatic title technically delivered and installed` |
-| Active | 两项技术交付及安装完成，无待实施切片；自动标题尚无真实模型/终端体验反馈 |
-| Recommended action | 正常新建会话体验首个成功回合后的自动标题；性能优化需另行选题，若GPT协议错误复现则按Deferred取证 |
-| Truth sources | [标题与性能交付](archive/2026-10-22-titles-and-tui-performance.md)、[能力索引](capabilities/README.md)、[架构](architecture/ARCHITECTURE.md) |
-| Open decision | 偶发Responses事件兼容问题尚未定根因；专用协作界面等候选维持Deferred |
+| State | `internationalization technically delivered; experience pending` |
+| Active | 简繁英及可扩展国际化系统已实现、验证并安装；等待用户实际体验与机制理解反馈 |
+| Recommended action | 运行应用，用F8或`/language`切换语言；按实际措辞、长度和操作体验反馈校正，无必需的剩余技术切片 |
+| Truth sources | [国际化能力](capabilities/internationalization.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#界面语言)、[文案规范](guides/LOCALIZATION_STANDARD.md)、[交付证据](archive/2026-10-23-internationalization-delivery.md) |
+| Open decision | 没有阻塞技术交付的开放决定；其他Deferred保持原边界 |
 
 ## Active
 
-超大历史TUI性能基准与模型自动标题均已技术交付，通过开发安装脚本更新本机debug程序。完整离线回归796通过、0失败、12忽略（10项既有忽略、2项新增显式性能基准），两个release性能基准已单独通过，格式及文档链接检查通过；Clippy完成但保留既有告警，无本次文件新增告警。参考用户Codex fork、设计来源、原始数据和测试边界见[交付记录](archive/2026-10-22-titles-and-tui-performance.md)。
+用户批准的国际化方案已完成技术交付：首批简体中文、繁体中文和英文覆盖产品TUI、CLI、配置接入与安装器；语言来源、独立用户偏好、运行中切换及可扩展资源系统已接通。745个类型化消息、三套资源、安装器生成物和文案规范已落地；新增语言演练不修改业务控制流。原文、历史事实、任务和输入草稿边界保持，最终824项离线测试通过、0失败、12项既有忽略；本机开发程序已安装更新。详细结果和平台限制只见[交付记录](archive/2026-10-23-internationalization-delivery.md)。
 
-用户明确选择标题只在首个成功回合后生成一次；当前模型后台生成、失败本地回退、手动决定优先已实现。没有主动调用真实模型探针，尚未获得真实模型/终端体验及机制理解反馈，不据离线结果宣称整个实践学习闭环已关闭。性能基准已完成，暴露首次布局、追加和宽度重排成本；未开展虚拟化或分页。
+技术完成不代替用户对语言自然程度、终端实际显示或操作体验的确认。后续按反馈修正文案和显示；无须为内部实现切片再申请批准。标题与性能基准已有[独立交付证据](archive/2026-10-22-titles-and-tui-performance.md)，其真实体验与理解反馈不因新专题自动补齐；性能优化、Subagent专用界面与其他Deferred未启动。
 
-Subagent阶段实现、测试与安装证据见[交付记录](archive/2026-10-22-subagent-delivery.md)，日常操作见[协作指南](guides/subagent-testing.md)。
-
-独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态与流程，不因本工程交付或文档治理而代为关闭。10项既有忽略测试暂不处理；必要验证后提交推送的既有授权继续有效。日常工作按[工作区流程](../../WORKFLOW.md)执行，历史阶段计划不授权重新开工。
+独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
 ## Deferred
 
@@ -71,10 +69,6 @@ Subagent阶段实现、测试与安装证据见[交付记录](archive/2026-10-22
 启动条件：真实存储故障影响使用、需要长时间无人值守运行，或调整存储架构与写入策略时。届时统一评估后台写入与有界缓冲、重试和恢复、故障对用户的可见性、何时必须停止、恢复后去重，以及进程/系统崩溃时的数据一致性；测试应覆盖写入和 flush/sync 中途失败。当前仅保留评估候选，不改变 fail-stop 契约，不承诺引入异步写入或自动重试。
 
 write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](archive/2026-10-22-persistence-fault-injection.md)。本节仍只管理更广的存储架构与恢复策略设计；补故障测试不自动启动后台写入、自动重试或数据格式迁移。
-
-### 完整国际化系统与现有文本梳理
-
-用户明确要求保留：设计完整国际化系统，并梳理现有用户可见文本、补齐国际化。后续统一考虑文案归属与稳定键、语言选择及回退、参数与时长/数量格式、各界面和错误提示的一致覆盖及验证；不得只给新增功能补零散翻译而遗漏旧文本。本轮耗时仅显示中文，计时事实与文案分离。启动条件：用户另行安排国际化专题；不与过程回复第二版绑定，不提前扩展依赖或语言设置。
 
 ### MiMo 思考探针的未决验证
 

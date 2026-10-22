@@ -3,6 +3,7 @@
 
 use crate::app_config::{AppConfig, Authentication, ConfigFile};
 use crate::credentials::CredentialStore;
+use codebase_agent::i18n::{Text, messages};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
@@ -38,6 +39,24 @@ pub(crate) struct ConfigStoreError {
     pub cleanup_failed: bool,
 }
 impl ConfigStoreError {
+    pub(crate) fn message(&self) -> codebase_agent::i18n::Message {
+        use codebase_agent::i18n::messages;
+        let reason = match self.kind {
+            ConfigStoreErrorKind::InvalidConfiguration => messages::diagnostics_config_invalid(),
+            ConfigStoreErrorKind::Unreadable => messages::diagnostics_config_unreadable(),
+            ConfigStoreErrorKind::VersionConflict => messages::diagnostics_config_conflict(),
+            ConfigStoreErrorKind::Busy => messages::diagnostics_config_busy(),
+            ConfigStoreErrorKind::WriteProtected => messages::diagnostics_config_protected(),
+            ConfigStoreErrorKind::CredentialStorage => messages::diagnostics_config_credentials(),
+            ConfigStoreErrorKind::WriteFailed => messages::diagnostics_config_write(),
+            ConfigStoreErrorKind::BackupUnavailable => messages::diagnostics_config_backup(),
+        };
+        if self.cleanup_failed {
+            messages::diagnostics_config_cleanup(reason)
+        } else {
+            reason
+        }
+    }
     fn new(kind: ConfigStoreErrorKind) -> Self {
         Self {
             kind,
@@ -81,7 +100,7 @@ impl std::fmt::Display for ConfigStoreError {
 pub(crate) struct ConfigSnapshot {
     version: Option<Vec<u8>>,
     readable: bool,
-    pub document: Result<ConfigFile, String>,
+    pub document: Result<ConfigFile, Text>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -103,11 +122,11 @@ impl ConfigSnapshot {
             readable: self.readable,
         }
     }
-    pub fn unreadable(error: String) -> Self {
+    pub fn unreadable(error: impl Into<Text>) -> Self {
         Self {
             version: None,
             readable: false,
-            document: Err(error),
+            document: Err(error.into()),
         }
     }
 }
@@ -133,12 +152,12 @@ impl ConfigStore {
         self.check_write_boundary()
     }
 
-    pub fn load_model_memory(&self) -> Result<Option<Vec<u8>>, String> {
+    pub fn load_model_memory(&self) -> Result<Option<Vec<u8>>, Text> {
         let path = self.auxiliary(".model-memory.json");
         if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 8 * 1024 * 1024) {
-            return Err("模型记忆缓存过大，未采用".to_owned());
+            return Err(messages::management_memory_oversized().into());
         }
-        read_optional(&path).map_err(|_| "模型记忆缓存读取失败，配置仍可使用".to_owned())
+        read_optional(&path).map_err(|_| messages::management_memory_read().into())
     }
     pub fn save_model_memory(
         &self,
@@ -174,7 +193,12 @@ impl ConfigStore {
             if read_optional(&self.path)? != base.version {
                 return Err("configuration changed before model memory save".to_owned());
             }
-            if self.load_model_memory()?.as_deref() != expected {
+            if self
+                .load_model_memory()
+                .map_err(|_| "cannot read model memory cache")?
+                .as_deref()
+                != expected
+            {
                 return Err(
                     "model memory changed in another instance; cached result was not overwritten"
                         .to_owned(),
@@ -219,7 +243,7 @@ impl ConfigStore {
         Ok(())
     }
 
-    pub fn load(&self) -> Result<ConfigSnapshot, String> {
+    pub fn load(&self) -> Result<ConfigSnapshot, Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
             tracing::info_span!("configuration", operation_id = operation.as_str()).entered();
@@ -244,8 +268,9 @@ impl ConfigStore {
     }
 
     // Polling callers report state changes rather than each unchanged disk read.
-    pub fn load_unobserved(&self) -> Result<ConfigSnapshot, String> {
-        let version = read_optional(&self.path)?;
+    pub fn load_unobserved(&self) -> Result<ConfigSnapshot, Text> {
+        let version = read_optional(&self.path)
+            .map_err(|_| messages::diagnostics_config_read(self.path.display().to_string()))?;
         let document = decode(version.as_deref().unwrap_or(b"{}"));
         Ok(ConfigSnapshot {
             version,
@@ -267,7 +292,7 @@ impl ConfigStore {
         base: &ConfigSnapshot,
         document: &ConfigFile,
     ) -> Result<ConfigSnapshot, ConfigStoreError> {
-        AppConfig::from_document(document)
+        AppConfig::from_document_text(document)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::InvalidConfiguration))?;
         let mut bytes = serde_json::to_vec_pretty(document)
             .map_err(|_| ConfigStoreError::new(ConfigStoreErrorKind::WriteFailed))?;
@@ -485,16 +510,12 @@ fn rollback_credentials(
     })
 }
 
-fn decode(bytes: &[u8]) -> Result<ConfigFile, String> {
+fn decode(bytes: &[u8]) -> Result<ConfigFile, Text> {
     // Serde's unknown-field text can include user input; expose location but never echo JSON content.
     let document: ConfigFile = serde_json::from_slice(bytes).map_err(|error| {
-        format!(
-            "invalid application config structure at line {}, column {}",
-            error.line(),
-            error.column()
-        )
+        messages::diagnostics_config_structure(error.column() as u64, error.line() as u64)
     })?;
-    AppConfig::from_document(&document)?;
+    AppConfig::from_document_text(&document)?;
     Ok(document)
 }
 
@@ -609,6 +630,31 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cleanup_failure_remains_visible_in_each_language() {
+        let error = super::ConfigStoreError {
+            kind: super::ConfigStoreErrorKind::VersionConflict,
+            cleanup_failed: true,
+        };
+        let message = error.message();
+        for (locale, draft, cleanup) in [
+            (
+                "en",
+                "draft retained",
+                "Unreferenced credentials may remain",
+            ),
+            ("zh-Hans", "草稿保留", "未引用凭据可能仍留"),
+            ("zh-Hant", "草稿已保留", "未引用的憑證可能仍留"),
+        ] {
+            let rendered = codebase_agent::i18n::LocaleSnapshot::new(locale)
+                .unwrap()
+                .format(&message);
+            assert!(rendered.contains(draft), "{rendered}");
+            assert!(rendered.contains(cleanup), "{rendered}");
+        }
+        assert_eq!(error.kind, super::ConfigStoreErrorKind::VersionConflict);
+        assert!(error.cleanup_failed);
+    }
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeMap;

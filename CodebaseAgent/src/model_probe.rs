@@ -142,6 +142,9 @@ mod tests {
         let rendered = run(snapshot(&url), ProbeKind::Text, TurnCancellation::new())
             .await
             .unwrap_err();
+        let rendered = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            .unwrap()
+            .text(&rendered);
         server.join().unwrap();
         assert!(rendered.contains("连接测试失败"), "{rendered}");
         assert!(rendered.contains("HTTP 404"), "{rendered}");
@@ -181,6 +184,9 @@ mod tests {
             )
             .await
             .unwrap_err();
+            let result = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&result);
             assert!(
                 result.contains(if cancel { "取消" } else { "超时" }),
                 "{result}"
@@ -240,6 +246,9 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
+                let result = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                    .unwrap()
+                    .text(&result);
                 assert!(result.contains(if cancel { "取消" } else { "超时" }));
                 handle.join().unwrap();
             }
@@ -248,6 +257,7 @@ mod tests {
 }
 
 use crate::model_runtime::ModelSnapshot;
+use codebase_agent::i18n::{Message, Text, messages};
 use codebase_agent::{
     Agent, AgentLimits, ModelRequestTiming, ProductionModel, SessionIdentity, TokenContextPolicy,
     ToolExecutor, ToolJob, ToolResult, ToolSpec, TurnCancellation, TurnError,
@@ -265,10 +275,10 @@ pub(crate) enum ProbeKind {
     Tools,
 }
 impl ProbeKind {
-    pub fn label(self) -> &'static str {
+    pub fn message(self) -> Message {
         match self {
-            Self::Text => "普通问答",
-            Self::Tools => "工具往返",
+            Self::Text => messages::diagnostics_probe_text(),
+            Self::Tools => messages::diagnostics_probe_tools(),
         }
     }
 }
@@ -310,7 +320,7 @@ pub(crate) async fn run(
     snapshot: ModelSnapshot,
     kind: ProbeKind,
     cancellation: TurnCancellation,
-) -> Result<String, String> {
+) -> Result<Text, Text> {
     run_with_deadline(snapshot, kind, cancellation, PROBE_DEADLINE).await
 }
 
@@ -321,7 +331,7 @@ async fn run_with_deadline(
     kind: ProbeKind,
     cancellation: TurnCancellation,
     deadline: Duration,
-) -> Result<String, String> {
+) -> Result<Text, Text> {
     let called = Arc::new(AtomicBool::new(false));
     let access_context = crate::access_diagnostics::AccessContext::from_model(&snapshot.model);
     let limits = AgentLimits::new(1, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES)
@@ -332,7 +342,7 @@ async fn run_with_deadline(
                 snapshot.model.output_reserve_tokens,
                 snapshot.model.compact_threshold_tokens,
             )
-            .map_err(|_| "测试容量配置无效")?,
+            .map_err(|_| messages::diagnostics_probe_capacity_invalid())?,
         );
     let identity = SessionIdentity::new(
         crate::new_runtime_id("probe"),
@@ -366,7 +376,7 @@ async fn run_with_deadline(
         Ok(result) => result,
         Err(_) => {
             cancellation.cancel();
-            return Err("测试超时；服务端是否停止未确认".to_owned());
+            return Err(messages::diagnostics_probe_timeout().into());
         }
     };
     match result {
@@ -378,26 +388,24 @@ async fn run_with_deadline(
                 }
             };
             if passed {
-                Ok(format!("{}通过（仅本次样本）", kind.label()))
+                Ok(messages::diagnostics_probe_pass(kind.message()).into())
             } else {
-                Err(format!(
-                    "{}未满足预期；问答通过不能代替工具通过",
-                    kind.label()
-                ))
+                Err(messages::diagnostics_probe_mismatch(kind.message()).into())
             }
         }
-        Err(TurnError::Cancelled) => Err("测试已取消；服务端是否停止未确认".to_owned()),
+        Err(TurnError::Cancelled) => Err(messages::diagnostics_probe_cancelled().into()),
         Err(TurnError::Model { kind, facts, .. }) => {
-            Err(crate::access_diagnostics::format_failure(
+            Err(crate::access_diagnostics::failure_message(
                 kind,
                 facts,
                 access_context,
                 crate::access_diagnostics::Operation::DraftProbe,
-            ))
+            )
+            .into())
         }
         Err(
             TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
-        ) => Err("测试请求超出配置容量；编辑实际窗口/输出预留".to_owned()),
-        Err(_) => Err("测试执行失败；请检查模型配置".to_owned()),
+        ) => Err(messages::diagnostics_probe_capacity().into()),
+        Err(_) => Err(messages::diagnostics_probe_failed().into()),
     }
 }

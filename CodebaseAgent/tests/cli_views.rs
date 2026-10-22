@@ -29,7 +29,7 @@ fn startup_workspace_uses_process_directory_or_explicit_relative_override() {
         ),
     ] {
         let data = workspace.join("application data");
-        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        let output = application_command()
             .current_dir(cwd)
             .args(arguments)
             .env("LOCALAPPDATA", &data)
@@ -40,7 +40,7 @@ fn startup_workspace_uses_process_directory_or_explicit_relative_override() {
         assert!(!output.status.success());
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains("conversation catalog failed: StateInsideRepository"),
+            error.contains("Conversation catalog unavailable: StateInsideRepository"),
             "{error}"
         );
         assert!(!data.exists(), "startup must not write into the workspace");
@@ -61,7 +61,7 @@ fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_st
     fs::write(&config, b"broken configuration").unwrap();
     // An invalid binding deliberately stops before terminal initialization, after the repaired
     // configuration lifecycle has handed control to the managed shell.
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .args(["tui", "--config"])
         .arg(&config)
         .args(["--repo", "a-repository-that-does-not-exist"])
@@ -70,7 +70,7 @@ fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_st
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("repository binding failed")
+            .contains("Repository binding failed")
     );
     assert_eq!(fs::read(config).unwrap(), b"broken configuration");
     fs::remove_dir_all(root).unwrap();
@@ -79,7 +79,7 @@ fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_st
 #[test]
 fn managed_unreadable_configuration_also_reaches_the_repair_shell() {
     let path = std::env::temp_dir(); // A directory is an actual, portable read error.
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .arg("--config")
         .arg(path)
         .args(["--repo", "a-repository-that-does-not-exist"])
@@ -88,7 +88,7 @@ fn managed_unreadable_configuration_also_reaches_the_repair_shell() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("repository binding failed")
+            .contains("Repository binding failed")
     );
 }
 
@@ -105,7 +105,7 @@ fn configured_models_without_default_do_not_fall_back_to_a_cloud_service() {
     let text =
         include_str!("../config.example.json").replace("\"default_profile\": \"deepseek\",", "");
     fs::write(&path, text).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .args(["tui", "--config"])
         .arg(&path)
         .args(["--resume", "missing"])
@@ -115,7 +115,7 @@ fn configured_models_without_default_do_not_fall_back_to_a_cloud_service() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("no default model configured")
+            .contains("No default model configured")
     );
     fs::remove_file(path).unwrap();
 }
@@ -132,7 +132,7 @@ fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
     fs::write(root.join("config.json"), "broken cwd config").unwrap();
     let selected = root.join("selected.json");
     fs::write(&selected, "broken selected config").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .current_dir(&root)
         .args(["tui", "--config"])
         .arg(&selected)
@@ -142,14 +142,14 @@ fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("invalid application config")
+            .contains("Invalid application config")
     );
     assert_eq!(
         fs::read_to_string(&selected).unwrap(),
         "broken selected config"
     );
     fs::write(&selected, "{}").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .current_dir(&root)
         .args(["tui", "--config"])
         .arg(&selected)
@@ -158,7 +158,7 @@ fn explicit_config_is_the_only_source_and_broken_file_is_not_rewritten() {
         .unwrap();
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "unknown model profile: missing"
+        "Unknown model profile: missing"
     );
     fs::remove_dir_all(&root).unwrap();
 }
@@ -197,7 +197,7 @@ fn unknown_profile_is_rejected_before_repository_or_thread_access() {
                 root.join("config.json").display().to_string(),
             ],
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        let output = application_command()
             .current_dir(&root)
             .args(arguments)
             .env("DEEPSEEK_API_KEY", " ")
@@ -206,7 +206,7 @@ fn unknown_profile_is_rejected_before_repository_or_thread_access() {
         assert!(!output.status.success());
         assert_eq!(
             String::from_utf8(output.stderr).unwrap().trim(),
-            "unknown model profile: missing"
+            "Unknown model profile: missing"
         );
     }
     assert!(!root.join(".codebase-agent").exists());
@@ -227,7 +227,7 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
         r#"{"tools":{"parallel_limit":0}}"#,
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .current_dir(&root)
         .args(["tui", "--config"])
         .arg(root.join("config.json"))
@@ -240,7 +240,7 @@ fn application_config_is_loaded_before_repository_provider_or_tui_startup() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("invalid application config")
+            .contains("Invalid application config")
     );
     fs::remove_file(root.join("config.json")).unwrap();
     fs::remove_dir(root).unwrap();
@@ -264,7 +264,7 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
         "profiles":{"account-model":{"service":"account","model":"fixture-model","protocol":"responses","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":50000}}
     }});
     fs::write(&config, document.to_string()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let output = application_command()
         .args(["tui", "--config"])
         .arg(&config)
         .arg("--repo")
@@ -275,7 +275,7 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("配置路径受限")
+            .contains("Configuration path is restricted")
     );
     assert!(!repository.join("fixture-config.json.siwc").exists());
     assert_eq!(fs::read_to_string(&config).unwrap(), document.to_string());
@@ -283,7 +283,7 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     let binding = codebase_agent::RepositoryBinding::new(&repository).unwrap();
     drop(codebase_agent::JsonlThreadStore::create(&log, "fixture-thread", &binding).unwrap());
     let before = fs::read(&log).unwrap();
-    let resumed = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let resumed = application_command()
         .args(["tui", "--config"])
         .arg(&config)
         .arg("--resume")
@@ -294,7 +294,7 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     assert!(
         String::from_utf8(resumed.stderr)
             .unwrap()
-            .contains("配置路径受限")
+            .contains("Configuration path is restricted")
     );
     assert!(!repository.join("fixture-config.json.siwc").exists());
     assert_eq!(fs::read(&log).unwrap(), before);
@@ -309,7 +309,7 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
 fn run(arguments: &[&str]) -> std::process::Output {
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    let mut command = application_command();
     command
         .args(arguments)
         .args(["--config", "test-config-that-does-not-exist.json"])
@@ -328,7 +328,7 @@ fn empty_configuration_requires_native_model_selection() {
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "no default model configured; select --profile or add/set a default in model management"
+        "No default model configured; select --profile or add/set a default in model management"
     );
 }
 
@@ -340,7 +340,7 @@ fn removed_vendor_switch_is_not_a_cli_entry() {
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "unknown option: --provider"
+        "Unknown option: --provider"
     );
 }
 
@@ -359,7 +359,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
 
-    let create = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let create = application_command()
         .args(["thread", "create", "--state"])
         .arg(&state)
         .arg("--repo")
@@ -370,7 +370,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     assert!(create.stderr.is_empty());
     let created: Value = serde_json::from_slice(&create.stdout).unwrap();
 
-    let show = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let show = application_command()
         .args(["thread", "show", "--state"])
         .arg(&state)
         .output()
@@ -386,7 +386,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
         fs::canonicalize(&repository).unwrap()
     );
 
-    let resume = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let resume = application_command()
         .args(["tui", "--config"])
         .arg(state_root.join("missing-config.json"))
         .arg("--resume")
@@ -398,7 +398,7 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
     assert!(resume.stdout.is_empty());
     assert_eq!(
         String::from_utf8(resume.stderr).unwrap().trim(),
-        "no default model configured; select --profile or add/set a default in model management"
+        "No default model configured; select --profile or add/set a default in model management"
     );
 
     fs::remove_dir_all(state_root).unwrap();
@@ -421,7 +421,7 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
     let repository =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repositories/rust-sample");
 
-    let create = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let create = application_command()
         .args(["thread", "create", "--state"])
         .arg(&state)
         .arg("--repo")
@@ -430,7 +430,7 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
         .unwrap();
     assert!(create.status.success());
 
-    let compact = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let compact = application_command()
         .args(["thread", "compact", "--state"])
         .arg(&state)
         .arg("--summary-file")
@@ -444,7 +444,7 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
     assert_eq!(receipt["compacted_through_sequence"], 1);
     assert_eq!(receipt["summary_bytes"], 26);
 
-    let show = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+    let show = application_command()
         .args(["thread", "show", "--state"])
         .arg(&state)
         .output()
@@ -464,7 +464,7 @@ fn thread_compact_writes_an_explicit_checkpoint_and_show_projects_the_summary() 
 #[test]
 fn retired_commands_fail_before_configuration_or_provider_access() {
     for command in ["ask", "trace"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+        let output = application_command()
             .args([
                 command, "--config", "missing", "--repo", "missing", "question",
             ])
@@ -478,4 +478,11 @@ fn retired_commands_fail_before_configuration_or_provider_access() {
                 .contains("command retired")
         );
     }
+}
+
+// Pin product language so host preferences cannot change CLI contract assertions.
+fn application_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    command.args(["--lang", "en"]);
+    command
 }

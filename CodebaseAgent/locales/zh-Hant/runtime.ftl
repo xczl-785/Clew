@@ -1,0 +1,13 @@
+runtime-select-first = 尚未選擇模型；按 F4 選擇模型，或用 /configure 設定連線
+runtime-tools-running = 此對話的工具尚未結束，請稍後再刪除
+runtime-other-window = 此對話正由其他視窗使用，請關閉後再刪除
+runtime-delete-failed = 刪除失敗：{ $error }
+runtime-delete-title-warning = 對話已刪除，但標題中繼資料清理失敗：{ $error }
+runtime-delete-recovery = 對話已刪除，但目前對話復原失敗：{ $error }
+runtime-operation-recovery = { $error }；目前對話復原失敗：{ $recovery }
+runtime-recovery-path = 對話復原失敗：{ $error }；原路徑保留：{ $path }
+runtime-binding-changed = 對話的儲存庫綁定已變更
+runtime-switch-restored = 對話切換失敗：{ $error }；已重新開啟原對話
+runtime-switch-recovery = 對話切換失敗：{ $error }；原對話復原失敗：{ $fallback }。原路徑保留：{ $path }
+runtime-thread-create = 無法建立對話記錄：{ $error }
+runtime-no-fallback = 沒有可復原的已凍結模型

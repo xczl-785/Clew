@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-23 国际化技术交付](2026-10-23-internationalization-delivery.md) | 简繁英、语言优先级与设置、Fluent/typed消息、安装器、824项离线回归及平台验证边界 |
 | [2026-10-22 自动标题与TUI性能基准](2026-10-22-titles-and-tui-performance.md) | Codex来源、首个成功回合标题策略、离线回归及500/5,000/10,000回合原始性能数据；后续优化范围归STATUS |
 | [2026-10-22 Subagent交付与试用](2026-10-22-subagent-delivery.md) | M1–M4技术证据、安装、试用修复及用户结束测试的范围；原计划见[M1](subagents/M1-plan.md)、[M2](subagents/M2-plan.md)、[M3](subagents/M3-plan.md)、[M4](subagents/M4-plan.md)，偶发协议错误仍由STATUS管理 |
 | [2026-10-22 CLI清理与开发安装交付](2026-10-22-development-workflow-delivery.md) | 入口退役、文件恢复保留、构建安装脚本、跨目录启动证据及用户安装启动体验确认；前序状态流水保留为历史上下文 |

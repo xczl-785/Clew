@@ -1,0 +1,194 @@
+{
+  "accounts-notice-unsaved": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-list-failed": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-busy": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-preparing": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-local-uncertain": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-disconnecting": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-cancelled": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-waiting": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-browser-closed": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-no-result": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-connected": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-identity": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-disconnected": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-revocation-uncertain": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-signed-in": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-authorized": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-unauthorized": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-signed-out": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-unavailable": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-needs-login": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-refresh-uncertain": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-recover": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-browser-failed": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-http": {
+    "args": {
+      "status": "number"
+    },
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-cancelled": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-busy": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-storage": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-network": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-oidc": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-account": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-callback": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-signed-out": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-plan": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-needs-login": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-refresh": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-superseded": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-protocol": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  },
+  "accounts-auth-platform": {
+    "args": {},
+    "context": "ChatGPT account lifecycle and bounded authorization errors",
+    "max_columns": null
+  }
+}

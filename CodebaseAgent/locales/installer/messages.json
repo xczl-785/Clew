@@ -1,0 +1,209 @@
+{
+  "installer-platform": {
+    "context": "Platform guard",
+    "args": [],
+    "translations": {
+      "en": "Use scripts/dev-install.sh on macOS/Linux.",
+      "zh-Hans": "macOS/Linux 请使用 scripts/dev-install.sh。",
+      "zh-Hant": "macOS/Linux 請使用 scripts/dev-install.sh。"
+    }
+  },
+  "installer-rustc": {
+    "context": "Compiler invocation failed; raw compiler output is unchanged",
+    "args": [],
+    "translations": {
+      "en": "rustc failed; install the Rust toolchain first.",
+      "zh-Hans": "rustc 运行失败，请先安装 Rust 工具链。",
+      "zh-Hant": "rustc 執行失敗，請先安裝 Rust 工具鏈。"
+    }
+  },
+  "installer-target": {
+    "context": "Compiler output lacks host target",
+    "args": [],
+    "translations": {
+      "en": "Cannot determine the native Rust target.",
+      "zh-Hans": "无法确定本机 Rust 编译目标。",
+      "zh-Hant": "無法判定本機 Rust 編譯目標。"
+    }
+  },
+  "installer-build": {
+    "context": "Compilation failed, installed file preserved",
+    "args": [],
+    "translations": {
+      "en": "Build failed; the installed executable was not changed.",
+      "zh-Hans": "构建失败，已安装的程序未改动。",
+      "zh-Hant": "建置失敗，已安裝的程式未變更。"
+    }
+  },
+  "installer-artifact": {
+    "context": "Requested artifact does not exist",
+    "args": [
+      "path",
+      "profile",
+      "skip"
+    ],
+    "translations": {
+      "en": "No {profile} artifact at {path}. Run without {skip} first.",
+      "zh-Hans": "{path} 中没有 {profile} 构建产物，请先去掉 {skip} 运行一次。",
+      "zh-Hant": "{path} 沒有 {profile} 建置產物，請先移除 {skip} 執行一次。"
+    }
+  },
+  "installer-replace-windows": {
+    "context": "Atomic installation failed; raw OS cause appended separately",
+    "args": [
+      "retry"
+    ],
+    "translations": {
+      "en": "Install failed; the previous executable was not removed. Close running codebase-agent processes, then retry with {retry} and the same -InstallRoot.",
+      "zh-Hans": "安装失败，原程序未删除。请关闭运行中的 codebase-agent，再使用 {retry} 和原 -InstallRoot 重试。",
+      "zh-Hant": "安裝失敗，原程式未刪除。請關閉執行中的 codebase-agent，再以 {retry} 與原 -InstallRoot 重試。"
+    }
+  },
+  "installer-replace-unix": {
+    "context": "Installation failed; preserve existing file",
+    "args": [],
+    "translations": {
+      "en": "Install failed; the previous executable was not removed. Retry with --skip-build and the same --release/--install-root options.",
+      "zh-Hans": "安装失败，原程序未删除。请使用 --skip-build 和原 --release/--install-root 选项重试。",
+      "zh-Hant": "安裝失敗，原程式未刪除。請以 --skip-build 與原 --release/--install-root 選項重試。"
+    }
+  },
+  "installer-installed": {
+    "context": "Successful install; profile is a Cargo identifier",
+    "args": [
+      "path",
+      "profile"
+    ],
+    "translations": {
+      "en": "Installed ({profile}): {path}",
+      "zh-Hans": "已安装（{profile}）：{path}",
+      "zh-Hant": "已安裝（{profile}）：{path}"
+    }
+  },
+  "installer-path-updated": {
+    "context": "Windows PATH update success",
+    "args": [],
+    "translations": {
+      "en": "PATH updated. If run in a child PowerShell, open a new terminal to use it.",
+      "zh-Hans": "PATH 已更新。如通过子 PowerShell 运行，请打开新终端后使用。",
+      "zh-Hant": "PATH 已更新。若透過子 PowerShell 執行，請開啟新終端機後使用。"
+    }
+  },
+  "installer-path-failed": {
+    "context": "Windows PATH update failed; raw OS cause appended",
+    "args": [
+      "path"
+    ],
+    "translations": {
+      "en": "Installed successfully, but PATH update failed. Add '{path}' to PATH.",
+      "zh-Hans": "安装成功，但 PATH 更新失败。请将“{path}”加入 PATH。",
+      "zh-Hant": "安裝成功，但 PATH 更新失敗。請將「{path}」加入 PATH。"
+    }
+  },
+  "installer-path-missing": {
+    "context": "Executable is not currently discoverable",
+    "args": [
+      "path"
+    ],
+    "translations": {
+      "en": "codebase-agent is not on this process PATH. Add '{path}' to PATH.",
+      "zh-Hans": "当前进程的 PATH 中没有 codebase-agent。请将“{path}”加入 PATH。",
+      "zh-Hant": "目前處理程序的 PATH 找不到 codebase-agent。請將「{path}」加入 PATH。"
+    }
+  },
+  "installer-path-conflict": {
+    "context": "Another command shadows installation",
+    "args": [
+      "command",
+      "path"
+    ],
+    "translations": {
+      "en": "Another command takes precedence: {command}. Installed: {path}. Adjust PATH or remove the conflicting alias/function.",
+      "zh-Hans": "另一个命令优先生效：{command}。已安装程序：{path}。请调整 PATH 或移除冲突的别名/函数。",
+      "zh-Hant": "另一個命令優先生效：{command}。已安裝程式：{path}。請調整 PATH 或移除衝突的別名／函式。"
+    }
+  },
+  "installer-path-instruction": {
+    "context": "Unix shell config instruction; executable export printed separately",
+    "args": [],
+    "translations": {
+      "en": "Add this to your shell configuration, then open a new terminal:",
+      "zh-Hans": "请将以下内容加入 shell 配置，然后打开新终端：",
+      "zh-Hant": "請將以下內容加入 shell 設定，再開啟新終端機："
+    }
+  },
+  "installer-destination-directory": {
+    "context": "Unsafe destination type",
+    "args": [
+      "path"
+    ],
+    "translations": {
+      "en": "Install destination is a directory: {path}",
+      "zh-Hans": "安装目标是目录：{path}",
+      "zh-Hant": "安裝目標是目錄：{path}"
+    }
+  },
+  "installer-unknown-argument": {
+    "context": "Unknown bootstrap flag",
+    "args": [
+      "argument"
+    ],
+    "translations": {
+      "en": "Unknown argument: {argument}",
+      "zh-Hans": "未知参数：{argument}",
+      "zh-Hant": "未知參數：{argument}"
+    }
+  },
+  "installer-missing-value": {
+    "context": "Option requires a value",
+    "args": [
+      "option"
+    ],
+    "translations": {
+      "en": "{option} requires a value.",
+      "zh-Hans": "{option} 需要指定值。",
+      "zh-Hant": "{option} 需要指定值。"
+    }
+  },
+  "installer-invalid-language": {
+    "context": "Explicit unsupported language",
+    "args": [
+      "choices",
+      "language"
+    ],
+    "translations": {
+      "en": "Unsupported language: {language}. Choose {choices}, or auto.",
+      "zh-Hans": "不支持的语言：{language}。可选择 {choices} 或 auto。",
+      "zh-Hant": "不支援的語言：{language}。可選擇 {choices} 或 auto。"
+    }
+  },
+  "installer-invalid-environment": {
+    "context": "Invalid environment is ignored",
+    "args": [
+      "language"
+    ],
+    "translations": {
+      "en": "Ignoring unsupported CODEBASE_AGENT_LANG: {language}.",
+      "zh-Hans": "已忽略不支持的 CODEBASE_AGENT_LANG：{language}。",
+      "zh-Hant": "已忽略不支援的 CODEBASE_AGENT_LANG：{language}。"
+    }
+  },
+  "installer-help-unix": {
+    "context": "Bash help introduction followed by stable command syntax",
+    "args": [],
+    "translations": {
+      "en": "Build and install CodebaseAgent. --lang selects the installer language; auto follows the system.",
+      "zh-Hans": "构建并安装 CodebaseAgent。--lang 选择安装器语言，auto 跟随系统。",
+      "zh-Hant": "建置並安裝 CodebaseAgent。--lang 選擇安裝程式語言，auto 跟隨系統。"
+    }
+  },
+  "installer-help-windows": {
+    "context": "PowerShell help introduction followed by stable command syntax",
+    "args": [],
+    "translations": {
+      "en": "Build and install CodebaseAgent. -Language selects the installer language; auto follows the system.",
+      "zh-Hans": "构建并安装 CodebaseAgent。-Language 选择安装器语言，auto 跟随系统。",
+      "zh-Hant": "建置並安裝 CodebaseAgent。-Language 選擇安裝程式語言，auto 跟隨系統。"
+    }
+  }
+}

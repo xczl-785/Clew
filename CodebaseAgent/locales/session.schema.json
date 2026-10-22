@@ -1,0 +1,82 @@
+{
+  "session-delete-running": {
+    "args": {},
+    "context": "Conversation picker: delete-running",
+    "max_columns": null
+  },
+  "session-unrecoverable": {
+    "args": {},
+    "context": "Conversation picker: unrecoverable",
+    "max_columns": null
+  },
+  "session-title-delete": {
+    "args": {},
+    "context": "Conversation picker: title-delete",
+    "max_columns": null
+  },
+  "session-title-rename": {
+    "args": {},
+    "context": "Conversation picker: title-rename",
+    "max_columns": null
+  },
+  "session-title": {
+    "args": {},
+    "context": "Conversation picker: title",
+    "max_columns": 24
+  },
+  "session-help-delete": {
+    "args": {},
+    "context": "Conversation picker: help-delete",
+    "max_columns": null
+  },
+  "session-help-rename": {
+    "args": {},
+    "context": "Conversation picker: help-rename",
+    "max_columns": null
+  },
+  "session-help-full": {
+    "args": {},
+    "context": "Conversation picker: help-full",
+    "max_columns": null
+  },
+  "session-help-short": {
+    "args": {},
+    "context": "Conversation picker: help-short",
+    "max_columns": null
+  },
+  "session-feedback-help": {
+    "args": {},
+    "context": "Conversation picker: feedback-help",
+    "max_columns": null
+  },
+  "session-title-prefix": {
+    "args": {},
+    "context": "Conversation picker: title-prefix",
+    "max_columns": 24
+  },
+  "session-search-prefix": {
+    "args": {},
+    "context": "Conversation picker: search-prefix",
+    "max_columns": 24
+  },
+  "session-current-prefix": {
+    "args": {},
+    "context": "Conversation picker: current-prefix",
+    "max_columns": 24
+  },
+  "session-unrecoverable-prefix": {
+    "args": {},
+    "context": "Conversation picker: unrecoverable-prefix",
+    "max_columns": 24
+  },
+  "session-empty": {
+    "args": {},
+    "context": "Conversation picker: empty",
+    "max_columns": null
+  },
+  "session-no-match": {
+    "args": {},
+    "context": "Conversation picker: no-match",
+    "max_columns": null
+  }
+}

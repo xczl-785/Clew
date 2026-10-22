@@ -1,11 +1,20 @@
 //! Initial runtime budgets, distinct from a service's capacity limits.
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum CapacityOrigin {
+    #[default]
+    Unknown,
+    Catalog,
+    Official,
+}
 #[derive(Clone, Default)]
 pub(crate) struct CapacityFacts {
     pub context: Option<u64>,
     pub output: Option<u64>,
     pub context_source: String,
     pub output_source: String,
+    pub context_origin: CapacityOrigin,
+    pub output_origin: CapacityOrigin,
 }
 
 pub(crate) fn capacity(
@@ -19,6 +28,16 @@ pub(crate) fn capacity(
         output: model.output,
         context_source: model.context_source.clone(),
         output_source: model.output_source.clone(),
+        context_origin: if model.context.is_some() {
+            CapacityOrigin::Catalog
+        } else {
+            CapacityOrigin::Unknown
+        },
+        output_origin: if model.output.is_some() {
+            CapacityOrigin::Catalog
+        } else {
+            CapacityOrigin::Unknown
+        },
     });
     let official = match (
         AccessContext::new(service.backend, service.effective_url()),
@@ -57,6 +76,7 @@ pub(crate) fn capacity(
         {
             facts.context = Some(context);
             facts.context_source = source.clone();
+            facts.context_origin = CapacityOrigin::Official;
         }
         if facts.output.is_none()
             && !actual
@@ -64,13 +84,19 @@ pub(crate) fn capacity(
         {
             facts.output = Some(output);
             facts.output_source = source;
+            facts.output_origin = CapacityOrigin::Official;
         }
     }
     facts
 }
 
 impl CapacityFacts {
-    pub fn summary(&self, profile: &crate::app_config::ProfileSettings) -> String {
+    pub fn summary_localized(
+        &self,
+        profile: &crate::app_config::ProfileSettings,
+        locale: &codebase_agent::i18n::LocaleSnapshot,
+    ) -> String {
+        use codebase_agent::i18n::messages;
         fn tokens(value: u64) -> String {
             if value.is_multiple_of(1024) {
                 format!("{}k", value / 1024)
@@ -78,29 +104,28 @@ impl CapacityFacts {
                 value.to_string()
             }
         }
-        fn limit(value: Option<u64>, source: &str) -> String {
+        let limit = |value: Option<u64>, origin: CapacityOrigin| {
             value.map_or_else(
-                || "未确认".to_owned(),
+                || locale.format(&messages::panel_limit_unknown()),
                 |value| {
                     format!(
                         "{}({})",
                         tokens(value),
-                        if source.starts_with("目录") {
-                            "目录"
+                        locale.format(&if matches!(origin, CapacityOrigin::Catalog) {
+                            messages::panel_source_catalog()
                         } else {
-                            "官网参考"
-                        }
+                            messages::panel_source_official()
+                        })
                     )
                 },
             )
-        }
-        format!(
-            "预算 上下文{}/输出{} · 上限 {}/{}",
+        };
+        locale.format(&messages::panel_budget(
             tokens(profile.context_window_tokens),
+            limit(self.context, self.context_origin),
             tokens(profile.max_output_tokens),
-            limit(self.context, &self.context_source),
-            limit(self.output, &self.output_source),
-        )
+            limit(self.output, self.output_origin),
+        ))
     }
 }
 
@@ -114,11 +139,23 @@ pub(crate) struct InitialBudget {
 const SDK_FALLBACK_CONTEXT_TOKENS: u64 = 262_144;
 const SDK_FALLBACK_OUTPUT_TOKENS: u64 = 8192;
 
+#[cfg(test)]
 pub(crate) fn initial_sdk(
     service: &crate::app_config::ServiceSettings,
     id: &str,
     capacity: &CapacityFacts,
 ) -> Result<InitialBudget, String> {
+    initial_sdk_text(service, id, capacity).map_err(|error| {
+        codebase_agent::i18n::LocaleSnapshot::new("en")
+            .unwrap()
+            .text(&error)
+    })
+}
+pub(crate) fn initial_sdk_text(
+    service: &crate::app_config::ServiceSettings,
+    id: &str,
+    capacity: &CapacityFacts,
+) -> Result<InitialBudget, codebase_agent::i18n::Text> {
     use crate::access_diagnostics::AccessContext;
     // New SDK profiles start with ReasoningOff. These are documented request
     // defaults, distinct from the capacity ceiling (verified 2026-10-13):
@@ -138,7 +175,7 @@ pub(crate) fn initial_sdk(
     };
     let context = capacity.context.unwrap_or(SDK_FALLBACK_CONTEXT_TOKENS);
     if context < 2 || capacity.output == Some(0) {
-        return Err("服务容量不足以初始化文本模型预算；已有配置保留".to_owned());
+        return Err(codebase_agent::i18n::messages::budget_insufficient().into());
     }
     let output = output_default
         .min(capacity.output.unwrap_or(output_default))

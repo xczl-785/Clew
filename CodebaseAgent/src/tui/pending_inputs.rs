@@ -1,4 +1,5 @@
 //! Client-owned input copies, kept separate from the durable conversation.
+use codebase_agent::i18n::Text;
 use codebase_agent::{SteerError, TurnId, TurnInput, TurnInputError};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +10,7 @@ static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PendingStatus {
     AwaitingRecord,
-    Rejected(String),
+    Rejected(Text),
 }
 
 #[derive(Clone, Debug)]
@@ -171,10 +172,11 @@ impl PendingInputs {
             .map(|item| &item.input)
     }
 
-    pub fn reject_unrecorded(&mut self, reason: &str) {
+    pub fn reject_unrecorded(&mut self, reason: impl Into<Text>) {
+        let reason = reason.into();
         for item in &mut self.pending {
             if item.status == PendingStatus::AwaitingRecord {
-                item.status = PendingStatus::Rejected(reason.to_owned());
+                item.status = PendingStatus::Rejected(reason.clone());
             }
         }
     }
@@ -206,7 +208,7 @@ impl PendingInputs {
         true
     }
 
-    pub fn reject(&mut self, input_id: &str, reason: impl Into<String>) -> bool {
+    pub fn reject(&mut self, input_id: &str, reason: impl Into<Text>) -> bool {
         let Some(item) = self
             .pending
             .iter_mut()

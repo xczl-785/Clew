@@ -1,0 +1,10 @@
+terminal-raw = 无法启用终端原始模式：{ $error }
+terminal-enter = 无法进入终端界面：{ $error }
+terminal-init = 无法初始化终端：{ $error }
+terminal-leave = 无法退出终端界面：{ $error }
+terminal-restore = 无法恢复终端：{ $error }
+terminal-cursor = 无法显示光标：{ $error }
+terminal-hide = 绘制时无法隐藏光标：{ $error }
+terminal-draw = 终端绘制失败：{ $error }
+terminal-input = 终端输入失败：{ $error }
+terminal-closed = 终端事件流已关闭

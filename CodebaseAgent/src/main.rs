@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use codebase_agent::i18n::{LocaleSnapshot, messages};
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
     ProductionModel, RepositoryBinding, SessionIdentity, TokenContextPolicy, ToolRegistry,
@@ -102,6 +103,7 @@ fn token_profile(debug_compact: bool) -> (u64, u64, u64) {
     }
 }
 
+#[cfg(test)]
 fn resolve_model_selection(
     config: &app_config::AppConfig,
     arguments: &CliArguments,
@@ -112,26 +114,48 @@ fn resolve_model_selection(
 #[tokio::main]
 async fn main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
-    // Logging options are a global prefix, parsed before command dispatch.
-    let explicit_filter = if raw_arguments
-        .first()
-        .is_some_and(|value| value == "--log-filter")
-    {
-        raw_arguments.remove(0);
-        if raw_arguments.is_empty() {
-            eprintln!("--log-filter requires a filter");
+    let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
+    let environment_language = env::var("CODEBASE_AGENT_LANG").ok();
+    let system_languages = codebase_agent::application_settings::system_language::detect();
+    let fallback = codebase_agent::application_settings::LanguageController::new(
+        data_root.as_ref().ok(),
+        None,
+        environment_language.as_deref(),
+        &system_languages,
+    )
+    .expect("implicit language resolution always has English fallback");
+    let global =
+        match codebase_agent::application_settings::startup::parse_prefix(&mut raw_arguments) {
+            Ok(global) => global,
+            Err(error) => {
+                eprintln!("{}", fallback.selection.locale.format(&error));
+                return ExitCode::FAILURE;
+            }
+        };
+    let controller = match codebase_agent::application_settings::LanguageController::new(
+        data_root.as_ref().ok(),
+        global.language.as_deref(),
+        environment_language.as_deref(),
+        &system_languages,
+    ) {
+        Ok(controller) => controller,
+        Err(error) => {
+            eprintln!("{}", fallback.selection.locale.format(&error));
             return ExitCode::FAILURE;
         }
-        Some(raw_arguments.remove(0))
-    } else {
-        None
     };
-    let filter = explicit_filter.or_else(|| env::var("CODEBASE_AGENT_LOG").ok());
-    let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
+    for warning in &controller.selection.warnings {
+        eprintln!("{}", controller.selection.locale.format(warning));
+    }
+    let locale = controller.selection.locale.clone();
+    let language = std::sync::Arc::new(std::sync::Mutex::new(controller));
+    let filter = global
+        .log_filter
+        .or_else(|| env::var("CODEBASE_AGENT_LOG").ok());
     // Read-only diagnostics must remain available when log writes have failed.
     if raw_arguments.as_slice() == ["logs"] {
         let Ok(root) = &data_root else {
-            eprintln!("local data root unavailable");
+            eprintln!("{}", locale.format(&messages::cli_data_unavailable()));
             return ExitCode::FAILURE;
         };
         let directory = root.logs_dir();
@@ -160,7 +184,10 @@ async fn main() -> ExitCode {
         // An invalid command/binding has its own original CLI error. Skipping
         // logging before write authorization is known is not a storage fault.
         if !matches!(*reason, "log_scope_unavailable" | "repository_unavailable") {
-            eprintln!("diagnostic logging unavailable: {reason}");
+            eprintln!(
+                "{}",
+                locale.format(&messages::cli_logging_unavailable(*reason))
+            );
         }
     }
     let command = match raw_arguments.first().map(String::as_str) {
@@ -175,7 +202,7 @@ async fn main() -> ExitCode {
         || tracing::info!(target: "codebase_agent::application", event = "application_started"),
     );
     let started = std::time::Instant::now();
-    let result = run(raw_arguments, data_root.as_ref().ok())
+    let result = run(raw_arguments, data_root.as_ref().ok(), language.clone())
         .instrument(operation.clone())
         .await;
     if result.is_ok() {
@@ -183,13 +210,12 @@ async fn main() -> ExitCode {
     } else {
         operation.in_scope(|| tracing::error!(target: "codebase_agent::application", event = "application_finished", result = "failed", elapsed_ms = started.elapsed().as_millis() as u64));
     }
+    let locale = language.lock().unwrap().selection.locale.clone();
     if let Ok(guard) = &mut log {
         guard.shutdown();
         let health = guard.health();
         if health.shutdown_timeout {
-            eprintln!(
-                "diagnostic logging shutdown timed out; final records and health summary may be unavailable"
-            );
+            eprintln!("{}", locale.format(&messages::cli_logging_timeout()));
         }
         if health.dropped
             + health.write_failures
@@ -199,12 +225,14 @@ async fn main() -> ExitCode {
             > 0
         {
             eprintln!(
-                "diagnostic logging: dropped={}, write_failures={}, maintenance_failures={}, oversized={}, contention_dropped={}",
-                health.dropped,
-                health.write_failures,
-                health.maintenance_failures,
-                health.oversized,
-                health.contention_dropped
+                "{}",
+                locale.format(&messages::cli_logging_health(
+                    health.contention_dropped,
+                    health.dropped,
+                    health.maintenance_failures,
+                    health.oversized,
+                    health.write_failures,
+                ))
             );
         }
     }
@@ -256,14 +284,19 @@ fn logging_repositories(arguments: &[String]) -> Result<Vec<PathBuf>, &'static s
     ])
 }
 
-async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> Result<(), String> {
+async fn run(
+    raw_arguments: Vec<String>,
+    data_root: Option<&LocalDataRoot>,
+    language: codebase_agent::application_settings::SharedLanguage,
+) -> Result<(), String> {
+    let locale = language.lock().unwrap().selection.locale.clone();
     if raw_arguments.first().map(String::as_str) == Some("thread") {
-        return run_thread_command(&raw_arguments[1..]);
+        return run_thread_command(&raw_arguments[1..], &locale);
     }
     if raw_arguments.first().map(String::as_str) == Some("config") {
-        return run_config_command(&raw_arguments[1..], data_root);
+        return run_config_command(&raw_arguments[1..], data_root, &locale);
     }
-    let arguments = CliArguments::parse(raw_arguments)?;
+    let arguments = CliArguments::parse_localized(raw_arguments, &locale)?;
     let config_path = arguments
         .config_path
         .clone()
@@ -272,7 +305,7 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
         .unwrap_or_else(|| {
             data_root
                 .map(LocalDataRoot::config_path)
-                .ok_or_else(|| "local data root unavailable; select --config".to_owned())
+                .ok_or_else(|| locale.format(&messages::cli_config_required()))
         })?;
     let config_store = config_store::ConfigStore::new(
         config_path,
@@ -281,43 +314,50 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
     let snapshot = match config_store.load() {
         Ok(snapshot) => snapshot,
         Err(error) if arguments.managed_tui => config_store::ConfigSnapshot::unreadable(error),
-        Err(error) => return Err(error),
+        Err(error) => return Err(locale.text(&error)),
     };
     if arguments.managed_tui {
         let mut management = model_management::ModelManagement::new(config_store, snapshot);
         management.set_debug_compact(arguments.debug_compact);
         let selected = management
-            .selection(arguments.profile_name.as_deref())?
+            .selection(arguments.profile_name.as_deref())
+            .map_err(|error| locale.text(&error))?
             .map(|model| apply_debug_model(model, arguments.debug_compact));
-        return run_managed_tui(arguments, management, selected, data_root).await;
+        return run_managed_tui(arguments, management, selected, data_root, language).await;
     }
     let document = snapshot.document.map_err(|error| {
-        format!(
-            "invalid application config {}: {error}",
-            config_store.path().display()
-        )
+        locale.format(&messages::cli_config_invalid(
+            error,
+            config_store.path().display().to_string(),
+        ))
     })?;
-    let app_config = app_config::AppConfig::from_document(&document)?;
-    let mut selected_model = resolve_model_selection(&app_config, &arguments)?
+    let app_config = app_config::AppConfig::from_document_text(&document)
+        .map_err(|error| locale.text(&error))?;
+    let mut selected_model = app_config
+        .resolve_model_text(arguments.profile_name.as_deref())
+        .map_err(|error| locale.text(&error))?
         .with_accounts_root(siwc_management::accounts_root(config_store.path()));
     if selected_model.backend() == app_config::ServiceBackend::ChatgptSiwc {
         if let Some(path) = &arguments.resume_path {
-            let inspection = JsonlThreadStore::inspect(path)
-                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+            let inspection = JsonlThreadStore::inspect(path).map_err(|error| {
+                locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
+            })?;
             config_store::ConfigStore::new(
                 config_store.path(),
                 Some(inspection.repository().root()),
             )?
             .ensure_writable()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| locale.format(&error.message()))?;
         } else {
             config_store
                 .ensure_writable()
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| locale.format(&error.message()))?;
         }
     }
     selected_model = apply_debug_model(selected_model, arguments.debug_compact);
-    let model_config = selected_model.model_config()?;
+    let model_config = selected_model
+        .model_config_text()
+        .map_err(|error| locale.text(&error))?;
 
     let store = JsonlThreadStore::open(
         arguments
@@ -325,9 +365,9 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
             .as_ref()
             .expect("legacy TUI requires --resume"),
     )
-    .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+    .map_err(|error| locale.format(&messages::cli_thread_recovery(format!("{error:?}"))))?;
     if store.subagent_origin().is_some() {
-        return Err("子 Agent 记录由父会话管理，不能作为普通用户会话打开".to_owned());
+        return Err(locale.format(&messages::cli_subagent_managed()));
     }
     let repository = store.repository().clone();
     let thread_id = store.thread_id().to_owned();
@@ -353,7 +393,7 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
         .expect("model retries require configured request timing");
     agent = agent
         .with_thread_store(store)
-        .map_err(|error| format!("thread recovery failed: {error:?}"))?;
+        .map_err(|error| locale.format(&messages::cli_thread_recovery(format!("{error:?}"))))?;
     let restored_session = Some(agent.restored_session_view());
     let (observer, receiver) = tui::observation_channel();
     agent = agent.with_run_observer(observer);
@@ -373,6 +413,7 @@ async fn run(raw_arguments: Vec<String>, data_root: Option<&LocalDataRoot>) -> R
             initial_question: None,
         },
         None,
+        language,
     )
     .await
     .map(|_| ())
@@ -383,7 +424,9 @@ async fn run_managed_tui(
     management: model_management::ModelManagement,
     selected_model: Option<app_config::ResolvedModel>,
     data_root: Option<&LocalDataRoot>,
+    language: codebase_agent::application_settings::SharedLanguage,
 ) -> Result<(), String> {
+    let locale = language.lock().unwrap().selection.locale.clone();
     let startup_settings = management
         .config()
         .unwrap_or_else(|_| app_config::AppConfig::parse("{}").expect("default tool settings"));
@@ -393,13 +436,13 @@ async fn run_managed_tui(
             .as_deref()
             .expect("managed workspace"),
     )
-    .map_err(|error| format!("repository binding failed: {error:?}"))?;
+    .map_err(|error| locale.format(&messages::cli_repository_binding(format!("{error:?}"))))?;
     let repository_root = repository.root().display().to_string();
     let catalog = ConversationCatalog::with_data_root(
-        data_root.ok_or("local data root unavailable")?,
+        data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?,
         repository.clone(),
     )
-    .map_err(|error| format!("conversation catalog failed: {error:?}"))?;
+    .map_err(|error| locale.format(&messages::cli_catalog_failed(format!("{error:?}"))))?;
     let tool_runtime = startup_settings.execution_runtime();
     let factory = model_runtime::SessionFactory::new(
         repository,
@@ -413,16 +456,17 @@ async fn run_managed_tui(
     let mut preferences = tui::TuiPreferences::default();
     let mut collaboration = subagent_tools::CollaborationOwner::default();
 
-    let mut terminal = tui::TerminalHost::new()?;
+    let mut terminal = tui::TerminalHost::new(language.clone())?;
     let result = async {
         loop {
+            let locale = language.lock().unwrap().selection.locale.clone();
             collaboration
                 .retain_parent(runtime.thread_id.as_deref())
                 .await;
             management.lock().unwrap().publish_current(
                 runtime.current(),
                 runtime.ready(),
-                runtime.error.as_deref(),
+                runtime.error.as_ref(),
             );
             let model_profiles = managed_model_items(&management.lock().unwrap());
             let model_identity = management
@@ -430,7 +474,8 @@ async fn run_managed_tui(
                 .unwrap()
                 .view()
                 .current_identity
-                .unwrap_or_else(|| "未选择模型".to_owned());
+                .map(|identity| locale.text(&identity))
+                .unwrap_or_else(|| locale.format(&messages::cli_no_model()));
             let context = tui::ManagedTuiContext {
                 catalog: catalog.clone(),
                 current_path: runtime.thread_path.clone(),
@@ -577,7 +622,7 @@ async fn run_managed_tui(
                         management.resolve(&profile)
                     };
                     if let Err(error) = runtime.choose(&factory, candidate) {
-                        preferences.model_selection_failed(error.to_string());
+                        preferences.model_selection_failed(error.message().into());
                     }
                 }
                 tui::TuiOutcome::SwitchConversation(path) => {
@@ -621,8 +666,8 @@ fn managed_model_items(management: &model_management::ModelManagement) -> Vec<tu
         .collect()
 }
 
-fn run_thread_command(arguments: &[String]) -> Result<(), String> {
-    let usage = "usage: codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]";
+fn run_thread_command(arguments: &[String], locale: &LocaleSnapshot) -> Result<(), String> {
+    let usage = locale.format(&messages::cli_thread_usage());
     let Some(action) = arguments.first().map(String::as_str) else {
         return Err(usage.to_owned());
     };
@@ -647,21 +692,24 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
                 summary_file = arguments.get(index).cloned();
                 index += 1;
             }
-            value => return Err(format!("unknown thread option: {value}")),
+            value => return Err(locale.format(&messages::cli_thread_option(value))),
         }
     }
     let state = state.ok_or_else(|| usage.to_owned())?;
     match action {
         "create" => {
             if summary_file.is_some() {
-                return Err("--summary-file is only valid with thread compact".to_owned());
+                return Err(locale.format(&messages::cli_summary_compact_only()));
             }
             let repository_root = repository_root.ok_or_else(|| usage.to_owned())?;
-            let repository = RepositoryBinding::new(repository_root)
-                .map_err(|error| format!("repository binding failed: {error:?}"))?;
+            let repository = RepositoryBinding::new(repository_root).map_err(|error| {
+                locale.format(&messages::cli_repository_binding(format!("{error:?}")))
+            })?;
             let thread_id = new_runtime_id("thread");
-            let store = JsonlThreadStore::create(&state, &thread_id, &repository)
-                .map_err(|error| format!("thread creation failed: {error:?}"))?;
+            let store =
+                JsonlThreadStore::create(&state, &thread_id, &repository).map_err(|error| {
+                    locale.format(&messages::cli_thread_create(format!("{error:?}")))
+                })?;
             println!(
                 "{}",
                 json!({
@@ -673,10 +721,11 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
         }
         "show" => {
             if repository_root.is_some() || summary_file.is_some() {
-                return Err("--repo and --summary-file are not valid with thread show".to_owned());
+                return Err(locale.format(&messages::cli_thread_show_options()));
             }
-            let inspection = JsonlThreadStore::inspect(&state)
-                .map_err(|error| format!("thread inspect failed: {error:?}"))?;
+            let inspection = JsonlThreadStore::inspect(&state).map_err(|error| {
+                locale.format(&messages::cli_thread_inspect(format!("{error:?}")))
+            })?;
             println!(
                 "{}",
                 json!({
@@ -690,16 +739,17 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
         }
         "compact" => {
             if repository_root.is_some() {
-                return Err("--repo is only valid with thread create".to_owned());
+                return Err(locale.format(&messages::cli_repo_create_only()));
             }
             let summary_file = summary_file.ok_or_else(|| usage.to_owned())?;
             let summary = fs::read_to_string(&summary_file)
-                .map_err(|error| format!("failed to read compaction summary: {error}"))?;
-            let mut store = JsonlThreadStore::open(&state)
-                .map_err(|error| format!("thread recovery failed: {error:?}"))?;
-            let receipt = store
-                .compact(summary)
-                .map_err(|error| format!("thread compaction failed: {error:?}"))?;
+                .map_err(|error| locale.format(&messages::cli_summary_read(error.to_string())))?;
+            let mut store = JsonlThreadStore::open(&state).map_err(|error| {
+                locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
+            })?;
+            let receipt = store.compact(summary).map_err(|error| {
+                locale.format(&messages::cli_thread_compact(format!("{error:?}")))
+            })?;
             println!(
                 "{}",
                 json!({
@@ -711,7 +761,7 @@ fn run_thread_command(arguments: &[String]) -> Result<(), String> {
                 })
             );
         }
-        _ => return Err("thread command must be create, show, or compact".to_owned()),
+        _ => return Err(locale.format(&messages::cli_thread_action())),
     }
     Ok(())
 }
@@ -755,15 +805,22 @@ struct CliArguments {
 
 impl CliArguments {
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
+        Self::parse_localized(
+            arguments,
+            &LocaleSnapshot::new("en").expect("fallback locale"),
+        )
+    }
+
+    fn parse_localized(arguments: Vec<String>, locale: &LocaleSnapshot) -> Result<Self, String> {
         let explicit_tui = arguments.first().is_some_and(|value| value == "tui");
         if let Some(command) = arguments
             .first()
             .filter(|value| !value.starts_with("--") && !explicit_tui)
         {
             return Err(if matches!(command.as_str(), "ask" | "trace") {
-                format!("{command} command retired; use codebase-agent for interactive sessions")
+                locale.format(&messages::cli_command_retired(command))
             } else {
-                "unknown command; use codebase-agent [tui], thread, config, or logs".to_owned()
+                locale.format(&messages::cli_command_unknown())
             });
         }
         let mut profile_name = None;
@@ -781,7 +838,7 @@ impl CliArguments {
                             .get(index)
                             .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
-                            .ok_or("--config requires a file path")?,
+                            .ok_or_else(|| locale.format(&messages::cli_config_value()))?,
                     );
                     index += 1;
                 }
@@ -792,7 +849,7 @@ impl CliArguments {
                             .get(index)
                             .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
-                            .ok_or_else(|| "--profile requires a value".to_owned())?,
+                            .ok_or_else(|| locale.format(&messages::cli_profile_value()))?,
                     );
                     index += 1;
                 }
@@ -803,7 +860,7 @@ impl CliArguments {
                             .get(index)
                             .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
-                            .ok_or_else(|| "--repo requires a repository root".to_owned())?,
+                            .ok_or_else(|| locale.format(&messages::cli_repo_value()))?,
                     );
                     index += 1;
                 }
@@ -814,7 +871,7 @@ impl CliArguments {
                             .get(index)
                             .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
                             .cloned()
-                            .ok_or_else(|| "--resume requires a thread state path".to_owned())?,
+                            .ok_or_else(|| locale.format(&messages::cli_resume_value()))?,
                     );
                     index += 1;
                 }
@@ -823,22 +880,20 @@ impl CliArguments {
                     index += 1;
                 }
                 value if value.starts_with("--") => {
-                    return Err(format!("unknown option: {value}"));
+                    return Err(locale.format(&messages::cli_option_unknown(value)));
                 }
                 _ => break,
             }
         }
 
         if resume_path.is_some() && !explicit_tui {
-            return Err("managed TUI does not accept --resume; use tui --resume <thread.jsonl> for file recovery or /sessions for workspace conversations".to_owned());
+            return Err(locale.format(&messages::cli_resume_explicit()));
         }
         if repository_root.is_some() && resume_path.is_some() {
-            return Err("--repo and --resume are mutually exclusive".to_owned());
+            return Err(locale.format(&messages::cli_binding_exclusive()));
         }
         if index < arguments.len() {
-            return Err(
-                "tui accepts questions interactively; remove the trailing question".to_owned(),
-            );
+            return Err(locale.format(&messages::cli_interactive_question()));
         }
         let managed_tui = resume_path.is_none();
         if managed_tui && repository_root.is_none() {
@@ -858,10 +913,13 @@ impl CliArguments {
 fn run_config_command(
     arguments: &[String],
     data_root: Option<&LocalDataRoot>,
+    locale: &LocaleSnapshot,
 ) -> Result<(), String> {
-    let usage =
-        "usage: codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]";
-    let action = arguments.first().map(String::as_str).ok_or(usage)?;
+    let usage = locale.format(&messages::cli_config_usage());
+    let action = arguments
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| usage.clone())?;
     if !matches!(action, "path" | "restore") {
         return Err(usage.to_owned());
     }
@@ -872,7 +930,7 @@ fn run_config_command(
         let value = arguments
             .get(index + 1)
             .filter(|value| !value.starts_with("--"))
-            .ok_or(usage)?;
+            .ok_or_else(|| usage.clone())?;
         match arguments[index].as_str() {
             "--config" => selected = Some(PathBuf::from(value)),
             "--repo" => repository = Some(PathBuf::from(value)),
@@ -883,7 +941,7 @@ fn run_config_command(
     let path = selected.map(Ok).unwrap_or_else(|| {
         data_root
             .map(LocalDataRoot::config_path)
-            .ok_or_else(|| "local data root unavailable; select --config".to_owned())
+            .ok_or_else(|| locale.format(&messages::cli_config_required()))
     })?;
     let store = config_store::ConfigStore::new(path, repository.as_deref())?;
     if action == "path" {
@@ -891,11 +949,13 @@ fn run_config_command(
         return Ok(());
     }
     store
-        .restore(&store.load()?)
-        .map_err(|error| error.to_string())?;
+        .restore(&store.load().map_err(|error| locale.text(&error))?)
+        .map_err(|error| locale.format(&error.message()))?;
     println!(
-        "application configuration restored: {}",
-        store.path().display()
+        "{}",
+        locale.format(&messages::cli_config_restored(
+            store.path().display().to_string()
+        ))
     );
     Ok(())
 }
@@ -910,6 +970,26 @@ mod tests {
     };
 
     use super::{CliArguments, token_profile};
+
+    #[test]
+    fn command_errors_follow_the_explicit_locale_and_keep_raw_option_names() {
+        for (id, expected) in [
+            ("en", "Unknown option: --provider"),
+            ("zh-Hans", "未知选项：--provider"),
+            ("zh-Hant", "未知選項：--provider"),
+        ] {
+            let locale = codebase_agent::i18n::LocaleSnapshot::new(id).unwrap();
+            let error = CliArguments::parse_localized(vec!["--provider".into()], &locale)
+                .err()
+                .unwrap();
+            assert_eq!(error, expected);
+            let usage = super::run_thread_command(&[], &locale).unwrap_err();
+            assert!(usage.contains("thread <create|show|compact>"));
+            assert!(usage.starts_with(if id == "en" { "Usage:" } else { "用法：" }));
+            let usage = super::run_config_command(&[], None, &locale).unwrap_err();
+            assert!(usage.contains("config <path|restore>"));
+        }
+    }
 
     struct DeterministicModel(VecDeque<Result<ModelResponse, ModelError>>);
 
@@ -1177,7 +1257,7 @@ mod tests {
             Err(error) => error,
         };
 
-        assert_eq!(error, "unknown option: --provider");
+        assert_eq!(error, "Unknown option: --provider");
     }
 }
 #[cfg(test)]

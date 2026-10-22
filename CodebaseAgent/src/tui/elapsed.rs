@@ -1,12 +1,12 @@
 //! Successful Turn metadata, kept separate from model-authored Markdown.
 use super::*;
 
-fn label(elapsed_ms: u64) -> String {
+fn localized_label(elapsed_ms: u64, locale: &LocaleSnapshot) -> String {
     let seconds = elapsed_ms / 1_000;
     match seconds {
-        0 => "耗时不足 1 秒".to_owned(),
-        1..60 => format!("耗时 {seconds} 秒"),
-        _ => format!("耗时 {} 分 {} 秒", seconds / 60, seconds % 60),
+        0 => locale.format(&messages::elapsed_under_second()),
+        1..60 => locale.format(&messages::elapsed_seconds(seconds)),
+        _ => locale.format(&messages::elapsed_minutes(seconds / 60, seconds % 60)),
     }
 }
 
@@ -15,12 +15,14 @@ pub(super) fn append_footer(
     message: &DisplayMessage,
     width: u16,
     elapsed_ms: u64,
+    locale: &LocaleSnapshot,
 ) {
     let footer = DisplayMessage {
         activity: None,
+        product: None,
         id: message.id,
         revision: message.revision,
-        source: label(elapsed_ms),
+        source: localized_label(elapsed_ms, locale),
         presentation: MessagePresentation::Plain,
         body_start: 0,
         delivery: DeliveryState::Delivered,
@@ -34,12 +36,13 @@ pub(super) fn append_footer(
         byte: message.source.len(),
     };
     lines.push(ConversationLine {
+        is_header: false,
         text: String::new(),
         spans: Vec::new(),
         position,
         presentation: MessagePresentation::Plain,
     });
-    for mut line in message_lines(&footer, width) {
+    for mut line in message_lines_localized(&footer, width, locale) {
         line.spans = vec![Span::styled(
             line.text.clone(),
             Style::default().fg(theme::MUTED),
@@ -49,6 +52,11 @@ pub(super) fn append_footer(
         line.position.byte += message.source.len();
         lines.push(line);
     }
+}
+
+#[cfg(test)]
+fn label(elapsed_ms: u64) -> String {
+    localized_label(elapsed_ms, &LocaleSnapshot::new("zh-Hans").unwrap())
 }
 
 #[cfg(test)]

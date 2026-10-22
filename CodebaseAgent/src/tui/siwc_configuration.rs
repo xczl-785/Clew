@@ -1,6 +1,7 @@
 //! Account page owns selection and hit regions, never credentials or OAuth.
 use super::theme;
-use crate::siwc_management::{AccountCommand, AccountView, status_labels};
+use crate::siwc_management::{AccountCommand, AccountView, status_messages};
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -38,55 +39,68 @@ impl Configuration {
             self.registration = Some(registration);
         }
     }
+    #[cfg(test)]
     fn options(&self) -> Vec<(String, AccountCommand)> {
+        self.options_text()
+            .into_iter()
+            .map(|(text, action)| (LocaleSnapshot::new("zh-Hans").unwrap().text(&text), action))
+            .collect()
+    }
+    fn options_text(&self) -> Vec<(Text, AccountCommand)> {
         if self.view.running {
             return vec![
-                ("取消等待".to_owned(), AccountCommand::Cancel),
+                (messages::account_cancel().into(), AccountCommand::Cancel),
                 (
-                    "重新打开授权浏览器".to_owned(),
+                    messages::account_browser().into(),
                     AccountCommand::OpenLoginUrl,
                 ),
             ];
         }
         let mut options = Vec::new();
         for connection in &self.view.connections {
-            let (identity, plan) = status_labels(&connection.status);
+            let (identity, plan) = status_messages(&connection.status);
             options.push((
-                format!(
-                    "选择连接编号 {} · {} · {identity}/{plan}",
+                messages::account_select(
+                    connection
+                        .email
+                        .clone()
+                        .map(Text::from)
+                        .unwrap_or_else(|| messages::account_verified().into()),
                     connection
                         .registration_id
                         .chars()
                         .take(8)
                         .collect::<String>(),
-                    connection
-                        .email
-                        .as_deref()
-                        .unwrap_or("已验证账号（未提供邮箱）")
-                ),
+                    identity,
+                    plan,
+                )
+                .into(),
                 AccountCommand::Select(connection.registration_id.clone()),
             ));
         }
         options.push((
-            "Continue with ChatGPT".to_owned(),
+            "Continue with ChatGPT".into(),
             AccountCommand::Login(self.registration.clone()),
         ));
         if let Some(registration) = &self.registration {
-            options.push(("添加另一份连接".to_owned(), AccountCommand::Login(None)));
+            options.push((messages::account_add().into(), AccountCommand::Login(None)));
             options.push((
-                "重新登录 / 授权计划使用".to_owned(),
+                messages::account_reauth().into(),
                 AccountCommand::Login(Some(registration.clone())),
             ));
             options.push((
-                "断开连接（保留配置和历史）".to_owned(),
+                messages::account_disconnect().into(),
                 AccountCommand::Disconnect(registration.clone()),
             ));
         }
-        options.push(("Manage usage".to_owned(), AccountCommand::ManageUsage));
-        options.push(("刷新连接状态".to_owned(), AccountCommand::Refresh));
+        options.push((
+            messages::account_manage_usage().into(),
+            AccountCommand::ManageUsage,
+        ));
+        options.push((messages::account_refresh().into(), AccountCommand::Refresh));
         if self.view.usage_notice {
             options.push((
-                "知道了：使用你的ChatGPT计划".to_owned(),
+                messages::account_acknowledge().into(),
                 AccountCommand::AcknowledgeUsage,
             ));
         }
@@ -96,11 +110,11 @@ impl Configuration {
         match key.code {
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => {
-                self.selected = (self.selected + 1).min(self.options().len().saturating_sub(1))
+                self.selected = (self.selected + 1).min(self.options_text().len().saturating_sub(1))
             }
             KeyCode::Enter => {
                 return self
-                    .options()
+                    .options_text()
                     .get(self.selected)
                     .map(|(_, command)| command.clone());
             }
@@ -121,22 +135,31 @@ impl Configuration {
             self.selected = *index;
             if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
                 return self
-                    .options()
+                    .options_text()
                     .get(*index)
                     .map(|(_, command)| command.clone());
             }
         }
         if mouse.kind == MouseEventKind::ScrollDown {
-            self.selected = (self.selected + 1).min(self.options().len().saturating_sub(1));
+            self.selected = (self.selected + 1).min(self.options_text().len().saturating_sub(1));
         }
         if mouse.kind == MouseEventKind::ScrollUp {
             self.selected = self.selected.saturating_sub(1);
         }
         None
     }
+    #[cfg(test)]
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        self.draw_localized(frame, area, &LocaleSnapshot::new("zh-Hans").unwrap());
+    }
+    pub fn draw_localized(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        locale: &LocaleSnapshot,
+    ) {
         let mut header = Vec::new();
-        header.push(Line::from("ChatGPT账号与API key接入分别保存"));
+        header.push(Line::from(locale.format(&messages::account_separate())));
         if let Some(registration) = &self.registration {
             let connection = self
                 .view
@@ -144,33 +167,35 @@ impl Configuration {
                 .iter()
                 .find(|connection| &connection.registration_id == registration);
             if let Some(connection) = connection {
-                let (identity, plan) = status_labels(&connection.status);
-                header.push(Line::from(format!(
-                    "连接编号 {} · {}",
-                    registration.chars().take(8).collect::<String>(),
-                    connection
-                        .email
-                        .as_deref()
-                        .unwrap_or("已验证账号（未提供邮箱）")
-                )));
-                header.push(Line::from(format!("身份：{identity}    计划使用：{plan}")));
+                let (identity, plan) = status_messages(&connection.status);
+                header.push(Line::from(
+                    locale.format(&messages::account_connection(
+                        connection
+                            .email
+                            .clone()
+                            .map(Text::from)
+                            .unwrap_or_else(|| messages::account_verified().into()),
+                        registration.chars().take(8).collect::<String>(),
+                    )),
+                ));
+                header.push(Line::from(
+                    locale.format(&messages::account_status(identity, plan)),
+                ));
             } else {
-                header.push(Line::from("连接尚未完成身份验证，请继续登录"));
+                header.push(Line::from(locale.format(&messages::account_incomplete())));
             }
         } else {
-            header.push(Line::from(
-                "选择已保存连接，或使用Continue with ChatGPT添加连接",
-            ));
+            header.push(Line::from(locale.format(&messages::account_choose())));
         }
         if self.view.loading {
-            header.push(Line::from("正在读取连接状态…"));
+            header.push(Line::from(locale.format(&messages::account_loading())));
         }
         if self.view.usage_notice {
-            header.push(Line::from("使用你的ChatGPT计划，可在ChatGPT设置中管理"));
+            header.push(Line::from(locale.format(&messages::account_plan_notice())));
         }
         if !self.view.message.is_empty() {
             header.extend(
-                super::wrap_conversation(&self.view.message, area.width)
+                super::wrap_conversation(&locale.text(&self.view.message), area.width)
                     .into_iter()
                     .map(Line::from),
             );
@@ -195,14 +220,14 @@ impl Configuration {
             area.width,
             area.height.saturating_sub(header_height),
         );
-        let options = self.options();
+        let options = self.options_text();
         self.selected = self.selected.min(options.len().saturating_sub(1));
         self.list.select(Some(self.selected));
         frame.render_stateful_widget(
             List::new(
                 options
                     .iter()
-                    .map(|(label, _)| ListItem::new(label.as_str()))
+                    .map(|(label, _)| ListItem::new(locale.text(label)))
                     .collect::<Vec<_>>(),
             )
             .highlight_symbol("› ")

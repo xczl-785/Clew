@@ -1,4 +1,5 @@
-//! Concrete managed-session preparation and commit. One frozen configuration owns both clients.
+use codebase_agent::i18n::{Text, messages};
+// Concrete managed-session preparation and commit. One frozen configuration owns both clients.
 
 use crate::app_config::{AppConfig, ResolvedModel};
 use codebase_agent::{
@@ -11,20 +12,39 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub(crate) enum SessionPreparationError {
     History(Option<codebase_agent::ModelErrorReason>),
-    Other(String),
+    Other(Text),
 }
 
 impl From<String> for SessionPreparationError {
     fn from(message: String) -> Self {
-        Self::Other(message)
+        Self::Other(message.into())
     }
 }
 
+impl From<Text> for SessionPreparationError {
+    fn from(message: Text) -> Self {
+        Self::Other(message)
+    }
+}
+impl SessionPreparationError {
+    pub fn message(&self) -> codebase_agent::i18n::Text {
+        use codebase_agent::i18n::messages;
+        match self {
+            Self::Other(error) => error.into(),
+            Self::History(Some(codebase_agent::ModelErrorReason::HistoryProjectionInvalid)) => {
+                messages::ui_selection_history_invalid().into()
+            }
+            Self::History(_) => messages::ui_selection_history_replay().into(),
+        }
+    }
+}
 impl std::fmt::Display for SessionPreparationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use codebase_agent::ModelErrorReason;
         match self {
-            Self::Other(message) => f.write_str(message),
+            Self::Other(Text::Literal(message)) => f.write_str(message),
+            Self::Other(Text::Message(message)) => f.write_str(message.key()),
+            Self::Other(Text::Lines(_))=> f.write_str("session preparation failed"),
             Self::History(reason) => f.write_str(match reason {
                 Some(ModelErrorReason::HistoryProjectionInvalid) =>
                     "当前历史无法安全构造目标请求，请检查历史完整性；原始记录未改写，也可新建对话继续",
@@ -45,6 +65,24 @@ pub(crate) enum ModelSelectionError {
     },
 }
 
+impl ModelSelectionError {
+    pub fn message(&self) -> codebase_agent::i18n::Message {
+        use codebase_agent::i18n::messages;
+        match self {
+            Self::Rejected(error) => messages::ui_selection_rejected(error.message()),
+            Self::Restored(error) => messages::ui_selection_restored(error.message()),
+            Self::RestoreFailed {
+                candidate,
+                fallback,
+                path,
+            } => messages::ui_selection_restore_failed(
+                candidate.message(),
+                fallback.message(),
+                path.display().to_string(),
+            ),
+        }
+    }
+}
 impl std::fmt::Display for ModelSelectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -431,10 +469,8 @@ mod tests {
         tracing::subscriber::with_default(subscriber, || {
             let fixture = Fixture::new();
             let mut runtime = fixture.active();
-            let failure = runtime.choose(
-                &fixture.factory,
-                Err("credential-secret-dont-log".to_owned()),
-            );
+            let failure =
+                runtime.choose(&fixture.factory, Err("credential-secret-dont-log".into()));
             assert!(matches!(failure, Err(ModelSelectionError::Restored(_))));
             drop(runtime.take_prepared());
         });
@@ -519,7 +555,12 @@ mod tests {
             .delete_conversation(&fixture.factory, &fixture.catalog, &path)
             .unwrap();
         assert!(current_deleted);
-        assert!(warning.unwrap().contains("标题元数据清理失败"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&warning.unwrap())
+                .contains("标题元数据清理失败")
+        );
         assert!(runtime.thread_path.is_none());
         assert!(!path.exists());
     }
@@ -534,7 +575,12 @@ mod tests {
         let error = runtime
             .delete_conversation(&fixture.factory, &fixture.catalog, &path)
             .unwrap_err();
-        assert!(error.contains("其他窗口"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&error)
+                .contains("其他窗口")
+        );
         assert!(path.exists());
         assert_eq!(runtime.thread_path, original);
         assert!(runtime.take_prepared().is_some());
@@ -668,7 +714,7 @@ mod tests {
         runtime.selection = Selection::Frozen(snapshot);
         assert!(
             runtime
-                .choose(&fixture.factory, Err("expired confirmation".to_owned()))
+                .choose(&fixture.factory, Err("expired confirmation".into()))
                 .is_err()
         );
         assert!(runtime.ready());
@@ -1095,14 +1141,14 @@ impl ModelSnapshot {
             reasoning: self.model.reasoning.clone(),
         }
     }
-    pub fn prepare(model: ResolvedModel) -> Result<Self, String> {
+    pub fn prepare(model: ResolvedModel) -> Result<Self, Text> {
         Self::prepare_with_credentials(model, &crate::credentials::SystemCredentials)
     }
     pub fn prepare_with_credentials(
         model: ResolvedModel,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<Self, String> {
-        let config = model.model_config_with_credentials(credentials)?;
+    ) -> Result<Self, Text> {
+        let config = model.model_config_with_credentials_text(credentials)?;
         Ok(Self { model, config })
     }
 }
@@ -1367,7 +1413,7 @@ pub(crate) struct ModelRuntime {
     pub thread_path: Option<PathBuf>,
     pub thread_id: Option<String>,
     prepared: Option<PreparedSession>,
-    pub error: Option<String>,
+    pub error: Option<Text>,
 }
 
 impl ModelRuntime {
@@ -1409,7 +1455,7 @@ impl ModelRuntime {
 
     pub fn choose_new_conversation(
         &mut self,
-        candidate: Result<ResolvedModel, String>,
+        candidate: Result<ResolvedModel, Text>,
     ) -> Result<(), ModelSelectionError> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
@@ -1438,7 +1484,7 @@ impl ModelRuntime {
         &mut self,
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
             tracing::info_span!("session_preparation", operation_id = operation.as_str()).entered();
@@ -1460,9 +1506,9 @@ impl ModelRuntime {
         &mut self,
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let snapshot = match &self.selection {
-            Selection::None => return Err("未选择模型；F4选择模型，/configure配置接入".to_owned()),
+            Selection::None => return Err(messages::runtime_select_first().into()),
             Selection::Unprepared(model) => ModelSnapshot::prepare(model.clone())?,
             Selection::Frozen(snapshot) => snapshot.clone(),
         };
@@ -1471,7 +1517,7 @@ impl ModelRuntime {
         } else {
             let store = catalog
                 .create(&crate::new_runtime_id("thread"))
-                .map_err(|error| format!("thread creation failed: {error:?}"))?;
+                .map_err(|error| messages::runtime_thread_create(format!("{error:?}")))?;
             self.thread_path = Some(store.path().to_owned());
             self.thread_id = Some(store.thread_id().to_owned());
             factory.assemble(store, &snapshot)
@@ -1485,8 +1531,8 @@ impl ModelRuntime {
                 Ok(())
             }
             Err(error) => {
-                self.error = Some(error.to_string());
-                Err(error.to_string())
+                self.error = Some(error.message().into());
+                Err(error.message())
             }
         }
     }
@@ -1495,7 +1541,7 @@ impl ModelRuntime {
     pub fn choose(
         &mut self,
         factory: &SessionFactory,
-        candidate: Result<ResolvedModel, String>,
+        candidate: Result<ResolvedModel, Text>,
     ) -> Result<(), ModelSelectionError> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
@@ -1526,7 +1572,7 @@ impl ModelRuntime {
     fn choose_inner(
         &mut self,
         factory: &SessionFactory,
-        candidate: Result<ResolvedModel, String>,
+        candidate: Result<ResolvedModel, Text>,
     ) -> Result<(), ModelSelectionError> {
         let candidate = candidate
             .and_then(ModelSnapshot::prepare)
@@ -1559,7 +1605,7 @@ impl ModelRuntime {
                 );
                 let fallback = match &self.selection {
                     Selection::Frozen(old) => factory.open(&path, old),
-                    _ => Err("没有可回退的已冻结模型".to_owned().into()),
+                    _ => Err(Text::from(messages::runtime_no_fallback()).into()),
                 };
                 match fallback {
                     Ok(prepared) => {
@@ -1574,7 +1620,7 @@ impl ModelRuntime {
                             fallback: fallback_error,
                             path,
                         };
-                        self.error = Some(error.to_string());
+                        self.error = Some(error.message().into());
                         Err(error)
                     }
                 }
@@ -1588,7 +1634,7 @@ impl ModelRuntime {
         factory: &SessionFactory,
         catalog: &ConversationCatalog,
         path: &std::path::Path,
-    ) -> Result<(bool, Option<String>), String> {
+    ) -> Result<(bool, Option<Text>), Text> {
         self.prepared = None;
         let current = self.thread_path.as_deref() == Some(path);
         let target_id = if current {
@@ -1602,17 +1648,18 @@ impl ModelRuntime {
             .as_deref()
             .is_some_and(|id| factory.tool_runtime.has_running_thread(id))
         {
-            Err("此会话的工具尚未退出，请稍后再删除".to_owned())
+            Err(Text::from(messages::runtime_tools_running()))
         } else {
             catalog.delete(path, None).map_err(|error| match error {
                 codebase_agent::ConversationCatalogError::ThreadAlreadyActive => {
-                    "此对话正在其他窗口使用，请关闭后再删除".to_owned()
+                    messages::runtime_other_window().into()
                 }
-                other => format!("删除失败：{other:?}"),
+                other => messages::runtime_delete_failed(format!("{other:?}")).into(),
             })
         };
         let result = result.map(|warning| {
-            warning.map(|kind| format!("会话已删除，但标题元数据清理失败：{kind:?}"))
+            warning
+                .map(|kind| Text::from(messages::runtime_delete_title_warning(format!("{kind:?}"))))
         });
         if result.is_ok() && current {
             self.new_conversation();
@@ -1623,14 +1670,14 @@ impl ModelRuntime {
             && let Err(recovery) = self.switch_thread(factory, old_path)
         {
             return Err(match result {
-                Ok(_) => format!("会话已删除，但当前会话恢复失败：{recovery}"),
-                Err(error) => format!("{error}；当前会话恢复失败：{recovery}"),
+                Ok(_) => messages::runtime_delete_recovery(recovery).into(),
+                Err(error) => messages::runtime_operation_recovery(error, recovery).into(),
             });
         }
         result.map(|warning| (false, warning))
     }
 
-    pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), String> {
+    pub fn switch_thread(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
             tracing::info_span!("conversation_switch", operation_id = operation.as_str()).entered();
@@ -1648,11 +1695,7 @@ impl ModelRuntime {
         result
     }
 
-    fn switch_thread_inner(
-        &mut self,
-        factory: &SessionFactory,
-        path: PathBuf,
-    ) -> Result<(), String> {
+    fn switch_thread_inner(&mut self, factory: &SessionFactory, path: PathBuf) -> Result<(), Text> {
         self.prepared = None;
         let snapshot = match &self.selection {
             Selection::Frozen(snapshot) => Some(snapshot.clone()),
@@ -1666,16 +1709,17 @@ impl ModelRuntime {
                     if self.thread_path.is_none() {
                         self.thread_path = Some(path.clone());
                     }
-                    let message = format!(
-                        "thread recovery failed: {error:?}；Thread路径保留：{}",
-                        path.display()
-                    );
+                    let message: Text = messages::runtime_recovery_path(
+                        format!("{error:?}"),
+                        path.display().to_string(),
+                    )
+                    .into();
                     self.error = Some(message.clone());
                     return Err(message);
                 }
             };
             if store.repository().root() != factory.repository.root() {
-                return Err("thread repository binding changed".to_owned());
+                return Err(messages::runtime_binding_changed().into());
             }
             self.thread_id = Some(store.thread_id().to_owned());
             self.thread_path = Some(path);
@@ -1698,20 +1742,26 @@ impl ModelRuntime {
                             self.thread_id = Some(prepared.thread_id.clone());
                             self.prepared = Some(prepared);
                             self.error = None;
-                            Err(format!("会话切换失败：{error}；原Thread已重新打开"))
+                            Err(messages::runtime_switch_restored(error.message()).into())
                         }
                         Err(fallback_error) => {
-                            let message = format!(
-                                "会话切换失败：{error}；原Thread恢复失败：{fallback_error}。原路径保留：{}",
-                                old_path.display()
-                            );
+                            let message: Text = messages::runtime_switch_recovery(
+                                error.message(),
+                                fallback_error.message(),
+                                old_path.display().to_string(),
+                            )
+                            .into();
                             self.error = Some(message.clone());
                             Err(message)
                         }
                     }
                 } else {
                     self.thread_path = Some(path.clone());
-                    let message = format!("{error}；Thread路径保留：{}", path.display());
+                    let message: Text = messages::runtime_recovery_path(
+                        error.message(),
+                        path.display().to_string(),
+                    )
+                    .into();
                     self.error = Some(message.clone());
                     Err(message)
                 }

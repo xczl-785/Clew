@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use codebase_agent::i18n::{Message, Text, messages};
 use codebase_agent::siwc_auth::{
     ConnectionStatus, LoginCancellation, LoginProgress, SavedConnection, SiwcConnection,
 };
@@ -35,7 +36,7 @@ pub(crate) struct AccountView {
     pub registration: Option<String>,
     pub authorization_url: Option<String>,
     pub browser_opened: bool,
-    pub message: String,
+    pub message: Text,
     pub usage_notice: bool,
     pub usage_notice_registration: Option<String>,
 }
@@ -54,10 +55,10 @@ struct AccountJob {
     cancellation: LoginCancellation,
     revision: u64,
     progress: mpsc::UnboundedReceiver<LoginProgress>,
-    result: oneshot::Receiver<Result<(Completion, bool), String>>,
+    result: oneshot::Receiver<Result<(Completion, bool), Text>>,
 }
 
-type ConnectionListing = (u64, oneshot::Receiver<Result<Vec<SavedConnection>, String>>);
+type ConnectionListing = (u64, oneshot::Receiver<Result<Vec<SavedConnection>, Text>>);
 
 pub(crate) struct Accounts {
     root: PathBuf,
@@ -66,7 +67,7 @@ pub(crate) struct Accounts {
     job: Option<AccountJob>,
     listing: Option<ConnectionListing>,
     next_refresh: Instant,
-    notice_job: Option<(String, oneshot::Receiver<Result<(), String>>)>,
+    notice_job: Option<(String, oneshot::Receiver<Result<(), Text>>)>,
     listing_failures: u64,
     listing_last_report: Option<Instant>,
 }
@@ -100,7 +101,7 @@ impl Accounts {
             .find(|connection| connection.registration_id == registration)
             .map(|connection| &connection.status)
     }
-    pub fn message(&mut self, message: impl Into<String>) {
+    pub fn message(&mut self, message: impl Into<Text>) {
         self.view.message = message.into();
     }
     #[cfg(test)]
@@ -135,7 +136,7 @@ impl Accounts {
             false,
         )));
     }
-    pub fn acknowledge_usage(&mut self) -> Result<(), String> {
+    pub fn acknowledge_usage(&mut self) -> Result<(), Text> {
         let Some(registration) = self.view.usage_notice_registration.clone() else {
             return Ok(());
         };
@@ -151,15 +152,15 @@ impl Accounts {
                     let span = tracing::Span::current();
                     move || {
                         let _entered = span.enter();
-                        let connection = SiwcConnection::new(root, registration)
-                            .map_err(|error| error.to_string())?;
+                        let connection =
+                            SiwcConnection::new(root, registration).map_err(auth_error_message)?;
                         connection
                             .acknowledge_usage_notice()
-                            .map_err(|error| error.to_string())
+                            .map_err(auth_error_message)
                     }
                 })
                 .await
-                .unwrap_or_else(|_| Err("首次使用提示确认未保存，请重试".to_owned()));
+                .unwrap_or_else(|_| Err(messages::accounts_notice_unsaved().into()));
                 if sender.send(result).is_err() {
                     tracing::info!(
                         event = "account_result_discarded",
@@ -189,11 +190,11 @@ impl Accounts {
                     move || {
                         let _entered = span.enter();
                         codebase_agent::siwc_auth::list_connections(&root)
-                            .map_err(|error| error.to_string())
+                            .map_err(auth_error_message)
                     }
                 })
                 .await
-                .unwrap_or_else(|_| Err("连接列表读取失败".to_owned()));
+                .unwrap_or_else(|_| Err(messages::accounts_list_failed().into()));
                 if sender.send(result).is_err() {
                     tracing::info!(
                         event = "account_result_discarded",
@@ -208,19 +209,19 @@ impl Accounts {
         self.next_refresh = Instant::now() + Duration::from_secs(2);
     }
 
-    pub fn login(&mut self, registration: Option<String>) -> Result<(), String> {
+    pub fn login(&mut self, registration: Option<String>) -> Result<(), Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span = tracing::info_span!("account_job", operation_id = operation.as_str()).entered();
         if self.busy() {
-            return Err("已有账号操作进行中；先取消或等待完成".to_owned());
+            return Err(messages::accounts_busy().into());
         }
         let registration = registration
             .map(Ok)
             .unwrap_or_else(codebase_agent::siwc_auth::new_registration_id)
-            .map_err(|error| error.to_string())?;
+            .map_err(auth_error_message)?;
         let connection = Arc::new(
             SiwcConnection::new(self.root.clone(), registration.clone())
-                .map_err(|error| error.to_string())?,
+                .map_err(auth_error_message)?,
         );
         let cancellation = LoginCancellation::new();
         let token = cancellation.clone();
@@ -231,7 +232,7 @@ impl Accounts {
         self.view.registration = Some(registration.clone());
         self.view.authorization_url = None;
         self.view.browser_opened = false;
-        self.view.message = "正在准备浏览器授权…".to_owned();
+        self.view.message = messages::accounts_preparing().into();
         tokio::spawn(
             async move {
                 let result = connection
@@ -242,7 +243,7 @@ impl Accounts {
                         token,
                     )
                     .await
-                    .map_err(|error| error.to_string());
+                    .map_err(auth_error_message);
                 let result = match result {
                     Ok(status) => {
                         let notice_connection = connection.clone();
@@ -252,10 +253,10 @@ impl Accounts {
                                 let _entered = span.enter();
                                 let saved = notice_connection
                                     .saved_connection()
-                                    .map_err(|error| error.to_string())?;
+                                    .map_err(auth_error_message)?;
                                 let notice =
                                     notice_connection.usage_notice_pending().unwrap_or(false);
-                                Ok::<_, String>((saved, notice))
+                                Ok::<_, Text>((saved, notice))
                             }
                         })
                         .await
@@ -269,7 +270,7 @@ impl Accounts {
                                 notice,
                             )),
                             Ok(Err(error)) => Err(error),
-                            Err(_) => Err("连接已授权，但本地状态未确认；请刷新连接".to_owned()),
+                            Err(_) => Err(messages::accounts_local_uncertain().into()),
                         }
                     }
                     Err(error) => Err(error),
@@ -293,15 +294,15 @@ impl Accounts {
         Ok(())
     }
 
-    pub fn disconnect(&mut self, registration: String) -> Result<(), String> {
+    pub fn disconnect(&mut self, registration: String) -> Result<(), Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span = tracing::info_span!("account_job", operation_id = operation.as_str()).entered();
         if self.busy() {
-            return Err("已有账号操作进行中；先取消或等待完成".to_owned());
+            return Err(messages::accounts_busy().into());
         }
         let connection = Arc::new(
             SiwcConnection::new(self.root.clone(), registration.clone())
-                .map_err(|error| error.to_string())?,
+                .map_err(auth_error_message)?,
         );
         let (sender, result) = oneshot::channel();
         let (_, progress) = mpsc::unbounded_channel();
@@ -309,14 +310,14 @@ impl Accounts {
         self.view.running = true;
         self.view.registration = Some(registration);
         self.view.authorization_url = None;
-        self.view.message = "正在断开本机连接并尝试撤销授权…".to_owned();
+        self.view.message = messages::accounts_disconnecting().into();
         tokio::spawn(
             async move {
                 let result = connection
                     .disconnect()
                     .await
                     .map(|result| (Completion::Disconnected, result.remote_revoked))
-                    .map_err(|error| error.to_string());
+                    .map_err(auth_error_message);
                 if sender.send(result).is_err() {
                     tracing::info!(
                         event = "account_result_discarded",
@@ -342,14 +343,14 @@ impl Accounts {
             tracing::info!(event = "account_cancel_requested");
             job.cancellation.cancel();
             self.revision = self.revision.wrapping_add(1);
-            self.view.message = "已取消等待；迟到结果不会绑定配置或改变工作模型".to_owned();
+            self.view.message = messages::accounts_cancelled().into();
         }
         self.view.running = false;
         self.view.authorization_url = None;
         self.next_refresh = Instant::now();
     }
 
-    pub fn poll(&mut self) -> (bool, Option<Result<Completion, String>>) {
+    pub fn poll(&mut self) -> (bool, Option<Result<Completion, Text>>) {
         let mut changed = false;
         let mut completion = None;
         if let Some(job) = &mut self.job {
@@ -358,18 +359,18 @@ impl Accounts {
                     self.view.authorization_url = Some(progress.url);
                     self.view.browser_opened = progress.browser_opened;
                     self.view.message = if progress.browser_opened {
-                        "等待浏览器授权，可取消"
+                        messages::accounts_waiting()
                     } else {
-                        "浏览器未打开；按O重试，或复制页面授权链接"
+                        messages::accounts_browser_closed()
                     }
-                    .to_owned();
+                    .into();
                     changed = true;
                 }
             }
             let result = match job.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(oneshot::error::TryRecvError::Empty) => None,
-                Err(_) => Some(Err("账号操作未返回结果；请重新检查连接".to_owned())),
+                Err(_) => Some(Err(messages::accounts_no_result().into())),
             };
             if let Some(result) = result {
                 let _span = job.span.clone().entered();
@@ -394,18 +395,13 @@ impl Accounts {
                                 Completion::LoggedIn {
                                     status: ConnectionStatus::Ready,
                                     ..
-                                } => {
-                                    "已连接；使用你的ChatGPT计划，可在ChatGPT设置中管理".to_owned()
-                                }
-                                Completion::LoggedIn { .. } => {
-                                    "身份已保存，计划使用尚未授权；可重新登录授权".to_owned()
-                                }
+                                } => messages::accounts_connected().into(),
+                                Completion::LoggedIn { .. } => messages::accounts_identity().into(),
                                 Completion::Disconnected if flag => {
-                                    "已在本机断开，远端撤销完成；配置和历史保留".to_owned()
+                                    messages::accounts_disconnected().into()
                                 }
                                 Completion::Disconnected => {
-                                    "已在本机断开，远端撤销未确认；可到ChatGPT设置管理授权"
-                                        .to_owned()
+                                    messages::accounts_revocation_uncertain().into()
                                 }
                             };
                             if let Completion::LoggedIn { registration, .. } = &finished {
@@ -433,7 +429,7 @@ impl Accounts {
             let result = match receiver.try_recv() {
                 Ok(result) => Some(result),
                 Err(oneshot::error::TryRecvError::Empty) => None,
-                Err(_) => Some(Err("连接列表读取失败".to_owned())),
+                Err(_) => Some(Err(messages::accounts_list_failed().into())),
             };
             if let Some(result) = result {
                 if *revision == self.revision {
@@ -485,7 +481,7 @@ impl Accounts {
             let result = match receiver.try_recv() {
                 Ok(result) => Some(result),
                 Err(oneshot::error::TryRecvError::Empty) => None,
-                Err(_) => Some(Err("首次使用提示确认未保存，请重试".to_owned())),
+                Err(_) => Some(Err(messages::accounts_notice_unsaved().into())),
             };
             if let Some(result) = result {
                 match result {
@@ -517,6 +513,54 @@ impl Drop for Accounts {
     }
 }
 
+pub(crate) fn auth_error_message(error: codebase_agent::siwc_auth::SiwcAuthError) -> Text {
+    use codebase_agent::siwc_auth::AuthErrorKind;
+    match error.kind {
+        AuthErrorKind::Cancelled => messages::accounts_auth_cancelled(),
+        AuthErrorKind::Busy => messages::accounts_auth_busy(),
+        AuthErrorKind::Storage => messages::accounts_auth_storage(),
+        AuthErrorKind::Network => messages::accounts_auth_network(),
+        AuthErrorKind::Oidc => messages::accounts_auth_oidc(),
+        AuthErrorKind::AccountMismatch => messages::accounts_auth_account(),
+        AuthErrorKind::Callback => messages::accounts_auth_callback(),
+        AuthErrorKind::SignedOut => messages::accounts_auth_signed_out(),
+        AuthErrorKind::PlanNotEnabled => messages::accounts_auth_plan(),
+        AuthErrorKind::NeedsLogin => messages::accounts_auth_needs_login(),
+        AuthErrorKind::RefreshUncertain => messages::accounts_auth_refresh(),
+        AuthErrorKind::Superseded => messages::accounts_auth_superseded(),
+        AuthErrorKind::Protocol => messages::accounts_auth_protocol(),
+        AuthErrorKind::UnsupportedPlatform => messages::accounts_auth_platform(),
+        AuthErrorKind::HttpStatus(status) => messages::accounts_auth_http(u64::from(status)),
+    }
+    .into()
+}
+
+pub(crate) fn status_messages(status: &ConnectionStatus) -> (Message, Message) {
+    match status {
+        ConnectionStatus::Ready => (
+            messages::accounts_signed_in(),
+            messages::accounts_authorized(),
+        ),
+        ConnectionStatus::IdentityOnly => (
+            messages::accounts_signed_in(),
+            messages::accounts_unauthorized(),
+        ),
+        ConnectionStatus::SignedOut => (
+            messages::accounts_signed_out(),
+            messages::accounts_unavailable(),
+        ),
+        ConnectionStatus::NeedsLogin => (
+            messages::accounts_needs_login(),
+            messages::accounts_unavailable(),
+        ),
+        ConnectionStatus::RefreshUncertain => (
+            messages::accounts_refresh_uncertain(),
+            messages::accounts_recover(),
+        ),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn status_labels(status: &ConnectionStatus) -> (&'static str, &'static str) {
     match status {
         ConnectionStatus::Ready => ("已登录", "已授权"),
@@ -527,7 +571,7 @@ pub(crate) fn status_labels(status: &ConnectionStatus) -> (&'static str, &'stati
     }
 }
 
-pub(crate) fn open_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_url(url: &str) -> Result<(), Text> {
     #[cfg(windows)]
     let mut command = {
         let mut command = std::process::Command::new("rundll32.exe");
@@ -544,7 +588,7 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
         .arg(url)
         .spawn()
         .map(|_| ())
-        .map_err(|_| "无法打开系统浏览器；请使用页面显示的链接".to_owned())
+        .map_err(|_| messages::accounts_browser_failed().into())
 }
 
 #[cfg(test)]

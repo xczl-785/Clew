@@ -67,6 +67,9 @@ impl LocalDataRoot {
     pub fn config_path(&self) -> PathBuf {
         self.path.join("config.json")
     }
+    pub fn settings_path(&self) -> PathBuf {
+        self.path.join("settings.json")
+    }
     pub fn threads_dir(&self) -> PathBuf {
         self.path.join("threads")
     }

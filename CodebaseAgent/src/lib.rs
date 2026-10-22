@@ -1,16 +1,19 @@
 //! Deterministic harness for learning and validating code-understanding agent behavior.
 
 mod agent;
+pub mod application_settings;
 pub mod collaboration_input;
 mod compaction;
 mod conversation_catalog;
 mod history;
 mod http_client;
+pub mod i18n;
 pub mod local_data_root;
 pub mod logging;
 mod model;
 mod repository;
 pub mod siwc_auth;
+mod state_files;
 pub mod subagent_catalog;
 pub mod subagent_context;
 pub mod subagents;

@@ -1,6 +1,7 @@
 //! File repair subpage; the parent retains the provider draft.
 use super::theme;
 use crate::model_management::{Command, Effect, ManagementError, ManagementErrorKind, View};
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, style::Style, widgets::Paragraph};
 pub(super) enum Action {
@@ -17,7 +18,7 @@ pub(super) struct Files {
     confirmation: Option<Confirmation>,
     scroll: u16,
     area: Rect,
-    status: String,
+    status: Text,
 }
 impl Files {
     pub fn new() -> Self {
@@ -25,17 +26,17 @@ impl Files {
             confirmation: None,
             scroll: 0,
             area: Rect::default(),
-            status: String::new(),
+            status: Text::default(),
         }
     }
     pub fn receive(&mut self, result: &Result<Effect, ManagementError>) {
         self.status = match result {
             Err(error) if error.kind() == ManagementErrorKind::VersionConflict => {
-                format!("{error}；r重新加载后复核")
+                messages::panel_file_conflict(error.message()).into()
             }
-            Err(error) => error.to_string(),
-            Ok(Effect::Opened) => "已打开文件；保存后r重新加载".to_owned(),
-            Ok(_) => "配置已加载；当前工作模型保持不变".to_owned(),
+            Err(error) => error.message(),
+            Ok(Effect::Opened) => messages::panel_file_opened().into(),
+            Ok(_) => messages::panel_file_loaded().into(),
         };
         self.scroll = 0;
     }
@@ -91,17 +92,19 @@ impl Files {
             }
         }
     }
-    pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, view: &View) {
+    pub fn draw_localized(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        view: &View,
+        locale: &LocaleSnapshot,
+    ) {
         let area = super::modal::area(frame.area(), 94, 20);
-        let inner = super::modal::panel(
-            frame,
-            area,
-            if self.confirmation.is_some() {
-                "确认操作"
-            } else {
-                "配置文件"
-            },
-        );
+        let title = locale.format(&if self.confirmation.is_some() {
+            messages::panel_confirm()
+        } else {
+            messages::panel_files()
+        });
+        let inner = super::modal::panel(frame, area, &title);
         let footer_height = inner.height.min(2);
         let body = Rect::new(
             inner.x,
@@ -111,25 +114,17 @@ impl Files {
         );
         self.area = body;
         let text = match &self.confirmation {
-            Some(Confirmation::Restore) => {
-                "确认恢复上一次有效备份？本次文件更改保留为备份/坏文件，当前模型实例不会自动变化。"
-                    .to_owned()
-            }
-            Some(Confirmation::Empty) => {
-                "确认新建空配置？会清空服务、模型、默认和工具设置；原文件有备份，坏文件另行保留。"
-                    .to_owned()
-            }
-            None => format!(
-                "{}\n\n唯一配置文件：\n{}\n\n{}\n{}\n\no打开系统编辑器（保存后r重载）\nr重新加载 · b恢复备份\nn明确新建空配置 · Esc返回\n↑↓/PgUp/PgDn滚动",
-                self.status,
-                view.path.display(),
-                super::model_management::configuration_details(view)
-                    .as_deref()
-                    .unwrap_or("文件结构已接受"),
+            Some(Confirmation::Restore) => locale.format(&messages::panel_file_restore_confirm()),
+            Some(Confirmation::Empty) => locale.format(&messages::panel_file_empty_confirm()),
+            None => locale.format(&messages::panel_file_body(
+                super::model_management::configuration_details_localized(view, locale)
+                    .unwrap_or_else(|| locale.format(&messages::panel_file_accepted())),
+                view.path.display().to_string(),
                 view.write_error
-                    .as_deref()
-                    .unwrap_or("应用可写；绑定仓库写入禁止")
-            ),
+                    .clone()
+                    .unwrap_or_else(|| messages::panel_file_writable().into()),
+                &self.status,
+            )),
         };
         let lines = super::wrap_conversation(&text, body.width);
         self.scroll = self.scroll.min(
@@ -145,9 +140,9 @@ impl Files {
             body,
         );
         let hint = if self.confirmation.is_some() {
-            "Enter确认 · Esc取消"
+            locale.format(&messages::panel_confirm_hint())
         } else {
-            "o打开 · r重载 · b恢复 · n新建 · Esc返回"
+            locale.format(&messages::panel_file_hint())
         };
         frame.render_widget(
             Paragraph::new(hint).style(Style::default().fg(theme::TEXT)),
@@ -167,10 +162,20 @@ mod tests {
         files.key(key(KeyCode::Char('b')));
         files.receive(&Err(ManagementError::Failure {
             kind: ManagementErrorKind::VersionConflict,
-            message: "配置版本变化".to_owned(),
+            message: "配置版本变化".into(),
         }));
-        assert!(files.status.contains("r重新加载"));
-        assert!(!files.status.contains("Ctrl+R"));
+        assert!(
+            LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&files.status)
+                .contains("r重新加载")
+        );
+        assert!(
+            !LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&files.status)
+                .contains("Ctrl+R")
+        );
         assert!(matches!(files.confirmation, Some(Confirmation::Restore)));
         files.key(key(KeyCode::Esc));
         assert!(matches!(

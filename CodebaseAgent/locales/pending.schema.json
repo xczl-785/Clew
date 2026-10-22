@@ -1,0 +1,71 @@
+{
+  "pending-stopped-unrecorded": {
+    "args": {},
+    "context": "Pending input delivery: stopped-unrecorded",
+    "max_columns": null
+  },
+  "pending-awaiting": {
+    "args": {},
+    "context": "Pending input delivery: awaiting",
+    "max_columns": null
+  },
+  "pending-rejected": {
+    "args": {},
+    "context": "Pending input delivery: rejected",
+    "max_columns": null
+  },
+  "pending-input": {
+    "args": {
+      "status": "text",
+      "content": "text",
+      "reason": "text"
+    },
+    "context": "Pending input delivery: input",
+    "max_columns": null
+  },
+  "pending-reason": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Pending input delivery: reason",
+    "max_columns": null
+  },
+  "pending-queued": {
+    "args": {
+      "index": "number",
+      "content": "text"
+    },
+    "context": "Pending input delivery: queued",
+    "max_columns": null
+  },
+  "pending-more": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Pending input delivery: more",
+    "max_columns": null
+  },
+  "pending-no-active-turn": {
+    "args": {},
+    "context": "Pending input delivery: no-active-turn",
+    "max_columns": null
+  },
+  "pending-turn-mismatch": {
+    "args": {
+      "expected": "number",
+      "actual": "number"
+    },
+    "context": "Pending input delivery: turn-mismatch",
+    "max_columns": null
+  },
+  "pending-not-steerable": {
+    "args": {},
+    "context": "Pending input delivery: not-steerable",
+    "max_columns": null
+  },
+  "pending-duplicate": {
+    "args": {},
+    "context": "Pending input delivery: duplicate",
+    "max_columns": null
+  }
+}

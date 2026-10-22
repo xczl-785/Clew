@@ -13,26 +13,32 @@ pub(crate) struct CapabilityView {
     pub available: bool,
     pub levels: Vec<String>,
     pub default_level: Option<String>,
-    pub source: String,
-    pub note: Option<String>,
+    pub source: codebase_agent::i18n::Text,
+    pub note: Option<codebase_agent::i18n::Text>,
 }
 impl CapabilityView {
-    pub fn summary(&self) -> String {
+    pub fn message(&self) -> codebase_agent::i18n::Message {
+        use codebase_agent::i18n::{Text, messages};
         if !self.available {
-            return format!("{} · 能力未知", self.source);
+            return messages::panel_capability_unavailable(&self.source);
         }
-        format!(
-            "{} · 可用档位：{} · 默认档：{}{}",
-            self.source,
-            if self.levels.is_empty() {
-                "无/未知".to_owned()
-            } else {
-                self.levels.join("/")
-            },
-            self.default_level.as_deref().unwrap_or("未声明"),
-            self.note
-                .as_ref()
-                .map_or(String::new(), |note| format!(" · {note}"))
+        let levels: Text = if self.levels.is_empty() {
+            messages::panel_levels_unknown().into()
+        } else {
+            self.levels.join("/").into()
+        };
+        let default: Text = self.default_level.as_ref().map_or_else(
+            || messages::panel_level_undeclared().into(),
+            |level| level.into(),
+        );
+        messages::panel_capability_summary(
+            default,
+            levels,
+            self.note.as_ref().map_or_else(
+                || Text::from(""),
+                |note| messages::management_note_suffix(note).into(),
+            ),
+            &self.source,
         )
     }
 }

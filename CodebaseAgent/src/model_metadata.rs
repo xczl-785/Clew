@@ -3,7 +3,9 @@ use crate::access_diagnostics::AccessContext;
 use crate::app_config::ServiceSettings;
 use crate::model_facts::CatalogModel;
 
+use crate::model_facts::EvidenceOrigin;
 pub(crate) use crate::model_facts::{Evidence, ModelMetadata, Support};
+use codebase_agent::i18n::{Text, messages};
 impl ModelMetadata {
     fn protocol(&self, protocol: &str) -> &Evidence {
         if protocol == "responses" {
@@ -36,30 +38,29 @@ impl ModelMetadata {
     }
     #[cfg(test)]
     pub fn refusal(&self) -> Option<String> {
-        self.refusal_for("chat_completions")
+        self.refusal_for("chat_completions").map(|text| {
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&text)
+        })
     }
-    pub fn refusal_for(&self, protocol: &str) -> Option<String> {
+    pub fn refusal_for(&self, protocol: &str) -> Option<Text> {
         [
-            (&self.text_input, "文本输入"),
-            (&self.text_output, "文本输出"),
-            (&self.tools, "函数工具"),
+            (&self.text_input, messages::catalog_feature_text_input()),
+            (&self.text_output, messages::catalog_feature_text_output()),
+            (&self.tools, messages::catalog_feature_tools()),
             (
                 self.protocol(protocol),
                 if protocol == "responses" {
-                    "Responses协议"
+                    messages::catalog_feature_responses()
                 } else {
-                    "Chat协议"
+                    messages::catalog_feature_chat()
                 },
             ),
         ]
         .into_iter()
         .find(|(field, _)| field.state == Support::Unsupported)
-        .map(|(field, name)| {
-            format!(
-                "模型不适用于当前文本Agent：不支持{name}（{}）",
-                field.source
-            )
-        })
+        .map(|(field, feature)| messages::catalog_refusal(feature, field.source_message()).into())
     }
 }
 
@@ -74,9 +75,10 @@ pub(crate) fn project(
         .unwrap_or_default();
     if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
         let source = "SIWC官方协议：Responses及functions命名空间；账号可用性以实际目录和请求为准";
-        result.responses = Evidence::new(Supported, source);
-        result.chat = Evidence::new(Unsupported, source);
-        result.tools = Evidence::new(Supported, source);
+        result.responses =
+            Evidence::new(Supported, source).with_origin(EvidenceOrigin::SiwcProtocol);
+        result.chat = Evidence::new(Unsupported, source).with_origin(EvidenceOrigin::SiwcProtocol);
+        result.tools = Evidence::new(Supported, source).with_origin(EvidenceOrigin::SiwcProtocol);
         if let Some(effort) = actual.and_then(|model| model.effort.as_ref()) {
             result.thinking = Evidence::new(
                 if effort.levels.iter().any(|level| level != "none") {
@@ -85,7 +87,8 @@ pub(crate) fn project(
                     Unsupported
                 },
                 "当前ChatGPT账号目录思考档位",
-            );
+            )
+            .with_origin(EvidenceOrigin::SiwcReasoning);
         }
         return result;
     }
@@ -185,7 +188,23 @@ pub(crate) fn project(
                 } else {
                     source.clone()
                 };
-                *field = Evidence::new(supported, field_source);
+                let reference_url = if protocol_field
+                    && states[0] == Support::Supported
+                    && states[1] == Support::Supported
+                    && matches!(
+                        context,
+                        AccessContext::MimoApi | AccessContext::MimoTokenPlan
+                    ) {
+                    "https://mimo.mi.com/docs/en-US/api/chat/openai-api"
+                } else {
+                    url
+                };
+                *field = Evidence::new(supported, field_source).with_origin(
+                    EvidenceOrigin::OfficialReference {
+                        url: reference_url.to_owned(),
+                        reviewed: "2026-10-13".to_owned(),
+                    },
+                );
             }
         }
     }
@@ -200,7 +219,11 @@ pub(crate) fn project(
                 Support::Supported
             },
             "当前端点目录/effort",
-        );
+        )
+        .with_origin(EvidenceOrigin::Catalog {
+            path: "/effort".to_owned(),
+            valid: true,
+        });
     }
     result
 }

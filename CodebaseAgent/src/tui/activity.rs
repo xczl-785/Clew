@@ -3,6 +3,7 @@ use super::{
     ConversationLine, ConversationPosition, MessagePresentation, ToolDetail, theme,
     wrap_conversation,
 };
+use codebase_agent::i18n::{LocaleSnapshot, Message, messages};
 use codebase_agent::{ToolOutcome, TraceEvent};
 use ratatui::{
     style::{Color, Modifier, Style},
@@ -30,15 +31,15 @@ pub(super) enum ToolStatus {
     Unknown,
 }
 impl ToolStatus {
-    fn label(self) -> &'static str {
+    fn label(self, locale: &LocaleSnapshot) -> String {
         match self {
-            Self::Queued => "等待执行",
-            Self::Running | Self::Success => "",
-            Self::Failure => "失败",
-            Self::Rejected => "未执行：被拒绝",
-            Self::Skipped => "未执行：已取消",
-            Self::Aborted => "已停止等待：结果未确认",
-            Self::Unknown => "结果未知",
+            Self::Queued => locale.format(&messages::tool_queued()),
+            Self::Running | Self::Success => String::new(),
+            Self::Failure => locale.format(&messages::tool_failure()),
+            Self::Rejected => locale.format(&messages::tool_rejected()),
+            Self::Skipped => locale.format(&messages::tool_skipped()),
+            Self::Aborted => locale.format(&messages::tool_aborted()),
+            Self::Unknown => locale.format(&messages::tool_unknown()),
         }
     }
     fn color(self) -> Color {
@@ -97,7 +98,7 @@ pub(super) enum ActivityNode {
         audit: bool,
     },
     Tool(ToolNode),
-    Checkpoint(String),
+    Checkpoint(codebase_agent::i18n::Text),
 }
 impl ActivityNode {
     fn stream_order(&self) -> Option<(&codebase_agent::ContentScope, u64)> {
@@ -303,6 +304,7 @@ impl ActivityGroup {
             self.expanded = outcome != GroupOutcome::Completed;
         }
     }
+    #[cfg(test)]
     pub fn lines(
         &self,
         entry: usize,
@@ -311,20 +313,43 @@ impl ActivityGroup {
         activity: Option<&RunActivity>,
         preview_active: bool,
     ) -> Vec<ConversationLine> {
+        self.lines_localized(
+            entry,
+            width,
+            tools,
+            activity,
+            preview_active,
+            &LocaleSnapshot::new("zh-Hans").unwrap(),
+        )
+    }
+    pub fn lines_localized(
+        &self,
+        entry: usize,
+        width: u16,
+        tools: &BTreeMap<(String, u64), ToolDetail>,
+        activity: Option<&RunActivity>,
+        preview_active: bool,
+        locale: &LocaleSnapshot,
+    ) -> Vec<ConversationLine> {
         let segment_empty = !self.nodes.iter().any(|node| node.segment == entry);
         if segment_empty && (self.outcome != GroupOutcome::Running || entry != self.segment) {
             return Vec::new();
         }
         let label = match self.outcome {
-            GroupOutcome::Running if preview_active => "正在生成回答",
-            GroupOutcome::Running => activity.map_or("准备处理", RunActivity::summary),
-            GroupOutcome::Completed => "已完成",
-            GroupOutcome::Failed => "本轮失败",
-            GroupOutcome::Cancelled => "已取消",
-            GroupOutcome::Interrupted => "已中断",
+            GroupOutcome::Running if preview_active => {
+                locale.format(&messages::activity_answering())
+            }
+            GroupOutcome::Running => activity.map_or_else(
+                || locale.format(&messages::activity_preparing()),
+                |activity| activity.summary(locale),
+            ),
+            GroupOutcome::Completed => locale.format(&messages::activity_completed()),
+            GroupOutcome::Failed => locale.format(&messages::activity_failed()),
+            GroupOutcome::Cancelled => locale.format(&messages::activity_cancelled()),
+            GroupOutcome::Interrupted => locale.format(&messages::activity_interrupted()),
         };
         if segment_empty {
-            return rows(entry, 0, 0, label, width, theme::MUTED);
+            return rows(entry, 0, 0, &label, width, theme::MUTED);
         }
         let count = self
             .nodes
@@ -336,22 +361,25 @@ impl ActivityGroup {
             .nodes
             .iter()
             .any(|n| n.segment == entry && matches!(&n.content, ActivityNode::Checkpoint(_)));
-        let title = format!(
-            "{} 工作过程 · {} 次工具调用{}{}{}",
+        let title = locale.format(&messages::activity_group_title(
             if self.expanded { "▾" } else { "▸" },
-            count,
+            if checkpoint {
+                locale.format(&messages::activity_checkpoint_suffix())
+            } else {
+                String::new()
+            },
+            count as u64,
+            if issues {
+                locale.format(&messages::activity_issues_suffix())
+            } else {
+                String::new()
+            },
             if self.expanded && self.outcome == GroupOutcome::Running {
                 String::new()
             } else {
                 format!(" · {label}")
             },
-            if issues { " · 含异常调用" } else { "" },
-            if checkpoint {
-                " · 含上下文边界"
-            } else {
-                ""
-            }
-        );
+        ));
         let mut lines = rows(
             entry,
             0,
@@ -386,7 +414,7 @@ impl ActivityGroup {
                             entry,
                             part,
                             0,
-                            "  未确认的过程内容",
+                            &locale.format(&messages::activity_unconfirmed()),
                             width,
                             theme::MUTED,
                         ));
@@ -397,6 +425,7 @@ impl ActivityGroup {
                         let mut spans = vec![Span::raw("  ")];
                         spans.extend(line.spans);
                         lines.push(ConversationLine {
+                            is_header: false,
                             text: spans.iter().map(|span| span.content.as_ref()).collect(),
                             spans,
                             position: ConversationPosition {
@@ -409,13 +438,25 @@ impl ActivityGroup {
                         });
                     }
                 }
-                ActivityNode::Checkpoint(text) => {
-                    lines.extend(rows(entry, part, 0, text, width, theme::MUTED))
-                }
+                ActivityNode::Checkpoint(text) => lines.extend(rows(
+                    entry,
+                    part,
+                    0,
+                    &locale.text(text),
+                    width,
+                    theme::MUTED,
+                )),
                 ActivityNode::Tool(tool) => {
                     let detail = tools.get(&(self.session_id.clone(), tool.call_id));
-                    let (name, argument) =
-                        detail.map_or_else(|| (format!("调用 #{}", tool.call_id), None), describe);
+                    let (name, argument) = detail.map_or_else(
+                        || {
+                            (
+                                locale.format(&messages::tool_call_fallback(tool.call_id)),
+                                None,
+                            )
+                        },
+                        |detail| describe(detail, locale),
+                    );
                     let mut spans = vec![
                         Span::styled(
                             format!("  {} ", if tool.expanded { "▾" } else { "▸" }),
@@ -442,9 +483,9 @@ impl ActivityGroup {
                             Style::default().fg(theme::MUTED),
                         ));
                     }
-                    if !tool.status.label().is_empty() {
+                    if !tool.status.label(locale).is_empty() {
                         spans.push(Span::styled(
-                            format!(" · {}", tool.status.label()),
+                            format!(" · {}", tool.status.label(locale)),
                             Style::default().fg(tool.status.color()),
                         ));
                     }
@@ -452,11 +493,16 @@ impl ActivityGroup {
                     if tool.expanded
                         && let Some(detail) = detail
                     {
-                        let content = format!(
-                            "参数：{}\n结果：{}",
-                            detail.arguments.as_deref().unwrap_or("未记录"),
-                            detail.output.as_deref().unwrap_or("尚无结果")
-                        );
+                        let content = locale.format(&messages::tool_details(
+                            detail
+                                .arguments
+                                .clone()
+                                .unwrap_or_else(|| locale.format(&messages::tool_not_recorded())),
+                            detail
+                                .output
+                                .clone()
+                                .unwrap_or_else(|| locale.format(&messages::tool_no_result())),
+                        ));
                         lines.extend(rows(entry, part, 1, &content, width, theme::TEXT));
                     }
                 }
@@ -472,7 +518,7 @@ impl ActivityGroup {
                 entry,
                 self.next_node_id + 1,
                 0,
-                activity.summary(),
+                &activity.summary(locale),
                 width,
                 theme::MUTED,
             ));
@@ -480,14 +526,14 @@ impl ActivityGroup {
         lines
     }
 }
-fn describe(detail: &ToolDetail) -> (String, Option<String>) {
+fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<String>) {
     let name = match detail.tool_name.as_str() {
-        "read_file" => "读取文件",
-        "search_text" => "搜索文本",
-        "list_files" => "列出文件",
-        "find_files" => "查找文件",
-        "repository_info" => "仓库信息",
-        name => name,
+        "read_file" => locale.format(&messages::tool_read_file()),
+        "search_text" => locale.format(&messages::tool_search_text()),
+        "list_files" => locale.format(&messages::tool_list_files()),
+        "find_files" => locale.format(&messages::tool_find_files()),
+        "repository_info" => locale.format(&messages::tool_repository_info()),
+        name => name.to_owned(),
     };
     let argument = detail
         .arguments
@@ -568,6 +614,7 @@ fn styled_rows(
                 span_start = span_end;
             }
             result.push(ConversationLine {
+                is_header: false,
                 text: wrapped.clone(),
                 position: ConversationPosition {
                     entry,
@@ -658,7 +705,7 @@ impl ActivityGroup {
 pub(super) enum RunPhase {
     #[default]
     Idle,
-    Processing(&'static str),
+    Processing(Message),
     Request {
         compaction: bool,
         attempt: u8,
@@ -695,28 +742,30 @@ impl RunActivity {
                 }
             )
     }
-    pub(super) fn summary(&self) -> &'static str {
+    pub(super) fn summary(&self, locale: &LocaleSnapshot) -> String {
         if self.cancellation_requested && !self.terminal() {
-            return "取消中";
+            return locale.format(&messages::activity_cancelling());
         }
         match &self.phase {
-            RunPhase::Idle => "就绪",
-            RunPhase::Processing(text) => text,
+            RunPhase::Idle => locale.format(&messages::activity_ready()),
+            RunPhase::Processing(text) => locale.format(text),
             RunPhase::Request {
                 compaction: true, ..
-            } => "正在整理上下文",
+            } => locale.format(&messages::activity_compacting()),
             RunPhase::Request {
                 compaction: false, ..
-            } => "正在思考中",
+            } => locale.format(&messages::activity_thinking()),
             RunPhase::Retry {
                 compaction: true, ..
-            } => "整理上下文：等待重试",
-            RunPhase::Retry { .. } => "等待重试",
-            RunPhase::Tools if self.executing.is_empty() => "正在处理结果",
-            RunPhase::Tools => "工具执行中",
-            RunPhase::Completed => "已完成",
-            RunPhase::Cancelled => "已取消",
-            RunPhase::Failed => "本轮失败",
+            } => locale.format(&messages::activity_compact_retry()),
+            RunPhase::Retry { .. } => locale.format(&messages::activity_retry()),
+            RunPhase::Tools if self.executing.is_empty() => {
+                locale.format(&messages::activity_results())
+            }
+            RunPhase::Tools => locale.format(&messages::activity_tools()),
+            RunPhase::Completed => locale.format(&messages::activity_completed()),
+            RunPhase::Cancelled => locale.format(&messages::activity_cancelled()),
+            RunPhase::Failed => locale.format(&messages::activity_failed()),
         }
     }
 
@@ -738,7 +787,9 @@ impl RunActivity {
             return;
         }
         match event {
-            TraceEvent::TurnStarted => self.phase = RunPhase::Processing("运行中"),
+            TraceEvent::TurnStarted => {
+                self.phase = RunPhase::Processing(messages::activity_running())
+            }
             TraceEvent::ModelRequested { .. } => {
                 self.phase = RunPhase::Request {
                     compaction: false,
@@ -795,10 +846,18 @@ impl RunActivity {
             | TraceEvent::ToolRejected { call_id } => {
                 self.executing.remove(&call_id.value());
             }
-            TraceEvent::ModelReturnedFinalAnswer => self.phase = RunPhase::Processing("提交回答中"),
-            TraceEvent::CompactionSucceeded { .. } => self.phase = RunPhase::Processing("压缩完成"),
-            TraceEvent::CompactionFailed { .. } => self.phase = RunPhase::Processing("压缩失败"),
-            TraceEvent::ModelFailed { .. } => self.phase = RunPhase::Processing("请求失败"),
+            TraceEvent::ModelReturnedFinalAnswer => {
+                self.phase = RunPhase::Processing(messages::activity_committing())
+            }
+            TraceEvent::CompactionSucceeded { .. } => {
+                self.phase = RunPhase::Processing(messages::activity_compact_completed())
+            }
+            TraceEvent::CompactionFailed { .. } => {
+                self.phase = RunPhase::Processing(messages::activity_compact_failed())
+            }
+            TraceEvent::ModelFailed { .. } => {
+                self.phase = RunPhase::Processing(messages::activity_request_failed())
+            }
             TraceEvent::TurnCompleted => self.finish(RunPhase::Completed),
             TraceEvent::TurnCancelled => self.finish(RunPhase::Cancelled),
             TraceEvent::TurnFailed { .. } => self.finish(RunPhase::Failed),
@@ -806,42 +865,45 @@ impl RunActivity {
         }
     }
 
-    pub(super) fn label(&self) -> String {
+    pub(super) fn label(&self, locale: &LocaleSnapshot) -> String {
         if self.cancellation_requested && !self.terminal() {
-            return "取消中 · 等待本轮收尾".to_owned();
+            return locale.format(&messages::activity_cancelling_detail());
         }
         match &self.phase {
-            RunPhase::Idle => "就绪".to_owned(),
-            RunPhase::Processing(text) => (*text).to_owned(),
+            RunPhase::Idle => locale.format(&messages::activity_ready()),
+            RunPhase::Processing(text) => locale.format(text),
             RunPhase::Request {
                 compaction,
                 attempt,
                 waiting,
-            } => format!(
-                "{} · 第{attempt}次",
+            } => locale.format(&messages::activity_request_detail(
+                *attempt as u64,
                 match (*compaction, *waiting) {
-                    (true, true) => "压缩等待",
-                    (true, false) => "压缩中",
-                    (false, true) => "等待模型",
-                    (false, false) => "请求模型",
-                }
-            ),
+                    (true, true) => locale.format(&messages::activity_compact_wait()),
+                    (true, false) => locale.format(&messages::activity_compact_active()),
+                    (false, true) => locale.format(&messages::activity_model_wait()),
+                    (false, false) => locale.format(&messages::activity_model_request()),
+                },
+            )),
             RunPhase::Retry {
                 compaction,
                 attempt,
                 delay_millis,
-            } => format!(
-                "{} · 第{attempt}次 · 退避{delay_millis}ms",
+            } => locale.format(&messages::activity_retry_detail(
+                *attempt as u64,
+                *delay_millis,
                 if *compaction {
-                    "压缩重试等待"
+                    locale.format(&messages::activity_compact_retry_wait())
                 } else {
-                    "重试等待"
-                }
-            ),
-            RunPhase::Tools => format!("工具执行中 {}", self.executing.len()),
-            RunPhase::Completed => "已完成".to_owned(),
-            RunPhase::Cancelled => "已取消".to_owned(),
-            RunPhase::Failed => "本轮失败".to_owned(),
+                    locale.format(&messages::activity_retry_wait())
+                },
+            )),
+            RunPhase::Tools => {
+                locale.format(&messages::activity_tools_detail(self.executing.len() as u64))
+            }
+            RunPhase::Completed => locale.format(&messages::activity_completed()),
+            RunPhase::Cancelled => locale.format(&messages::activity_cancelled()),
+            RunPhase::Failed => locale.format(&messages::activity_failed()),
         }
     }
 }
@@ -963,8 +1025,14 @@ mod tests {
                 assert_eq!(before.style, after.style);
             }
         }
-        assert_eq!(ToolStatus::Skipped.label(), "未执行：已取消");
-        assert_eq!(ToolStatus::Unknown.label(), "结果未知");
+        assert_eq!(
+            ToolStatus::Skipped.label(&LocaleSnapshot::new("zh-Hans").unwrap()),
+            "未执行：已取消"
+        );
+        assert_eq!(
+            ToolStatus::Unknown.label(&LocaleSnapshot::new("zh-Hans").unwrap()),
+            "结果未知"
+        );
     }
     #[test]
     fn automatic_close_respects_manual_choice_and_reading() {

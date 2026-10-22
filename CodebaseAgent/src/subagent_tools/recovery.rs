@@ -115,7 +115,13 @@ impl SubagentSession {
         let model = settings
             .resolve_model_with_reasoning(&saved.profile_name, &saved.reasoning)
             .map(|model| model.with_accounts_root(accounts_root))
-            .and_then(ModelSnapshot::prepare)
+            .and_then(|model| {
+                ModelSnapshot::prepare(model).map_err(|text| {
+                    codebase_agent::i18n::LocaleSnapshot::new("en")
+                        .unwrap()
+                        .text(&text)
+                })
+            })
             .map_err(|_| failed("SubagentModelUnavailable"))?;
         if model.saved_identity() != saved {
             return Err(failed("SubagentModelChanged"));

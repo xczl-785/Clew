@@ -1,5 +1,6 @@
 //! Display-only messages. Source text is never substituted into model History.
 use super::{MessagePresentation, ToolDetail, activity::ActivityGroup};
+use codebase_agent::i18n::Text;
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::ops::Index;
@@ -26,6 +27,8 @@ pub(super) struct DisplayMessage {
     pub id: usize,
     pub revision: u64,
     pub source: String,
+    /// Product text is resolved only when projecting the selected language.
+    pub product: Option<Text>,
     pub presentation: MessagePresentation,
     pub body_start: usize,
     pub delivery: DeliveryState,
@@ -42,7 +45,8 @@ pub(super) struct Conversation {
 }
 
 impl Conversation {
-    /// Legacy labels are adapted once on insertion, never interpreted by the renderer.
+    /// Older test fixtures adapt role labels at insertion; production uses typed entries.
+    #[cfg(test)]
     pub fn push(&mut self, source: String) {
         let label = source.split('\n').next().unwrap_or("");
         let presentation = if label.starts_with("You") {
@@ -97,6 +101,7 @@ impl Conversation {
             id,
             revision: 0,
             source,
+            product: None,
             presentation,
             body_start,
             delivery,
@@ -123,15 +128,20 @@ impl Conversation {
         true
     }
 
+    pub fn push_product(
+        &mut self,
+        presentation: MessagePresentation,
+        product: impl Into<Text>,
+    ) -> usize {
+        let id = self.insert(String::new(), presentation, 0, DeliveryState::Delivered);
+        self.messages.last_mut().unwrap().product = Some(product.into());
+        id
+    }
+
     pub fn set_submission_delivery(&mut self, id: usize, delivery: DeliveryState) {
-        if let Some(message) = self.messages.iter_mut().find(|message| message.id == id) {
-            let label = match delivery {
-                DeliveryState::Submitting => "You (提交中)",
-                DeliveryState::SubmissionFailed => "You (未交付 · 空闲时 Ctrl+U 取回)",
-                _ => "You",
-            };
-            message.source = format!("{label}\n{}", &message.source[message.body_start..]);
-            message.body_start = label.len() + 1;
+        if let Some(message) = self.messages.iter_mut().find(|message| message.id == id)
+            && message.delivery != delivery
+        {
             message.delivery = delivery;
             message.revision += 1;
         }
@@ -236,12 +246,14 @@ impl Conversation {
     }
 }
 
+#[cfg(test)]
 impl From<Vec<String>> for Conversation {
     fn from(sources: Vec<String>) -> Self {
         sources.into_iter().collect()
     }
 }
 
+#[cfg(test)]
 impl FromIterator<String> for Conversation {
     fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
         let mut conversation = Self::default();

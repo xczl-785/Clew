@@ -22,10 +22,13 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         state.body_area = Rect::default();
         state.update_regions();
         state.scroll_drag = None;
-        frame.render_widget(Paragraph::new("Resize terminal (min 12 x 9)"), frame.area());
+        frame.render_widget(
+            Paragraph::new(state.locale.format(&messages::render_terminal_small())),
+            frame.area(),
+        );
         if let Some(management) = state.management.as_mut() {
             modal::dim(frame);
-            management.draw(frame);
+            management.draw_localized(frame, &state.locale);
         }
         return;
     }
@@ -51,9 +54,10 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         .min(4)
         .min(frame.area().height.saturating_sub(8) as usize) as u16;
     let dock_width = frame.area().width;
-    let model_width = compact_model_label(
+    let model_width = compact_model_label_localized(
         state.model_presentation.as_ref(),
         dock_width.saturating_sub(4),
+        &state.locale,
     )
     .width() as u16;
     // Share the bottom row only when both columns remain readable. The model
@@ -107,16 +111,20 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     draw_help(frame, sections[4], state);
     if let Some(management) = state.management.as_mut() {
         modal::dim(frame);
-        management.draw(frame);
+        management.draw_localized(frame, &state.locale);
     } else if state.models.is_some() {
         draw_models(frame, state);
     } else if state.sessions.is_some() {
-        session_picker::draw(
+        session_picker::draw_localized(
             frame,
             state.sessions.as_mut().expect("session popup is open"),
+            &state.locale,
         );
     } else {
         draw_slash_suggestions(frame, sections[3], state);
+    }
+    if state.app_settings.is_some() {
+        settings_panel::draw(frame, state);
     }
 }
 
@@ -133,7 +141,7 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
     );
     frame.render_widget(Clear, area);
     let block = Block::default()
-        .title("模型配置 · ↑↓选择 Enter确认 Esc返回")
+        .title(state.locale.format(&messages::render_models_title()))
         .borders(Borders::ALL)
         .style(Style::default().fg(theme::TEXT).bg(theme::PANEL));
     let inner = block.inner(area);
@@ -159,9 +167,9 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
                 if item.current { "●" } else { " " },
                 item.profile_name,
                 if item.unavailable_reason.is_some() {
-                    " · 不可用"
+                    state.locale.format(&messages::render_model_unavailable())
                 } else {
-                    ""
+                    String::new()
                 }
             ))
         })
@@ -182,19 +190,24 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
                     .replace(" / ", "\n")
                     .replace(" · ", "\n"),
                 item.unavailable_reason
-                    .as_deref()
-                    .unwrap_or(if item.current {
-                        "当前模型；确认不会创建新会话"
+                    .as_ref()
+                    .map(|text| state.locale.text(text))
+                    .unwrap_or_else(|| if item.current {
+                        state.locale.format(&messages::render_model_current())
                     } else {
-                        "切换后保留历史与草稿"
+                        state.locale.format(&messages::render_model_switch())
                     })
             )
         })
-        .unwrap_or_else(|| "未配置模型".to_owned());
-    let detail = popup
-        .error
-        .as_ref()
-        .map_or(detail.clone(), |error| format!("{error}\n\n{detail}"));
+        .unwrap_or_else(|| {
+            state
+                .locale
+                .format(&messages::render_models_empty())
+                .to_owned()
+        });
+    let detail = popup.error.as_ref().map_or(detail.clone(), |error| {
+        format!("{}\n\n{detail}", state.locale.text(error))
+    });
     let detail_lines = wrap_conversation(&detail, rows[1].width);
     popup.detail_max_scroll = detail_lines
         .len()
@@ -209,9 +222,9 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
     );
     frame.render_widget(
         Paragraph::new(if rows[2].width < 30 {
-            "↑↓ Enter Esc · PgDn"
+            "↑↓ Enter Esc · PgDn".to_owned()
         } else {
-            "↑↓ 选择 · Enter 确认 · Esc 返回 · PgUp/PgDn 阅读详情"
+            state.locale.format(&messages::render_models_help())
         })
         .style(Style::default().fg(theme::MUTED)),
         rows[2],
@@ -252,7 +265,7 @@ pub(super) fn draw_slash_suggestions(
                     Span::styled(format!("{:<12}", command.name), name_style),
                     Span::styled(
                         truncate_columns(
-                            &command.description_for(&state.input.text),
+                            &command.description_localized(&state.input.text, &state.locale),
                             available.saturating_sub(12),
                         ),
                         description_style,
@@ -262,7 +275,10 @@ pub(super) fn draw_slash_suggestions(
                 vec![
                     Line::styled(truncate_columns(command.name, available), name_style),
                     Line::styled(
-                        truncate_columns(&command.description_for(&state.input.text), available),
+                        truncate_columns(
+                            &command.description_localized(&state.input.text, &state.locale),
+                            available,
+                        ),
                         description_style,
                     ),
                 ]
@@ -284,7 +300,7 @@ pub(super) fn draw_slash_suggestions(
                     .borders(Borders::ALL)
                     .border_style(Style::default().fg(theme::LINE))
                     .title_style(Style::default().fg(theme::ACCENT))
-                    .title(" 命令 "),
+                    .title(state.locale.format(&messages::render_commands_title())),
             )
             .highlight_symbol("> ")
             .highlight_style(
@@ -373,11 +389,13 @@ pub(super) fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mu
         columns[1],
     );
     let mode = match state.observation_mode {
-        ObservationMode::Auto => "自动",
-        ObservationMode::Hidden => "隐藏",
-        ObservationMode::Open => "打开",
+        ObservationMode::Auto => state.locale.format(&messages::render_observation_auto()),
+        ObservationMode::Hidden => state.locale.format(&messages::render_observation_hidden()),
+        ObservationMode::Open => state.locale.format(&messages::render_observation_open()),
     };
-    let controls = format!("[观察:{mode} F2]");
+    let controls = state
+        .locale
+        .format(&messages::render_observation_control(mode));
     let controls_width = controls.width() as u16;
     let control_space = controls_width + 9;
     let brand_width = columns[0].width.saturating_sub(2);
@@ -409,7 +427,8 @@ pub(super) fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mu
             state.observation_toggle,
         );
         frame.render_widget(
-            Paragraph::new("[自动]").style(Style::default().fg(theme::MUTED)),
+            Paragraph::new(state.locale.format(&messages::render_observation_reset()))
+                .style(Style::default().fg(theme::MUTED)),
             state.observation_auto,
         );
     } else if columns[2].width >= 5 {
@@ -423,25 +442,36 @@ pub(super) fn draw_header(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mu
 
 pub(super) fn metadata_text(state: &TuiState) -> String {
     let identity = if state.thread_id == "new" && state.session_id == "not-started" {
-        "New conversation (not created yet)".to_owned()
+        state
+            .locale
+            .format(&messages::render_new_conversation())
+            .to_owned()
     } else {
-        format!("Thread: {}\nSession: {}", state.thread_id, state.session_id)
+        state.locale.format(&messages::render_identity(
+            &state.session_id,
+            &state.thread_id,
+        ))
     };
-    let context = state
-        .context_gauge
-        .map_or_else(|| "Context: not measured".to_owned(), format_context_gauge);
-    let guidance = context_guidance(state.context_gauge).unwrap_or("");
-    format!(
-        "运行状态: {}\n输入反馈: {}\nRepository: {}\nModel: {}\n配置状态: {}\n{identity}\n{context}\n{guidance}\n执行中：已开始且尚未结束的工具调用。",
-        state.activity.label(),
-        composer_feedback_text(state).unwrap_or_else(|| "无".to_owned()),
-        state.repository_root,
-        state.model_identity,
+    let context = state.context_gauge.map_or_else(
+        || state.locale.format(&messages::render_context_unmeasured()),
+        |gauge| format_context_gauge_localized(gauge, &state.locale),
+    );
+    let guidance =
+        context_guidance_localized(state.context_gauge, &state.locale).unwrap_or_default();
+    state.locale.format(&messages::render_metadata(
+        state.activity.label(&state.locale),
         state
             .configuration_details
-            .as_deref()
-            .unwrap_or("当前快照有效")
-    )
+            .clone()
+            .unwrap_or_else(|| messages::render_configuration_valid().into()),
+        context,
+        composer_feedback_text(state)
+            .unwrap_or_else(|| state.locale.format(&messages::render_feedback_none())),
+        guidance,
+        identity,
+        &state.model_identity,
+        &state.repository_root,
+    ))
 }
 
 pub(super) fn context_summary(state: &TuiState, width: u16) -> String {
@@ -450,26 +480,38 @@ pub(super) fn context_summary(state: &TuiState, width: u16) -> String {
         .map(|gauge| {
             let percentage =
                 100.0 * gauge.tokens as f64 / gauge.input_capacity_tokens.max(1) as f64;
-            let values = format!(
-                "Context {} / {} | {percentage:.1}%",
+            let values = state.locale.format(&messages::render_context_values(
+                format_tokens(gauge.input_capacity_tokens),
+                format!("{percentage:.1}"),
                 format_tokens(gauge.tokens),
-                format_tokens(gauge.input_capacity_tokens)
-            );
+            ));
             let phase = match gauge.phase {
                 ContextGaugePhase::Normal => {
                     return [
                         values,
-                        format!("Context {percentage:.1}%"),
+                        state
+                            .locale
+                            .format(&messages::render_context_percent(format!(
+                                "{percentage:.1}"
+                            ))),
                         format!("{percentage:.1}%"),
                     ]
                     .into_iter()
                     .find(|text| text.width() <= usize::from(width))
                     .unwrap_or_else(|| format!("{percentage:.0}%"));
                 }
-                ContextGaugePhase::Approaching => "接近阈值",
-                ContextGaugePhase::AtThreshold => "达到阈值",
-                ContextGaugePhase::Compacting => "压缩中",
-                ContextGaugePhase::CompactionFailed => "压缩失败",
+                ContextGaugePhase::Approaching => {
+                    state.locale.format(&messages::render_context_approaching())
+                }
+                ContextGaugePhase::AtThreshold => {
+                    state.locale.format(&messages::render_context_threshold())
+                }
+                ContextGaugePhase::Compacting => {
+                    state.locale.format(&messages::render_context_compacting())
+                }
+                ContextGaugePhase::CompactionFailed => {
+                    state.locale.format(&messages::render_context_failed())
+                }
             };
             [
                 format!("{phase} | {values}"),
@@ -481,26 +523,38 @@ pub(super) fn context_summary(state: &TuiState, width: u16) -> String {
             .find(|text| text.width() <= usize::from(width))
             .unwrap_or_else(|| phase.to_owned())
         })
-        .unwrap_or_else(|| "Context: 未测量".to_owned())
+        .unwrap_or_else(|| {
+            state
+                .locale
+                .format(&messages::render_context_unmeasured())
+                .to_owned()
+        })
 }
 
-pub(super) fn compact_model_label(
+pub(super) fn compact_model_label_localized(
     presentation: Option<&crate::app_config::ModelPresentation>,
     width: u16,
+    locale: &LocaleSnapshot,
 ) -> String {
     if width == 0 {
         return String::new();
     }
     let Some(model) = presentation else {
-        return truncate_columns("未选模型", width);
+        return truncate_columns(&locale.format(&messages::render_model_none()), width);
     };
     let policy = match &model.reasoning {
-        codebase_agent::ReasoningPolicy::Off => "思考关".to_owned(),
-        codebase_agent::ReasoningPolicy::ServiceDefault => "思考默认".to_owned(),
-        codebase_agent::ReasoningPolicy::Enabled { effort: None } => "思考开".to_owned(),
+        codebase_agent::ReasoningPolicy::Off => {
+            locale.format(&messages::render_reasoning_off()).to_owned()
+        }
+        codebase_agent::ReasoningPolicy::ServiceDefault => locale
+            .format(&messages::render_reasoning_default())
+            .to_owned(),
+        codebase_agent::ReasoningPolicy::Enabled { effort: None } => {
+            locale.format(&messages::render_reasoning_on()).to_owned()
+        }
         codebase_agent::ReasoningPolicy::Enabled {
             effort: Some(effort),
-        } => format!("思考{effort}"),
+        } => locale.format(&messages::render_reasoning_effort(effort.to_string())),
     };
     if usize::from(width) <= policy.width() + 3 {
         return truncate_columns(&policy, width);
@@ -514,7 +568,7 @@ pub(super) fn compact_model_label(
 pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let available = area.width.saturating_sub(4);
     if let Some(notice) = state.model_access_notice {
-        let text = notice.label(available);
+        let text = notice.label_localized(available, &state.locale);
         frame.render_widget(
             Paragraph::new(text)
                 .alignment(Alignment::Right)
@@ -522,7 +576,8 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
             Rect::new(area.x + 2, area.y, available, 1),
         );
     }
-    let model = compact_model_label(state.model_presentation.as_ref(), available);
+    let model =
+        compact_model_label_localized(state.model_presentation.as_ref(), available, &state.locale);
     let width = (model.width() as u16).min(available);
     frame.render_widget(
         Paragraph::new(model).style(Style::default().fg(theme::MUTED)),
@@ -535,28 +590,45 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
     );
 }
 
-pub(super) fn context_guidance(gauge: Option<ContextGauge>) -> Option<&'static str> {
+pub(super) fn context_guidance_localized(
+    gauge: Option<ContextGauge>,
+    locale: &LocaleSnapshot,
+) -> Option<String> {
     matches!(
         gauge.map(|value| value.phase),
         Some(ContextGaugePhase::Approaching | ContextGaugePhase::AtThreshold)
     )
-    .then_some("auto-compaction will run at threshold; /new starts empty")
+    .then(|| locale.format(&messages::render_context_guidance()))
 }
 
-pub(super) fn format_context_gauge(gauge: ContextGauge) -> String {
+pub(super) fn format_context_gauge_localized(
+    gauge: ContextGauge,
+    locale: &LocaleSnapshot,
+) -> String {
     let percentage = if gauge.input_capacity_tokens == 0 {
         0.0
     } else {
         gauge.tokens as f64 * 100.0 / gauge.input_capacity_tokens as f64
     };
-    format!(
-        "Context {} / {} input · {percentage:.1}% · compact at {} · {:?} · {:?}",
-        format_tokens(gauge.tokens),
+    let phase = match gauge.phase {
+        ContextGaugePhase::Normal => messages::render_context_normal(),
+        ContextGaugePhase::Approaching => messages::render_context_approaching(),
+        ContextGaugePhase::AtThreshold => messages::render_context_threshold(),
+        ContextGaugePhase::Compacting => messages::render_context_compacting(),
+        ContextGaugePhase::CompactionFailed => messages::render_context_failed(),
+    };
+    let source = match gauge.source {
+        ContextTokenSource::Estimated => messages::render_context_estimated(),
+        ContextTokenSource::Hybrid => messages::render_context_hybrid(),
+    };
+    locale.format(&messages::render_context_gauge(
         format_tokens(gauge.input_capacity_tokens),
+        format!("{percentage:.1}"),
+        phase,
+        source,
         format_tokens(gauge.threshold_tokens),
-        gauge.source,
-        gauge.phase,
-    )
+        format_tokens(gauge.tokens),
+    ))
 }
 
 pub(super) fn format_tokens(tokens: u64) -> String {
@@ -577,6 +649,7 @@ pub(super) fn conversation_lines(entries: &[String], width: u16) -> Vec<Conversa
         lines.extend(message_lines(message, width));
         if message.id + 1 < entries.len() {
             lines.push(ConversationLine {
+                is_header: false,
                 text: String::new(),
                 spans: Vec::new(),
                 position: ConversationPosition {
@@ -592,51 +665,77 @@ pub(super) fn conversation_lines(entries: &[String], width: u16) -> Vec<Conversa
     lines
 }
 
+#[cfg(test)]
 pub(super) fn message_lines(message: &DisplayMessage, width: u16) -> Vec<ConversationLine> {
+    message_lines_localized(message, width, &LocaleSnapshot::new("zh-Hans").unwrap())
+}
+
+/// Project a message without rewriting its source or changing model-content byte anchors.
+pub(super) fn message_lines_localized(
+    message: &DisplayMessage,
+    width: u16,
+    locale: &LocaleSnapshot,
+) -> Vec<ConversationLine> {
     let mut lines = Vec::new();
-    let entry = message.id;
-    let text = &message.source;
     let presentation = message.presentation;
-    if matches!(message.format, ContentFormat::Markdown)
-        && text[..message.body_start].ends_with('\n')
-    {
-        let label = text[..message.body_start].trim_end_matches('\n');
-        let displayed_label = match message.delivery {
-            DeliveryState::Preview => format!("{label} (生成中 · 未交付)"),
-            DeliveryState::Audit if !label.contains("not delivered") => format!("{label} (未交付)"),
-            _ => label.to_owned(),
+    let inset = matches!(
+        presentation,
+        MessagePresentation::User | MessagePresentation::Error
+    );
+    let plain_width = if inset {
+        width.saturating_sub(2).max(1)
+    } else {
+        width
+    };
+    let role = match presentation {
+        MessagePresentation::User => Some(messages::role_user()),
+        MessagePresentation::Agent => Some(messages::role_agent()),
+        MessagePresentation::Error => Some(messages::role_error()),
+        MessagePresentation::System => Some(messages::role_system()),
+        _ => None,
+    };
+    let has_role = role.is_some();
+    if let Some(role) = role {
+        let role = locale.format(&role);
+        let role = if matches!(presentation, MessagePresentation::Agent) {
+            format!("◇ {role}")
+        } else {
+            role
         };
-        let mut label_message = DisplayMessage {
-            elapsed_ms: None,
-            activity: None,
-            id: entry,
-            revision: message.revision,
-            source: displayed_label,
-            presentation,
-            body_start: label.len(),
-            delivery: message.delivery,
-            format: ContentFormat::Plain,
+        let label = match message.delivery {
+            DeliveryState::Submitting => locale.format(&messages::render_role_submitting(role)),
+            DeliveryState::SubmissionFailed => {
+                locale.format(&messages::render_role_submission_failed(role))
+            }
+            DeliveryState::Audit => locale.format(&messages::render_role_audit(role)),
+            DeliveryState::Preview => locale.format(&messages::render_role_preview(role)),
+            DeliveryState::Delivered => role,
         };
-        label_message.presentation = MessagePresentation::Plain;
-        let mut label_lines = message_lines(&label_message, width);
-        for line in &mut label_lines {
-            line.presentation = presentation;
-            line.position.byte = line.position.byte.min(label.len());
+        let header_start = lines.len();
+        append_plain(&mut lines, &label, plain_width, message, 0, false);
+        for line in &mut lines[header_start..] {
+            line.is_header = true;
         }
-        lines.extend(label_lines);
         lines.push(ConversationLine {
+            is_header: false,
             text: String::new(),
             spans: Vec::new(),
             position: ConversationPosition {
                 part: 0,
                 field: 0,
-                entry,
-                byte: label.len(),
+                entry: message.id,
+                byte: message.body_start.saturating_sub(1),
             },
             presentation,
         });
-        for line in markdown::render(&text[message.body_start..], width) {
+    }
+    let product = message.product.as_ref().map(|text| locale.text(text));
+    let body_start = if has_role { message.body_start } else { 0 };
+    let body = product.as_deref().unwrap_or(&message.source[body_start..]);
+    if matches!(message.format, ContentFormat::Markdown) && product.is_none() {
+        for line in markdown::render(body, width) {
             lines.push(ConversationLine {
+                is_header: false,
                 text: line
                     .spans
                     .iter()
@@ -645,84 +744,71 @@ pub(super) fn message_lines(message: &DisplayMessage, width: u16) -> Vec<Convers
                 position: ConversationPosition {
                     part: 0,
                     field: 0,
-                    entry,
-                    byte: message.body_start + line.byte,
+                    entry: message.id,
+                    byte: body_start + line.byte,
                 },
                 presentation,
                 spans: line.spans,
             });
         }
-        if let Some(elapsed_ms) = message.elapsed_ms {
-            elapsed::append_footer(&mut lines, message, width, elapsed_ms);
-        }
-        return lines;
-    }
-    let width = if matches!(
-        presentation,
-        MessagePresentation::User | MessagePresentation::Error
-    ) {
-        width.saturating_sub(2).max(1)
     } else {
-        width
-    };
-    let mut byte = 0;
+        append_plain(
+            &mut lines,
+            body,
+            plain_width,
+            message,
+            body_start,
+            product.is_none(),
+        );
+    }
+    if let Some(elapsed_ms) = message.elapsed_ms {
+        elapsed::append_footer(&mut lines, message, width, elapsed_ms, locale);
+    }
+    lines
+}
+
+fn append_plain(
+    lines: &mut Vec<ConversationLine>,
+    text: &str,
+    width: u16,
+    message: &DisplayMessage,
+    source_start: usize,
+    source_offsets: bool,
+) {
+    let mut byte = source_start;
     for logical_line in text.split('\n') {
         let mut start = 0;
         let mut columns = 0;
+        let mut push = |start: usize, end: usize| {
+            lines.push(ConversationLine {
+                is_header: false,
+                spans: Vec::new(),
+                text: logical_line[start..end].to_owned(),
+                position: ConversationPosition {
+                    part: 0,
+                    field: 0,
+                    entry: message.id,
+                    byte: if source_offsets {
+                        byte + start
+                    } else {
+                        source_start
+                    },
+                },
+                presentation: message.presentation,
+            })
+        };
         for (index, character) in logical_line.char_indices() {
             let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
             if index > start && columns + character_width > usize::from(width) {
-                lines.push(ConversationLine {
-                    spans: Vec::new(),
-                    text: logical_line[start..index].to_owned(),
-                    position: ConversationPosition {
-                        part: 0,
-                        field: 0,
-                        entry,
-                        byte: byte + start,
-                    },
-                    presentation,
-                });
+                push(start, index);
                 start = index;
                 columns = 0;
             }
             columns += character_width;
         }
-        lines.push(ConversationLine {
-            spans: Vec::new(),
-            text: logical_line[start..].to_owned(),
-            position: ConversationPosition {
-                part: 0,
-                field: 0,
-                entry,
-                byte: byte + start,
-            },
-            presentation,
-        });
-        if byte == 0
-            && matches!(
-                presentation,
-                MessagePresentation::User
-                    | MessagePresentation::Agent
-                    | MessagePresentation::Error
-                    | MessagePresentation::System
-            )
-        {
-            lines.push(ConversationLine {
-                spans: Vec::new(),
-                text: String::new(),
-                position: ConversationPosition {
-                    part: 0,
-                    field: 0,
-                    entry,
-                    byte: logical_line.len(),
-                },
-                presentation,
-            });
-        }
+        push(start, logical_line.len());
         byte += logical_line.len() + 1;
     }
-    lines
 }
 
 pub(super) fn update_conversation_viewport(state: &mut TuiState) {
@@ -776,7 +862,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 None
             }
             .unwrap_or_else(|| match state.conversation.group(message.id) {
-                Some(group) => group.lines(
+                Some(group) => group.lines_localized(
                     message.id,
                     content_width,
                     &state.conversation.tools,
@@ -793,8 +879,9 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                         .is_group_segment(message.id, state.active_group)
                         && state.active_answer.is_some()
                         && state.running,
+                    &state.locale,
                 ),
-                None => message_lines(message, content_width),
+                None => message_lines_localized(message, content_width, &state.locale),
             });
             cache.lines.extend(lines.iter().cloned());
             cache.messages.push(CachedMessageLayout {
@@ -804,6 +891,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
             });
             if index + 1 < state.conversation.len() && message.activity.is_none() {
                 cache.lines.push(ConversationLine {
+                    is_header: false,
                     text: String::new(),
                     spans: Vec::new(),
                     position: ConversationPosition {
@@ -919,10 +1007,10 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                             .add_modifier(Modifier::BOLD),
                     ),
                     Line::raw(""),
-                    Line::raw("从一个问题开始，理解这份代码。"),
+                    Line::raw(state.locale.format(&messages::render_welcome_title())),
                     Line::raw(""),
                     Line::styled(
-                        "在底部输入问题；/sessions 查看历史会话。",
+                        state.locale.format(&messages::render_welcome_help()),
                         Style::default().fg(theme::MUTED),
                     ),
                 ])
@@ -961,15 +1049,20 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             && conversation.height > 2
         {
             let label = if state.conversation_unread > 0 {
-                format!("[{} 条新消息 · Ctrl+End 最新]", state.conversation_unread)
+                state.locale.format(&messages::render_conversation_unread(
+                    state.conversation_unread as u64,
+                ))
             } else {
-                "[Ctrl+End 最新]".to_owned()
+                state
+                    .locale
+                    .format(&messages::render_conversation_latest_key())
+                    .to_owned()
             };
             let available = conversation.width - 2;
             let label = if label.width() <= usize::from(available) {
                 label
             } else {
-                "[最新]".to_owned()
+                state.locale.format(&messages::render_latest()).to_owned()
             };
             let width = label.width() as u16;
             state.latest_region = Rect::new(
@@ -987,9 +1080,9 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     let right = [state.regions.timeline, state.regions.detail];
     if right[0].width > 0 && right[0].height > 0 {
         let footer = if state.detail_expanded {
-            "时间线 Enter · 收起详情"
+            state.locale.format(&messages::render_timeline_collapse())
         } else {
-            "时间线 Enter · 展开详情"
+            state.locale.format(&messages::render_timeline_expand())
         };
         let inset_footer = right[0].height >= 6;
         let block = Block::default()
@@ -1001,7 +1094,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             .padding(Padding::new(0, 1, 0, if inset_footer { 3 } else { 0 }))
             .border_style(focused_border(state.focus == Focus::Timeline))
             .title_style(Style::default().fg(theme::MUTED))
-            .title(" 观察记录 ");
+            .title(state.locale.format(&messages::render_observation_title()));
         let block = if inset_footer {
             block
         } else {
@@ -1012,10 +1105,11 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             .timeline
             .iter()
             .map(|item| {
-                ListItem::new(timeline::display(
+                ListItem::new(timeline::display_localized(
                     item,
                     &state.conversation.tools,
                     right[0].width.saturating_sub(4),
+                    &state.locale,
                 ))
             })
             .collect::<Vec<_>>();
@@ -1060,7 +1154,8 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
         }
         if state.navigation.timeline.is_empty() && timeline_content_height(right[0]) >= 2 {
             frame.render_widget(
-                Paragraph::new("当前会话暂无执行事件。").style(Style::default().fg(theme::MUTED)),
+                Paragraph::new(state.locale.format(&messages::render_timeline_empty()))
+                    .style(Style::default().fg(theme::MUTED)),
                 Rect::new(
                     right[0].x + 2,
                     right[0].y + 2,
@@ -1075,32 +1170,56 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
         return;
     }
     let details = if !state.detail_expanded {
-        "Select a tool event and press Enter to expand its local details.".to_owned()
+        state
+            .locale
+            .format(&messages::render_details_prompt())
+            .to_owned()
     } else if let Some(detail) = state.selected_detail() {
         let (session, call) = state.navigation.timeline
             [state.navigation.selected_timeline.unwrap()]
         .call_id
         .as_ref()
         .unwrap();
-        format!(
-            "Session: {session}\nCall: {call}\ntool: {}\narguments:\n{}\n\noutput{}:\n{}",
-            detail.tool_name,
-            detail.arguments.as_deref().unwrap_or("<pending>"),
-            if detail.is_error { " (error)" } else { "" },
-            detail.output.as_deref().unwrap_or("<pending>")
-        )
+        state.locale.format(&messages::render_tool_details(
+            detail
+                .arguments
+                .clone()
+                .unwrap_or_else(|| state.locale.format(&messages::render_tool_pending())),
+            call.to_string(),
+            if detail.is_error {
+                state.locale.format(&messages::render_tool_error())
+            } else {
+                String::new()
+            },
+            detail
+                .output
+                .clone()
+                .unwrap_or_else(|| state.locale.format(&messages::render_tool_pending())),
+            session,
+            &detail.tool_name,
+        ))
     } else {
         state
             .navigation
             .selected_timeline
             .and_then(|index| state.navigation.timeline.get(index))
             .map_or_else(
-                || "尚未选择记录。".to_owned(),
+                || {
+                    state
+                        .locale
+                        .format(&messages::render_record_unselected())
+                        .to_owned()
+                },
                 |item| {
                     if item.summary.is_none() {
-                        format!("记录: {}\n\n此记录没有工具正文。", item.label)
+                        state
+                            .locale
+                            .format(&messages::render_record_without_body(&item.label))
                     } else {
-                        "此记录没有工具正文。".to_owned()
+                        state
+                            .locale
+                            .format(&messages::render_record_no_body())
+                            .to_owned()
                     }
                 },
             )
@@ -1112,9 +1231,17 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
         && let Some(summary) = &item.summary
     {
         if item.call_id.is_some() {
-            format!("{details}\n\n摘要: {summary}\n完整记录: {}", item.label)
+            state.locale.format(&messages::render_details_summary(
+                details,
+                &item.label,
+                summary,
+            ))
         } else {
-            format!("{summary}\n完整记录: {}\n\n{details}", item.label)
+            state.locale.format(&messages::render_summary_details(
+                details,
+                &item.label,
+                summary,
+            ))
         }
     } else {
         details
@@ -1131,22 +1258,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                 .skip(state.navigation.detail_scroll.offset)
                 .take(state.navigation.detail_scroll.viewport_lines)
                 .map(|text| {
-                    let style = if text.starts_with("tool:")
-                        || text == "arguments:"
-                        || text.starts_with("output") && text.ends_with(':')
-                    {
-                        Style::default()
-                            .fg(if text == "output (error):" {
-                                theme::ERROR
-                            } else {
-                                theme::ACCENT
-                            })
-                            .add_modifier(Modifier::BOLD)
-                    } else if text.starts_with("Session:") || text.starts_with("Call:") {
-                        Style::default().fg(theme::MUTED)
-                    } else {
-                        Style::default().fg(theme::TEXT)
-                    };
+                    let style = Style::default().fg(theme::TEXT);
                     Line::styled(text, style)
                 })
                 .collect::<Vec<_>>(),
@@ -1157,7 +1269,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                 .padding(Padding::new(0, 1, 0, 0))
                 .border_style(focused_border(state.focus == Focus::Detail))
                 .title_style(Style::default().fg(theme::MUTED))
-                .title(" 详情 · Enter 返回 "),
+                .title(state.locale.format(&messages::render_details_title())),
         )
         .style(Style::default().fg(theme::TEXT).bg(theme::PANEL)),
         right[1],
@@ -1169,7 +1281,7 @@ pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
     if !line.spans.is_empty() {
         return Line::from(line.spans.clone());
     }
-    let label = line.position.byte == 0;
+    let label = line.is_header;
     let color = match line.presentation {
         MessagePresentation::Error => theme::ERROR,
         MessagePresentation::Checkpoint | MessagePresentation::System => theme::MUTED,
@@ -1177,17 +1289,7 @@ pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
         MessagePresentation::Agent if label => theme::ACCENT,
         _ => theme::TEXT,
     };
-    let text = if label {
-        match line.text.as_str() {
-            "You" => "你",
-            "Agent" => "◇ Agent",
-            "Error" => "错误",
-            "System" => "状态",
-            _ => &line.text,
-        }
-    } else {
-        &line.text
-    };
+    let text = &line.text;
     let style = Style::default().fg(color);
     let style = if label && !matches!(line.presentation, MessagePresentation::Plain) {
         style.add_modifier(Modifier::BOLD)
@@ -1243,13 +1345,14 @@ pub(super) fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mu
         return;
     }
     frame.render_widget(
-        Paragraph::new("观察面板").style(Style::default().fg(theme::ACCENT)),
+        Paragraph::new(state.locale.format(&messages::render_observation_panel()))
+            .style(Style::default().fg(theme::ACCENT)),
         Rect::new(area.x + 2, area.y, area.width.saturating_sub(4), 1),
     );
     let toggle = if state.metadata_expanded {
-        "[-] 会话与上下文  F3"
+        state.locale.format(&messages::render_metadata_collapse())
     } else {
-        "[+] 会话与上下文  F3"
+        state.locale.format(&messages::render_metadata_expand())
     };
     frame.render_widget(
         Paragraph::new(toggle).style(Style::default().fg(theme::MUTED)),
@@ -1292,14 +1395,19 @@ pub(super) fn draw_timeline_latest(frame: &mut ratatui::Frame<'_>, state: &mut T
         return;
     }
     let label = if state.navigation.timeline_unread > 0 {
-        format!("[{} 条新记录 · End 最新]", state.navigation.timeline_unread)
+        state.locale.format(&messages::render_timeline_unread(
+            state.navigation.timeline_unread as u64,
+        ))
     } else {
-        "[End 最新]".to_owned()
+        state
+            .locale
+            .format(&messages::render_timeline_latest_key())
+            .to_owned()
     };
     let label = if label.width() <= usize::from(area.width - 2) {
         label
     } else {
-        "[最新]".to_owned()
+        state.locale.format(&messages::render_latest()).to_owned()
     };
     let width = label.width() as u16;
     let row = if state.regions.timeline.height >= 6 {
@@ -1346,10 +1454,15 @@ pub(super) fn composer_feedback_text(state: &TuiState) -> Option<String> {
     state
         .input_feedback
         .as_ref()
-        .map(ComposerFeedback::text)
+        .map(|feedback| feedback.text_localized(&state.locale))
         .or_else(|| {
             (!state.running)
-                .then(|| state.submission_blocked.clone())
+                .then(|| {
+                    state
+                        .submission_blocked
+                        .as_ref()
+                        .map(|text| state.locale.text(text))
+                })
                 .flatten()
         })
 }
@@ -1385,7 +1498,10 @@ pub(super) fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut
     if feedback_lines.len() > usize::from(feedback_height) && feedback_height > 0 {
         feedback_lines.truncate(usize::from(feedback_height));
         *feedback_lines.last_mut().unwrap() = if width >= 14 {
-            "… F3 查看完整提示".to_owned()
+            state
+                .locale
+                .format(&messages::render_feedback_more())
+                .to_owned()
         } else {
             "… F3".to_owned()
         };
@@ -1407,11 +1523,20 @@ pub(super) fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut
         .min(rows.len().saturating_sub(height));
     let empty = state.input.text.is_empty();
     let display = if state.running && !state.delivery.steering_enabled {
-        "正在运行 · Esc 取消".to_owned()
+        state
+            .locale
+            .format(&messages::render_input_running())
+            .to_owned()
     } else if empty && state.running {
-        "补充当前任务 · Enter 发送 · F7 排队".to_owned()
+        state
+            .locale
+            .format(&messages::render_input_steer())
+            .to_owned()
     } else if empty {
-        "描述问题，或输入 / 查看命令…".to_owned()
+        state
+            .locale
+            .format(&messages::render_input_empty())
+            .to_owned()
     } else {
         rows.iter()
             .skip(state.input.viewport_row)
@@ -1442,12 +1567,11 @@ pub(super) fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut
         && rows.len() > height
         && area.height >= 3
     {
-        let hint = format!(
-            "{}–{} / {} 行",
-            state.input.viewport_row + 1,
-            (state.input.viewport_row + height).min(rows.len()),
-            rows.len()
-        );
+        let hint = state.locale.format(&messages::render_input_lines(
+            rows.len() as u64,
+            (state.input.viewport_row + height).min(rows.len()) as u64,
+            (state.input.viewport_row + 1) as u64,
+        ));
         if hint.width() + 4 <= usize::from(area.width) {
             frame.render_widget(
                 Paragraph::new(hint.clone())
@@ -1478,60 +1602,92 @@ pub(super) fn draw_input(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut
 
 pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiState) {
     let mode = if !state.slash_suggestions().is_empty() {
-        "方向键选择 · Enter 填入 · Esc 关闭"
+        state.locale.format(&messages::render_help_commands())
     } else {
         match state.focus {
-            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F6 活动 · PgUp/PgDn 阅读",
-            Focus::Timeline => "方向键选择 · Enter 详情 · End 最新",
-            Focus::Detail => "方向键/翻页 阅读 · Enter 返回 · End 最新",
-            Focus::Metadata => "方向键/翻页 阅读 · F3 收起",
-            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
+            Focus::Input => state.locale.format(&messages::render_help_input()),
+            Focus::Timeline => state.locale.format(&messages::render_help_timeline()),
+            Focus::Detail => state.locale.format(&messages::render_help_detail()),
+            Focus::Metadata => state.locale.format(&messages::render_help_metadata()),
+            Focus::Activity => state.locale.format(&messages::render_help_activity()),
         }
     };
     let candidates = if state.running && state.delivery.steering_enabled {
         vec![
-            "Enter 补充 · F7 排队 · Ctrl+J 换行 · Esc 取消".to_owned(),
-            "Enter 补充 · F7 排队 · Esc 取消".to_owned(),
-            "Enter 补充 · Esc 取消".to_owned(),
-            "Esc 取消".to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_steer_full())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_steer_queue())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_steer())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_cancel())
+                .to_owned(),
         ]
     } else if state.running {
         vec![
-            "Esc 取消 · F2 观察 · Ctrl+C 退出".to_owned(),
-            "Esc 取消 · Ctrl+C 退出".to_owned(),
-            "Esc 取消".to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_running_full())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_running_short())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_cancel())
+                .to_owned(),
             "Esc".to_owned(),
         ]
     } else if !state.slash_suggestions().is_empty() {
         vec![
             mode.to_owned(),
-            "↑↓ 选择 · Enter 填入 · Esc 关闭".to_owned(),
-            "Enter 填入 · Esc 关闭".to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_commands_short())
+                .to_owned(),
+            state
+                .locale
+                .format(&messages::render_help_insert())
+                .to_owned(),
             "Enter".to_owned(),
         ]
     } else {
         let short = match state.focus {
-            Focus::Input => "Enter 提交 · Ctrl+J 换行 · F2 观察",
-            Focus::Timeline => "↑↓ 选择 · Enter 详情 · End 最新",
-            Focus::Detail => "↑↓ 阅读 · Enter 返回 · End 最新",
-            Focus::Metadata => "↑↓ 阅读 · F3 收起",
-            Focus::Activity => "↑↓ 选择 · ←→ 展开/收起 · F6 输入",
+            Focus::Input => state.locale.format(&messages::render_help_input_short()),
+            Focus::Timeline => state.locale.format(&messages::render_help_timeline_short()),
+            Focus::Detail => state.locale.format(&messages::render_help_detail_short()),
+            Focus::Metadata => state.locale.format(&messages::render_help_metadata_short()),
+            Focus::Activity => state.locale.format(&messages::render_help_activity()),
         };
         let minimal = match state.focus {
-            Focus::Input => "Enter 提交",
-            Focus::Timeline => "Enter 详情",
-            Focus::Detail => "Enter 返回",
-            Focus::Metadata => "F3 收起",
-            Focus::Activity => "F6 输入",
+            Focus::Input => state.locale.format(&messages::render_help_send()),
+            Focus::Timeline => state.locale.format(&messages::render_help_details()),
+            Focus::Detail => state.locale.format(&messages::render_help_back()),
+            Focus::Metadata => state.locale.format(&messages::render_help_collapse()),
+            Focus::Activity => state.locale.format(&messages::render_help_input_minimal()),
         };
         let key = if state.focus == Focus::Metadata {
             "F3"
         } else {
             "Enter"
         };
-        let mut candidates = vec![format!("{mode} · F2 观察 · F4 模型 · Ctrl+Q 退出")];
+        let mut candidates = vec![state.locale.format(&messages::render_help_full(mode))];
         if state.focus == Focus::Input {
-            candidates.push("Enter 提交 · F4 模型 · Ctrl+Q 退出".to_owned());
+            candidates.push(
+                state
+                    .locale
+                    .format(&messages::render_help_input_models())
+                    .to_owned(),
+            );
         }
         candidates.extend([short.to_owned(), minimal.to_owned(), key.to_owned()]);
         candidates
@@ -1552,4 +1708,143 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
 
 pub(super) fn focused_border(focused: bool) -> Style {
     Style::default().fg(if focused { theme::ACCENT } else { theme::LINE })
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+
+    #[test]
+    fn main_view_draws_in_three_languages_at_narrow_and_wide_sizes() {
+        use ratatui::{Terminal, backend::TestBackend};
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            for (width, height) in [(40, 20), (80, 28), (120, 40)] {
+                let mut state = TuiState::new(super::super::tests::metadata());
+                state.locale = LocaleSnapshot::new(language).unwrap();
+                state.input = "draft stays 原文".to_owned().into();
+                state.conversation.push_message(
+                    MessagePresentation::Agent,
+                    "Agent",
+                    "answer stays 原文",
+                    DeliveryState::Delivered,
+                );
+                let source = state.conversation.messages[0].source.clone();
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let screen = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                let compact = screen.split_whitespace().collect::<String>();
+                assert!(
+                    compact.contains("draftstays原文"),
+                    "{language} {width}: {screen}"
+                );
+                assert!(
+                    compact.contains("answerstays原文"),
+                    "{language} {width}: {screen}"
+                );
+                assert_eq!(state.conversation.messages[0].source, source);
+                assert_eq!(state.input.text, "draft stays 原文");
+                assert!(
+                    compact_model_label_localized(
+                        state.model_presentation.as_ref(),
+                        20,
+                        &state.locale
+                    )
+                    .width()
+                        <= 20
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn switching_language_preserves_model_text_and_body_anchors() {
+        let mut conversation = Conversation::default();
+        conversation.push_message(
+            MessagePresentation::Agent,
+            "Agent",
+            "**原文**\n\nsource = \"中文\"",
+            DeliveryState::Preview,
+        );
+        let message = &conversation.messages[0];
+        let original = message.source.clone();
+        let en = message_lines_localized(message, 80, &LocaleSnapshot::new("en").unwrap());
+        let zh = message_lines_localized(message, 80, &LocaleSnapshot::new("zh-Hant").unwrap());
+        assert!(en[0].text.contains("generating"));
+        assert!(zh[0].text.contains("產生中"));
+        let body = |lines: Vec<ConversationLine>| {
+            lines
+                .into_iter()
+                .filter(|line| line.position.byte >= message.body_start)
+                .map(|line| (line.text, line.position.byte))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(body(en), body(zh));
+        assert_eq!(message.source, original);
+    }
+
+    #[test]
+    fn submission_state_changes_only_metadata_and_late_renders_in_each_locale() {
+        let mut conversation = Conversation::default();
+        let id = conversation.push_message(
+            MessagePresentation::User,
+            "You",
+            "draft 原文",
+            DeliveryState::Submitting,
+        );
+        let original = conversation.messages[0].source.clone();
+        let body_start = conversation.messages[0].body_start;
+        conversation.set_submission_delivery(id, DeliveryState::SubmissionFailed);
+        let message = &conversation.messages[0];
+        assert_eq!(message.source, original);
+        assert_eq!(message.body_start, body_start);
+        for (locale, expected) in [
+            ("en", "not delivered"),
+            ("zh-Hans", "未交付"),
+            ("zh-Hant", "未送出"),
+        ] {
+            let lines =
+                message_lines_localized(message, 100, &LocaleSnapshot::new(locale).unwrap());
+            assert!(lines[0].text.contains(expected));
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.text == "draft 原文" && line.position.byte == body_start)
+            );
+        }
+    }
+
+    #[test]
+    fn product_messages_resolve_at_render_and_plain_source_stays_complete() {
+        let mut conversation = Conversation::default();
+        conversation.push_product(MessagePresentation::System, messages::settings_title());
+        conversation.push("raw content without role\nnext line".to_owned());
+        let product = &conversation.messages[0];
+        for (locale, expected) in [("en", "Settings"), ("zh-Hans", "设置"), ("zh-Hant", "設定")]
+        {
+            let lines = message_lines_localized(product, 40, &LocaleSnapshot::new(locale).unwrap());
+            assert!(lines[0].is_header);
+            let body = lines.iter().find(|line| line.text == expected).unwrap();
+            assert!(!body.is_header);
+            assert_eq!(body.position.byte, 0);
+            assert!(product.source.is_empty());
+        }
+        let lines = message_lines_localized(
+            &conversation.messages[1],
+            80,
+            &LocaleSnapshot::new("en").unwrap(),
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["raw content without role", "next line"]
+        );
+    }
 }

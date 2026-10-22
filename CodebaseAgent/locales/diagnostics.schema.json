@@ -1,0 +1,296 @@
+{
+  "diagnostics-operation-generation": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-operation-probe": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-operation-catalog": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-failed": {
+    "args": {
+      "operation": "text",
+      "reason": "text"
+    },
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-http": {
+    "args": {
+      "reason": "text",
+      "status": "number"
+    },
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-authorization-http": {
+    "args": {
+      "status": "number"
+    },
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-usage-limit": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-usage-unavailable": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-siwc-auth": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-siwc-permission": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-siwc-rate": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-balance": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-mimo-auth": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-mimo-rate": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-moderation": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-authentication": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-forbidden": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-catalog-missing": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-resource-missing": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-rate": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-rejected": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-server": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-status": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-timeout": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-connection": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-transport-request": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-transport": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-siwc-signin": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-request-rejected": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-unavailable": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-invalid-response": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-deadline": {
+    "args": {},
+    "context": "Access failure explanation from bounded facts",
+    "max_columns": null
+  },
+  "diagnostics-config-invalid": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-unreadable": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-conflict": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-busy": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-protected": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-credentials": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-write": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-backup": {
+    "args": {},
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-config-cleanup": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Configuration storage failure; no raw credential data",
+    "max_columns": null
+  },
+  "diagnostics-probe-text": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-tools": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-capacity-invalid": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-timeout": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-pass": {
+    "args": {
+      "kind": "text"
+    },
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-mismatch": {
+    "args": {
+      "kind": "text"
+    },
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-cancelled": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-capacity": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-failed": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-no-result": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-discard-cancelled": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-probe-stale": {
+    "args": {},
+    "context": "Bounded connection probe result, distinct from model generated answer",
+    "max_columns": null
+  },
+  "diagnostics-config-structure": {
+    "args": {
+      "column": "number",
+      "line": "number"
+    },
+    "context": "Serde parse location only; never echo user-controlled JSON fields or values",
+    "max_columns": null
+  },
+  "diagnostics-config-read": {
+    "args": {
+      "path": "text"
+    },
+    "context": "Unreadable configuration path, original credentials are never included",
+    "max_columns": null
+  }
+}

@@ -1,0 +1,753 @@
+{
+  "panel-confirm": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-files": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-opened": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-loaded": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-conflict": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-restore-confirm": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-empty-confirm": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-accepted": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-writable": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-body": {
+    "args": {
+      "details": "text",
+      "path": "text",
+      "permission": "text",
+      "status": "text"
+    },
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-confirm-hint": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-file-hint": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-session-recovery": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-model-removed": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-config-rejected": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-config-pending": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-tools-restart": {
+    "args": {},
+    "context": "Model management panel product text",
+    "max_columns": null
+  },
+  "panel-model-title": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-thinking-title": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-feedback": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-no-match": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-capability-unknown": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-search": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-search-prefix": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-protocol-unknown": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-tag-chatgpt": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-tag-inapplicable": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-tag-credentials": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-tag-current": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-tag-unconfirmed": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-hint-usage": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-hint-refresh": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-hint": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-thinking-hint-long": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-thinking-hint": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-model-problem": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-policy-off": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-policy-service": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-policy-default": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-policy-level": {
+    "args": {
+      "effort": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-time-unknown": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-clock": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-seconds": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-minutes": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-hours": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-days": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-official": {
+    "args": {
+      "time": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-field-issue": {
+    "args": {
+      "index": "number",
+      "issue": "text",
+      "total": "number"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-refreshing": {
+    "args": {
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-fetching": {
+    "args": {
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-retry-error": {
+    "args": {
+      "error": "text",
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-error": {
+    "args": {
+      "error": "text",
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-small": {
+    "args": {
+      "count": "number",
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-empty": {
+    "args": {
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-catalog-unfetched": {
+    "args": {
+      "service": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-capability-summary": {
+    "args": {
+      "default": "text",
+      "levels": "text",
+      "note": "text",
+      "source": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-capability-unavailable": {
+    "args": {
+      "source": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-levels-unknown": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-level-undeclared": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-budget": {
+    "args": {
+      "context": "text",
+      "context_limit": "text",
+      "output": "text",
+      "output_limit": "text"
+    },
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-limit-unknown": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-source-catalog": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "panel-source-official": {
+    "args": {},
+    "context": "Model selector presentation",
+    "max_columns": null
+  },
+  "provider-reloaded": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-bound": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-shared-confirm": {
+    "args": {
+      "count": "number",
+      "models": "text"
+    },
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-version-conflict": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-discard-exit": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-discard-back": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-title": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-profile-title": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-siwc-title": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-custom-title": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-search": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-accounts": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-no-match": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-add-model": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-hint": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-siwc-hint": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-custom-hint": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-submit-hint": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-edit-hint": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-scroll-feedback": {
+    "args": {
+      "hints": "text"
+    },
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-probing": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-config-unread": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-service-deleted": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-type-changed": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-model-deleted": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-digits-notice": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-key-required": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-name-required": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-model-required": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-digits-required": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-number-large": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-context-invalid": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-reserve-invalid": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-name": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-api-url": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-api-key": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-model-id": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-protocol": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-context": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-output": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-default-context": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-default-output": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-test": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-save": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "account-cancel": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-browser": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-verified": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-select": {
+    "args": {
+      "email": "text",
+      "id": "text",
+      "identity": "text",
+      "plan": "text"
+    },
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-add": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-reauth": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-disconnect": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-refresh": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-acknowledge": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-separate": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-connection": {
+    "args": {
+      "email": "text",
+      "id": "text"
+    },
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-status": {
+    "args": {
+      "identity": "text",
+      "plan": "text"
+    },
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-incomplete": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-choose": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-loading": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-plan-notice": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-signed-in": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-authorized": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-not-authorized": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-signed-out": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-unavailable": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-login-needed": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-refresh-uncertain": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-reconnect": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "account-manage-usage": {
+    "args": {},
+    "context": "ChatGPT account connection panel",
+    "max_columns": null
+  },
+  "panel-note-suffix": {
+    "args": {
+      "note": "text"
+    },
+    "context": "Optional note separator in model capability summary",
+    "max_columns": null
+  },
+  "panel-detail-lines": {
+    "args": {
+      "first": "text",
+      "rest": "text"
+    },
+    "context": "Separates independent configuration notices on their own lines",
+    "max_columns": null
+  }
+}

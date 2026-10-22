@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Build and install the local development executable (Windows PowerShell 5.1+).
 .DESCRIPTION
@@ -11,11 +11,21 @@ param(
     [switch]$Release,
     [switch]$SkipBuild,
     [string]$InstallRoot,
-    [switch]$NoPathUpdate
+    [switch]$NoPathUpdate,
+    [string]$Language,
+    [switch]$Help
 )
 
 $ErrorActionPreference = 'Stop'
-if ($env:OS -ne 'Windows_NT') { throw 'Use scripts/dev-install.sh on macOS/Linux.' }
+. (Join-Path $PSScriptRoot 'installer-language.ps1')
+$languageContext = New-InstallerLanguage $Language $PSBoundParameters.ContainsKey('Language') $env:CODEBASE_AGENT_LANG @(Get-InstallerSystemLanguages)
+function Text([string]$Key, [hashtable]$Values = @{}) { Get-InstallerText $languageContext ('installer-' + $Key) $Values }
+if ($Help) {
+    Write-Host (Text 'help-windows')
+    Write-Host 'scripts/dev-install.ps1 [-Release] [-SkipBuild] [-InstallRoot DIR] [-NoPathUpdate] [-Language LANG] [-Help]'
+    return
+}
+if ($env:OS -ne 'Windows_NT') { throw (Text 'platform') }
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 if (-not $InstallRoot) {
     $InstallRoot = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
@@ -29,9 +39,9 @@ $profile = if ($Release) { 'release' } else { 'debug' }
 Push-Location $sourceRoot
 try {
     $version = & rustc -vV
-    if ($LASTEXITCODE -ne 0) { throw 'rustc failed; install the Rust toolchain first.' }
+    if ($LASTEXITCODE -ne 0) { throw (Text 'rustc') }
     $hostLine = $version | Where-Object { $_ -match '^host: ' } | Select-Object -First 1
-    if (-not $hostLine) { throw 'Cannot determine the native Rust target.' }
+    if (-not $hostLine) { throw (Text 'target') }
     $nativeTarget = $hostLine.Substring(6).Trim()
     $targetDir = Join-Path $sourceRoot 'target/dev-install'
     $artifact = Join-Path $targetDir "$nativeTarget/$profile/codebase-agent.exe"
@@ -39,10 +49,10 @@ try {
         $cargoArgs = @('build', '--locked', '--bin', 'codebase-agent', '--target', $nativeTarget, '--target-dir', $targetDir)
         if ($Release) { $cargoArgs += '--release' }
         & cargo @cargoArgs
-        if ($LASTEXITCODE -ne 0) { throw 'Build failed; the installed executable was not changed.' }
+        if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
     }
     if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
-        throw "No $profile artifact at $artifact. Run without -SkipBuild first."
+        throw (Text 'artifact' @{ profile = $profile; path = $artifact; skip = '-SkipBuild' })
     }
     [IO.Directory]::CreateDirectory($binDir) | Out-Null
     $staged = Join-Path $binDir ('.codebase-agent-' + [guid]::NewGuid().ToString('N') + '.exe')
@@ -55,7 +65,7 @@ try {
         }
     } catch {
         $retry = if ($Release) { '-SkipBuild -Release' } else { '-SkipBuild' }
-        throw "Install failed; the previous executable was not removed. Close any running codebase-agent and retry with $retry (and the same -InstallRoot, if supplied). $($_.Exception.Message)"
+        throw ((Text 'replace-windows' @{ retry = $retry }) + ' ' + $_.Exception.Message)
     } finally {
         if ([IO.File]::Exists($staged)) { [IO.File]::Delete($staged) }
     }
@@ -63,7 +73,7 @@ try {
     Pop-Location
 }
 
-Write-Host "Installed ($profile): $destination"
+Write-Host (Text 'installed' @{ profile = $profile; path = $destination })
 if (-not $NoPathUpdate) {
     try {
         $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -72,14 +82,14 @@ if (-not $NoPathUpdate) {
             [Environment]::SetEnvironmentVariable('Path', (($userEntries + $binDir) -join ';'), 'User')
         }
         if (@($env:Path -split ';') -notcontains $binDir) { $env:Path = "$binDir;$env:Path" }
-        Write-Host 'PATH updated. If invoked in a child PowerShell, open a new terminal to use the new PATH.'
+        Write-Host (Text 'path-updated')
     } catch {
-        Write-Warning "Installed successfully, but PATH update failed. Add '$binDir' to PATH. $($_.Exception.Message)"
+        Write-Warning ((Text 'path-failed' @{ path = $binDir }) + ' ' + $_.Exception.Message)
     }
 }
 $resolved = Get-Command codebase-agent -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $resolved) {
-    Write-Warning "codebase-agent is not on this process PATH. Add '$binDir' to PATH."
+    Write-Warning (Text 'path-missing' @{ path = $binDir })
 } elseif ($resolved.Source -ne $destination) {
-    Write-Warning "Another command takes precedence: $($resolved.Source). Installed executable: $destination. Adjust PATH or remove the conflicting alias/function."
+    Write-Warning (Text 'path-conflict' @{ command = $resolved.Source; path = $destination })
 }

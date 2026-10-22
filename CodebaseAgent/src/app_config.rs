@@ -1,6 +1,12 @@
 //! Application-owned startup configuration; never loaded from the target repository.
 
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use serde::{Deserialize, Serialize};
+fn english(error: Text) -> String {
+    LocaleSnapshot::new("en")
+        .expect("fallback locale")
+        .text(&error)
+}
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -79,7 +85,7 @@ impl ServiceBackend {
     pub fn label(self) -> &'static str {
         match self {
             Self::OpenaiSdk => "OpenAI API SDK",
-            Self::ChatgptSiwc => "ChatGPT账号(SIWC)",
+            Self::ChatgptSiwc => "ChatGPT (SIWC)",
             Self::Custom => "custom",
             Self::DeepseekSdk => "DeepSeek SDK",
             Self::MimoApiSdk => "MiMo API SDK",
@@ -97,25 +103,26 @@ impl ServiceBackend {
     }
 }
 impl ServiceSettings {
-    pub fn resolve_auth(
+    pub fn resolve_auth_text(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
-    ) -> Result<codebase_agent::ModelAuth, String> {
+    ) -> Result<codebase_agent::ModelAuth, Text> {
         match &self.auth {
             Authentication::SiwcAccount { .. } => {
-                Err("ChatGPT账号凭据必须由账号连接按请求取得".to_owned())
+                Err(messages::config_account_request_auth().into())
             }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
                 .filter(|key| !key.trim().is_empty())
                 .map(codebase_agent::ModelAuth::Bearer)
-                .ok_or_else(|| format!("缺少环境变量凭据：{variable}")),
+                .ok_or_else(|| Text::from(messages::config_env_credential(variable))),
             Authentication::LocalCredential { reference } => credentials
-                .read(reference)?
+                .read(reference)
+                .map_err(Text::from)?
                 .filter(|key| !key.trim().is_empty())
                 .map(codebase_agent::ModelAuth::Bearer)
-                .ok_or_else(|| "缺少本机凭据；编辑接入补充密钥".to_owned()),
+                .ok_or_else(|| messages::config_local_credential().into()),
         }
     }
     pub fn effective_url(&self) -> &str {
@@ -310,57 +317,71 @@ impl ResolvedModel {
         self.resolve_auth(&crate::credentials::SystemCredentials)
             .map(|_| ())
     }
+    #[cfg(test)]
     fn resolve_auth(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ModelAuth, String> {
+        self.resolve_auth_text(credentials).map_err(english)
+    }
+    fn resolve_auth_text(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Result<codebase_agent::ModelAuth, Text> {
         match &self.service.auth {
-            Authentication::SiwcAccount { .. } => Err("ChatGPT账号使用动态授权连接".to_owned()),
+            Authentication::SiwcAccount { .. } => Err(messages::config_dynamic_auth().into()),
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => {
                 let key = std::env::var(variable)
                     .ok()
                     .filter(|key| !key.trim().is_empty())
                     .ok_or_else(|| {
-                        format!(
-                            "model profile {} requires environment variable {variable}",
-                            self.profile_name
-                        )
+                        Text::from(messages::config_profile_env(&self.profile_name, variable))
                     })?;
                 Ok(codebase_agent::ModelAuth::Bearer(key))
             }
             Authentication::LocalCredential { reference } => {
                 let key = credentials
-                    .read(reference)?
+                    .read(reference)
+                    .map_err(Text::from)?
                     .filter(|key| !key.trim().is_empty())
                     .ok_or_else(|| {
-                        format!(
-                            "model profile {} requires a local credential",
-                            self.profile_name
-                        )
+                        Text::from(messages::config_profile_local(&self.profile_name))
                     })?;
                 Ok(codebase_agent::ModelAuth::Bearer(key))
             }
         }
     }
+    #[cfg(test)]
     pub(crate) fn model_config(&self) -> Result<codebase_agent::ProductionModelConfig, String> {
         self.model_config_with_credentials(&crate::credentials::SystemCredentials)
     }
+    pub(crate) fn model_config_text(&self) -> Result<codebase_agent::ProductionModelConfig, Text> {
+        self.model_config_with_credentials_text(&crate::credentials::SystemCredentials)
+    }
+    #[cfg(test)]
     pub(crate) fn model_config_with_credentials(
         &self,
         credentials: &impl crate::credentials::CredentialStore,
     ) -> Result<codebase_agent::ProductionModelConfig, String> {
+        self.model_config_with_credentials_text(credentials)
+            .map_err(english)
+    }
+    pub(crate) fn model_config_with_credentials_text(
+        &self,
+        credentials: &impl crate::credentials::CredentialStore,
+    ) -> Result<codebase_agent::ProductionModelConfig, Text> {
         if self.backend() == ServiceBackend::ChatgptSiwc {
             let Authentication::SiwcAccount { registration } = &self.service.auth else {
-                return Err("ChatGPT接入缺少账号注册".to_owned());
+                return Err(messages::config_account_registration().into());
             };
             let root = self
                 .accounts_root
                 .clone()
-                .ok_or("ChatGPT账号存储路径未绑定")?;
+                .ok_or_else(|| Text::from(messages::config_account_root()))?;
             let connection = std::sync::Arc::new(
                 codebase_agent::siwc_auth::SiwcConnection::new(root, registration.clone())
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| Text::from(messages::config_model_invalid(e.to_string())))?,
             );
             let effort = match &self.reasoning {
                 codebase_agent::ReasoningPolicy::Off => Some("none".to_owned()),
@@ -375,9 +396,9 @@ impl ResolvedModel {
                 Duration::from_secs(self.read_timeout_seconds),
             )
             .map(codebase_agent::ProductionModelConfig::Siwc)
-            .map_err(str::to_owned);
+            .map_err(|error| Text::from(messages::config_model_invalid(error)));
         }
-        let auth = self.resolve_auth(credentials)?;
+        let auth = self.resolve_auth_text(credentials)?;
         codebase_agent::ConfiguredModelConfig::new(
             self.model.clone(),
             self.service.effective_url().to_owned(),
@@ -388,19 +409,18 @@ impl ResolvedModel {
             self.service.extra_body.clone(),
         )
         .map(|config| config.with_protocol(self.protocol))
-        .map_err(|error| format!("invalid model configuration: {error:?}"))
+        .map_err(|error| Text::from(messages::config_model_invalid(format!("{error:?}"))))
         .and_then(|config| {
             config
                 .with_reasoning(self.reasoning_options())
-                .map_err(str::to_owned)
+                .map_err(|error| Text::from(messages::config_model_invalid(error)))
         })
         .and_then(|config| match self.service.backend.provider() {
             None => Ok(codebase_agent::ProductionModelConfig::Custom(config)),
             Some(provider) => codebase_agent::SdkModelConfig::new(provider, config)
                 .map(codebase_agent::ProductionModelConfig::Sdk)
-                .map_err(str::to_owned),
+                .map_err(|error| Text::from(messages::config_model_invalid(error))),
         })
-        .map_err(|error| format!("invalid model configuration: {error:?}"))
     }
     pub(crate) fn timing(&self) -> codebase_agent::ModelRequestTiming {
         codebase_agent::ModelRequestTiming::new(
@@ -428,9 +448,14 @@ impl Default for ToolSettings {
 }
 
 impl AppConfig {
+    #[cfg(test)]
     pub(crate) fn from_document(document: &ConfigFile) -> Result<Self, String> {
-        Self::parse(
-            &serde_json::to_string(document).map_err(|_| "cannot serialize application config")?,
+        Self::from_document_text(document).map_err(english)
+    }
+    pub(crate) fn from_document_text(document: &ConfigFile) -> Result<Self, Text> {
+        Self::parse_text(
+            &serde_json::to_string(document)
+                .map_err(|_| Text::from(messages::config_serialize()))?,
         )
     }
     #[cfg(test)]
@@ -451,22 +476,21 @@ impl AppConfig {
     }
 
     pub(crate) fn parse(contents: &str) -> Result<Self, String> {
-        let file: ConfigFile = serde_json::from_str(contents).map_err(|error| error.to_string())?;
+        Self::parse_text(contents).map_err(english)
+    }
+    pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
+        let file: ConfigFile = serde_json::from_str(contents)
+            .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
         let parallel_tools = file.tools.parallel_limit;
         let execution_capacity = file
             .tools
             .execution_capacity
             .unwrap_or(parallel_tools.max(2));
         if parallel_tools == 0 || execution_capacity == 0 {
-            return Err(
-                "tools.parallel_limit and tools.execution_capacity must be positive integers"
-                    .to_owned(),
-            );
+            return Err(messages::config_tools_positive().into());
         }
         if execution_capacity < parallel_tools {
-            return Err(
-                "tools.execution_capacity must be at least tools.parallel_limit".to_owned(),
-            );
+            return Err(messages::config_tools_capacity().into());
         }
         for (name, service) in &file.models.services {
             if service.backend == ServiceBackend::ChatgptSiwc {
@@ -475,31 +499,25 @@ impl AppConfig {
                     || service.extra_body != json!({})
                     || service.reasoning.is_some()
                 {
-                    return Err(format!(
-                        "service {name}: SIWC requires its own account registration, fixed endpoint and no API options"
-                    ));
+                    return Err(Text::from(messages::config_service_siwc(name)));
                 }
             } else if matches!(service.auth, Authentication::SiwcAccount { .. }) {
-                return Err(format!(
-                    "service {name}: account registration is only valid for SIWC"
-                ));
+                return Err(Text::from(messages::config_service_account(name)));
             }
             if service
                 .display_name
                 .as_ref()
                 .is_some_and(|name| name.trim().is_empty())
             {
-                return Err(format!("service {name}: display_name cannot be empty"));
+                return Err(Text::from(messages::config_service_display(name)));
             }
             if let Authentication::LocalCredential { reference } = &service.auth
                 && !crate::credentials::valid_reference(reference)
             {
-                return Err(format!(
-                    "service {name}: invalid local credential reference"
-                ));
+                return Err(Text::from(messages::config_service_reference(name)));
             }
             let url = reqwest::Url::parse(service.effective_url())
-                .map_err(|_| format!("service {name}: base_url must be an absolute HTTP URL"))?;
+                .map_err(|_| Text::from(messages::config_service_url(name)))?;
             if name.trim().is_empty()
                 || !matches!(url.scheme(), "http" | "https")
                 || url.host_str().is_none()
@@ -508,9 +526,7 @@ impl AppConfig {
                 || url.query().is_some()
                 || url.fragment().is_some()
             {
-                return Err(format!(
-                    "service {name}: invalid base_url (HTTP URL without credentials/query/fragment required)"
-                ));
+                return Err(Text::from(messages::config_service_url_invalid(name)));
             }
             if let Authentication::BearerEnv { variable } = &service.auth
                 && (variable.is_empty()
@@ -520,39 +536,33 @@ impl AppConfig {
                             || (index > 0 && byte.is_ascii_digit())
                     }))
             {
-                return Err(format!("service {name}: invalid auth environment variable"));
+                return Err(Text::from(messages::config_service_env(name)));
             }
             if service.backend.provider().is_some() {
                 if matches!(service.auth, Authentication::None) {
-                    return Err(format!("service {name}: SDK requires a key source"));
+                    return Err(Text::from(messages::config_sdk_key(name)));
                 }
                 if service.extra_body != json!({})
                     && service.extra_body != json!({"thinking":{"type":"disabled"}})
                 {
-                    return Err(format!(
-                        "service {name}: SDK disables thinking; custom service options are unsupported"
-                    ));
+                    return Err(Text::from(messages::config_sdk_thinking(name)));
                 }
                 if service.backend == ServiceBackend::OpenaiSdk && service.extra_body != json!({}) {
-                    return Err(format!(
-                        "service {name}: OpenAI SDK does not accept custom service options"
-                    ));
+                    return Err(Text::from(messages::config_sdk_options(name)));
                 }
             }
             if let Some(declaration) = &service.reasoning {
                 if !service.backend.is_custom() {
-                    return Err(format!(
-                        "service {name}: SDK reasoning declaration comes from its provider"
-                    ));
+                    return Err(Text::from(messages::config_sdk_reasoning(name)));
                 }
                 declaration
                     .validate()
-                    .map_err(|error| format!("service {name}: {error}"))?;
+                    .map_err(|error| Text::from(messages::config_service_error(error, name)))?;
             }
             let body = service
                 .extra_body
                 .as_object()
-                .ok_or_else(|| format!("service {name}: extra_body must be an object"))?;
+                .ok_or_else(|| Text::from(messages::config_extra_object(name)))?;
             for (key, value) in body {
                 let valid = match key.as_str() {
                     "reasoning_effort" => value.as_str() == Some("none"),
@@ -560,9 +570,7 @@ impl AppConfig {
                     _ => false,
                 };
                 if !valid {
-                    return Err(format!(
-                        "service {name}: unsupported extra_body option {key}; only disabled thinking/reasoning are supported"
-                    ));
+                    return Err(Text::from(messages::config_extra_unsupported(key, name)));
                 }
             }
         }
@@ -572,29 +580,25 @@ impl AppConfig {
                 .as_ref()
                 .is_some_and(|name| name.trim().is_empty())
             {
-                return Err(format!("profile {name}: display_name cannot be empty"));
+                return Err(Text::from(messages::config_profile_display(name)));
             }
             if name.trim().is_empty()
                 || profile.model.trim().is_empty()
                 || !file.models.services.contains_key(&profile.service)
             {
-                return Err(format!(
-                    "profile {name}: nonempty name/model and an existing service are required"
-                ));
+                return Err(Text::from(messages::config_profile_required(name)));
             }
             if !matches!(profile.protocol.as_str(), "chat_completions" | "responses") {
-                return Err(format!(
-                    "profile {name}: unsupported protocol {}; use chat_completions or responses",
-                    profile.protocol
-                ));
+                return Err(Text::from(messages::config_protocol_unsupported(
+                    name,
+                    &profile.protocol,
+                )));
             }
             if let Some(provider) = file.models.services[&profile.service].backend.provider()
                 && (profile.protocol == "responses")
                     != (provider.protocol() == codebase_agent::ModelProtocol::Responses)
             {
-                return Err(format!(
-                    "profile {name}: SDK protocol does not match its provider"
-                ));
+                return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
             let service = &file.models.services[&profile.service];
             let dialect = service
@@ -619,22 +623,18 @@ impl AppConfig {
                             || !e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     })
                 {
-                    return Err(format!(
-                        "profile {name}: invalid SIWC Responses/effort setting"
-                    ));
+                    return Err(Text::from(messages::config_profile_siwc(name)));
                 }
             } else {
                 options
                     .validate()
-                    .map_err(|error| format!("profile {name}: {error}"))?;
+                    .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             }
             if service.backend != ServiceBackend::ChatgptSiwc
                 && profile.protocol == "responses"
                 && profile.reasoning.may_reason()
             {
-                return Err(format!(
-                    "profile {name}: Responses reasoning/replay is unsupported"
-                ));
+                return Err(Text::from(messages::config_responses_reasoning(name)));
             }
             if let Some(effort) = profile.reasoning.effort()
                 && service.backend.is_custom()
@@ -645,9 +645,7 @@ impl AppConfig {
                         .any(|level| level == effort)
                 })
             {
-                return Err(format!(
-                    "profile {name}: custom effort requires an explicit supported_levels declaration"
-                ));
+                return Err(Text::from(messages::config_effort_declaration(name)));
             }
             if profile.max_output_tokens == 0
                 || profile.max_output_tokens > u32::MAX as u64
@@ -659,9 +657,7 @@ impl AppConfig {
                 )
                 .is_err()
             {
-                return Err(format!(
-                    "profile {name}: invalid token capacity (output reserve must cover max output; compact threshold must fit input capacity)"
-                ));
+                return Err(Text::from(messages::config_token_capacity(name)));
             }
             if profile.connect_timeout_seconds == 0
                 || profile.read_timeout_seconds == 0
@@ -672,7 +668,7 @@ impl AppConfig {
                 )
                 .is_err()
             {
-                return Err(format!("profile {name}: invalid request timing"));
+                return Err(Text::from(messages::config_timing(name)));
             }
         }
         if file
@@ -681,7 +677,7 @@ impl AppConfig {
             .as_ref()
             .is_some_and(|name| !file.models.profiles.contains_key(name))
         {
-            return Err("models.default_profile must reference an existing profile".to_owned());
+            return Err(messages::config_default_reference().into());
         }
         Ok(Self {
             parallel_tools,
@@ -697,27 +693,41 @@ impl AppConfig {
         profile: &str,
         reasoning: &codebase_agent::ReasoningPolicy,
     ) -> Result<ResolvedModel, String> {
+        self.resolve_model_with_reasoning_text(profile, reasoning)
+            .map_err(english)
+    }
+    pub(crate) fn resolve_model_with_reasoning_text(
+        &self,
+        profile: &str,
+        reasoning: &codebase_agent::ReasoningPolicy,
+    ) -> Result<ResolvedModel, Text> {
         let mut models = self.models.clone();
         models
             .profiles
             .get_mut(profile)
-            .ok_or_else(|| format!("unknown model profile: {profile}"))?
+            .ok_or_else(|| Text::from(messages::config_profile_unknown(profile)))?
             .reasoning = reasoning.clone();
-        Self::from_document(&ConfigFile {
+        Self::from_document_text(&ConfigFile {
             models,
             ..ConfigFile::default()
         })?
-        .resolve_model(Some(profile))
+        .resolve_model_text(Some(profile))
     }
 
     pub(crate) fn resolve_model(&self, selection: Option<&str>) -> Result<ResolvedModel, String> {
+        self.resolve_model_text(selection).map_err(english)
+    }
+    pub(crate) fn resolve_model_text(
+        &self,
+        selection: Option<&str>,
+    ) -> Result<ResolvedModel, Text> {
         let selection = selection.or(self.models.default_profile.as_deref());
         if let Some(name) = selection {
             let profile = self
                 .models
                 .profiles
                 .get(name)
-                .ok_or_else(|| format!("unknown model profile: {name}"))?;
+                .ok_or_else(|| Text::from(messages::config_profile_unknown(name)))?;
             return Ok(ResolvedModel {
                 profile_name: name.to_owned(),
                 display_name: profile
@@ -744,7 +754,7 @@ impl AppConfig {
                 accounts_root: None,
             });
         }
-        Err("no default model configured; select --profile or add/set a default in model management".to_owned())
+        Err(messages::config_no_default().into())
     }
 
     pub(crate) fn parallel_tools(&self) -> usize {
@@ -765,6 +775,23 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn typed_validation_errors_render_in_each_language_without_changing_config() {
+        let error = super::AppConfig::parse_text(r#"{"tools":{"parallel_limit":0}}"#)
+            .err()
+            .unwrap();
+        for (id, expected) in [
+            ("en", "positive integers"),
+            ("zh-Hans", "正整数"),
+            ("zh-Hant", "正整數"),
+        ] {
+            let locale = codebase_agent::i18n::LocaleSnapshot::new(id).unwrap();
+            let text = locale.text(&error);
+            assert!(text.contains(expected));
+            assert!(text.contains("tools.parallel_limit"));
+        }
+    }
+
     use super::*;
 
     #[test]

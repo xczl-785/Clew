@@ -1,0 +1,33 @@
+[
+  {
+    "id": "en",
+    "name": "English",
+    "language": "en",
+    "script": "Latn",
+    "regions": [],
+    "default": true
+  },
+  {
+    "id": "zh-Hans",
+    "name": "简体中文",
+    "language": "zh",
+    "script": "Hans",
+    "regions": [
+      "CN",
+      "SG"
+    ],
+    "default": true
+  },
+  {
+    "id": "zh-Hant",
+    "name": "繁體中文",
+    "language": "zh",
+    "script": "Hant",
+    "regions": [
+      "TW",
+      "HK",
+      "MO"
+    ],
+    "default": false
+  }
+]

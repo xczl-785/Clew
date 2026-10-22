@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use codebase_agent::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
     RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
@@ -61,6 +63,7 @@ mod model_selector;
 mod pending_inputs;
 mod provider_configuration;
 mod session_picker;
+mod settings_panel;
 mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
 mod observation_navigation;
@@ -86,6 +89,8 @@ pub use content_channel::{ObservationReceiver, observation_channel};
 struct EventReader {
     events: UnboundedReceiver<io::Result<Event>>,
     task: tokio::task::JoinHandle<()>,
+    accepted: Arc<tokio::sync::Notify>,
+    cancel_on_escape: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl EventReader {
@@ -101,10 +106,15 @@ impl EventReader {
         S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
     {
         let (sender, events) = unbounded();
+        let accepted = Arc::new(tokio::sync::Notify::new());
+        let cancel_on_escape = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let acknowledgement = accepted.clone();
+        let cancel_route = cancel_on_escape.clone();
         let task = tokio::spawn(async move {
             while let Some(event) = source.next().await {
                 if let Ok(Event::Key(key)) = &event
                     && is_cancel_key(*key)
+                    && cancel_route.load(std::sync::atomic::Ordering::Acquire)
                     && let Some(cancellation) = active_cancellation.lock().unwrap().as_ref()
                 {
                     cancellation.cancel();
@@ -112,9 +122,23 @@ impl EventReader {
                 if sender.unbounded_send(event).is_err() {
                     break;
                 }
+                // Preserve event order across foreground changes (e.g. F8, Esc).
+                // The next Escape may bypass a busy UI only after that UI has
+                // accepted the preceding event and published its cancel route.
+                acknowledgement.notified().await;
             }
         });
-        Self { events, task }
+        Self {
+            events,
+            task,
+            accepted,
+            cancel_on_escape,
+        }
+    }
+    fn acknowledge(&self, cancel_on_escape: bool) {
+        self.cancel_on_escape
+            .store(cancel_on_escape, std::sync::atomic::Ordering::Release);
+        self.accepted.notify_one();
     }
 }
 
@@ -139,7 +163,7 @@ pub struct ModelListItem {
     pub profile_name: String,
     pub model_identity: String,
     pub current: bool,
-    pub unavailable_reason: Option<String>,
+    pub unavailable_reason: Option<Text>,
 }
 
 pub struct TuiMetadata {
@@ -177,9 +201,9 @@ pub struct TuiPreferences {
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
     session_list_view: Option<SavedSessionList>,
-    submission_error: Option<String>,
-    model_selection_error: Option<String>,
-    session_feedback: Option<String>,
+    submission_error: Option<Text>,
+    model_selection_error: Option<Text>,
+    session_feedback: Option<Text>,
     switched_session_popup: Option<SessionPopup>,
     selection_failure: Option<(
         crate::model_management::ModelChoice,
@@ -193,7 +217,7 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
-    pub fn submission_failed(&mut self, question: String, error: String) {
+    pub fn submission_failed(&mut self, question: String, error: Text) {
         if let Some(state) = self
             .model_switch_view
             .as_mut()
@@ -205,14 +229,14 @@ impl TuiPreferences {
         }
         self.submission_error = Some(error);
     }
-    pub fn model_selection_failed(&mut self, error: String) {
+    pub fn model_selection_failed(&mut self, error: Text) {
         self.model_selection_error = Some(error);
     }
 
-    pub fn session_operation_failed(&mut self, message: String) {
+    pub fn session_operation_failed(&mut self, message: Text) {
         self.session_feedback = Some(message);
     }
-    pub fn session_operation_finished(&mut self, warning: Option<String>) {
+    pub fn session_operation_finished(&mut self, warning: Option<Text>) {
         self.session_feedback = warning;
     }
     pub fn conversation_switched(&mut self) {
@@ -256,7 +280,6 @@ impl TuiPreferences {
 struct SlashCommand {
     name: &'static str,
     aliases: &'static [&'static str],
-    description: &'static str,
 }
 impl SlashCommand {
     fn accepts(&self, input: &str) -> bool {
@@ -265,35 +288,58 @@ impl SlashCommand {
     fn matches_prefix(&self, input: &str) -> bool {
         self.name.starts_with(input) || self.aliases.iter().any(|alias| alias.starts_with(input))
     }
-    fn description_for(&self, input: &str) -> String {
+    fn description_message(&self) -> codebase_agent::i18n::Message {
+        match self.name {
+            "/sessions" => messages::ui_command_sessions(),
+            "/new" => messages::ui_command_new(),
+            "/models" => messages::ui_command_models(),
+            "/configure" => messages::ui_command_configure(),
+            "/settings" => messages::ui_command_settings(),
+            "/language" => messages::ui_command_language(),
+            _ => unreachable!("registered command"),
+        }
+    }
+    fn description_localized(&self, input: &str, locale: &LocaleSnapshot) -> String {
         if (self.aliases.contains(&input) || !self.name.starts_with(input))
             && let Some(alias) = self.aliases.iter().find(|alias| alias.starts_with(input))
         {
-            return format!("别名 {alias} · {}", self.description);
+            locale.format(&messages::ui_command_alias(
+                *alias,
+                self.description_message(),
+            ))
+        } else {
+            locale.format(&self.description_message())
         }
-        self.description.to_owned()
+    }
+    #[cfg(test)]
+    fn description_for(&self, input: &str) -> String {
+        self.description_localized(input, &LocaleSnapshot::new("zh-Hans").unwrap())
     }
 }
 const SLASH_COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: "/sessions",
         aliases: &["/session", "/list", "/resume", "/continue"],
-        description: "查看并切换当前仓库的会话",
     },
     SlashCommand {
         name: "/new",
         aliases: &["/clear"],
-        description: "新建空白会话，保留历史记录",
     },
     SlashCommand {
         name: "/models",
         aliases: &["/model"],
-        description: "选择模型配置（F4），保留当前会话",
     },
     SlashCommand {
         name: "/configure",
         aliases: &[],
-        description: "配置接入 · 发现模型 · 测试与启动默认",
+    },
+    SlashCommand {
+        name: "/settings",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/language",
+        aliases: &[],
     },
 ];
 
@@ -315,6 +361,7 @@ pub async fn run<M, T, C>(
     observations: ObservationReceiver,
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
+    language: SharedLanguage,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
@@ -327,6 +374,7 @@ where
         metadata,
         managed,
         &mut TuiPreferences::default(),
+        language,
     )
     .await
 }
@@ -337,13 +385,14 @@ pub async fn run_with_preferences<M, T, C>(
     metadata: TuiMetadata,
     managed: Option<ManagedTuiContext>,
     preferences: &mut TuiPreferences,
+    language: SharedLanguage,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
     T: ToolExecutor,
     C: Compactor,
 {
-    let mut host = TerminalHost::new()?;
+    let mut host = TerminalHost::new(language)?;
     let result = host
         .run_agent(agent, observations, metadata, managed, preferences)
         .await;
@@ -352,16 +401,19 @@ where
 
 /// Owns the terminal for the application, independently of individual Agent lifetimes.
 pub struct TerminalHost {
+    language: Option<SharedLanguage>,
     pub(crate) titles: crate::conversation_title::TitleTasks,
     terminal: TuiTerminal,
     search_cursor: bool,
     restored: bool,
 }
 impl TerminalHost {
-    pub fn new() -> Result<Self, String> {
+    pub fn new(language: SharedLanguage) -> Result<Self, String> {
+        let locale = language.lock().unwrap().selection.locale.clone();
         Ok(Self {
+            language: Some(language),
             titles: Default::default(),
-            terminal: initialize_terminal()?,
+            terminal: initialize_terminal(&locale)?,
             search_cursor: false,
             restored: false,
         })
@@ -389,6 +441,16 @@ impl TerminalHost {
         )
         .await
     }
+    fn locale(&self) -> LocaleSnapshot {
+        self.language
+            .as_ref()
+            .expect("terminal language owner")
+            .lock()
+            .unwrap()
+            .selection
+            .locale
+            .clone()
+    }
     pub async fn run_blank(
         &mut self,
         metadata: TuiMetadata,
@@ -399,13 +461,19 @@ impl TerminalHost {
     }
     pub fn finish<T>(mut self, result: Result<T, String>) -> Result<T, String> {
         self.restored = true;
-        restore_terminal(&mut self.terminal, result)
+        {
+            let locale = self.locale();
+            restore_terminal(&mut self.terminal, result, &locale)
+        }
     }
 }
 impl Drop for TerminalHost {
     fn drop(&mut self) {
         if !self.restored {
-            let _ = restore_terminal(&mut self.terminal, Ok(()));
+            let _ = {
+                let locale = self.locale();
+                restore_terminal(&mut self.terminal, Ok(()), &locale)
+            };
         }
     }
 }
@@ -427,12 +495,14 @@ where
         terminal,
         search_cursor,
         titles,
+        language,
         ..
     } = host;
     let mut title_eligible =
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    initialize_language(&mut state, language.as_ref());
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
@@ -461,13 +531,19 @@ where
         } else {
             tokio::select! {
                 event = input.events.next() => {
-                    let event = event.ok_or_else(|| "terminal event stream closed".to_owned())?.map_err(|error| format!("terminal input failed: {error}"))?;
-                    state.handle_event_with_preferences(event, preferences)
+                    let event = event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
+                    let action = state.handle_event_with_preferences(event, preferences);
+                    input.acknowledge(state.app_settings.is_none());
+                    action
                 }
                 _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
+        let action = language_action(action, &mut state, language.as_ref());
         match action {
+            UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage => {
+                unreachable!("local language action handled")
+            }
             UiAction::Continue => {}
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
@@ -569,15 +645,18 @@ where
                         }
                         event = input.events.next() => {
                             let event = event
-                                .ok_or_else(|| "terminal event stream closed".to_owned())?
-                                .map_err(|error| format!("terminal input failed: {error}"))?;
+                                .ok_or_else(|| state.locale.format(&messages::terminal_closed()))?
+                                .map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
                             if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
                                 return Ok(TuiOutcome::Exit);
                             }
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
                                 state.observe_cancellation(&cancellation);
                             }
-                            if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
+                            let action = state.handle_event_with_preferences(event, preferences);
+                            input.acknowledge(state.app_settings.is_none());
+                            let action = language_action(action,&mut state,language.as_ref());
+                            if let UiAction::Submit(content) = action
                                 && state.delivery.steering_enabled {
                                 state.submit_steer(&input_handle, content);
                             }
@@ -594,11 +673,14 @@ where
                             // Consume that buffered key while still running, so it cannot
                             // clear a draft restored by finish_turn in the idle loop.
                             while let Some(Some(event)) = input.events.next().now_or_never() {
-                                let event = event.map_err(|error| format!("terminal input failed: {error}"))?;
+                                let event = event.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
                                 if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
                                     return Ok(TuiOutcome::Exit);
                                 }
-                                if let UiAction::Submit(content) = state.handle_event_with_preferences(event, preferences)
+                                let action = state.handle_event_with_preferences(event, preferences);
+                                input.acknowledge(state.app_settings.is_none());
+                                let action = language_action(action,&mut state,language.as_ref());
+                                if let UiAction::Submit(content) = action
                                     && state.delivery.steering_enabled {
                                     state.submit_steer(&input_handle, content);
                                 }
@@ -621,6 +703,44 @@ where
     }
 }
 
+fn initialize_language(state: &mut TuiState, language: Option<&SharedLanguage>) {
+    if let Some(language) = language {
+        let mut controller = language.lock().unwrap();
+        controller.bind_repository(PathBuf::from(&state.repository_root));
+        state.use_language(&controller.selection);
+    }
+}
+
+fn language_action(
+    action: UiAction,
+    state: &mut TuiState,
+    language: Option<&SharedLanguage>,
+) -> UiAction {
+    if !matches!(
+        action,
+        UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage
+    ) {
+        return action;
+    }
+    let result = if let Some(language) = language {
+        let mut controller = language.lock().unwrap();
+        let result = match action {
+            UiAction::ChangeLanguage(preference) => controller.apply(&preference),
+            _ => controller.reload(),
+        };
+        if result.is_ok() {
+            state.use_language(&controller.selection);
+        }
+        result
+    } else {
+        Err(codebase_agent::application_settings::SettingsError::Unreadable)
+    };
+    if let Some(panel) = state.app_settings.as_mut() {
+        panel.error = result.err().map(|error| error.message());
+    }
+    UiAction::Continue
+}
+
 fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
     state: &mut TuiState,
     observations: &mut R,
@@ -641,14 +761,20 @@ type TuiTerminal = Terminal<CursorBackend<CrosstermBackend<io::Stdout>>>;
 
 fn draw_terminal(terminal: &mut TuiTerminal, state: &mut TuiState) -> Result<(), String> {
     // Hide throughout the diff; the backend defers Show until MoveTo succeeds.
-    terminal
-        .hide_cursor()
-        .map_err(|error| format!("failed to hide cursor for draw: {error}"))?;
+    terminal.hide_cursor().map_err(|error| {
+        state
+            .locale
+            .format(&messages::terminal_hide(error.to_string()))
+    })?;
     terminal.backend_mut().begin_draw();
     let result = terminal
         .draw(|frame| draw(frame, state))
         .map(|_| ())
-        .map_err(|error| format!("terminal draw failed: {error}"));
+        .map_err(|error| {
+            state
+                .locale
+                .format(&messages::terminal_draw(error.to_string()))
+        });
     terminal.backend_mut().end_draw();
     result
 }
@@ -674,13 +800,13 @@ fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &m
     }
 }
 
-fn initialize_terminal() -> Result<TuiTerminal, String> {
-    enable_raw_mode().map_err(|error| format!("failed to enable terminal raw mode: {error}"))?;
+fn initialize_terminal(locale: &LocaleSnapshot) -> Result<TuiTerminal, String> {
+    enable_raw_mode().map_err(|error| locale.format(&messages::terminal_raw(error.to_string())))?;
     let mut stdout = io::stdout();
     if let Err(error) = execute!(stdout, EnterAlternateScreen, EnableMouseCapture) {
         let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
         let _ = disable_raw_mode();
-        return Err(format!("failed to enter terminal screen: {error}"));
+        return Err(locale.format(&messages::terminal_enter(error.to_string())));
     }
     // Some Windows backends explicitly return Unsupported. Paste support is optional.
     let _ = execute!(stdout, EnableBracketedPaste);
@@ -689,11 +815,15 @@ fn initialize_terminal() -> Result<TuiTerminal, String> {
         let _ = execute!(stdout, DisableBracketedPaste);
         let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
         let _ = disable_raw_mode();
-        format!("failed to initialize terminal: {error}")
+        locale.format(&messages::terminal_init(error.to_string()))
     })
 }
 
-fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) -> Result<T, String> {
+fn restore_terminal<T>(
+    terminal: &mut TuiTerminal,
+    result: Result<T, String>,
+    locale: &LocaleSnapshot,
+) -> Result<T, String> {
     // Cleanup also runs during unwinding, possibly before draw_terminal resets its scope.
     terminal.backend_mut().end_draw();
     let _ = execute!(
@@ -709,9 +839,12 @@ fn restore_terminal<T>(terminal: &mut TuiTerminal, result: Result<T, String>) ->
     let raw_mode_result = disable_raw_mode();
     let cursor_result = terminal.show_cursor();
     result.and_then(|outcome| {
-        screen_result.map_err(|error| format!("failed to leave terminal screen: {error}"))?;
-        raw_mode_result.map_err(|error| format!("failed to restore terminal: {error}"))?;
-        cursor_result.map_err(|error| format!("failed to show cursor: {error}"))?;
+        screen_result
+            .map_err(|error| locale.format(&messages::terminal_leave(error.to_string())))?;
+        raw_mode_result
+            .map_err(|error| locale.format(&messages::terminal_restore(error.to_string())))?;
+        cursor_result
+            .map_err(|error| locale.format(&messages::terminal_cursor(error.to_string())))?;
         Ok(outcome)
     })
 }
@@ -726,9 +859,11 @@ async fn run_blank_loop(
         terminal,
         search_cursor,
         titles,
+        language,
         ..
     } = host;
     let mut state = TuiState::with_preferences(metadata, preferences);
+    initialize_language(&mut state, language.as_ref());
     state.managed_commands = true;
     state.management_available = managed.model_management.is_some();
     let mut events = EventStream::new();
@@ -745,10 +880,15 @@ async fn run_blank_loop(
         update_search_cursor(terminal, &state, search_cursor);
         draw_terminal(terminal, &mut state)?;
         let event = tokio::select! {
-            event = events.next() => event.ok_or_else(|| "terminal event stream closed".to_owned())?.map_err(|error| format!("terminal input failed: {error}"))?,
+            event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = configuration_tick.tick() => { refresh_configuration(&mut state, Some(managed), true); continue; }
         };
-        match state.handle_event_with_preferences(event, preferences) {
+        let action = state.handle_event_with_preferences(event, preferences);
+        let action = language_action(action, &mut state, language.as_ref());
+        match action {
+            UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage => {
+                unreachable!("local language action handled")
+            }
             UiAction::Continue => {}
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::Exit => return Ok(TuiOutcome::Exit),
@@ -834,14 +974,14 @@ fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContex
     state.model_identity = view
         .current_identity
         .clone()
-        .unwrap_or_else(|| "未选择模型".to_owned());
+        .unwrap_or_else(|| messages::ui_no_model().into());
     state.model_presentation = view.current_presentation.clone();
     state.submission_blocked = controller.can_submit().err().or_else(|| {
         view.session_error
             .as_ref()
-            .map(|error| format!("会话未就绪：{error}；/sessions 重新打开会话或 /new 新建"))
+            .map(|error| messages::ui_session_not_ready(error).into())
     });
-    state.configuration_details = model_management::configuration_details(&view);
+    state.configuration_details = model_management::configuration_details_message(&view);
     if let Some(overlay) = state.management.as_mut() {
         overlay.refresh(view);
     }
@@ -895,7 +1035,7 @@ fn rename_session(
         }
         Err(error) => {
             if let Some(popup) = &mut state.sessions {
-                popup.feedback = Some(format!("标题保存失败：{error:?}；Enter 重试，Esc 取消"));
+                popup.feedback = Some(messages::ui_rename_failed(format!("{error:?}")).into());
                 popup.feedback_scroll = 0;
             }
         }
@@ -906,7 +1046,7 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     let Some(managed) = managed else {
         state.open_sessions(Vec::new());
         state.sessions.as_mut().unwrap().list_error =
-            Some("会话列表仅在托管 TUI 中可用；Esc 返回".to_owned());
+            Some(messages::ui_sessions_unmanaged().into());
         return;
     };
     match managed.catalog.list() {
@@ -929,23 +1069,17 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
                         .custom_title()
                         .map(str::to_owned)
                         .or_else(|| entry.user_messages().first().cloned())
-                        .unwrap_or_else(|| {
-                            if available {
-                                "未命名对话".to_owned()
-                            } else {
-                                "不可恢复的对话".to_owned()
-                            }
-                        });
+                        .unwrap_or_default();
                     SessionListItem {
                         path: entry.path().to_path_buf(),
                         search_text: format!("{} {}", title, entry.user_messages().join(" "))
                             .to_lowercase(),
                         label: title,
-                        detail: format!(
-                            "{} · {}",
-                            format_session_activity(entry.modified(), now),
-                            label
-                        ),
+                        detail: messages::ui_session_detail(
+                            label,
+                            session_activity_message(entry.modified(), now),
+                        )
+                        .into(),
                         available,
                         current,
                     }
@@ -957,13 +1091,27 @@ fn refresh_sessions(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
             if state.sessions.is_none() {
                 state.open_sessions(Vec::new());
             }
-            state.sessions.as_mut().unwrap().list_error = Some(format!(
-                "会话列表读取失败：{error:?}；Ctrl+L 重试，Esc 返回"
-            ));
+            state.sessions.as_mut().unwrap().list_error =
+                Some(messages::ui_sessions_failed(format!("{error:?}")).into());
         }
     }
 }
 
+fn session_activity_message(
+    modified: Option<SystemTime>,
+    now: SystemTime,
+) -> codebase_agent::i18n::Message {
+    let Some(elapsed) = modified.and_then(|value| now.duration_since(value).ok()) else {
+        return messages::ui_time_unknown();
+    };
+    match elapsed.as_secs() {
+        0..60 => messages::ui_time_now(),
+        60..3600 => messages::ui_time_minutes(elapsed.as_secs() / 60),
+        3600..86400 => messages::ui_time_hours(elapsed.as_secs() / 3600),
+        _ => messages::ui_time_days(elapsed.as_secs() / 86400),
+    }
+}
+#[cfg(test)]
 fn format_session_activity(modified: Option<SystemTime>, now: SystemTime) -> String {
     let Some(elapsed) = modified.and_then(|value| now.duration_since(value).ok()) else {
         return "activity unknown".to_owned();
@@ -1092,6 +1240,8 @@ impl ScrollViewport {
 
 enum UiAction {
     Continue,
+    ChangeLanguage(String),
+    ReloadLanguage,
     Submit(String),
     OpenSessions,
     NewConversation,
@@ -1110,17 +1260,31 @@ enum UiAction {
 pub struct SessionListItem {
     pub path: PathBuf,
     pub label: String,
-    pub detail: String,
+    pub detail: Text,
     pub search_text: String,
     pub available: bool,
     pub current: bool,
+}
+
+impl SessionListItem {
+    fn title(&self, locale: &LocaleSnapshot) -> String {
+        if self.label.is_empty() {
+            locale.format(&if self.available {
+                messages::ui_untitled()
+            } else {
+                messages::ui_unrecoverable()
+            })
+        } else {
+            self.label.clone()
+        }
+    }
 }
 
 struct ModelPopup {
     selected: usize,
     detail_scroll: u16,
     detail_max_scroll: u16,
-    error: Option<String>,
+    error: Option<Text>,
 }
 
 #[derive(Default)]
@@ -1132,8 +1296,9 @@ struct ToolDetail {
 }
 
 struct TimelineItem {
-    summary: Option<String>,
-    label: String,
+    summary: Option<Text>,
+    label: Text,
+    color: ratatui::style::Color,
     call_id: Option<(String, u64)>,
 }
 
@@ -1235,6 +1400,8 @@ struct ConversationPosition {
 
 #[derive(Clone)]
 struct ConversationLine {
+    /// Presentation identity is independent of original-content byte anchors.
+    is_header: bool,
     text: String,
     position: ConversationPosition,
     presentation: MessagePresentation,
@@ -1420,45 +1587,56 @@ enum ModelAccessNotice {
     ConfigureWhileRunning,
 }
 impl ModelAccessNotice {
-    fn label(self, width: u16) -> String {
+    fn label_localized(self, width: u16, locale: &LocaleSnapshot) -> String {
         let (full, short) = match self {
-            Self::SwitchWhileRunning => ("运行中无法切换模型；Esc 取消后再试", "运行中不可切换"),
-            Self::ConfigureWhileRunning => {
-                ("运行中无法配置接入；结束或取消后再试", "运行中不可配置")
-            }
+            Self::SwitchWhileRunning => (
+                messages::ui_switch_running(),
+                messages::ui_switch_running_short(),
+            ),
+            Self::ConfigureWhileRunning => (
+                messages::ui_configure_running(),
+                messages::ui_configure_running_short(),
+            ),
         };
+        let full = locale.format(&full);
         if full.width() <= usize::from(width) {
-            full.to_owned()
+            full
         } else {
-            truncate_columns(short, width)
+            truncate_columns(&locale.format(&short), width)
         }
+    }
+    #[cfg(test)]
+    fn label(self, width: u16) -> String {
+        self.label_localized(width, &LocaleSnapshot::new("zh-Hans").unwrap())
     }
 }
 
 enum ComposerFeedback {
-    Submission(String),
+    Submission(Text),
     UnknownCommand(String),
     ExitWhileRunning,
 }
 impl ComposerFeedback {
-    fn text(&self) -> String {
-        match self {
-            Self::Submission(error) => format!("问题尚未发送：{error}"),
-            Self::UnknownCommand(command) => format!("未知命令：{command}；输入 / 查看命令"),
-            Self::ExitWhileRunning => {
-                "任务运行中；Esc 取消后可正常退出，Ctrl+C 立即退出".to_owned()
-            }
-        }
+    fn text_localized(&self, locale: &LocaleSnapshot) -> String {
+        locale.format(&match self {
+            Self::Submission(error) => messages::ui_submission(error),
+            Self::UnknownCommand(command) => messages::ui_unknown_command(command),
+            Self::ExitWhileRunning => messages::ui_exit_running(),
+        })
     }
 }
 
 struct TuiState {
+    locale: LocaleSnapshot,
+    language_preference: String,
+    language_source: LanguageSource,
+    app_settings: Option<settings_panel::SettingsPanel>,
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
     session_id: String,
     repository_root: String,
-    model_identity: String,
+    model_identity: Text,
     model_presentation: Option<crate::app_config::ModelPresentation>,
     model_profiles: Vec<ModelListItem>,
     models: Option<ModelPopup>,
@@ -1466,7 +1644,7 @@ struct TuiState {
     management_available: bool,
     input: InputEditor,
     input_feedback: Option<ComposerFeedback>,
-    submission_blocked: Option<String>,
+    submission_blocked: Option<Text>,
     model_access_notice: Option<ModelAccessNotice>,
     conversation: Conversation,
     active_answer: Option<usize>,
@@ -1482,7 +1660,7 @@ struct TuiState {
     detail_expanded: bool,
     conversation_scroll: ScrollViewport,
     regions: TuiRegions,
-    configuration_details: Option<String>,
+    configuration_details: Option<Text>,
     sessions: Option<SessionPopup>,
     has_conversation_history: bool,
     managed_commands: bool,
@@ -1507,6 +1685,16 @@ struct TuiState {
 }
 
 impl TuiState {
+    fn use_language(&mut self, selection: &LanguageSelection) {
+        if self.locale.id() != selection.locale.id()
+            || self.locale.revision() != selection.locale.revision()
+        {
+            self.conversation_layout.width = 0;
+        }
+        self.locale = selection.locale.clone();
+        self.language_preference = selection.preference.clone();
+        self.language_source = selection.source;
+    }
     fn activity_animation_visible(&self) -> bool {
         if !self.running
             || self.management.is_some()
@@ -1614,7 +1802,7 @@ impl TuiState {
                 state.open_sessions(Vec::new());
             }
             let popup = state.sessions.as_mut().unwrap();
-            popup.feedback = Some(message);
+            popup.feedback = Some(message.into());
             popup.feedback_scroll = 0;
         }
         state.observation_mode = preferences.observation_mode;
@@ -1644,13 +1832,14 @@ impl TuiState {
         let mut restored_answer: Option<usize> = None;
 
         if let Some(restored) = &metadata.restored_session {
-            conversation.push(format!(
-                "System\nRecovered {} model-visible history entries into a new Session. 历史工具和已确认过程回复见工作过程；不重放旧运行状态。",
-                restored.history_entries
-            ));
+            conversation.push_product(
+                MessagePresentation::System,
+                messages::ui_restored_header(restored.history_entries as u64),
+            );
             timeline.push(TimelineItem {
+                color: crate::tui::theme::TEXT,
                 summary: None,
-                label: "── 历史事实 · 非执行过程重放 ──".to_owned(),
+                label: messages::timeline_history_header().into(),
                 call_id: None,
             });
             for entry in &restored.conversation {
@@ -1737,34 +1926,15 @@ impl TuiState {
                             ToolStatus::Success
                         };
                         let key = (tool.session_id.clone(), tool.call_id);
-                        let outcome = if tool.outcome_unknown {
-                            "结果未知"
-                        } else if tool.output.is_none() {
-                            "未记录结果"
-                        } else if tool.is_error {
-                            "工具错误"
-                        } else {
-                            "结果已保存"
-                        };
-                        timeline.push(TimelineItem {
-                            summary: Some(format!(
-                                "历史 · {outcome} · #{} · {} · T{}",
-                                tool.call_id, tool.tool_name, tool.turn_id
-                            )),
-                            label: format!(
-                                "历史 #{} T{} · {} · {}",
-                                tool.sequence, tool.turn_id, tool.tool_name, outcome
-                            ),
-                            call_id: Some(key.clone()),
-                        });
+                        let outcome = if tool.outcome_unknown {messages::timeline_outcome_unknown()}else if tool.output.is_none(){messages::timeline_outcome_missing()}else if tool.is_error{messages::timeline_outcome_error()}else{messages::timeline_outcome_saved()};
+                        let summary:Text=messages::timeline_history_tool(tool.call_id,outcome,timeline::tool_name(&tool.tool_name),tool.turn_id).into();
+                        timeline.push(TimelineItem {summary:Some(summary.clone()),label:summary,color:if tool.outcome_unknown||tool.output.is_none(){theme::WARNING}else if tool.is_error{theme::ERROR}else{theme::TEXT},call_id:Some(key.clone())});
                         conversation.tools.insert(
                             key,
                             ToolDetail {
                                 tool_name: tool.tool_name.clone(),
                                 arguments: Some(tool.arguments.clone()),
-                                output: Some(tool.output.clone().unwrap_or_else(|| {
-                                    "未记录结果；不代表工具仍在运行。".to_owned()
-                                })),
+                                output: tool.output.clone(),
                                 is_error: tool.is_error,
                             },
                         );
@@ -1779,8 +1949,9 @@ impl TuiState {
                         restored_scope = None;
                         restored_group = None;
                         timeline.push(TimelineItem {
+ color: crate::tui::theme::TEXT,
                             summary: None,
-                            label: format!("历史 Session {session_id}"),
+                            label: messages::timeline_history_session(session_id).into(),
                             call_id: None,
                         })
                     }
@@ -1788,24 +1959,14 @@ impl TuiState {
                         if let Some(id) = restored_group {
                             conversation.continue_activity(id, None);
                             conversation.group_mut(id).unwrap().push_node(
-                                ActivityNode::Checkpoint(format!(
-                                    "── 历史已压缩{} ──",
-                                    sequence.map_or_else(String::new, |s| format!(
-                                        " · checkpoint #{s}"
-                                    ))
-                                )),
+                                ActivityNode::Checkpoint(messages::timeline_checkpoint(sequence.map_or_else(||Text::from(messages::timeline_unknown_sequence()),|value|Text::from(format!("#{value}")))).into()),
                             );
                             continue;
                         }
                         timeline.push(TimelineItem {
+ color: crate::tui::theme::TEXT,
                             summary: None,
-                            label: format!(
-                                "历史 checkpoint {}",
-                                sequence.map_or_else(
-                                    || "未知序号".to_owned(),
-                                    |value| format!("#{value}")
-                                )
-                            ),
+                            label: messages::timeline_history_checkpoint(sequence.map_or_else(||Text::from(messages::timeline_unknown_sequence()),|value|Text::from(format!("#{value}")))).into(),
                             call_id: None,
                         })
                     }
@@ -1852,18 +2013,38 @@ impl TuiState {
                     }
                     _ => {}
                 }
-                conversation.push(match entry {
-                    RestoredConversationEntry::SessionBoundary(session_id) => format!("---------------- Session {session_id} ----------------"),
-                    RestoredConversationEntry::CompactionBoundary { sequence } => format!("---------------- 历史已压缩{} ----------------", sequence.map_or_else(String::new, |value| format!(" · checkpoint #{value}"))),
-                    RestoredConversationEntry::UserMessage(content) => format!("You (recovered)\n{content}"),
-                    RestoredConversationEntry::CollaborationMessage(_) => unreachable!("collaboration entries are not user chat entries"),
-                    RestoredConversationEntry::AssistantMessage { content, delivered } => if *delivered { format!("Agent (recovered)\n{content}") } else { format!("Agent (not delivered; recovered for audit)\n{content}") },
-                    RestoredConversationEntry::TurnStarted { .. } | RestoredConversationEntry::TurnCompleted { .. } | RestoredConversationEntry::ToolCalls { .. } | RestoredConversationEntry::ToolOutput { .. } | RestoredConversationEntry::ToolCall(_) | RestoredConversationEntry::AssistantProcessMessage { .. } => unreachable!("work process entries are projected into their group"),
-                    RestoredConversationEntry::CallOutcomeUnknown => "System\nTool outcome unknown after interruption; the call was not retried automatically.".to_owned(),
-                    RestoredConversationEntry::TurnFailed(kind) => format!("System\nTurn failed: {kind}."),
-                    RestoredConversationEntry::TurnCancelled => "System\nTurn cancelled; persisted facts above were retained.".to_owned(),
-                    RestoredConversationEntry::Interrupted => "System\nSession interrupted; persisted facts above were retained.".to_owned(),
-                });
+                let (presentation, body): (MessagePresentation, Text) = match entry {
+                    RestoredConversationEntry::SessionBoundary(session_id) => (
+                        MessagePresentation::Checkpoint,
+                        messages::ui_session_boundary(session_id).into(),
+                    ),
+                    RestoredConversationEntry::CompactionBoundary { sequence } => (
+                        MessagePresentation::Checkpoint,
+                        messages::timeline_checkpoint(sequence.map_or_else(
+                            || Text::from(messages::timeline_unknown_sequence()),
+                            |value| Text::from(format!("#{value}")),
+                        ))
+                        .into(),
+                    ),
+                    RestoredConversationEntry::CallOutcomeUnknown => (
+                        MessagePresentation::System,
+                        messages::ui_restored_unknown().into(),
+                    ),
+                    RestoredConversationEntry::TurnFailed(kind) => (
+                        MessagePresentation::System,
+                        messages::ui_restored_failure(kind.to_string()).into(),
+                    ),
+                    RestoredConversationEntry::TurnCancelled => (
+                        MessagePresentation::System,
+                        messages::ui_restored_cancel().into(),
+                    ),
+                    RestoredConversationEntry::Interrupted => (
+                        MessagePresentation::System,
+                        messages::ui_restored_interrupt().into(),
+                    ),
+                    _ => unreachable!("content and activity entries were projected above"),
+                };
+                conversation.push_product(presentation, body);
             }
             if let Some(id) = restored_group {
                 conversation
@@ -1871,7 +2052,10 @@ impl TuiState {
                     .unwrap()
                     .finish(GroupOutcome::Interrupted, false);
             }
-            conversation.push(format!("System\nCurrent Session: {}", metadata.session_id));
+            conversation.push_product(
+                MessagePresentation::System,
+                messages::ui_current_session(&metadata.session_id),
+            );
         }
         let context_gauge = metadata.restored_session.as_ref().and_then(|restored| {
             restored.context.map(|context| ContextGauge {
@@ -1883,11 +2067,15 @@ impl TuiState {
             })
         });
         let mut state = Self {
+            locale: LocaleSnapshot::new("zh-Hans").expect("test and detached UI default"),
+            language_preference: "zh-Hans".into(),
+            language_source: LanguageSource::Selection,
+            app_settings: None,
             activity: RunActivity::default(),
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
             repository_root: metadata.repository_root,
-            model_identity: metadata.model_identity,
+            model_identity: metadata.model_identity.into(),
             access_context: metadata.access_context,
             model_presentation: metadata.model_presentation,
             model_profiles: metadata.model_profiles,
@@ -1937,23 +2125,25 @@ impl TuiState {
         };
         for event in metadata.recovery_events {
             state.navigation.timeline.push(TimelineItem {
-                summary: Some(format!(
-                    "恢复 · {}",
+                color: crate::tui::theme::TEXT,
+                summary: Some(
                     match &event {
-                        ThreadRecoveryEvent::TailBytesDiscarded { bytes } =>
-                            format!("清理不完整尾部 · {bytes} bytes"),
+                        ThreadRecoveryEvent::TailBytesDiscarded { bytes } => {
+                            messages::timeline_recovery_tail(*bytes as u64)
+                        }
                         ThreadRecoveryEvent::CallOutcomeUnknownRecorded {
                             interrupted_turn_id,
                             call_id,
                             ..
-                        } => format!("结果未知 · 调用 #{call_id} · T{interrupted_turn_id}"),
+                        } => messages::timeline_recovery_call(*call_id, *interrupted_turn_id),
                         ThreadRecoveryEvent::InterruptedRecorded {
                             interrupted_turn_id,
                             ..
-                        } => format!("会话已中断 · T{interrupted_turn_id}"),
+                        } => messages::timeline_recovery_interrupted(*interrupted_turn_id),
                     }
-                )),
-                label: format!("本次恢复 · {}", format_recovery_event(&event)),
+                    .into(),
+                ),
+                label: format_recovery_event(&event).into(),
                 call_id: None,
             });
         }
@@ -1968,6 +2158,39 @@ impl TuiState {
             return UiAction::Continue;
         }
         self.scroll_drag = None;
+        if is_exit_key(key) {
+            return UiAction::Exit;
+        }
+        if let Some(panel) = &mut self.app_settings {
+            return match panel.handle_key(key) {
+                Some(action) => action,
+                None => {
+                    self.app_settings = None;
+                    UiAction::Continue
+                }
+            };
+        }
+        if key.code == KeyCode::F(8) {
+            self.app_settings = Some(settings_panel::SettingsPanel::new(
+                false,
+                &self.language_preference,
+            ));
+            return UiAction::Continue;
+        }
+        if key.code == KeyCode::Enter
+            && !self.input.text.starts_with(' ')
+            && !self.input.text.contains('\n')
+            && matches!(self.input.text.as_str(), "/settings" | "/language")
+        {
+            let direct = self.input.text == "/language";
+            self.input.clear();
+            self.input_feedback = None;
+            self.app_settings = Some(settings_panel::SettingsPanel::new(
+                direct,
+                &self.language_preference,
+            ));
+            return UiAction::Continue;
+        }
         if let Some(management) = self.management.as_mut() {
             return match management.handle_key(key) {
                 model_management::Action::Continue => UiAction::Continue,
@@ -2328,6 +2551,10 @@ impl TuiState {
 
     fn handle_event(&mut self, event: Event) -> UiAction {
         match event {
+            Event::Paste(_) if self.app_settings.is_some() => UiAction::Continue,
+            Event::Mouse(mouse) if self.app_settings.is_some() => {
+                self.app_settings.as_mut().unwrap().handle_mouse(mouse)
+            }
             Event::Paste(text) if self.sessions.is_some() => {
                 self.sessions.as_mut().unwrap().paste(&text);
                 UiAction::Continue
@@ -2589,7 +2816,7 @@ impl TuiState {
         self.slash_completion_hidden = false;
     }
 
-    fn open_model_popup(&mut self, error: Option<String>) {
+    fn open_model_popup(&mut self, error: Option<Text>) {
         self.sessions = None;
         self.models = Some(ModelPopup {
             selected: self
@@ -2607,9 +2834,7 @@ impl TuiState {
         if self.running {
             self.model_access_notice = Some(ModelAccessNotice::SwitchWhileRunning);
         } else if !self.managed_commands {
-            self.open_model_popup(Some(
-                "模型选择仅支持托管 TUI；使用 --profile 启动指定模型".to_owned(),
-            ));
+            self.open_model_popup(Some(messages::ui_models_unmanaged().into()));
         } else if self.management_available {
             return UiAction::OpenManagement;
         } else {
@@ -2650,7 +2875,7 @@ impl TuiState {
                     if item.current {
                         self.models = None;
                     } else if let Some(reason) = &item.unavailable_reason {
-                        popup.error = Some(format!("模型不可用：{reason}"));
+                        popup.error = Some(messages::ui_model_unavailable(reason).into());
                     } else {
                         return UiAction::SwitchModel(item.profile_name.clone());
                     }
@@ -2787,7 +3012,7 @@ impl TuiState {
         self.last_content_scope = None;
         self.process_scope = None;
         self.activity = RunActivity {
-            phase: RunPhase::Processing("运行中"),
+            phase: RunPhase::Processing(messages::activity_running()),
             ..RunActivity::default()
         };
         self.delivery.begin_turn();
@@ -2889,14 +3114,15 @@ impl TuiState {
             }
             Err(TurnError::Cancelled) => {
                 self.activity.finish(RunPhase::Cancelled);
-                self.conversation.push("System\nturn cancelled".to_owned());
+                self.conversation
+                    .push_product(MessagePresentation::System, messages::ui_cancelled());
             }
             Err(error) => {
                 self.activity.finish(RunPhase::Failed);
-                self.conversation.push(format!(
-                    "Error\n{}",
-                    user_error_with_context(&error, self.access_context)
-                ));
+                self.conversation.push_product(
+                    MessagePresentation::Error,
+                    user_error_message(&error, self.access_context),
+                );
             }
         }
         self.running = false;
@@ -3258,8 +3484,11 @@ impl TuiState {
                 let call_id = trace_call_id(record.event())
                     .map(|call| (record.session_id().as_str().to_owned(), call));
                 self.navigation.timeline.push(TimelineItem {
-                    summary: Some(format!("实时 · {}", timeline::summarize(record.event()),)),
-                    label: format!("实时 {}", format_trace(&record)),
+                    color: timeline::event_color(record.event()),
+                    summary: Some(
+                        messages::timeline_live(timeline::summarize(record.event())).into(),
+                    ),
+                    label: messages::timeline_live(format_trace(&record)).into(),
                     call_id,
                 });
                 if self.navigation.timeline_follow {
@@ -3353,9 +3582,8 @@ impl TuiState {
                 checkpoint_sequence,
                 ..
             } => {
-                let text = format!(
-                    "---------------- 历史已压缩 · checkpoint #{checkpoint_sequence} ----------------"
-                );
+                let text: Text =
+                    messages::timeline_checkpoint(format!("#{checkpoint_sequence}")).into();
                 if let Some(id) = self.active_group.filter(|_| self.running) {
                     self.conversation.continue_activity(id, self.active_answer);
                     self.conversation
@@ -3363,7 +3591,8 @@ impl TuiState {
                         .unwrap()
                         .push_node(ActivityNode::Checkpoint(text));
                 } else {
-                    self.conversation.push(text);
+                    self.conversation
+                        .push_product(MessagePresentation::Checkpoint, text);
                 }
                 if let Some(gauge) = self.context_gauge.as_mut() {
                     if let Some(tokens) = after_tokens {
@@ -3625,46 +3854,42 @@ fn format_recovery_event(event: &ThreadRecoveryEvent) -> String {
 
 #[cfg(test)]
 fn user_error(error: &TurnError) -> String {
-    user_error_with_context(error, crate::access_diagnostics::AccessContext::Generic)
+    LocaleSnapshot::new("zh-Hans")
+        .unwrap()
+        .format(&user_error_message(
+            error,
+            crate::access_diagnostics::AccessContext::Generic,
+        ))
 }
-
-fn user_error_with_context(
+fn user_error_message(
     error: &TurnError,
     context: crate::access_diagnostics::AccessContext,
-) -> String {
+) -> codebase_agent::i18n::Message {
     match error {
-        TurnError::Cancelled => "turn cancelled".to_owned(),
-        TurnError::Model { kind, facts, .. } => crate::access_diagnostics::format_failure(
+        TurnError::Cancelled => messages::ui_cancelled(),
+        TurnError::Model { kind, facts, .. } => crate::access_diagnostics::failure_message(
             *kind,
             *facts,
             context,
             crate::access_diagnostics::Operation::Generation,
         ),
-        TurnError::History(_) => "internal history consistency failure".to_owned(),
+        TurnError::History(_) => messages::ui_history_error(),
         TurnError::ContextLimitExceeded {
             limit_bytes,
             actual_bytes,
-        } => format!("context limit exceeded: {actual_bytes} bytes exceeds {limit_bytes}"),
+        } => messages::ui_byte_error(*actual_bytes as u64, *limit_bytes as u64),
         TurnError::ContextTokenLimitExceeded {
             limit_tokens,
             actual_tokens,
-        } => {
-            format!("context limit exceeded: {actual_tokens} tokens exceeds {limit_tokens}")
-        }
-        TurnError::CompactionFailed { .. } => "automatic context compaction failed".to_owned(),
-        TurnError::IneffectiveCompaction { .. } => {
-            "automatic context compaction did not reduce the request".to_owned()
-        }
-        TurnError::ContextLimitExceededAfterCompaction { .. } => {
-            "context limit still exceeded after automatic compaction".to_owned()
-        }
+        } => messages::ui_token_error(*actual_tokens as u64, *limit_tokens as u64),
+        TurnError::CompactionFailed { .. } => messages::ui_compact_error(),
+        TurnError::IneffectiveCompaction { .. } => messages::ui_compact_ineffective(),
+        TurnError::ContextLimitExceededAfterCompaction { .. } => messages::ui_compact_limit(),
         TurnError::ContextTokenLimitExceededAfterCompaction { .. } => {
-            "token context limit still exceeded after automatic compaction".to_owned()
+            messages::ui_compact_token_limit()
         }
-        TurnError::ThreadStore(_) => "thread persistence failure".to_owned(),
-        TurnError::SessionUnavailableAfterPersistenceFailure => {
-            "session unavailable after thread persistence failure".to_owned()
-        }
+        TurnError::ThreadStore(_) => messages::ui_persistence(),
+        TurnError::SessionUnavailableAfterPersistenceFailure => messages::ui_persistence_session(),
     }
 }
 
@@ -3685,7 +3910,12 @@ mod access_feedback_regression {
             .conversation
             .messages
             .iter()
-            .map(|message| message.source.as_str())
+            .map(|message| {
+                message
+                    .product
+                    .as_ref()
+                    .map_or_else(|| message.source.clone(), |text| state.locale.text(text))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         assert!(rendered.contains("HTTP 402"));
@@ -3730,6 +3960,20 @@ mod tests {
         format_session_activity, refresh_sessions, rename_session, wrap_conversation,
     };
 
+    fn rendered_conversation(state: &TuiState) -> String {
+        state
+            .conversation
+            .messages
+            .iter()
+            .map(|message| {
+                message
+                    .product
+                    .as_ref()
+                    .map_or_else(|| message.source.clone(), |text| state.locale.text(text))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     fn state() -> TuiState {
         TuiState::new(metadata())
     }
@@ -4236,7 +4480,8 @@ mod tests {
         use unicode_width::UnicodeWidthStr;
         for (width, height) in [(100, 30), (40, 15), (24, 9), (12, 9)] {
             let mut state = state();
-            state.model_identity = "opaque / vendor / protocol [SDK]".to_owned();
+            state.locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
+            state.model_identity = "opaque / vendor / protocol [SDK]".into();
             state.model_presentation = Some(crate::app_config::ModelPresentation {
                 name: "deepseek-flash".to_owned(),
                 reasoning: codebase_agent::ReasoningPolicy::Enabled {
@@ -4278,7 +4523,7 @@ mod tests {
                     && !status.contains("SDK")
             );
             if width == 100 {
-                assert!(status.contains("deepseek-flash") && status.contains("思考high"));
+                assert!(status.contains("deepseek-flash") && status.contains("Reasoning high"));
                 assert!(status.find("deepseek-flash").unwrap() > 50);
             }
             if state.observation_toggle.width > 0 {
@@ -4406,11 +4651,11 @@ mod tests {
             .observe(&TraceEvent::ModelWaitThresholdReached {
                 threshold_millis: 100,
             });
-        assert_eq!(state.activity.label(), "本轮失败");
+        assert_eq!(state.activity.label(&state.locale), "本轮失败");
         state.begin_turn("next".to_owned());
         state.observe_cancellation(&TurnCancellation::new());
         assert!(!state.activity.cancellation_requested);
-        assert_eq!(state.activity.label(), "运行中");
+        assert_eq!(state.activity.label(&state.locale), "运行中");
         assert!(matches!(
             TuiState::new(metadata()).activity.phase,
             super::RunPhase::Idle
@@ -4462,10 +4707,10 @@ mod tests {
                 }
             ) {
                 assert!(!state.activity.terminal());
-                assert_eq!(state.activity.label(), "工具执行中 0");
+                assert_eq!(state.activity.label(&state.locale), "工具执行中 0");
             }
         }
-        assert_eq!(state.activity.label(), "已完成");
+        assert_eq!(state.activity.label(&state.locale), "已完成");
         state.begin_turn("next".to_owned());
         state.activity.observe(&TraceEvent::ToolAdmitted {
             call_id: starts[0],
@@ -4478,7 +4723,7 @@ mod tests {
                 tool_name: "tool".to_owned(),
             });
         }
-        assert!(rendered_activity(&mut state, 40).contains(state.activity.summary()));
+        assert!(rendered_activity(&mut state, 40).contains(&state.activity.summary(&state.locale)));
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         state.observe_cancellation(&cancellation);
@@ -4489,13 +4734,13 @@ mod tests {
             .activity
             .observe(&TraceEvent::ToolRejected { call_id: starts[1] });
         assert!(state.activity.executing.is_empty());
-        assert!(state.activity.label().starts_with("取消中"));
+        assert!(state.activity.label(&state.locale).starts_with("取消中"));
         state.activity.observe(&TraceEvent::ToolStarted {
             call_id: starts[0],
             tool_name: "late".to_owned(),
         });
         state.activity.observe(&TraceEvent::TurnCancelled);
-        assert_eq!(state.activity.label(), "已取消");
+        assert_eq!(state.activity.label(&state.locale), "已取消");
         assert!(state.activity.executing.is_empty());
         state.activity.observe(&TraceEvent::ToolStarted {
             call_id: starts[1],
@@ -4503,7 +4748,7 @@ mod tests {
         });
         assert!(state.activity.executing.is_empty());
         state.finish_turn(Err(TurnError::Cancelled));
-        assert_eq!(state.activity.summary(), "已取消");
+        assert_eq!(state.activity.summary(&state.locale), "已取消");
     }
 
     #[tokio::test]
@@ -4562,27 +4807,29 @@ mod tests {
             2
         );
         assert_eq!(batched.navigation.timeline.len(), 2);
-        assert_eq!(batched.activity.summary(), "正在思考中");
+        assert_eq!(batched.activity.summary(&batched.locale), "正在思考中");
         // Yield point between bounded batches: input/cancellation remains actionable.
         let cancellation = TurnCancellation::new();
         cancellation.cancel();
         batched.observe_cancellation(&cancellation);
-        assert_eq!(batched.activity.summary(), "取消中");
+        assert_eq!(batched.activity.summary(&batched.locale), "取消中");
         super::drain_ready_observations(&mut batched, &mut receiver, 128);
         assert_eq!(
             batched
                 .navigation
                 .timeline
                 .iter()
-                .map(|item| item.label.clone())
+                .map(|item| batched.locale.text(&item.label))
                 .collect::<Vec<_>>(),
             agent
                 .trace_records()
                 .iter()
-                .map(|record| format!("实时 {}", super::format_trace(record)))
+                .map(|record| batched.locale.format(
+                    &codebase_agent::i18n::messages::timeline_live(super::format_trace(record))
+                ))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(batched.activity.summary(), "已完成");
+        assert_eq!(batched.activity.summary(&batched.locale), "已完成");
         assert_eq!(
             super::drain_ready_observations(&mut batched, &mut receiver, 128),
             0
@@ -4602,7 +4849,7 @@ mod tests {
         for count in [0, 2] {
             state.activity.executing = (0..count).collect();
             assert_eq!(
-                state.activity.summary(),
+                state.activity.summary(&state.locale),
                 if count == 0 {
                     "正在处理结果"
                 } else {
@@ -4610,7 +4857,9 @@ mod tests {
                 }
             );
             assert!(super::metadata_text(&state).contains(&format!("工具执行中 {count}")));
-            assert!(rendered_activity(&mut state, 40).contains(state.activity.summary()));
+            assert!(
+                rendered_activity(&mut state, 40).contains(&state.activity.summary(&state.locale))
+            );
         }
         state
             .activity
@@ -4619,13 +4868,13 @@ mod tests {
                 kind: codebase_agent::ModelErrorKind::RateLimited,
                 delay_millis: 1000,
             });
-        assert_eq!(state.activity.summary(), "等待重试");
+        assert_eq!(state.activity.summary(&state.locale), "等待重试");
         assert!(super::metadata_text(&state).contains("第2次 · 退避1000ms"));
         assert!(!rendered_activity(&mut state, 150).contains("1000ms"));
         state
             .activity
             .observe(&codebase_agent::TraceEvent::ModelRequested { history_len: 3 });
-        assert_eq!(state.activity.summary(), "正在思考中");
+        assert_eq!(state.activity.summary(&state.locale), "正在思考中");
     }
 
     #[test]
@@ -5088,18 +5337,21 @@ mod tests {
                 ].into();
                 state.navigation.timeline = vec![
                     TimelineItem {
+                        color: super::theme::TEXT,
                         summary: None,
-                        label: "#041 T2 S2 · call 5 allocated".to_owned(),
+                        label: "#041 T2 S2 · call 5 allocated".into(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
+                        color: super::theme::TEXT,
                         summary: None,
-                        label: "#042 T2 S2 · list_files started".to_owned(),
+                        label: "#042 T2 S2 · list_files started".into(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                     TimelineItem {
+                        color: super::theme::TEXT,
                         summary: None,
-                        label: "#043 T2 S2 · call 5 finished · Success".to_owned(),
+                        label: "#043 T2 S2 · call 5 finished · Success".into(),
                         call_id: Some((state.session_id.clone(), 5)),
                     },
                 ];
@@ -5273,7 +5525,7 @@ mod tests {
                             SessionListItem {
                                 path: "fixture-current.jsonl".into(),
                                 label: "2026-10-07 14:20 · 入口说明 · 8 条消息".to_owned(),
-                                detail: String::new(),
+                                detail: Default::default(),
                                 search_text: String::new(),
                                 available: true,
                                 current: true,
@@ -5281,7 +5533,7 @@ mod tests {
                             SessionListItem {
                                 path: "fixture-old.jsonl".into(),
                                 label: "2026-10-06 11:30 · 模块职责 · 6 条消息".to_owned(),
-                                detail: String::new(),
+                                detail: Default::default(),
                                 search_text: String::new(),
                                 available: true,
                                 current: false,
@@ -5289,7 +5541,7 @@ mod tests {
                             SessionListItem {
                                 path: "fixture-invalid.jsonl".into(),
                                 label: "历史记录读取失败".to_owned(),
-                                detail: String::new(),
+                                detail: Default::default(),
                                 search_text: String::new(),
                                 available: false,
                                 current: false,
@@ -5322,8 +5574,10 @@ mod tests {
                     .into_iter()
                     .enumerate()
                     .map(|(index, (summary, call))| TimelineItem {
-                        summary: Some(summary.to_owned()),
-                        label: format!("fixture #{index} · full event scope retained locally"),
+                        color: crate::tui::theme::TEXT,
+                        summary: Some((summary.to_owned()).into()),
+                        label: (format!("fixture #{index} · full event scope retained locally"))
+                            .into(),
                         call_id: call.map(|call| (state.session_id.clone(), call)),
                     })
                     .collect();
@@ -5399,7 +5653,7 @@ mod tests {
     #[test]
     fn model_identity_is_available_in_session_information() {
         let state = TuiState::new(metadata());
-        assert!(super::metadata_text(&state).contains("Model: test-model"));
+        assert!(super::metadata_text(&state).contains("模型: test-model"));
     }
 
     pub(super) fn metadata() -> TuiMetadata {
@@ -5461,8 +5715,9 @@ mod tests {
         let mut state = state();
         state.navigation.timeline = (0..80)
             .map(|n| TimelineItem {
+                color: crate::tui::theme::TEXT,
                 summary: None,
-                label: format!("event {n}"),
+                label: (format!("event {n}")).into(),
                 call_id: Some((state.session_id.clone(), 7)),
             })
             .collect();
@@ -5688,7 +5943,7 @@ mod tests {
                 session.open_sessions(vec![SessionListItem {
                     path: path.clone(),
                     label: "other".to_owned(),
-                    detail: String::new(),
+                    detail: Default::default(),
                     search_text: String::new(),
                     available: true,
                     current: false,
@@ -5944,6 +6199,7 @@ mod tests {
             Some(Ok(Event::Key(_)))
         ));
         assert!(!cancellation.is_cancelled());
+        reader.acknowledge(true);
         sender
             .unbounded_send(Ok(Event::Key(KeyEvent::new(
                 KeyCode::Esc,
@@ -6060,6 +6316,7 @@ mod tests {
     #[test]
     fn header_renders_context_capacity_threshold_percentage_and_source() {
         let mut state = state();
+        state.locale = codebase_agent::i18n::LocaleSnapshot::new("en").unwrap();
         state.observe_context(&codebase_agent::TraceEvent::ContextTokensMeasured {
             tokens: 650_000,
             input_capacity_tokens: 936_000,
@@ -6082,8 +6339,8 @@ mod tests {
         assert!(rendered.contains("69.4%"));
         assert!(metadata.contains("compact at 800.0K"));
         assert!(metadata.contains("Hybrid"));
-        assert!(metadata.contains("Approaching"));
-        assert!(metadata.contains("auto-compaction will run at threshold"));
+        assert!(metadata.contains("Near limit"));
+        assert!(metadata.contains("Auto-compacts at the limit"));
         assert!(metadata.contains("/new starts empty"));
     }
 
@@ -6185,8 +6442,9 @@ mod tests {
         state.navigation.detail_scroll.jump_to_end();
         state.navigation.timeline = (0..8)
             .map(|index| TimelineItem {
+                color: crate::tui::theme::TEXT,
                 summary: None,
-                label: format!("event {index}"),
+                label: (format!("event {index}")).into(),
                 call_id: None,
             })
             .collect();
@@ -6543,8 +6801,9 @@ mod tests {
             },
         );
         state.navigation.timeline.push(TimelineItem {
+            color: crate::tui::theme::TEXT,
             summary: None,
-            label: "tool finished".to_owned(),
+            label: ("tool finished".to_owned()).into(),
             call_id: Some((state.session_id.clone(), call_id)),
         });
         state.navigation.selected_timeline = Some(0);
@@ -6577,8 +6836,9 @@ mod tests {
             },
         );
         state.navigation.timeline.push(TimelineItem {
+            color: crate::tui::theme::TEXT,
             summary: None,
-            label: "tool finished".to_owned(),
+            label: ("tool finished".to_owned()).into(),
             call_id: Some((state.session_id.clone(), 7)),
         });
         state.navigation.selected_timeline = Some(0);
@@ -6641,11 +6901,11 @@ mod tests {
             context: None,
         });
         let state = TuiState::new(metadata);
-        let text = state.conversation.join("\n");
+        let text = rendered_conversation(&state);
         assert!(!text.contains("Recovered tool activity"));
         assert!(!text.contains("Recovered tool output"));
         assert!(text.contains("question") && text.contains("answer"));
-        assert!(text.contains("unknown") && text.contains("interrupted"));
+        assert!(text.contains("结果未知") && text.contains("会话已中断"));
     }
 
     fn recovered_tool_metadata() -> TuiMetadata {
@@ -6738,7 +6998,12 @@ mod tests {
             .position(|item| item.call_id == Some(("old-two".to_owned(), 1)))
             .unwrap();
         assert!(first < second);
-        assert!(state.navigation.timeline[second].label.contains("结果未知"));
+        assert!(
+            state
+                .locale
+                .text(&state.navigation.timeline[second].label)
+                .contains("结果未知")
+        );
         state.navigation.select_timeline(first);
         state.observation_mode = super::ObservationMode::Open;
         render_at(&mut state, 150, 38);
@@ -6781,11 +7046,8 @@ mod tests {
         state.navigation.timeline_to_latest();
         assert!(
             state
-                .navigation
-                .timeline
-                .last()
-                .unwrap()
-                .label
+                .locale
+                .text(&state.navigation.timeline.last().unwrap().label)
                 .starts_with("实时")
         );
         assert!(state.navigation.timeline_follow);
@@ -6805,7 +7067,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(!text.contains("1: fn main()"));
-        let conversation = state.conversation.join("\n")
+        let conversation = rendered_conversation(&state)
             + &state
                 .conversation_layout
                 .lines
@@ -6816,8 +7078,8 @@ mod tests {
         for marker in [
             "历史已压缩",
             "checkpoint #8",
-            "unknown",
-            "interrupted",
+            "结果未知",
+            "会话已中断",
             "not delivered",
             "session",
         ] {
@@ -6882,21 +7144,51 @@ mod tests {
             initial_question: None,
         });
 
-        assert!(state.navigation.timeline[0].label.contains("历史事实"));
+        assert!(
+            state
+                .locale
+                .text(&state.navigation.timeline[0].label)
+                .contains("历史事实")
+        );
         let recovery = state
             .navigation
             .timeline
             .iter()
-            .position(|item| item.label.contains("recovery"))
+            .position(|item| state.locale.text(&item.label).contains("recovery"))
             .unwrap();
         assert!(recovery > 0);
-        assert!(state.navigation.timeline[recovery].label.contains("turn 3"));
-        assert!(state.conversation[0].contains("3 model-visible history entries"));
-        assert!(state.conversation[1].contains("历史已压缩"));
-        assert!(state.conversation[1].contains("checkpoint #12"));
+        assert!(
+            state
+                .locale
+                .text(&state.navigation.timeline[recovery].label)
+                .contains("turn 3")
+        );
+        assert!(
+            state
+                .locale
+                .text(state.conversation.messages[0].product.as_ref().unwrap())
+                .contains("3 条模型可见历史")
+        );
+        assert!(
+            state
+                .locale
+                .text(state.conversation.messages[1].product.as_ref().unwrap())
+                .contains("历史已压缩")
+        );
+        assert!(
+            state
+                .locale
+                .text(state.conversation.messages[1].product.as_ref().unwrap())
+                .contains("checkpoint #12")
+        );
         assert_eq!(state.conversation[2], "You (recovered)\nfollow-up");
         assert_eq!(state.conversation[3], "Agent (recovered)\nanswer");
-        assert!(state.conversation[4].contains("new-session"));
+        assert!(
+            state
+                .locale
+                .text(state.conversation.messages[4].product.as_ref().unwrap())
+                .contains("new-session")
+        );
         assert_eq!(state.context_gauge.unwrap().tokens, 420);
     }
 
@@ -7018,11 +7310,13 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .error
+                .as_ref()
+                .map(|text| state.locale.text(text))
                 .as_deref()
                 .unwrap()
                 .contains("missing API key")
         );
-        assert_eq!(state.model_identity, "test-model");
+        assert_eq!(state.locale.text(&state.model_identity), "test-model");
         state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(state.input.text, "draft\nsecond line");
         assert!(state.conversation.is_empty());
@@ -7049,6 +7343,8 @@ mod tests {
                             .as_ref()
                             .unwrap()
                             .error
+                            .as_ref()
+                            .map(|text| state.locale.text(text))
                             .as_deref()
                             .unwrap()
                             .contains("--profile")
@@ -7084,6 +7380,7 @@ mod tests {
             byte: 3,
         });
         state.navigation.timeline.push(TimelineItem {
+            color: crate::tui::theme::TEXT,
             label: "real earlier event".into(),
             summary: None,
             call_id: Some(("old-session".into(), 1)),
@@ -7127,7 +7424,7 @@ mod tests {
 
             state = TuiState::with_preferences(fresh, &mut preferences);
             assert_eq!(state.session_id, session);
-            assert_eq!(state.model_identity, profile);
+            assert_eq!(state.locale.text(&state.model_identity), profile);
             assert!(state.context_gauge.is_none());
             assert_eq!(state.input.text, "draft\nkeep me");
             assert_eq!(
@@ -7263,12 +7560,13 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions"]
+            vec!["/sessions", "/settings"]
         );
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
             UiAction::Continue
         ));
+        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             UiAction::Continue
@@ -7313,7 +7611,14 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions", "/new", "/models", "/configure"]
+            vec![
+                "/sessions",
+                "/new",
+                "/models",
+                "/configure",
+                "/settings",
+                "/language"
+            ]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
             state.input = alias.to_owned().into();
@@ -7365,7 +7670,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "one.jsonl".into(),
             label: "中文标题".to_owned(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: true,
@@ -7439,12 +7744,8 @@ mod tests {
         rename_session(&mut state, Some(&managed), &path, "草稿");
         assert!(
             state
-                .sessions
-                .as_ref()
-                .unwrap()
-                .feedback
-                .as_deref()
-                .unwrap()
+                .locale
+                .text(state.sessions.as_ref().unwrap().feedback.as_ref().unwrap())
                 .contains("标题保存失败")
         );
         assert_eq!(
@@ -7482,7 +7783,7 @@ mod tests {
         let item = |path: &str, label: &str| SessionListItem {
             path: path.into(),
             label: label.to_owned(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: false,
@@ -7518,7 +7819,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "other.jsonl".into(),
             label: "other".to_owned(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: false,
@@ -7531,7 +7832,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "other.jsonl".into(),
             label: "other".to_owned(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: false,
@@ -7553,7 +7854,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "current.jsonl".into(),
             label: "current".to_owned(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: true,
@@ -7569,6 +7870,8 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .feedback
+                .as_ref()
+                .map(|text| state.locale.text(text))
                 .as_deref()
                 .unwrap()
                 .contains("仍在运行")
@@ -7587,7 +7890,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "current.jsonl".into(),
             label: "current".into(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: true,
@@ -7634,7 +7937,7 @@ mod tests {
                 .map(|index| SessionListItem {
                     path: format!("{index}.jsonl").into(),
                     label: index.to_string(),
-                    detail: String::new(),
+                    detail: Default::default(),
                     search_text: String::new(),
                     available: true,
                     current: index == 1,
@@ -7660,7 +7963,7 @@ mod tests {
                 .map(|index| SessionListItem {
                     path: format!("{index}.jsonl").into(),
                     label: index.to_string(),
-                    detail: String::new(),
+                    detail: Default::default(),
                     search_text: String::new(),
                     available: true,
                     current: index == 0,
@@ -7691,7 +7994,7 @@ mod tests {
             SessionListItem {
                 path: "first.jsonl".into(),
                 label: "first".into(),
-                detail: String::new(),
+                detail: Default::default(),
                 search_text: "other topic".into(),
                 available: true,
                 current: true,
@@ -7699,7 +8002,7 @@ mod tests {
             SessionListItem {
                 path: "second.jsonl".into(),
                 label: "你好".into(),
-                detail: String::new(),
+                detail: Default::default(),
                 search_text: "debug 中文".into(),
                 available: true,
                 current: false,
@@ -7780,7 +8083,7 @@ mod tests {
         let row = |id: &str, current| SessionListItem {
             path: format!("{id}.jsonl").into(),
             label: format!("会话 {id}"),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: "会话".into(),
             available: true,
             current,
@@ -7831,7 +8134,7 @@ mod tests {
         state.open_sessions(vec![SessionListItem {
             path: "last.jsonl".into(),
             label: "last".into(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: "last".into(),
             available: true,
             current: true,
@@ -7956,10 +8259,16 @@ mod tests {
         assert_eq!(restored.thread_id, "unrecovered");
         assert!(
             restored
-                .sessions
-                .unwrap()
-                .feedback
-                .unwrap()
+                .locale
+                .text(
+                    restored
+                        .sessions
+                        .as_ref()
+                        .unwrap()
+                        .feedback
+                        .as_ref()
+                        .unwrap()
+                )
                 .contains("恢复失败")
         );
     }
@@ -8000,7 +8309,7 @@ mod tests {
             model_switch_view: Some(Box::new(state)),
             ..Default::default()
         };
-        preferences.submission_failed(question, "missing credentials".to_owned());
+        preferences.submission_failed(question, "missing credentials".into());
         let mut fresh = metadata();
         fresh.model_profiles = model_items();
         let mut rejected = TuiState::with_preferences(fresh, &mut preferences);
@@ -8020,7 +8329,10 @@ mod tests {
         selected.model_identity = "replacement model".into();
         let restored = TuiState::with_preferences(selected, &mut preferences);
         assert_eq!(restored.input.text, "retry this question");
-        assert_eq!(restored.model_identity, "replacement model");
+        assert_eq!(
+            restored.locale.text(&restored.model_identity),
+            "replacement model"
+        );
         assert!(restored.input_feedback.is_none());
         assert!(!super::metadata_text(&restored).contains("missing credentials"));
     }
@@ -8030,7 +8342,7 @@ mod tests {
         let mut state = state();
         state.observation_mode = super::ObservationMode::Hidden;
         let error = format!("{} FULL-ERROR-END", "long recovery detail ".repeat(50));
-        state.input_feedback = Some(super::ComposerFeedback::Submission(error.clone()));
+        state.input_feedback = Some(super::ComposerFeedback::Submission(error.clone().into()));
         state.input = "draft remains editable".to_owned().into();
         assert!(rendered_activity(&mut state, 60).contains("F3 查看完整提示"));
         state.handle_key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE));
@@ -8084,7 +8396,7 @@ mod tests {
         old.open_sessions(vec![SessionListItem {
             path: "target.jsonl".into(),
             label: "target".into(),
-            detail: String::new(),
+            detail: Default::default(),
             search_text: String::new(),
             available: true,
             current: false,

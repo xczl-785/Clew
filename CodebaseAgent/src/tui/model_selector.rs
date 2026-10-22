@@ -3,6 +3,7 @@
 use super::{InputEditor, theme};
 use crate::model_management::{ModelChoice, View};
 use codebase_agent::ReasoningPolicy;
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -24,6 +25,7 @@ enum Page {
         options: Vec<ReasoningPolicy>,
         selected: usize,
         label: String,
+        capability: Option<crate::model_capabilities::CapabilityView>,
     },
     Problem {
         choice: ModelChoice,
@@ -42,7 +44,7 @@ pub(super) struct Selector {
     selected_id: Option<String>,
     query: InputEditor,
     list: ListState,
-    status: String,
+    status: Text,
     list_area: Rect,
     visible_rows: Vec<Option<RowTarget>>,
     rendered_rows: Vec<Option<RowTarget>>,
@@ -63,7 +65,7 @@ impl Selector {
             selected_id,
             query: InputEditor::default(),
             list: ListState::default(),
-            status: String::new(),
+            status: Text::default(),
             list_area: Rect::default(),
             visible_rows: Vec::new(),
             rendered_rows: Vec::new(),
@@ -144,7 +146,7 @@ impl Selector {
         self.status = result
             .as_ref()
             .err()
-            .map(ToString::to_string)
+            .map(|error| error.message())
             .unwrap_or_default();
     }
     fn missing_sdk(&self) -> Option<(String, String)> {
@@ -186,7 +188,11 @@ impl Selector {
         }
         self.missing_sdk()
     }
+    #[cfg(test)]
     fn issue_notice(&self) -> Option<String> {
+        self.issue_notice_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
+    }
+    fn issue_notice_localized(&self, locale: &LocaleSnapshot) -> Option<String> {
         let row = self
             .view
             .rows
@@ -197,14 +203,17 @@ impl Selector {
             return None;
         }
         let index = self.issue_index % issues.len();
-        Some(format!(
-            "资料问题 {}/{}：{} · PgUp/PgDn查看",
-            index + 1,
-            issues.len(),
-            issues[index].summary()
-        ))
+        Some(locale.format(&messages::panel_field_issue(
+            (index + 1) as u64,
+            issues[index].summary_message(),
+            issues.len() as u64,
+        )))
     }
+    #[cfg(test)]
     fn catalog_lifecycle(&self) -> Option<String> {
+        self.catalog_lifecycle_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
+    }
+    fn catalog_lifecycle_localized(&self, locale: &LocaleSnapshot) -> Option<String> {
         let selected = self
             .view
             .rows
@@ -229,7 +238,7 @@ impl Selector {
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|duration| duration.as_secs());
-        let time = catalog_age(updated, now);
+        let time = catalog_age_localized(updated, now, locale);
         let official = self
             .view
             .rows
@@ -254,12 +263,16 @@ impl Selector {
             time
         };
         Some(if official {
-            format!("{time} · 官网核对2026-10-13")
+            locale.format(&messages::panel_catalog_official(time))
         } else {
             time
         })
     }
+    #[cfg(test)]
     fn catalog_notice(&self) -> Option<String> {
+        self.catalog_notice_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
+    }
+    fn catalog_notice_localized(&self, locale: &LocaleSnapshot) -> Option<String> {
         if let Some(row) = self
             .view
             .rows
@@ -268,17 +281,19 @@ impl Selector {
             && let Some(catalog) = self.view.catalogs.get(&row.service_id)
         {
             if catalog.loading {
-                return Some(format!("{}：正在刷新模型资料…", row.service_label));
+                return Some(
+                    locale.format(&messages::panel_catalog_refreshing(&row.service_label)),
+                );
             }
             if let Some(error) = &catalog.error {
                 let retry = self
                     .refresh_target()
                     .is_some_and(|(id, _)| id == row.service_id);
-                return Some(format!(
-                    "{}：{error}{}",
-                    row.service_label,
-                    if retry { "；F5刷新" } else { "" }
-                ));
+                return Some(locale.format(&if retry {
+                    messages::panel_catalog_retry_error(error, &row.service_label)
+                } else {
+                    messages::panel_catalog_error(error, &row.service_label)
+                }));
             }
             if self
                 .view
@@ -293,19 +308,19 @@ impl Selector {
         let (id, label) = self.missing_sdk()?;
         Some(if let Some(catalog) = self.view.catalogs.get(&id) {
             if catalog.loading {
-                format!("{label}：正在获取模型…")
+                locale.format(&messages::panel_catalog_fetching(&label))
             } else if let Some(error) = &catalog.error {
-                format!("{label}：{error}；F5重试")
+                locale.format(&messages::panel_catalog_retry_error(error, &label))
             } else if catalog.insufficient_models > 0 {
-                format!(
-                    "{label}：{}个模型上下文容量不足，未加入工作列表；F5刷新",
-                    catalog.insufficient_models
-                )
+                locale.format(&messages::panel_catalog_small(
+                    catalog.insufficient_models as u64,
+                    &label,
+                ))
             } else {
-                format!("{label}：暂无可选模型；F5获取")
+                locale.format(&messages::panel_catalog_empty(&label))
             }
         } else {
-            format!("{label}：尚未获取模型；F5获取")
+            locale.format(&messages::panel_catalog_unfetched(&label))
         })
     }
     pub fn search_focused(&self) -> bool {
@@ -527,11 +542,11 @@ impl Selector {
                         .find(|row| Some(&row.id) == self.selected_id.as_ref())
                         .cloned()
                     else {
-                        self.status = "没有匹配模型".to_owned();
+                        self.status.clear();
                         return Action::Continue;
                     };
                     if let Some(error) = row.unavailable {
-                        self.status = error;
+                        self.status = error.into();
                         return Action::Continue;
                     }
                     let choice = ModelChoice {
@@ -582,14 +597,8 @@ impl Selector {
                             choice,
                             options,
                             selected,
-                            label: format!(
-                                "{} · {}\n{}",
-                                row.service_label,
-                                model_detail(&self.view, &row),
-                                capability
-                                    .map_or("能力未知".to_owned(), |capability| capability
-                                        .summary())
-                            ),
+                            label: format!("{} · {}", row.service_label, row.label),
+                            capability: capability.cloned(),
                         };
                     } else {
                         return Action::Use(ModelChoice {
@@ -623,7 +632,7 @@ impl Selector {
         }
         Action::Continue
     }
-    pub fn presentation(&self) -> (&'static str, u16, u16) {
+    pub fn presentation_localized(&self, locale: &LocaleSnapshot) -> (String, u16, u16) {
         match &self.page {
             Page::Models => {
                 let rows = self.filtered();
@@ -633,16 +642,29 @@ impl Selector {
                     .collect::<std::collections::BTreeSet<_>>()
                     .len();
                 (
-                    "选择工作模型",
+                    locale.format(&messages::panel_model_title()),
                     80,
                     (rows.len() + groups + 11).min(26) as u16,
                 )
             }
-            Page::Thinking { options, .. } => ("选择思考", 80, (options.len() + 10) as u16),
-            Page::Problem { .. } => ("模型选择反馈", 80, 16),
+            Page::Thinking { options, .. } => (
+                locale.format(&messages::panel_thinking_title()),
+                80,
+                (options.len() + 10) as u16,
+            ),
+            Page::Problem { .. } => (locale.format(&messages::panel_model_feedback()), 80, 16),
         }
     }
+    #[cfg(test)]
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+        self.draw_localized(frame, area, &LocaleSnapshot::new("zh-Hans").unwrap());
+    }
+    pub fn draw_localized(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        locale: &LocaleSnapshot,
+    ) {
         self.visible_rows.clear();
         self.list_area = Rect::default();
         match &self.page {
@@ -653,9 +675,9 @@ impl Selector {
                     area.width,
                     area.height.min(if area.height >= 7 { 2 } else { 1 }),
                 );
-                draw_search(frame, header, &self.query);
-                let field_notice = self.issue_notice();
-                let lifecycle = self.catalog_lifecycle();
+                draw_search_localized(frame, header, &self.query, locale);
+                let field_notice = self.issue_notice_localized(locale);
+                let lifecycle = self.catalog_lifecycle_localized(locale);
                 let evidence_line = field_notice.as_deref().or(lifecycle.as_deref());
                 let footer_height = area.height.saturating_sub(header.height).min(
                     if lifecycle.is_some() && field_notice.is_some() && area.height >= 9 {
@@ -700,8 +722,10 @@ impl Selector {
                     }
                     if Some(&row.id) == self.selected_id.as_ref() {
                         selected = Some(items.len());
-                        detail =
-                            super::truncate_columns(&model_detail(&self.view, row), area.width);
+                        detail = super::truncate_columns(
+                            &model_detail_localized(&self.view, row, locale),
+                            area.width,
+                        );
                     }
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) {
@@ -716,27 +740,31 @@ impl Selector {
                             if row.current { "✓" } else { " " },
                             row.label,
                             if row.uses_chatgpt_plan {
-                                " [使用ChatGPT计划]"
+                                format!(" {}", locale.format(&messages::panel_tag_chatgpt()))
                             } else {
-                                ""
+                                String::new()
                             },
                             if row.metadata.refusal_for(&row.protocol).is_some() {
-                                " [不适用]"
+                                format!(" {}", locale.format(&messages::panel_tag_inapplicable()))
                             } else if row.unavailable.is_some() {
-                                " [缺凭据]"
+                                format!(" {}", locale.format(&messages::panel_tag_credentials()))
                             } else if row.current
                                 && row.metadata.applicability_for(&row.protocol)
                                     == crate::model_metadata::Support::Unknown
                             {
-                                " [当前] [能力未确认]"
+                                format!(
+                                    " {} {}",
+                                    locale.format(&messages::panel_tag_current()),
+                                    locale.format(&messages::panel_tag_unconfirmed())
+                                )
                             } else if row.current {
-                                " [当前]"
+                                format!(" {}", locale.format(&messages::panel_tag_current()))
                             } else if row.metadata.applicability_for(&row.protocol)
                                 == crate::model_metadata::Support::Unknown
                             {
-                                " [能力未确认]"
+                                format!(" {}", locale.format(&messages::panel_tag_unconfirmed()))
                             } else {
-                                ""
+                                String::new()
                             }
                         ))
                         .style(style),
@@ -744,7 +772,8 @@ impl Selector {
                 }
                 if items.is_empty() {
                     items.push(
-                        ListItem::new("没有匹配模型").style(Style::default().fg(theme::MUTED)),
+                        ListItem::new(locale.format(&messages::panel_model_no_match()))
+                            .style(Style::default().fg(theme::MUTED)),
                     );
                 }
                 self.list.select(selected);
@@ -763,7 +792,7 @@ impl Selector {
                     .take(usize::from(body.height))
                     .cloned()
                     .collect();
-                let catalog_notice = self.catalog_notice();
+                let catalog_notice = self.catalog_notice_localized(locale);
                 let budget_notice = self
                     .view
                     .rows
@@ -776,12 +805,18 @@ impl Selector {
                             .models
                             .profiles
                             .get(&row.id)
-                            .map(|profile| row.capacity.summary(profile))
+                            .map(|profile| row.capacity.summary_localized(profile, locale))
                     });
+                let status = locale.text(&self.status);
+                let memory_notice = self
+                    .view
+                    .memory_notice
+                    .as_ref()
+                    .map(|notice| locale.text(notice));
                 let notice = if self.status.is_empty() {
                     catalog_notice
                         .as_deref()
-                        .or(self.view.memory_notice.as_deref())
+                        .or(memory_notice.as_deref())
                         .or(if footer_height < 4 {
                             field_notice.as_deref()
                         } else {
@@ -790,7 +825,7 @@ impl Selector {
                         .or(budget_notice.as_deref())
                         .unwrap_or("")
                 } else {
-                    &self.status
+                    &status
                 };
                 let notice = super::truncate_columns(notice, area.width);
                 let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
@@ -798,11 +833,11 @@ impl Selector {
                     if self.view.rows.iter().any(|row| {
                         Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan
                     }) {
-                        "↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回"
+                        locale.format(&messages::panel_model_hint_usage())
                     } else if self.refresh_target().is_some() {
-                        "↑↓选择 · Enter继续 · F5刷新资料 · Esc返回"
+                        locale.format(&messages::panel_model_hint_refresh())
                     } else {
-                        "↑↓选择 · Enter继续 · Esc返回"
+                        locale.format(&messages::panel_model_hint())
                     };
                 let footer_text = if footer_height >= 5 {
                     format!(
@@ -829,6 +864,7 @@ impl Selector {
             }
             Page::Thinking {
                 label,
+                capability,
                 options,
                 selected,
                 ..
@@ -840,9 +876,15 @@ impl Selector {
                     area.height.saturating_sub(2).min(3),
                 );
                 frame.render_widget(
-                    Paragraph::new(label.as_str())
-                        .wrap(Wrap { trim: false })
-                        .style(Style::default().fg(theme::MUTED)),
+                    Paragraph::new(format!(
+                        "{label}\n{}",
+                        capability.as_ref().map_or_else(
+                            || locale.format(&messages::panel_capability_unknown()),
+                            |c| locale.format(&c.message())
+                        )
+                    ))
+                    .wrap(Wrap { trim: false })
+                    .style(Style::default().fg(theme::MUTED)),
                     header,
                 );
                 let footer_height = area.height.saturating_sub(header.height).min(1);
@@ -864,7 +906,11 @@ impl Selector {
                                 } else {
                                     Style::default()
                                 };
-                                ListItem::new(format!("  {}", policy_label(policy))).style(style)
+                                ListItem::new(format!(
+                                    "  {}",
+                                    policy_label_localized(policy, locale)
+                                ))
+                                .style(style)
                             })
                             .collect::<Vec<_>>(),
                     )
@@ -885,62 +931,79 @@ impl Selector {
                     .collect();
                 frame.render_widget(
                     Paragraph::new(if area.width >= 50 {
-                        "↑↓选择 · Enter使用并回对话 · Esc返回模型"
+                        locale.format(&messages::panel_thinking_hint_long())
                     } else {
-                        "↑↓选择 · Enter使用 · Esc返回"
+                        locale.format(&messages::panel_thinking_hint())
                     })
                     .style(Style::default().fg(theme::MUTED)),
                     Rect::new(area.x, body.bottom(), area.width, footer_height),
                 );
             }
             Page::Problem { message, .. } => frame.render_widget(
-                Paragraph::new(format!(
-                    "{message}\n\nEnter/Esc返回选择 · n明确在新对话使用"
-                ))
-                .wrap(Wrap { trim: false }),
+                Paragraph::new(locale.format(&messages::panel_model_problem(message.message())))
+                    .wrap(Wrap { trim: false }),
                 area,
             ),
         }
     }
 }
+#[cfg(test)]
 fn catalog_age(updated: Option<u64>, now: Option<u64>) -> String {
+    catalog_age_localized(updated, now, &LocaleSnapshot::new("zh-Hans").unwrap())
+}
+fn catalog_age_localized(
+    updated: Option<u64>,
+    now: Option<u64>,
+    locale: &LocaleSnapshot,
+) -> String {
     let Some(updated) = updated else {
-        return "目录更新时间未知".to_owned();
+        return locale.format(&messages::panel_catalog_time_unknown());
     };
     let Some(age) = now.and_then(|now| now.checked_sub(updated)) else {
-        return "目录时间无法比较（本机时钟变化）".to_owned();
+        return locale.format(&messages::panel_catalog_clock());
     };
-    let age = if age < 60 {
-        format!("{age}秒")
+    locale.format(&if age < 60 {
+        messages::panel_catalog_seconds(age)
     } else if age < 3600 {
-        format!("{}分钟", age / 60)
+        messages::panel_catalog_minutes(age / 60)
     } else if age < 86400 {
-        format!("{}小时", age / 3600)
+        messages::panel_catalog_hours(age / 3600)
     } else {
-        format!("{}天", age / 86400)
-    };
-    format!("目录更新于{age}前")
+        messages::panel_catalog_days(age / 86400)
+    })
 }
 
 // Keep the editing cursor inside a single visible row; measure terminal columns, not UTF-8 bytes.
-pub(super) fn draw_search(frame: &mut ratatui::Frame<'_>, area: Rect, query: &InputEditor) {
-    draw_search_with_hint(frame, area, query, "输入模型或接入名称…");
+pub(super) fn draw_search_localized(
+    frame: &mut ratatui::Frame<'_>,
+    area: Rect,
+    query: &InputEditor,
+    locale: &LocaleSnapshot,
+) {
+    draw_search_with_hint_localized(
+        frame,
+        area,
+        query,
+        &locale.format(&messages::panel_model_search()),
+        locale,
+    );
 }
-pub(super) fn draw_search_with_hint(
+pub(super) fn draw_search_with_hint_localized(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     query: &InputEditor,
     placeholder: &str,
+    locale: &LocaleSnapshot,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let prefix = "搜索：";
+    let prefix = locale.format(&messages::panel_search_prefix());
     let prefix_width = prefix
         .width()
         .min(usize::from(area.width.saturating_sub(1)));
     frame.render_widget(
-        Paragraph::new(prefix).style(Style::default().fg(theme::MUTED)),
+        Paragraph::new(prefix.as_str()).style(Style::default().fg(theme::MUTED)),
         Rect::new(area.x, area.y, prefix_width as u16, 1),
     );
     let width = usize::from(area.width) - prefix_width;
@@ -974,24 +1037,34 @@ pub(super) fn draw_search_with_hint(
     ));
 }
 
+#[cfg(test)]
 fn model_detail(view: &View, row: &crate::model_management::ModelRow) -> String {
+    model_detail_localized(view, row, &LocaleSnapshot::new("zh-Hans").unwrap())
+}
+fn model_detail_localized(
+    view: &View,
+    row: &crate::model_management::ModelRow,
+    locale: &LocaleSnapshot,
+) -> String {
     let protocol = view
         .document
         .as_ref()
         .and_then(|d| d.models.profiles.get(&row.id))
-        .map(|p| p.protocol.as_str())
-        .unwrap_or("未知协议");
+        .map(|p| p.protocol.as_str().to_owned())
+        .unwrap_or_else(|| locale.format(&messages::panel_protocol_unknown()));
     format!("{} · {} · {protocol}", row.service_label, row.label)
 }
 
-fn policy_label(policy: &ReasoningPolicy) -> String {
+fn policy_label_localized(policy: &ReasoningPolicy, locale: &LocaleSnapshot) -> String {
     match policy {
-        ReasoningPolicy::Off => "关闭".to_owned(),
-        ReasoningPolicy::ServiceDefault => "服务默认（可能开启）".to_owned(),
-        ReasoningPolicy::Enabled { effort: None } => "开启 · 模型默认档".to_owned(),
+        ReasoningPolicy::Off => locale.format(&messages::panel_policy_off()),
+        ReasoningPolicy::ServiceDefault => locale.format(&messages::panel_policy_service()),
+        ReasoningPolicy::Enabled { effort: None } => {
+            locale.format(&messages::panel_policy_default())
+        }
         ReasoningPolicy::Enabled {
             effort: Some(effort),
-        } => format!("开启 · {effort}"),
+        } => locale.format(&messages::panel_policy_level(effort)),
     }
 }
 
@@ -1013,7 +1086,7 @@ mod tests {
                     available: true,
                     levels: levels.iter().map(|level| level.to_string()).collect(),
                     default_level: Some("high".to_owned()),
-                    source: "当前账号目录".to_owned(),
+                    source: "当前账号目录".into(),
                     note: None,
                 },
             );
@@ -1151,7 +1224,7 @@ mod tests {
         selector.key(key(KeyCode::Down));
         selector.key(key(KeyCode::Up));
         assert!(selector.issue_notice().unwrap().contains("1/2"));
-        selector.status = "目录失败；旧资料保留".to_owned();
+        selector.status = "目录失败；旧资料保留".into();
         let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 5)).unwrap();
         tiny.draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
@@ -1255,7 +1328,7 @@ mod tests {
         assert!(text.contains("目录更新于2分钟前"));
         assert!(text.contains("官网核对2026-10-13"));
         assert!(text.contains("F5刷新资料"));
-        selector.status = "刷新失败；旧资料保留".to_owned();
+        selector.status = "刷新失败；旧资料保留".into();
         let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 5)).unwrap();
         tiny.draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
@@ -1312,7 +1385,7 @@ mod tests {
             .unwrap();
         let id = row.id.clone();
         view.catalogs.get_mut("deepseek").unwrap().error =
-            Some("模型目录获取失败：HTTP 401；已有资料保留".to_owned());
+            Some("模型目录获取失败：HTTP 401；已有资料保留".into());
         let mut selector = Selector::new(view);
         selector.selected_id = Some(id);
         let notice = selector.catalog_notice().unwrap();
@@ -1377,6 +1450,8 @@ mod tests {
         view.rows[0].capacity = crate::model_budget::CapacityFacts {
             context: Some(1048576),
             output: Some(131072),
+            context_origin: crate::model_budget::CapacityOrigin::Catalog,
+            output_origin: crate::model_budget::CapacityOrigin::Official,
             context_source: "目录/context_window".to_owned(),
             output_source: "官方参考（核对2026-10-13）：https://example.test".to_owned(),
         };
@@ -1395,7 +1470,7 @@ mod tests {
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
         assert!(line(narrow.backend().buffer(), 18).ends_with('…'));
-        selector.status = "操作失败；原配置保留".to_owned();
+        selector.status = "操作失败；原配置保留".into();
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
@@ -1406,7 +1481,7 @@ mod tests {
         selector.status.clear();
         let service = selector.view.rows[0].service_id.clone();
         selector.view.catalogs.get_mut(&service).unwrap().error =
-            Some("目录失败；已有资料保留".to_owned());
+            Some("目录失败；已有资料保留".into());
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
@@ -1476,7 +1551,7 @@ mod tests {
             view,
             &Err(crate::model_management::ManagementError::Failure {
                 kind: crate::model_management::ManagementErrorKind::InvalidConfiguration,
-                message: "目录获取失败".to_owned(),
+                message: "目录获取失败".into(),
             }),
         );
         let mut terminal =
@@ -1492,7 +1567,12 @@ mod tests {
             .map(|c| c.symbol())
             .collect::<String>();
         assert!(text.contains("F5"));
-        assert!(selector.status.contains("目录获取失败"));
+        assert!(
+            LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&selector.status)
+                .contains("目录获取失败")
+        );
     }
     #[test]
     fn search_matches_model_and_connection_names_without_protocol_details() {
@@ -1707,7 +1787,7 @@ mod tests {
         let mut view = many_models();
         view.rows.truncate(2);
         view.rows[0].reasoning_available = true;
-        view.rows[1].unavailable = Some("credential missing".to_owned());
+        view.rows[1].unavailable = Some("credential missing".into());
         let mut selector = Selector::new(view);
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
@@ -1824,9 +1904,7 @@ mod tests {
                 } else {
                     ModelSelectionError::RestoreFailed {
                         candidate,
-                        fallback: SessionPreparationError::Other(
-                            "fixture reopen failure".to_owned(),
-                        ),
+                        fallback: SessionPreparationError::Other("fixture reopen failure".into()),
                         path: "fixture-thread.jsonl".into(),
                     }
                 };
@@ -1866,9 +1944,7 @@ mod tests {
         selector.failed(
             choice,
             crate::model_runtime::ModelSelectionError::Rejected(
-                crate::model_runtime::SessionPreparationError::Other(
-                    "incompatible history".to_owned(),
-                ),
+                crate::model_runtime::SessionPreparationError::Other("incompatible history".into()),
             ),
         );
         let Action::Use(choice) = selector.key(key(KeyCode::Char('n'))) else {

@@ -1,0 +1,10 @@
+terminal-raw = Could not enable terminal raw mode: { $error }
+terminal-enter = Could not enter terminal screen: { $error }
+terminal-init = Could not initialize terminal: { $error }
+terminal-leave = Could not leave terminal screen: { $error }
+terminal-restore = Could not restore terminal: { $error }
+terminal-cursor = Could not show cursor: { $error }
+terminal-hide = Could not hide cursor for drawing: { $error }
+terminal-draw = Terminal drawing failed: { $error }
+terminal-input = Terminal input failed: { $error }
+terminal-closed = Terminal event stream closed

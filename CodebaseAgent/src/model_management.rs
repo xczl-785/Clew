@@ -11,6 +11,7 @@ use crate::model_capabilities::CapabilityView;
 use crate::model_probe::ProbeKind;
 use crate::model_runtime::ModelSnapshot;
 use codebase_agent::TurnCancellation;
+use codebase_agent::i18n::{Text, messages};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tracing::Instrument;
@@ -61,14 +62,22 @@ pub(crate) enum ManagementError {
     },
     Failure {
         kind: ManagementErrorKind,
-        message: String,
+        message: Text,
     },
 }
 impl ManagementError {
-    fn failure(kind: ManagementErrorKind, message: impl Into<String>) -> Self {
+    fn failure(kind: ManagementErrorKind, message: impl Into<Text>) -> Self {
         Self::Failure {
             kind,
             message: message.into(),
+        }
+    }
+    pub(crate) fn message(&self) -> Text {
+        match self {
+            Self::SharedConfirmation { affected } => {
+                messages::management_shared_confirm(affected.join(", ")).into()
+            }
+            Self::Failure { message, .. } => message.clone(),
         }
     }
     pub fn kind(&self) -> ManagementErrorKind {
@@ -84,7 +93,14 @@ impl std::fmt::Display for ManagementError {
             Self::SharedConfirmation { affected } => {
                 write!(f, "共享接入修改影响：{}；请确认后保存", affected.join("、"))
             }
-            Self::Failure { message, .. } => write!(f, "{message}"),
+            Self::Failure { kind, message } => match message {
+                Text::Literal(value) => write!(f, "{value}"),
+                Text::Message(_) | Text::Lines(_) => write!(
+                    f,
+                    "configuration operation failed ({})",
+                    management_error_code(*kind)
+                ),
+            },
         }
     }
 }
@@ -100,7 +116,7 @@ impl From<ConfigStoreError> for ManagementError {
             ConfigStoreErrorKind::WriteFailed => ManagementErrorKind::ConfigurationWrite,
             ConfigStoreErrorKind::BackupUnavailable => ManagementErrorKind::BackupUnavailable,
         };
-        Self::failure(kind, error.to_string())
+        Self::failure(kind, error.message())
     }
 }
 
@@ -139,7 +155,7 @@ pub(crate) struct ProviderEdit {
 pub(crate) struct DraftProbeView {
     pub revision: u64,
     pub running: bool,
-    pub result: Option<String>,
+    pub result: Option<codebase_agent::i18n::Text>,
 }
 pub(crate) enum Command {
     Siwc(crate::siwc_management::AccountCommand),
@@ -178,7 +194,7 @@ pub(crate) struct ModelRow {
     pub reasoning_available: bool,
     pub identity: String,
     pub current: bool,
-    pub unavailable: Option<String>,
+    pub unavailable: Option<Text>,
     pub metadata: crate::model_metadata::ModelMetadata,
     pub capacity: crate::model_budget::CapacityFacts,
     pub field_issues: Vec<crate::model_catalog::FieldIssue>,
@@ -192,17 +208,17 @@ pub(crate) struct View {
     pub path: PathBuf,
     pub document: Option<ConfigFile>,
     pub rows: Vec<ModelRow>,
-    pub file_error: Option<String>,
-    pub write_error: Option<String>,
-    pub current_identity: Option<String>,
+    pub file_error: Option<Text>,
+    pub write_error: Option<Text>,
+    pub current_identity: Option<Text>,
     pub current_presentation: Option<crate::app_config::ModelPresentation>,
     pub current_invalid: bool,
-    pub session_error: Option<String>,
+    pub session_error: Option<Text>,
     pub restart_required: bool,
     pub draft_probe: Option<DraftProbeView>,
     pub capabilities: BTreeMap<String, CapabilityView>,
     pub catalogs: BTreeMap<String, crate::model_catalog::CatalogView>,
-    pub memory_notice: Option<String>,
+    pub memory_notice: Option<Text>,
 }
 
 struct DraftProbeJob {
@@ -213,7 +229,9 @@ struct DraftProbeJob {
     revision: u64,
     version: ConfigVersion,
     cancellation: TurnCancellation,
-    receiver: tokio::sync::oneshot::Receiver<Result<String, String>>,
+    receiver: tokio::sync::oneshot::Receiver<
+        Result<codebase_agent::i18n::Text, codebase_agent::i18n::Text>,
+    >,
 }
 struct CatalogJob {
     span: tracing::Span,
@@ -222,8 +240,7 @@ struct CatalogJob {
     version: ConfigVersion,
     scope: crate::model_catalog::CatalogScope,
     cancellation: TurnCancellation,
-    receiver:
-        tokio::sync::oneshot::Receiver<Result<Vec<crate::model_catalog::CatalogModel>, String>>,
+    receiver: tokio::sync::oneshot::Receiver<Result<Vec<crate::model_catalog::CatalogModel>, Text>>,
 }
 pub(crate) struct ModelManagement {
     accounts: crate::siwc_management::Accounts,
@@ -231,11 +248,11 @@ pub(crate) struct ModelManagement {
     store: ConfigStore,
     snapshot: ConfigSnapshot,
     accepted: Option<ConfigFile>,
-    file_error: Option<String>,
+    file_error: Option<Text>,
     memory: crate::model_memory::ModelMemory,
     memory_bytes: Option<Vec<u8>>,
-    memory_notice: Option<String>,
-    catalog_errors: BTreeMap<String, String>,
+    memory_notice: Option<Text>,
+    catalog_errors: BTreeMap<String, Text>,
     catalog_job: Option<CatalogJob>,
     background_catalogs: Vec<CatalogJob>,
     draft_probe: Option<DraftProbeView>,
@@ -243,7 +260,7 @@ pub(crate) struct ModelManagement {
     current_id: Option<String>, // Projection only. The composition root publishes accepted changes.
     current_model: Option<ResolvedModel>,
     current_ready: bool,
-    session_error: Option<String>,
+    session_error: Option<Text>,
     debug_compact: bool,
     startup_tool_settings: (usize, usize),
 }
@@ -254,13 +271,13 @@ impl ModelManagement {
         let file_error = snapshot.document.as_ref().err().cloned();
         let startup_tool_settings = accepted
             .as_ref()
-            .and_then(|document| AppConfig::from_document(document).ok())
+            .and_then(|document| AppConfig::from_document_text(document).ok())
             .map_or((2, 2), |config| {
                 (config.parallel_tools(), config.execution_capacity())
             });
         let (memory_bytes, mut memory_notice) = match store.load_model_memory() {
             Ok(bytes) => (bytes, None),
-            Err(error) => (None, Some(error)),
+            Err(error) => (None, Some(Text::from(error))),
         };
         let restored = memory_bytes
             .as_deref()
@@ -268,12 +285,12 @@ impl ModelManagement {
             .transpose();
         let memory = match restored {
             Ok(Some(memory)) => memory,
-            Ok(None) => crate::model_memory::ModelMemory::empty().unwrap_or_else(|error| {
-                memory_notice = Some(error);
+            Ok(None) => crate::model_memory::ModelMemory::empty().unwrap_or_else(|_| {
+                memory_notice = Some(messages::management_memory_init().into());
                 crate::model_memory::ModelMemory::unavailable()
             }),
-            Err(error) => {
-                memory_notice = Some(error);
+            Err(_) => {
+                memory_notice = Some(messages::management_memory_invalid().into());
                 crate::model_memory::ModelMemory::empty()
                     .unwrap_or_else(|_| crate::model_memory::ModelMemory::unavailable())
             }
@@ -304,19 +321,20 @@ impl ModelManagement {
         }
     }
 
-    pub fn config(&self) -> Result<AppConfig, String> {
-        AppConfig::from_document(
+    pub fn config(&self) -> Result<AppConfig, Text> {
+        AppConfig::from_document_text(
             self.accepted
                 .as_ref()
-                .ok_or("配置尚未有效；F4打开模型管理修复")?,
+                .ok_or_else(messages::management_config_not_ready)?,
         )
+        .map_err(Into::into)
     }
 
     pub fn accounts_root(&self) -> std::path::PathBuf {
         crate::siwc_management::accounts_root(self.store.path())
     }
 
-    pub fn selection(&self, explicit: Option<&str>) -> Result<Option<ResolvedModel>, String> {
+    pub fn selection(&self, explicit: Option<&str>) -> Result<Option<ResolvedModel>, Text> {
         if let Some(name) = explicit {
             return self.resolve_working(name).map(Some);
         }
@@ -335,7 +353,11 @@ impl ModelManagement {
         let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
             codebase_agent::ModelAuth::None
         } else {
-            let Ok(auth) = model.access_settings().0.resolve_auth(&SystemCredentials) else {
+            let Ok(auth) = model
+                .access_settings()
+                .0
+                .resolve_auth_text(&SystemCredentials)
+            else {
                 return Ok(None);
             };
             auth
@@ -350,27 +372,28 @@ impl ModelManagement {
         self.resolve_working(&last.profile).map(Some)
     }
 
-    pub fn resolve(&self, id: &str) -> Result<ResolvedModel, String> {
+    pub fn resolve(&self, id: &str) -> Result<ResolvedModel, Text> {
         let model = self.configured_model(id)?;
         self.guard_account_access(&model)?;
         Ok(model)
     }
 
     // Metadata presentation is read-only; credential preparation is gated separately.
-    fn configured_model(&self, id: &str) -> Result<ResolvedModel, String> {
+    fn configured_model(&self, id: &str) -> Result<ResolvedModel, Text> {
         self.config()?
-            .resolve_model(Some(id))
+            .resolve_model_text(Some(id))
+            .map_err(Text::from)
             .map(|model| {
                 model.with_accounts_root(crate::siwc_management::accounts_root(self.store.path()))
             })
             .map(|model| apply_debug_model(model, self.debug_compact))
     }
 
-    fn guard_account_access(&self, model: &ResolvedModel) -> Result<(), String> {
+    fn guard_account_access(&self, model: &ResolvedModel) -> Result<(), Text> {
         if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
             self.store
                 .ensure_writable()
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| error.message())?;
         }
         Ok(())
     }
@@ -388,49 +411,50 @@ impl ModelManagement {
         &mut self,
         model: Option<&ResolvedModel>,
         ready: bool,
-        session_error: Option<&str>,
+        session_error: Option<&Text>,
     ) {
         self.current_id = model.map(|model| model.profile_name.clone());
         self.current_model = model.cloned();
         self.current_ready = ready;
-        self.session_error = session_error.map(str::to_owned);
+        self.session_error = session_error.cloned();
     }
 
-    pub fn can_submit(&self) -> Result<(), String> {
+    pub fn can_submit(&self) -> Result<(), Text> {
         let id = self
             .current_id
             .as_deref()
-            .ok_or("未选择模型；F4添加或选择模型")?;
+            .ok_or_else(messages::management_no_model)?;
         if !self
             .accepted
             .as_ref()
             .is_some_and(|document| document.models.profiles.contains_key(id))
         {
-            return Err("当前模型已从配置移除；旧实例不能发起新问题，F4选择或修复".to_owned());
+            return Err(messages::management_current_removed().into());
         }
         Ok(())
     }
 
-    pub fn resolve_choice(&mut self, choice: &ModelChoice) -> Result<ResolvedModel, String> {
+    pub fn resolve_choice(&mut self, choice: &ModelChoice) -> Result<ResolvedModel, Text> {
         self.poll();
         if self.snapshot.version() != choice.version {
-            return Err("选择期间配置已变化；重新选择，不应用过期地址/凭据".to_owned());
+            return Err(messages::management_choice_stale().into());
         }
         let mut document = self.document()?;
         let profile = document
             .models
             .profiles
             .get_mut(&choice.profile)
-            .ok_or("所选模型已移除")?;
+            .ok_or_else(messages::management_choice_removed)?;
         let metadata = self.metadata(&choice.profile, &SystemCredentials);
         if let Some(error) = metadata.refusal_for(&profile.protocol) {
-            return Err(error);
+            return Err(error.into());
         }
         profile.reasoning = choice.reasoning.clone();
-        AppConfig::from_document(&document)?
-            .resolve_model(Some(&choice.profile))
+        AppConfig::from_document_text(&document)?
+            .resolve_model_text(Some(&choice.profile))
+            .map_err(Text::from)
             .and_then(|model| {
-                self.guard_account_access(&model)?;
+                self.guard_account_access(&model).map_err(|error| error)?;
                 Ok(model)
             })
             .map(|model| {
@@ -448,7 +472,11 @@ impl ModelManagement {
         let auth = if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
             codebase_agent::ModelAuth::None
         } else {
-            model.access_settings().0.resolve_auth(credentials).ok()?
+            model
+                .access_settings()
+                .0
+                .resolve_auth_text(credentials)
+                .ok()?
         };
         if stored.scope
             != self
@@ -459,7 +487,7 @@ impl ModelManagement {
         }
         let mut document = self.accepted.clone()?;
         document.models.profiles.get_mut(id)?.reasoning = stored.policy.clone();
-        AppConfig::from_document(&document).ok()?;
+        AppConfig::from_document_text(&document).ok()?;
         if let Some(effort) = stored.policy.effort()
             && !self
                 .capability(id, credentials)
@@ -471,7 +499,7 @@ impl ModelManagement {
         }
         Some(stored.policy.clone())
     }
-    fn resolve_working(&self, id: &str) -> Result<ResolvedModel, String> {
+    fn resolve_working(&self, id: &str) -> Result<ResolvedModel, Text> {
         let mut model = self.resolve(id)?;
         if let Some(policy) = self.remembered_policy(id, &SystemCredentials) {
             model.reasoning = policy;
@@ -516,7 +544,9 @@ impl ModelManagement {
         if result.is_err() {
             tracing::warn!(event = "model_memory_save_failed", reason = "cache_commit");
         }
-        self.memory_notice=result.err().map(|_|"模型记忆未保存（文件冲突、路径保护或写入失败）；模型仍可使用，重启后可能需重新选择/发现".to_owned());
+        self.memory_notice = result
+            .err()
+            .map(|_| messages::management_memory_unsaved().into());
     }
 
     pub fn poll(&mut self) -> bool {
@@ -552,7 +582,7 @@ impl ModelManagement {
                 self.snapshot = ConfigSnapshot::unreadable(error.clone());
                 return Err(ManagementError::failure(
                     ManagementErrorKind::UnreadableConfiguration,
-                    "配置文件无法读取；旧有效设置和草稿保留，成功重新加载前禁止提交",
+                    messages::management_unreadable_draft(),
                 ));
             }
         };
@@ -565,7 +595,7 @@ impl ModelManagement {
         if self.file_error.is_some() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "配置文件内容无效；旧有效设置和草稿保留，请修复后重新加载",
+                messages::management_invalid_draft(),
             ));
         }
         Ok(())
@@ -585,11 +615,13 @@ impl ModelManagement {
                     Authentication::SiwcAccount { registration } => {
                         match self.accounts.status(registration) {
                             Some(codebase_agent::siwc_auth::ConnectionStatus::Ready) => None,
-                            Some(status) => Some(format!(
-                                "ChatGPT连接：{}；请在/configure管理账号",
-                                crate::siwc_management::status_labels(status).1
-                            )),
-                            None => Some("正在检查ChatGPT连接；请在/configure管理账号".to_owned()),
+                            Some(status) => Some(
+                                messages::management_account_status(
+                                    crate::siwc_management::status_messages(status).1,
+                                )
+                                .into(),
+                            ),
+                            None => Some(messages::management_account_checking().into()),
                         }
                     }
                     Authentication::None => None,
@@ -597,12 +629,12 @@ impl ModelManagement {
                         .ok()
                         .filter(|key| !key.trim().is_empty())
                         .is_none()
-                        .then(|| format!("缺少环境凭据：{variable}")),
+                        .then(|| messages::management_environment_missing(variable).into()),
                     Authentication::LocalCredential { reference } => {
                         match credentials.read(reference) {
                             Ok(Some(key)) if !key.trim().is_empty() => None,
-                            Ok(_) => Some("缺少本机凭据；编辑服务补充密钥".to_owned()),
-                            Err(_) => Some("本机凭据读取失败；检查系统凭据存储".to_owned()),
+                            Ok(_) => Some(messages::management_credential_missing().into()),
+                            Err(_) => Some(messages::management_credential_read().into()),
                         }
                     }
                 };
@@ -738,7 +770,7 @@ impl ModelManagement {
                 .store
                 .ensure_writable()
                 .err()
-                .map(|error| error.to_string()),
+                .map(|error| error.message().into()),
             current_identity: self.current_identity(),
             current_presentation: self.current_model.as_ref().map(|model| {
                 let mut presentation = model.presentation();
@@ -750,9 +782,6 @@ impl ModelManagement {
                 {
                     presentation.name = display.clone();
                 }
-                if model.backend() == crate::app_config::ServiceBackend::ChatgptSiwc {
-                    presentation.name.push_str(" · 使用ChatGPT计划");
-                }
                 presentation
             }),
             current_invalid: self.current_id.is_some() && self.can_submit().is_err(),
@@ -763,7 +792,7 @@ impl ModelManagement {
         }
     }
 
-    fn current_identity(&self) -> Option<String> {
+    fn current_identity(&self) -> Option<Text> {
         self.current_model.as_ref().map(|active| {
             let display = self
                 .accepted
@@ -772,9 +801,9 @@ impl ModelManagement {
                 .and_then(|profile| profile.display_name.as_deref());
             let identity = active.identity_with_display_name(display);
             if self.current_ready {
-                identity
+                identity.into()
             } else {
-                format!("{identity}（尚未启动运行实例）")
+                messages::management_instance_pending(identity).into()
             }
         })
     }
@@ -810,7 +839,7 @@ impl ModelManagement {
         {
             return Err(ManagementError::failure(
                 ManagementErrorKind::VersionConflict,
-                "配置版本已变化；保留草稿，请重新加载并确认修改",
+                messages::management_conflict_draft(),
             ));
         }
         self.execute(command)
@@ -863,7 +892,7 @@ impl ModelManagement {
                 if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
-                        "SIWC请使用账号连接页面；不接受API key表单保存",
+                        messages::management_siwc_form(),
                     ));
                 }
                 self.cancel_draft_probe();
@@ -895,7 +924,7 @@ impl ModelManagement {
                 if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
-                        "SIWC通过账号授权和目录确认接入；不运行普通API key草稿探针",
+                        messages::management_siwc_probe(),
                     ));
                 }
                 self.reload_file()?;
@@ -903,7 +932,7 @@ impl ModelManagement {
                 if edit.service.expected_version != self.snapshot.version() {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::VersionConflict,
-                        "配置版本已变化；测试未启动",
+                        messages::management_probe_conflict(),
                     ));
                 }
                 let (mut document, profile_id) = self.provider_draft_document(&edit)?;
@@ -918,14 +947,14 @@ impl ModelManagement {
                             reference: "draft-probe".to_owned(),
                         };
                 }
-                let model = AppConfig::from_document(&document)
+                let model = AppConfig::from_document_text(&document)
                     .map_err(|_| {
                         ManagementError::failure(
                             ManagementErrorKind::InvalidConfiguration,
-                            "配置字段无效；检查协议、地址和容量",
+                            messages::management_invalid_fields(),
                         )
                     })?
-                    .resolve_model(Some(&profile_id))
+                    .resolve_model_text(Some(&profile_id))
                     .map(|model| {
                         model.with_accounts_root(crate::siwc_management::accounts_root(
                             self.store.path(),
@@ -934,7 +963,7 @@ impl ModelManagement {
                     .map_err(|_| {
                         ManagementError::failure(
                             ManagementErrorKind::InvalidConfiguration,
-                            "模型配置无效；检查模型名称和协议",
+                            messages::management_invalid_model(),
                         )
                     })?;
                 let auth_service = document.models.services[&service_id].clone();
@@ -945,7 +974,7 @@ impl ModelManagement {
                     .map_err(|_| {
                     ManagementError::failure(
                         ManagementErrorKind::CredentialPreparation,
-                        "测试准备失败；检查认证来源、环境变量或本机凭据，测试未启动",
+                        messages::management_probe_prepare(),
                     )
                 })?;
                 let auth = snapshot.config.catalog_target().1.clone();
@@ -1002,19 +1031,19 @@ impl ModelManagement {
                 {
                     return Err(ManagementError::failure(
                         ManagementErrorKind::Busy,
-                        "已有获取/验证；先取消或等待",
+                        messages::management_activity_busy(),
                     ));
                 }
                 let document = self.document().map_err(|_| {
                     ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
-                        "配置文件无效；先修复、恢复或明确新建配置",
+                        messages::management_file_invalid(),
                     )
                 })?;
                 let service = document.models.services.get(&id).ok_or_else(|| {
                     ManagementError::failure(
                         ManagementErrorKind::InvalidConfiguration,
-                        "接入已移除；重新加载后再操作",
+                        messages::management_service_removed(),
                     )
                 })?;
                 if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
@@ -1028,7 +1057,7 @@ impl ModelManagement {
                 .map_err(|_| {
                     ManagementError::failure(
                         ManagementErrorKind::CredentialPreparation,
-                        "目录准备失败；检查接入地址和认证来源，获取未启动",
+                        messages::management_catalog_prepare(),
                     )
                 })?;
                 let cancellation = TurnCancellation::new();
@@ -1098,7 +1127,7 @@ impl ModelManagement {
                 editor.arg(self.store.path()).spawn().map_err(|_| {
                     ManagementError::failure(
                         ManagementErrorKind::EditorUnavailable,
-                        "无法打开系统编辑器；可按显示位置自行查看",
+                        messages::management_editor(),
                     )
                 })?;
                 Ok(Effect::Opened)
@@ -1114,7 +1143,7 @@ impl ModelManagement {
         if edit.expected_version != self.snapshot.version() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::VersionConflict,
-                "接入表单版本冲突；草稿保留",
+                messages::management_service_conflict(),
             ));
         }
         if edit.secret.is_some()
@@ -1122,13 +1151,13 @@ impl ModelManagement {
         {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "密钥输入仅用于本机认证",
+                messages::management_key_local(),
             ));
         }
         let mut document = self.document().map_err(|_| {
             ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "配置文件无效；先修复、恢复或明确新建配置",
+                messages::management_file_invalid(),
             )
         })?;
         let id = edit
@@ -1145,7 +1174,7 @@ impl ModelManagement {
             {
                 return Err(ManagementError::failure(
                     ManagementErrorKind::InvalidConfiguration,
-                    "MiMo API与Token Plan密钥不通用；请明确更换认证或新密钥",
+                    messages::management_mimo_key(),
                 ));
             }
             let affected = document
@@ -1186,7 +1215,7 @@ impl ModelManagement {
         if edit.expected_version != self.snapshot.version() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::VersionConflict,
-                "表单打开后配置版本已变化；草稿保留，请重新加载并确认修改",
+                messages::management_form_conflict(),
             ));
         }
         if edit.secret.is_some()
@@ -1194,13 +1223,13 @@ impl ModelManagement {
         {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "密钥输入只适用于本机认证；更换来源后不保存残留密钥",
+                messages::management_key_source(),
             ));
         }
         let mut document = self.document().map_err(|_| {
             ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "配置文件无效；先修复、恢复或明确新建配置",
+                messages::management_file_invalid(),
             )
         })?;
         let service_id = edit
@@ -1221,7 +1250,7 @@ impl ModelManagement {
             {
                 return Err(ManagementError::failure(
                     ManagementErrorKind::InvalidConfiguration,
-                    "MiMo API 与 Token Plan 的密钥不通用；草稿保留，请录入新密钥或明确更换认证来源/引用",
+                    messages::management_mimo_key_draft(),
                 ));
             }
         }
@@ -1250,7 +1279,7 @@ impl ModelManagement {
         {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "编辑模型已被移除；重新加载后再添加",
+                messages::management_model_removed_readd(),
             ));
         }
         let mut profile = edit.profile.clone();
@@ -1329,7 +1358,7 @@ impl ModelManagement {
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return Err(job),
-            Err(_) => Err("目录未返回结果".to_owned()),
+            Err(_) => Err(messages::management_catalog_no_result().into()),
         };
         let _span = job.span.clone().entered();
         // Re-read before accepting a completed result. This change is external
@@ -1341,7 +1370,7 @@ impl ModelManagement {
             );
             self.catalog_errors.insert(
                 job.service,
-                "配置文件当前不可用；目录结果未接受，已有资料保留".to_owned(),
+                messages::management_catalog_config_unavailable().into(),
             );
             return Ok(None);
         }
@@ -1361,11 +1390,11 @@ impl ModelManagement {
         if job.cancellation.is_cancelled() {
             tracing::info!(event = "catalog_result_discarded", reason = "cancelled");
             self.catalog_errors
-                .insert(job.service, "目录已取消，迟到结果未接受".to_owned());
+                .insert(job.service, messages::management_catalog_cancelled().into());
         } else if self.snapshot.version() != job.version || current.as_ref() != Some(&job.scope) {
             tracing::info!(event = "catalog_result_discarded", reason = "scope_changed");
             self.catalog_errors
-                .insert(job.service, "目录过期；配置/凭据作用域变化".to_owned());
+                .insert(job.service, messages::management_catalog_stale().into());
         } else {
             match result {
                 Ok(models) => {
@@ -1470,9 +1499,9 @@ impl ModelManagement {
             levels: Vec::new(),
             default_level: None,
             source: if metadata.thinking.source.is_empty() {
-                "未知：模型思考能力未确认".to_owned()
+                messages::management_thinking_unknown().into()
             } else {
-                metadata.thinking.source.clone()
+                metadata.thinking.source_message()
             },
             note: None,
         };
@@ -1491,7 +1520,7 @@ impl ModelManagement {
             view.available = !effort.levels.is_empty();
             view.levels = effort.levels.clone();
             view.default_level = effort.default_level.clone();
-            view.source = "当前端点目录实际effort（认证/地址作用域已核对）".to_owned();
+            view.source = messages::management_thinking_catalog().into();
         }
         if self
             .catalog_model(id, credentials)
@@ -1507,28 +1536,27 @@ impl ModelManagement {
                 view.available = true;
                 view.levels = declaration.supported_levels.clone();
                 view.default_level = None;
-                view.source = format!(
-                    "用户声明 {:?}：thinking.type / reasoning_content 回传",
-                    declaration.dialect
-                );
+                view.source =
+                    messages::management_thinking_declared(format!("{:?}", declaration.dialect))
+                        .into();
             } else {
                 // Metadata does not supply the custom wire dialect needed for execution.
                 view.available = false;
-                view.source = "未知：自定义Chat须在配置文件声明方言与字段映射".to_owned();
+                view.source = messages::management_thinking_custom_unknown().into();
             }
         }
         view
     }
-    fn document(&self) -> Result<ConfigFile, String> {
+    fn document(&self) -> Result<ConfigFile, Text> {
         self.accepted
             .clone()
-            .ok_or_else(|| "配置文件无效；先修复、恢复或明确新建配置".to_owned())
+            .ok_or_else(|| messages::management_file_invalid().into())
     }
-    fn save_document(&mut self, document: &ConfigFile) -> Result<(), String> {
+    fn save_document(&mut self, document: &ConfigFile) -> Result<(), Text> {
         let saved = self
             .store
             .save(&self.snapshot, document)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.message())?;
         self.accept(saved);
         Ok(())
     }
@@ -1567,7 +1595,7 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
         use crate::siwc_management::AccountCommand;
-        let failure = |message: String| {
+        let failure = |message: Text| {
             ManagementError::failure(ManagementErrorKind::CredentialPreparation, message)
         };
         match command {
@@ -1592,7 +1620,7 @@ impl ModelManagement {
             }
             AccountCommand::Select(registration) => {
                 if self.accounts.status(&registration).is_none() {
-                    return Err(failure("连接尚未验证或已移除；请刷新连接列表".to_owned()));
+                    return Err(failure(messages::management_account_unverified().into()));
                 }
                 let service = self.bind_siwc_registration(&registration, credentials)?;
                 return Ok(Effect::SiwcBound(service));
@@ -1606,7 +1634,7 @@ impl ModelManagement {
                 let url = view
                     .authorization_url
                     .as_deref()
-                    .ok_or_else(|| failure("当前没有待完成授权链接".to_owned()))?;
+                    .ok_or_else(|| failure(messages::management_no_auth_link().into()))?;
                 crate::siwc_management::open_url(url).map_err(failure)?;
             }
         }
@@ -1645,7 +1673,7 @@ impl ModelManagement {
         }
         let id = fresh_id("chatgpt", document.models.services.keys());
         let label = format!(
-            "ChatGPT · 连接 {}",
+            "ChatGPT · {}",
             registration.chars().take(8).collect::<String>()
         );
         document.models.services.insert(
@@ -1678,7 +1706,7 @@ impl ModelManagement {
         if self.accounts.busy() && self.account_version.as_ref() != Some(&self.snapshot.version()) {
             self.accounts.cancel();
             self.accounts
-                .message("配置版本已变化；授权等待取消，迟到结果不绑定配置，已有有效账号认证保留");
+                .message(messages::management_account_version_cancel());
             self.account_version = None;
         }
         let (changed, completion) = self.accounts.poll();
@@ -1692,16 +1720,15 @@ impl ModelManagement {
             {
                 if version.as_ref() != Some(&self.snapshot.version()) {
                     self.accounts
-                        .message("配置版本已变化；连接结果未绑定，已有配置与账号认证保留");
+                        .message(messages::management_account_version_unbound());
                 } else {
                     if let Err(error) =
                         self.bind_siwc_registration(&registration, &SystemCredentials)
                     {
-                        self.accounts.message(error.to_string());
+                        self.accounts.message(error.message());
                     }
                     if status != codebase_agent::siwc_auth::ConnectionStatus::Ready {
-                        self.accounts
-                            .message("身份已保存，但计划使用未授权；请重新登录授权");
+                        self.accounts.message(messages::management_account_plan());
                     }
                 }
             }
@@ -1714,19 +1741,19 @@ impl ModelManagement {
             let document = self.document().map_err(|_| {
                 ManagementError::failure(
                     ManagementErrorKind::InvalidConfiguration,
-                    "配置文件无效；先修复、恢复或明确新建配置",
+                    messages::management_file_invalid(),
                 )
             })?;
             let old = document.models.profiles.get(profile_id).ok_or_else(|| {
                 ManagementError::failure(
                     ManagementErrorKind::InvalidConfiguration,
-                    "编辑模型已移除",
+                    messages::management_model_removed(),
                 )
             })?;
             if edit.service.id.as_deref() != Some(old.service.as_str()) {
                 return Err(ManagementError::failure(
                     ManagementErrorKind::InvalidConfiguration,
-                    "模型不属于当前接入；草稿保留",
+                    messages::management_model_scope(),
                 ));
             }
         }
@@ -1738,13 +1765,13 @@ impl ModelManagement {
         {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "密钥输入仅用于本机认证",
+                messages::management_key_local(),
             ));
         }
         if edit.model.is_some() != edit.service.service.backend.is_custom() {
             return Err(ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "Custom必须配置模型；SDK仅配置接入",
+                messages::management_custom_model(),
             ));
         }
         Ok(())
@@ -1756,13 +1783,13 @@ impl ModelManagement {
         let mut document = self.document().map_err(|_| {
             ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "配置文件无效；先修复、恢复或明确新建配置",
+                messages::management_file_invalid(),
             )
         })?;
         let (profile_id, mut profile) = edit.model.clone().ok_or_else(|| {
             ManagementError::failure(
                 ManagementErrorKind::InvalidConfiguration,
-                "SDK不提供草稿模型测试",
+                messages::management_sdk_probe(),
             )
         })?;
         let service_id = edit
@@ -1798,19 +1825,24 @@ impl ModelManagement {
         let result = match job.receiver.try_recv() {
             Ok(result) => result,
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
-            Err(_) => Err("测试未返回结果".to_owned()),
+            Err(_) => Err(codebase_agent::i18n::messages::diagnostics_probe_no_result().into()),
         };
         let job = self.draft_probe_job.take().unwrap();
         let _span = job.span.clone().entered();
         let result = if job.cancellation.is_cancelled() {
             tracing::info!(event = "probe_result_discarded", reason = "cancelled");
-            Err("测试已取消，迟到结果未接受".to_owned())
+            Err(codebase_agent::i18n::messages::diagnostics_probe_discard_cancelled().into())
         } else if job.version != self.snapshot.version()
             || (!job.draft_secret
-                && job.auth_service.resolve_auth(credentials).ok().as_ref() != Some(&job.auth))
+                && job
+                    .auth_service
+                    .resolve_auth_text(credentials)
+                    .ok()
+                    .as_ref()
+                    != Some(&job.auth))
         {
             tracing::info!(event = "probe_result_discarded", reason = "scope_changed");
-            Err("配置或凭据已变化，测试结果过期".to_owned())
+            Err(codebase_agent::i18n::messages::diagnostics_probe_stale().into())
         } else {
             result
         };
@@ -1825,7 +1857,7 @@ impl ModelManagement {
         &mut self,
         id: &str,
         credentials: &impl CredentialStore,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let operation = codebase_agent::logging::new_operation_id();
         let _span =
             tracing::info_span!("background_catalog", operation_id = operation.as_str()).entered();
@@ -1846,21 +1878,25 @@ impl ModelManagement {
         }
         self.background_catalogs.retain(|job| job.service != id);
         let document = self.document()?;
-        let service = document.models.services.get(id).ok_or("接入已移除")?;
+        let service = document
+            .models
+            .services
+            .get(id)
+            .ok_or_else(messages::management_service_gone)?;
         if service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
             self.store
                 .ensure_writable()
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| error.message())?;
         }
         let scope = crate::model_catalog::CatalogScope::of_at(
             service,
             credentials,
             crate::siwc_management::accounts_root(self.store.path()),
         )
-        .map_err(|_| "目录准备失败；接入已保存，请检查地址和认证后在/models中重试".to_owned())?;
+        .map_err(|_| Text::from(messages::management_catalog_prepare_saved()))?;
         // Configuration saves remain available outside a running TUI / Tokio runtime.
-        let runtime =
-            tokio::runtime::Handle::try_current().map_err(|_| "模型目录待获取；在/models中重试")?;
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|_| messages::management_catalog_retry())?;
         let cancellation = TurnCancellation::new();
         let token = cancellation.clone();
         let captured = scope.clone();
@@ -1894,7 +1930,7 @@ impl ModelManagement {
         &mut self,
         service: &str,
         models: &[crate::model_catalog::CatalogModel],
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let mut document = self.document()?;
         let before = document.models.profiles.len();
         for model in models {
@@ -1934,7 +1970,7 @@ impl ModelManagement {
             if capacity.context.is_some_and(|context| context < 2) {
                 continue;
             }
-            let budget = crate::model_budget::initial_sdk(
+            let budget = crate::model_budget::initial_sdk_text(
                 &document.models.services[service],
                 &model.id,
                 &capacity,
@@ -2005,6 +2041,12 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn test_text(text: impl Into<codebase_agent::i18n::Text>) -> String {
+        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+            .unwrap()
+            .text(&text.into())
+    }
+
     #[test]
     fn polling_logs_only_configuration_state_changes() {
         use std::sync::{Arc, Mutex};
@@ -2140,7 +2182,12 @@ mod tests {
                 .values()
                 .any(|service| service.backend == crate::app_config::ServiceBackend::ChatgptSiwc)
         );
-        assert!(manager.accounts.view().message.contains("配置版本已变化"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.accounts.view().message)
+                .contains("配置版本已变化")
+        );
     }
 
     #[tokio::test]
@@ -2168,7 +2215,12 @@ mod tests {
             }));
         assert!(manager.current_id.is_none());
         assert!(manager.background_catalogs.is_empty());
-        assert!(manager.accounts.view().message.contains("未授权"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.accounts.view().message)
+                .contains("未授权")
+        );
     }
 
     #[test]
@@ -2378,7 +2430,12 @@ mod tests {
             manager.memory.catalogs["deepseek"].updated_at_unix_seconds,
             success_time
         );
-        assert!(manager.catalog_errors["deepseek"].contains("重复"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.catalog_errors["deepseek"])
+                .contains("重复")
+        );
         assert!(
             manager.document().unwrap().models.profiles["deepseek"]
                 == before.models.profiles["deepseek"]
@@ -2561,7 +2618,12 @@ mod tests {
             Some(123)
         );
         assert_eq!(manager.memory.catalogs["strata"].models[0].id, "old");
-        assert!(manager.catalog_errors["strata"].contains("过期"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.catalog_errors["strata"])
+                .contains("过期")
+        );
         assert!(
             manager.view_with_credentials(&credentials).catalogs["strata"]
                 .updated_at_unix_seconds
@@ -2824,7 +2886,12 @@ mod tests {
                 .any(|profile| profile.model == "late-model")
         );
         assert!(!manager.memory.catalogs.contains_key("strata"));
-        assert!(manager.catalog_errors["strata"].contains("过期"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.catalog_errors["strata"])
+                .contains("过期")
+        );
     }
 
     #[test]
@@ -2863,7 +2930,12 @@ mod tests {
                 .ok();
             assert!(manager.collect_catalog_with_credentials(&credentials));
             assert!(!manager.memory.catalogs.contains_key("strata"));
-            assert!(manager.catalog_errors["strata"].contains("不可用"));
+            assert!(
+                codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                    .unwrap()
+                    .text(&manager.catalog_errors["strata"])
+                    .contains("不可用")
+            );
             assert!(
                 manager
                     .execute_with_credentials(
@@ -2937,7 +3009,15 @@ mod tests {
         let view = manager.view_with_credentials(&credentials);
         let audio = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
         assert!(audio.visible);
-        assert!(audio.unavailable.as_deref().unwrap().contains("文本输入"));
+        assert!(
+            audio
+                .unavailable
+                .as_ref()
+                .map(test_text)
+                .as_deref()
+                .unwrap()
+                .contains("文本输入")
+        );
         assert!(!audio.reasoning_available);
         let unknown = view
             .rows
@@ -2968,6 +3048,7 @@ mod tests {
                     new_thread: false
                 })
                 .err()
+                .map(test_text)
                 .unwrap()
                 .contains("文本输入")
         );
@@ -3128,6 +3209,8 @@ mod tests {
         assert!(
             view.catalogs["deepseek"]
                 .error
+                .as_ref()
+                .map(test_text)
                 .as_deref()
                 .unwrap()
                 .contains("已保存")
@@ -3135,12 +3218,16 @@ mod tests {
         assert!(
             !view.catalogs["deepseek"]
                 .error
+                .as_ref()
+                .map(test_text)
                 .as_deref()
                 .unwrap()
                 .contains("fake-secret")
         );
         assert!(!view.rows.iter().any(|row| {
             row.unavailable
+                .as_ref()
+                .map(test_text)
                 .as_deref()
                 .is_some_and(|text| text.contains("fake-secret"))
         }));
@@ -3198,7 +3285,7 @@ mod tests {
             Ok(())
         }
     }
-    fn configure_default(manager: &mut ModelManagement, id: &str) -> Result<(), String> {
+    fn configure_default(manager: &mut ModelManagement, id: &str) -> Result<(), Text> {
         let mut document = manager.document()?;
         document.models.default_profile = Some(id.to_owned());
         manager.save_document(&document)
@@ -3559,7 +3646,10 @@ mod tests {
         assert_eq!(result.revision, 42);
         assert!(!result.running);
         assert!(
-            result.result.as_deref().unwrap().contains("通过"),
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(result.result.as_ref().unwrap())
+                .contains("通过"),
             "{:?}",
             result.result
         );
@@ -3641,7 +3731,7 @@ mod tests {
                 .borrow_mut()
                 .insert("probe-scope".to_owned(), "captured-key".to_owned());
             let (sender, receiver) = tokio::sync::oneshot::channel();
-            sender.send(Ok("测试通过".to_owned())).unwrap();
+            sender.send(Ok("测试通过".into())).unwrap();
             manager.draft_probe = Some(DraftProbeView {
                 revision: 99,
                 running: true,
@@ -3674,13 +3764,17 @@ mod tests {
                     manager.save_document(&document).unwrap();
                     assert!(manager.collect_draft_probe_with_credentials(&credentials));
                     assert!(
-                        manager
-                            .draft_probe
-                            .as_ref()
+                        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
                             .unwrap()
-                            .result
-                            .as_deref()
-                            .unwrap()
+                            .text(
+                                manager
+                                    .draft_probe
+                                    .as_ref()
+                                    .unwrap()
+                                    .result
+                                    .as_ref()
+                                    .unwrap()
+                            )
                             .contains("过期")
                     );
                 }
@@ -3691,13 +3785,17 @@ mod tests {
                         .insert("probe-scope".to_owned(), "replacement-key".to_owned());
                     assert!(manager.collect_draft_probe_with_credentials(&credentials));
                     assert!(
-                        manager
-                            .draft_probe
-                            .as_ref()
+                        codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
                             .unwrap()
-                            .result
-                            .as_deref()
-                            .unwrap()
+                            .text(
+                                manager
+                                    .draft_probe
+                                    .as_ref()
+                                    .unwrap()
+                                    .result
+                                    .as_ref()
+                                    .unwrap()
+                            )
                             .contains("过期")
                     );
                 }
@@ -3760,7 +3858,12 @@ mod tests {
                 .values()
                 .any(|p| p.model == "late-directory-model")
         );
-        assert!(manager.catalog_errors["deepseek"].contains("过期"));
+        assert!(
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&manager.catalog_errors["deepseek"])
+                .contains("过期")
+        );
         assert!(
             manager.document().unwrap().models.services["deepseek"]
                 == document.models.services["deepseek"]
@@ -3818,13 +3921,17 @@ mod tests {
         }
         assert!(server.join().unwrap().contains("wire-key-1"));
         assert!(
-            manager
-                .draft_probe
-                .as_ref()
+            codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
                 .unwrap()
-                .result
-                .as_deref()
-                .unwrap()
+                .text(
+                    manager
+                        .draft_probe
+                        .as_ref()
+                        .unwrap()
+                        .result
+                        .as_ref()
+                        .unwrap()
+                )
                 .contains("过期")
         );
     }
@@ -4021,7 +4128,7 @@ mod tests {
         restarted.publish_current(
             Some(&restarted.resolve("strata").unwrap()),
             false,
-            Some("mock assembly failure"),
+            Some(&"mock assembly failure".into()),
         );
         assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
         let failed = ModelChoice {
@@ -4202,6 +4309,8 @@ mod tests {
             manager
                 .view()
                 .memory_notice
+                .as_ref()
+                .map(test_text)
                 .as_deref()
                 .unwrap()
                 .contains("损坏")
@@ -4220,7 +4329,15 @@ mod tests {
         )
         .unwrap();
         manager.remember_selection(&snapshot);
-        assert!(manager.memory_notice.as_deref().unwrap().contains("未保存"));
+        assert!(
+            manager
+                .memory_notice
+                .as_ref()
+                .map(test_text)
+                .as_deref()
+                .unwrap()
+                .contains("未保存")
+        );
         assert!(manager.resolve("strata").is_ok());
         assert_eq!(fs::read(&fixture.path).unwrap(), config);
         let bound = ConfigStore::new(&fixture.path, Some(&fixture.directory)).unwrap();
@@ -4286,6 +4403,7 @@ mod tests {
             manager
                 .resolve_choice(&choice)
                 .err()
+                .map(test_text)
                 .unwrap()
                 .contains("变化")
         );
@@ -4346,7 +4464,7 @@ mod tests {
             view.capabilities["deepseek"].default_level.as_deref(),
             Some("low")
         );
-        assert!(view.capabilities["deepseek"].source.contains("实际effort"));
+        assert!(test_text(&view.capabilities["deepseek"].source).contains("实际effort"));
         assert!(
             manager
                 .remembered_policy("deepseek", &credentials)
@@ -4358,7 +4476,7 @@ mod tests {
             .insert("sdk-key".to_owned(), "rotated-fake-key".to_owned());
         let view = manager.view_with_credentials(&credentials);
         assert_eq!(view.capabilities["deepseek"].levels, ["low", "high", "max"]);
-        assert!(view.capabilities["deepseek"].source.contains("文档回退"));
+        assert!(test_text(&view.capabilities["deepseek"].source).contains("文档回退"));
     }
 
     #[test]
@@ -4410,7 +4528,7 @@ mod tests {
             });
             sender
                 .send(if variant == 0 {
-                    Err("mock network unavailable".to_owned())
+                    Err("mock network unavailable".into())
                 } else {
                     Ok(Vec::new())
                 })
@@ -4682,9 +4800,11 @@ mod tests {
             manager
                 .view()
                 .file_error
+                .as_ref()
+                .map(test_text)
                 .as_deref()
                 .unwrap()
-                .contains("cannot read")
+                .contains("无法读取")
         );
         assert_eq!(
             manager.resolve("strata").unwrap().model,
@@ -4720,6 +4840,7 @@ mod tests {
         );
         assert!(
             view.current_identity
+                .map(test_text)
                 .unwrap()
                 .contains("qwen3.8-flash-next-iq2_xs")
         );
@@ -4761,6 +4882,7 @@ mod tests {
         );
         assert!(
             view.current_identity
+                .map(test_text)
                 .unwrap()
                 .starts_with("new display name")
         );
@@ -4788,6 +4910,6 @@ mod tests {
         );
         assert!(manager.can_submit().is_err());
         assert!(manager.view().current_invalid);
-        assert!(manager.current_identity().unwrap().contains("qwen3.8"));
+        assert!(test_text(manager.current_identity().unwrap()).contains("qwen3.8"));
     }
 }

@@ -477,7 +477,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             let model = match args.model_profile.as_deref() {
                 None => model,
                 Some(profile) => match settings
-                    .resolve_model(Some(profile))
+                    .resolve_model_text(Some(profile))
                     .map(|model| model.with_accounts_root(accounts_root))
                     .and_then(ModelSnapshot::prepare)
                 {

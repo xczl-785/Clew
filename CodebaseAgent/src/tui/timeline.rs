@@ -1,173 +1,167 @@
-use std::collections::BTreeMap;
-
+use super::{TimelineItem, ToolDetail, theme};
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages as m};
 use codebase_agent::{
     CompactionFailureReason, HistoryOperation, ModelErrorKind, ToolOutcome, TraceEvent,
     TurnFailureKind,
 };
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use std::collections::BTreeMap;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{TimelineItem, ToolDetail, theme};
-
-fn tool_name(name: &str) -> &str {
+pub(super) fn tool_name(name: &str) -> Text {
     match name {
-        "read_file" => "读取文件",
-        "list_files" => "列出文件",
-        "search_text" => "搜索文本",
-        "repository_info" => "仓库信息",
-        other => other,
+        "read_file" => m::tool_read_file().into(),
+        "list_files" => m::tool_list_files().into(),
+        "search_text" => m::tool_search_text().into(),
+        "repository_info" => m::tool_repository_info().into(),
+        other => other.into(),
     }
 }
-
-fn model_error(kind: ModelErrorKind) -> &'static str {
+fn model_error(kind: ModelErrorKind) -> Text {
     match kind {
-        ModelErrorKind::Authentication => "认证失败",
-        ModelErrorKind::RateLimited => "请求限流",
-        ModelErrorKind::RequestRejected => "请求被拒绝",
-        ModelErrorKind::Unavailable => "服务不可用",
-        ModelErrorKind::InvalidResponse => "响应无效",
-        ModelErrorKind::DeadlineExceeded => "请求超时",
+        ModelErrorKind::Authentication => m::timeline_error_auth(),
+        ModelErrorKind::RateLimited => m::timeline_error_rate(),
+        ModelErrorKind::RequestRejected => m::timeline_error_rejected(),
+        ModelErrorKind::Unavailable => m::timeline_error_unavailable(),
+        ModelErrorKind::InvalidResponse => m::timeline_error_invalid(),
+        ModelErrorKind::DeadlineExceeded => m::timeline_error_deadline(),
     }
+    .into()
 }
-
-/// Presentation only: each observation remains a separate timeline item.
-pub(super) fn summarize(event: &TraceEvent) -> String {
+pub(super) fn summarize(event: &TraceEvent) -> Text {
     match event {
-        TraceEvent::TurnStarted => "开始处理问题".into(),
-        TraceEvent::ModelRequested { history_len } => format!("请求模型 · 历史 {history_len} 条"),
+        TraceEvent::TurnStarted => m::timeline_turn_start(),
+        TraceEvent::ModelRequested { history_len } => {
+            m::timeline_model_request(*history_len as u64)
+        }
         TraceEvent::ModelWaitThresholdReached { threshold_millis } => {
-            format!("模型仍在处理 · 已达 {threshold_millis} ms")
+            m::timeline_model_wait(*threshold_millis)
         }
         TraceEvent::ModelRetryScheduled {
             failed_attempt,
             kind,
             delay_millis,
-        } => format!(
-            "模型请求失败 · {} · 第 {failed_attempt} 次 · {delay_millis} ms 后重试",
-            model_error(*kind)
-        ),
-        TraceEvent::ModelRetryStarted { attempt } => format!("开始模型重试 · 第 {attempt} 次"),
-        TraceEvent::ModelReturnedToolCalls { count } => format!("模型请求 {count} 个工具调用"),
-        TraceEvent::ModelReturnedFinalAnswer => "模型已返回回答".into(),
-        TraceEvent::ModelFailed { kind, .. } => format!("模型失败 · {}", model_error(*kind)),
+        } => m::timeline_model_retry(*failed_attempt as u64, *delay_millis, model_error(*kind)),
+        TraceEvent::ModelRetryStarted { attempt } => m::timeline_model_restarting(*attempt as u64),
+        TraceEvent::ModelReturnedToolCalls { count } => m::timeline_model_tools(*count as u64),
+        TraceEvent::ModelReturnedFinalAnswer => m::timeline_model_final(),
+        TraceEvent::ModelFailed { kind, .. } => m::timeline_model_failed(model_error(*kind)),
         TraceEvent::ContextTokensMeasured {
             tokens,
             input_capacity_tokens,
             threshold_tokens,
             source,
-        } => format!(
-            "上下文 {tokens}/{input_capacity_tokens} tokens · 压缩阈值 {threshold_tokens} · {}",
+        } => m::timeline_context(
+            *input_capacity_tokens as u64,
             match source {
-                codebase_agent::ContextTokenSource::Estimated => "估算",
-                codebase_agent::ContextTokenSource::Hybrid => "混合计量",
-            }
+                codebase_agent::ContextTokenSource::Estimated => m::timeline_source_estimate(),
+                codebase_agent::ContextTokenSource::Hybrid => m::timeline_source_hybrid(),
+            },
+            *threshold_tokens as u64,
+            *tokens as u64,
         ),
         TraceEvent::ContextLimitReached {
             limit_bytes,
             actual_bytes,
-        } => format!("上下文超限 · {actual_bytes}/{limit_bytes} bytes"),
+        } => m::timeline_byte_limit(*actual_bytes as u64, *limit_bytes as u64),
         TraceEvent::ContextTokenLimitReached {
             limit_tokens,
             actual_tokens,
-        } => format!("上下文超限 · {actual_tokens}/{limit_tokens} tokens"),
+        } => m::timeline_token_limit(*actual_tokens as u64, *limit_tokens as u64),
         TraceEvent::CompactionStarted {
             history_entries, ..
-        } => format!("开始压缩上下文 · 历史 {history_entries} 条"),
+        } => m::timeline_compact_start(*history_entries as u64),
         TraceEvent::CompactionWaitThresholdReached { threshold_millis } => {
-            format!("上下文仍在压缩 · 已达 {threshold_millis} ms")
+            m::timeline_compact_wait(*threshold_millis)
         }
         TraceEvent::CompactionRetryScheduled {
             failed_attempt,
             kind,
             delay_millis,
-        } => format!(
-            "压缩请求失败 · {} · 第 {failed_attempt} 次 · {delay_millis} ms 后重试",
-            model_error(*kind)
-        ),
-        TraceEvent::CompactionRetryStarted { attempt } => format!("开始压缩重试 · 第 {attempt} 次"),
+        } => m::timeline_compact_retry(*failed_attempt as u64, *delay_millis, model_error(*kind)),
+        TraceEvent::CompactionRetryStarted { attempt } => {
+            m::timeline_compact_restarting(*attempt as u64)
+        }
         TraceEvent::CompactionSucceeded {
             history_entries_before,
             history_entries_after,
             checkpoint_sequence,
             ..
-        } => format!(
-            "压缩成功 · 历史 {history_entries_before}→{history_entries_after} 条 · checkpoint #{checkpoint_sequence}"
+        } => m::timeline_compact_done(
+            *history_entries_after as u64,
+            *history_entries_before as u64,
+            *checkpoint_sequence,
         ),
-        TraceEvent::CompactionFailed { reason, .. } => format!(
-            "压缩失败 · {}",
-            match reason {
-                CompactionFailureReason::RequestFailed => "模型请求失败",
-                CompactionFailureReason::RequestDeadlineExceeded => "请求超时",
-                CompactionFailureReason::EmptyReplacement => "摘要为空",
-                CompactionFailureReason::IneffectiveReplacement => "压缩无效",
-                CompactionFailureReason::StillOverLimit => "压缩后仍超限",
-                CompactionFailureReason::StoreUnavailable => "存储不可用",
-                CompactionFailureReason::CheckpointPersistenceFailed => "checkpoint 保存失败",
-            }
-        ),
-        TraceEvent::CallIdAllocated { call_id, .. } => {
-            format!("分配调用编号 · #{}", call_id.value())
-        }
-        TraceEvent::CallRecorded { call_id } => format!("调用已记录 · #{}", call_id.value()),
+        TraceEvent::CompactionFailed { reason, .. } => m::timeline_compact_failed(match reason {
+            CompactionFailureReason::RequestFailed => m::timeline_compact_request(),
+            CompactionFailureReason::RequestDeadlineExceeded => m::timeline_compact_deadline(),
+            CompactionFailureReason::EmptyReplacement => m::timeline_compact_empty(),
+            CompactionFailureReason::IneffectiveReplacement => m::timeline_compact_ineffective(),
+            CompactionFailureReason::StillOverLimit => m::timeline_compact_limit(),
+            CompactionFailureReason::StoreUnavailable => m::timeline_compact_store(),
+            CompactionFailureReason::CheckpointPersistenceFailed => m::timeline_compact_save(),
+        }),
+        TraceEvent::CallIdAllocated { call_id, .. } => m::timeline_call_id(call_id.value()),
+        TraceEvent::CallRecorded { call_id } => m::timeline_call_recorded(call_id.value()),
         TraceEvent::ToolQueued {
             call_id,
             batch_position,
             ..
-        } => format!(
-            "工具已入队 · #{} · 批次位置 {batch_position}",
-            call_id.value()
-        ),
+        } => m::timeline_tool_queued(call_id.value(), *batch_position as u64),
         TraceEvent::ToolAdmitted {
             call_id,
             batch_in_flight,
-        } => format!(
-            "工具已接纳 · #{} · 批次在途 {batch_in_flight}",
-            call_id.value()
-        ),
+        } => m::timeline_tool_admitted(call_id.value(), *batch_in_flight as u64),
         TraceEvent::ToolStarted {
             call_id,
             tool_name: name,
-        } => format!("工具开始 · #{} · {}", call_id.value(), tool_name(name)),
-        TraceEvent::ToolFinished { call_id, outcome } => format!(
-            "{} · #{}",
-            match outcome {
-                ToolOutcome::Success => "工具执行成功",
-                ToolOutcome::Failure => "工具错误",
-            },
-            call_id.value()
-        ),
-        TraceEvent::ToolSkipped { call_id } => format!("取消：工具未启动 · #{}", call_id.value()),
-        TraceEvent::ToolAborted { call_id } => {
-            format!("结果未确认 · #{} · 已停止等待工具结果", call_id.value())
-        }
-        TraceEvent::ToolRejected { call_id } => {
-            format!("工具被拒绝 · #{} · 执行资源不可用", call_id.value())
-        }
-        TraceEvent::OutputRecorded { call_id } => format!("结果已记录 · #{}", call_id.value()),
-        TraceEvent::HistoryRejected { operation, .. } => format!(
-            "历史记录被拒绝 · {}",
-            match operation {
-                HistoryOperation::RecordCall => "记录调用",
-                HistoryOperation::RecordOutput => "记录结果",
-            }
-        ),
-        TraceEvent::TurnCompleted => "问题处理完成".into(),
-        TraceEvent::TurnCancelled => "问题处理已取消".into(),
-        TraceEvent::TurnFailed { kind } => format!(
-            "问题处理失败 · {}",
-            match kind {
-                TurnFailureKind::Model => "模型失败",
-                TurnFailureKind::History => "历史一致性错误",
-                TurnFailureKind::ContextLimit => "上下文超限",
-                TurnFailureKind::Compaction => "上下文压缩失败",
-                TurnFailureKind::IneffectiveCompaction => "上下文压缩无效",
-                TurnFailureKind::ContextLimitAfterCompaction => "压缩后上下文仍超限",
-            }
-        ),
+        } => m::timeline_tool_start(call_id.value(), tool_name(name)),
+        TraceEvent::ToolFinished { call_id, outcome } => match outcome {
+            ToolOutcome::Success => m::timeline_tool_success(call_id.value()),
+            ToolOutcome::Failure => m::timeline_tool_error(call_id.value()),
+        },
+        TraceEvent::ToolSkipped { call_id } => m::timeline_tool_skipped(call_id.value()),
+        TraceEvent::ToolAborted { call_id } => m::timeline_tool_aborted(call_id.value()),
+        TraceEvent::ToolRejected { call_id } => m::timeline_tool_rejected(call_id.value()),
+        TraceEvent::OutputRecorded { call_id } => m::timeline_output_recorded(call_id.value()),
+        TraceEvent::HistoryRejected { operation, .. } => match operation {
+            HistoryOperation::RecordCall => m::timeline_history_call(),
+            HistoryOperation::RecordOutput => m::timeline_history_output(),
+        },
+        TraceEvent::TurnCompleted => m::timeline_turn_complete(),
+        TraceEvent::TurnCancelled => m::timeline_turn_cancel(),
+        TraceEvent::TurnFailed { kind } => m::timeline_turn_failed(match kind {
+            TurnFailureKind::Model => m::timeline_failure_model(),
+            TurnFailureKind::History => m::timeline_failure_history(),
+            TurnFailureKind::ContextLimit => m::timeline_failure_context(),
+            TurnFailureKind::Compaction => m::timeline_failure_compact(),
+            TurnFailureKind::IneffectiveCompaction => m::timeline_failure_ineffective(),
+            TurnFailureKind::ContextLimitAfterCompaction => m::timeline_failure_after(),
+        }),
+    }
+    .into()
+}
+/// Severity follows event identity, never translated words.
+pub(super) fn event_color(event: &TraceEvent) -> ratatui::style::Color {
+    match event {
+        TraceEvent::ModelFailed { .. }
+        | TraceEvent::CompactionFailed { .. }
+        | TraceEvent::TurnFailed { .. }
+        | TraceEvent::HistoryRejected { .. }
+        | TraceEvent::ToolRejected { .. }
+        | TraceEvent::ContextLimitReached { .. }
+        | TraceEvent::ContextTokenLimitReached { .. }
+        | TraceEvent::ToolFinished {
+            outcome: ToolOutcome::Failure,
+            ..
+        } => theme::ERROR,
+        TraceEvent::TurnCancelled
+        | TraceEvent::ToolAborted { .. }
+        | TraceEvent::ToolSkipped { .. } => theme::WARNING,
+        _ => theme::TEXT,
     }
 }
-
 /// Crop by terminal columns; control characters never create extra rows.
 fn fit(text: &str, width: usize) -> String {
     let text: String = text
@@ -194,105 +188,48 @@ fn fit(text: &str, width: usize) -> String {
     result
 }
 
-pub(super) fn display(
+pub(super) fn display_localized(
     item: &TimelineItem,
     details: &BTreeMap<(String, u64), ToolDetail>,
     width: u16,
+    locale: &LocaleSnapshot,
 ) -> Line<'static> {
-    let text = item.summary.as_deref().unwrap_or(&item.label);
-    let mut body = text.to_owned();
+    let mut body = locale.text(item.summary.as_ref().unwrap_or(&item.label));
     if let Some(detail) = item.call_id.as_ref().and_then(|key| details.get(key)) {
-        if item.summary.is_some() && tool_name(&detail.tool_name) != detail.tool_name {
-            body = body.replace(&detail.tool_name, tool_name(&detail.tool_name));
-        }
-        // This flag describes the Output only, never an earlier queue/start event.
-        if body.contains("结果已记录") && detail.is_error {
-            body = body.replace("结果已记录", "工具错误：结果已记录");
-        }
-        if !detail.tool_name.is_empty() && !body.contains(tool_name(&detail.tool_name)) {
-            body.push_str(" · ");
-            body.push_str(tool_name(&detail.tool_name));
-        }
-        if item.summary.is_some() && !detail.tool_name.is_empty() {
-            let name = tool_name(&detail.tool_name);
-            let mut fields = body.split(" · ").collect::<Vec<_>>();
-            if let Some(index) = fields.iter().position(|field| *field == name) {
-                let name = fields.remove(index);
-                let target = fields
-                    .iter()
-                    .position(|field| field.starts_with('#'))
-                    .map_or(2.min(fields.len()), |index| index + 1);
-                fields.insert(target, name);
-                body = fields.join(" · ");
+        if !detail.tool_name.is_empty() {
+            let name = locale.text(&tool_name(&detail.tool_name));
+            if !body.contains(&name) {
+                body.push_str(" · ");
+                body.push_str(&name);
             }
         }
     }
-    let (source, body) = ["实时", "历史", "恢复"]
-        .into_iter()
-        .find_map(|source| {
-            body.strip_prefix(source)
-                .map(|tail| (source, tail.trim_start_matches([' ', '·']).to_owned()))
-        })
-        .unwrap_or(("", body));
-    let color = if item.summary.is_none() {
-        theme::TEXT
-    } else if body.contains("未知") || body.contains("未确认") || body.contains("未记录结果")
-    {
-        theme::WARNING
-    } else if body.contains("失败")
-        || body.contains("错误")
-        || body.contains("拒绝")
-        || body.contains("超限")
-    {
-        theme::ERROR
-    } else if body.contains("取消") || body.contains("中断") || body.contains("中止") {
-        theme::WARNING
-    } else {
-        theme::TEXT
-    };
-    let prefix = if source.is_empty() {
-        String::new()
-    } else {
-        format!("{source} · ")
-    };
-    let available = usize::from(width);
-    let prefix = fit(&prefix, available);
-    let body_width = available.saturating_sub(UnicodeWidthStr::width(prefix.as_str()));
-    Line::from(vec![
-        Span::styled(prefix, Style::default().fg(theme::MUTED)),
-        Span::styled(fit(&body, body_width), Style::default().fg(color)),
-    ])
+    Line::from(Span::styled(
+        fit(&body, usize::from(width)),
+        Style::default().fg(item.color),
+    ))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn item(summary: &str) -> TimelineItem {
-        TimelineItem {
-            label: "full diagnostic".into(),
-            summary: Some(summary.into()),
-            call_id: None,
-        }
-    }
-
     #[test]
-    fn model_failure_and_cancellation_are_distinct_facts() {
+    fn event_facts_render_in_each_locale_without_changing_severity() {
+        let event = TraceEvent::ModelFailed {
+            kind: ModelErrorKind::DeadlineExceeded,
+            reason: None,
+        };
+        let message = summarize(&event);
         assert_eq!(
-            summarize(&TraceEvent::ModelFailed {
-                kind: ModelErrorKind::DeadlineExceeded,
-                reason: None
-            }),
+            LocaleSnapshot::new("zh-Hans").unwrap().text(&message),
             "模型失败 · 请求超时"
         );
-        assert_eq!(summarize(&TraceEvent::TurnCancelled), "问题处理已取消");
         assert_eq!(
-            summarize(&TraceEvent::ModelRetryStarted { attempt: 2 }),
-            "开始模型重试 · 第 2 次"
+            LocaleSnapshot::new("en").unwrap().text(&message),
+            "Model failed · Request timed out"
         );
-        assert_eq!(tool_name("read_file"), "读取文件");
+        assert_eq!(event_color(&event), theme::ERROR);
+        assert_eq!(event_color(&TraceEvent::TurnCancelled), theme::WARNING);
     }
-
     #[test]
     fn unicode_crop_respects_terminal_columns_and_one_row() {
         assert_eq!(fit("中文abcd", 5), "中文…");
@@ -300,63 +237,20 @@ mod tests {
         assert_eq!(fit("你好", 0), "");
         assert_eq!(fit("你好", 1), "…");
         assert_eq!(fit("e\u{301}界", 2), "e\u{301}…");
-        for width in 0..30 {
-            assert!(
-                display(
-                    &item("实时 · 结果未确认 · 超长工具名称和详细作用域"),
-                    &BTreeMap::new(),
-                    width
-                )
-                .width()
-                    <= usize::from(width)
-            );
+        for id in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(id).unwrap();
+            let item = TimelineItem {
+                label: "raw diagnostic".into(),
+                summary: Some(m::timeline_live(m::timeline_tool_aborted(1)).into()),
+                call_id: None,
+                color: theme::WARNING,
+            };
+            for width in 0..80 {
+                assert!(
+                    display_localized(&item, &BTreeMap::new(), width, &locale).width()
+                        <= usize::from(width)
+                );
+            }
         }
-    }
-
-    #[test]
-    fn narrow_rows_keep_source_and_uncertain_result_before_tool_name() {
-        let row = display(
-            &item("恢复 · 结果未知 · #3 · 很长的工具名称"),
-            &BTreeMap::new(),
-            20,
-        );
-        assert!(row.to_string().starts_with("恢复 · 结果未知"));
-        assert_eq!(row.spans[1].style.fg, Some(theme::WARNING));
-        for source in ["实时", "历史", "恢复"] {
-            assert!(
-                display(
-                    &item(&format!("{source} · 工具错误 · #1")),
-                    &BTreeMap::new(),
-                    20
-                )
-                .to_string()
-                .starts_with(source)
-            );
-        }
-    }
-
-    #[test]
-    fn output_error_does_not_rewrite_prior_start_event() {
-        let key = ("session".into(), 1);
-        let details = BTreeMap::from([(
-            key.clone(),
-            ToolDetail {
-                tool_name: "read_file".into(),
-                is_error: true,
-                ..ToolDetail::default()
-            },
-        )]);
-        let mut event = item("实时 · 结果已记录 · #1");
-        event.call_id = Some(key);
-        let row = display(&event, &details, 60);
-        assert!(row.to_string().contains("工具错误：结果已记录"));
-        assert!(row.to_string().contains("读取文件"));
-        assert_eq!(row.spans[1].style.fg, Some(theme::ERROR));
-        event.summary = Some("实时 · 工具开始 · #1".into());
-        assert!(
-            !display(&event, &details, 60)
-                .to_string()
-                .contains("工具错误")
-        );
     }
 }

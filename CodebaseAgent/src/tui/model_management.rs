@@ -1,5 +1,6 @@
 //! Mutually exclusive model selection and provider configuration overlays.
 use crate::model_management::{Command, Effect, ManagementError, ModelChoice, View};
+use codebase_agent::i18n::{LocaleSnapshot, messages};
 use crossterm::event::{KeyEvent, MouseEvent};
 pub(super) enum Action {
     Continue,
@@ -142,25 +143,29 @@ impl ManagementState {
             }
         }
     }
+    #[cfg(test)]
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>) {
+        self.draw_localized(frame, &LocaleSnapshot::new("zh-Hans").unwrap());
+    }
+    pub fn draw_localized(&mut self, frame: &mut ratatui::Frame<'_>, locale: &LocaleSnapshot) {
         match &mut self.page {
             Page::Selector(selector) => {
-                let (title, width, height) = selector.presentation();
+                let (title, width, height) = selector.presentation_localized(locale);
                 let area = super::modal::area(frame.area(), width, height);
-                let inner = super::modal::panel(frame, area, title);
-                selector.draw(frame, inner);
+                let inner = super::modal::panel(frame, area, &title);
+                selector.draw_localized(frame, inner, locale);
             }
             Page::Provider {
                 configuration,
                 files,
             } => {
                 if let Some(files) = files {
-                    files.draw(frame, &self.view);
+                    files.draw_localized(frame, &self.view, locale);
                 } else {
-                    let (title, width, height) = configuration.presentation();
+                    let (title, width, height) = configuration.presentation_localized(locale);
                     let area = super::modal::area(frame.area(), width, height);
-                    let inner = super::modal::panel(frame, area, title);
-                    configuration.draw(frame, inner);
+                    let inner = super::modal::panel(frame, area, &title);
+                    configuration.draw_localized(frame, inner, locale);
                 }
             }
         }
@@ -185,34 +190,44 @@ fn provider_action(action: super::provider_configuration::Action) -> Action {
     }
 }
 
-/// Read-only configuration conditions, kept separate from local operation results.
-pub(super) fn configuration_details(view: &View) -> Option<String> {
+/// Independent conditions remain structured until the terminal projects its locale.
+pub(super) fn configuration_details_message(view: &View) -> Option<codebase_agent::i18n::Text> {
+    use codebase_agent::i18n::Text;
     let mut issues = Vec::new();
     if let Some(error) = &view.session_error {
-        issues.push(format!(
-            "会话恢复失败：{error}；/sessions 重新打开或 /new 新建"
-        ));
+        issues.push(messages::panel_session_recovery(error).into());
     }
     if view.current_invalid {
-        issues.push("当前模型配置已移除；F4 选择或修复后才能发送新问题".to_owned());
+        issues.push(messages::panel_model_removed().into());
     }
     if let Some(error) = &view.file_error {
-        issues.push(format!("配置文件未接受；旧设置保留：{error}"));
+        issues.push(messages::panel_config_rejected(error).into());
     }
     if view
         .rows
         .iter()
         .any(|row| row.current && row.pending_update)
     {
-        issues.push("配置更新待应用；当前运行保持原快照，空闲后 F4 选择当前模型并确认".to_owned());
+        issues.push(messages::panel_config_pending().into());
     }
     if view.restart_required {
-        issues.push("工具调度设置已修改；重启后生效，当前执行域保持".to_owned());
+        issues.push(messages::panel_tools_restart().into());
     }
     if let Some(notice) = &view.memory_notice {
         issues.push(notice.clone());
     }
-    (!issues.is_empty()).then(|| issues.join("\n"))
+    (!issues.is_empty()).then_some(Text::Lines(issues))
+}
+
+#[cfg(test)]
+pub(super) fn configuration_details(view: &View) -> Option<String> {
+    configuration_details_localized(view, &LocaleSnapshot::new("zh-Hans").unwrap())
+}
+pub(super) fn configuration_details_localized(
+    view: &View,
+    locale: &LocaleSnapshot,
+) -> Option<String> {
+    configuration_details_message(view).map(|message| locale.text(&message))
 }
 #[cfg(test)]
 mod tests {

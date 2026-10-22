@@ -11,6 +11,9 @@ source_root="$test_root/source with spaces"
 install_root="$test_root/installation with spaces"
 mkdir -p "$source_root/scripts" "$test_root/tools"
 cp "$installer" "$source_root/scripts/"
+cp "$(dirname -- "$installer")/installer-language.sh" "$source_root/scripts/"
+cp -R "$(dirname -- "$installer")/generated" "$source_root/scripts/"
+export CODEBASE_AGENT_LANG=en
 cat > "$test_root/tools/rustc" <<'RUSTC'
 #!/usr/bin/env bash
 echo 'host: test-native-target'

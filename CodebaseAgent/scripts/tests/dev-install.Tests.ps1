@@ -1,4 +1,4 @@
-# Standalone Windows checks; no Pester, network, real Cargo build or PATH writes.
+﻿# Standalone Windows checks; no Pester, network, real Cargo build or PATH writes.
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'These checks require Windows.' }
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('cba-install-' + [guid]::NewGuid().ToString('N'))
@@ -9,6 +9,8 @@ $destination = Join-Path $installRoot 'bin/codebase-agent.exe'
 $originalPath = $env:Path
 $persistentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $originalTarget = $env:CARGO_BUILD_TARGET
+$originalLanguage = $env:CODEBASE_AGENT_LANG
+$env:CODEBASE_AGENT_LANG = 'en'
 $testState = @{ Calls = 0; FailBuild = $false; Payload = 'first version' }
 function Assert-True($condition, $message) { if (-not $condition) { throw $message } }
 function Expect-Failure([scriptblock]$action, [string]$messagePattern) {
@@ -38,6 +40,8 @@ function cargo {
 try {
     [IO.Directory]::CreateDirectory($scriptDir) | Out-Null
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../dev-install.ps1') -Destination $scriptDir
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../installer-language.ps1') -Destination $scriptDir
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../generated') -Destination $scriptDir -Recurse
     $installer = Join-Path $scriptDir 'dev-install.ps1'
     $env:CARGO_BUILD_TARGET = 'wasm32-unknown-unknown'
     Push-Location $testRoot
@@ -70,6 +74,7 @@ try {
     Write-Host 'PASS: first/repeat/skip/release, failed build, missing artifact, locked target, staging cleanup, native target, cwd and PATH isolation.'
 } finally {
     $env:CARGO_BUILD_TARGET = $originalTarget
+    $env:CODEBASE_AGENT_LANG = $originalLanguage
     # Delete only this test's freshly created, verified temporary directory.
     $resolvedRoot = [IO.Path]::GetFullPath($testRoot)
     $tempPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

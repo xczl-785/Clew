@@ -4,6 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
+| `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language`、F8 | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
 | `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭及显式恢复 | 普通受管会话七个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
 | `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | F4、`/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |

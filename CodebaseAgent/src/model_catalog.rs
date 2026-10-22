@@ -1,10 +1,11 @@
 //! Endpoint model catalogs, independent of complete runnable profiles.
-use crate::access_diagnostics::{AccessContext, Operation, format_failure};
+use crate::access_diagnostics::{AccessContext, Operation, failure_message};
 use crate::app_config::{Authentication, ServiceBackend, ServiceSettings};
 use crate::credentials::CredentialStore;
 pub(crate) use crate::model_facts::{
     CatalogField, CatalogModel, FieldIssue, FieldIssueKind, MAX_FIELD_ISSUES, add_issue,
 };
+use codebase_agent::i18n::{Text, messages};
 use codebase_agent::{
     ModelAuth, ModelErrorKind, ModelFailureFacts, ModelTransportKind, TurnCancellation,
 };
@@ -19,10 +20,7 @@ pub(crate) struct CatalogScope {
     pub accounts_root: Option<std::path::PathBuf>,
 }
 impl CatalogScope {
-    pub fn of(
-        service: &ServiceSettings,
-        credentials: &impl CredentialStore,
-    ) -> Result<Self, String> {
+    pub fn of(service: &ServiceSettings, credentials: &impl CredentialStore) -> Result<Self, Text> {
         Ok(Self {
             backend: service.backend,
             endpoint: service.effective_url().to_owned(),
@@ -30,7 +28,7 @@ impl CatalogScope {
             auth: if service.backend == ServiceBackend::ChatgptSiwc {
                 ModelAuth::None
             } else {
-                service.resolve_auth(credentials)?
+                service.resolve_auth_text(credentials)?
             },
             accounts_root: None,
         })
@@ -39,7 +37,7 @@ impl CatalogScope {
         service: &ServiceSettings,
         credentials: &impl CredentialStore,
         root: std::path::PathBuf,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Text> {
         let mut scope = Self::of(service, credentials)?;
         if service.backend == ServiceBackend::ChatgptSiwc {
             scope.accounts_root = Some(root);
@@ -49,19 +47,19 @@ impl CatalogScope {
 }
 #[derive(Clone)]
 pub(crate) struct CatalogView {
-    pub error: Option<String>,
+    pub error: Option<Text>,
     pub loading: bool,
     pub updated_at_unix_seconds: Option<u64>,
     pub insufficient_models: usize,
 }
-pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
+pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     let data = body
         .get("data")
         .or_else(|| body.get("models"))
         .and_then(Value::as_array)
-        .ok_or("目录缺少data/models数组")?;
+        .ok_or_else(messages::catalog_missing_models)?;
     if data.len() > 10000 {
-        return Err("目录超过10000个模型".to_owned());
+        return Err(messages::catalog_too_many().into());
     }
     let mut seen = std::collections::HashSet::new();
     let mut models = Vec::new();
@@ -71,9 +69,9 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
             .filter(|id| {
                 !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
             })
-            .ok_or("目录模型缺少有效ID")?;
+            .ok_or_else(messages::catalog_invalid_id)?;
         if !seen.insert(id) {
-            return Err("目录模型ID重复".to_owned());
+            return Err(messages::catalog_duplicate_id().into());
         }
         let mut issues = Vec::new();
         let (context, context_source) = number(
@@ -139,19 +137,19 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, String> {
     Ok(models)
 }
 /// SIWC is an account catalog: membership and display ordering come from `models`.
-pub(crate) fn parse_siwc(body: &Value) -> Result<Vec<CatalogModel>, String> {
+pub(crate) fn parse_siwc(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     let models = body["models"]
         .as_array()
-        .ok_or("ChatGPT目录缺少models数组")?;
+        .ok_or_else(messages::catalog_siwc_missing_models)?;
     if models.len() > 10000 {
-        return Err("ChatGPT目录超过10000个模型".to_owned());
+        return Err(messages::catalog_siwc_too_many().into());
     }
     let mut projected = Vec::new();
     for item in models.iter().filter(|item| item["visibility"] == "list") {
         let mut item = item.clone();
         let slug = item["slug"]
             .as_str()
-            .ok_or("ChatGPT目录缺少slug")?
+            .ok_or_else(messages::catalog_siwc_missing_slug)?
             .to_owned();
         item["id"] = Value::String(slug);
         // Some catalogs use Codex model-list metadata names. Preserve the actual
@@ -240,7 +238,7 @@ fn modality(
     field: CatalogField,
     issues: &mut Vec<FieldIssue>,
 ) -> crate::model_facts::Evidence {
-    use crate::model_facts::{Evidence, Support};
+    use crate::model_facts::{Evidence, EvidenceOrigin, Support};
     let Some(value) = item.get(name).filter(|value| !value.is_null()) else {
         return Evidence::default();
     };
@@ -258,7 +256,12 @@ fn modality(
     });
     let Some(modalities) = valid else {
         add_issue(issues, field, FieldIssueKind::Invalid);
-        return Evidence::new(Support::Unknown, format!("当前端点目录/{name}无效"));
+        return Evidence::new(Support::Unknown, format!("当前端点目录/{name}无效")).with_origin(
+            EvidenceOrigin::Catalog {
+                path: format!("/{name}"),
+                valid: false,
+            },
+        );
     };
     Evidence::new(
         if modalities
@@ -271,11 +274,15 @@ fn modality(
         },
         format!("当前端点目录/{name}"),
     )
+    .with_origin(EvidenceOrigin::Catalog {
+        path: format!("/{name}"),
+        valid: true,
+    })
 }
 pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
-) -> Result<Vec<CatalogModel>, String> {
+) -> Result<Vec<CatalogModel>, Text> {
     let started = std::time::Instant::now();
     tracing::info!(event = "catalog_fetch_started");
     let result = fetch_inner(scope, cancellation.clone()).await;
@@ -305,16 +312,19 @@ pub(crate) async fn fetch(
 async fn fetch_inner(
     scope: CatalogScope,
     cancellation: TurnCancellation,
-) -> Result<Vec<CatalogModel>, String> {
+) -> Result<Vec<CatalogModel>, Text> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
-    let failure = |kind, facts| {
-        format!(
-            "{}；已有资料保留",
-            format_failure(kind, facts, context, Operation::Catalog)
-        )
+    let failure = |kind, facts| -> Text {
+        messages::catalog_failure_retained(failure_message(
+            kind,
+            facts,
+            context,
+            Operation::Catalog,
+        ))
+        .into()
     };
     let url = reqwest::Url::parse(&format!("{}/", scope.endpoint.trim_end_matches('/')))
-        .map_err(|_| "目录URL无效")?;
+        .map_err(|_| messages::catalog_invalid_url())?;
     let mut builder = codebase_agent::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10));
@@ -328,25 +338,32 @@ async fn fetch_inner(
         );
         builder = builder.no_proxy();
     }
-    let client = builder.build().map_err(|_| "目录HTTP初始化失败")?;
+    let client = builder
+        .build()
+        .map_err(|_| messages::catalog_http_initialization())?;
     let fetch = async {
-        let mut request = client.get(url.join("models").map_err(|_| "目录URL无法组合")?);
+        let mut request = client.get(
+            url.join("models")
+                .map_err(|_| messages::catalog_join_url())?,
+        );
         if scope.backend == ServiceBackend::ChatgptSiwc {
             let Authentication::SiwcAccount { registration } = &scope.auth_source else {
-                return Err("ChatGPT目录缺少账号注册".to_owned());
+                return Err(messages::catalog_missing_account().into());
             };
             let connection = codebase_agent::siwc_auth::SiwcConnection::new(
                 scope
                     .accounts_root
                     .clone()
-                    .ok_or("ChatGPT目录缺少账号存储路径")?,
+                    .ok_or_else(messages::catalog_missing_store)?,
                 registration.clone(),
             )
-            .map_err(|e| e.to_string())?;
-            request =
-                request.bearer_auth(connection.access_token().await.map_err(|_| {
-                    "ChatGPT账号需登录或开放共享额度；/configure 管理账号".to_owned()
-                })?);
+            .map_err(|e| messages::catalog_account_unavailable(e.to_string()))?;
+            request = request.bearer_auth(
+                connection
+                    .access_token()
+                    .await
+                    .map_err(|_| messages::catalog_account_required())?,
+            );
         } else if let ModelAuth::Bearer(key) = &scope.auth {
             request = request.bearer_auth(key);
         }
@@ -391,9 +408,9 @@ async fn fetch_inner(
         } else {
             parse(&body)
         }
-        .map_err(|error| format!("获取模型目录失败：{error}；已有资料保留"))
+        .map_err(|error| messages::catalog_parse_failed(error).into())
     };
-    tokio::select! { biased; ()=cancellation.cancelled()=>Err("目录获取已取消；原资料保留".to_owned()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|failure(ModelErrorKind::DeadlineExceeded, None))? }
+    tokio::select! { biased; ()=cancellation.cancelled()=>Err(messages::catalog_cancelled().into()), result=tokio::time::timeout(Duration::from_secs(20),fetch)=>result.map_err(|_|failure(ModelErrorKind::DeadlineExceeded, None))? }
 }
 #[cfg(test)]
 mod tests {
@@ -610,6 +627,9 @@ mod tests {
             .err()
             .expect("HTTP failure");
             worker.join().unwrap();
+            let error = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&error);
             assert!(error.contains(&format!("HTTP {status}")), "{error}");
             assert!(error.contains("目录") && error.contains("获取"), "{error}");
             assert!(

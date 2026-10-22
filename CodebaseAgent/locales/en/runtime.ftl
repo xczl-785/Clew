@@ -1,0 +1,13 @@
+runtime-select-first = No model selected; choose with F4 or configure with /configure
+runtime-tools-running = Tools for this conversation are still running; try deleting later
+runtime-other-window = This conversation is open in another window; close it before deleting
+runtime-delete-failed = Delete failed: { $error }
+runtime-delete-title-warning = Conversation deleted, but title metadata cleanup failed: { $error }
+runtime-delete-recovery = Conversation deleted, but restoring the current conversation failed: { $error }
+runtime-operation-recovery = { $error }; restoring the current conversation failed: { $recovery }
+runtime-recovery-path = Conversation recovery failed: { $error }; original path retained: { $path }
+runtime-binding-changed = Conversation repository binding changed
+runtime-switch-restored = Conversation switch failed: { $error }; the original conversation was reopened
+runtime-switch-recovery = Conversation switch failed: { $error }; restoring the original also failed: { $fallback }. Original path retained: { $path }
+runtime-thread-create = Could not create conversation records: { $error }
+runtime-no-fallback = No frozen model is available to restore

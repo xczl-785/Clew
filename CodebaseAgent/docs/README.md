@@ -18,6 +18,8 @@
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |
 | [MODEL_PROTOCOL_CONTRACT.md](contracts/MODEL_PROTOCOL_CONTRACT.md) | 完整响应接受、思考状态与跨协议历史投影 | 修改模型协议或续接时 | 已确认协议行为改变时 |
 | [OBSERVABILITY_CONTRACT.md](contracts/OBSERVABILITY_CONTRACT.md) | Trace 生产、作用域、顺序与安全诊断 | 修改运行观察时 | 事件语义经确认后变化时 |
+| [internationalization-plan.md](architecture/internationalization-plan.md) | 用户已通过的国际化设计基线；现行入口与验证见国际化能力文档 | 追溯国际化设计决定时 | 方案决定变化时；已落地规则应迁回对应契约/架构 |
+| [LOCALIZATION_STANDARD.md](guides/LOCALIZATION_STANDARD.md) | 产品文案的信达雅、术语、终端显示宽度与审校规范 | 创建、翻译或审校产品文本时 | 文案质量要求或语言约定变化时 |
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
 | [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
 | [LOGGING.md](guides/LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |

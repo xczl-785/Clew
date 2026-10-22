@@ -1,0 +1,272 @@
+{
+  "config-account-request-auth": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-env-credential": {
+    "args": {
+      "variable": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-local-credential": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-dynamic-auth": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-env": {
+    "args": {
+      "profile": "text",
+      "variable": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-local": {
+    "args": {
+      "profile": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-account-registration": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-account-root": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-model-invalid": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-serialize": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-json-invalid": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-tools-positive": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-tools-capacity": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-siwc": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-account": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-display": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-reference": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-url": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-url-invalid": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-env": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-sdk-key": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-sdk-thinking": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-sdk-options": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-sdk-reasoning": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-service-error": {
+    "args": {
+      "error": "text",
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-extra-object": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-extra-unsupported": {
+    "args": {
+      "key": "text",
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-display": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-required": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-protocol-unsupported": {
+    "args": {
+      "name": "text",
+      "protocol": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-protocol-mismatch": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-siwc": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-error": {
+    "args": {
+      "error": "text",
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-responses-reasoning": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-effort-declaration": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-token-capacity": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-timing": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-default-reference": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-profile-unknown": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "config-no-default": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  },
+  "budget-insufficient": {
+    "args": {},
+    "context": "Application configuration validation, errors and budget initialization",
+    "max_columns": null
+  }
+}

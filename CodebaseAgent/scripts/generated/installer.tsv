@@ -1,0 +1,63 @@
+locale|en|en|Latn|-|true
+locale|zh-Hans|zh|Hans|CN,SG|true
+locale|zh-Hant|zh|Hant|TW,HK,MO|false
+message|en|installer-platform|Use scripts/dev-install.sh on macOS/Linux.
+message|zh-Hans|installer-platform|macOS/Linux 请使用 scripts/dev-install.sh。
+message|zh-Hant|installer-platform|macOS/Linux 請使用 scripts/dev-install.sh。
+message|en|installer-rustc|rustc failed; install the Rust toolchain first.
+message|zh-Hans|installer-rustc|rustc 运行失败，请先安装 Rust 工具链。
+message|zh-Hant|installer-rustc|rustc 執行失敗，請先安裝 Rust 工具鏈。
+message|en|installer-target|Cannot determine the native Rust target.
+message|zh-Hans|installer-target|无法确定本机 Rust 编译目标。
+message|zh-Hant|installer-target|無法判定本機 Rust 編譯目標。
+message|en|installer-build|Build failed; the installed executable was not changed.
+message|zh-Hans|installer-build|构建失败，已安装的程序未改动。
+message|zh-Hant|installer-build|建置失敗，已安裝的程式未變更。
+message|en|installer-artifact|No {profile} artifact at {path}. Run without {skip} first.
+message|zh-Hans|installer-artifact|{path} 中没有 {profile} 构建产物，请先去掉 {skip} 运行一次。
+message|zh-Hant|installer-artifact|{path} 沒有 {profile} 建置產物，請先移除 {skip} 執行一次。
+message|en|installer-replace-windows|Install failed; the previous executable was not removed. Close running codebase-agent processes, then retry with {retry} and the same -InstallRoot.
+message|zh-Hans|installer-replace-windows|安装失败，原程序未删除。请关闭运行中的 codebase-agent，再使用 {retry} 和原 -InstallRoot 重试。
+message|zh-Hant|installer-replace-windows|安裝失敗，原程式未刪除。請關閉執行中的 codebase-agent，再以 {retry} 與原 -InstallRoot 重試。
+message|en|installer-replace-unix|Install failed; the previous executable was not removed. Retry with --skip-build and the same --release/--install-root options.
+message|zh-Hans|installer-replace-unix|安装失败，原程序未删除。请使用 --skip-build 和原 --release/--install-root 选项重试。
+message|zh-Hant|installer-replace-unix|安裝失敗，原程式未刪除。請以 --skip-build 與原 --release/--install-root 選項重試。
+message|en|installer-installed|Installed ({profile}): {path}
+message|zh-Hans|installer-installed|已安装（{profile}）：{path}
+message|zh-Hant|installer-installed|已安裝（{profile}）：{path}
+message|en|installer-path-updated|PATH updated. If run in a child PowerShell, open a new terminal to use it.
+message|zh-Hans|installer-path-updated|PATH 已更新。如通过子 PowerShell 运行，请打开新终端后使用。
+message|zh-Hant|installer-path-updated|PATH 已更新。若透過子 PowerShell 執行，請開啟新終端機後使用。
+message|en|installer-path-failed|Installed successfully, but PATH update failed. Add '{path}' to PATH.
+message|zh-Hans|installer-path-failed|安装成功，但 PATH 更新失败。请将“{path}”加入 PATH。
+message|zh-Hant|installer-path-failed|安裝成功，但 PATH 更新失敗。請將「{path}」加入 PATH。
+message|en|installer-path-missing|codebase-agent is not on this process PATH. Add '{path}' to PATH.
+message|zh-Hans|installer-path-missing|当前进程的 PATH 中没有 codebase-agent。请将“{path}”加入 PATH。
+message|zh-Hant|installer-path-missing|目前處理程序的 PATH 找不到 codebase-agent。請將「{path}」加入 PATH。
+message|en|installer-path-conflict|Another command takes precedence: {command}. Installed: {path}. Adjust PATH or remove the conflicting alias/function.
+message|zh-Hans|installer-path-conflict|另一个命令优先生效：{command}。已安装程序：{path}。请调整 PATH 或移除冲突的别名/函数。
+message|zh-Hant|installer-path-conflict|另一個命令優先生效：{command}。已安裝程式：{path}。請調整 PATH 或移除衝突的別名／函式。
+message|en|installer-path-instruction|Add this to your shell configuration, then open a new terminal:
+message|zh-Hans|installer-path-instruction|请将以下内容加入 shell 配置，然后打开新终端：
+message|zh-Hant|installer-path-instruction|請將以下內容加入 shell 設定，再開啟新終端機：
+message|en|installer-destination-directory|Install destination is a directory: {path}
+message|zh-Hans|installer-destination-directory|安装目标是目录：{path}
+message|zh-Hant|installer-destination-directory|安裝目標是目錄：{path}
+message|en|installer-unknown-argument|Unknown argument: {argument}
+message|zh-Hans|installer-unknown-argument|未知参数：{argument}
+message|zh-Hant|installer-unknown-argument|未知參數：{argument}
+message|en|installer-missing-value|{option} requires a value.
+message|zh-Hans|installer-missing-value|{option} 需要指定值。
+message|zh-Hant|installer-missing-value|{option} 需要指定值。
+message|en|installer-invalid-language|Unsupported language: {language}. Choose {choices}, or auto.
+message|zh-Hans|installer-invalid-language|不支持的语言：{language}。可选择 {choices} 或 auto。
+message|zh-Hant|installer-invalid-language|不支援的語言：{language}。可選擇 {choices} 或 auto。
+message|en|installer-invalid-environment|Ignoring unsupported CODEBASE_AGENT_LANG: {language}.
+message|zh-Hans|installer-invalid-environment|已忽略不支持的 CODEBASE_AGENT_LANG：{language}。
+message|zh-Hant|installer-invalid-environment|已忽略不支援的 CODEBASE_AGENT_LANG：{language}。
+message|en|installer-help-unix|Build and install CodebaseAgent. --lang selects the installer language; auto follows the system.
+message|zh-Hans|installer-help-unix|构建并安装 CodebaseAgent。--lang 选择安装器语言，auto 跟随系统。
+message|zh-Hant|installer-help-unix|建置並安裝 CodebaseAgent。--lang 選擇安裝程式語言，auto 跟隨系統。
+message|en|installer-help-windows|Build and install CodebaseAgent. -Language selects the installer language; auto follows the system.
+message|zh-Hans|installer-help-windows|构建并安装 CodebaseAgent。-Language 选择安装器语言，auto 跟随系统。
+message|zh-Hant|installer-help-windows|建置並安裝 CodebaseAgent。-Language 選擇安裝程式語言，auto 跟隨系統。

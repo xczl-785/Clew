@@ -1,0 +1,231 @@
+{
+  "catalog-field-context": {
+    "args": {},
+    "context": "Model catalog and field validation: field-context",
+    "max_columns": null
+  },
+  "catalog-field-output": {
+    "args": {},
+    "context": "Model catalog and field validation: field-output",
+    "max_columns": null
+  },
+  "catalog-field-input-modalities": {
+    "args": {},
+    "context": "Model catalog and field validation: field-input-modalities",
+    "max_columns": null
+  },
+  "catalog-field-output-modalities": {
+    "args": {},
+    "context": "Model catalog and field validation: field-output-modalities",
+    "max_columns": null
+  },
+  "catalog-field-display-name": {
+    "args": {},
+    "context": "Model catalog and field validation: field-display-name",
+    "max_columns": null
+  },
+  "catalog-field-name": {
+    "args": {},
+    "context": "Model catalog and field validation: field-name",
+    "max_columns": null
+  },
+  "catalog-field-effort-levels": {
+    "args": {},
+    "context": "Model catalog and field validation: field-effort-levels",
+    "max_columns": null
+  },
+  "catalog-field-effort-default": {
+    "args": {},
+    "context": "Model catalog and field validation: field-effort-default",
+    "max_columns": null
+  },
+  "catalog-issue-invalid": {
+    "args": {},
+    "context": "Model catalog and field validation: issue-invalid",
+    "max_columns": null
+  },
+  "catalog-issue-conflict": {
+    "args": {},
+    "context": "Model catalog and field validation: issue-conflict",
+    "max_columns": null
+  },
+  "catalog-issue-insufficient": {
+    "args": {},
+    "context": "Model catalog and field validation: issue-insufficient",
+    "max_columns": null
+  },
+  "catalog-issue-reference": {
+    "args": {},
+    "context": "Model catalog and field validation: issue-reference",
+    "max_columns": null
+  },
+  "catalog-issue-unverifiable": {
+    "args": {},
+    "context": "Model catalog and field validation: issue-unverifiable",
+    "max_columns": null
+  },
+  "catalog-missing-models": {
+    "args": {},
+    "context": "Model catalog and field validation: missing-models",
+    "max_columns": null
+  },
+  "catalog-too-many": {
+    "args": {},
+    "context": "Model catalog and field validation: too-many",
+    "max_columns": null
+  },
+  "catalog-invalid-id": {
+    "args": {},
+    "context": "Model catalog and field validation: invalid-id",
+    "max_columns": null
+  },
+  "catalog-duplicate-id": {
+    "args": {},
+    "context": "Model catalog and field validation: duplicate-id",
+    "max_columns": null
+  },
+  "catalog-siwc-missing-models": {
+    "args": {},
+    "context": "Model catalog and field validation: siwc-missing-models",
+    "max_columns": null
+  },
+  "catalog-siwc-too-many": {
+    "args": {},
+    "context": "Model catalog and field validation: siwc-too-many",
+    "max_columns": null
+  },
+  "catalog-siwc-missing-slug": {
+    "args": {},
+    "context": "Model catalog and field validation: siwc-missing-slug",
+    "max_columns": null
+  },
+  "catalog-invalid-url": {
+    "args": {},
+    "context": "Model catalog and field validation: invalid-url",
+    "max_columns": null
+  },
+  "catalog-http-initialization": {
+    "args": {},
+    "context": "Model catalog and field validation: http-initialization",
+    "max_columns": null
+  },
+  "catalog-join-url": {
+    "args": {},
+    "context": "Model catalog and field validation: join-url",
+    "max_columns": null
+  },
+  "catalog-missing-account": {
+    "args": {},
+    "context": "Model catalog and field validation: missing-account",
+    "max_columns": null
+  },
+  "catalog-missing-store": {
+    "args": {},
+    "context": "Model catalog and field validation: missing-store",
+    "max_columns": null
+  },
+  "catalog-account-required": {
+    "args": {},
+    "context": "Model catalog and field validation: account-required",
+    "max_columns": null
+  },
+  "catalog-cancelled": {
+    "args": {},
+    "context": "Model catalog and field validation: cancelled",
+    "max_columns": null
+  },
+  "catalog-field-issue": {
+    "args": {
+      "field": "text",
+      "reason": "text"
+    },
+    "context": "Model catalog and field validation: field-issue",
+    "max_columns": null
+  },
+  "catalog-failure-retained": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Model catalog and field validation: failure-retained",
+    "max_columns": null
+  },
+  "catalog-parse-failed": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Model catalog and field validation: parse-failed",
+    "max_columns": null
+  },
+  "catalog-account-unavailable": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Model catalog and field validation: account-unavailable",
+    "max_columns": null
+  },
+  "catalog-source-catalog": {
+    "args": {
+      "path": "text"
+    },
+    "context": "Structured model evidence: source-catalog",
+    "max_columns": null
+  },
+  "catalog-source-catalog-invalid": {
+    "args": {
+      "path": "text"
+    },
+    "context": "Structured model evidence: source-catalog-invalid",
+    "max_columns": null
+  },
+  "catalog-source-official": {
+    "args": {
+      "date": "text",
+      "url": "text"
+    },
+    "context": "Structured model evidence: source-official",
+    "max_columns": null
+  },
+  "catalog-source-siwc-protocol": {
+    "args": {},
+    "context": "Structured model evidence: source-siwc-protocol",
+    "max_columns": null
+  },
+  "catalog-source-siwc-reasoning": {
+    "args": {},
+    "context": "Structured model evidence: source-siwc-reasoning",
+    "max_columns": null
+  },
+  "catalog-feature-text-input": {
+    "args": {},
+    "context": "Structured model evidence: feature-text-input",
+    "max_columns": null
+  },
+  "catalog-feature-text-output": {
+    "args": {},
+    "context": "Structured model evidence: feature-text-output",
+    "max_columns": null
+  },
+  "catalog-feature-tools": {
+    "args": {},
+    "context": "Structured model evidence: feature-tools",
+    "max_columns": null
+  },
+  "catalog-feature-responses": {
+    "args": {},
+    "context": "Structured model evidence: feature-responses",
+    "max_columns": null
+  },
+  "catalog-feature-chat": {
+    "args": {},
+    "context": "Structured model evidence: feature-chat",
+    "max_columns": null
+  },
+  "catalog-refusal": {
+    "args": {
+      "feature": "text",
+      "source": "text"
+    },
+    "context": "Structured model evidence: refusal",
+    "max_columns": null
+  }
+}

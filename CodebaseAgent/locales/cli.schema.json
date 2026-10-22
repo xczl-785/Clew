@@ -1,0 +1,200 @@
+{
+  "cli-data-unavailable": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-config-required": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-logging-unavailable": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-logging-timeout": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-logging-health": {
+    "args": {
+      "dropped": "number",
+      "writes": "number",
+      "maintenance": "number",
+      "oversized": "number",
+      "contention": "number"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-config-invalid": {
+    "args": {
+      "path": "text",
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-recovery": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-subagent-managed": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-repository-binding": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-catalog-failed": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-no-model": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-usage": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-option": {
+    "args": {
+      "option": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-summary-compact-only": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-create": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-show-options": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-inspect": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-repo-create-only": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-summary-read": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-compact": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-thread-action": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-command-retired": {
+    "args": {
+      "command": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-command-unknown": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-config-value": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-profile-value": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-repo-value": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-resume-value": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-option-unknown": {
+    "args": {
+      "option": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-resume-explicit": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-binding-exclusive": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-interactive-question": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-config-usage": {
+    "args": {},
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  },
+  "cli-config-restored": {
+    "args": {
+      "path": "text"
+    },
+    "context": "Command-line product presentation; command/option tokens stay unchanged",
+    "max_columns": null
+  }
+}

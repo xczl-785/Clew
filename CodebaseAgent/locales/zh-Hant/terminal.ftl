@@ -1,0 +1,10 @@
+terminal-raw = 無法啟用終端機原始模式：{ $error }
+terminal-enter = 無法進入終端機畫面：{ $error }
+terminal-init = 無法初始化終端機：{ $error }
+terminal-leave = 無法離開終端機畫面：{ $error }
+terminal-restore = 無法還原終端機：{ $error }
+terminal-cursor = 無法顯示游標：{ $error }
+terminal-hide = 繪製時無法隱藏游標：{ $error }
+terminal-draw = 終端機繪製失敗：{ $error }
+terminal-input = 終端機輸入失敗：{ $error }
+terminal-closed = 終端機事件串流已關閉

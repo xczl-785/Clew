@@ -20,7 +20,7 @@ fn fixture() -> PathBuf {
     path
 }
 fn command(root: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    let mut command = application_command();
     command
         .env("LOCALAPPDATA", root)
         .env_remove("CODEBASE_AGENT_LOG");
@@ -141,4 +141,11 @@ fn diagnostics_reads_completed_health_even_when_business_logging_is_off() {
         count_before
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+// Pin product language so host preferences cannot change CLI contract assertions.
+fn application_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codebase-agent"));
+    command.args(["--lang", "en"]);
+    command
 }

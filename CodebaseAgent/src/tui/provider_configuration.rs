@@ -12,6 +12,7 @@ use crate::model_management::{
     Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, Effect, ManagementError,
     ManagementErrorKind, ProviderEdit, ServiceEdit, View,
 };
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -48,7 +49,7 @@ pub(super) struct Configuration {
     rendered_targets: Vec<Option<usize>>,
     hover: Option<usize>,
     draw_area: Rect,
-    status: String,
+    status: Text,
     finished: bool,
     reload_draft: bool,
     failure_revision: Option<u64>,
@@ -70,7 +71,7 @@ struct Form {
     discard: bool,
     revision: u64,
     regions: Vec<(usize, Rect)>,
-    input_notice: String,
+    input_notice: Text,
     hover: Option<usize>,
 }
 impl Configuration {
@@ -86,7 +87,7 @@ impl Configuration {
             rendered_targets: Vec::new(),
             hover: None,
             draw_area: Rect::default(),
-            status: String::new(),
+            status: Text::default(),
             finished: false,
             reload_draft: false,
             failure_revision: None,
@@ -115,7 +116,7 @@ impl Configuration {
                 && let Page::Form(form) = &mut self.page
             {
                 self.status = match form.rebase(&self.view) {
-                    Ok(()) => "已重载，保留修改字段；请复核后保存".to_owned(),
+                    Ok(()) => messages::provider_reloaded().into(),
                     Err(error) => error,
                 };
             }
@@ -136,20 +137,22 @@ impl Configuration {
                         });
                     page.set_registration(registration);
                 }
-                self.status = "已选择该连接；请用F4选择模型，工作模型未自动改变".to_owned();
+                self.status = messages::provider_bound().into();
             }
             Ok(Effect::ProviderSaved) => self.finished = true,
             Err(error) => {
                 self.status = match error {
-                    ManagementError::SharedConfirmation { affected } => format!(
-                        "本次尚未保存；共享接入修改影响 {} 个模型，确认后再次保存：\n{}",
-                        affected.len(),
-                        affected.join("\n")
-                    ),
-                    _ if error.kind() == ManagementErrorKind::VersionConflict => {
-                        format!("{error}；Ctrl+R重新加载，保留修改字段后复核")
+                    ManagementError::SharedConfirmation { affected } => {
+                        messages::provider_shared_confirm(
+                            affected.len() as u64,
+                            affected.join("\n"),
+                        )
+                        .into()
                     }
-                    _ => error.to_string(),
+                    _ if error.kind() == ManagementErrorKind::VersionConflict => {
+                        messages::provider_version_conflict(error.message()).into()
+                    }
+                    _ => error.message(),
                 };
                 self.feedback_scroll = 0;
                 self.failure_revision = match &self.page {
@@ -344,7 +347,7 @@ impl Configuration {
                 && !form.discard
             {
                 form.discard = true;
-                self.status = "再次Ctrl+Q放弃草稿并退出；其他键继续编辑".to_owned();
+                self.status = messages::provider_discard_exit().into();
                 return Action::Continue;
             }
             return Action::Exit;
@@ -410,7 +413,7 @@ impl Configuration {
                 if key.code == KeyCode::Esc {
                     if form.dirty() && !form.discard {
                         form.discard = true;
-                        self.status = "再次Esc放弃草稿；其他键继续编辑".to_owned();
+                        self.status = messages::provider_discard_back().into();
                     } else {
                         self.page = Page::Providers;
                         self.selected = 0;
@@ -573,22 +576,39 @@ impl Configuration {
         }
         Action::Continue
     }
-    pub fn presentation(&self) -> (&'static str, u16, u16) {
+    #[cfg(test)]
+    pub fn presentation(&self) -> (String, u16, u16) {
+        self.presentation_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
+    }
+    pub fn presentation_localized(&self, locale: &LocaleSnapshot) -> (String, u16, u16) {
         match &self.page {
             Page::Providers => (
-                "配置模型服务",
+                locale.format(&messages::provider_title()),
                 76,
                 (self.providers().len() + 12).clamp(16, 26) as u16,
             ),
-            Page::Profiles(_) => ("选择要配置的模型", 76, 20),
-            Page::Siwc(_) => ("ChatGPT账号 (SIWC)", 88, 28),
-            Page::Form(form) if form.custom() => ("自定义模型服务", 88, 28),
-            Page::Form(_) => ("API key", 68, 10),
+            Page::Profiles(_) => (locale.format(&messages::provider_profile_title()), 76, 20),
+            Page::Siwc(_) => (locale.format(&messages::provider_siwc_title()), 88, 28),
+            Page::Form(form) if form.custom() => {
+                (locale.format(&messages::provider_custom_title()), 88, 28)
+            }
+            Page::Form(_) => ("API key".to_owned(), 68, 10),
         }
     }
+    #[cfg(test)]
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
-        let mut status = self.feedback().to_owned();
-        if let Some(issues) = super::model_management::configuration_details(&self.view) {
+        self.draw_localized(frame, area, &LocaleSnapshot::new("zh-Hans").unwrap());
+    }
+    pub fn draw_localized(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        locale: &LocaleSnapshot,
+    ) {
+        let mut status = self.feedback_localized(locale);
+        if let Some(issues) =
+            super::model_management::configuration_details_localized(&self.view, locale)
+        {
             if !status.is_empty() {
                 status.push('\n');
             }
@@ -609,7 +629,7 @@ impl Configuration {
         let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
         self.draw_area = body;
         match &mut self.page {
-            Page::Siwc(page) => page.draw(frame, body),
+            Page::Siwc(page) => page.draw_localized(frame, body, locale),
             Page::Providers => {
                 let header = Rect::new(
                     body.x,
@@ -617,11 +637,12 @@ impl Configuration {
                     body.width,
                     if body.height >= 3 { 2 } else { 0 },
                 );
-                super::model_selector::draw_search_with_hint(
+                super::model_selector::draw_search_with_hint_localized(
                     frame,
                     header,
                     &self.query,
-                    "输入服务名称…",
+                    &locale.format(&messages::provider_search()),
+                    locale,
                 );
                 let list_area = Rect::new(
                     body.x,
@@ -635,15 +656,16 @@ impl Configuration {
                 let mut selected = None;
                 for (index, row) in self.providers().iter().enumerate() {
                     let category = if row.backend == ServiceBackend::ChatgptSiwc {
-                        "账号连接"
+                        locale.format(&messages::provider_accounts())
                     } else if row.backend == ServiceBackend::Custom {
-                        "Custom"
+                        "Custom".to_owned()
                     } else {
-                        "SDK"
+                        "SDK".to_owned()
                     };
-                    if group != Some(category) && list_area.height > 1 {
+                    if group.as_ref() != Some(&category) && list_area.height > 1 {
                         items.push(
-                            ListItem::new(category).style(Style::default().fg(theme::ACCENT)),
+                            ListItem::new(category.clone())
+                                .style(Style::default().fg(theme::ACCENT)),
                         );
                         targets.push(None);
                         group = Some(category);
@@ -668,7 +690,7 @@ impl Configuration {
                     targets.push(Some(index));
                 }
                 if items.is_empty() {
-                    items.push(ListItem::new("没有匹配的服务"));
+                    items.push(ListItem::new(locale.format(&messages::provider_no_match())));
                 }
                 self.list.select(selected);
                 frame.render_stateful_widget(
@@ -693,7 +715,7 @@ impl Configuration {
                     .into_iter()
                     .map(|(_, label)| label)
                     .collect::<Vec<_>>();
-                labels.push("添加模型".to_owned());
+                labels.push(locale.format(&messages::provider_add_model()));
                 self.list.select(Some(self.selected));
                 frame.render_stateful_widget(
                     List::new(labels).highlight_style(Style::default().bg(theme::SELECTED)),
@@ -701,16 +723,14 @@ impl Configuration {
                     &mut self.list,
                 );
             }
-            Page::Form(form) => form.draw(frame, body),
+            Page::Form(form) => form.draw_localized(frame, body, locale),
         }
         let hints = match &self.page {
-            Page::Providers => "↑↓选择 · Enter配置 · Ctrl+O文件 · Esc返回",
-            Page::Siwc(_) => "↑↓选择 · Enter执行 · O授权浏览器 · U额度管理 · R刷新 · Esc返回/取消",
-            Page::Form(form) if form.custom() => {
-                "Tab字段 · ←→协议 · Enter执行 · Ctrl+S保存 · Ctrl+R重载 · Esc返回"
-            }
-            Page::Form(_) => "Enter提交 · Esc返回",
-            _ => "Enter编辑 · Esc返回",
+            Page::Providers => locale.format(&messages::provider_hint()),
+            Page::Siwc(_) => locale.format(&messages::provider_siwc_hint()),
+            Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
+            Page::Form(_) => locale.format(&messages::provider_submit_hint()),
+            _ => locale.format(&messages::provider_edit_hint()),
         };
         self.feedback_area = Rect::new(
             footer.x,
@@ -724,7 +744,7 @@ impl Configuration {
             .min(usize::from(u16::MAX)) as u16;
         self.feedback_scroll = self.feedback_scroll.min(self.feedback_max_scroll);
         let hints = if self.feedback_max_scroll > 0 {
-            format!("PgUp/PgDn滚动反馈 · {hints}")
+            locale.format(&messages::provider_scroll_feedback(hints))
         } else {
             hints.to_owned()
         };
@@ -744,30 +764,37 @@ impl Configuration {
             self.feedback_area,
         );
     }
-    fn feedback(&self) -> &str {
+    #[cfg(test)]
+    fn feedback(&self) -> String {
+        self.feedback_localized(&LocaleSnapshot::new("zh-Hans").unwrap())
+    }
+    fn feedback_localized(&self, locale: &LocaleSnapshot) -> String {
         if let Page::Form(form) = &self.page {
             if self.failure_revision == Some(form.revision) {
-                return &self.status;
+                return locale.text(&self.status);
             }
             if !form.input_notice.is_empty() {
-                form.input_notice.as_str()
-            } else {
-                self.view
-                    .draft_probe
-                    .as_ref()
-                    .filter(|p| p.revision == form.revision)
-                    .map(|p| {
-                        p.result.as_deref().unwrap_or(if p.running {
-                            "正在测试连接…"
-                        } else {
-                            ""
-                        })
-                    })
-                    .unwrap_or(&self.status)
+                return locale.text(&form.input_notice);
             }
-        } else {
-            &self.status
+            if let Some(probe) = self
+                .view
+                .draft_probe
+                .as_ref()
+                .filter(|p| p.revision == form.revision)
+            {
+                return probe.result.as_ref().map_or_else(
+                    || {
+                        if probe.running {
+                            locale.format(&messages::provider_probing())
+                        } else {
+                            String::new()
+                        }
+                    },
+                    |result| locale.text(result),
+                );
+            }
         }
+        locale.text(&self.status)
     }
 }
 impl Form {
@@ -831,7 +858,7 @@ impl Form {
             discard: false,
             revision,
             regions: Vec::new(),
-            input_notice: String::new(),
+            input_notice: Text::default(),
             hover: None,
         };
         form.original = form.values();
@@ -852,16 +879,19 @@ impl Form {
     fn dirty(&self) -> bool {
         self.original != self.values()
     }
-    fn rebase(&mut self, view: &View) -> Result<(), String> {
-        let document = view.document.as_ref().ok_or("配置未成功读取，草稿保留")?;
+    fn rebase(&mut self, view: &View) -> Result<(), Text> {
+        let document = view
+            .document
+            .as_ref()
+            .ok_or_else(|| Text::from(messages::provider_config_unread()))?;
         if let Some(id) = &self.service_id {
             let service = document
                 .models
                 .services
                 .get(id)
-                .ok_or("接入已删除，草稿保留；请重新添加")?;
+                .ok_or_else(|| Text::from(messages::provider_service_deleted()))?;
             if service.backend != self.service.backend {
-                return Err("接入类型已变化，草稿保留；请重新打开该接入".to_owned());
+                return Err(messages::provider_type_changed().into());
             }
         }
         if self
@@ -869,7 +899,7 @@ impl Form {
             .as_ref()
             .is_some_and(|id| !document.models.profiles.contains_key(id))
         {
-            return Err("模型已删除，草稿保留；请重新添加".to_owned());
+            return Err(messages::provider_model_deleted().into());
         }
         let mut latest = Self::new(
             view,
@@ -902,7 +932,7 @@ impl Form {
             // Reject invalid paste as a whole: silently stripping a minus sign or suffix
             // would change the value the user actually entered.
             if !text.bytes().all(|b| b.is_ascii_digit()) {
-                self.input_notice = "容量只接受纯数字（0–9）".to_owned();
+                self.input_notice = messages::provider_digits_notice().into();
                 return;
             }
             self.fields[self.focus].insert(text);
@@ -944,7 +974,7 @@ impl Form {
         self.confirm_shared = false;
         self.revision = next_revision();
     }
-    fn edit(&self) -> Result<ProviderEdit, String> {
+    fn edit(&self) -> Result<ProviderEdit, Text> {
         let mut service = self.service.clone();
         let secret = (!self.fields[2].text.is_empty()).then(|| self.fields[2].text.clone());
         if secret.is_some() {
@@ -952,36 +982,37 @@ impl Form {
                 reference: "pending-new-key".to_owned(),
             };
         } else if !self.custom() && matches!(service.auth, Authentication::None) {
-            return Err("请输入API key".to_owned());
+            return Err(messages::provider_key_required().into());
         }
         // Empty input retains an existing local or environment reference. It never
         // interprets a variable name as an API key or changes authentication source.
         let model = if self.custom() {
             let text = |i: usize| self.fields[i].text.trim().to_owned();
             if text(0).is_empty() {
-                return Err("请输入接入名称".to_owned());
+                return Err(messages::provider_name_required().into());
             }
             if text(3).is_empty() {
-                return Err("请输入远端模型ID".to_owned());
+                return Err(messages::provider_model_required().into());
             }
             if self.service_id.is_none() || self.fields[0].text != self.original[0] {
                 service.display_name = Some(text(0));
             }
             service.base_url = text(1);
-            let number = |i: usize, default: u64| -> Result<u64, String> {
+            let number = |i: usize, default: u64| -> Result<u64, Text> {
                 let raw = &self.fields[i].text;
                 if raw.is_empty() {
                     return Ok(default);
                 }
                 if !raw.bytes().all(|b| b.is_ascii_digit()) {
-                    return Err("容量只接受纯数字".to_owned());
+                    return Err(messages::provider_digits_required().into());
                 }
-                raw.parse::<u64>().map_err(|_| "容量数值过大".to_owned())
+                raw.parse::<u64>()
+                    .map_err(|_| messages::provider_number_large().into())
             };
             let context = number(5, DEFAULT_CONTEXT_TOKENS)?;
             let output = number(6, DEFAULT_OUTPUT_TOKENS)?;
             if output == 0 || context <= output {
-                return Err("上下文长度必须大于最大输出长度，且两者都大于0".to_owned());
+                return Err(messages::provider_context_invalid().into());
             }
             let mut profile = self.profile.clone().unwrap_or(ProfileSettings {
                 visible: true,
@@ -1013,7 +1044,7 @@ impl Form {
                     profile.output_reserve_tokens = output;
                 }
                 if profile.output_reserve_tokens >= context {
-                    return Err("上下文不足以保留已有输出预留；Ctrl+O打开配置文件调整".to_owned());
+                    return Err(messages::provider_reserve_invalid().into());
                 }
                 if profile.compact_threshold_tokens > context - profile.output_reserve_tokens {
                     profile.compact_threshold_tokens =
@@ -1037,7 +1068,12 @@ impl Form {
             model,
         })
     }
-    fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
+    fn draw_localized(
+        &mut self,
+        frame: &mut ratatui::Frame<'_>,
+        area: Rect,
+        locale: &LocaleSnapshot,
+    ) {
         self.regions.clear();
         if area.width == 0 || area.height == 0 {
             return;
@@ -1049,13 +1085,13 @@ impl Form {
             return;
         }
         let labels = [
-            "接入名称",
-            "API根地址",
-            "API key（可选）",
-            "远端模型ID",
-            "接口协议",
-            "上下文长度",
-            "最大输出长度",
+            locale.format(&messages::provider_name()),
+            locale.format(&messages::provider_api_url()),
+            locale.format(&messages::provider_api_key()),
+            locale.format(&messages::provider_model_id()),
+            locale.format(&messages::provider_protocol()),
+            locale.format(&messages::provider_context()),
+            locale.format(&messages::provider_output()),
         ];
         // Each field has one label row and one input row. Scrolling follows focus
         // in small terminals so the active field and cursor remain visible.
@@ -1069,7 +1105,7 @@ impl Form {
             let line = index * 3;
             if line >= offset && line - offset < area.height as usize {
                 frame.render_widget(
-                    Paragraph::new(*label).style(Style::default().fg(theme::TEXT)),
+                    Paragraph::new(label.as_str()).style(Style::default().fg(theme::TEXT)),
                     Rect::new(area.x, area.y + (line - offset) as u16, area.width, 1),
                 );
             }
@@ -1094,18 +1130,13 @@ impl Form {
                     input,
                 );
             } else {
-                self.draw_input(
-                    frame,
-                    input,
-                    index,
-                    match index {
-                        5 => "默认256k",
-                        6 => "默认4k",
-                        2 => "API key",
-                        _ => "",
-                    },
-                    index == 2,
-                );
+                let placeholder = match index {
+                    5 => locale.format(&messages::provider_default_context()),
+                    6 => locale.format(&messages::provider_default_output()),
+                    2 => "API key".to_owned(),
+                    _ => String::new(),
+                };
+                self.draw_input(frame, input, index, &placeholder, index == 2);
             }
         }
         if 21 >= offset && 21 - offset < area.height as usize {
@@ -1115,19 +1146,23 @@ impl Form {
             let save = Rect::new(area.x + width, y, area.width.saturating_sub(width), 1);
             self.regions.extend([(7, test), (8, save)]);
             frame.render_widget(
-                Paragraph::new("[ 测试连接 ]").style(if self.focus == 7 || self.hover == Some(7) {
-                    Style::default().fg(theme::TEXT).bg(theme::SELECTED)
-                } else {
-                    Style::default().fg(theme::TEXT)
-                }),
+                Paragraph::new(locale.format(&messages::provider_test())).style(
+                    if self.focus == 7 || self.hover == Some(7) {
+                        Style::default().fg(theme::TEXT).bg(theme::SELECTED)
+                    } else {
+                        Style::default().fg(theme::TEXT)
+                    },
+                ),
                 test,
             );
             frame.render_widget(
-                Paragraph::new("[ 保存 ]").style(if self.focus == 8 || self.hover == Some(8) {
-                    Style::default().fg(theme::TEXT).bg(theme::SELECTED)
-                } else {
-                    Style::default().fg(theme::TEXT)
-                }),
+                Paragraph::new(locale.format(&messages::provider_save())).style(
+                    if self.focus == 8 || self.hover == Some(8) {
+                        Style::default().fg(theme::TEXT).bg(theme::SELECTED)
+                    } else {
+                        Style::default().fg(theme::TEXT)
+                    },
+                ),
                 save,
             );
         }
@@ -1234,6 +1269,33 @@ mod tests {
         form
     }
     #[test]
+    fn language_changes_relabel_the_same_draft_without_changing_inputs() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        config.status = messages::provider_reloaded().into();
+        let original = match &config.page {
+            Page::Form(form) => form.values(),
+            _ => unreachable!(),
+        };
+        for (id, expected) in [
+            ("en", "Service name"),
+            ("zh-Hans", "接入名称"),
+            ("zh-Hant", "服務名稱"),
+        ] {
+            let locale = LocaleSnapshot::new(id).unwrap();
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+            terminal
+                .draw(|frame| config.draw_localized(frame, frame.area(), &locale))
+                .unwrap();
+            assert!(text(&terminal).contains(expected));
+            let Page::Form(form) = &config.page else {
+                unreachable!()
+            };
+            assert_eq!(form.values(), original);
+        }
+    }
+    #[test]
     fn ordinary_shared_word_error_never_grants_shared_confirmation() {
         let mut config = Configuration::new(view());
         config.page = Page::Form(Box::new(custom()));
@@ -1241,7 +1303,7 @@ mod tests {
             view(),
             &Err(ManagementError::Failure {
                 kind: ManagementErrorKind::InvalidConfiguration,
-                message: "共享目录写入失败".to_owned(),
+                message: "共享目录写入失败".into(),
             }),
         );
         let Page::Form(form) = &config.page else {
@@ -1249,7 +1311,12 @@ mod tests {
         };
         assert!(!form.confirm_shared);
         assert!(!form.edit().unwrap().service.confirm_shared);
-        assert!(config.status.contains("共享目录写入失败"));
+        assert!(
+            LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&config.status)
+                .contains("共享目录写入失败")
+        );
     }
     #[test]
     fn typed_shared_confirmation_lists_affected_models_without_closing() {
@@ -1379,7 +1446,7 @@ mod tests {
             view(),
             &Err(ManagementError::Failure {
                 kind: ManagementErrorKind::ConfigurationWrite,
-                message: "文件写入失败".to_owned(),
+                message: "文件写入失败".into(),
             }),
         );
         let Action::Command(Command::SaveProvider(edit)) =
@@ -1499,10 +1566,15 @@ mod tests {
             view(),
             &Err(ManagementError::Failure {
                 kind: ManagementErrorKind::VersionConflict,
-                message: "配置版本变化".to_owned(),
+                message: "配置版本变化".into(),
             }),
         );
-        assert!(config.status.contains("Ctrl+R"));
+        assert!(
+            LocaleSnapshot::new("zh-Hans")
+                .unwrap()
+                .text(&config.status)
+                .contains("Ctrl+R")
+        );
         let Page::Form(form) = &config.page else {
             unreachable!()
         };
@@ -1517,10 +1589,15 @@ mod tests {
                 view(),
                 &Err(ManagementError::Failure {
                     kind,
-                    message: "失败".to_owned(),
+                    message: "失败".into(),
                 }),
             );
-            assert!(!config.status.contains("Ctrl+R"));
+            assert!(
+                !LocaleSnapshot::new("zh-Hans")
+                    .unwrap()
+                    .text(&config.status)
+                    .contains("Ctrl+R")
+            );
             assert!(!config.finished);
         }
     }
@@ -1591,13 +1668,13 @@ mod tests {
         latest.draft_probe = Some(crate::model_management::DraftProbeView {
             revision,
             running: false,
-            result: Some("测试成功".to_owned()),
+            result: Some("测试成功".into()),
         });
         config.receive(
             latest,
             &Err(ManagementError::Failure {
                 kind: ManagementErrorKind::ConfigurationWrite,
-                message: "文件写入失败".to_owned(),
+                message: "文件写入失败".into(),
             }),
         );
         assert!(config.feedback().contains("文件写入失败"));
@@ -1627,7 +1704,12 @@ mod tests {
             let before = form.fields[5].text.clone();
             form.paste(invalid);
             assert_eq!(form.fields[5].text, before);
-            assert!(form.input_notice.contains("纯数字"));
+            assert!(
+                LocaleSnapshot::new("zh-Hans")
+                    .unwrap()
+                    .text(&form.input_notice)
+                    .contains("纯数字")
+            );
         }
         let before = form.fields[5].text.clone();
         form.key(key(KeyCode::Char('k')));
@@ -1951,7 +2033,7 @@ mod tests {
             newest.clone(),
             &Err(ManagementError::Failure {
                 kind: ManagementErrorKind::VersionConflict,
-                message: "配置版本变化，草稿保留".to_owned(),
+                message: "配置版本变化，草稿保留".into(),
             }),
         );
         assert!(matches!(
@@ -1997,7 +2079,7 @@ mod tests {
         config.view.draft_probe = Some(crate::model_management::DraftProbeView {
             revision,
             running: false,
-            result: Some("STALE-SUCCESS".to_owned()),
+            result: Some("STALE-SUCCESS".into()),
         });
         assert!(!text(&draw(&mut config, 88, 26)).contains("STALE-SUCCESS"));
     }
@@ -2023,7 +2105,7 @@ mod tests {
                     .draw(|frame| {
                         let (title, w, h) = config.presentation();
                         let area = super::super::modal::area(frame.area(), w, h);
-                        let inner = super::super::modal::panel(frame, area, title);
+                        let inner = super::super::modal::panel(frame, area, &title);
                         config.draw(frame, inner);
                     })
                     .unwrap();

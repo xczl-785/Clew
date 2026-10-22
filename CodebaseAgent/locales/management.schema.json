@@ -1,0 +1,309 @@
+{
+  "management-shared-confirm": {
+    "args": {
+      "affected": "text"
+    },
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-unreadable-draft": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-invalid-draft": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-conflict-draft": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-siwc-form": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-siwc-probe": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-probe-conflict": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-invalid-fields": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-invalid-model": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-probe-prepare": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-activity-busy": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-file-invalid": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-service-removed": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-catalog-prepare": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-editor": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-service-conflict": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-key-local": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-mimo-key": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-form-conflict": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-key-source": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-mimo-key-draft": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-model-removed-readd": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-model-removed": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-model-scope": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-custom-model": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-sdk-probe": {
+    "args": {},
+    "context": "Model management command failure, preserve drafts and action consequences",
+    "max_columns": null
+  },
+  "management-no-model": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-current-removed": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-account-unverified": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-no-auth-link": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-account-version-cancel": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-account-version-unbound": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-account-plan": {
+    "args": {},
+    "context": "Model management state and account configuration race",
+    "max_columns": null
+  },
+  "management-catalog-no-result": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-catalog-config-unavailable": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-catalog-cancelled": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-catalog-stale": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-service-gone": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-catalog-prepare-saved": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-catalog-retry": {
+    "args": {},
+    "context": "Catalog result acceptance and retry state",
+    "max_columns": null
+  },
+  "management-config-not-ready": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-choice-stale": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-choice-removed": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-memory-unsaved": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-account-status": {
+    "args": {
+      "status": "text"
+    },
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-account-checking": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-environment-missing": {
+    "args": {
+      "variable": "text"
+    },
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-credential-missing": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-credential-read": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-instance-pending": {
+    "args": {
+      "identity": "text"
+    },
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-thinking-unknown": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-thinking-catalog": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-thinking-declared": {
+    "args": {
+      "dialect": "text"
+    },
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-thinking-custom-unknown": {
+    "args": {},
+    "context": "Model readiness, credential and metadata presentation",
+    "max_columns": null
+  },
+  "management-note-suffix": {
+    "args": {
+      "note": "text"
+    },
+    "context": "Optional note separator in capability summary",
+    "max_columns": null
+  },
+  "management-memory-oversized": {
+    "args": {},
+    "context": "Nonfatal model memory failure; configuration remains usable",
+    "max_columns": null
+  },
+  "management-memory-read": {
+    "args": {},
+    "context": "Nonfatal model memory failure; configuration remains usable",
+    "max_columns": null
+  },
+  "management-memory-invalid": {
+    "args": {},
+    "context": "Nonfatal model memory failure; configuration remains usable",
+    "max_columns": null
+  },
+  "management-memory-init": {
+    "args": {},
+    "context": "Nonfatal model memory failure; configuration remains usable",
+    "max_columns": null
+  }
+}

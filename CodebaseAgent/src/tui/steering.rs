@@ -196,13 +196,13 @@ impl TuiState {
                 if let Err(error) = handle.steer(target, input.clone()) {
                     self.delivery
                         .pending_inputs
-                        .reject(input.id(), format!("{error:?}"));
+                        .reject(input.id(), steer_error_text(&error));
                 }
             }
             None => {
                 self.delivery
                     .pending_inputs
-                    .reject(input.id(), format!("{error:?}"));
+                    .reject(input.id(), steer_error_text(&error));
             }
         }
     }
@@ -247,11 +247,11 @@ impl TuiState {
             self.delivery.scheduled_starts.clear();
             self.delivery
                 .pending_inputs
-                .reject_unrecorded("本轮已停止；输入尚未确认记录");
+                .reject_unrecorded(messages::pending_stopped_unrecorded());
         }
     }
 
-    pub(super) fn fail_start_submission(&mut self, reason: &str) {
+    pub(super) fn fail_start_submission(&mut self, reason: impl Into<codebase_agent::i18n::Text>) {
         for item in self.delivery.pending_inputs.pending() {
             if let Some(message) = item.display_message {
                 self.conversation
@@ -301,18 +301,23 @@ impl TuiState {
             .filter(|item| item.display_message.is_none())
             .map(|item| {
                 let status = match &item.status {
-                    PendingStatus::AwaitingRecord => "待确认",
-                    PendingStatus::Rejected(_) => "未发送（空闲时 Ctrl+U 取回）",
+                    PendingStatus::AwaitingRecord => {
+                        self.locale.format(&messages::pending_awaiting())
+                    }
+                    PendingStatus::Rejected(_) => self.locale.format(&messages::pending_rejected()),
                 };
                 let reason = match &item.status {
-                    PendingStatus::Rejected(reason) => format!(" · {reason}"),
+                    PendingStatus::Rejected(reason) => {
+                        self.locale.format(&messages::pending_reason(reason))
+                    }
                     _ => String::new(),
                 };
                 truncate_columns(
-                    &format!(
-                        "{status} · {}{reason}",
-                        item.input.content().replace('\n', " ↵ ")
-                    ),
+                    &self.locale.format(&messages::pending_input(
+                        item.input.content().replace('\n', " ↵ "),
+                        reason,
+                        status,
+                    )),
                     width,
                 )
             })
@@ -324,11 +329,10 @@ impl TuiState {
                     .enumerate()
                     .map(|(index, input)| {
                         truncate_columns(
-                            &format!(
-                                "排队 {} · {}",
-                                index + 1,
-                                input.content().replace('\n', " ↵ ")
-                            ),
+                            &self.locale.format(&messages::pending_queued(
+                                input.content().replace('\n', " ↵ "),
+                                (index + 1) as u64,
+                            )),
                             width,
                         )
                     }),
@@ -338,10 +342,61 @@ impl TuiState {
             let remaining = lines.len() - 2;
             lines.truncate(2);
             lines.push(truncate_columns(
-                &format!("另有 {remaining} 条待发输入"),
+                &self
+                    .locale
+                    .format(&messages::pending_more(remaining as u64)),
                 width,
             ));
         }
         lines
+    }
+}
+
+fn steer_error_text(error: &SteerError) -> codebase_agent::i18n::Message {
+    match error {
+        SteerError::NoActiveTurn => messages::pending_no_active_turn(),
+        SteerError::ExpectedTurnMismatch { expected, actual } => {
+            messages::pending_turn_mismatch(actual.value(), expected.value())
+        }
+        SteerError::ActiveTurnNotSteerable => messages::pending_not_steerable(),
+        SteerError::DuplicateInput => messages::pending_duplicate(),
+    }
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+
+    #[test]
+    fn pending_rejection_is_localized_late_and_input_is_preserved() {
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.delivery.steering_enabled = true;
+        let input = state
+            .delivery
+            .pending_inputs
+            .create("my input 原文".to_owned())
+            .unwrap();
+        state
+            .delivery
+            .pending_inputs
+            .register_pending(input.clone(), 1);
+        state
+            .delivery
+            .pending_inputs
+            .reject(input.id(), messages::pending_not_steerable());
+        for (language, expected) in [
+            ("en", "cannot accept"),
+            ("zh-Hans", "暂不接受"),
+            ("zh-Hant", "暫不接受"),
+        ] {
+            state.locale = LocaleSnapshot::new(language).unwrap();
+            let text = state.pending_lines(200).join("\n");
+            assert!(text.contains(expected), "{language}: {text}");
+            assert!(text.contains("my input 原文"));
+            assert_eq!(
+                state.delivery.pending_inputs.pending()[0].input.content(),
+                "my input 原文"
+            );
+        }
     }
 }

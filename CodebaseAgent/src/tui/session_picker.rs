@@ -5,6 +5,7 @@ use super::{
     InputEditor, SessionListItem, UiAction, centered_rect, theme, truncate_columns,
     wrap_conversation,
 };
+use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
@@ -35,8 +36,8 @@ pub(super) struct SessionPopup {
     pub(super) query: InputEditor,
     pub(super) rename: Option<SessionRename>,
     pub(super) filtered: Vec<usize>,
-    pub(super) feedback: Option<String>,
-    pub(super) list_error: Option<String>,
+    pub(super) feedback: Option<Text>,
+    pub(super) list_error: Option<Text>,
     pub(super) feedback_scroll: u16,
     pub(super) feedback_max_scroll: u16,
 }
@@ -213,7 +214,7 @@ impl SessionPopup {
                 return SessionAction::Continue;
             };
             if item.current && running {
-                popup.feedback = Some("此会话仍在运行，结束后才能删除".to_owned());
+                popup.feedback = Some(messages::session_delete_running().into());
                 popup.delete_armed = false;
             } else if popup.delete_armed {
                 let path = item.path.clone();
@@ -247,7 +248,7 @@ impl SessionPopup {
                 if item.current {
                     return SessionAction::Close;
                 } else if !item.available {
-                    popup.feedback = Some("此会话无法恢复，仍可删除".to_owned());
+                    popup.feedback = Some(messages::session_unrecoverable().into());
                 } else {
                     return SessionAction::Ui(UiAction::SwitchConversation(item.path.clone()));
                 }
@@ -280,7 +281,11 @@ impl SessionPopup {
     }
 }
 
-pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
+pub(super) fn draw_localized(
+    frame: &mut ratatui::Frame<'_>,
+    popup: &mut SessionPopup,
+    locale: &LocaleSnapshot,
+) {
     let area = centered_rect(80, 75, frame.area());
     frame.render_widget(Clear, area);
     let block = Block::default()
@@ -288,26 +293,19 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
         .style(Style::default().fg(theme::TEXT).bg(theme::PANEL))
         .border_style(Style::default().fg(theme::LINE))
         .title(if popup.delete_armed {
-            " 会话 · 确认删除 "
+            locale.format(&messages::session_title_delete())
         } else if popup.rename.is_some() {
-            " 会话 · 重命名 "
+            locale.format(&messages::session_title_rename())
         } else {
-            " 会话 "
+            locale.format(&messages::session_title())
         })
-        .title_bottom(if popup.delete_armed {
-            " 再按 Ctrl+D 删除（不可恢复） · Esc 取消 "
-        } else if popup.rename.is_some() {
-            " Enter保存 · 空标题恢复默认 · Esc取消 "
-        } else if area.width >= 78 {
-            " 输入搜索 · ↑↓选择 · Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
-        } else {
-            " Enter打开 · Ctrl+R改名 · Ctrl+D删除 · Esc返回 "
-        });
+        .title_bottom(session_help(popup, area.width, locale));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let feedback = [popup.feedback.as_deref(), popup.list_error.as_deref()]
+    let feedback = [popup.feedback.as_ref(), popup.list_error.as_ref()]
         .into_iter()
         .flatten()
+        .map(|text| locale.text(text))
         .collect::<Vec<_>>()
         .join("\n");
     let feedback_lines = if feedback.is_empty() {
@@ -335,7 +333,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
     );
     if popup.feedback_max_scroll > 0 && inner.height > feedback_height {
         frame.render_widget(
-            Paragraph::new("PgUp/PgDn 阅读提示").style(Style::default().fg(theme::MUTED)),
+            Paragraph::new(locale.format(&messages::session_feedback_help()))
+                .style(Style::default().fg(theme::MUTED)),
             Rect::new(inner.x, feedback_area.y.saturating_sub(1), inner.width, 1),
         );
     }
@@ -353,8 +352,14 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
     // Keep the editable cursor visible while horizontally scrolling a single line.
     let search_area = Rect::new(inner.x, inner.y, inner.width, 1);
     let (prefix, editor) = match &popup.rename {
-        Some(rename) => ("标题: ", &rename.editor),
-        None => ("搜索: ", &popup.query),
+        Some(rename) => (
+            locale.format(&messages::session_title_prefix()),
+            &rename.editor,
+        ),
+        None => (
+            locale.format(&messages::session_search_prefix()),
+            &popup.query,
+        ),
     };
     let available = usize::from(inner.width).saturating_sub(prefix.width());
     let mut start = 0;
@@ -378,11 +383,11 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
         .map(|index| {
             let item = &popup.items[*index];
             let suffix = if item.current {
-                "当前 · "
+                locale.format(&messages::session_current_prefix())
             } else if !item.available {
-                "不可恢复 · "
+                locale.format(&messages::session_unrecoverable_prefix())
             } else {
-                ""
+                String::new()
             };
             let color = if item.current {
                 theme::ACCENT
@@ -393,12 +398,12 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
             };
             ListItem::new(vec![
                 Line::styled(
-                    truncate_columns(&item.label, inner.width.saturating_sub(2)),
+                    truncate_columns(&item.title(locale), inner.width.saturating_sub(2)),
                     Style::default().fg(color),
                 ),
                 Line::styled(
                     truncate_columns(
-                        &format!("{suffix}{}", item.detail),
+                        &format!("{suffix}{}", locale.text(&item.detail)),
                         inner.width.saturating_sub(2),
                     ),
                     Style::default().fg(theme::MUTED),
@@ -422,12 +427,72 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, popup: &mut SessionPopup) {
     if popup.filtered.is_empty() {
         frame.render_widget(
             Paragraph::new(if popup.items.is_empty() {
-                "暂无历史会话，Esc 返回后输入问题即可开始"
+                locale.format(&messages::session_empty())
             } else {
-                "没有匹配的会话，修改搜索或按 Esc 清空"
+                locale.format(&messages::session_no_match())
             })
             .style(Style::default().fg(theme::MUTED)),
             popup.area,
         );
+    }
+}
+
+fn session_help(popup: &SessionPopup, width: u16, locale: &LocaleSnapshot) -> String {
+    let candidates = if popup.delete_armed {
+        vec![
+            locale.format(&messages::session_help_delete()),
+            "Ctrl+D · Esc".to_owned(),
+        ]
+    } else if popup.rename.is_some() {
+        vec![
+            locale.format(&messages::session_help_rename()),
+            "Enter · Esc".to_owned(),
+        ]
+    } else {
+        vec![
+            locale.format(&messages::session_help_full()),
+            locale.format(&messages::session_help_short()),
+            "Enter · Ctrl+R · Ctrl+D · Esc".to_owned(),
+            "Enter · Esc".to_owned(),
+        ]
+    };
+    candidates
+        .into_iter()
+        .find(|text| text.width() <= usize::from(width.saturating_sub(2)))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod localization_tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn locale_switch_updates_feedback_and_keeps_search_draft() {
+        let mut popup = SessionPopup::new(Vec::new());
+        popup.query = "raw draft 中文".to_owned().into();
+        popup.feedback = Some(messages::session_delete_running().into());
+        for (language, expected) in [
+            ("en", "Conversations"),
+            ("zh-Hans", "会话"),
+            ("zh-Hant", "對話"),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(100, 28)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw_localized(frame, &mut popup, &LocaleSnapshot::new(language).unwrap())
+                })
+                .unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            let compact = text.split_whitespace().collect::<String>();
+            assert!(compact.contains(expected));
+            assert_eq!(popup.query.text, "raw draft 中文");
+        }
     }
 }

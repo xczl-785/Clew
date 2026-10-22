@@ -58,79 +58,110 @@ pub(crate) enum Operation {
     Catalog,
 }
 
+pub(crate) fn failure_message(
+    kind: ModelErrorKind,
+    facts: Option<ModelFailureFacts>,
+    context: AccessContext,
+    operation: Operation,
+) -> codebase_agent::i18n::Message {
+    use codebase_agent::i18n::messages;
+    let operation_name = match operation {
+        Operation::Generation => messages::diagnostics_operation_generation(),
+        Operation::DraftProbe => messages::diagnostics_operation_probe(),
+        Operation::Catalog => messages::diagnostics_operation_catalog(),
+    };
+    let explanation = match facts {
+        Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => {
+            messages::diagnostics_authorization_http(u64::from(status))
+        }
+        Some(ModelFailureFacts::SiwcUsageLimitExceeded) => messages::diagnostics_usage_limit(),
+        Some(ModelFailureFacts::SiwcUsageUnavailable) => messages::diagnostics_usage_unavailable(),
+        Some(ModelFailureFacts::HttpStatus(status)) => {
+            let reason = match (context, status) {
+                (AccessContext::Siwc, 401) => messages::diagnostics_siwc_auth(),
+                (AccessContext::Siwc, 403) => messages::diagnostics_siwc_permission(),
+                (AccessContext::Siwc, 429) => messages::diagnostics_siwc_rate(),
+                (
+                    AccessContext::Deepseek | AccessContext::MimoApi | AccessContext::MimoTokenPlan,
+                    402,
+                ) => messages::diagnostics_balance(),
+                (AccessContext::MimoApi | AccessContext::MimoTokenPlan, 401) => {
+                    messages::diagnostics_mimo_auth()
+                }
+                (AccessContext::MimoTokenPlan, 429) => messages::diagnostics_mimo_rate(),
+                (AccessContext::MimoApi | AccessContext::MimoTokenPlan, 421) => {
+                    messages::diagnostics_moderation()
+                }
+                (_, 401) => messages::diagnostics_authentication(),
+                (_, 403) => messages::diagnostics_forbidden(),
+                (_, 404) if matches!(operation, Operation::Catalog) => {
+                    messages::diagnostics_catalog_missing()
+                }
+                (_, 404) => messages::diagnostics_resource_missing(),
+                (_, 429) => messages::diagnostics_rate(),
+                (_, 400 | 422) => messages::diagnostics_rejected(),
+                (_, 500..=599) => messages::diagnostics_server(),
+                _ => messages::diagnostics_status(),
+            };
+            messages::diagnostics_http(reason, u64::from(status))
+        }
+        Some(ModelFailureFacts::Transport(transport)) => match transport {
+            ModelTransportKind::Timeout => messages::diagnostics_timeout(),
+            ModelTransportKind::Connection => messages::diagnostics_connection(),
+            ModelTransportKind::Request => messages::diagnostics_transport_request(),
+            ModelTransportKind::Other => messages::diagnostics_transport(),
+        },
+        None if context == AccessContext::Siwc && kind == ModelErrorKind::Authentication => {
+            messages::diagnostics_siwc_signin()
+        }
+        None => match kind {
+            ModelErrorKind::Authentication => messages::diagnostics_authentication(),
+            ModelErrorKind::RateLimited => messages::diagnostics_rate(),
+            ModelErrorKind::RequestRejected => messages::diagnostics_request_rejected(),
+            ModelErrorKind::Unavailable => messages::diagnostics_unavailable(),
+            ModelErrorKind::InvalidResponse => messages::diagnostics_invalid_response(),
+            ModelErrorKind::DeadlineExceeded => messages::diagnostics_deadline(),
+        },
+    };
+    messages::diagnostics_failed(operation_name, explanation)
+}
+
+#[cfg(test)]
 pub(crate) fn format_failure(
     kind: ModelErrorKind,
     facts: Option<ModelFailureFacts>,
     context: AccessContext,
     operation: Operation,
 ) -> String {
-    let operation_name = match operation {
-        Operation::Generation => "模型请求",
-        Operation::DraftProbe => "连接测试",
-        Operation::Catalog => "模型目录获取",
-    };
-    let explanation = match facts {
-        Some(ModelFailureFacts::SiwcAuthorizationHttpStatus(status)) => format!("ChatGPT授权服务请求返回HTTP {status}；请检查网络代理和访问限制，必要时在 /configure 重新登录"),
-        Some(ModelFailureFacts::SiwcUsageLimitExceeded) => "ChatGPT共享额度已达上限；Manage usage：https://chatgpt.com/settings/usage".to_owned(),
-        Some(ModelFailureFacts::SiwcUsageUnavailable) => "ChatGPT共享额度服务暂时不可用；稍后重试或查看 Manage usage：https://chatgpt.com/settings/usage".to_owned(),
-        Some(ModelFailureFacts::HttpStatus(status)) => {
-            let reason = match (context, status) {
-                (AccessContext::Siwc, 401) => "ChatGPT账号授权已失效；请在 /configure 重新登录",
-                (AccessContext::Siwc, 403) => "ChatGPT账号或共享额度权限不足；在 /configure 管理账号和 Manage usage",
-                (AccessContext::Siwc, 429) => "ChatGPT请求频率或共享额度受限；查看 Manage usage：https://chatgpt.com/settings/usage",
-                (
-                    AccessContext::Deepseek | AccessContext::MimoApi | AccessContext::MimoTokenPlan,
-                    402,
-                ) => "账户余额不足；请检查对应服务账户余额",
-                (AccessContext::MimoApi | AccessContext::MimoTokenPlan, 401) => {
-                    "认证失败；请在 /configure 核对 API / Token Plan 密钥与端点是否配对"
-                }
-                (AccessContext::MimoTokenPlan, 429) => {
-                    "请求受限，可能是频率限制或套餐限额；请检查套餐状态与请求频率"
-                }
-                (AccessContext::MimoApi | AccessContext::MimoTokenPlan, 421) => {
-                    "请求未通过内容审核；请检查本次请求内容"
-                }
-                (_, 401) => "认证失败；请在 /configure 核对密钥与接入地址",
-                (_, 403) => {
-                    "服务拒绝访问；请检查账户权限、访问策略与接入地址，不能据此确定密钥错误"
-                }
-                (_, 404) if matches!(operation, Operation::Catalog) => {
-                    "目录地址未找到；请检查接入根地址与目录接口，这不证明生成接口不可用"
-                }
-                (_, 404) => {
-                    "请求地址或资源未找到；请在 /configure 检查根地址、接口协议与模型 ID，不能据此确定模型不存在"
-                }
-                (_, 429) => "请求受限；请检查请求频率和服务限额",
-                (_, 400 | 422) => "服务拒绝请求；请检查接口协议、模型 ID 与请求参数",
-                (_, 500..=599) => "服务暂时不可用；请稍后重试并检查服务状态",
-                _ => "服务返回失败状态；请检查接入配置与服务状态",
-            };
-            format!("HTTP {status}；{reason}")
-        }
-        Some(ModelFailureFacts::Transport(transport)) => match transport {
-            ModelTransportKind::Timeout => "网络等待超时；请检查网络和服务响应速度".to_owned(),
-            ModelTransportKind::Connection => "连接未建立；请检查网络、代理与接入地址".to_owned(),
-            ModelTransportKind::Request => "请求传输失败；请检查接入地址与网络配置".to_owned(),
-            ModelTransportKind::Other => "网络传输失败；请检查网络与服务状态".to_owned(),
-        },
-        None if context == AccessContext::Siwc && kind == ModelErrorKind::Authentication => "ChatGPT账号需要登录或开放共享额度；请在 /configure 管理账号".to_owned(),
-        None => match kind {
-            ModelErrorKind::Authentication => "认证失败；请在 /configure 核对密钥与接入地址",
-            ModelErrorKind::RateLimited => "请求受限；请检查请求频率与服务限额",
-            ModelErrorKind::RequestRejected => "请求被拒绝；请检查协议、模型 ID 与请求参数",
-            ModelErrorKind::Unavailable => "服务或网络不可用；请检查网络与服务状态",
-            ModelErrorKind::InvalidResponse => "响应不符合当前协议；请检查接口协议与服务兼容性",
-            ModelErrorKind::DeadlineExceeded => "本次等待已达到期限；服务端是否停止未确认",
-        }
-        .to_owned(),
-    };
-    format!("{operation_name}失败：{explanation}")
+    codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
+        .expect("bundled locale")
+        .format(&failure_message(kind, facts, context, operation))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_bounded_failure_can_be_presented_again_after_language_switch() {
+        let failure = failure_message(
+            ModelErrorKind::RequestRejected,
+            Some(ModelFailureFacts::HttpStatus(404)),
+            AccessContext::Generic,
+            Operation::Catalog,
+        );
+        let english = codebase_agent::i18n::LocaleSnapshot::new("en")
+            .unwrap()
+            .format(&failure);
+        let traditional = codebase_agent::i18n::LocaleSnapshot::new("zh-Hant")
+            .unwrap()
+            .format(&failure);
+        assert!(english.contains("HTTP 404"));
+        assert!(english.contains("does not establish that generation is unavailable"));
+        assert!(traditional.contains("HTTP 404"));
+        assert!(traditional.contains("不證明生成介面無法使用"));
+        assert!(!english.contains("模型"));
+        assert_eq!(failure.key(), "diagnostics-failed");
+    }
     fn http(context: AccessContext, status: u16) -> String {
         format_failure(
             ModelErrorKind::RequestRejected,
