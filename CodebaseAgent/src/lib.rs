@@ -10,6 +10,8 @@ pub mod logging;
 mod model;
 mod repository;
 pub mod siwc_auth;
+pub mod subagent_context;
+pub mod subagents;
 mod thread_store;
 mod tools;
 pub use http_client::http_client_builder;
@@ -52,6 +54,7 @@ pub use thread_store::{
     ThreadStoreError, ThreadToolCall,
 };
 pub use tools::{
-    NoTools, ScriptedTool, ToolConcurrency, ToolExecutionRuntime, ToolExecutionSnapshot,
-    ToolExecutor, ToolInvocation, ToolJob, ToolRegistry, ToolResult, ToolSpec,
+    NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionRuntime,
+    ToolExecutionSnapshot, ToolExecutor, ToolInvocation, ToolJob, ToolRegistry, ToolResult,
+    ToolSpec,
 };

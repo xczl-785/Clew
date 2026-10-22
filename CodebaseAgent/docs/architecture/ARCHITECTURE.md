@@ -14,6 +14,14 @@
 
 ## Module ownership
 
+### Subagent 运行时与应用适配
+
+`src/subagents.rs::SubagentRuntime` 拥有直接子方登记、容量预留、独立 Agent、取消令牌及 JoinHandle，生命周期跨父 Turn。创建等待 Agent 的初始输入提交专用回执，不借助可丢弃观察事件，不等待子业务结束；清理完成后才释放名额。子方复用公共 Agent 循环及共享 ToolExecutionRuntime。
+
+`src/subagent_context.rs::SubagentOrigin` 定义过滤后的祖先背景快照；Thread store 拥有其持久表示与恢复投影。`ToolCallContext` 在工具实际准入时借用父方当前已提交 History，适配器只复制所需背景，不获得 History 写权。
+
+应用层 `subagent_tools.rs::SubagentSession` 组合 SessionFactory、目录和子运行时；`SubagentTools` 适配创建工具。SessionFactory 冻结启动容量，按 ModelSnapshot 独立装配子模型、压缩器及只读工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方，防止旧句柄复活协作组。应用必须跨父 Turn 持有此对象，在切换父会话和退出时调用 shutdown；日常入口启用时一并接线，当前内部验证范围见[Subagent能力](../capabilities/subagents.md)。
+
 ### `src/logging/`
 
 `tracing` 的 span/event 是运行日志入口；专用 subscriber Layer 投影允许字段并通过有界队列交给后台 Store。Store 只拥有日志文件轮转、跨进程锁、容量预算与清理，日志 guard 由 main 持有至退出。日志不依赖配置文件成功加载，不拥有领域状态，也不把 UI 观察正文序列化。初始化安全校验使用该命令的只读仓库根；无法识别根时停用日志，业务路径继续。具体规则见[日志契约](../contracts/LOGGING_CONTRACT.md)。

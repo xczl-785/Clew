@@ -12,6 +12,7 @@
 | [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
 | [TURN_CONTROL_CONTRACT.md](contracts/TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
 | [PERSISTENCE_CONTRACT.md](contracts/PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
+| [SUBAGENT_CONTRACT.md](contracts/SUBAGENT_CONTRACT.md) | 子方创建、背景、容量、通信与生命周期目标 | 规划或实现协作阶段时 | 已确认协作行为改变时 |
 | [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
 | [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |

@@ -1,4 +1,7 @@
 {
+  "subagents": {
+    "max_agents": 4
+  },
   "tools": {
     "parallel_limit": 2,
     "execution_capacity": 2

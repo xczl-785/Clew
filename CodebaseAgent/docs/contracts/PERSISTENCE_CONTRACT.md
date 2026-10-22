@@ -4,6 +4,10 @@
 
 ## Persistence and recovery
 
+### 子方来源与格式兼容
+
+普通 Thread 保持 schema 1；带祖先背景的子 Thread 使用 schema 2，在创建记录保存父身份、子名称与过滤背景。背景不是子方已执行的 Turn，不伪造用户提交或压缩事件；checkpoint 替换模型历史时保留来源元数据。新实现继续读取旧普通日志；旧二进制须拒绝 schema 2，不能忽略背景后继续执行。关系记录可恢复不等于协作运行体已恢复。
+
 ### 过程回复的持久来源
 
 过程回复沿完整助手消息或工具批次的 `AssistantState` 保存，不新增重复的 History 消息或独立过程日志。Responses Off 的明确 commentary 保存为 `process_messages`，旧日志缺失该字段时默认为空；Native 从原生 message/phase 投影，Chat 从工具批次的助手正文投影。内部 reasoning 不进入此展示投影。

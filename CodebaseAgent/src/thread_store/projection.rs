@@ -11,8 +11,9 @@ use super::{
 
 pub(super) fn restore_history(
     records: &[ThreadRecord],
+    origin: Option<&crate::subagent_context::SubagentOrigin>,
 ) -> Result<(InMemoryHistory, u64), ThreadStoreError> {
-    let mut history = InMemoryHistory::new();
+    let mut history = origin.map_or_else(InMemoryHistory::new, |origin| origin.initial_history());
     let mut pending = Vec::new();
     let mut active_turn: Option<(String, u64)> = None;
     let mut call_ids = HashMap::<(String, u64), CallId>::new();

@@ -9,6 +9,49 @@ mod support;
 use support::ScriptedModel;
 
 #[tokio::test]
+async fn context_aware_tool_sees_committed_current_history_and_call_identity() {
+    use codebase_agent::{ToolCallContext, ToolExecutor, ToolJob, ToolResult};
+    struct ContextTool;
+    impl ToolExecutor for ContextTool {
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            panic!("Agent must use contextual preparation");
+        }
+        fn prepare_in_context(
+            &mut self,
+            _: &str,
+            _: &str,
+            context: ToolCallContext<'_>,
+        ) -> ToolJob {
+            assert_eq!(context.identity.thread_id().as_str(), "parent");
+            assert_eq!(context.turn_id.value(), 1);
+            assert_eq!(context.step_id.value(), 1);
+            assert!(
+                matches!(&context.history[0], HistoryEntry::UserMessage(text) if text == "current question")
+            );
+            let HistoryEntry::FunctionCallBatch(batch) = context.history.last().unwrap() else {
+                panic!("Call must be committed before tool preparation");
+            };
+            assert_eq!(batch.calls()[0].id(), context.call_id);
+            Box::new(|_| ToolResult::success("context checked"))
+        }
+    }
+    let mut agent = Agent::with_tool_executor(
+        ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("c"),
+                "context",
+                "{}",
+            )),
+            ModelResponse::final_text("done"),
+        ]),
+        ContextTool,
+        AgentLimits::new(1, 100_000).unwrap(),
+        SessionIdentity::new("parent", "session").unwrap(),
+    );
+    agent.run_turn("current question").await.unwrap();
+}
+
+#[tokio::test]
 async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step() {
     let model = ScriptedModel::from_responses([
         ModelResponse::tool_call(ToolCallIntent::new(

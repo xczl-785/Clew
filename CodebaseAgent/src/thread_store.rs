@@ -1,6 +1,8 @@
 #[cfg(test)]
 pub(crate) mod fault_injection;
 mod projection;
+#[cfg(test)]
+mod subagent_tests;
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -11,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::history::{FunctionCall, HistoryError, InMemoryHistory};
 use crate::repository::{RepositoryBinding, RepositoryError};
+use crate::subagent_context::SubagentOrigin;
 
 use projection::{
     ensure_active_scope, ensure_recovery_scope, ensure_valid_checkpoint, project_display_history,
@@ -29,6 +32,7 @@ fn buffered_writer(file: File) -> BufWriter<StoreFile> {
 }
 
 const THREAD_SCHEMA_VERSION: u32 = 1;
+const SUBAGENT_SCHEMA_VERSION: u32 = 2;
 const OUTCOME_UNKNOWN_CONTENT: &str = r#"{"error":{"code":"CallOutcomeUnknown","message":"tool outcome is unknown after session interruption; do not treat it as repository evidence"}}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +69,7 @@ pub struct JsonlThreadStore {
     // None after a failed commit: reopening is required before any more writes.
     writer: Option<BufWriter<StoreFile>>,
     thread_id: String,
+    subagent_origin: Option<SubagentOrigin>,
     repository: RepositoryBinding,
     restored_history: InMemoryHistory,
     display_history: Vec<ThreadDisplayEntry>,
@@ -228,6 +233,8 @@ struct ThreadRecord {
 pub(crate) enum ThreadEvent {
     ThreadCreated {
         repository_root: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_origin: Option<SubagentOrigin>,
     },
     TurnStarted,
     UserMessage {
@@ -321,7 +328,7 @@ impl JsonlThreadStore {
         let _entered = span.enter();
         let started = std::time::Instant::now();
         tracing::info!(event = "thread_create_started");
-        let result = Self::create_inner(path, thread_id, repository);
+        let result = Self::create_inner(path, thread_id, repository, None);
         let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         match &result {
             Ok(store) => tracing::info!(
@@ -340,15 +347,34 @@ impl JsonlThreadStore {
         result
     }
 
+    pub fn create_subagent(
+        path: impl AsRef<Path>,
+        thread_id: impl Into<String>,
+        repository: &RepositoryBinding,
+        origin: SubagentOrigin,
+    ) -> Result<Self, ThreadStoreError> {
+        origin
+            .validate()
+            .map_err(|_| ThreadStoreError::InvalidRecord)?;
+        Self::create_inner(path, thread_id, repository, Some(origin))
+    }
+
     fn create_inner(
         path: impl AsRef<Path>,
         thread_id: impl Into<String>,
         repository: &RepositoryBinding,
+        subagent_origin: Option<SubagentOrigin>,
     ) -> Result<Self, ThreadStoreError> {
         let path = path.as_ref().to_path_buf();
         let thread_id = thread_id.into();
         if thread_id.trim().is_empty() {
             return Err(ThreadStoreError::EmptyThreadId);
+        }
+        if subagent_origin
+            .as_ref()
+            .is_some_and(|origin| origin.parent_thread_id() == thread_id)
+        {
+            return Err(ThreadStoreError::InvalidRecord);
         }
         ensure_state_outside_repository(&path, repository, false)?;
         let lock = acquire_thread_lock(&path)?;
@@ -367,7 +393,10 @@ impl JsonlThreadStore {
             writer: Some(buffered_writer(file)),
             thread_id,
             repository: repository.clone(),
-            restored_history: InMemoryHistory::new(),
+            restored_history: subagent_origin
+                .as_ref()
+                .map_or_else(InMemoryHistory::new, SubagentOrigin::initial_history),
+            subagent_origin: subagent_origin.clone(),
             display_history: Vec::new(),
             recovery_events: Vec::new(),
             next_sequence: 1,
@@ -384,6 +413,7 @@ impl JsonlThreadStore {
             None,
             ThreadEvent::ThreadCreated {
                 repository_root: repository.root().to_path_buf(),
+                subagent_origin,
             },
         )?;
         Ok(store)
@@ -433,6 +463,7 @@ impl JsonlThreadStore {
             .map_err(|error| ThreadStoreError::Io(error.kind()))?;
         let (records, valid_length) = parse_records(&content)?;
         let (thread_id, repository) = validate_thread_header(&records, &path)?;
+        let subagent_origin = header_origin(&records).cloned();
         let mut recovery_events = Vec::new();
         if valid_length < content.len() {
             recovery_events.push(ThreadRecoveryEvent::TailBytesDiscarded {
@@ -455,7 +486,8 @@ impl JsonlThreadStore {
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
-        let (restored_history, next_call_id) = restore_history(&virtual_records[1..])?;
+        let (restored_history, next_call_id) =
+            restore_history(&virtual_records[1..], subagent_origin.as_ref())?;
         let display_history = project_display_history(&virtual_records[1..]);
         let responses_state_seen = virtual_records
             .iter()
@@ -481,6 +513,7 @@ impl JsonlThreadStore {
             writer: Some(buffered_writer(file)),
             thread_id,
             repository,
+            subagent_origin,
             restored_history,
             display_history,
             recovery_events,
@@ -546,7 +579,7 @@ impl JsonlThreadStore {
         if let Some(repair) = &repair {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
-        let (history, _) = restore_history(&virtual_records[1..])?;
+        let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))?;
         Ok(ThreadInspection {
             path,
             thread_id,
@@ -559,6 +592,10 @@ impl JsonlThreadStore {
 
     pub fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    pub fn subagent_origin(&self) -> Option<&SubagentOrigin> {
+        self.subagent_origin.as_ref()
     }
 
     pub fn repository(&self) -> &RepositoryBinding {
@@ -607,7 +644,7 @@ impl JsonlThreadStore {
             }
             extend_with_repair_records(&mut records, &self.thread_id, &repair);
         }
-        restore_history(&records[1..])?;
+        restore_history(&records[1..], header_origin(&records))?;
         self.commit_compaction(summary.into(), Some(ModelContextTransition::NewContext))
     }
 
@@ -744,7 +781,11 @@ impl JsonlThreadStore {
             *remaining -= 1;
         }
         let record = ThreadRecord {
-            schema_version: THREAD_SCHEMA_VERSION,
+            schema_version: if self.subagent_origin.is_some() {
+                SUBAGENT_SCHEMA_VERSION
+            } else {
+                THREAD_SCHEMA_VERSION
+            },
             sequence: self.next_sequence,
             thread_id: self.thread_id.clone(),
             session_id,
@@ -808,6 +849,15 @@ impl JsonlThreadStore {
     }
 }
 
+fn header_origin(records: &[ThreadRecord]) -> Option<&SubagentOrigin> {
+    match &records.first()?.event {
+        ThreadEvent::ThreadCreated {
+            subagent_origin, ..
+        } => subagent_origin.as_ref(),
+        _ => None,
+    }
+}
+
 fn validate_thread_header(
     records: &[ThreadRecord],
     path: &Path,
@@ -818,9 +868,24 @@ fn validate_thread_header(
     if first.thread_id.trim().is_empty() {
         return Err(ThreadStoreError::EmptyThreadId);
     }
-    let ThreadEvent::ThreadCreated { repository_root } = &first.event else {
+    let ThreadEvent::ThreadCreated {
+        repository_root,
+        subagent_origin,
+    } = &first.event
+    else {
         return Err(ThreadStoreError::MissingThreadCreated);
     };
+    if (first.schema_version == SUBAGENT_SCHEMA_VERSION) != subagent_origin.is_some() {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    if let Some(origin) = subagent_origin {
+        origin
+            .validate()
+            .map_err(|_| ThreadStoreError::InvalidRecord)?;
+        if origin.parent_thread_id() == first.thread_id {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+    }
     let repository =
         RepositoryBinding::new(repository_root).map_err(ThreadStoreError::RepositoryUnavailable)?;
     if repository.root() != repository_root {
@@ -887,8 +952,17 @@ fn parse_records(content: &[u8]) -> Result<(Vec<ThreadRecord>, usize), ThreadSto
         }
         let record: ThreadRecord =
             serde_json::from_str(line).map_err(|_| ThreadStoreError::InvalidRecord)?;
-        if record.schema_version != THREAD_SCHEMA_VERSION {
+        if !matches!(
+            record.schema_version,
+            THREAD_SCHEMA_VERSION | SUBAGENT_SCHEMA_VERSION
+        ) {
             return Err(ThreadStoreError::UnsupportedSchema(record.schema_version));
+        }
+        if records
+            .first()
+            .is_some_and(|first: &ThreadRecord| first.schema_version != record.schema_version)
+        {
+            return Err(ThreadStoreError::InvalidRecord);
         }
         if record.sequence != expected_sequence {
             return Err(ThreadStoreError::InvalidSequence {
@@ -1068,9 +1142,12 @@ fn extend_with_repair_records(
     thread_id: &str,
     repair: &IncompleteTurnRepair,
 ) {
+    let schema_version = records
+        .first()
+        .map_or(THREAD_SCHEMA_VERSION, |record| record.schema_version);
     for call_id in &repair.unresolved_call_ids {
         records.push(ThreadRecord {
-            schema_version: THREAD_SCHEMA_VERSION,
+            schema_version,
             sequence: records.len() as u64 + 1,
             thread_id: thread_id.to_owned(),
             session_id: None,
@@ -1084,7 +1161,7 @@ fn extend_with_repair_records(
         });
     }
     records.push(ThreadRecord {
-        schema_version: THREAD_SCHEMA_VERSION,
+        schema_version,
         sequence: records.len() as u64 + 1,
         thread_id: thread_id.to_owned(),
         session_id: None,

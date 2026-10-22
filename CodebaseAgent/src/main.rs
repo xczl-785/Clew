@@ -29,7 +29,10 @@ mod model_memory;
 mod model_metadata;
 mod model_probe;
 mod model_runtime;
+// M1 integration is exercised offline; daily exposure waits for the M2 result loop.
 mod siwc_management;
+#[allow(dead_code)]
+mod subagent_tools;
 mod tui;
 
 const MODEL_RETRY_ATTEMPTS: u8 = 3;

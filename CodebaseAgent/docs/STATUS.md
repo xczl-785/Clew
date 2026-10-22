@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `development install/startup accepted; documentation governance completed` |
-| Active | 无活动实现切片；2026-10-22 安装启动体验已确认，docs治理与最近15条提交的能力映射核对已完成 |
-| Recommended action | 正常使用；新专题由用户明确安排，不从历史计划或Deferred自动启动 |
+| State | `subagent M1 technically complete; M2 planning next` |
+| Active | M1三个内部增量已实现并通过回归；日常模型工具尚未开放，完整协作体验及理解复核尚未完成 |
+| Recommended action | 结合software-architecture制定M2渐进式计划，集中核对消息、触发、等待和结果回流场景后实施；M2结束首次完整试用 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
-| Open decision | 本轮无产品语义待决项；Subagent M1与resume重设计仍按Deferred条件另行启动 |
+| Open decision | M1场景与推荐行为已获确认；新证据改变重要行为/边界时局部重开。M2—M4各在开始前结合software-architecture制定阶段计划 |
 
 ## Active
 
@@ -20,20 +20,28 @@
 
 独立 `interaction-redesign` 任务保持其本地生命周期，当前不代为关闭，也不修改其目录。文档转址兼容边界见[文档入口](README.md)。
 
-## Deferred
+### Subagent 本轮规划输入
 
-以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
+M1技术结果：创建独立子方、初始输入提交ACK、启动容量、none/all过滤背景、schema 2持久关系、生产模型装配及内部spawn工具已完成。应用适配具备shutdown并永久关闭准入；实际CLI/TUI注册与切换/退出调用在M2日常开放时接线。内部列表、join和close是生命周期基础，不表示M2/M3模型工具提前交付。入口与证据见[Subagent能力](capabilities/subagents.md)。
 
-### Subagent 后续会话保留输入
+2026-10-22最终验证：隔离可写LOCALAPPDATA下`cargo test --workspace --quiet -- --test-threads=1`共758通过、10忽略、0失败；既有忽略项未改。`cargo fmt --all -- --check`、`git diff --check`及本轮文档本地链接检查通过。初次回归的CLI失败来自默认日志目录不可写，隔离后通过；回归发现并修复创建ACK与worker panic同时就绪时遗留Running状态的问题，gate测试固定该竞争。生产适配测试只访问本地HTTP gate，无外部模型调用；未执行日常安装或宣称用户体验验收。
 
-以下为 M0 已确认决定，仅保留以避免接手时丢失，不代表本轮启动：
+用户已完成M1场景核对并授权恢复实施。每个M阶段结合software-architecture形成一份渐进计划，内部增量不再写子计划。行为见[协作契约](contracts/SUBAGENT_CONTRACT.md)，顺序见[M1计划](SUBAGENT_M1_PLAN.md)。M1完成后提供确定性技术证据，M2完成后首次完整功能试用，M3验证中断/关闭，M4验证恢复及整体验收；协作界面仍延期。以下 M0 已确认决定继续沿用：
 
 - Agent 是独立 Thread，父方通过消息、追问与触发执行协作；不引入独立任务实体、任务 ID、任务查询或业务调度系统。
 - 普通协作消息在空闲时保留而不启动，触发消息在空闲时开启执行；忙时输入在安全边界进入当前执行，不并发开启第二个 Turn。
 - 与收口竞争的触发消息需要后续执行接续；M0.5 极晚记录不保证采样，协调层不能把记录回执直接当成触发义务完成。
 - Agent 状态只观察生命周期；业务进展通过对话确认，Running 不表示某条消息已处理。
 
-后续会话若启动 M1，仍须明确创建承诺、容量占用和创建失败清理；TUI 的 Queue/取消重提策略不能直接定义父子协作行为。顺序见 [实践组织](PRACTICE_PLAN.md#实践-0006-的组织)，当前不实施。
+M1 实施前须明确创建承诺、容量占用和创建失败清理；TUI 的 Queue/取消重提策略不能直接定义父子协作行为。顺序见 [实践组织](PRACTICE_PLAN.md#实践-0006-的组织)。用户要求以 Codex 已有功能为参照集合，集合外默认不做；每个 M 阶段分别形成渐进式计划，先对齐完整行为，再按可验证结果拆分、连续推进并定期轻量复核。工作节奏采用用户提供的 `C:/Users/Admin/Downloads/工作节奏偏好.md`，不采用此前误给的函数重构指南。Codex 学习仓账本本轮不修改。
+
+## Deferred
+
+以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
+
+### Subagent 协作界面
+
+用户明确延期子方列表、状态与协作活动展示、进入子方对话查看等专用协作界面；与其配套的子方直接输入限制本轮也不实施。原因：本轮先推进协作运行机制，不开展专用界面。重新启动条件：用户明确安排 Subagent 协作界面专题。延期不授权现有普通会话入口将子 Thread 当作可独立派工的用户会话；实现时须保持子方由协作入口管理的范围，不新增子方直接输入入口。
 
 ### `--resume` 功能再设计和整理（Deferred）
 

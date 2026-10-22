@@ -11,6 +11,7 @@ use std::time::Duration;
 pub(crate) struct AppConfig {
     parallel_tools: usize,
     execution_capacity: usize,
+    max_subagents: usize,
     models: ModelSettings,
 }
 
@@ -18,7 +19,21 @@ pub(crate) struct AppConfig {
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ConfigFile {
     pub tools: ToolSettings,
+    pub subagents: SubagentSettings,
     pub models: ModelSettings,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct SubagentSettings {
+    /// Zero disables creation; the parent does not consume a child slot.
+    pub max_agents: usize,
+}
+
+impl Default for SubagentSettings {
+    fn default() -> Self {
+        Self { max_agents: 4 }
+    }
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -671,6 +686,7 @@ impl AppConfig {
         Ok(Self {
             parallel_tools,
             execution_capacity,
+            max_subagents: file.subagents.max_agents,
             models: file.models,
         })
     }
@@ -718,6 +734,11 @@ impl AppConfig {
     pub(crate) fn execution_capacity(&self) -> usize {
         self.execution_capacity
     }
+    /// Startup value; reloading the editable document does not mutate this snapshot.
+    #[allow(dead_code)] // Consumed when the subagent runtime is connected.
+    pub(crate) fn max_subagents(&self) -> usize {
+        self.max_subagents
+    }
     pub(crate) fn execution_runtime(&self) -> codebase_agent::ToolExecutionRuntime {
         codebase_agent::ToolExecutionRuntime::new(self.execution_capacity())
     }
@@ -726,6 +747,77 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subagent_limits_default_and_round_trip_without_changing_tool_limits() {
+        for (input, expected) in [
+            ("{}", 4),
+            (r#"{"subagents":{}}"#, 4),
+            (r#"{"subagents":{"max_agents":0}}"#, 0),
+            (r#"{"subagents":{"max_agents":7}}"#, 7),
+        ] {
+            let document: ConfigFile = serde_json::from_str(input).unwrap();
+            let saved = serde_json::to_value(&document).unwrap();
+            assert_eq!(saved["subagents"]["max_agents"], json!(expected));
+            let config = AppConfig::from_document(&document).unwrap();
+            assert_eq!(config.max_subagents(), expected);
+            assert_eq!(
+                (config.parallel_tools(), config.execution_capacity()),
+                (2, 2)
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_subagent_limits_fail_instead_of_silently_using_defaults() {
+        for input in [
+            r#"{"subagents":{"max_agents":-1}}"#,
+            r#"{"subagents":{"max_agents":1.5}}"#,
+            r#"{"subagents":{"max_agents":"4"}}"#,
+            r#"{"subagents":{"max_agents":null}}"#,
+            r#"{"subagents":{"max_agents":99999999999999999999999999}}"#,
+            r#"{"subagents":{"max_agent":4}}"#,
+        ] {
+            assert!(AppConfig::parse(input).is_err(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn config_store_edits_preserve_subagent_limits_and_startup_snapshot() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("subagent-config-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("config.json");
+        let mut input: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        input["subagents"] = json!({"max_agents": 7});
+        std::fs::write(&path, input.to_string()).unwrap();
+        let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+        let base = store.load().unwrap();
+        let startup = AppConfig::from_document(base.document.as_ref().unwrap()).unwrap();
+        let mut edited = base.document.as_ref().unwrap().clone();
+        edited.models.default_profile = Some("strata".to_owned());
+        store.save(&base, &edited).unwrap();
+        let reloaded = store.load().unwrap();
+        assert_eq!(reloaded.document.as_ref().unwrap().subagents.max_agents, 7);
+        let mut edited = reloaded.document.as_ref().unwrap().clone();
+        edited.subagents.max_agents = 0;
+        let updated = store.save(&reloaded, &edited).unwrap();
+        assert_eq!(
+            AppConfig::from_document(updated.document.as_ref().unwrap())
+                .unwrap()
+                .max_subagents(),
+            0
+        );
+        assert_eq!(startup.max_subagents(), 7);
+        let restored = store.restore(&updated).unwrap();
+        assert_eq!(restored.document.unwrap().subagents.max_agents, 7);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
     #[test]
     fn siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api() {
         let mut document: Value =

@@ -5,6 +5,7 @@
 | 行为领域 | 唯一契约位置 |
 | --- | --- |
 | Turn 的核心实体、循环、不变量与跨领域终态 | 本文 |
+| Subagent 创建、通信、容量和生命周期 | [协作契约](SUBAGENT_CONTRACT.md)（目标行为，实现进度见STATUS） |
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |

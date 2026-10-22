@@ -81,6 +81,138 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn subagent_preparation_uses_controlled_storage_and_exact_runtime_identity() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let origin = SubagentOrigin::from_history(
+            "parent",
+            "reader",
+            ForkHistory::All,
+            &[codebase_agent::HistoryEntry::UserMessage(
+                "parent question".into(),
+            )],
+        )
+        .unwrap();
+        let prepared = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("child", "child-session").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        assert_eq!(prepared.thread_id, "child");
+        assert_eq!(prepared.session_id, "child-session");
+        let (model, tools, history) = prepared.agent.into_parts();
+        assert!(matches!(model, ProductionModel::Custom(_)));
+        assert!(
+            !codebase_agent::ToolExecutor::specifications(&tools)
+                .iter()
+                .any(|tool| tool.name().contains("agent"))
+        );
+        assert!(history.entries().iter().any(|entry| matches!(entry,
+            codebase_agent::HistoryEntry::UserMessage(text)
+                if text.contains("parent question") && text.contains("Inherited ancestor background"))));
+        assert!(fixture.catalog.list().unwrap().is_empty());
+        let store = JsonlThreadStore::open(
+            fixture
+                .catalog
+                .workspace_dir()
+                .join("subagents/child.jsonl"),
+        )
+        .unwrap();
+        assert_eq!(
+            store.subagent_origin().unwrap().parent_thread_id(),
+            "parent"
+        );
+        assert_eq!(store.repository().root(), fixture.factory.repository.root());
+    }
+
+    #[test]
+    fn subagent_preparation_rejects_unsafe_identity_before_creating_storage() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        for id in ["../escaped", "child/name", "child.name"] {
+            let origin =
+                SubagentOrigin::from_history("parent", "reader", ForkHistory::None, &[]).unwrap();
+            assert!(
+                fixture
+                    .factory
+                    .prepare_subagent(
+                        &fixture.catalog,
+                        SessionIdentity::new(id, "session").unwrap(),
+                        &snapshot,
+                        origin,
+                    )
+                    .is_err()
+            );
+        }
+        assert!(!fixture.catalog.workspace_dir().join("subagents").exists());
+    }
+
+    #[test]
+    fn subagent_preparation_rejects_foreign_catalog_and_blocked_child_directory() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let foreign = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let origin =
+            || SubagentOrigin::from_history("parent", "reader", ForkHistory::None, &[]).unwrap();
+        assert!(
+            fixture
+                .factory
+                .prepare_subagent(
+                    &foreign.catalog,
+                    SessionIdentity::new("child", "session").unwrap(),
+                    &snapshot,
+                    origin(),
+                )
+                .is_err()
+        );
+        assert!(!foreign.catalog.workspace_dir().join("subagents").exists());
+        let blocked = fixture.catalog.workspace_dir().join("subagents");
+        fs::write(&blocked, "existing file").unwrap();
+        assert!(
+            fixture
+                .factory
+                .prepare_subagent(
+                    &fixture.catalog,
+                    SessionIdentity::new("child", "session").unwrap(),
+                    &snapshot,
+                    origin(),
+                )
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(blocked).unwrap(), "existing file");
+    }
+
+    #[tokio::test]
+    async fn subagent_runtime_uses_frozen_startup_disable_without_preparing_a_child() {
+        let mut fixture = Fixture::new();
+        fixture.factory.startup_settings =
+            AppConfig::parse(r#"{"subagents":{"max_agents":0}}"#).unwrap();
+        let mut runtime = fixture.factory.subagent_runtime("parent");
+        let reloaded = AppConfig::parse(r#"{"subagents":{"max_agents":8}}"#).unwrap();
+        assert_eq!(reloaded.max_subagents(), 8);
+        let result = runtime
+            .create(
+                "reader",
+                SessionIdentity::new("child", "child-session").unwrap(),
+                codebase_agent::TurnInput::new("initial", "inspect repository").unwrap(),
+                |_| panic!("disabled creation must not prepare models or storage"),
+            )
+            .await;
+        assert_eq!(
+            result,
+            Err(codebase_agent::subagents::SubagentCreationError::CapacityReached)
+        );
+        assert!(fixture.catalog.list().unwrap().is_empty());
+    }
+
+    #[test]
     fn selection_diagnostics_explain_fallback_without_raw_candidate_error() {
         use std::sync::{Arc, Mutex};
         #[derive(Clone)]
@@ -691,6 +823,24 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         let sdk = ModelSnapshot::prepare_with_credentials(sdk_model, &Fake).unwrap();
+        let child = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("sdk-child", "sdk-child-session").unwrap(),
+                &sdk,
+                codebase_agent::subagent_context::SubagentOrigin::from_history(
+                    "parent",
+                    "sdk-reader",
+                    codebase_agent::subagent_context::ForkHistory::None,
+                    &[],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let (child_model, _, child_history) = child.agent.into_parts();
+        assert!(matches!(child_model, ProductionModel::Sdk(_)));
+        assert!(child_history.entries().is_empty());
         let mut runtime = fixture.active();
         let path = runtime.thread_path.clone();
         let id = runtime.thread_id.clone();
@@ -814,10 +964,85 @@ impl SessionFactory {
         self.assemble(store, snapshot)
     }
 
+    /// The application keeps this owner across parent Turns and model changes.
+    pub fn subagent_runtime(
+        &self,
+        parent_thread_id: &str,
+    ) -> codebase_agent::subagents::SubagentRuntime<
+        ProductionModel,
+        ToolRegistry,
+        ModelCompactor<ProductionModel>,
+    > {
+        codebase_agent::subagents::SubagentRuntime::new(
+            parent_thread_id,
+            self.startup_settings.max_subagents(),
+            self.tool_runtime.clone(),
+        )
+    }
+
+    /// Called only inside the collaboration owner's admitted creation factory.
+    /// `snapshot` is the parent's effective configuration, or a validated override.
+    pub fn prepare_subagent(
+        &self,
+        catalog: &ConversationCatalog,
+        identity: SessionIdentity,
+        snapshot: &ModelSnapshot,
+        origin: codebase_agent::subagent_context::SubagentOrigin,
+    ) -> Result<PreparedSession, SessionPreparationError> {
+        let id = identity.thread_id().as_str();
+        if catalog.repository().root() != self.repository.root()
+            || id == origin.parent_thread_id()
+            || !id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err("invalid subagent identity or repository binding"
+                .to_owned()
+                .into());
+        }
+        let workspace = std::fs::canonicalize(catalog.workspace_dir())
+            .map_err(|error| format!("subagent workspace unavailable: {error}"))?;
+        if workspace != catalog.workspace_dir() || workspace.starts_with(self.repository.root()) {
+            return Err("subagent workspace boundary changed".to_owned().into());
+        }
+        let directory = workspace.join("subagents");
+        match std::fs::create_dir(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("subagent directory creation failed: {error}").into()),
+        }
+        let canonical = std::fs::canonicalize(&directory)
+            .map_err(|error| format!("subagent directory unavailable: {error}"))?;
+        if canonical != directory || !canonical.is_dir() {
+            return Err("subagent directory boundary changed".to_owned().into());
+        }
+        let store = JsonlThreadStore::create_subagent(
+            directory.join(format!("{id}.jsonl")),
+            id,
+            &self.repository,
+            origin,
+        )
+        .map_err(|error| format!("subagent thread creation failed: {error:?}"))?;
+        // A later assembly failure releases the store lock; its durable creation
+        // record remains truthful rather than being deleted as if it never existed.
+        self.assemble_with_identity(store, snapshot, identity)
+    }
+
     fn assemble(
         &self,
         store: JsonlThreadStore,
         snapshot: &ModelSnapshot,
+    ) -> Result<PreparedSession, SessionPreparationError> {
+        let identity = SessionIdentity::new(store.thread_id(), crate::new_runtime_id("session"))
+            .expect("generated session identity");
+        self.assemble_with_identity(store, snapshot, identity)
+    }
+
+    fn assemble_with_identity(
+        &self,
+        store: JsonlThreadStore,
+        snapshot: &ModelSnapshot,
+        identity: SessionIdentity,
     ) -> Result<PreparedSession, SessionPreparationError> {
         if store.repository().root() != self.repository.root() {
             return Err("thread repository binding changed".to_owned().into());
@@ -828,9 +1053,7 @@ impl SessionFactory {
             .map_err(|error| SessionPreparationError::History(error.reason()))?;
         let thread_id = store.thread_id().to_owned();
         let recovery_events = store.recovery_events().to_vec();
-        let session_id = crate::new_runtime_id("session");
-        let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
-            .expect("generated session identity");
+        let session_id = identity.session_id().as_str().to_owned();
         let model = ProductionModel::new(snapshot.config.clone());
         let compactor = ModelCompactor::new(ProductionModel::new(snapshot.config.clone()));
         let limits = crate::execution_limits_for_model(

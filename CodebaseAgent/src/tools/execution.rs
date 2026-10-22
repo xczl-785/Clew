@@ -166,6 +166,7 @@ impl ToolExecutionRuntime {
             .any(|owner| owner == thread_id)
     }
 
+    #[cfg(test)]
     pub(crate) fn start<T: ToolExecutor>(
         &self,
         executor: &mut T,
@@ -174,6 +175,27 @@ impl ToolExecutionRuntime {
         arguments: &str,
         concurrency: ToolConcurrency,
         cancellation: TurnCancellation,
+    ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
+        self.start_in_context(
+            executor,
+            thread_id,
+            tool_name,
+            arguments,
+            concurrency,
+            cancellation,
+            None,
+        )
+    }
+
+    pub(crate) fn start_in_context<T: ToolExecutor>(
+        &self,
+        executor: &mut T,
+        thread_id: &str,
+        tool_name: &str,
+        arguments: &str,
+        concurrency: ToolConcurrency,
+        cancellation: TurnCancellation,
+        context: Option<super::ToolCallContext<'_>>,
     ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
         let id = {
             let mut state = self.state.lock().expect("execution state lock poisoned");
@@ -218,7 +240,10 @@ impl ToolExecutionRuntime {
             concurrency,
             id,
         };
-        let job = executor.prepare(tool_name, arguments);
+        let job = match context {
+            Some(context) => executor.prepare_in_context(tool_name, arguments, context),
+            None => executor.prepare(tool_name, arguments),
+        };
         let (sender, receiver) = oneshot::channel();
         let (begin, ready) = std::sync::mpsc::channel();
         let supervisor = self.supervisor.clone();

@@ -99,6 +99,15 @@ impl ToolResult {
 
 pub type ToolJob = Box<dyn FnOnce(TurnCancellation) -> ToolResult + Send + 'static>;
 
+/// Read-only facts at admission. A job must own any snapshot it needs after preparation.
+pub struct ToolCallContext<'a> {
+    pub identity: &'a crate::SessionIdentity,
+    pub turn_id: crate::TurnId,
+    pub step_id: crate::StepId,
+    pub call_id: crate::CallId,
+    pub history: &'a [crate::HistoryEntry],
+}
+
 pub trait ToolExecutor {
     fn specifications(&self) -> Vec<ToolSpec> {
         Vec::new()
@@ -113,6 +122,15 @@ pub trait ToolExecutor {
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob;
+
+    fn prepare_in_context(
+        &mut self,
+        tool_name: &str,
+        arguments: &str,
+        _context: ToolCallContext<'_>,
+    ) -> ToolJob {
+        self.prepare(tool_name, arguments)
+    }
 
     fn execute(&mut self, tool_name: &str, arguments: &str) -> ToolResult {
         self.prepare(tool_name, arguments)(TurnCancellation::new())

@@ -125,13 +125,20 @@ where
                     call_id = call.id().value()
                 );
                 let admission = worker_span.in_scope(|| {
-                    self.tool_runner.start(
+                    self.tool_runner.start_in_context(
                         &mut self.tool_executor,
                         self.identity.thread_id().as_str(),
                         call.tool_name(),
                         call.arguments(),
                         capabilities[next],
                         cancellation.clone(),
+                        Some(crate::tools::ToolCallContext {
+                            identity: &self.identity,
+                            turn_id,
+                            step_id,
+                            call_id: call.id(),
+                            history: self.history.entries(),
+                        }),
                     )
                 });
                 match admission {

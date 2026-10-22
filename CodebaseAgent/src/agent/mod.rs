@@ -1045,13 +1045,33 @@ where
         self.turn_input.clone()
     }
 
+    pub(crate) fn session_identity(&self) -> &SessionIdentity {
+        &self.identity
+    }
+
+    /// Internal creation acknowledgement, separate from best-effort observers.
+    pub(crate) async fn run_turn_with_initial_commit(
+        &mut self,
+        input: TurnInput,
+        cancellation: &TurnCancellation,
+        committed: impl FnOnce(TurnId) + Send + 'static,
+    ) -> Result<FinalAnswer, TurnError> {
+        self.run_turn_input(
+            input.content().to_owned(),
+            Some(input),
+            cancellation,
+            Some(Box::new(committed)),
+        )
+        .await
+    }
+
     /// Explicit opt-in; existing callers keep their single-input Turn behavior.
     pub async fn run_turn_with_steering(
         &mut self,
         input: TurnInput,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(input.content().to_owned(), Some(input), cancellation)
+        self.run_turn_input(input.content().to_owned(), Some(input), cancellation, None)
             .await
     }
 
@@ -1060,7 +1080,7 @@ where
         question: impl Into<String>,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(question.into(), None, cancellation)
+        self.run_turn_input(question.into(), None, cancellation, None)
             .await
     }
 
@@ -1070,6 +1090,7 @@ where
         question: String,
         initial_input: Option<TurnInput>,
         cancellation: &TurnCancellation,
+        committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
     ) -> Result<FinalAnswer, TurnError> {
         if self.persistence_failed {
             return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
@@ -1089,6 +1110,9 @@ where
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
         if let Some(input) = initial_input {
             self.record_turn_input(turn_id, input)?;
+            if let Some(committed) = committed {
+                committed(turn_id);
+            }
         } else {
             self.persist_event(
                 turn_id,
