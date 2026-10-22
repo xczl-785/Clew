@@ -16,13 +16,15 @@
 
 ### Subagent 运行时与应用适配
 
+M3运行时分别持有驱动关闭令牌和每Turn取消令牌。中断在状态短锁内捕获活动令牌与原状态；新Turn换用新令牌，旧取消不会传播。关闭立即封准入，运行时保留共享join等待，应用在组锁外等待；工具等待被丢弃不丢失收口所有权。驱动结束后释放驻留名额，遗留同步工作继续由ToolExecutionRuntime计数。父方工具在M2五个工具基础上增加interrupt_agent与close_agent。
+
 `src/subagents.rs::SubagentRuntime` 拥有直接子方登记、容量预留、取消令牌及 JoinHandle；每个常驻子驱动独占 Agent 并决定下一Turn，生命周期跨父 Turn。创建等待初始输入提交专用回执，不借助可丢弃观察事件，不等待子业务结束；清理完成后才释放名额。子方复用公共 Agent 循环及共享 ToolExecutionRuntime。
 
 `src/collaboration_input.rs`拥有进程内有界邮箱、消息来源、去重及活动代数；公共Agent在安全边界提交协作事实，只在实际模型请求开始时反馈覆盖的输入。收尾接续由子驱动处理，不靠可丢弃观察通路，也不把消息准入/持久记录视为已采样。普通消息不能迫使最终答复后再次生成；未采样触发输入需要接续。终结通知携带来源Thread/Session/Turn和触发ID，尽力投递；不可执行时先关闭准入再清理未履行输入。
 
 `src/subagent_context.rs::SubagentOrigin` 定义过滤后的祖先背景快照；Thread store 拥有其持久表示与恢复投影。`ToolCallContext` 在工具实际准入时借用父方当前已提交 History，适配器只复制所需背景，不获得 History 写权。
 
-应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供五个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及只读工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
+应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供七个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及只读工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
 
 ### `src/logging/`
 

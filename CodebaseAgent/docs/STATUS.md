@@ -6,15 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M3 implementation authorized; M2/M3 trial pending` |
-| Active | 用户授权完成M3后与M2一起试用；按M3渐进计划连续推进中断、再次派工与关闭 |
-| Recommended action | 按[M3计划](SUBAGENT_M3_PLAN.md)完成两个增量、复核、回归与日常安装；M4尚未启动 |
+| State | `subagent M3 technically complete; M2/M3 trial pending` |
+| Active | M3两个增量、轻量复核、完整回归及日常安装完成；等待用户联合试用M2/M3与理解复核 |
+| Recommended action | 按[试用指南](guides/subagent-testing.md)验证七个协作工具；M4恢复尚未启动，开始前另做阶段计划 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
-| Open decision | M2场景已确认；仅新证据改变重要边界时局部重开。M3/M4各在开始前结合software-architecture制定阶段计划 |
+| Open decision | M2/M3范围已确认；仅新证据改变重要边界时局部重开。M4开始前结合software-architecture制定阶段计划 |
 
 ## Active
 
-开发安装与启动专题已获用户体验确认。CLI清理、登录隔离、持久故障注入及架构治理均已技术交付，证据分别见[近期交付](archive/2026-10-22-development-workflow-delivery.md)、[登录验证](archive/2026-10-22-login-test-isolation.md)、[持久化验证](archive/2026-10-22-persistence-fault-injection.md)与[架构治理](archive/2026-10-21-architecture-governance-delivery.md)。最新完整Rust回归基线为CLI清理后的728通过、10忽略；安装交付另有13项CLI集成与脚本检查，不把不同批次结果相加。
+开发安装与启动专题已获用户体验确认。CLI清理、登录隔离、持久故障注入及架构治理均已技术交付，证据分别见[近期交付](archive/2026-10-22-development-workflow-delivery.md)、[登录验证](archive/2026-10-22-login-test-isolation.md)、[持久化验证](archive/2026-10-22-persistence-fault-injection.md)与[架构治理](archive/2026-10-21-architecture-governance-delivery.md)。该次CLI清理交付的完整Rust回归基线为728通过、10忽略，当前Subagent回归见下文；安装交付另有13项CLI集成与脚本检查，不把不同批次结果相加。
 
 本轮文档治理完成了当前职责与历史归位、过时入口修正、能力证据补齐和本地引用检查；不改变产品功能。安装启动的体验确认不自动扩展为早期结构治理全部交互、真实Provider、长会话压缩或Linux/macOS原生验证；有关问题以后按实际体验反馈定位，本轮不要求机制理解复核。10项既有忽略测试暂不处理；必要验证后直接提交推送的既有授权继续有效。
 
@@ -22,9 +22,11 @@
 
 ### Subagent 本轮规划输入
 
-M3增量1（2026-10-22）已完成：驱动关闭与活动Turn取消分离，中断保持身份并可再次派工；关闭回执共享join，取消等待不丢失收口责任，完成后清理驻留容量。创建9、消息6、生命周期4、运行时内部4共23项定向验证通过。采样前中断吞掉后续触发的回归已证明旧条件失败、新条件通过。增量2正在完成七工具接入、集成复核和日常交付。
+M3技术交付（2026-10-22）：两个增量完成。驱动关闭与活动Turn取消分离，中断保持身份并可再次派工；关闭回执共享join，取消等待不丢失收口责任，完成后清理驻留容量。父工具开放interrupt_agent和close_agent，现共七个；子方不获得管理权限。创建9、消息6、生命周期4、运行时内部4共23项定向验证通过；另有4项实际工具循环/本地HTTP生命周期测试。采样前中断吞掉后续触发的回归已证明旧条件失败、新条件通过，跨边界轻量复核无阻塞项。
 
-M2技术交付（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。专用协作UI仍延期，M3中断/关闭工具与M4协作恢复未提前开放。
+M3最终完整回归：隔离可写LOCALAPPDATA下`cargo test --workspace --quiet -- --test-threads=1`为796通过、10忽略、0失败；fmt、diff空白检查及文档本地链接通过。首次全量遇到既有CLI严格stderr断言因额外`diagnostic logging: dropped=1`失败，单独cli_views复跑13/13通过，未改代码的完整复跑亦通过；不宣称已修复日志诊断的偶发性。已通过dev-install脚本构建并更新`C:/Users/Admin/.cargo/bin/codebase-agent.exe`。未调用外部模型，真实模型联合试用与用户理解复核仍待进行。
+
+M2技术交付基线（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。M2结束时未开放M3中断/关闭工具，后续进展见上述M3记录；专用协作UI仍延期，M4协作恢复未启动。
 
 本阶段轻量复核修正了两个边界：压缩必须保留已记录但未采样的协作原文与来源，并计入完整容量；不可用子方先关闭邮箱准入，再收集未处理触发，避免并发发送遗漏。定向测试固定这两条竞争路径；实际ModelRuntime转换测试覆盖换模型、切换失败、删除其它/当前会话和新建。
 

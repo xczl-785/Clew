@@ -2,7 +2,7 @@
 
 ## 当前能力与入口
 
-父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；普通受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`。子方仅拥有对父方发送消息及等待的协作工具。专用协作界面延期，文件级resume不开放协作工具，也不允许将子文件作为普通聊天打开。目标语义见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，验证状态与剩余验收只见[STATUS](../STATUS.md)。
+父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；普通受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`、`interrupt_agent`、`close_agent`。子方仅拥有对父方发送消息及等待的协作工具。专用协作界面延期，文件级resume不开放协作工具，也不允许将子文件作为普通聊天打开。目标语义见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，验证状态与剩余验收只见[STATUS](../STATUS.md)。
 
 配置在应用`config.json`顶层设置`"subagents": { "max_agents": 4 }`，示例见[config.example.json](../../config.example.json)。缺省4，0禁用，负数及非整数拒绝；启动时冻结，编辑后重启生效。包括创建中、运行中和空闲驻留子方，不包括父方和仅存历史。关闭完成释放容量，满额拒绝而不排队。
 
@@ -16,11 +16,13 @@
 
 ## 责任和兼容
 
+M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或名称），父方共七个协作工具。中断回执含`previous_state`与`interrupt_requested`：状态在请求时取得，是否发出请求不代表取消已完成；空闲中断无副作用，保留身份、历史与驻留容量，后续followup串行继续。关闭先禁止输入，驱动退出后返回`closed: true`并释放驻留容量，保留历史；取消等待不撤销已接纳关闭。关闭中的子方显示Closing，已收口子方不再列出，后续创建会清理其登记；旧ID不能继续派工。遗留同步工具仍占共享执行域容量。
+
 - `src/subagents.rs`：容量、身份、独立执行、连续派工、来源结果和运行时收口。父Turn结束/取消不停止子方；应用关闭协作会话则禁止新创建并停止子方。
 - `src/collaboration_input.rs`：有界收件箱、去重和活动通知；公共Agent独占History提交，并在请求实际开始时反馈输入覆盖。协作记录恢复为明确来源，不显示为真人用户输入。
 - `src/subagent_context.rs`：背景过滤；`src/thread_store.rs`和`thread_store/projection.rs`：来源及背景持久化。普通日志schema 1保持，子日志schema 2由旧二进制明确拒绝。新实现可重建背景，但M4前不宣称可恢复整个协作组。
 - `src/model_runtime.rs`：生产模型配置、同仓库只读绑定、共享工具域及`workspace/subagents/`受控存储。普通会话目录不枚举子文件。
-- `src/subagent_tools.rs`：五个父工具、两个子通信工具及应用协作组所有者。`src/main.rs`按实际父Thread切换收口；同Thread换模型保留组及邮箱，切换失败不关闭原组。正常/错误退出均收口；shutdown后拒绝迟到请求。实际模型HTTP、压缩及文件访问仍由原模块负责。
+- `src/subagent_tools.rs`：七个父工具、两个子通信工具及应用协作组所有者。`src/main.rs`按实际父Thread切换收口；同Thread换模型保留组及邮箱，切换失败不关闭原组。正常/错误退出均收口；shutdown后拒绝迟到请求。实际模型HTTP、压缩及文件访问仍由原模块负责。
 
 ## 验证入口与影响面
 
@@ -31,3 +33,5 @@
 M2定向入口：`tests/collaboration_input.rs`验证消息与请求覆盖、收尾和持久边界；`tests/subagent_messaging.rs`验证空闲/忙时输入、接续及失败来源；`tests/coordination_tools.rs`验证协调Future容量隔离与取消。应用测试验证父等待时子方在工具容量1下实际读文件、结果进入父方后续请求、Steer打断wait、子工具权限，以及同父保留/换父关闭。实际TUI分支与既有ModelRuntime切换/回退测试共同支撑接线，不把owner测试冒称完整UI手工验收。
 
 修改创建ACK、工具准入、History投影、存储schema、模型配置或会话生命周期时，须复核上述测试，并保持既有单Agent回归。全量回归批次与技术交付结果见STATUS。
+
+M3验证入口：`tests/subagent_lifecycle.rs`固定中断后立即派工、关闭等待丢弃、重复关闭及遗留工具容量；`src/subagent_tools/lifecycle_tests.rs`通过实际模型工具循环与本地HTTP服务验证中断/追问/关闭、身份限制、历史保留和名额复用。取消关闭等待后协作组锁仍可取得，已接纳关闭继续由运行时收口。

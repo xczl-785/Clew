@@ -144,6 +144,11 @@ struct MessageArguments {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TargetArguments {
+    target: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WaitArguments {
     timeout_ms: Option<i64>,
 }
@@ -172,6 +177,13 @@ fn wait_spec() -> ToolSpec {
         "wait_agent",
         "Wait for activity in your inbox or accepted user input, not for a specific child or all children. Does not cancel children. Messages are supplied to your next model request. Default 30000ms; minimum 10000ms; maximum 3600000ms.",
         json!({"type":"object","properties":{"timeout_ms":{"type":"integer"}},"additionalProperties":false}),
+    ))
+}
+fn control_spec(name: &str, description: &str) -> ToolSpec {
+    coordinated(ToolSpec::new(
+        name,
+        description,
+        json!({"type":"object","properties":{"target":{"type":"string"}},"required":["target"],"additionalProperties":false}),
     ))
 }
 fn source(context: &ToolCallContext<'_>) -> CollaborationSource {
@@ -238,6 +250,8 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         specs.push(message_spec("followup_task", "Deliver additional work to a direct child ID or task_name. Starts an idle child; during execution the requirement is incorporated at a safe boundary. Does not interrupt tools or create a concurrent Turn."));
         specs.push(coordinated(ToolSpec::new("list_agents", "List direct children and lifecycle states. Running is not a progress guarantee; terminal status does not replace reading results.", json!({"type":"object","properties":{},"additionalProperties":false}))));
         specs.push(wait_spec());
+        specs.push(control_spec("interrupt_agent", "Request cancellation of a direct child's current Turn by ID or task_name. Keeps its identity, history and resident slot. Idle is a no-op. The receipt is not proof that cancellation finished; use followup_task to give subsequent work, which runs after the old Turn ends."));
+        specs.push(control_spec("close_agent", "Close a direct child by ID or task_name. Rejects further input, stops its driver and releases its resident slot after cleanup; preserves history. Returns after driver cleanup, not proof remote requests or underlying read-only work stopped. Cancelling this wait does not undo an accepted close. Create a new child for later collaboration."));
         specs
     }
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
@@ -250,6 +264,8 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             "followup_task",
             "list_agents",
             "wait_agent",
+            "interrupt_agent",
+            "close_agent",
         ]
         .contains(&name)
         {
@@ -289,6 +305,58 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             );
         }
         let session = self.session.clone();
+        if name == "interrupt_agent" || name == "close_agent" {
+            let Ok(args) = serde_json::from_str::<TargetArguments>(arguments) else {
+                return ready(failed("InvalidArguments"));
+            };
+            if args.target.trim().is_empty() {
+                return ready(failed("InvalidArguments"));
+            }
+            let interrupt = name == "interrupt_agent";
+            return Box::pin(async move {
+                let children = tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return failed("ToolCancelled"),
+                    children = session.children.lock() => children,
+                };
+                if session.closed.load(Ordering::SeqCst) {
+                    return failed("SubagentSessionClosed");
+                }
+                let Some(child) = children
+                    .list()
+                    .into_iter()
+                    .find(|child| child.thread_id == args.target || child.name == args.target)
+                else {
+                    return failed("UnknownSubagent");
+                };
+                if interrupt {
+                    return match children.interrupt(&child.thread_id) {
+                        Ok(receipt) => ToolResult::success(
+                            json!({
+                                "agent_id":child.thread_id,
+                                "previous_state":format!("{:?}",receipt.previous_state),
+                                "interrupt_requested":receipt.interrupted,
+                            })
+                            .to_string(),
+                        ),
+                        Err(error) => failed(&format!("{error:?}")),
+                    };
+                }
+                let Some(receipt) = children.request_close(&child.thread_id) else {
+                    return failed("UnknownSubagent");
+                };
+                drop(children);
+                // Runtime retains the join even if this coordination future is dropped.
+                // Other children remain reachable while this child drains.
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => return failed("ToolCancelled"),
+                    _ = receipt.wait() => {},
+                }
+                session.children.lock().await.finish_close(&child.thread_id);
+                ToolResult::success(json!({"agent_id":child.thread_id,"closed":true}).to_string())
+            });
+        }
         if name == "list_agents" {
             if serde_json::from_str::<EmptyArguments>(arguments).is_err() {
                 return ready(failed("InvalidArguments"));
@@ -469,6 +537,9 @@ impl ToolExecutor for ChildTools {
 mod support;
 
 #[cfg(test)]
+mod lifecycle_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use codebase_agent::{
@@ -477,14 +548,14 @@ mod tests {
     };
     use std::time::Duration;
 
-    struct Fixture(std::path::PathBuf);
+    pub(super) struct Fixture(pub(super) std::path::PathBuf);
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let path = std::env::temp_dir().join(crate::new_runtime_id("subagent-tools-test"));
             std::fs::create_dir_all(path.join("repo")).unwrap();
             Self(path)
         }
-        fn setup(
+        pub(super) fn setup(
             &self,
             address: std::net::SocketAddr,
             maximum: usize,
@@ -825,7 +896,7 @@ mod tests {
         owner.retain_parent(runtime.thread_id.as_deref()).await;
         assert!(next.closed.load(Ordering::SeqCst));
     }
-    async fn http_request(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
+    pub(super) async fn http_request(stream: &mut tokio::net::TcpStream) -> serde_json::Value {
         use tokio::io::AsyncReadExt;
         let mut data = Vec::new();
         let mut buffer = [0; 4096];
@@ -849,7 +920,7 @@ mod tests {
             }
         }
     }
-    async fn http_answer(
+    pub(super) async fn http_answer(
         mut stream: tokio::net::TcpStream,
         delta: serde_json::Value,
         finish: &str,
@@ -958,7 +1029,7 @@ mod tests {
         session.shutdown().await;
     }
     #[tokio::test]
-    async fn parent_exposes_the_five_m2_tools() {
+    async fn parent_exposes_the_seven_collaboration_tools() {
         let fixture = Fixture::new();
         let (settings, snapshot, repository, _, session, _) =
             fixture.setup("127.0.0.1:9".parse().unwrap(), 2);
@@ -980,14 +1051,11 @@ mod tests {
             "followup_task",
             "list_agents",
             "wait_agent",
+            "interrupt_agent",
+            "close_agent",
         ] {
             assert!(names.iter().any(|n| n == name), "missing {name}");
         }
-        assert!(
-            !names
-                .iter()
-                .any(|n| n == "interrupt_agent" || n == "close_agent")
-        );
         session.shutdown().await;
     }
 
