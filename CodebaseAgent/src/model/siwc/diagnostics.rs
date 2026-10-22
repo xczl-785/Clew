@@ -174,7 +174,7 @@ pub(super) fn code(value: &str) -> &'static str {
     }
 }
 
-fn event_kind(value: &str) -> &'static str {
+fn event_kind(value: &str) -> &str {
     match value {
         "response.completed" => "response.completed",
         "response.content_part.added" => "response.content_part.added",
@@ -198,8 +198,52 @@ fn event_kind(value: &str) -> &'static str {
         "response.reasoning_summary_text.done" => "response.reasoning_summary_text.done",
         "response.reasoning_text.delta" => "response.reasoning_text.delta",
         "response.reasoning_text.done" => "response.reasoning_text.done",
-        _ => "unknown_event",
+        // Event type is protocol metadata. Retain only bounded identifier syntax,
+        // never arbitrary provider strings, JSON, URLs or control characters.
+        _ if value.len() <= 96
+            && value.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            }) =>
+        {
+            value
+        }
+        _ => "invalid_or_oversized_event_type",
     }
+}
+
+fn event_shape(event: &Value) -> String {
+    // Fixed field names only. Unknown keys and all values stay out of the log.
+    [
+        "response",
+        "response_id",
+        "output_index",
+        "item",
+        "item_id",
+        "delta",
+        "text",
+        "part",
+        "metadata",
+        "error",
+        "sequence_number",
+    ]
+    .iter()
+    .map(|key| {
+        let shape = match event.get(*key) {
+            None => "absent",
+            Some(Value::Null) => "null",
+            Some(Value::Bool(_)) => "bool",
+            Some(Value::Number(_)) => "number",
+            Some(Value::String(_)) => "string",
+            Some(Value::Array(_)) => "array",
+            Some(Value::Object(_)) => "object",
+        };
+        format!("{key}={shape}")
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>, sequence: u64) {
@@ -209,11 +253,16 @@ pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>,
         .and_then(|v| v["type"].as_str())
         .map(event_kind)
         .unwrap_or("missing_or_invalid_event_type");
+    let shape = parsed
+        .as_ref()
+        .map(event_shape)
+        .unwrap_or_else(|| "unparsed".into());
     tracing::warn!(
         event = "temporary_siwc_protocol_failure",
         stage,
         reason = code(diagnostic),
         kind,
+        result = shape.as_str(),
         sequence
     );
 }
@@ -274,6 +323,32 @@ mod tests {
         );
         assert_eq!(code("secret response text"), "unmapped_protocol_diagnostic");
         assert_eq!(event_kind("response.metadata"), "response.metadata");
-        assert_eq!(event_kind("response.secret_payload"), "unknown_event");
+        assert_eq!(event_kind("response.new_event"), "response.new_event");
+        for value in [
+            "",
+            "response..bad",
+            "response.secret\ntext",
+            "https://private",
+            "{\"secret\":1}",
+            &"x".repeat(97),
+        ] {
+            assert_eq!(event_kind(value), "invalid_or_oversized_event_type");
+        }
+    }
+
+    #[test]
+    fn event_shape_preserves_types_without_provider_values_or_unknown_keys() {
+        let shape = event_shape(&serde_json::json!({
+            "response_id":"SECRET", "item":{"text":"SECRET"},
+            "delta":"SECRET", "private_SECRET":"SECRET", "metadata":null,
+            "output_index":123
+        }));
+        assert!(shape.contains("response_id=string"));
+        assert!(shape.contains("item=object"));
+        assert!(shape.contains("metadata=null"));
+        assert!(shape.contains("output_index=number"));
+        assert!(!shape.contains("SECRET"));
+        assert!(!shape.contains("123"));
+        assert!(shape.len() <= 256);
     }
 }
