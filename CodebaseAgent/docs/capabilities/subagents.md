@@ -16,7 +16,7 @@
 
 重新打开父会话后，`list_agents`只读发现同仓库、同父Thread的历史子方：未加载有效身份显示`Unloaded`、`loaded: false`，不占容量。`followup_task`重新准入后恢复同Thread与新Session，提交本次要求；不会重放旧工作或未消费邮箱。普通消息对未加载子方报`SubagentUnloaded`，中断不加载；关闭可以直接持久关闭未加载身份。永久关闭不再列出，后续派工报`SubagentClosed`。名称歧义时须改用子Thread ID。
 
-恢复保留创建时的profile、service、model、protocol与reasoning，从当前账号配置取得接入与凭据。配置缺失或身份改变明确失败，不回退到父模型。M1至M3子日志缺少持久关闭事实，显示`Unavailable`及`LegacyLifecycleUnknown`；历史仍可读，但不能作为可恢复身份。已知子方的损坏历史或元数据也不可恢复。这里只描述源码能力，日常安装是否包含M4以STATUS为准。
+恢复保留创建时的profile、service、model、protocol与实际生效的reasoning，从当前账号配置取得接入与凭据。配置缺失或service/model/protocol改变明确失败，不回退到父模型。保存的reasoning按当前服务规则重新校验后装配；基础profile的service_default或后来界面偏好不覆盖子方冻结设置，也不因它们与保存值不同而误报模型变化。M1至M3子日志缺少持久关闭事实，显示`Unavailable`及`LegacyLifecycleUnknown`；历史仍可读，但不能作为可恢复身份。已知子方的损坏历史或元数据也不可恢复。这里只描述源码能力，日常安装是否包含M4以STATUS为准。
 
 ## 责任和兼容
 
@@ -42,3 +42,5 @@ M2定向入口：`tests/collaboration_input.rs`验证消息与请求覆盖、收
 M3验证入口：`tests/subagent_lifecycle.rs`固定中断后立即派工、关闭等待丢弃、重复关闭及遗留工具容量；`src/subagent_tools/lifecycle_tests.rs`通过实际模型工具循环与本地HTTP服务验证中断/追问/关闭、身份限制、历史保留和名额复用。取消关闭等待后协作组锁仍可取得，已接纳关闭继续由运行时收口。
 
 M4验证入口：`tests/subagent_catalog.rs`覆盖发现、父归属、坏记录、占用关闭和legacy；`tests/subagent_restoration.rs`覆盖空闲恢复、容量、无自动执行与新来源。`model_runtime`测试固定模型身份与恢复边界，并以未闭合Turn及未配对Call证明发现不写入、显式修复一次、真实输出保留。`src/subagent_tools/recovery_tests.rs`用本地HTTP验证重开→发现→同历史跟进→关闭不复活，以及满额和模型身份变化拒绝且不调用模型。
+
+其中`recovery_preserves_effective_reasoning_instead_of_profile_default`固定基础profile为service_default、创建快照为显式推理档位，验证恢复后的真实请求仍用保存档位、保留历史且使用新Session；旧实现会返回SubagentModelChanged。另验证不受当前服务支持的保存档位不能绕过配置校验。

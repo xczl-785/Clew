@@ -101,8 +101,19 @@ impl SubagentSession {
         let saved = entry
             .model
             .ok_or_else(|| failed("InvalidSubagentHistory"))?;
-        let model = settings
+        let configured = settings
             .resolve_model(Some(&saved.profile_name))
+            .map_err(|_| failed("SubagentModelUnavailable"))?;
+        if configured.service_id != saved.service_id
+            || configured.model != saved.model
+            || configured.access_settings().1 != saved.protocol
+        {
+            return Err(failed("SubagentModelChanged"));
+        }
+        // The child's effective policy may have come from a UI preference rather
+        // than the base profile. Restore that frozen policy, never today's parent/default.
+        let model = settings
+            .resolve_model_with_reasoning(&saved.profile_name, &saved.reasoning)
             .map(|model| model.with_accounts_root(accounts_root))
             .and_then(ModelSnapshot::prepare)
             .map_err(|_| failed("SubagentModelUnavailable"))?;

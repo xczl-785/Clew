@@ -51,7 +51,7 @@ close_agent成功表示子方驱动已收口、驻留名额已释放，不能再
 
 第一次列表应显示Unloaded、loaded为false；只有显式followup才重新占用容量并执行。新要求沿用子历史，Thread不变、Session更新。可在跟进前验证send_message返回SubagentUnloaded、中断返回未请求而不加载。关闭子方后再切换回来，该ID不再列出，对其派工应返回SubagentClosed。未加载子方也可直接关闭。
 
-恢复需要创建时的模型profile及同一模型身份；原配置缺失或身份改变会明确失败。满额恢复不排队、不调用模型。M1至M3创建的子历史缺少可信关闭事实，显示Unavailable/LegacyLifecycleUnknown，不能作为M4恢复样本，须在M4版本重新创建。
+恢复需要创建时的模型profile及同一服务、模型和协议；原配置缺失或这些身份改变会明确失败。子方沿用创建时实际生效的思考档位，不因基础配置为默认、界面选择了medium等档位而拒绝恢复。可先在界面选择思考档位，再创建、切换和恢复，确认能正常继续；已有M4样本可直接复测，无须重建。满额恢复不排队、不调用模型。M1至M3创建的子历史缺少可信关闭事实，显示Unavailable/LegacyLifecycleUnknown，不能作为M4恢复样本，须在M4版本重新创建。
 
 可让CodebaseAgent先阅读本指南和能力说明，逐步报告实际工具调用及观察事实，勿把创建成功、中断已请求或Running状态当作业务完成。源码完成不表示日常程序已替换，先按STATUS确认安装版本。
 

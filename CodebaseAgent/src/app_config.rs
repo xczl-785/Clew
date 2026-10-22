@@ -691,6 +691,25 @@ impl AppConfig {
         })
     }
 
+    /// Revalidate an effective policy against the current service without changing disk config.
+    pub(crate) fn resolve_model_with_reasoning(
+        &self,
+        profile: &str,
+        reasoning: &codebase_agent::ReasoningPolicy,
+    ) -> Result<ResolvedModel, String> {
+        let mut models = self.models.clone();
+        models
+            .profiles
+            .get_mut(profile)
+            .ok_or_else(|| format!("unknown model profile: {profile}"))?
+            .reasoning = reasoning.clone();
+        Self::from_document(&ConfigFile {
+            models,
+            ..ConfigFile::default()
+        })?
+        .resolve_model(Some(profile))
+    }
+
     pub(crate) fn resolve_model(&self, selection: Option<&str>) -> Result<ResolvedModel, String> {
         let selection = selection.or(self.models.default_profile.as_deref());
         if let Some(name) = selection {

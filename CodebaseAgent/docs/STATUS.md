@@ -14,6 +14,8 @@
 
 ## Active
 
+M4试用修复：子方创建快照包含界面生效的reasoning，恢复却与基础profile的service_default直接比较，导致未改配置也返回SubagentModelChanged。恢复现先校验service/model/protocol，再以子方保存的reasoning通过AppConfig公共规则重新验证并装配；不读取当前父方或界面偏好，不改写样本及sidecar。新增真实本地HTTP回归在旧逻辑下确认该错误，修复后验证请求保留原档位、旧历史及新Session，并拒绝服务不支持的档位。协作工具19项、AppConfig 13项通过，fmt/diff检查通过；dev-install已编译替换，用户可重启后对原M4子ID直接followup复测。同期保留已验证的未知Responses事件类型/结构诊断增量。
+
 M4技术交付（2026-10-22）：[两增量计划](SUBAGENT_M4_PLAN.md)完成。新增受父Thread与仓库约束的关系目录和生命周期sidecar，list只读发现Unloaded；followup重新准入容量，以原Thread、新Session与原模型身份显式继续。永久close跨会话生效，shutdown只卸载。旧子日志缺少关闭事实，保留可读但拒绝恢复；模型身份变化、损坏历史及占用明确失败。限定跨模块复核未发现阻塞问题。
 
 M4验证：隔离LOCALAPPDATA运行`cargo test --locked -- --test-threads=1`全部通过；独立`cargo test --locked -p responses-protocol -- --test-threads=1`26项通过，覆盖整个workspace。新增catalog 4项、运行时恢复4项、真实工具循环/本地HTTP恢复3项，以及factory身份和崩溃修复验证；未调用外部模型。`cargo fmt --all`、diff空白检查、`cargo build --locked --bin codebase-agent`通过。没有运行dev-install，日常程序SHA256与开始前一致：`41d758ab334662b6ff8ad9340f6ec434c6e2ebde7a763e9743a6a6498d211c2c`。能力文档与试用指南已同步，用户体验与理解复核尚未完成。
@@ -65,7 +67,9 @@ M1 实施前须明确创建承诺、容量占用和创建失败清理；TUI 的 
 
 历史排除依据：`4b8195e`修复MiMo Chat Completions的role:null增量，通路不同；`a0f71f4`修复SIWC对response.metadata的接纳，当时纯GPT新会话也可触发；两者仍在当前实现中。`8f63990`拥有跨模型历史投影。优先区分Responses流解析与最终接纳失败，再检查第二轮新增原生回复的历史回放，不将本次直接认定为旧role问题或subagent故障。
 
-保留的临时诊断：`src/model/siwc/diagnostics.rs`及siwc/stream接线使用既有tracing日志体系，默认INFO每次实际GPT账号请求记录`temporary_siwc_request_shape`（各类历史条目数量）；指定失败记录WARN `temporary_siwc_protocol_failure`，stage区分request_projection、sse_decode、stream_event、final_admission、stream_finish，reason仅接受静态白名单，kind为已知事件类型或unknown_event，sequence为流事件序号。未知原因记unmapped_protocol_diagnostic，不记录正文、参数、思考或凭据，不逐token/chunk落盘。沿用现有轮转、保留和容量约束，不改变协议或重试行为。
+保留的临时诊断：`src/model/siwc/diagnostics.rs`及siwc/stream接线使用既有tracing日志体系，默认INFO每次实际GPT账号请求记录`temporary_siwc_request_shape`（各类历史条目数量）；指定失败记录WARN `temporary_siwc_protocol_failure`，stage区分request_projection、sse_decode、stream_event、final_admission、stream_finish，reason仅接受静态白名单，sequence为流事件序号。kind保留最长96字节、仅小写字母/数字/下划线及点分隔的事件类型名，非法或超长名称归类；result只记录固定字段的存在性与JSON类型，不记录未知键及字段值。未知原因记unmapped_protocol_diagnostic，不记录正文、参数、思考或凭据，不逐token/chunk落盘。沿用现有轮转、保留和容量约束，不改变协议或重试行为。
+
+后续复现已缩小范围：17:22:29父方Turn 2 / Step 2收到第3个流事件时返回unsupported Responses event；spawn成功，子方此前已完成。旧诊断将事件类型归为unknown_event，未留下具体名称，因此补充上述受限事件名及结构摘要。15项SIWC定向测试通过并已编译安装，等待再次复现；不能据此断言与首次失败同因。
 
 现场接手：先记录复现时间、模型切换顺序、是否为同一父会话及第几条消息；立即读取本机日志目录（Windows默认`%LOCALAPPDATA%/CodebaseAgent/logs`）并按Thread/Session/Turn/attempt关联上述两类诊断及原有错误事件，必要时只读核对Thread历史。默认INFO即可，无须打开DEBUG；若日志过滤或安装版本不同，先确认是否启用这些诊断。不要覆盖现场历史或回显敏感原文；活跃文件读取受锁限制时使用只读方式或待用户正常退出后读取，不强杀程序。日志保留有上限，应及时收集。依据明确分支再制定最小复现；问题定位后删除临时诊断或整理为正式稳定错误类别，本专题目前不算修复完成。
 

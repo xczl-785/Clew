@@ -51,6 +51,119 @@ fn success(result: &ToolResult) -> Value {
     serde_json::from_str(result.content()).unwrap()
 }
 
+#[tokio::test]
+async fn recovery_preserves_effective_reasoning_instead_of_profile_default() {
+    let fixture = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (_, _, repository, catalog, unused, shared) = fixture.setup(address, 1);
+    unused.shutdown().await;
+    let mut document: Value =
+        serde_json::from_str(include_str!("../../config.example.json")).unwrap();
+    document["models"]["services"]["strata"]["base_url"] = json!(format!("http://{address}/v1"));
+    document["models"]["services"]["strata"]["reasoning"] =
+        json!({"dialect":"deepseek", "supported_levels":["high"]});
+    document["models"]["profiles"]["strata"]["reasoning"] = json!({"mode":"service_default"});
+    let settings = AppConfig::parse(&document.to_string()).unwrap();
+    assert!(
+        settings
+            .resolve_model_with_reasoning(
+                "strata",
+                &codebase_agent::ReasoningPolicy::Enabled {
+                    effort: Some("unsupported".into())
+                }
+            )
+            .is_err()
+    );
+    let mut effective = settings.resolve_model(Some("strata")).unwrap();
+    effective.reasoning = codebase_agent::ReasoningPolicy::Enabled {
+        effort: Some("high".into()),
+    };
+    let snapshot = ModelSnapshot::prepare(effective).unwrap();
+    let session = SubagentSession::new(
+        "parent".into(),
+        SessionFactory::new(repository.clone(), settings.clone(), shared.clone(), false),
+        catalog.clone(),
+    );
+    let tools = SubagentTools::new(
+        ToolRegistry::new(repository.clone()),
+        session.clone(),
+        snapshot,
+        settings.clone(),
+        fixture.0.join("accounts"),
+    );
+    let (_, spawned) = call(
+        tools,
+        "spawn_agent",
+        json!({"task_name":"reasoning-reader", "message":"original task", "fork_turns":"none"}),
+    )
+    .await;
+    let id = success(&spawned)["agent_id"].as_str().unwrap().to_owned();
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let request = http_request(&mut stream).await;
+    assert_eq!(request["reasoning_effort"], "high");
+    http_answer(
+        stream,
+        json!({"content":"old finding", "reasoning_content":"analysis"}),
+        "stop",
+    )
+    .await;
+    settle(&session, &id).await;
+    session.shutdown().await;
+    let path = catalog
+        .workspace_dir()
+        .join("subagents")
+        .join(format!("{id}.jsonl"));
+    let before = std::fs::read(&path).unwrap();
+    let old_sessions = sessions(&before);
+
+    // Reopening uses a fresh owner and the unchanged base profile, not the UI override.
+    let restored = SubagentSession::new(
+        "parent".into(),
+        SessionFactory::new(repository.clone(), settings.clone(), shared, false),
+        catalog.clone(),
+    );
+    let parent = ModelSnapshot::prepare(settings.resolve_model(Some("strata")).unwrap()).unwrap();
+    let tools = SubagentTools::new(
+        ToolRegistry::new(repository),
+        restored.clone(),
+        parent,
+        settings,
+        fixture.0.join("accounts"),
+    );
+    let (_, result) = call(
+        tools,
+        "followup_task",
+        json!({"target":id,"message":"continue saved work"}),
+    )
+    .await;
+    success(&result);
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let request = http_request(&mut stream).await;
+    assert_eq!(
+        request["reasoning_effort"], "high",
+        "saved effective policy must reach the wire"
+    );
+    assert!(request["messages"].to_string().contains("old finding"));
+    http_answer(
+        stream,
+        json!({"content":"new finding", "reasoning_content":"analysis"}),
+        "stop",
+    )
+    .await;
+    settle(&restored, &id).await;
+    restored.shutdown().await;
+    assert_eq!(
+        sessions(&std::fs::read(path).unwrap())
+            .difference(&old_sessions)
+            .count(),
+        1
+    );
+}
+
 async fn settle(session: &SubagentSession, id: &str) {
     tokio::time::timeout(Duration::from_secs(10), async {
         session

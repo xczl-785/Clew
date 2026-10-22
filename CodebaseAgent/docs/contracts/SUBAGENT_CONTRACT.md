@@ -59,7 +59,7 @@ M1至M4范围已获用户确认，本文记录目标契约，实现和安装进�
 
 - `list_agents`合并当前驻留与同仓库、同父Thread的历史关系。有效未加载子方显示`Unloaded`及`loaded: false`，不占容量；发现不修复历史、不启动模型、不重投结果。永久关闭身份不列出；已知关系的损坏历史显示`Unavailable`。
 - `followup_task`恢复前重新准入容量，沿用子Thread、创建新Session，再提交本次带父方来源的触发输入，不重放旧工作。`send_message`对未加载子方返回`SubagentUnloaded`；`interrupt_agent`不加载，返回未请求中断；`close_agent`可以直接关闭未加载子方。
-- 创建时保存profile、service、model、protocol及reasoning身份，不保存凭据。恢复从当前配置解析原profile；缺失返回`SubagentModelUnavailable`，身份变化返回`SubagentModelChanged`，不回退到父方模型。
+- 创建时保存profile、service、model、protocol及实际生效的reasoning，不保存凭据。恢复从当前配置解析原profile；缺失返回`SubagentModelUnavailable`，service/model/protocol变化返回`SubagentModelChanged`。reasoning沿用子方保存值，重新按当前服务规则校验；不可用则拒绝，不套用基础profile默认值、后来界面偏好或父方设置，不回退到父方模型。
 - 生命周期sidecar先持久保存永久关闭意图，再停止驻留驱动。持久化失败不得报告关闭成功。关闭未加载子方先取得独占Thread锁；切换父会话与退出只卸载，不写永久关闭。关闭身份后续派工返回`SubagentClosed`。
 - M1至M3日志缺少可信关闭事实，标为`LegacyLifecycleUnknown`，可读历史但不可恢复；M4元数据缺失或损坏也不推定为开放身份。
 - 名称对应多个可发现子方时返回`AmbiguousSubagentUseId`，调用方须使用明确子Thread ID。
