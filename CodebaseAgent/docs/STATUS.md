@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M2 technically complete; user trial pending` |
-| Active | M2三个增量已完成并通过完整回归；五个协作工具已接入普通受管会话，等待用户试用与理解复核 |
-| Recommended action | 按[Subagent试用指南](guides/subagent-testing.md)体验完整协作；M3开始前结合software-architecture制定阶段渐进式计划 |
+| State | `subagent M3 implementation authorized; M2/M3 trial pending` |
+| Active | 用户授权完成M3后与M2一起试用；按M3渐进计划连续推进中断、再次派工与关闭 |
+| Recommended action | 按[M3计划](SUBAGENT_M3_PLAN.md)完成两个增量、复核、回归与日常安装；M4尚未启动 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
 | Open decision | M2场景已确认；仅新证据改变重要边界时局部重开。M3/M4各在开始前结合software-architecture制定阶段计划 |
 
@@ -21,6 +21,8 @@
 独立 `interaction-redesign` 任务保持其本地生命周期，当前不代为关闭，也不修改其目录。文档转址兼容边界见[文档入口](README.md)。
 
 ### Subagent 本轮规划输入
+
+M3增量1（2026-10-22）已完成：驱动关闭与活动Turn取消分离，中断保持身份并可再次派工；关闭回执共享join，取消等待不丢失收口责任，完成后清理驻留容量。创建9、消息6、生命周期4、运行时内部4共23项定向验证通过。采样前中断吞掉后续触发的回归已证明旧条件失败、新条件通过。增量2正在完成七工具接入、集成复核和日常交付。
 
 M2技术交付（2026-10-22）：常驻子方驱动、有界来源邮箱、忙闲消息与触发接续、终结通知、五个父方工具及日常生命周期接线完成。协调等待不占仓库工作线程；同父Thread换模型保留组，切父Thread、新建、删除当前会话与退出收口。专用协作UI仍延期，M3中断/关闭工具与M4协作恢复未提前开放。
 
