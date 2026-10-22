@@ -7,6 +7,7 @@ use crate::siwc_auth::{AuthErrorKind, SiwcConnection};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
+mod diagnostics;
 mod stream;
 
 pub const SIWC_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
@@ -127,7 +128,9 @@ impl Model for SiwcModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
-        let body = request_body(&self.config, &request)?;
+        let body = request_body(&self.config, &request).inspect_err(|error| {
+            diagnostics::failure("request_projection", &error.diagnostic, None, 0);
+        })?;
         let token = self
             .config
             .connection
@@ -208,6 +211,7 @@ async fn send_native(
     scope: ResponsesReplayScope,
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
+    diagnostics::request(&body);
     let mut response = client
         .post(endpoint)
         .bearer_auth(token)
@@ -256,7 +260,9 @@ async fn send_native(
         .await
         .map_err(super::chat_wire::transport_error)?
     {
-        for data in decoder.push(&chunk)? {
+        for data in decoder.push(&chunk).inspect_err(|error| {
+            diagnostics::failure("sse_decode", &error.diagnostic, None, 0);
+        })? {
             let sample = turn.push(&data)?;
             publisher.responses(turn.content_preview());
             publisher.process(turn.process_preview());

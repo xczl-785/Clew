@@ -5,13 +5,19 @@ use serde_json::Value;
 pub(super) struct Stream {
     scope: ResponsesReplayScope,
     session: responses_protocol::Session,
+    sequence: u64,
 }
 impl Stream {
     pub(super) fn new(scope: ResponsesReplayScope) -> Self {
         let session = responses_protocol::Session::new(responses_protocol::Mode::Native);
-        Self { scope, session }
+        Self {
+            scope,
+            session,
+            sequence: 0,
+        }
     }
     pub(super) fn push(&mut self, data: &str) -> Result<Option<ModelSample>, ModelError> {
+        self.sequence += 1;
         if let Ok(event) = serde_json::from_str::<Value>(data)
             && matches!(
                 event["type"].as_str(),
@@ -21,7 +27,17 @@ impl Stream {
         {
             return Err(error);
         }
-        let Some(response) = self.session.push(data).map_err(protocol_error)? else {
+        let Some(response) = self.session.push(data).map_err(|error| {
+            let error = protocol_error(error);
+            super::diagnostics::failure(
+                "stream_event",
+                &error.diagnostic,
+                Some(data),
+                self.sequence,
+            );
+            error
+        })?
+        else {
             return Ok(None);
         };
         let usage = response.get("usage").and_then(|usage| {
@@ -30,7 +46,15 @@ impl Stream {
                 usage["output_tokens"].as_u64().unwrap_or(0),
             ))
         });
-        let reply = super::super::accept_responses_reply(self.scope.clone(), response)?;
+        let reply = super::super::accept_responses_reply(self.scope.clone(), response)
+            .inspect_err(|error| {
+                super::diagnostics::failure(
+                    "final_admission",
+                    &error.diagnostic,
+                    Some(data),
+                    self.sequence,
+                );
+            })?;
         Ok(Some(ModelSample::new(reply, usage)))
     }
     pub(super) fn content_preview(&self) -> responses_protocol::ContentPreview {
@@ -40,7 +64,11 @@ impl Stream {
         self.session.process_preview()
     }
     pub(super) fn finish(&self) -> Result<(), ModelError> {
-        self.session.finish().map_err(protocol_error)
+        self.session.finish().map_err(|error| {
+            let error = protocol_error(error);
+            super::diagnostics::failure("stream_finish", &error.diagnostic, None, self.sequence);
+            error
+        })
     }
 }
 fn protocol_error(error: responses_protocol::Error) -> ModelError {

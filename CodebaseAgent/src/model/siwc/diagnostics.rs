@@ -1,0 +1,279 @@
+//! Temporary account Responses diagnostics retained for the deferred reproduction.
+//! Remove or consolidate after the incident is diagnosed; see docs/STATUS.md.
+use serde_json::Value;
+
+pub(super) fn code(value: &str) -> &'static str {
+    match value {
+        "Responses call arguments must be an object" => {
+            "Responses call arguments must be an object"
+        }
+        "Responses event after completed response" => "Responses event after completed response",
+        "Responses event lacks content_index" => "Responses event lacks content_index",
+        "Responses event lacks output_index" => "Responses event lacks output_index",
+        "Responses event lacks summary_index" => "Responses event lacks summary_index",
+        "Responses event lacks type" => "Responses event lacks type",
+        "Responses identity is missing" => "Responses identity is missing",
+        "Responses item is not completed" => "Responses item is not completed",
+        "Responses item must be an object" => "Responses item must be an object",
+        "Responses reply did not complete" => "Responses reply did not complete",
+        "Responses reply identity is missing" => "Responses reply identity is missing",
+        "Responses state and Call batch differ" => "Responses state and Call batch differ",
+        "Responses state and Call identity or arguments differ" => {
+            "Responses state and Call identity or arguments differ"
+        }
+        "Responses state and final text differ" => "Responses state and final text differ",
+        "Responses stream changed response id" => "Responses stream changed response id",
+        "SIWC stream ended without response.completed" => {
+            "SIWC stream ended without response.completed"
+        }
+        "completed arguments are not text" => "completed arguments are not text",
+        "completed native Responses item changed identity" => {
+            "completed native Responses item changed identity"
+        }
+        "completed native Responses reasoning contradicts finalized text" => {
+            "completed native Responses reasoning contradicts finalized text"
+        }
+        "completed native Responses reasoning contradicts streamed prefix" => {
+            "completed native Responses reasoning contradicts streamed prefix"
+        }
+        "completed output changed a streamed or finalized field" => {
+            "completed output changed a streamed or finalized field"
+        }
+        "completed output changed finalized native item" => {
+            "completed output changed finalized native item"
+        }
+        "completed response contains an unfinished output item" => {
+            "completed response contains an unfinished output item"
+        }
+        "completed response contains failure details" => {
+            "completed response contains failure details"
+        }
+        "completed response lacks complete output array" => {
+            "completed response lacks complete output array"
+        }
+        "completed response lacks id" => "completed response lacks id",
+        "completed response lacks output array" => "completed response lacks output array",
+        "completed text contradicts output_text.done" => {
+            "completed text contradicts output_text.done"
+        }
+        "completed text contradicts streamed prefix" => {
+            "completed text contradicts streamed prefix"
+        }
+        "completed text is not text" => "completed text is not text",
+        "completed tool arguments contradict arguments.done" => {
+            "completed tool arguments contradict arguments.done"
+        }
+        "completed tool arguments contradict streamed prefix" => {
+            "completed tool arguments contradict streamed prefix"
+        }
+        "contradictory native Responses summary finalization" => {
+            "contradictory native Responses summary finalization"
+        }
+        "contradictory native Responses text finalization" => {
+            "contradictory native Responses text finalization"
+        }
+        "duplicate Responses call identity" => "duplicate Responses call identity",
+        "duplicate Responses item identity" => "duplicate Responses item identity",
+        "duplicate function arguments done" => "duplicate function arguments done",
+        "duplicate native Responses reasoning finalization" => {
+            "duplicate native Responses reasoning finalization"
+        }
+        "duplicate output text done" => "duplicate output text done",
+        "duplicate output_item.added index" => "duplicate output_item.added index",
+        "duplicate output_item.done index" => "duplicate output_item.done index",
+        "function arguments delta is not text" => "function arguments delta is not text",
+        "invalid Responses content" => "invalid Responses content",
+        "invalid Responses content part" => "invalid Responses content part",
+        "invalid Responses event JSON" => "invalid Responses event JSON",
+        "invalid Responses message role" => "invalid Responses message role",
+        "invalid Responses metadata response identity" => {
+            "invalid Responses metadata response identity"
+        }
+        "invalid encrypted reasoning state" => "invalid encrypted reasoning state",
+        "invalid native Responses finalized reasoning" => {
+            "invalid native Responses finalized reasoning"
+        }
+        "invalid native Responses reasoning delta" => "invalid native Responses reasoning delta",
+        "malformed Responses call arguments" => "malformed Responses call arguments",
+        "missing Responses call arguments" => "missing Responses call arguments",
+        "missing Responses output" => "missing Responses output",
+        "missing Responses reply identity" => "missing Responses reply identity",
+        "missing reasoning summary" => "missing reasoning summary",
+        "model service returned error" => "model service returned error",
+        "model service returned response.failed" => "model service returned response.failed",
+        "model service returned response.incomplete" => {
+            "model service returned response.incomplete"
+        }
+        "native Responses event lacks output item identity" => {
+            "native Responses event lacks output item identity"
+        }
+        "native Responses item was reopened after completion" => {
+            "native Responses item was reopened after completion"
+        }
+        "native Responses stream changed output item identity" => {
+            "native Responses stream changed output item identity"
+        }
+        "native Responses stream contains an unfinished output item" => {
+            "native Responses stream contains an unfinished output item"
+        }
+        "native Responses stream has a missing output index" => {
+            "native Responses stream has a missing output index"
+        }
+        "nested Responses state is not normalized" => "nested Responses state is not normalized",
+        "nested assistant state would discard ordered Responses facts" => {
+            "nested assistant state would discard ordered Responses facts"
+        }
+        "output text delta is not text" => "output text delta is not text",
+        "reasoning signatures cannot be preserved in Responses-Off" => {
+            "reasoning signatures cannot be preserved in Responses-Off"
+        }
+        "reasoning state is unsupported in Responses-Off" => {
+            "reasoning state is unsupported in Responses-Off"
+        }
+        "response has non-completed status" => "response has non-completed status",
+        "streamed output item is missing from completed output" => {
+            "streamed output item is missing from completed output"
+        }
+        "unsupported Responses annotations" => "unsupported Responses annotations",
+        "unsupported Responses content part" => "unsupported Responses content part",
+        "unsupported Responses event" => "unsupported Responses event",
+        "unsupported Responses message phase" => "unsupported Responses message phase",
+        "unsupported Responses output field" => "unsupported Responses output field",
+        "unsupported Responses output item" => "unsupported Responses output item",
+        "unsupported Responses probability metadata" => {
+            "unsupported Responses probability metadata"
+        }
+        "unsupported Responses tool namespace" => "unsupported Responses tool namespace",
+        "unsupported Responses-Off output item" => "unsupported Responses-Off output item",
+        "unsupported native Responses content part" => "unsupported native Responses content part",
+        "unsupported native Responses output item" => "unsupported native Responses output item",
+        "unsupported native Responses summary part" => "unsupported native Responses summary part",
+        "unsupported output item status" => "unsupported output item status",
+        "validated output" => "validated output",
+        "Call batch crossed a History boundary before all Outputs" => {
+            "Call batch crossed a History boundary before all Outputs"
+        }
+        "History has unfinished Calls" => "History has unfinished Calls",
+        "duplicate History Call identity" => "duplicate History Call identity",
+        "duplicate provider identity within Call batch" => {
+            "duplicate provider identity within Call batch"
+        }
+        "empty Call batch" => "empty Call batch",
+        "invalid SDK SSE JSON" => "invalid SDK SSE JSON",
+        "invalid UTF-8 in SSE event" => "invalid UTF-8 in SSE event",
+        "invalid stored tool identity or arguments" => "invalid stored tool identity or arguments",
+        "misplaced or duplicate compaction summary" => "misplaced or duplicate compaction summary",
+        "native state on unsupported History entry" => "native state on unsupported History entry",
+        "stored tool arguments are not JSON" => "stored tool arguments are not JSON",
+        "target request exceeds bounded projection expansion" => {
+            "target request exceeds bounded projection expansion"
+        }
+        "tool Output has no pending Call" => "tool Output has no pending Call",
+        "unsupported native item" => "unsupported native item",
+        _ => "unmapped_protocol_diagnostic",
+    }
+}
+
+fn event_kind(value: &str) -> &'static str {
+    match value {
+        "response.completed" => "response.completed",
+        "response.content_part.added" => "response.content_part.added",
+        "response.content_part.done" => "response.content_part.done",
+        "response.created" => "response.created",
+        "response.failed" => "response.failed",
+        "response.function_call_arguments.delta" => "response.function_call_arguments.delta",
+        "response.function_call_arguments.done" => "response.function_call_arguments.done",
+        "response.in_progress" => "response.in_progress",
+        "response.incomplete" => "response.incomplete",
+        "response.metadata" => "response.metadata",
+        "response.output_item.added" => "response.output_item.added",
+        "response.output_item.done" => "response.output_item.done",
+        "response.output_text.delta" => "response.output_text.delta",
+        "response.output_text.done" => "response.output_text.done",
+        "response.queued" => "response.queued",
+        "response.reasoning" => "response.reasoning",
+        "response.reasoning_summary_part.added" => "response.reasoning_summary_part.added",
+        "response.reasoning_summary_part.done" => "response.reasoning_summary_part.done",
+        "response.reasoning_summary_text.delta" => "response.reasoning_summary_text.delta",
+        "response.reasoning_summary_text.done" => "response.reasoning_summary_text.done",
+        "response.reasoning_text.delta" => "response.reasoning_text.delta",
+        "response.reasoning_text.done" => "response.reasoning_text.done",
+        _ => "unknown_event",
+    }
+}
+
+pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>, sequence: u64) {
+    let parsed = data.and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let kind = parsed
+        .as_ref()
+        .and_then(|v| v["type"].as_str())
+        .map(event_kind)
+        .unwrap_or("missing_or_invalid_event_type");
+    tracing::warn!(
+        event = "temporary_siwc_protocol_failure",
+        stage,
+        reason = code(diagnostic),
+        kind,
+        sequence
+    );
+}
+
+pub(super) fn request(body: &Value) {
+    let mut counts = [0usize; 9];
+    for item in body["input"].as_array().into_iter().flatten() {
+        let index = match item["type"].as_str() {
+            Some("reasoning") => 4,
+            Some("function_call") => 5,
+            Some("function_call_output") => 6,
+            None | Some("message") => match item["role"].as_str() {
+                Some("user") => 0,
+                Some("assistant") => 1,
+                Some("developer") => 2,
+                Some("system") => 3,
+                _ => 7,
+            },
+            _ => 7,
+        };
+        counts[index] += 1;
+        if item.get("id").is_some() {
+            counts[8] += 1;
+        }
+    }
+    let summary = format!(
+        "user={} assistant={} developer={} system={} reasoning={} calls={} outputs={} other={} with_id={}",
+        counts[0],
+        counts[1],
+        counts[2],
+        counts[3],
+        counts[4],
+        counts[5],
+        counts[6],
+        counts[7],
+        counts[8]
+    );
+    tracing::info!(
+        event = "temporary_siwc_request_shape",
+        stage = "send",
+        kind = summary.as_str(),
+        count = body["input"].as_array().map_or(0, Vec::len) as u64
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn diagnostics_only_accept_exact_static_labels() {
+        assert_eq!(
+            code("unsupported Responses event"),
+            "unsupported Responses event"
+        );
+        assert_eq!(
+            code("Responses message role is invalid SECRET"),
+            "unmapped_protocol_diagnostic"
+        );
+        assert_eq!(code("secret response text"), "unmapped_protocol_diagnostic");
+        assert_eq!(event_kind("response.metadata"), "response.metadata");
+        assert_eq!(event_kind("response.secret_payload"), "unknown_event");
+    }
+}

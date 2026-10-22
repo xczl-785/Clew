@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `subagent M4 technically verified; daily installation unchanged` |
-| Active | M4恢复基础与七工具闭环已完成并验证，只编译未安装；用户继续测试已安装M2/M3版本 |
-| Recommended action | 汇总M4交付及用户试用反馈；待用户明确允许替换后安装并按恢复场景验收，不自动替换 |
+| State | `subagent M4 installed; awaiting user trial` |
+| Active | M4恢复基础与七工具闭环已完成并随诊断版本安装，待用户试用；偶发GPT协议错误已延期 |
+| Recommended action | 按[试用指南](guides/subagent-testing.md)测试M4显式恢复与永久关闭；协议错误再次出现时由现场Agent读取诊断定位 |
 | Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
 | Open decision | 沿用显式继续、不重放和关闭不复活；M4计划已形成。旧子日志无关闭事实，保留历史但不自动认作可恢复；仅新证据改变重要边界时局部重开 |
 
@@ -18,7 +18,7 @@ M4技术交付（2026-10-22）：[两增量计划](SUBAGENT_M4_PLAN.md)完成。
 
 M4验证：隔离LOCALAPPDATA运行`cargo test --locked -- --test-threads=1`全部通过；独立`cargo test --locked -p responses-protocol -- --test-threads=1`26项通过，覆盖整个workspace。新增catalog 4项、运行时恢复4项、真实工具循环/本地HTTP恢复3项，以及factory身份和崩溃修复验证；未调用外部模型。`cargo fmt --all`、diff空白检查、`cargo build --locked --bin codebase-agent`通过。没有运行dev-install，日常程序SHA256与开始前一致：`41d758ab334662b6ff8ad9340f6ec434c6e2ebde7a763e9743a6a6498d211c2c`。能力文档与试用指南已同步，用户体验与理解复核尚未完成。
 
-用户试用另报告一次“响应不符合当前协议”：只读日志调查定位为主模型响应解析失败，本轮未产生工具Call；该反馈与M4未安装源码分别追踪，不据此认定subagent运行时故障。
+后续用户授权安装诊断版本：已执行dev-install成功替换日常程序，一并包含M4。SIWC定向14项测试通过，补充白名单后该诊断测试再次通过；fmt与diff检查通过。未复现的GPT协议错误移入下方Deferred，不据此认定subagent运行时故障。用户随后明确授权调试日志随文档提交推送；保留诊断不表示根因已修复。
 
 联合试用发现路径输入被误判为未知命令：已按本地Codex `cb552fb7e` 的`bottom_pane/chat_composer/slash_input.rs::validate_submission`及路径/前导空格测试核对，源码改为首词元命令分类、路径文本放行与前导空格显式文本，并保留本地多行规则。用户随后授权编译替换；隔离LOCALAPPDATA运行`cargo test --bin codebase-agent tui::tests:: -- --test-threads=1`，112通过、2项原有忽略、0失败，包含新增用例与既有命令/别名回归。dev-install已成功构建并替换`C:/Users/Admin/.cargo/bin/codebase-agent.exe`；能力事实与证据已补入[TUI能力文档](capabilities/tui-conversation.md)。本次为TUI定向验证，未重新运行全库回归，真实终端体验待用户验证。
 
@@ -56,6 +56,18 @@ M1技术结果：创建独立子方、初始输入提交ACK、启动容量、non
 M1 实施前须明确创建承诺、容量占用和创建失败清理；TUI 的 Queue/取消重提策略不能直接定义父子协作行为。顺序见 [实践组织](PRACTICE_PLAN.md#实践-0006-的组织)。用户要求以 Codex 已有功能为参照集合，集合外默认不做；每个 M 阶段分别形成渐进式计划，先对齐完整行为，再按可验证结果拆分、连续推进并定期轻量复核。工作节奏采用用户提供的 `C:/Users/Admin/Downloads/工作节奏偏好.md`，不采用此前误给的函数重构指南。Codex 学习仓账本本轮不修改。
 
 ## Deferred
+
+### GPT账号切回后偶发Responses解析失败
+
+2026-10-22用户在切回GPT账号后的第二次消息遇到“响应不符合当前协议”；添加诊断并安装后未再复现。用户决定延期，待再次遇到时由现场Agent调查，不主动调用真实模型重试或猜测放宽协议。
+
+已知证据：15:57:38.452至15:57:50.628，主方Turn 2 / Step 1 / Attempt 1失败，耗时12176ms，`invalid_response / provider_response_parse`；输入为“那你直接查一下当前的subagent是否就可以了呢？”。本轮无工具Call/Output，上一Turn正常；同会话证据指向SIWC / Responses / gpt-6.1-sol。旧日志只记录统一原因，无法确定具体事件或字段；切回操作与第二条消息仅为复现场景，因果关系未确认。
+
+历史排除依据：`4b8195e`修复MiMo Chat Completions的role:null增量，通路不同；`a0f71f4`修复SIWC对response.metadata的接纳，当时纯GPT新会话也可触发；两者仍在当前实现中。`8f63990`拥有跨模型历史投影。优先区分Responses流解析与最终接纳失败，再检查第二轮新增原生回复的历史回放，不将本次直接认定为旧role问题或subagent故障。
+
+保留的临时诊断：`src/model/siwc/diagnostics.rs`及siwc/stream接线使用既有tracing日志体系，默认INFO每次实际GPT账号请求记录`temporary_siwc_request_shape`（各类历史条目数量）；指定失败记录WARN `temporary_siwc_protocol_failure`，stage区分request_projection、sse_decode、stream_event、final_admission、stream_finish，reason仅接受静态白名单，kind为已知事件类型或unknown_event，sequence为流事件序号。未知原因记unmapped_protocol_diagnostic，不记录正文、参数、思考或凭据，不逐token/chunk落盘。沿用现有轮转、保留和容量约束，不改变协议或重试行为。
+
+现场接手：先记录复现时间、模型切换顺序、是否为同一父会话及第几条消息；立即读取本机日志目录（Windows默认`%LOCALAPPDATA%/CodebaseAgent/logs`）并按Thread/Session/Turn/attempt关联上述两类诊断及原有错误事件，必要时只读核对Thread历史。默认INFO即可，无须打开DEBUG；若日志过滤或安装版本不同，先确认是否启用这些诊断。不要覆盖现场历史或回显敏感原文；活跃文件读取受锁限制时使用只读方式或待用户正常退出后读取，不强杀程序。日志保留有上限，应及时收集。依据明确分支再制定最小复现；问题定位后删除临时诊断或整理为正式稳定错误类别，本专题目前不算修复完成。
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 
