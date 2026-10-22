@@ -2,12 +2,14 @@
 
 默认启动即写本地 JSONL 日志，位置由 LocalDataRoot 派生（Windows：`%LOCALAPPDATA%\CodebaseAgent\logs`）。每个进程独立 run_id，20 MiB 或 UTC 跨天轮转；14 天保留、500 MiB 共享预算，只回收已关闭日志。
 
+安装与更新使用[README 的构建并安装主入口](../../README.md#构建并安装日常开发主入口)，以下命令可在任意目录调用。
+
 ```powershell
 # 只读查看日志路径、过滤规则和最近完成运行的健康计数
-cargo run -- logs
+codebase-agent logs
 
 # 仅这次进程提高应用模块详细度；全局前缀放在业务命令之前
-cargo run -- --log-filter 'codebase_agent=info,codebase_agent::agent=debug' --repo D:\Code\Target
+codebase-agent --log-filter 'codebase_agent=info,codebase_agent::agent=debug' --repo D:\Code\Target
 
 # 环境变量同样仅在启动时读取，显式参数优先
 $env:CODEBASE_AGENT_LOG = 'codebase_agent=debug'

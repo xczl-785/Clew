@@ -1,6 +1,6 @@
 # 2026-10-21 架构治理技术交付
 
-生命周期：技术交付快照 / traceback-only；用户体验与理解验收仍由 [STATUS](../STATUS.md) 管理。来源：[健康报告](../architecture/health-analysis.md)和[渐进计划](../architecture/governance-plan.md)。本轮目标是治理维护负担，保持既有外部行为、只读边界、配置与持久格式。
+生命周期：技术交付快照 / traceback-only；用户体验与理解验收仍由 [STATUS](../STATUS.md) 管理。来源：[健康报告](2026-10-21-architecture-health-analysis.md)和[渐进计划](2026-10-21-architecture-governance-plan.md)。本轮目标是治理维护负担，保持既有外部行为、只读边界、配置与持久格式。
 
 ## 实施结果与 Rust 表达
 

@@ -3,8 +3,8 @@
 ## Capability
 
 - **id**: `cli-views`
-- **summary**: 普通受管界面、文件恢复与 Thread/配置/日志维护入口。
-- **entry_points**: `codebase-agent [tui]`、`tui --resume`、`thread create/show/compact`、`config path/restore`、`logs`
+- **summary**: 开发构建安装、普通受管界面、文件恢复与 Thread/配置/日志维护入口。
+- **entry_points**: `scripts/dev-install.ps1` / `.sh`、`codebase-agent [tui]`、`tui --resume`、`thread create/show/compact`、`config path/restore`、`logs`
 
 早期 `ask` 与 `trace` 已退役；不再提供单次无界面执行或 CLI JSONL Trace 投影。Agent、TraceRecord、RunObserver 和持久化能力继续由界面与测试消费，未来无界面入口按实际需求重新设计。
 
@@ -16,11 +16,11 @@
 
 **Evidence**: `src/main.rs::CliArguments::parse`、`run_managed_tui`；`retired_commands_are_rejected_and_tui_is_a_managed_alias`；`tests/cli_views.rs` 的配置、模型选择及退役检查。
 
-### CV-009: Development build installs a standalone executable
+### CV-012: Development build installs a standalone executable
 
 日常构建入口为 `scripts/dev-install.ps1` / `scripts/dev-install.sh`，构建成功后安装到用户级根目录的 `bin`；支持独立安装已有产物及debug/release选择。构建失败不安装旧缓存，替换失败保留原安装程序。安装不迁移应用数据，也不改变启动工作区规则；具体命令与PATH处理以 [README主路径](../../README.md#构建并安装日常开发主入口) 为准。普通Cargo测试/检查不触发安装。
 
-**Evidence**: `scripts/tests/` 的隔离安装回归；`tests/cli_views.rs::startup_workspace_uses_process_directory_or_explicit_relative_override` 使用不同进程目录和相对显式目录验证工作区绑定。实际平台验证范围见 [STATUS](../STATUS.md)。
+**Evidence**: `scripts/dev-install.ps1` / `scripts/dev-install.sh`；`scripts/tests/dev-install.Tests.ps1` / `scripts/tests/dev-install.test.sh` 的隔离安装回归；`tests/cli_views.rs::startup_workspace_uses_process_directory_or_explicit_relative_override` 使用不同进程目录和相对显式目录验证工作区绑定。实际平台验证范围见 [STATUS](../STATUS.md)。
 
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 
@@ -36,4 +36,4 @@
 
 ## Impact Surface
 
-参数与装配变化检查 CV-004/007，Thread 与 checkpoint 检查 CV-007/008。诊断事件、隐私和生命周期仍由 [Agent runtime](agent-runtime.md) 与 [TUI](tui-conversation.md) 承载。原 CV-001/002/003/005/006 的 CLI 输出投影随命令退役，不以测试专用死代码维持旧入口。
+参数与装配变化检查 CV-004/007，Thread 与 checkpoint 检查 CV-007/008，构建安装与跨目录启动检查 CV-012。诊断事件、隐私和生命周期仍由 [Agent runtime](agent-runtime.md) 与 [TUI](tui-conversation.md) 承载。原 CV-001/002/003/005/006 的 CLI 输出投影随命令退役，不以测试专用死代码维持旧入口。

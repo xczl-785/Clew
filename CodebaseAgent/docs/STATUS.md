@@ -6,44 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `development build/install workflow delivered; experience pending` |
-| Active | 2026-10-22 开发构建并安装、独立安装及README主路径已实现；Windows实际安装与跨目录启动检查通过 |
-| Recommended action | 使用README主入口继续开发，用户稍后体验；Unix原生平台验证未做，不启动完整resume设计，不要求理解复核 |
-| Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
-| Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
+| State | `development install/startup accepted; documentation governance completed` |
+| Active | 无活动实现切片；2026-10-22 安装启动体验已确认，docs治理与最近15条提交的能力映射核对已完成 |
+| Recommended action | 正常使用；新专题由用户明确安排，不从历史计划或Deferred自动启动 |
+| Truth sources | [开发交付与体验](archive/2026-10-22-development-workflow-delivery.md)、[能力索引](capabilities/README.md)、[架构总览](architecture/ARCHITECTURE.md) |
+| Open decision | 本轮无产品语义待决项；Subagent M1与resume重设计仍按Deferred条件另行启动 |
 
 ## Active
 
-2026-10-22 用户批准并完成开发构建/安装工作流：`scripts/dev-install.ps1` 与 `.sh` 默认构建debug后安装，支持release、安装根覆盖及SkipBuild独立安装已有产物。脚本根据自身位置找源码，锁定依赖、显式构建宿主target；安装先暂存后替换，构建失败不安装缓存，替换失败保留旧程序。Windows补齐用户/进程PATH，Unix给出配置指令；不迁移配置、凭据或会话，不接入build.rs或普通Cargo检查。README主路径与AGENTS开发构建约定已更新。
+开发安装与启动专题已获用户体验确认。CLI清理、登录隔离、持久故障注入及架构治理均已技术交付，证据分别见[近期交付](archive/2026-10-22-development-workflow-delivery.md)、[登录验证](archive/2026-10-22-login-test-isolation.md)、[持久化验证](archive/2026-10-22-persistence-fault-injection.md)与[架构治理](archive/2026-10-21-architecture-governance-delivery.md)。最新完整Rust回归基线为CLI清理后的728通过、10忽略；安装交付另有13项CLI集成与脚本检查，不把不同批次结果相加。
 
-验证：Windows真实首次构建安装（从工程外调用）、重复构建更新及独立安装通过，安装产物hash匹配且PATH解析正确；安装后的程序在两个带空格目录完成四组默认/tui/相对repo覆盖检查，均在预期工作区边界停止且未写入工作区。新增同场景Rust进程回归，CLI集成13项通过；定向Clippy、fmt与diff检查通过。PowerShell 5.1及当前PowerShell隔离脚本检查覆盖首次/重复/release/SkipBuild、构建失败、缺产物、目标锁定、暂存清理、宿主target、cwd与PATH隔离；Git Bash语法及模拟编译安装回归通过。未做Linux/macOS原生构建或真实Provider/TUI体验，不将模拟结果扩大为平台支持保证。本轮未重跑整个Rust回归，上一轮728通过、10忽略仍是完整回归基线，忽略项未处理。
+本轮文档治理完成了当前职责与历史归位、过时入口修正、能力证据补齐和本地引用检查；不改变产品功能。安装启动的体验确认不自动扩展为早期结构治理全部交互、真实Provider、长会话压缩或Linux/macOS原生验证；有关问题以后按实际体验反馈定位，本轮不要求机制理解复核。10项既有忽略测试暂不处理；必要验证后直接提交推送的既有授权继续有效。
 
-2026-10-22 用户批准清理早期入口：移除 `ask/trace` 命令及专属输出投影；普通 `tui` 与无子命令启动共用受管界面，`--repo` 优先，否则使用启动时当前目录。保留 `tui --resume <file>` 的文件恢复、保存仓库绑定、新Session及非受管交互语义；保留底层Agent、Trace、持久化以及 `thread/config/logs`。明确退役的旧命令会报错，不能称为所有旧命令兼容。
+独立 `interaction-redesign` 任务保持其本地生命周期，当前不代为关闭，也不修改其目录。文档转址兼容边界见[文档入口](README.md)。
 
-验证：新增退役检查先红后绿；CLI/日志17项进程检查通过，完整 `cargo test --workspace` 728通过、0失败、10既有忽略。删除5项仅验证退役输出投影的测试，新增4项退役/别名/恢复路径检查（净减1），配置、模型、安全路径及日志检查迁到保留入口；调度字段改为直接检查Agent事件。严格workspace/all-targets Clippy与格式检查通过。未调用真实Provider、未做真实终端体验；用户稍后体验即可，不设理解门禁。当时开发安装脚本尚未实施，后续交付见本节开头；不自动启动完整resume设计。
+## Deferred
 
-2026-10-22 用户明确本任务属于结构优化与可靠性收尾，不作为Harness机制学习实践：最终只做体验验收，不要求理解复核；10项既有忽略测试暂不处理。会话弹窗鼠标分支的Clippy警告已按等价match guard写法修复，严格 `cargo clippy --workspace --all-targets -- -D warnings`、格式检查通过；15项会话相关定向测试通过，包括鼠标选择可见行。本次小修未重复完整回归，729项结果属于此前持久化交付基线。
-
-2026-10-22 持久化故障注入已交付：6个新增测试覆盖真实缓冲文件的部分写入、flush、sync失败，以及21种Agent提交阶段组合。修复失败writer销毁补写、失败后继续追加及序列化I/O错误误分类；保持既有fail-stop和恢复契约。最新默认并行完整回归729通过、0失败、10既有忽略；另修复回归暴露的模型管理测试临时目录重名。当时格式与库Clippy通过；随后完整Clippy警告已修复，见上方收尾记录。详细证据、恢复语义及测试限制见[持久化故障交付](archive/2026-10-22-persistence-fault-injection.md)。
-
-2026-10-22 较早完成登录测试端口隔离：测试使用独立临时监听，生产仍优先1455；18项认证测试以8线程固定重复10轮通过，当时完整并行回归723通过。当时严格workspace/all-targets Clippy曾被会话弹窗的 `collapsible_match` 阻断，现已修复。详见[登录测试交付记录](archive/2026-10-22-login-test-isolation.md)。以下10月21日暂停安排只保留来源，两项接续工作现均已完成。
-
-用户于 2026-10-21 授权依据[架构健康报告](architecture/health-analysis.md)制定[渐进计划](architecture/governance-plan.md)并实施，过程中自行轻量复核，仅在全部修改后集中验收。四阶段已实现：TUI 交付/导航状态及会话弹窗归属、模型资料单向依赖、Agent 私有上下文/采样阶段、集成与静态检查收尾。既有可观察行为、配置/缓存和持久格式保持兼容；不启动 Subagent 产品功能或独立 interaction-redesign。
-
-10月21日交付基线：串行回归721通过，具体检查、分项提交和集中验收入口见[架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)。后续源码验证以上方10月22日记录为准。真实Provider和实际终端体验本轮未测；按用户最新要求，本轮仅待体验确认，不设机制理解门禁。
-
-既有 M0.5 原交付已获体验和理解确认；后续合并重提和本轮结构治理不据此扩大验收结论。新完整回归补齐了此前 F7、队列布局和光标相关测试未运行的技术证据，但不替代用户实际终端验收。原记录见[Steer 交付](archive/2026-10-21-steer-delivery-and-experience.md)及[补充对照](archive/2026-10-21-steer-codex-comparison.md)。
-
-用户于2026-10-21将两项可靠性工作留到2026-10-22，现均已完成；最终体验验收仍待用户进行，不要求理解复核。必要验证后直接提交推送的授权继续有效。独立interaction-redesign的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
-
-### 次日接续：2026-10-22
-
-以下两项已于2026-10-22完成，不再作为待办；未创建自动执行或提醒任务。
-
-1. **并行登录测试端口竞争及验证：2026-10-22已完成**。已采用测试域临时端口隔离，补充取消后无关监听存活及占用回退验证，并完成默认并行完整回归；生产登录策略保持不变。证据与限制见本节开头及[交付记录](archive/2026-10-22-login-test-isolation.md)。
-2. **持久化中途失败注入及验证：2026-10-22已完成**。write/flush/sync故障、回执/History提交边界、Session fail-stop、后续拒绝及恢复证据已补齐，并修正暴露的writer边界问题。未引入后台写入、自动重试或存储迁移，详见[交付记录](archive/2026-10-22-persistence-fault-injection.md)。
-
-两项均已完成定向验证和变更后的默认并行完整回归；实际终端体验仍待用户确认；真实Provider专项与10项忽略测试暂不安排，不要求用户理解验收。
+以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 
 ### Subagent 后续会话保留输入
 
@@ -55,10 +34,6 @@
 - Agent 状态只观察生命周期；业务进展通过对话确认，Running 不表示某条消息已处理。
 
 后续会话若启动 M1，仍须明确创建承诺、容量占用和创建失败清理；TUI 的 Queue/取消重提策略不能直接定义父子协作行为。顺序见 [实践组织](PRACTICE_PLAN.md#实践-0006-的组织)，当前不实施。
-
-## Deferred
-
-以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 
 ### `--resume` 功能再设计和整理（Deferred）
 
@@ -170,6 +145,8 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 | 范围 | 结论与来源 |
 | --- | --- |
+| 开发构建安装与启动目录 | `1b0e753` 已交付，用户反馈“我试过了，可以了”，本专题体验通过；CLI退役、脚本与路径证据见[近期交付](archive/2026-10-22-development-workflow-delivery.md)，不扩大为其他专题或平台验收 |
+| 2026-10-22 登录隔离、持久故障与CLI清理 | 已技术交付；验证边界见[登录](archive/2026-10-22-login-test-isolation.md)、[持久化](archive/2026-10-22-persistence-fault-injection.md)及[CLI交付](archive/2026-10-22-development-workflow-delivery.md)，10项忽略测试仍按用户要求不处理 |
 | M0.5 Queue/Steer 与过程展示 | 原交付体验和理解已确认；后续合并重提 `8f238dc` 技术交付、26 项定向测试通过，用户自行试用不作为本轮门禁。见[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)与[补充对照](archive/2026-10-21-steer-codex-comparison.md)；未扩大测试或体验验收范围 |
 | 模型续接、SIWC兼容及会话体验 | 已完成并获用户反馈验收；包含Ctrl+R手动重命名。提交与验证边界见[近期收束记录](archive/2026-10-16-conversation-and-model-closure.md)，不将手动验收扩大为全部新增测试已运行 |
 | 模型接入及资料增强 | 已完成阶段的证据见[接入验收](archive/2026-10-10-model-access-closure.md)及[近期收束记录](archive/2026-10-16-conversation-and-model-closure.md) |

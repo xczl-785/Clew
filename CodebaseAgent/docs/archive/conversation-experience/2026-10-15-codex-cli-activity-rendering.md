@@ -91,13 +91,13 @@ Draw 来自 frame requester；可见运行态动画会安排下一帧，流文�
 
 命令开始建立 ExecCall，保存 call_id、解析后的命令、开始时钟和 source；输出 delta 按 call_id 追加预览；完成事件以最终 aggregated_output 替换实时预览并记录 exit_code、duration。完成匹配失败不能悄悄附着到无关活动。ChatWidget 维护活动尾部，flush 时通过 InsertHistoryCell 交给 App 保留。[tui/src/chatwidget/command_lifecycle.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/chatwidget/command_lifecycle.rs)、[tui/src/exec_cell/model.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/model.rs)
 
-Owned 下提交历史只是将 Arc<dyn HistoryCell> 放进 transcript_cells 并请求刷新，**不把每个已完成活动不可逆地写进原生 scrollback**。这正是随后能对过去活动展开/收起的基础。[tui/src/app/history_ui.rs:25](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/app/history_ui.rs#L25)
+Owned 下提交历史只是将 `Arc<dyn HistoryCell>` 放进 transcript_cells 并请求刷新，**不把每个已完成活动不可逆地写进原生 scrollback**。这正是随后能对过去活动展开/收起的基础。[tui/src/app/history_ui.rs:25](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/app/history_ui.rs#L25)
 
 普通命令 compact 显示标题和最多 3 行输出尾部；运行中使用活动指示，成功为绿色圆点，失败为红色圆点并显示 Failed (exit N)。有隐藏输出或命令详情时提供展开入口，短到没有隐藏详情的命令不必出现按钮。UserShell 保持其不同的较长预览规则。[tui/src/exec_cell/compact.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/compact.rs)、[tui/src/history_cell/activity_preview.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/history_cell/activity_preview.rs)、[tui/src/exec_cell/render.rs:222](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/render.rs#L222)
 
 ### A5.2 哪些内容组成一组
 
-新版 ExecCell 内部为 ActivityGroup<ExecCall>，其 calls 顺序固定；details 保存“出现在第几个调用之后”的详情，便于在展开时恢复正确时序。探索型 read/list/search 相邻时可合并；普通任意成功命令不再沿用本地的通用 Ran N commands 合并规则。探索组即使一个调用失败，也可继续接纳后续相邻探索；精简标题追加红色失败数。[tui/src/exec_cell/model.rs:82](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/model.rs#L82)、[tui/src/exec_cell/render.rs:237](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/render.rs#L237)、[tui/src/history_cell/activity_group.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/history_cell/activity_group.rs)
+新版 ExecCell 内部为 `ActivityGroup<ExecCall>`，其 calls 顺序固定；details 保存“出现在第几个调用之后”的详情，便于在展开时恢复正确时序。探索型 read/list/search 相邻时可合并；普通任意成功命令不再沿用本地的通用 Ran N commands 合并规则。探索组即使一个调用失败，也可继续接纳后续相邻探索；精简标题追加红色失败数。[tui/src/exec_cell/model.rs:82](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/model.rs#L82)、[tui/src/exec_cell/render.rs:237](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/exec_cell/render.rs#L237)、[tui/src/history_cell/activity_group.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/history_cell/activity_group.rs)
 
 隐藏 ReasoningSummaryCell 和 UnifiedExecInteractionCell 可进入兼容的探索/电脑活动组；可见的普通回答、其他不兼容活动不能随意吞进组。详情保留原位置，prepend 较早历史时同步平移位置，不重建正在运行的时钟或丢失输入。[tui/src/chatwidget/activity_groups.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/chatwidget/activity_groups.rs)、[tui/src/history_cell/activity_details.rs](https://github.com/openai/codex/blob/bb64b894fd67158be0f874872e6d7bfe717e7368/codex-rs/tui/src/history_cell/activity_details.rs)
 
@@ -269,7 +269,7 @@ flowchart TD
 
 主视图由两部分协作：
 
-1. 已提交历史：App.transcript_cells 保存 Arc<dyn HistoryCell>，同时把该单元的主视图行写入终端原生 scrollback。
+1. 已提交历史：App.transcript_cells 保存 `Arc<dyn HistoryCell>`，同时把该单元的主视图行写入终端原生 scrollback。
 2. 当前可变区域：ChatWidget.transcript.active_cell 保存尚可变化的单元；加上活动 hook、部分待插入提示、BottomPane 组成当前动态视口。
 
 工具成功后仍可暂留 active_cell，即使它已经没有运行中的调用。这样下一次兼容调用可以并入同一组，并把这一块重新画成摘要。flush_active_cell 才通过 AppEvent::InsertHistoryCell 将它提交给 App。这里的“active”是可变显示槽，并不等于一定有任务在执行。

@@ -18,7 +18,7 @@
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
-**Evidence**: `src/app_config.rs` — `ServiceBackend`, `resolve_model`, `validate_auth`, `sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
+**Evidence**: `src/model_management.rs` — `apply_debug_model`；`src/app_config.rs` — `ServiceBackend`, `resolve_model`, `validate_auth`, `sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
 
 
 ### MS-003: 托管TUI空闲切换模型
@@ -41,7 +41,7 @@
 
 F4与模型命令进入同一工作选择器，Provider配置与选择分离，不通过F2/F3互相跳转或打开旧向导；当前选择与文件默认分离，共享服务密钥也纳入影响确认。Provider表单版本冲突保留草稿，明确重载可重放修改字段并采用最新未改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入独立文件修复子页，未知内容不允许盲覆盖，返回保持Provider草稿。首次提问缺凭据保留未发送草稿且不创建Thread。旧高级表单、裸管理列表和专属命令退役，文件中的高级设置继续有效。
 
-**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`、`provider_save_updates_custom_target_and_preserves_other_profiles`、`provider_target_and_failed_secret_save_leave_all_configuration_untouched`；`src/tui/provider_configuration.rs::tests` — `explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`、`sdk_form_has_only_masked_key_and_retains_legacy_service_fields`；`src/tui/model_management.rs::tests` — `overlay_shortcuts_and_provider_esc_do_not_cross_into_selection`、`file_repair_returns_to_the_same_draft_and_exit_checks_unsaved_input`、`file_repair_confirmation_and_mouse_preserve_parent_and_cancel_before_return`；`src/tui/config_files.rs::tests` — 恢复/新建确认及取消；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — managed修复生命周期与普通无默认拒绝。
+**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`、`provider_save_updates_custom_target_and_preserves_other_profiles`、`provider_target_and_failed_secret_save_leave_all_configuration_untouched`；`src/tui/provider_configuration.rs::tests` — `explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`、`sdk_form_has_only_masked_key_and_retains_legacy_service_fields`；`src/tui/model_management.rs::tests` — `overlay_shortcuts_and_provider_esc_do_not_cross_into_selection`、`file_repair_returns_to_the_same_draft_and_exit_checks_unsaved_input`、`file_repair_confirmation_and_mouse_preserve_parent_and_cancel_before_return`；`src/tui/config_files.rs::tests` — 恢复/新建确认及取消；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — 受管配置修复生命周期与文件恢复入口无默认拒绝。
 
 
 模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
@@ -92,7 +92,7 @@ SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agen
 
 SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按已知限制收窄；资料不足采用262144/8192客户端兜底。Custom的256k/4k不套SDK，服务最大输出不直接当请求默认。输出预留与压缩阈值保持合法；已有profile始终保护，包括恰等于默认的用户值。选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
 
-**Evidence**: `model_metadata::tests` — 精确资料、覆盖端点、音频字段证据、真实旧sidecar兼容；`model_catalog::tests::catalog_display_name_does_not_replace_execution_id`；`model_management::tests::mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration`、`modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running`、`sdk_initial_budgets_use_limits_without_overwriting_existing_defaults`、`sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`；`model_budget::tests` — 实际字段优先、精确容量、未知/较小/不可能容量；`tui::model_selector::tests::capacity_notice_distinguishes_sources_and_never_overrides_errors` — 来源、错误优先级和窄窗口。
+**Evidence**: `src/model_facts.rs` — 共同目录、字段问题与三态资料定义，旧模块路径通过re-export保持兼容；`model_metadata::tests` — 精确资料、覆盖端点、音频字段证据、真实旧sidecar兼容；`model_catalog::tests::catalog_display_name_does_not_replace_execution_id`；`model_management::tests::mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration`、`modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running`、`sdk_initial_budgets_use_limits_without_overwriting_existing_defaults`、`sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`；`model_budget::tests` — 实际字段优先、精确容量、未知/较小/不可能容量；`tui::model_selector::tests::capacity_notice_distinguishes_sources_and_never_overrides_errors` — 来源、错误优先级和窄窗口。
 
 
 ### MS-012: SDK资料显式刷新与成功时间
@@ -119,6 +119,8 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 **Evidence**: `src/siwc_auth.rs` — `SiwcConnection::begin_login`、`access_token`、`disconnect`；`src/siwc_auth/oidc.rs` — `verify`；`src/siwc_auth/tests.rs` — `siwc_cancelled_lease_wait_keeps_completed_rotation_and_serializes_other_connection`、账号签名/身份/权限与真实loopback/DPAPI场景；`src/model/siwc/tests.rs` — `actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire`、`actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_retry`、`actual_http_token_threshold_summarizes_and_capacity_rejects_before_network`；`src/app_config.rs::tests::siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api`；`src/model_catalog.rs::tests::siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort`；`src/tui/siwc_configuration.rs::tests` — 未验证编号隐藏、缺邮箱身份标签及登录动作；`src/siwc_auth/tests.rs` — discovery403和初次取消不产生可选账号、断开注册保留；manager/controller/selector账号回归；`tests/cli_views.rs::siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxiliary_files`覆盖普通界面及文件恢复入口的零辅助写入。
 
+
+登录隔离证据：`src/siwc_auth/login.rs::tests::siwc_callback_binding_allocates_independent_loopback_listeners`、`siwc_callback_binding_falls_back_without_closing_occupied_listener`，及 `src/siwc_auth/tests.rs::siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate`。测试域使用独立临时端口，生产仍优先 1455、占用时回退；此变更不扩大认证或平台支持。既有并行重复验证范围见[登录测试交付](../archive/2026-10-22-login-test-isolation.md)，本次未重跑。
 
 ## Impact Surface
 

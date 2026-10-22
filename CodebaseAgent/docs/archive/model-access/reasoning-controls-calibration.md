@@ -41,7 +41,7 @@
 
 锁定genai 0.6.5的ChatOptions提供reasoning_effort、extra_body、推理捕获选项；ReasoningEffort同时表达关键词和Budget。ChatMessage.with_reasoning_content及签名相关构造支持回传。已核对本机SDK源码，不能把这些方法的存在当成每个厂商都支持。
 
-[SDK模型列表API](https://docs.rs/genai/0.6.5/genai/struct.Client.html#method.all_model_names)返回Vec<String>，没有保留丰富能力对象；因此不能靠调用该方法获取DeepSeek档位。需要显式读取并校验元数据，或使用有来源与版本的能力定义。
+[SDK模型列表API](https://docs.rs/genai/0.6.5/genai/struct.Client.html#method.all_model_names)返回`Vec<String>`，没有保留丰富能力对象；因此不能靠调用该方法获取DeepSeek档位。需要显式读取并校验元数据，或使用有来源与版本的能力定义。
 
 工程当前SdkModelConfig只允许关闭思考，complete_turn拒绝推理状态；自定义亦未完成无损推理续接。SDK自身能处理字段不代表应用History和Thread能保存。此处是实际前置缺口，不是表单开关缺失。
 

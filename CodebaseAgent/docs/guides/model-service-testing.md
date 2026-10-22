@@ -6,7 +6,7 @@
 
 “清理”分为三件独立的事：
 
-1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧exe后才能更新默认debug程序。
+1. 结束本轮回答或按Esc取消，等界面回到空闲；Ctrl+Q退出旧程序。关闭旧程序后再通过[README 的构建并安装主入口](../../README.md#构建并安装日常开发主入口)更新本机版本。
 2. 用`/new`新建空白会话，保留以前历史。要删除人工测试会话，先切离该会话，再在`/sessions`选择明确的测试条目，按既有二次确认删除；不批量清空真实会话目录。
 3. 要释放Strata模型缓存，使用Strata目录中的停止脚本，随后按需要重新启动。无需删除模型、分词器、GGUF或运行文件。关闭CodebaseAgent不会停止Strata服务。
 
@@ -14,7 +14,7 @@
 
 ## 界面接入任意兼容服务
 
-1. 运行`cargo cba tests\fixtures\repositories\rust-sample`。已有模型时F4进入选择器，输入搜索，Enter选择模型，再选择思考模式/实际档位，Enter直接回原对话；Esc逐级返回保持旧选择。成功使用的每模型思考偏好跨重启恢复，不改启动默认或profile文件策略；取消或失败不更新记忆。
+1. 在工程目录运行`codebase-agent --repo tests\fixtures\repositories\rust-sample`（其他目录使用 fixture 的绝对路径）。已有模型时F4进入选择器，输入搜索，Enter选择模型，再选择思考模式/实际档位，Enter直接回原对话；Esc逐级返回保持旧选择。成功使用的每模型思考偏好跨重启恢复，不改启动默认或profile文件策略；取消或失败不更新记忆。
 2. `/configure`独立打开SDK/Custom分类的Provider列表，直接输入搜索、方向键或鼠标选择；已配置项末尾显示绿色勾选。SDK进入只有API key的弹窗，Enter/Ctrl+S保存成功直接回原对话，MiMo API与Token Plan密钥分别保存。新SDK在后台获取真实目录并补齐缺失模型；失败时到`/models`按F5明确重试，保存本身不切换工作模型。
 3. Custom分类的`custom`新增入口填写接入名称、API根地址、可选API key和远端模型ID；协议默认Chat，按服务支持明确选择Responses。上下文与最大输出框为空时灰色提示`默认256k`/`默认4k`，采用262144/4096 tokens；填写纯数字覆盖，拒绝带单位或符号的粘贴。编辑已有接入显示原数字；多个profile先选择明确编辑目标，其他profile与高级字段保留。默认预算不证明服务实际窗口，真实服务窗口仍须相符。
 4. Custom表单Tab选择“测试连接”，Enter或鼠标点击测试当前未保存草稿。测试最长45秒，可取消；失败保留输入，编辑草稿使旧结果失效，不落盘新key、不保存配置、不读目标仓库或写研究Thread。单次问答探针不证明工具支持或满窗口质量。选择“保存”成功后直接回原对话，随后另用F4选择模型；保存、测试和使用彼此独立。
@@ -30,7 +30,7 @@
 
 账号接入采用账号登录和本地摘要。建议先用小测试仓库验证；不需要填写API key。
 
-1. 从工程目录运行 `cargo run --offline -- --repo .\tests\fixtures\repositories\rust-sample`，或启动已构建的`target\debug\codebase-agent.exe`并传同样的`--repo`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
+1. 从工程目录运行 `codebase-agent --repo .\tests\fixtures\repositories\rust-sample`。日常已有配置无需复制模板；独立测试可额外传`--config <独立文件>`。
 2. 打开`/configure`，搜索ChatGPT，选择`ChatGPT账号(SIWC)`，按`Continue with ChatGPT`。在浏览器完成登录和额度共享授权，返回程序。没有自动打开浏览器时使用页面的重新打开动作。取消后可重试；不会占用或终止其他进程的回调监听。
 3. 核对状态：仅身份登录应提示尚未开放共享额度；可用时确认首次ChatGPT计划提示。登录只添加接入，保持原当前模型和默认。后台读取目录后，用F4选择实际提供的模型和思考档位；没有none的模型不出现关闭选项，未知档位保留服务默认。
 4. 新建测试会话，提问“请读取src/main.rs，解释程序入口并给出行号”，检查工具活动、真实文件结果和最终回答。再追问一次，退出重开后通过`/sessions`恢复该会话继续问；不应重新执行旧工具或丢掉上下文。
@@ -85,19 +85,19 @@ SDK后台目录只为适用或未知成员补缺模型；MiMo音频记录保留�
 Invoke-RestMethod -Uri 'http://127.0.0.1:8081/health'
 ```
 
-当前提供的服务参数：API根地址`http://127.0.0.1:8081/v1`，模型ID`qwen3.8-flash-next-iq2_xs`，256K窗口`262144`。检查status为ok、model匹配、max_context确为262144。loaded=false仅表示模型已卸载，下一次请求可能较慢。当前api_key=false，CodebaseAgent配置可用none认证，不需要用户填写占位密钥。
+以下为既有 Strata 测试环境示例，不是工程默认服务；其他机器按实际部署替换地址、模型和窗口：API根地址`http://127.0.0.1:8081/v1`，模型ID`qwen3.8-flash-next-iq2_xs`，256K窗口`262144`。检查status为ok、model匹配、max_context确为262144。loaded=false仅表示模型已卸载，下一次请求可能较慢。该示例api_key=false，CodebaseAgent配置可用none认证；其他服务按其实际认证要求配置。
 
 ## 接入和最小测试
 
 启用模型示例前选择独立配置文件；默认用户级位置见[README](../../README.md)。测试用`--config`明确指定，不从启动目录或被分析仓库搜索。密钥通过环境或本机凭据引用，不写入示例配置。主推理与自动压缩使用同一运行快照。
 
-使用`--profile`选择模型，F3查看身份，F4空闲时切换。使用项目目录的PowerShell，退出旧程序后先构建：
+使用`--profile`选择模型，F3查看身份，F4空闲时切换。使用项目目录的PowerShell，退出旧程序后通过日常入口构建并安装：
 
 ```powershell
-cargo build --locked
+.\scripts\dev-install.ps1
 ```
 
-若默认exe正在运行且Windows拒绝覆盖，可先使用隔离构建：
+如果本次需要保留日常安装版本、只测试隔离产物，可单独构建（不安装），并在下文将$manualExe改为隔离exe的绝对路径：
 
 ```powershell
 cargo build --locked --target-dir target/model-preview
@@ -108,7 +108,7 @@ cargo build --locked --target-dir target/model-preview
 ```powershell
 New-Item -ItemType Directory -Force tmp/manual-model-test | Out-Null
 Copy-Item -LiteralPath config.example.json -Destination tmp/manual-model-test/config.json
-$manualExe = (Resolve-Path target/debug/codebase-agent.exe).Path
+$manualExe = (Get-Command codebase-agent -CommandType Application).Source
 $manualRepo = (Resolve-Path tests/fixtures/repositories/rust-sample).Path
 $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 & $manualExe --config $manualConfig --profile strata --repo $manualRepo
@@ -140,7 +140,7 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 
 选择新添加的DeepSeek或MiMo模型；在表单录入本机凭据，或在本次PowerShell进程设置所选环境变量。环境文件不由应用加载。不将密钥粘贴到聊天/日志；仅none认证的本地测试无需凭据。
 
-确认F3中的新身份与后续工具事件；再次按F4选择`strata`，继续问答，确认主推理和自动压缩一并回到本地。选择在当前进程保留，切换会话不重置；重启按--profile→显式默认→最后有效工作模型。活动Turn内不可切换，先Esc取消并等空闲。显式`tui`命令不提供热切换，日常无子命令的托管入口支持菜单；显式入口改用--profile重启。
+确认F3中的新身份与后续工具事件；再次按F4选择`strata`，继续问答，确认主推理和自动压缩一并回到本地。选择在当前进程保留，切换会话不重置；重启按--profile→显式默认→最后有效工作模型。活动Turn内不可切换，先Esc取消并等空闲。普通启动与显式`tui`别名都支持模型菜单；只有`tui --resume <文件>`保留旧的非受管界面，需要以--profile重启来更换模型。
 
 ## 测试结束后恢复
 

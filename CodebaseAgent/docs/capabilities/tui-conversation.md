@@ -9,7 +9,7 @@
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/F7/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
-- **last_verified**: 2026-10-21（原 M0.5 体验已验收；8f238dc 合并重提有 26 项定向测试通过，不能替代全库结果；详见文末验证边界）。
+- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；完整回归已覆盖原先未运行的布局/输入测试，当前验收与最新执行范围见 [STATUS](../STATUS.md) 和文末验证边界。本次文档核对不重跑测试。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
@@ -17,7 +17,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
-| `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `run` 的 `tui` 分支；`src/tui.rs` — `run` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
+| `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `CliArguments::parse`、`run_managed_tui`；`src/tui.rs` — `TerminalHost` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
 | `tui` 中 `Ctrl+C` | 用户退出 TUI | `src/tui.rs` — `TuiState::handle_key`, `run_loop` | 运行中的 Turn 不伪造取消终态；持久 Thread 在下次打开时按中断恢复 |
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
@@ -94,8 +94,8 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 无参数启动规范化当前目录并显示空白 TUI；模型按显式profile→显式默认→最后有效工作选择恢复。顶部单行容量居中、右侧独立模型名称/思考、完整身份F3；`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标。会话目录位于平台应用数据目录并按 workspace 隔离；首个普通问题前不创建 Thread。会话列表显示自定义标题或首条非空原始用户消息，附当前/不可恢复状态、会话ID及基于JSONL修改时间的最近活动时间；时间不可用时安全降级，不影响列表与恢复。会话列表命令和新建命令只在本地处理；F4或`/models`为日常模型/思考选择，`/configure`为SDK/Custom分类的Provider配置入口，细节由[模型服务能力](model-services.md)拥有；输入 `/` 时按前缀筛选候选，方向键选择且确认候选只填入命令。切换销毁旧 Agent 后用新 Session 恢复目标 Thread；删除连续两次Ctrl+D确认；当前空闲会话允许删除，后台转保留模型的空白态、前台列表保持打开，选中候选不自动加载，运行中、工具取消后尚未退出或其他进程持锁时拒绝。列表默认聚焦搜索，按标题和原始用户提问过滤，支持鼠标选择、删除后相邻落点及失败后重新确认；空白态重复/new不创建记录，/clear沿用/new。Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独立持久化，不改变事实、活动排序或后台会话。保存保持搜索和列表；失败保留草稿。应用级TerminalHost跨空白态和Agent态保持终端，首次提交和内部切换不重入备用屏幕。完整交互规则归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
 
 **Evidence**:
-- implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`
-- command presentation: `src/tui.rs` — `TuiState::slash_suggestions`, `draw_slash_suggestions`, `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
+- implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`；`src/tui/session_picker.rs` — `SessionPopup::handle_key`、`filter`；`src/tui/rendering.rs` — `draw`
+- command presentation: `src/tui.rs` — `TuiState::slash_suggestions`；`src/tui/rendering.rs` — `draw_slash_suggestions`；`src/tui.rs` — `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
 - tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
 
 - session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。既有会话交互已获用户验收；这些测试的阶段执行记录及终端体验边界见文末验证记录。
@@ -103,7 +103,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ### CV-011: Queue/Steer client projection and serial delivery
 
-队列增长只占用输入框上方的对话空间；模型信息始终贴住输入框，宽窗口分列、窄窗口或模型操作提示时分行，不悬浮遮盖正文。证据：tui.rs::draw；queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts 已新增但未运行，用户体验已接受。
+队列增长只占用输入框上方的对话空间；模型信息始终贴住输入框，宽窗口分列、窄窗口或模型操作提示时分行，不悬浮遮盖正文。证据：`src/tui/rendering.rs::draw`；`src/tui/steering_tests.rs::queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts`。其原阶段未运行限制已由后续完整回归补齐，阶段证据见文末；真实终端体验与自动化验证分开。
 
 工作节点保留稳定身份和显示段归属；迟到工具结果及过程确认更新原节点，重试删除预览不改变后段身份。各段共享折叠，用户消息和最终回答始终在组外；当前采样的过程内容位于最终回答预览之前。实时和恢复按相同消息边界分段，旧日志不补造执行时序。证据：timeline_segment_tests.rs 的 steer_segments_share_disclosure_and_keep_late_tool_output_in_its_original_slot、commentary_precedes_existing_final_preview_and_committed_answer_is_a_boundary、preview_reconciliation_and_retry_preserve_later_segment_node_identity、restored_segments_match_live_durable_message_order_and_share_final_outcome。
 
@@ -128,4 +128,4 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 ## Verification limits and history
 
-最后完整回归为 `d23202b` 的 713 通过、0 失败、10 既有忽略，见 [M0.5 交付记录](../archive/2026-10-21-steer-delivery-and-experience.md)。后续 `8f238dc` 的合并重提运行 26 项定向测试，不能替代全库结果；按键、布局、光标小修的未运行项及补跑条件见 [STATUS](../STATUS.md)。652/0/7 属于[更早交付](../archive/2026-10-16-diagnostics-ui-and-chat-closure.md)，不再称为最新。忽略不算通过，自动化结果与用户体验验收不能互相替代。早期环境受限测试和独立 UI 任务的证据边界仍按[原收束记录](../archive/2026-10-16-conversation-and-model-closure.md)及各自任务入口保留。
+`d23202b` 的 713 通过和 `8f238dc` 的 26 项定向测试属于 [M0.5 阶段证据](../archive/2026-10-21-steer-delivery-and-experience.md)，不代表当前最后完整回归。后续[架构治理回归](../archive/2026-10-21-architecture-governance-delivery.md)已覆盖此前 F7、队列布局和光标相关测试；最新完整回归、后续定向验证和用户体验状态由 [STATUS](../STATUS.md)维护。忽略项不算通过，字符网格/合成输入测试不替代真实终端体验。早期环境受限测试和独立 UI 任务的证据边界仍按[原收束记录](../archive/2026-10-16-conversation-and-model-closure.md)及各自任务入口保留。

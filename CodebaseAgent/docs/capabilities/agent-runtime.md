@@ -136,7 +136,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 `AgentLimits` 必须提供正数字节安全上限，并可配置供应商无关的 `TokenContextPolicy`。Agent 在每次 Model sampling 前取得 adapter 对完整请求的 token 估算：首个请求或 checkpoint 后使用完整估算；收到 Provider usage 后，以该 input token 数加后续请求估算差值形成 hybrid 数值。达到 token 阈值时可以先执行 AR-013；超过 window 减输出预留后的输入容量时记录 `ContextTokenLimitReached`、持久化 `TurnFailed(context_limit)`，且不调用 Model。规范 JSON 字节门禁独立保留，只防止异常序列化体积。
 
 **Evidence**:
-- implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/mod.rs` — `Agent::run_turn`
+- implementation: `src/model/mod.rs` — `ModelRequest::encoded_size_bytes`; `src/agent/turn_context.rs` — `check_request_capacity`、`should_auto_compact`
 - tests: `tests/m3_3_context_compaction.rs` — `oversized_request_fails_before_model_sampling_and_persists_a_terminal`; `tests/turn_continuation.rs` — `growing_context_stops_before_resampling_and_preserves_the_completed_batch`
 
 ### AR-013: Inline automatic compaction is bounded and durable
@@ -146,7 +146,7 @@ Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 
 低敏感 Trace 记录压缩开始、重试安排／开始、一次等待阈值、成功或稳定失败原因；总期限超时使用 `RequestDeadlineExceeded`，与取消区分。成功事件只在 checkpoint 持久化和运行态替换完成后产生，携带前后 History/token/字节计数与 checkpoint sequence；摘要正文与模型诊断不进入 Trace。下一次 `ModelRequested` 证明原 Turn 已继续采样。
 
 **Evidence**:
-- implementation: `src/compaction.rs` — `ModelCompactor`, `CompactionError`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `Agent::run_turn`, `sample_compactor`; `src/thread_store.rs` — checkpoint validation and replay
+- implementation: `src/compaction.rs` — `ModelCompactor`, `CompactionError`; `src/agent/mod.rs` — `Agent::with_auto_compactor`, `sample_compactor`; `src/agent/turn_context.rs` — `compact_before_next_step`; `src/thread_store.rs` — checkpoint validation and replay
 - tests: `tests/m3_4_auto_compaction.rs` — 全部命名测试，包括压缩开始、成功、继续采样顺序和失败原因；`tests/m3_2_crash_recovery.rs` — `inline_checkpoint_survives_a_crash_before_the_turn_terminal`
 - tests: `src/agent/mod.rs` — `checkpoint_write_failure_never_resamples_and_requires_recovery`；`tests/m3_4_auto_compaction.rs` — 错误分类、共享期限、退避及请求中取消、候选校验与 checkpoint 两侧的取消边界
 
@@ -173,7 +173,7 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发；工具 Call 和崩溃恢复不复用本策略。压缩请求使用同一配置值，但在独立请求边界内执行，见 `AR-013`。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/main.rs` — production composition and Trace projection
+- implementation: `src/agent/mod.rs` — `ModelRetryPolicy`, `sample_model`; `src/model/mod.rs` — `ModelError::is_retryable`; `src/agent/model_sampling.rs` — `sample_step`; `src/main.rs` — production composition
 - tests: `tests/model_retry.rs` — 请求一致性、分类、期限、取消与策略校验；`src/agent/mod.rs` — `failed_call_batch_persistence_does_not_advance_runtime_history`
 
 ### AR-016: Explicit running input and per-message completion

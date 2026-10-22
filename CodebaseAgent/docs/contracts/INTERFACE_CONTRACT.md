@@ -7,7 +7,7 @@
 ### Input
 
 ```text
-RepositoryRoot：用户明确指定的本地代码库根目录
+RepositoryRoot：显式 --repo 指定的本地代码库根目录，普通启动未指定时取启动目录；文件恢复取已保存绑定
 Question：需要通过代码证据回答的问题
 ```
 
@@ -131,7 +131,7 @@ Queue 按输入顺序逐条启动新 Turn，未发送内容不得进入当前请
 应用配置来源、显式覆盖及凭据规则以[模型服务契约](MODEL_SERVICE_CONTRACT.md)为准；CLI/TUI/恢复入口共用选定文件，不从`--repo`搜索。`tools.parallel_limit`默认2；`tools.execution_capacity`默认max(2, 批次上限)，两者必须为正整数且执行容量不能小于批次上限。核心Agent仅接收限制，不依赖配置文件格式；调度参数不暴露为命令行开关且仅启动生效。配置不写入持久Thread，托管TUI在会话循环外持有共享执行域。
 
 - 托管启动按显式profile→显式默认→作用域有效的最后成功工作模型选择，思考偏好沿原规则恢复；失败/取消/current投影发布不更新最后选择，不回退到任意服务。无参数启动以规范化后的当前目录作为 Repository Binding，先进入空白 TUI；空白退出不创建 Thread，也不要求 Provider 凭据。
-- 模型配置和选择按上文模型管理交互执行，配置事务遵循[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)。模型选择器无F2配置跳转；Ctrl+O文件页返回原Provider页面并保留草稿。对话的F2观察和F3详细信息保持各自原职责。无模型或配置读取失败不要求先装配Agent；非交互入口不自动转入TUI。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
+- 模型配置和选择按上文模型管理交互执行，配置事务遵循[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)。模型选择器无F2配置跳转；Ctrl+O文件页返回原Provider页面并保留草稿。对话的F2观察和F3详细信息保持各自原职责。普通受管入口无模型或配置读取失败不要求先装配Agent；文件恢复入口配置失败直接报错，不转入受管配置修复。问题在Turn开始前被认证拒绝时保留草稿，不向对话投影追加伪用户消息。
 - 应用外壳在平台本地应用数据目录中按 Repository Binding 管理 JSONL Thread，状态不得写入绑定仓库；目录不可用时稳定失败，不回退到仓库内。
 - `/sessions`、`/session`、`/list`、`/resume`、`/continue` 只打开当前 workspace 的会话列表；`/new`、`/clear` 在已有对话内容时进入新的空白态，已经为空时保持不变，不创建持久记录或重置模型。`/models`、`/model`及`/configure`也为本地命令，不进入模型History。
 - 托管 TUI 输入以 `/` 开头时按正式命令或别名前缀筛选候选，显示去重后的正式命令；别名匹配时提供别名提示。正式命令与别名由同一注册定义用于搜索、补全和直接执行，/clear统一映射/new，/session、/list、/resume、/continue统一映射/sessions，/model映射/models；方向键只改变候选选择，确认候选只填入命令，完整命令的提交才执行，补全操作本身不创建 Turn。
