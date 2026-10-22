@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `architecture governance delivered; follow-up work paused until 2026-10-22; acceptance pending` |
-| Active | 架构治理已技术交付；端口竞争与持久化中途失败注入及相关测试已安排次日继续，今天仅更新记录 |
-| Recommended action | 2026-10-22 恢复会话后，按下方“次日接续”处理两项问题及测试；今天停止实现与测试，用户最终验收仍待安排 |
+| State | `architecture governance delivered; login test isolation delivered; persistence fault tests pending; acceptance pending` |
+| Active | 2026-10-22 登录测试端口隔离已完成，默认并行回归723通过；持久化中途失败注入尚未实施 |
+| Recommended action | 下一项处理持久化中途失败注入及相关测试；完整Clippy仍有未修改TUI文件的既有警告，最终体验与理解验收待安排 |
 | Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
+
+2026-10-22 本次会话完成登录测试端口隔离：测试使用系统分配的独立监听，生产仍优先1455；取消后释放、无关监听存活和旧结果隔离均已验证。18项认证测试以8线程固定重复10轮通过；默认并行完整回归723通过、0失败、10既有忽略。测试进程使用临时 `LOCALAPPDATA` 解决沙箱默认日志目录不可写造成的CLI干扰。格式与库Clippy通过，严格workspace/all-targets Clippy仍被未修改的 `src/tui/session_picker.rs:119` 的 `collapsible_match` 阻断。详见[登录测试交付记录](archive/2026-10-22-login-test-isolation.md)。以下10月21日暂停安排保留来源，暂停已于本次会话结束；持久化故障注入仍为下一项。
 
 用户于 2026-10-21 授权依据[架构健康报告](architecture/health-analysis.md)制定[渐进计划](architecture/governance-plan.md)并实施，过程中自行轻量复核，仅在全部修改后集中验收。四阶段已实现：TUI 交付/导航状态及会话弹窗归属、模型资料单向依赖、Agent 私有上下文/采样阶段、集成与静态检查收尾。既有可观察行为、配置/缓存和持久格式保持兼容；不启动 Subagent 产品功能或独立 interaction-redesign。
 
@@ -20,13 +22,13 @@
 
 既有 M0.5 原交付已获体验和理解确认；后续合并重提和本轮结构治理不据此扩大验收结论。新完整回归补齐了此前 F7、队列布局和光标相关测试未运行的技术证据，但不替代用户实际终端验收。原记录见[Steer 交付](archive/2026-10-21-steer-delivery-and-experience.md)及[补充对照](archive/2026-10-21-steer-codex-comparison.md)。
 
-用户于 2026-10-21 明确今天无时间，要求只更新记录并推送；端口竞争、持久化中途失败注入及其相关测试留到明天（2026-10-22）继续。今天不继续实现、故障注入或测试，也不要求用户今天验收。次日恢复时先推进下列已安排事项，最终体验与理解验收仍待用户进行。必要验证后直接提交推送的授权继续有效。独立 interaction-redesign 的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
+用户于 2026-10-21 要求当天只更新记录并推送，将端口竞争、持久化中途失败注入及其测试留到2026-10-22。本次会话已恢复并完成登录测试项；最终体验与理解验收仍待用户进行。必要验证后直接提交推送的授权继续有效。独立 interaction-redesign 的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
 
 ### 次日接续：2026-10-22
 
-以下两项已由用户安排，属于本轮后续工作，不再等待旧 Deferred 的条件触发；今天暂停，恢复会话后继续，不创建自动执行或提醒任务。
+以下两项已由用户安排，属于本轮后续工作，不再等待旧 Deferred 的条件触发；登录项已完成，持久化项待继续，不创建自动执行或提醒任务。
 
-1. **并行登录测试端口竞争及验证**：默认 `cargo test --workspace` 在 `siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate` 重绑回调端口时遇到 Windows `AddrInUse`。多个登录测试优先绑定1455，监听释放后可能被另一测试占用，因此重新绑定失败不能直接证明原监听泄漏。次日先复现并确认竞争来源，再采用测试域隔离或可归属的监听退出证据修正；定向测试后运行默认并行完整回归，保留串行基线对照，不用无限重试掩盖竞争。当前尚未修改生产登录或测试隔离策略。
+1. **并行登录测试端口竞争及验证：2026-10-22已完成**。已采用测试域临时端口隔离，补充取消后无关监听存活及占用回退验证，并完成默认并行完整回归；生产登录策略保持不变。证据与限制见本节开头及[交付记录](archive/2026-10-22-login-test-isolation.md)。
 2. **持久化中途失败注入及验证**：现有替身主要覆盖 append 写入前失败，恢复测试覆盖无换行尾部和完整坏记录；尚未直接模拟 write 部分写入、flush/sync 失败。次日先检查实际 writer 和提交边界，设计可控注入点，补齐失败后的发布/History 应用、Session fail-stop、后续推进拒绝及重新打开恢复的对应证据。保持已确认的持久化契约；测试暴露实质问题时在该边界内修正，不因补测试自动引入后台写入、重试或存储迁移。
 
 两项都包含必要实现、定向验证和变更后的适当完整回归；按既定节奏自行轻量复核、更新证据、提交推送。已有721项串行通过只覆盖当前已交付源码，不能覆盖次日尚未实施的修改；真实 Provider、实际终端体验和用户理解验收仍未完成。

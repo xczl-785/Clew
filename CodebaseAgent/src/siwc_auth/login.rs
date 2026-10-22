@@ -11,6 +11,17 @@ pub(super) struct Callback {
     pub nonce: String,
     pub redirect_uri: String,
 }
+
+async fn bind_callback(preferred_port: u16) -> Result<TcpListener, SiwcAuthError> {
+    match TcpListener::bind(("127.0.0.1", preferred_port)).await {
+        Ok(listener) => Ok(listener),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|_| error(AuthErrorKind::Busy)),
+        Err(_) => Err(error(AuthErrorKind::Busy)),
+    }
+}
+
 pub(super) async fn authorize(
     d: &Discovery,
     host: &str,
@@ -18,13 +29,10 @@ pub(super) async fn authorize(
     progress: impl Fn(LoginProgress) + Send + Sync,
     cancel: &LoginCancellation,
 ) -> Result<Callback, SiwcAuthError> {
-    let listener = match TcpListener::bind("127.0.0.1:1455").await {
-        Ok(v) => v,
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|_| error(AuthErrorKind::Busy))?,
-        Err(_) => return Err(error(AuthErrorKind::Busy)),
-    };
+    // Offline attempts get independent, already-bound sockets. Otherwise another
+    // test can claim 1455 between cancellation and the release assertion.
+    let preferred_port = if cfg!(test) { 0 } else { 1455 };
+    let listener = bind_callback(preferred_port).await?;
     let redirect_uri = format!(
         "http://127.0.0.1:{}/auth/callback",
         listener
@@ -217,5 +225,37 @@ fn open_browser(url: &str) -> bool {
     {
         let _ = url;
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn siwc_callback_binding_allocates_independent_loopback_listeners() {
+        let first = bind_callback(0).await.unwrap();
+        let second = bind_callback(0).await.unwrap();
+        let first_addr = first.local_addr().unwrap();
+        let second_addr = second.local_addr().unwrap();
+        assert!(first_addr.ip().is_loopback());
+        assert_ne!(first_addr.port(), 0);
+        assert_ne!(first_addr, second_addr);
+    }
+
+    #[tokio::test]
+    async fn siwc_callback_binding_falls_back_without_closing_occupied_listener() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = occupied.local_addr().unwrap();
+        let fallback = bind_callback(address.port()).await.unwrap();
+        assert_ne!(fallback.local_addr().unwrap(), address);
+        drop(fallback);
+        let client = tokio::net::TcpStream::connect(address).await.unwrap();
+        let (accepted, peer) = tokio::time::timeout(Duration::from_secs(3), occupied.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(peer, client.local_addr().unwrap());
+        drop(accepted);
     }
 }

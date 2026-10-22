@@ -603,6 +603,7 @@ async fn siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate
         AuthErrorKind::Superseded
     );
     assert_eq!(conn.status().unwrap(), ConnectionStatus::SignedOut);
+    let unrelated = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let cancel = LoginCancellation::new();
     let callback = std::sync::Mutex::new(None);
     let other = cancel.clone();
@@ -628,10 +629,22 @@ async fn siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate
         AuthErrorKind::Cancelled
     );
     let port = callback.into_inner().unwrap().unwrap();
+    assert_ne!(
+        port, 1455,
+        "offline login tests must not share the production callback port"
+    );
     let released = tokio::net::TcpListener::bind(("127.0.0.1", port))
         .await
         .unwrap();
     drop(released);
+    let client = tokio::net::TcpStream::connect(unrelated.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (_, peer) = tokio::time::timeout(Duration::from_secs(3), unrelated.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(peer, client.local_addr().unwrap());
 }
 #[cfg(windows)]
 #[tokio::test]
