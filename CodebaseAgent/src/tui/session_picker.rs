@@ -115,13 +115,13 @@ impl SessionPopup {
         match mouse.kind {
             MouseEventKind::ScrollUp => self.move_selection(-1),
             MouseEventKind::ScrollDown => self.move_selection(1),
-            MouseEventKind::Down(MouseButton::Left) => {
-                if self.area.contains((mouse.column, mouse.row).into()) {
-                    let index = self.offset + usize::from(mouse.row - self.area.y) / 2;
-                    if index < self.filtered.len() {
-                        self.selected = index;
-                        self.feedback = None;
-                    }
+            MouseEventKind::Down(MouseButton::Left)
+                if self.area.contains((mouse.column, mouse.row).into()) =>
+            {
+                let index = self.offset + usize::from(mouse.row - self.area.y) / 2;
+                if index < self.filtered.len() {
+                    self.selected = index;
+                    self.feedback = None;
                 }
             }
             _ => {}

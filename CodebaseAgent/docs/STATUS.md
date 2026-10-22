@@ -6,25 +6,27 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `architecture governance and reliability follow-ups delivered; acceptance pending` |
+| State | `architecture governance and reliability follow-ups delivered; experience acceptance pending` |
 | Active | 2026-10-22 登录测试隔离、持久化中途失败注入及边界修正均已完成；最新默认并行回归729通过 |
-| Recommended action | 安排最终体验与机制理解验收；完整Clippy仍有未修改TUI文件的既有警告，不自动启动Subagent或其他Deferred主题 |
+| Recommended action | 仅安排最终体验验收；本轮不要求机制理解复核，10项忽略测试暂不处理，不自动启动其他主题 |
 | Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
 
-2026-10-22 持久化故障注入已交付：6个新增测试覆盖真实缓冲文件的部分写入、flush、sync失败，以及21种Agent提交阶段组合。修复失败writer销毁补写、失败后继续追加及序列化I/O错误误分类；保持既有fail-stop和恢复契约。最新默认并行完整回归729通过、0失败、10既有忽略；另修复回归暴露的模型管理测试临时目录重名。格式与库Clippy通过，完整Clippy仍受下述既有TUI警告阻断。详细证据、恢复语义及测试限制见[持久化故障交付](archive/2026-10-22-persistence-fault-injection.md)。
+2026-10-22 用户明确本任务属于结构优化与可靠性收尾，不作为Harness机制学习实践：最终只做体验验收，不要求理解复核；10项既有忽略测试暂不处理。会话弹窗鼠标分支的Clippy警告已按等价match guard写法修复，严格 `cargo clippy --workspace --all-targets -- -D warnings`、格式检查通过；15项会话相关定向测试通过，包括鼠标选择可见行。本次小修未重复完整回归，729项结果属于此前持久化交付基线。
 
-2026-10-22 较早完成登录测试端口隔离：测试使用独立临时监听，生产仍优先1455；18项认证测试以8线程固定重复10轮通过，当时完整并行回归723通过。严格workspace/all-targets Clippy仍被未修改的 `src/tui/session_picker.rs:119` 的 `collapsible_match` 阻断。详见[登录测试交付记录](archive/2026-10-22-login-test-isolation.md)。以下10月21日暂停安排只保留来源，两项接续工作现均已完成。
+2026-10-22 持久化故障注入已交付：6个新增测试覆盖真实缓冲文件的部分写入、flush、sync失败，以及21种Agent提交阶段组合。修复失败writer销毁补写、失败后继续追加及序列化I/O错误误分类；保持既有fail-stop和恢复契约。最新默认并行完整回归729通过、0失败、10既有忽略；另修复回归暴露的模型管理测试临时目录重名。当时格式与库Clippy通过；随后完整Clippy警告已修复，见上方收尾记录。详细证据、恢复语义及测试限制见[持久化故障交付](archive/2026-10-22-persistence-fault-injection.md)。
+
+2026-10-22 较早完成登录测试端口隔离：测试使用独立临时监听，生产仍优先1455；18项认证测试以8线程固定重复10轮通过，当时完整并行回归723通过。当时严格workspace/all-targets Clippy曾被会话弹窗的 `collapsible_match` 阻断，现已修复。详见[登录测试交付记录](archive/2026-10-22-login-test-isolation.md)。以下10月21日暂停安排只保留来源，两项接续工作现均已完成。
 
 用户于 2026-10-21 授权依据[架构健康报告](architecture/health-analysis.md)制定[渐进计划](architecture/governance-plan.md)并实施，过程中自行轻量复核，仅在全部修改后集中验收。四阶段已实现：TUI 交付/导航状态及会话弹窗归属、模型资料单向依赖、Agent 私有上下文/采样阶段、集成与静态检查收尾。既有可观察行为、配置/缓存和持久格式保持兼容；不启动 Subagent 产品功能或独立 interaction-redesign。
 
-10月21日交付基线：串行回归721通过，具体检查、分项提交和集中验收入口见[架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)。后续源码验证以上方10月22日记录为准。真实Provider和实际终端体验本轮未测，用户体验与关键机制理解仍待确认，不能标为完整学习闭环已关闭。
+10月21日交付基线：串行回归721通过，具体检查、分项提交和集中验收入口见[架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)。后续源码验证以上方10月22日记录为准。真实Provider和实际终端体验本轮未测；按用户最新要求，本轮仅待体验确认，不设机制理解门禁。
 
 既有 M0.5 原交付已获体验和理解确认；后续合并重提和本轮结构治理不据此扩大验收结论。新完整回归补齐了此前 F7、队列布局和光标相关测试未运行的技术证据，但不替代用户实际终端验收。原记录见[Steer 交付](archive/2026-10-21-steer-delivery-and-experience.md)及[补充对照](archive/2026-10-21-steer-codex-comparison.md)。
 
-用户于2026-10-21将两项可靠性工作留到2026-10-22，现均已完成；最终体验与理解验收仍待用户进行。必要验证后直接提交推送的授权继续有效。独立interaction-redesign的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
+用户于2026-10-21将两项可靠性工作留到2026-10-22，现均已完成；最终体验验收仍待用户进行，不要求理解复核。必要验证后直接提交推送的授权继续有效。独立interaction-redesign的转址兼容、产品候选及外部验证条件沿既有范围，文档治理基线仍见[文档入口](README.md)。
 
 ### 次日接续：2026-10-22
 
@@ -33,7 +35,7 @@
 1. **并行登录测试端口竞争及验证：2026-10-22已完成**。已采用测试域临时端口隔离，补充取消后无关监听存活及占用回退验证，并完成默认并行完整回归；生产登录策略保持不变。证据与限制见本节开头及[交付记录](archive/2026-10-22-login-test-isolation.md)。
 2. **持久化中途失败注入及验证：2026-10-22已完成**。write/flush/sync故障、回执/History提交边界、Session fail-stop、后续拒绝及恢复证据已补齐，并修正暴露的writer边界问题。未引入后台写入、自动重试或存储迁移，详见[交付记录](archive/2026-10-22-persistence-fault-injection.md)。
 
-两项均已完成定向验证和变更后的默认并行完整回归；真实Provider、实际终端体验和用户理解验收仍未完成。
+两项均已完成定向验证和变更后的默认并行完整回归；实际终端体验仍待用户确认；真实Provider专项与10项忽略测试暂不安排，不要求用户理解验收。
 
 ### Subagent 后续会话保留输入
 
