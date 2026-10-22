@@ -6,17 +6,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `CLI cleanup delivered; experience acceptance pending` |
-| Active | 2026-10-22 早期CLI入口清理完成；最新默认并行workspace回归728通过，10既有忽略未处理 |
-| Recommended action | 用户稍后体验；开发安装脚本与普通启动目录核对另行安排，当前仅分析，不要求理解复核 |
+| State | `development build/install workflow delivered; experience pending` |
+| Active | 2026-10-22 开发构建并安装、独立安装及README主路径已实现；Windows实际安装与跨目录启动检查通过 |
+| Recommended action | 使用README主入口继续开发，用户稍后体验；Unix原生平台验证未做，不启动完整resume设计，不要求理解复核 |
 | Truth sources | [架构治理交付](archive/2026-10-21-architecture-governance-delivery.md)、[架构总览](architecture/ARCHITECTURE.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)、[交付记录](archive/2026-10-21-steer-delivery-and-experience.md)、[Codex 对照及补充交付](archive/2026-10-21-steer-codex-comparison.md)、[能力索引](capabilities/README.md) |
 | Open decision | 本轮无产品语义待决项；Subagent M1 留给后续另行安排的会话，不从既有计划自动启动 |
 
 ## Active
 
+2026-10-22 用户批准并完成开发构建/安装工作流：`scripts/dev-install.ps1` 与 `.sh` 默认构建debug后安装，支持release、安装根覆盖及SkipBuild独立安装已有产物。脚本根据自身位置找源码，锁定依赖、显式构建宿主target；安装先暂存后替换，构建失败不安装缓存，替换失败保留旧程序。Windows补齐用户/进程PATH，Unix给出配置指令；不迁移配置、凭据或会话，不接入build.rs或普通Cargo检查。README主路径与AGENTS开发构建约定已更新。
+
+验证：Windows真实首次构建安装（从工程外调用）、重复构建更新及独立安装通过，安装产物hash匹配且PATH解析正确；安装后的程序在两个带空格目录完成四组默认/tui/相对repo覆盖检查，均在预期工作区边界停止且未写入工作区。新增同场景Rust进程回归，CLI集成13项通过；定向Clippy、fmt与diff检查通过。PowerShell 5.1及当前PowerShell隔离脚本检查覆盖首次/重复/release/SkipBuild、构建失败、缺产物、目标锁定、暂存清理、宿主target、cwd与PATH隔离；Git Bash语法及模拟编译安装回归通过。未做Linux/macOS原生构建或真实Provider/TUI体验，不将模拟结果扩大为平台支持保证。本轮未重跑整个Rust回归，上一轮728通过、10忽略仍是完整回归基线，忽略项未处理。
+
 2026-10-22 用户批准清理早期入口：移除 `ask/trace` 命令及专属输出投影；普通 `tui` 与无子命令启动共用受管界面，`--repo` 优先，否则使用启动时当前目录。保留 `tui --resume <file>` 的文件恢复、保存仓库绑定、新Session及非受管交互语义；保留底层Agent、Trace、持久化以及 `thread/config/logs`。明确退役的旧命令会报错，不能称为所有旧命令兼容。
 
-验证：新增退役检查先红后绿；CLI/日志17项进程检查通过，完整 `cargo test --workspace` 728通过、0失败、10既有忽略。删除5项仅验证退役输出投影的测试，新增4项退役/别名/恢复路径检查（净减1），配置、模型、安全路径及日志检查迁到保留入口；调度字段改为直接检查Agent事件。严格workspace/all-targets Clippy与格式检查通过。未调用真实Provider、未做真实终端体验；用户稍后体验即可，不设理解门禁。开发便利安装脚本尚未实现，后续单独安排；不自动启动完整resume设计。
+验证：新增退役检查先红后绿；CLI/日志17项进程检查通过，完整 `cargo test --workspace` 728通过、0失败、10既有忽略。删除5项仅验证退役输出投影的测试，新增4项退役/别名/恢复路径检查（净减1），配置、模型、安全路径及日志检查迁到保留入口；调度字段改为直接检查Agent事件。严格workspace/all-targets Clippy与格式检查通过。未调用真实Provider、未做真实终端体验；用户稍后体验即可，不设理解门禁。当时开发安装脚本尚未实施，后续交付见本节开头；不自动启动完整resume设计。
 
 2026-10-22 用户明确本任务属于结构优化与可靠性收尾，不作为Harness机制学习实践：最终只做体验验收，不要求理解复核；10项既有忽略测试暂不处理。会话弹窗鼠标分支的Clippy警告已按等价match guard写法修复，严格 `cargo clippy --workspace --all-targets -- -D warnings`、格式检查通过；15项会话相关定向测试通过，包括鼠标选择可见行。本次小修未重复完整回归，729项结果属于此前持久化交付基线。
 
@@ -60,7 +64,7 @@
 
 背景：2026-10-22 用户提出开发期快速安装/更新脚本，使编译后的程序可从任意目录调用；普通启动的目标规则是显式 `--repo` 优先，否则使用启动时的当前目录。讨论因此涉及已有会话恢复是否应改变工作区，以及早期 `ask/trace/tui` 入口是否仍值得维护。安装脚本用于快速迭代，正式分发的安装路径与体系后续另定。
 
-当前决定与修改边界：用户明确保留已有文件级 `--resume`，完整恢复功能另行设计。随后用户批准入口清理，现已移除ask/trace并合并普通tui启动；安装脚本尚未实施。现有 `tui --resume <thread.jsonl>` 从文件恢复，并采用文件保存的仓库绑定；它与 `--repo` 互斥。普通受管界面通过 `/sessions` 选择当前工作区会话，不接受顶层 `--resume`。不得将普通启动的“未指定则当前目录”规则直接套到已有文件恢复上。
+当前决定与修改边界：用户明确保留已有文件级 `--resume`，完整恢复功能另行设计。随后用户批准入口清理，现已移除ask/trace并合并普通tui启动；开发安装脚本亦已交付，见Active。现有 `tui --resume <thread.jsonl>` 从文件恢复，并采用文件保存的仓库绑定；它与 `--repo` 互斥。普通受管界面通过 `/sessions` 选择当前工作区会话，不接受顶层 `--resume`。不得将普通启动的“未指定则当前目录”规则直接套到已有文件恢复上。
 
 现有调用示例（需已有可用模型配置；安装前可用 `cargo run --` 替换程序名）：`codebase-agent tui --resume <thread.jsonl>`。早期ask/trace文件恢复命令随对应入口退役，文件恢复明确由tui承载。未来整理时仍须明确可调用承载方式，不能一并删除已要求保留的能力。
 

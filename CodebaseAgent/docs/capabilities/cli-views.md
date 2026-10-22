@@ -16,6 +16,12 @@
 
 **Evidence**: `src/main.rs::CliArguments::parse`、`run_managed_tui`；`retired_commands_are_rejected_and_tui_is_a_managed_alias`；`tests/cli_views.rs` 的配置、模型选择及退役检查。
 
+### CV-009: Development build installs a standalone executable
+
+日常构建入口为 `scripts/dev-install.ps1` / `scripts/dev-install.sh`，构建成功后安装到用户级根目录的 `bin`；支持独立安装已有产物及debug/release选择。构建失败不安装旧缓存，替换失败保留原安装程序。安装不迁移应用数据，也不改变启动工作区规则；具体命令与PATH处理以 [README主路径](../../README.md#构建并安装日常开发主入口) 为准。普通Cargo测试/检查不触发安装。
+
+**Evidence**: `scripts/tests/` 的隔离安装回归；`tests/cli_views.rs::startup_workspace_uses_process_directory_or_explicit_relative_override` 使用不同进程目录和相对显式目录验证工作区绑定。实际平台验证范围见 [STATUS](../STATUS.md)。
+
 ### CV-007: Persistent Thread commands preserve lifecycle boundaries
 
 `thread create --state <file> --repo <root>` 显式绑定仓库；`thread show --state <file>` 只读检查。`tui --resume <file>` 取得独占写权，修复不完整旧 Turn，使用文件保存的仓库并建立新 Session。`--repo` 与 `--resume` 互斥；顶层 `--resume` 不开放，普通界面通过 `/sessions` 选择当前工作区会话。文件入口保留既有非受管交互语义，完整恢复功能另行整理。

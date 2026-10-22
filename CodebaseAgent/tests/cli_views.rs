@@ -6,6 +6,49 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 #[test]
+fn startup_workspace_uses_process_directory_or_explicit_relative_override() {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("cli workspace {}-{stamp}", std::process::id()));
+    let first = root.join("first workspace");
+    let second = root.join("second workspace");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    // Put application data inside the expected workspace: its read-only boundary must
+    // stop startup before terminal initialization. A wrong binding cannot produce this error.
+    for (cwd, workspace, arguments) in [
+        (&first, &first, vec![]),
+        (&second, &second, vec!["tui"]),
+        (&second, &first, vec!["--repo", "../first workspace"]),
+        (
+            &first,
+            &second,
+            vec!["tui", "--repo", "../second workspace"],
+        ),
+    ] {
+        let data = workspace.join("application data");
+        let output = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            .current_dir(cwd)
+            .args(arguments)
+            .env("LOCALAPPDATA", &data)
+            .env("XDG_DATA_HOME", &data)
+            .env("HOME", &data)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("conversation catalog failed: StateInsideRepository"),
+            "{error}"
+        );
+        assert!(!data.exists(), "startup must not write into the workspace");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn managed_bad_configuration_reaches_the_repair_shell_instead_of_failing_json_startup() {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
