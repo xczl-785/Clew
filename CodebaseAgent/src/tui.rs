@@ -295,6 +295,19 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
 ];
 
+/// Only the first slash-prefixed token is a command candidate. A further slash
+/// makes it path-like text; a leading space explicitly selects literal input.
+/// This is lexical classification, independent of filesystem existence.
+fn slash_command_token(input: &str) -> Option<&str> {
+    let name = input.strip_prefix('/')?;
+    let end = name.find(char::is_whitespace).unwrap_or(name.len());
+    let name = &name[..end];
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some(&input[..end + 1])
+}
+
 pub async fn run<M, T, C>(
     agent: Agent<M, T, C>,
     observations: ObservationReceiver,
@@ -2116,6 +2129,7 @@ impl TuiState {
                         }
                     }
                     let multiline = self.input.text.contains('\n');
+                    let literal_input = multiline || self.input.text.starts_with(' ');
                     let question = if multiline {
                         self.input.text.clone()
                     } else {
@@ -2128,7 +2142,7 @@ impl TuiState {
                         self.input_feedback = None;
                         self.slash_selection = 0;
                         self.slash_completion_hidden = false;
-                        if multiline {
+                        if literal_input {
                             return UiAction::Submit(question);
                         }
                         let command_name = SLASH_COMMANDS
@@ -2160,11 +2174,15 @@ impl TuiState {
                                     UiAction::Continue
                                 }
                             }
-                            command if self.managed_commands && command.starts_with('/') => {
+                            command
+                                if self.managed_commands
+                                    && slash_command_token(command).is_some() =>
+                            {
                                 self.input = question.clone().into();
                                 self.slash_completion_hidden = true;
-                                self.input_feedback =
-                                    Some(ComposerFeedback::UnknownCommand(command.to_owned()));
+                                self.input_feedback = Some(ComposerFeedback::UnknownCommand(
+                                    slash_command_token(command).unwrap().to_owned(),
+                                ));
                                 UiAction::Continue
                             }
                             _ => UiAction::Submit(question),
@@ -7825,6 +7843,56 @@ mod tests {
         );
         state.handle_key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert!(state.input_feedback.is_none());
+    }
+
+    #[test]
+    fn slash_paths_and_explicit_literal_input_submit_as_text() {
+        for (input, expected) in [
+            (
+                "/D:/Program/AgentLab/CodebaseAgent/docs/guides/subagent-testing.md 请介绍",
+                "/D:/Program/AgentLab/CodebaseAgent/docs/guides/subagent-testing.md 请介绍",
+            ),
+            (
+                "/Users/example/project/src/main.rs",
+                "/Users/example/project/src/main.rs",
+            ),
+            ("/docs/测试.md 请解释", "/docs/测试.md 请解释"),
+            ("/models/example 请解释", "/models/example 请解释"),
+            (" /models", "/models"),
+            (" /not-a-command", "/not-a-command"),
+            (
+                "/not-a-command\n这是普通多行内容",
+                "/not-a-command\n这是普通多行内容",
+            ),
+        ] {
+            let mut state = state();
+            state.managed_commands = true;
+            state.input = input.to_owned().into();
+            assert!(state.slash_suggestions().is_empty());
+            let action = state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(
+                matches!(action, UiAction::Submit(text) if text == expected),
+                "{input}"
+            );
+            assert!(state.input.text.is_empty());
+            assert!(state.input_feedback.is_none());
+        }
+    }
+
+    #[test]
+    fn unknown_slash_command_reports_only_name_and_preserves_entire_draft() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input = "/not-a-command 请检查 /docs/file.md".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.input.text, "/not-a-command 请检查 /docs/file.md");
+        assert!(matches!(
+            &state.input_feedback,
+            Some(super::ComposerFeedback::UnknownCommand(name)) if name == "/not-a-command"
+        ));
     }
 
     #[test]

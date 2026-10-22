@@ -14,6 +14,8 @@
 
 ## Active
 
+联合试用发现路径输入被误判为未知命令：已按本地Codex `cb552fb7e` 的`bottom_pane/chat_composer/slash_input.rs::validate_submission`及路径/前导空格测试核对，源码改为首词元命令分类、路径文本放行与前导空格显式文本，并保留本地多行规则。新增TUI回归用例；按用户“正在测试，不要编译”要求仅做rustfmt和diff静态检查，未运行Cargo测试、未构建、未更新日常程序。当前已安装版本仍为M3交付版本；此修改的编译、测试及安装等待用户允许后再做。
+
 开发安装与启动专题已获用户体验确认。CLI清理、登录隔离、持久故障注入及架构治理均已技术交付，证据分别见[近期交付](archive/2026-10-22-development-workflow-delivery.md)、[登录验证](archive/2026-10-22-login-test-isolation.md)、[持久化验证](archive/2026-10-22-persistence-fault-injection.md)与[架构治理](archive/2026-10-21-architecture-governance-delivery.md)。该次CLI清理交付的完整Rust回归基线为728通过、10忽略，当前Subagent回归见下文；安装交付另有13项CLI集成与脚本检查，不把不同批次结果相加。
 
 本轮文档治理完成了当前职责与历史归位、过时入口修正、能力证据补齐和本地引用检查；不改变产品功能。安装启动的体验确认不自动扩展为早期结构治理全部交互、真实Provider、长会话压缩或Linux/macOS原生验证；有关问题以后按实际体验反馈定位，本轮不要求机制理解复核。10项既有忽略测试暂不处理；必要验证后直接提交推送的既有授权继续有效。
