@@ -14,7 +14,7 @@
 
 ## Active
 
-联合试用发现路径输入被误判为未知命令：已按本地Codex `cb552fb7e` 的`bottom_pane/chat_composer/slash_input.rs::validate_submission`及路径/前导空格测试核对，源码改为首词元命令分类、路径文本放行与前导空格显式文本，并保留本地多行规则。新增TUI回归用例；按用户“正在测试，不要编译”要求仅做rustfmt和diff静态检查，未运行Cargo测试、未构建、未更新日常程序。当前已安装版本仍为M3交付版本；此修改的编译、测试及安装等待用户允许后再做。
+联合试用发现路径输入被误判为未知命令：已按本地Codex `cb552fb7e` 的`bottom_pane/chat_composer/slash_input.rs::validate_submission`及路径/前导空格测试核对，源码改为首词元命令分类、路径文本放行与前导空格显式文本，并保留本地多行规则。用户随后授权编译替换；隔离LOCALAPPDATA运行`cargo test --bin codebase-agent tui::tests:: -- --test-threads=1`，112通过、2项原有忽略、0失败，包含新增用例与既有命令/别名回归。dev-install已成功构建并替换`C:/Users/Admin/.cargo/bin/codebase-agent.exe`；能力事实与证据已补入[TUI能力文档](capabilities/tui-conversation.md)。本次为TUI定向验证，未重新运行全库回归，真实终端体验待用户验证。
 
 开发安装与启动专题已获用户体验确认。CLI清理、登录隔离、持久故障注入及架构治理均已技术交付，证据分别见[近期交付](archive/2026-10-22-development-workflow-delivery.md)、[登录验证](archive/2026-10-22-login-test-isolation.md)、[持久化验证](archive/2026-10-22-persistence-fault-injection.md)与[架构治理](archive/2026-10-21-architecture-governance-delivery.md)。该次CLI清理交付的完整Rust回归基线为728通过、10忽略，当前Subagent回归见下文；安装交付另有13项CLI集成与脚本检查，不把不同批次结果相加。
 

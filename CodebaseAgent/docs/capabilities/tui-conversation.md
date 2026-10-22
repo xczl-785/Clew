@@ -28,6 +28,10 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
 ### Scoped UI feedback
 
+命令与普通输入按首个`/名称`词元区分：词元内部还有`/`时作为路径文本发送，例如`/D:/Program/project/file.md 请解释`和`/Users/example/project/src/main.rs`；不按盘符、扩展名或文件是否存在特判。原始输入以前导空格开始时明确按普通文本发送，包括` /models`；多行输入保持普通文本语义。正式命令和别名仍由现有命令表分发，未知命令提示只引用命令词元并保留完整草稿。行为边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#input)。
+
+**Evidence**: `src/tui.rs` — `slash_command_token`、`TuiState::handle_key`、`slash_paths_and_explicit_literal_input_submit_as_text`、`unknown_slash_command_reports_only_name_and_preserves_entire_draft`；既有`alias_completion_and_direct_submission_share_one_command`与`scoped_feedback_unknown_command_keeps_draft_and_clears_on_edit`覆盖别名及拒绝后编辑。上述测试已在本次TUI定向验证中运行通过；具体批次及安装结果见[STATUS](../STATUS.md)。
+
 左下角通用文本已移除，右侧模型显示保留。会话读取、删除、恢复、重命名的失败与确认由会话弹窗承接；列表读取失败可 Ctrl+L 重试，长提示可 PgUp/PgDn 阅读，列表错误与操作告警同时保留。输入拒绝和未知命令保留草稿，长错误明确提示 F3 阅读全文；配置详情在配置管理、文件页及 F3 可查，普通配置变化不被当成发送阻断。运行中 F4 的限制说明贴在右侧模型位置，不新增模态页面，不改变 Esc 即时取消语义。成功切换模型或修改标题由界面状态体现；换模成功清除已失效的输入错误，恢复失败不恢复旧对话投影。
 
 **Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后错误清除、长提示全文入口、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。该专项历史结果为 **194 passed / 0 failed / 4 ignored**，本地输出 `target/ui-feedback-final-tui.txt`；不作为当前全库结果，真实终端差异仍需独立体验。
@@ -122,6 +126,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 | --- | --- |
 | Conversation、Markdown、滚动、过程组与预览 | CV-009、CV-011 |
 | workspace 会话目录、删除、重命名及切换 | CV-010；durable-thread-recovery DTR-003/008/009 |
+| 斜杠命令分发、路径文本、前导空格与未知命令反馈 | Scoped UI feedback；CV-010命令补全与别名测试 |
 | 启动、Steer、Queue、取消、迟到回执与恢复草稿 | CV-011；agent-runtime AR-016 |
 | 事件字段或 Trace 时机 | agent-runtime AR-005/007/012；观测契约 |
 | 模型选择与接入弹窗 | model-services MS-003/005/008 |
