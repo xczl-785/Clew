@@ -6,17 +6,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `TUI optimization accepted; mouse selection/copy research active` |
+| State | `TUI optimization accepted; selection/copy proposal ready` |
 | Active | 用户确认本次Ratatui间距与视觉边界优化Deferred通过；验收范围见归档 |
-| Recommended action | 先推送验收记录，再调研Codex输入框与对话区鼠标选择/复制；整理独立结构审查发现，不直接扩展实现 |
+| Recommended action | 对齐鼠标选择/复制的完整行为草案；进入实现前修复结构审查发现的历史阅读锚点排序风险 |
 | Truth sources | [集中验收](archive/2026-10-23-tui-optimization-acceptance.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[当前能力](capabilities/tui-conversation.md) |
-| Open decision | 鼠标选择与复制的交互、文本语义、剪贴板兼容边界待调研；产品转型与其他Deferred维持原范围 |
+| Open decision | 复制草案待确认：有选区Ctrl+C优先复制、Esc保留即时取消、首版Windows原生纯文本范围；产品转型与其他Deferred维持原范围 |
 
 ## Active
 
 2026-10-23用户确认已安装的`07ddf5d`通过，本次间距、消息/工具呈现与光标优化Deferred关闭，详见[集中验收记录](archive/2026-10-23-tui-optimization-acceptance.md)。前序准备与交付过程已由该记录路由，不再作为当前待办。后续小修改按用户安排逐项处理。
 
-用户要求先推送文档，再详细调研本地Codex的鼠标选择与复制，覆盖输入框及界面内容；本次先形成实现方案，不提前修改复制行为。独立subagent同时复核本轮全部优化的代码结构，结果待主方整合，不将用户视觉验收等同于代码审查无问题。
+验收记录已由`6899995`推送。能力文档收尾将阶段执行、验收及诊断过程移至归档，仅保留现行规则和具名证据；没有扩大其他能力的整理范围。
+
+本地Codex输入框与界面选择/复制的[调研与行为草案](architecture/mouse-selection-copy-research.md)已整理，包含快照、文本映射、工具点击冲突、快捷键和剪贴板平台边界；静态调查未进行真实终端或剪贴板试验，尚未实现复制。
+
+独立subagent完成`c8d8af3..07ddf5d`全部优化的[结构审查](archive/2026-10-23-tui-structure-review.md)。现有结构可沿用；旧界面契约冲突已修复。发现基线已存在的正确性风险：助手耗时行field=1之后的消息分隔回到field=0，破坏阅读锚点二分查找依赖的排序。尚未修复或运行复现测试，进入选择功能实现前应先补单调性/缩放/追加回归并修正。四项私有函数、附注依赖和工具前缀整理为可选，相关区域再修改时处理，不启动全面重构。用户视觉验收不等同于代码审查无问题。
 
 国际化、空态清理等已完成专题的记录分别见[国际化交付](archive/2026-10-23-internationalization-delivery.md)、[空态清理](archive/2026-10-23-empty-state-copy-cleanup.md)。独立[interaction-redesign](../interaction-redesign/README.md)与其他Deferred保持自身边界。必要验证后的提交推送继续沿用既有授权。
 

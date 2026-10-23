@@ -9,7 +9,7 @@
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/F7/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
-- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；按需刷新、光标及代码块边界通过271项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
+- **evidence**: [实现与具名回归](evidence/tui-conversation.md)；执行和体验记录见文末历史入口。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
@@ -74,19 +74,19 @@ Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，�
 
 正常问答使用首行身份标记与统一正文列，用户消息使用带上下内边距的整行淡背景，耗时贴近回答；非正常交付状态继续明确显示。工作过程组标题固定为中性的名称与调用数量，不显示结局后缀；工具状态由形状、颜色与文字共同表达，名称/对象/状态文字普通字重同色，仅状态标记着色。摘要续行与灰色详情采用两列组内缩进，节点执行信息与展开行为保留。具体规则归[界面契约](../contracts/INTERFACE_CONTRACT.md#visual-grouping)，验证见[消息呈现证据](evidence/tui-conversation.md#消息呈现)。
 
-语言弹窗按选项与错误测量高度，通常无错误为11行；元信息与选项、选项与操作之间各留一行，左右各留两列。极窄或低窗口先缩减装饰，保留可辨识选项、可滚动错误和退出提示，绘制与命中共用区域。普通设置页及其他弹窗沿用原布局；多行输入、待发与底部帮助不变。见[第二轮视觉证据](evidence/tui-conversation.md#第二轮视觉调整)。
+语言弹窗按选项与错误测量高度，通常无错误为11行；元信息与选项、选项与操作之间各留一行，左右各留两列。极窄或低窗口先缩减装饰，保留可辨识选项、可滚动错误和退出提示，绘制与命中共用区域。普通设置页及其他弹窗沿用原布局；多行输入、待发与底部帮助不变。见[语言弹窗证据](evidence/tui-conversation.md#第二轮视觉调整)。
 
 回答中的带语言代码块使用内置syntect语法/主题着色，再沿用既有原文glyph与换行路径；未知/无语言及行内代码保持原配色。跨行语法状态限定在单个代码块，保留空行、缩进、连续背景与UTF-8原文锚点，不读取外部语法文件，不作用于用户输入、状态或工具正文。
 
 Agent回答（含恢复回答）正文使用pulldown-cmark的Markdown投影：标题、段落、列表、引用、粗体/斜体/删除线、行内代码、代码块、链接与任务列表以终端样式显示；代码带语言标签、连续背景与结束标记，保留空行、缩进并软换行。表格按Unicode列宽对齐及Markdown对齐方向排列，列宽不足时按记录/字段展示；单元格内语法转可读文本，链接地址保留，生成行关联原始表格行位置。HTML与脚注保留可读原文；图片显示说明与地址，不读取资源。用户输入、错误、状态和工具详情不解析Markdown。
 
-内部显示预览与最终回答共用消息位置，支持原文快照更新、未交付标记和最终替换，已用离线场景验证；Custom Chat/Responses 与 SIWC 已接真实正文流，固定SDK接入也已接线（固定接入流式离线回归已通过）；预览不进入模型History、Thread或核心Trace。
+内部显示预览与最终回答共用消息位置，支持原文快照更新、未交付标记和最终替换；Custom Chat/Responses、SIWC与固定SDK接入共用正文预览通路；预览不进入模型History、Thread或核心Trace。
 
 多行输入超出显示高度时，在卡片底部显示可见行范围及总显示行数；草稿和光标编辑语义不变。会话弹窗分离标题与操作提示，标明当前/不可恢复记录，空列表提供返回提示；工具详情的身份、工具及参数/结果标题使用不同强调，错误结果标题使用错误色。
 
 至少16行且无弹窗时，输入底边为空则合并与快捷提示之间的重复空白，为正文增加一行；实际显示行数提示时保留原间隔。输入几何与行数提示由同一计算供布局和绘制消费，三语、窄屏、反馈占高及低窗口边界见[底部间距证据](evidence/tui-conversation.md#底部间距)。
 
-主布局使用具名区域；输入测量、绘制和键盘编辑共用正文列宽规则，正文、反馈、提示与光标位置统一派生。对话换行、可视行数、绘制、动画可见范围和内容点击共用内容矩形。缩放后保留宽字符编辑与原文阅读锚点，输入外框点击仍只切换焦点，不定位文本光标。该结构整理保持既有画面，未迁移弹窗外壳或修改消息内部间距；见[共享几何证据](evidence/tui-conversation.md#共享几何)。
+主布局使用具名区域；输入测量、绘制和键盘编辑共用正文列宽规则，正文、反馈、提示与光标位置统一派生。对话换行、可视行数、绘制、动画可见范围和内容点击共用内容矩形。缩放后保留宽字符编辑与原文阅读锚点，输入外框点击仍只切换焦点，不定位文本光标。见[共享几何证据](evidence/tui-conversation.md#共享几何)。
 
 [证据：表格、输入溢出和详情](evidence/tui-conversation.md#表格输入溢出和详情)。
 
@@ -108,7 +108,7 @@ TUI投影最近一次`ContextTokensMeasured`：单行header居中显示当前tok
 
 正文预览出现后显示“正在生成回答”，替换思考等待尾行；重试/工具响应清除候选，失败或取消保留 Audit，最终权威回答原位交付。
 
-明确 commentary/reasoning 不进入最终回答预览：commentary 走独立过程预览，reasoning 不向用户显示；晚到 phase 可清空此前未知类别候选；固定SDK接入复用同一正文预览生命周期，相关离线流式回归已通过，真实服务覆盖范围见[模型协议能力](model-protocols.md)。
+明确 commentary/reasoning 不进入最终回答预览：commentary 走独立过程预览，reasoning 不向用户显示；晚到 phase 可清空此前未知类别候选；固定SDK接入复用同一正文预览生命周期，真实服务覆盖范围见[模型协议能力](model-protocols.md)。
 
 [证据：活动组交互](evidence/tui-conversation.md#活动组交互)。
 
@@ -195,4 +195,6 @@ Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独
 
 ## Verification limits and history
 
-`d23202b` 的 713 通过和 `8f238dc` 的 26 项定向测试属于 [M0.5 阶段证据](../archive/2026-10-21-steer-delivery-and-experience.md)，不代表当前最后完整回归。后续[架构治理回归](../archive/2026-10-21-architecture-governance-delivery.md)已覆盖此前 F7、队列布局和光标相关测试；最新完整回归、后续定向验证和用户体验状态由 [STATUS](../STATUS.md)维护。忽略项不算通过，字符网格/合成输入测试不替代真实终端体验。早期环境受限测试和独立 UI 任务的证据边界仍按[原收束记录](../archive/2026-10-16-conversation-and-model-closure.md)及各自任务入口保留。
+[具名回归定位](evidence/tui-conversation.md)说明自动化证据覆盖面；列出测试不表示已运行，字符网格和合成输入不替代真实终端体验。
+
+执行批次、诊断演进和验收事实归[证据历史](../archive/2026-10-23-tui-capability-evidence-history.md)、[M0.5记录](../archive/2026-10-21-steer-delivery-and-experience.md)、[架构治理记录](../archive/2026-10-21-architecture-governance-delivery.md)和[会话收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。当前工作与待确认项只由[STATUS](../STATUS.md)维护。
