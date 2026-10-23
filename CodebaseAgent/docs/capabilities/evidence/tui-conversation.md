@@ -72,6 +72,10 @@
 - command presentation: `src/tui.rs` — `TuiState::slash_suggestions`；`src/tui/rendering.rs` — `draw_slash_suggestions`；`src/tui.rs` — `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
 - tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
 
+## 底部间距
+
+实现：`src/tui/rendering.rs::input_geometry`、`draw`、`draw_input`。测试：`composer_help_spacing_follows_visible_bottom_row_in_each_locale`覆盖三语普通输入、错误反馈、长输入行数提示、反馈和待发挤压可见高度、窄屏提示不可见、低窗口、不可编辑运行和设置弹窗；既有光标、阅读锚点及小尺寸回归继续保留。[真实生产渲染样例](../../assets/tui-spacing/implemented/index.html)与修改前快照逐cell对照，验证范围和安装结果见[交付记录](../../archive/2026-10-23-composer-spacing-delivery.md)。
+
 ## 队列布局
 
 对应规则：CV-011: Queue/Steer client projection and serial delivery

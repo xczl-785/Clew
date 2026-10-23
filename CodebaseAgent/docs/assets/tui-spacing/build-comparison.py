@@ -11,7 +11,7 @@ page = ['''<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>间距优化 · 第一轮对照</title>
 <style>body{margin:32px;background:#17191c;color:#e5e7eb;font:16px/1.7 system-ui,sans-serif}main{max-width:1500px;margin:auto}h1{font-size:28px}h2{margin-top:40px}p{max-width:1000px;color:#bfc7d1}.pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}.panel{min-width:0;overflow:auto}img{display:block;width:100%;max-width:1000px;border:1px solid #424a54}.narrow img{width:400px;max-width:100%}h3{font-size:16px;color:#94d9cf}a{color:#9bc7ef}strong{color:#fff}@media(max-width:850px){.pair{grid-template-columns:1fr}body{margin:16px}}label{display:block;margin:20px 0}.notes{border-left:3px solid #94d9cf;padding-left:20px}</style>
 <main><h1>先把底部两段空白合成一段</h1>
-<p>左侧是当前程序的真实 Ratatui 渲染缓冲区，使用离线模拟数据。右侧是按同一字符网格制作的<strong>设计示意，尚未实现</strong>。字体由浏览器绘制，不代替实际终端验收。</p>
+<p>本页保留已获确认的设计对照：左侧是修改前程序的真实 Ratatui 渲染缓冲区，右侧是按同一字符网格制作的<strong>设计示意</strong>。交付后的真实渲染见<a href="implemented/index.html">实现样例</a>。字体由浏览器绘制，不代替实际终端验收。</p>
 <div class="notes"><p>推荐第一步：保留输入框内部上下各一行留白，取消快捷提示上方额外的一行空白。输入框与快捷提示之间由两行空白变为一行，多出来的一行还给正文。</p>
 <p>输入文字、错误提示、待发内容和模型信息全部保留。输入框底边若正在显示行数，则保留原间隔，避免行数与快捷提示紧贴。文字仍按整行移动；没有半行排版。窗口低于16行、弹窗和消息内部间距本轮示意均不调整。</p></div>
 <label><input id="crop" type="checkbox" checked> 只看底部操作区域（取消后看完整画面）</label>
@@ -53,7 +53,7 @@ for name, label in zip(CASES, LABELS):
         cropped = re.sub(r'height="\d+" viewBox="0 0 \d+ \d+"', f'height="{height*20-top}" viewBox="0 {top} {width*10} {height*20-top}"', svg, count=1)
         (ROOT / f"{name}{suffix}-dock.svg").write_text(cropped, encoding="utf-8")
     page.append(f'<section><h2>{label} · {width}列 × {height}行</h2><div class="pair {"narrow" if width < 80 else ""}">')
-    for suffix, title in [("", "当前 · 生产渲染"), ("-proposed", "推荐 · 未实施示意")]:
+    for suffix, title in [("", "修改前 · 生产渲染"), ("-proposed", "已确认方案 · 设计示意")]:
         page.append(f'<div class="panel"><h3>{title}</h3><img data-base="{name}{suffix}" src="{name}{suffix}-dock.svg" alt="{label}：{title}"></div>')
     page.append('</div></section>')
     if not can_merge:

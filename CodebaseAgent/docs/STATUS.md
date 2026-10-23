@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `spacing phase 1 samples ready; visual alignment pending` |
-| Active | 产品及旧原型空态引导已清理；间距优化阶段1已提供现状样例与推荐对照 |
-| Recommended action | 查看前后对照，集中对齐底部间距与保留条件，然后进入主界面实现 |
+| State | `composer spacing delivered; experience pending` |
+| Active | 已批准的底部重复留白合并已实现、验证并安装；等待实际终端体验反馈 |
+| Recommended action | 试用普通输入、错误及多行输入的底部间距；按反馈校正，再选择有明确问题的其他区域 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
-| Open decision | 优化的具体视觉密度与样式尚待样例对齐；产品转型方向未定义；其他Deferred保持原边界 |
+| Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
@@ -20,7 +20,7 @@
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
-用户已要求清理旧原型并开始优化；旧原型清理已推送`ec2c4c5`。按[准备方案](architecture/tui-spacing-plan.md)启动阶段1，已完成[11组现状样例](assets/tui-spacing/index.html)及[4组推荐对照](assets/tui-spacing/comparison.html)。推荐合并输入底边为空时的重复留白，底边显示行数则保留间隔。当前尚未修改生产布局，先集中对齐这些可见样式，再连续推进已确定范围。默认主Agent统筹，subagent承担独立盘点和回归，阶段2与阶段4后轻量复核，按可交付增量提交推送。
+用户查看[首轮对照](assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。实际终端体验待用户反馈，其他消息内部与弹窗新样式未实施；后续按已确认范围连续推进，不推定尚未展示的视觉方案已获接受。
 
 ## Deferred
 
@@ -46,7 +46,7 @@
 
 已确认约束：继续使用Ratatui、控制改动范围。推荐先以同一终端环境的代表性画面定位重复留白、对齐与装饰问题，明确父布局间隔和区域内部留白的责任，让测量、绘制、光标与命中共用几何；按需尝试背景、侧边标记或半块装饰。具体布局和值尚未通过视觉样例确定，不承诺普通文字任意半行或像素排版，不默认迁移框架、重写终端层或依赖特殊协议。
 
-用户已安排准备工作，方案与下一动作见Active；布局实施仍待代表性样例和完整方案集中对齐后启动。不重启独立interaction-redesign任务，也不启动超大历史性能优化或Subagent专用界面。实施前重新核对当前布局及国际化后的文案长度；验收需有真实终端前后对照的用户确认，并保持窄/低窗口、多行输入、提示显隐、阅读位置、光标与命中行为正确。
+首轮底部间距已交付，见Active；本节保留其他区域的候选，不重复开启已完成切片。新增区域先定位实际视觉问题并集中对齐样例。不重启独立interaction-redesign任务，也不启动超大历史性能优化或Subagent专用界面。验收需有真实终端前后对照的用户确认，并保持窄/低窗口、多行输入、提示显隐、阅读位置、光标与命中行为正确。
 
 ### Subagent 协作界面
 

@@ -4095,7 +4095,19 @@ mod tests {
                     for y in 0..height {
                         for x in 0..width {
                             if !(20..100).contains(&x) {
-                                assert_eq!(buffer[(x, y)].symbol(), background[(x, y)].symbol());
+                                // Modal shells retain their original footer spacing;
+                                // the unobstructed shell now places dock/input one row lower.
+                                let background_y = if y >= state.body_area.bottom()
+                                    && y < state.input_region.bottom()
+                                {
+                                    y + 1
+                                } else {
+                                    y
+                                };
+                                assert_eq!(
+                                    buffer[(x, y)].symbol(),
+                                    background[(x, background_y)].symbol()
+                                );
                                 if buffer[(x, y)].symbol() != " " {
                                     assert_eq!(buffer[(x, y)].fg, super::theme::LINE);
                                     visible_background += 1;
@@ -4456,6 +4468,84 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    #[test]
+    fn composer_help_spacing_follows_visible_bottom_row_in_each_locale() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            for (scenario, width, height, expected_help, has_hint) in [
+                ("plain", 100, 32, 2, false),
+                ("feedback", 100, 32, 2, false),
+                ("overflow", 100, 32, 3, true),
+                ("crowded_feedback", 40, 16, 3, true),
+                ("narrow_overflow", 12, 24, 2, false),
+                ("low", 100, 15, 2, false),
+                ("running", 100, 32, 2, false),
+                ("popup", 100, 32, 3, false),
+            ] {
+                let mut state = state();
+                state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+                if matches!(scenario, "overflow" | "narrow_overflow" | "running") {
+                    state.input.insert("a\nb\nc\nd\ne\nf\ng");
+                }
+                if scenario == "crowded_feedback" {
+                    state.delivery.steering_enabled = true;
+                    state.input.insert("a\nb\nc\nd\ne");
+                    state.input_feedback = Some(super::ComposerFeedback::UnknownCommand(
+                        "/a-very-long-unknown-command-with-many-characters-for-feedback-wrapping"
+                            .into(),
+                    ));
+                    for _ in 0..3 {
+                        state
+                            .delivery
+                            .pending_inputs
+                            .enqueue("queued follow-up question".into())
+                            .unwrap();
+                    }
+                }
+                if scenario == "feedback" {
+                    state.input_feedback =
+                        Some(super::ComposerFeedback::UnknownCommand("/missing".into()));
+                } else if scenario == "running" {
+                    state.running = true;
+                } else if scenario == "popup" {
+                    state.app_settings =
+                        Some(super::settings_panel::SettingsPanel::new(true, language));
+                }
+                let draft = state.input.text.clone();
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                for _ in 0..2 {
+                    terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                    assert_eq!(
+                        state.input_region.bottom(),
+                        height - expected_help,
+                        "{language}/{scenario}"
+                    );
+                    assert_eq!(state.input.text, draft);
+                    if scenario != "popup" {
+                        let bottom = state.input_region.bottom() - 1;
+                        let row_has_text = |y| {
+                            (0..width).any(|x| {
+                                !terminal.backend().buffer()[(x, y)]
+                                    .symbol()
+                                    .trim()
+                                    .is_empty()
+                            })
+                        };
+                        assert_eq!(
+                            row_has_text(bottom),
+                            has_hint,
+                            "{language}/{scenario} bottom"
+                        );
+                        assert_eq!(
+                            row_has_text(bottom + 1),
+                            !has_hint,
+                            "{language}/{scenario} gap"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -6032,14 +6122,14 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         render_at(&mut state, 90, 18);
         assert_eq!(state.regions.timeline, Rect::default());
-        assert_eq!(state.regions.detail.height, 7);
+        assert_eq!(state.regions.detail.height, 8);
         state.navigation.detail_scroll.set_dimensions(100, 8);
         state.navigation.detail_scroll.jump_to_start();
         state.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(state.navigation.detail_scroll.offset(), 6);
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(state.regions.detail, Rect::default());
-        assert_eq!(state.regions.timeline.height, 7);
+        assert_eq!(state.regions.timeline.height, 8);
     }
 
     #[test]
@@ -6093,7 +6183,7 @@ mod tests {
         for (x, y) in [(0, 0), (99, 0), (0, 12), (99, 12), (0, 29), (99, 29)] {
             assert_eq!(buffer[(x, y)].bg, Color::Rgb(12, 12, 12));
         }
-        assert_eq!(state.input_region.bottom(), 27);
+        assert_eq!(state.input_region.bottom(), 28);
         assert!(buffer[(2, 28)].symbol() == "E");
         assert_eq!(buffer[(2, 29)].symbol(), " ");
         assert_eq!(buffer[(0, 1)].symbol(), " ");
@@ -6165,13 +6255,17 @@ mod tests {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
                 terminal.draw(|frame| draw(frame, &mut state)).unwrap();
                 if width >= 12 && height >= 9 {
+                    let help_rows = if height >= 16 {
+                        2
+                    } else {
+                        super::help_height(height)
+                    };
                     assert_eq!(
                         state.input_region,
-                        Rect::new(0, height - 3 - super::help_height(height), width, 3)
+                        Rect::new(0, height - 3 - help_rows, width, 3)
                     );
                     assert_eq!(
-                        terminal.backend().buffer()[(2, height - 2 - super::help_height(height))]
-                            .symbol(),
+                        terminal.backend().buffer()[(2, height - 2 - help_rows)].symbol(),
                         ">"
                     );
                     assert!(state.regions.timeline.bottom() <= height - 4);

@@ -790,8 +790,10 @@ async fn export_tui_spacing_baseline() {
             .replace('>', "&gt;")
             .replace('"', "&quot;")
     }
-    let directory = std::path::Path::new("docs/assets/tui-spacing");
-    std::fs::create_dir_all(directory).unwrap();
+    let directory = std::env::var_os("CBA_TUI_SPACING_OUTPUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("docs/assets/tui-spacing"));
+    std::fs::create_dir_all(&directory).unwrap();
     let mut cases = Vec::new();
     for language in ["zh-Hans", "zh-Hant", "en"] {
         cases.push((
@@ -904,7 +906,7 @@ async fn export_tui_spacing_baseline() {
                 serde_json::json!({"y":y,"text":text.trim_end()})
             })
             .collect::<Vec<_>>();
-        std::fs::write(directory.join(format!("{name}.json")),serde_json::to_vec(&serde_json::json!({"fixture":kind,"locale":language,"width":width,"height":height,"input":rect(state.input_region),"body":rect(state.body_area),"help_rows":help_height(height),"rows":rows,"cells":cells})).unwrap()).unwrap();
+        std::fs::write(directory.join(format!("{name}.json")),serde_json::to_vec(&serde_json::json!({"fixture":kind,"locale":language,"width":width,"height":height,"input":rect(state.input_region),"body":rect(state.body_area),"help_rows":height.saturating_sub(state.input_region.bottom()),"rows":rows,"cells":cells})).unwrap()).unwrap();
         index.push_str(&format!("<article><h2>{name} ({width} × {height})</h2><img src=\"{name}.svg\" alt=\"{name}\"><p><a href=\"{name}.json\">Cell and geometry data</a></p></article>"));
     }
     std::fs::write(directory.join("index.html"), index).unwrap();
