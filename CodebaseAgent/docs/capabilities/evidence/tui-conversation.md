@@ -14,6 +14,18 @@
 
 **Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后错误清除、长提示全文入口、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。
 
+## 选择与纯文本复制
+
+对应规则：CV-009 的“选择与纯文本复制”。
+
+**Evidence**：`src/tui/input_editor.rs` — `InputEditor::hit_test`、`begin_selection`、`extend_selection`、`edit_key`；`src/tui/selection.rs` — `CopyDocument`、`TuiState::handle_selection_event`、`service_copy`、`register_readonly_surface`；`src/tui/clipboard.rs` — `ClipboardWorker::request`、`poll`。渲染器消费 `ConversationLine::copy`，选择不从屏幕装饰反推源文本。
+
+具名回归：`src/tui/selection_tests.rs` — `input_mouse_selection_uses_drawn_geometry_and_copies_plain_multiline_text`、`right_click_copy_failure_preserves_draft_and_selection`、`delayed_copy_success_does_not_clear_reselected_identical_input_range`、`ctrl_c_exit_and_running_escape_keep_existing_semantics_without_selection`、`markdown_copy_omits_soft_wraps_and_freezes_streaming_text_across_resize`、`tool_summary_drag_selects_but_stationary_click_toggles_disclosure`、`switching_from_readonly_to_conversation_copies_the_new_surface`。
+
+边缘滚动：同文件的 `stationary_edge_drag_scrolls_conversation_and_stops_on_release`、`stationary_edge_drag_scrolls_input_without_changing_draft`；`advance_selection_scroll` 与实际鼠标事件共用命中和选区更新路径。长历史缓存成本由 `src/tui/performance_tests.rs::selection_large_history_benchmark` 提供可重复的离线基准入口，运行结果归交付记录。
+
+字素与反向选择：`src/tui/input_editor.rs` — `movement_deletion_and_wrapping_preserve_graphemes`、`reverse_drag_replacement_and_collapse_use_byte_ranges`、`word_and_line_drag_preserve_anchor_unit`。文本投影：`src/tui/markdown.rs` — `copy_code_joins_soft_wraps_preserves_indent_and_hard_empty_rows`、`copy_markdown_uses_visible_semantics_without_container_markers`、`copy_table_keeps_column_fragments_separate_without_alignment_padding`。后台边界：`src/tui/clipboard.rs` — `blocked_backend_rejects_extra_requests_and_keeps_completion_identity`、`failures_are_reported_and_later_requests_reuse_one_thread`、`dropping_worker_does_not_wait_for_a_blocked_os_call`。后台与 UI 接线测试注入假剪贴板，不宣称覆盖真实宿主终端或系统粘贴体验。
+
 ## 表格、输入溢出和详情
 
 对应规则：CV-009: TUI is a sequential Session projection

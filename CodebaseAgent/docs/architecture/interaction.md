@@ -28,6 +28,12 @@
 
 `tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态，以及唯一的逻辑 ActivityGroup 存储；对话活动条目只引用组的显示段，用户补充和已提交回答形成分段边界。同组各段共享折叠和终态，组变更使相关段的布局缓存失效。节点持有稳定身份和段归属，删除重试预览不移动其他节点的身份，迟到工具结果仍更新原节点。Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui` 拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。主对话鼠标按可见节点身份改变折叠状态，观察区继续拥有自己的键盘导航。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
 
+## Selection and clipboard ownership
+
+`tui/input_editor.rs` 拥有原始草稿、字素光标、视觉行与编辑选区；主绘制器给出实际输入几何并按同一范围高亮。`ConversationLine::copy` 由正文投影生成可复制语义文本和单元格映射，独立于阅读锚点和视觉装饰。`tui/selection.rs` 的 `SelectionState`、`CopyDocument` 协调选择、工具点击释放、快照重排和只读详情区域；显示快照不成为第二份运行事实，实时 Conversation 继续更新。
+
+`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步写入及结果，不持有草稿/选区。Windows 通过 arboard 写原生纯文本，后台线程按需启动并复用；退出不等待阻塞 OS 调用。TuiState 以请求身份和选区代数接收结果，旧完成不能操作新选择。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 的 Esc 取消路径仍独立。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
+
 ## Process messages and elapsed time
 
 工具状态的标记、颜色和本地化标签统一归`activity::ToolStatus`；摘要和详情只消费该投影，不推断执行结局。`tool_status_span`按生成摘要中的源字节位置定位状态标记，不依赖具体符号字形，也不匹配路径或工具输出中的符号。仅Running标记参与动画；恢复的Unknown不能显示为执行失败。

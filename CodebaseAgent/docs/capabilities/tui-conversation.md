@@ -19,7 +19,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 | --- | --- | --- | --- |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `CliArguments::parse`、`run_managed_tui`；`src/tui.rs` — `TerminalHost` | 对话、低敏感时间线和本地按需工具详情同屏展示 |
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
-| `tui` 中 `Ctrl+C` | 用户退出 TUI | `src/tui.rs` — `TuiState::handle_key`, `run_loop` | 运行中的 Turn 不伪造取消终态；持久 Thread 在下次打开时按中断恢复 |
+| `tui` 中 `Ctrl+C` | 有选区复制，无选区退出 TUI | `src/tui/selection.rs` — `selection_copy_key`；`src/tui.rs` — `TuiState::handle_key`, `run_loop` | 复制不提交输入；退出不伪造取消终态，持久 Thread 下次按中断恢复 |
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
 
 `EventReader` 的合成输入测试验证了 UI 主循环尚未消费事件时，取消信号已经送达；真实终端按键和 Provider 远端停止没有被这项测试宣称覆盖。
@@ -50,7 +50,21 @@ Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正�
 
 时间线显示低敏感 Trace，工具参数和有界 Output 默认折叠并只在本地按需展开。
 
-运行中 `Esc` 协作式取消当前 Turn；`Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。
+运行中 `Esc` 协作式取消当前 Turn；无选区时 `Ctrl+C` 退出 TUI，不提交取消终态，持久 Thread 中的未完成 Turn 在下次打开时按中断恢复处理。`Ctrl+Q` 保留为空闲时退出。有选区的复制优先级见下节。
+
+#### 选择与纯文本复制
+
+Windows 原生纯文本复制覆盖当前输入草稿、对话可见内容，以及已接入的观察详情、元数据和模型详情只读文本。鼠标拖选、双击词和三击逻辑行建立选区；Ctrl+C、Ctrl+Insert 和有选区时的右键显式复制。右键粘贴尚不支持，另行评估；远程剪贴板、富文本、图片和配置编辑字段不在此范围。
+
+拖选超出当前文本区上下边缘时自动滚动；鼠标停住仍继续，松开、失焦或到达内容边界后停止。模态遮挡时只能选择最上层已接入的只读文本。
+
+输入命中和移动以字素边界为准；插入、粘贴、Backspace/Delete 替换已有选区，普通 Left/Right 收拢到相应端。选择和复制不改草稿、不发送输入，不改变 Queue/Steer 或持久消息。复制成功仅解除仍匹配的选区，失败保留文本及选择；迟到结果不得清除新选择，即使文本与范围相同。
+
+对话复制可见语义文本，不包含角色标记、背景填充、代码框线等装饰；视觉软换行不变成硬换行，真实换行与代码缩进保留。折叠工具详情不进入载荷。工具摘要拖动用于选择，静止点击释放后才展开/收起；不重新引入活动焦点模式。
+
+选择中的对话/详情固定文本版本，窗口改变宽度时按该版本重排，Agent 的运行事实继续接收。剪贴板由有界后台请求执行，不在 UI 线程等待 OS；忙和失败反馈留在界面，退出不等待被阻塞的写入。无选区退出及 Esc 取消语义不被复制接管。
+
+[证据：选择与纯文本复制](evidence/tui-conversation.md#选择与纯文本复制)。
 
 #### 恢复与历史阅读
 

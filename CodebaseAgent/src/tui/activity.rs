@@ -70,6 +70,7 @@ impl ToolStatus {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct ToolNode {
     pub call_id: u64,
     pub status: ToolStatus,
@@ -103,6 +104,7 @@ impl ToolNode {
         }
     }
 }
+#[derive(Clone)]
 pub(super) enum ActivityNode {
     ProcessMessage {
         message_id: String,
@@ -135,6 +137,7 @@ impl ActivityNode {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct ActivityItem {
     /// Stable across preview reconciliation and retries; never a vector index.
     pub id: usize,
@@ -142,6 +145,7 @@ pub(super) struct ActivityItem {
     pub content: ActivityNode,
 }
 
+#[derive(Clone)]
 pub(super) struct ActivityGroup {
     pub session_id: String,
     pub turn_id: Option<u64>,
@@ -380,6 +384,18 @@ impl ActivityGroup {
             count as u64,
         ));
         let mut lines = rows(entry, 0, 0, &title, width, theme::MUTED);
+        for line in &mut lines {
+            let skip = "\u{25b8} "
+                .len()
+                .saturating_sub(line.position.byte)
+                .min(line.text.len());
+            line.copy = if skip == line.text.len() {
+                super::copy_text::CopyRow::default()
+            } else {
+                super::copy_text::CopyRow::plain(&line.text[skip..], line.position.byte > 0)
+                    .shift(unicode_width::UnicodeWidthStr::width(&line.text[..skip]) as u16)
+            };
+        }
         if !self.expanded {
             return lines;
         }
@@ -417,6 +433,7 @@ impl ActivityGroup {
                         let mut spans = vec![Span::raw("  ")];
                         spans.extend(line.spans);
                         lines.push(ConversationLine {
+                            copy: line.copy.shift(2),
                             decoration: super::MessageDecoration::default(),
                             is_header: false,
                             text: spans.iter().map(|span| span.content.as_ref()).collect(),
@@ -521,6 +538,7 @@ impl ActivityGroup {
             // Decoration is outside the source byte range, including wrapped rows.
             for line in &mut status {
                 let padding = " ".repeat(usize::from(indent));
+                line.copy = std::mem::take(&mut line.copy).shift(indent);
                 line.text.insert_str(0, &padding);
                 line.spans.insert(0, Span::raw(padding));
             }
@@ -630,6 +648,11 @@ fn styled_rows_with_indent(
             )
         })
         .collect::<Vec<_>>();
+    let skip_copy = if first_has_source_indent {
+        spans.iter().take(2).map(|s| s.content.len()).sum()
+    } else {
+        0
+    };
     let clean = spans
         .iter()
         .map(|span| span.content.as_ref())
@@ -674,7 +697,15 @@ fn styled_rows_with_indent(
                 }
                 span_start = span_end;
             }
+            let skip = skip_copy.saturating_sub(start).min(wrapped.len());
+            let copy = if skip == wrapped.len() && !wrapped.is_empty() {
+                super::copy_text::CopyRow::default()
+            } else {
+                super::copy_text::CopyRow::plain(&wrapped[skip..], offset > 0)
+                    .shift(padding + unicode_width::UnicodeWidthStr::width(&wrapped[..skip]) as u16)
+            };
             result.push(ConversationLine {
+                copy,
                 decoration: super::MessageDecoration::default(),
                 is_header: false,
                 text: wrapped.clone(),
@@ -771,7 +802,7 @@ impl ActivityGroup {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) enum RunPhase {
     #[default]
     Idle,
@@ -792,7 +823,7 @@ pub(super) enum RunPhase {
     Failed,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RunActivity {
     pub(super) phase: RunPhase,
     // Observed call lifecycle, not physical workers or execution-domain capacity.
@@ -981,6 +1012,50 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_tool_wrap_omits_disclosure_status_and_continuation_padding() {
+        let spans = vec![
+            Span::raw(TOOL_EXPANDED_PREFIX),
+            Span::raw("* "),
+            Span::raw("read_file path/to/file - running"),
+        ];
+        for width in [1, 4, 12, 80] {
+            let lines = indented_rows(1, 1, 0, spans.clone(), width, true);
+            let copied = lines
+                .iter()
+                .filter(|line| line.copy.present)
+                .map(|line| line.copy.text.as_str())
+                .collect::<String>();
+            assert_eq!(copied, "read_file path/to/file - running", "width {width}");
+            for line in lines
+                .iter()
+                .skip(1)
+                .filter(|line| !line.copy.cells.is_empty())
+            {
+                if width >= 4 {
+                    assert!(line.copy.cells[0].0 >= 2);
+                }
+            }
+        }
+        let lines = indented_rows(
+            1,
+            1,
+            1,
+            vec![Span::raw("arguments:\n  source indent\n\noutput")],
+            12,
+            false,
+        );
+        let mut copied = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 && !line.copy.joined {
+                copied.push('\n');
+            }
+            copied.push_str(&line.copy.text);
+        }
+        assert_eq!(copied, "arguments:\n  source indent\n\noutput");
+    }
+
     use ratatui::style::Modifier;
 
     #[test]

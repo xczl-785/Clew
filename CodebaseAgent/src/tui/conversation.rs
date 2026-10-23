@@ -21,6 +21,7 @@ pub(super) enum ContentFormat {
     Markdown,
 }
 
+#[derive(Clone)]
 pub(super) struct DisplayMessage {
     /// The group owns its nodes and disclosure state; this entry is only a segment.
     pub activity: Option<usize>,
@@ -36,7 +37,7 @@ pub(super) struct DisplayMessage {
     pub elapsed_ms: Option<u64>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Conversation {
     pub messages: Vec<DisplayMessage>,
     groups: BTreeMap<usize, ActivityGroup>,

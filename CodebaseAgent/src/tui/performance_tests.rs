@@ -140,3 +140,50 @@ fn large_history_tui_benchmark() {
         report(turns, "width_reflow", samples);
     }
 }
+
+#[test]
+#[ignore = "offline selection cost measurement; excludes terminal I/O"]
+fn selection_large_history_benchmark() {
+    for count in [500, 5_000] {
+        let mut state = TuiState::new(super::tests::metadata());
+        state.observation_mode = ObservationMode::Hidden;
+        for n in 0..count {
+            state.conversation.push_message(
+                MessagePresentation::Agent,
+                "Agent",
+                &format!("Message {n}: {}", "plain text ".repeat(12)),
+                DeliveryState::Delivered,
+            );
+        }
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let area = state.regions.conversation_content();
+        let started = Instant::now();
+        state.handle_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: area.x + 3,
+            row: area.y + 1,
+            modifiers: KeyModifiers::NONE,
+        }));
+        report(count, "selection_snapshot", vec![elapsed_ms(started)]);
+        let pointer = state.conversation_layout.copy_document.text.as_ptr();
+        let mut samples = Vec::new();
+        for n in 0..20 {
+            let started = Instant::now();
+            state.handle_event(Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: area.x + 10 + n,
+                row: area.y + 3,
+                modifiers: KeyModifiers::NONE,
+            }));
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            samples.push(elapsed_ms(started));
+            assert_eq!(
+                state.conversation_layout.copy_document.text.as_ptr(),
+                pointer
+            );
+        }
+        assert!(state.has_copy_selection());
+        report(count, "cached_selection_drag_draw", samples);
+    }
+}

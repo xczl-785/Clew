@@ -1,0 +1,542 @@
+use super::*;
+use ratatui::backend::TestBackend;
+use std::sync::mpsc;
+
+fn state() -> TuiState {
+    let mut state = TuiState::new(super::super::tests::metadata());
+    state.observation_mode = ObservationMode::Hidden;
+    state
+}
+fn render(state: &mut TuiState, width: u16) -> ratatui::buffer::Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+    terminal.draw(|frame| draw(frame, state)).unwrap();
+    terminal.backend().buffer().clone()
+}
+fn mouse(state: &mut TuiState, kind: MouseEventKind, x: u16, y: u16) {
+    assert!(matches!(
+        state.handle_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })),
+        UiAction::Continue
+    ));
+}
+fn key(state: &mut TuiState, code: KeyCode, modifiers: KeyModifiers) -> UiAction {
+    state.handle_event(Event::Key(KeyEvent::new(code, modifiers)))
+}
+fn drag_input(state: &mut TuiState) {
+    let body = state.input_body;
+    let last = state.input.rows(body.width as usize).len() - 1;
+    state.input.viewport_row = 0;
+    mouse(
+        state,
+        MouseEventKind::Down(MouseButton::Left),
+        body.x,
+        body.y,
+    );
+    mouse(
+        state,
+        MouseEventKind::Drag(MouseButton::Left),
+        body.right() - 1,
+        body.y + last as u16,
+    );
+    mouse(
+        state,
+        MouseEventKind::Up(MouseButton::Left),
+        body.right() - 1,
+        body.y + last as u16,
+    );
+}
+fn drain_copy(state: &mut TuiState, worker: &mut clipboard::ClipboardWorker) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while state.selection.pending.is_some() || state.selection.request.is_some() {
+        state.service_copy(worker);
+        assert!(Instant::now() < deadline, "copy did not settle");
+        std::thread::yield_now();
+    }
+}
+fn request_text(state: &TuiState) -> &str {
+    &state.selection.request.as_ref().expect("copy queued").0
+}
+
+#[test]
+fn input_mouse_selection_uses_drawn_geometry_and_copies_plain_multiline_text() {
+    let mut state = state();
+    let text = "\u{4e2d}\u{6587} alpha\nsecond \u{1f469}\u{200d}\u{1f4bb}";
+    state.handle_event(Event::Paste(text.into()));
+    render(&mut state, 70);
+    assert!(state.input_body.height >= 2);
+    drag_input(&mut state);
+    assert_eq!(state.input.selected_text().as_deref(), Some(text));
+    let buffer = render(&mut state, 70);
+    assert_eq!(
+        buffer[(state.input_body.x, state.input_body.y)].bg,
+        theme::SELECTION
+    );
+    assert!(matches!(
+        key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL),
+        UiAction::Continue
+    ));
+    assert_eq!(request_text(&state), text);
+    let (sent, received) = mpsc::sync_channel(1);
+    let mut worker = clipboard::ClipboardWorker::with_backend(move |text| {
+        sent.send(text).unwrap();
+        Ok(())
+    });
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(received.recv_timeout(Duration::from_secs(1)).unwrap(), text);
+    assert_eq!(state.input.text, text);
+    assert!(state.input.selection_range().is_none());
+}
+
+#[test]
+fn right_click_copy_failure_preserves_draft_and_selection() {
+    let mut state = state();
+    state.handle_event(Event::Paste("draft text".into()));
+    render(&mut state, 70);
+    drag_input(&mut state);
+    let range = state.input.selection_range();
+    let body = state.input_body;
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Right),
+        body.x,
+        body.y,
+    );
+    assert_eq!(request_text(&state), "draft text");
+    let mut worker =
+        clipboard::ClipboardWorker::with_backend(|_| Err(clipboard::CopyError::Unavailable));
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(state.input.text, "draft text");
+    assert_eq!(state.input.selection_range(), range);
+}
+
+#[test]
+fn delayed_copy_success_does_not_clear_a_new_input_selection() {
+    let mut state = state();
+    state.handle_event(Event::Paste("first second".into()));
+    render(&mut state, 70);
+    drag_input(&mut state);
+    key(&mut state, KeyCode::Insert, KeyModifiers::CONTROL);
+    let (started, observed) = mpsc::sync_channel(1);
+    let (release, gate) = mpsc::sync_channel(1);
+    let mut worker = clipboard::ClipboardWorker::with_backend(move |_| {
+        started.send(()).unwrap();
+        gate.recv().unwrap();
+        Ok(())
+    });
+    state.service_copy(&mut worker);
+    observed.recv_timeout(Duration::from_secs(1)).unwrap();
+    let body = state.input_body;
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        body.x + 6,
+        body.y,
+    );
+    mouse(
+        &mut state,
+        MouseEventKind::Drag(MouseButton::Left),
+        body.x + 12,
+        body.y,
+    );
+    mouse(
+        &mut state,
+        MouseEventKind::Up(MouseButton::Left),
+        body.x + 12,
+        body.y,
+    );
+    assert_eq!(state.input.selected_text().as_deref(), Some("second"));
+    state.copy_notice = Some("new selection notice".into());
+    release.send(()).unwrap();
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(
+        state
+            .copy_notice
+            .as_ref()
+            .map(|text| state.locale.text(text)),
+        Some("new selection notice".into())
+    );
+    assert_eq!(state.input.selected_text().as_deref(), Some("second"));
+}
+
+#[test]
+fn delayed_copy_success_does_not_clear_reselected_identical_input_range() {
+    let mut state = state();
+    state.handle_event(Event::Paste("first second".into()));
+    render(&mut state, 70);
+    drag_input(&mut state);
+    key(&mut state, KeyCode::Insert, KeyModifiers::CONTROL);
+    let (started, observed) = mpsc::sync_channel(1);
+    let (release, gate) = mpsc::sync_channel(1);
+    let mut worker = clipboard::ClipboardWorker::with_backend(move |_| {
+        started.send(()).unwrap();
+        gate.recv().unwrap();
+        Ok(())
+    });
+    state.service_copy(&mut worker);
+    observed.recv_timeout(Duration::from_secs(1)).unwrap();
+    state.selection.last_click = None;
+    drag_input(&mut state);
+    assert_eq!(state.input.selected_text().as_deref(), Some("first second"));
+    state.copy_notice = Some("new selection notice".into());
+    release.send(()).unwrap();
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(
+        state
+            .copy_notice
+            .as_ref()
+            .map(|text| state.locale.text(text)),
+        Some("new selection notice".into())
+    );
+    assert_eq!(state.input.selected_text().as_deref(), Some("first second"));
+}
+
+#[test]
+fn ctrl_c_exit_and_running_escape_keep_existing_semantics_without_selection() {
+    let mut state = state();
+    assert!(matches!(
+        key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL),
+        UiAction::Exit
+    ));
+    state.begin_turn("question".into());
+    assert!(matches!(
+        key(&mut state, KeyCode::Esc, KeyModifiers::NONE),
+        UiAction::Continue
+    ));
+    assert!(matches!(
+        key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL),
+        UiAction::Exit
+    ));
+    assert!(state.selection.request.is_none());
+}
+
+fn select_conversation_text(state: &mut TuiState) {
+    let doc = CopyDocument::new(&state.conversation_layout.lines);
+    let first = doc.rows.iter().position(|cells| !cells.is_empty()).unwrap();
+    let last = doc
+        .rows
+        .iter()
+        .rposition(|cells| !cells.is_empty())
+        .unwrap();
+    let area = state.regions.conversation_content();
+    let x = area.x + doc.rows[first][0].0;
+    let y = area.y + (first - state.conversation_scroll.offset) as u16;
+    mouse(state, MouseEventKind::Down(MouseButton::Left), x, y);
+    let y = area.y + (last - state.conversation_scroll.offset) as u16;
+    mouse(
+        state,
+        MouseEventKind::Drag(MouseButton::Left),
+        area.right() - 1,
+        y,
+    );
+    mouse(
+        state,
+        MouseEventKind::Up(MouseButton::Left),
+        area.right() - 1,
+        y,
+    );
+}
+
+#[test]
+fn markdown_copy_omits_soft_wraps_and_freezes_streaming_text_across_resize() {
+    let mut state = state();
+    let plain = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda";
+    let body = format!("**{plain}**");
+    let id = state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        &body,
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 36);
+    assert!(
+        CopyDocument::new(&state.conversation_layout.lines)
+            .rows
+            .iter()
+            .filter(|cells| !cells.is_empty())
+            .count()
+            > 1
+    );
+    select_conversation_text(&mut state);
+    assert!(state.selection_snapshot.is_some());
+    state
+        .conversation
+        .replace_body(id, "new streamed content", DeliveryState::Delivered);
+    state.handle_event(Event::Resize(70, 40));
+    render(&mut state, 70);
+    key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(request_text(&state), plain);
+}
+
+#[test]
+fn tool_summary_drag_selects_but_stationary_click_toggles_disclosure() {
+    let mut state = state();
+    state.begin_turn("question".into());
+    let id = state.active_group.unwrap();
+    state.conversation.group_mut(id).unwrap().add_tool(1).status = ToolStatus::Success;
+    state.conversation.tools.insert(
+        (state.session_id.clone(), 1),
+        ToolDetail {
+            tool_name: "read_file".into(),
+            arguments: Some("{\"path\":\"sample.rs\"}".into()),
+            output: Some("contents".into()),
+            is_error: false,
+        },
+    );
+    render(&mut state, 80);
+    let area = state.regions.conversation_content();
+    let (row, line) = state
+        .conversation_layout
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| {
+            line.position.entry == id && line.position.part > 0 && line.position.field == 0
+        })
+        .unwrap();
+    let target = (line.position.entry, line.position.part);
+    let doc = CopyDocument::new(&state.conversation_layout.lines);
+    let x = area.x + doc.rows[row][0].0;
+    let y = area.y + (row - state.conversation_scroll.offset) as u16;
+    assert!(!tool_expanded(&state, target));
+    mouse(&mut state, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(
+        &mut state,
+        MouseEventKind::Drag(MouseButton::Left),
+        x + 5,
+        y,
+    );
+    mouse(&mut state, MouseEventKind::Up(MouseButton::Left), x + 5, y);
+    assert!(!tool_expanded(&state, target));
+    state.selection.last_click = None;
+    mouse(&mut state, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(&mut state, MouseEventKind::Up(MouseButton::Left), x, y);
+    assert!(tool_expanded(&state, target));
+    state.selection.last_click = None;
+    mouse(&mut state, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(&mut state, MouseEventKind::ScrollDown, x, y);
+    mouse(&mut state, MouseEventKind::Up(MouseButton::Left), x, y);
+    assert!(
+        tool_expanded(&state, target),
+        "wheel gesture must not toggle tool"
+    );
+}
+
+fn tool_expanded(state: &TuiState, target: (usize, usize)) -> bool {
+    let node = state
+        .conversation
+        .group(target.0)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.id + 1 == target.1)
+        .unwrap();
+    match &node.content {
+        ActivityNode::Tool(tool) => tool.expanded,
+        _ => panic!("expected tool"),
+    }
+}
+
+#[test]
+fn switching_from_readonly_to_conversation_copies_the_new_surface() {
+    let mut state = state();
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        "conversation text",
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 80);
+    let area = Rect::new(0, 0, 20, 1);
+    state.register_readonly_surface("test-detail", area, "other detail text", 0);
+    mouse(&mut state, MouseEventKind::Down(MouseButton::Left), 0, 0);
+    mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 10, 0);
+    mouse(&mut state, MouseEventKind::Up(MouseButton::Left), 10, 0);
+    assert!(state.selection.surface.is_some());
+    select_conversation_text(&mut state);
+    assert!(state.selection.surface.is_none());
+    key(&mut state, KeyCode::Insert, KeyModifiers::CONTROL);
+    assert_eq!(request_text(&state), "conversation text");
+}
+
+#[test]
+fn focus_loss_cancels_empty_conversation_gesture_but_preserves_real_selection() {
+    let mut state = state();
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        "conversation text",
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 80);
+    let area = state.regions.conversation_content();
+    assert!(state.conversation_scroll.follow_tail);
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    assert!(state.selection_snapshot.is_some());
+    state.handle_event(Event::FocusLost);
+    assert!(state.selection_snapshot.is_none());
+    assert!(state.conversation_scroll.follow_tail);
+    mouse(
+        &mut state,
+        MouseEventKind::Up(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    select_conversation_text(&mut state);
+    state.handle_event(Event::FocusLost);
+    assert!(state.selection_snapshot.is_some());
+    assert!(state.has_copy_selection());
+}
+
+#[test]
+fn accepted_input_paste_releases_read_selection_but_rejected_paste_does_not() {
+    let mut state = state();
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        "conversation text",
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 80);
+    select_conversation_text(&mut state);
+    state.running = true;
+    state.delivery.steering_enabled = false;
+    state.handle_event(Event::Paste("rejected".into()));
+    assert!(state.selection_snapshot.is_some());
+    assert!(state.input.text.is_empty());
+    state.running = false;
+    state.focus = Focus::Input;
+    let generation = state.selection.generation;
+    state.handle_event(Event::Paste("draft".into()));
+    assert_eq!(state.input.text, "draft");
+    assert!(state.selection_snapshot.is_none());
+    assert!(!state.has_copy_selection());
+    assert_ne!(state.selection.generation, generation);
+}
+
+#[test]
+fn unchanged_draw_reuses_copy_document_and_resize_preserves_copy() {
+    let mut state = state();
+    let text = "alpha beta gamma delta epsilon zeta eta theta";
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        text,
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 80);
+    let cached = state.conversation_layout.copy_document.text.as_ptr();
+    render(&mut state, 80);
+    assert_eq!(
+        cached,
+        state.conversation_layout.copy_document.text.as_ptr()
+    );
+    select_conversation_text(&mut state);
+    render(&mut state, 30);
+    key(&mut state, KeyCode::Insert, KeyModifiers::CONTROL);
+    assert_eq!(request_text(&state), text);
+}
+
+#[test]
+fn restoring_saved_view_discards_copy_owner_but_keeps_draft() {
+    let mut old = state();
+    old.handle_event(Event::Paste("draft".into()));
+    render(&mut old, 80);
+    drag_input(&mut old);
+    key(&mut old, KeyCode::Insert, KeyModifiers::CONTROL);
+    let (_, owner) = old.selection.request.take().unwrap();
+    old.selection.pending = Some((42, owner));
+    let mut preferences = TuiPreferences::default();
+    preferences.model_switch_view = Some(Box::new(old));
+    let restored = TuiState::with_preferences(super::super::tests::metadata(), &mut preferences);
+    assert_eq!(restored.input.text, "draft");
+    assert!(restored.selection.pending.is_none());
+    assert!(restored.selection.request.is_none());
+    assert!(restored.input.selection_range().is_none());
+    assert!(restored.copy_notice.is_none());
+}
+
+#[test]
+fn stationary_edge_drag_scrolls_conversation_and_stops_on_release() {
+    let mut state = state();
+    let text = (0..150)
+        .map(|n| format!("line {n}\n\n"))
+        .collect::<String>();
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        &text,
+        DeliveryState::Delivered,
+    );
+    render(&mut state, 80);
+    state.conversation_scroll.jump_to_start();
+    render(&mut state, 80);
+    let area = state.regions.conversation_content();
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x + 3,
+        area.y,
+    );
+    mouse(
+        &mut state,
+        MouseEventKind::Drag(MouseButton::Left),
+        area.x + 8,
+        area.bottom(),
+    );
+    let before = state.conversation_scroll.offset;
+    for _ in 0..4 {
+        assert!(state.advance_selection_scroll());
+        render(&mut state, 80);
+    }
+    assert_eq!(state.conversation_scroll.offset, before + 4);
+    assert!(state.has_copy_selection());
+    mouse(
+        &mut state,
+        MouseEventKind::Up(MouseButton::Left),
+        area.x + 8,
+        area.bottom(),
+    );
+    assert!(!state.selection_autoscroll_active());
+    assert!(!state.advance_selection_scroll());
+}
+
+#[test]
+fn stationary_edge_drag_scrolls_input_without_changing_draft() {
+    let mut state = state();
+    let text = (0..30).map(|n| format!("line {n}\n")).collect::<String>();
+    state.input.insert(&text);
+    state.input.cursor_byte = 0;
+    render(&mut state, 80);
+    let area = state.input_body;
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        area.x,
+        area.y,
+    );
+    mouse(
+        &mut state,
+        MouseEventKind::Drag(MouseButton::Left),
+        area.x + 6,
+        area.bottom(),
+    );
+    render(&mut state, 80);
+    let before = state.input.viewport_row;
+    for _ in 0..4 {
+        assert!(state.advance_selection_scroll());
+        render(&mut state, 80);
+    }
+    assert!(state.input.viewport_row > before);
+    assert_eq!(state.input.text, text);
+    state.handle_event(Event::FocusLost);
+    assert!(!state.selection_autoscroll_active());
+}

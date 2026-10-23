@@ -30,10 +30,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
 url = "2.5"
 unicode-width = "0.2"
+unicode-segmentation = "1.12"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 
 [target.'cfg(windows)'.dependencies]
+arboard = { version = "3.7", default-features = false }
 windows-registry = "0.6.1"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Globalization"] }
 

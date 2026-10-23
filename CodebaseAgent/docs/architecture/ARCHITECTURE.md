@@ -170,7 +170,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 最终回答和错误的展示。
 - 普通受管界面与文件恢复界面消费同一 Agent 结果及 store 报告的实际恢复动作；早期 ask/trace 命令及专属输出投影已退役，不复制执行或恢复逻辑。
 - `tui` 的输入状态、当前Session对话投影、实时Trace/恢复时间线和本地工具详情展开；运行中输入区分当前Turn的Steer与下一Turn的Queue，下一Turn只在当前Turn终止后开始。
-- 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Esc` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。`Ctrl+C` 退出 TUI，不向 Agent 伪造取消请求；持久 Thread 中的未完成 Turn 在下次打开时交由中断恢复。
+- 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Esc` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。`Ctrl+C` 有有效选区时复制、无选区时退出 TUI，不向 Agent 伪造取消请求；持久 Thread 中的未完成 Turn 在下次打开时交由中断恢复。选择与后台剪贴板责任见[交互展示架构](interaction.md#selection-and-clipboard-ownership)。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
 

@@ -8,12 +8,14 @@ use syntect::highlighting::{FontStyle, ThemeSet};
 use syntect::parsing::SyntaxSet;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::copy_text::{CopyRow, TableCopy};
 use super::theme;
 
 #[derive(Clone)]
 pub(super) struct MarkdownLine {
     pub spans: Vec<Span<'static>>,
     pub byte: usize,
+    pub copy: CopyRow,
 }
 
 #[derive(Clone)]
@@ -21,6 +23,8 @@ struct Glyph {
     character: char,
     style: Style,
     byte: Option<usize>,
+    copy: bool,
+    column: Option<usize>,
 }
 
 #[derive(Default)]
@@ -30,6 +34,7 @@ struct LogicalLine {
     continuation: Vec<Glyph>,
     byte: usize,
     fill: Option<Style>,
+    table: Option<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -40,6 +45,7 @@ struct Builder {
     continuation: Vec<Glyph>,
     fallback: usize,
     fill: Option<Style>,
+    table: Option<(usize, usize)>,
 }
 
 impl Builder {
@@ -55,6 +61,8 @@ impl Builder {
                             character: ' ',
                             style,
                             byte: Some(source),
+                            copy: true,
+                            column: None,
                         });
                     }
                 }
@@ -66,8 +74,18 @@ impl Builder {
                     },
                     style,
                     byte: Some(source),
+                    copy: true,
+                    column: None,
                 }),
             }
+        }
+    }
+
+    fn decoration(&mut self, text: &str, style: Style, byte: usize) {
+        let start = self.current.len();
+        self.text(text, style, byte, false);
+        for glyph in &mut self.current[start..] {
+            glyph.copy = false;
         }
     }
 
@@ -83,6 +101,7 @@ impl Builder {
             continuation: self.continuation.clone(),
             byte,
             fill: self.fill,
+            table: self.table,
         });
         self.prefix = self.continuation.clone();
         self.fallback = fallback;
@@ -116,6 +135,8 @@ fn prefix(text: &str, style: Style) -> Vec<Glyph> {
             character,
             style,
             byte: None,
+            copy: false,
+            column: None,
         })
         .collect()
 }
@@ -227,10 +248,11 @@ fn table<'a>(
                 }
             })
             .collect::<Vec<_>>();
+        builder.table = Some((*byte, count));
         for visual_row in 0..wrapped.iter().map(Vec::len).max().unwrap_or(1) {
             for column in 0..count {
                 if column > 0 {
-                    builder.text(" │ ", muted, *byte, false);
+                    builder.decoration(" │ ", muted, *byte);
                 }
                 let value = wrapped[column].get(visual_row).map_or("", String::as_str);
                 let padding = widths[column].saturating_sub(value.width());
@@ -239,23 +261,32 @@ fn table<'a>(
                     Some(Alignment::Center) => padding / 2,
                     _ => 0,
                 };
-                let value = format!(
-                    "{}{}{}",
-                    " ".repeat(left),
-                    value,
-                    " ".repeat(padding - left)
+                builder.decoration(
+                    &" ".repeat(left),
+                    if row_index == 0 { header_style } else { normal },
+                    *byte,
                 );
+                let begin = builder.current.len();
                 builder.text(
-                    &value,
+                    value,
                     if row_index == 0 { header_style } else { normal },
                     *byte,
                     false,
                 );
+                for glyph in &mut builder.current[begin..] {
+                    glyph.column = Some(column);
+                }
+                builder.decoration(
+                    &" ".repeat(padding - left),
+                    if row_index == 0 { header_style } else { normal },
+                    *byte,
+                );
             }
             builder.boundary(*byte);
         }
+        builder.table = None;
         if row_index == 0 {
-            builder.text(
+            builder.decoration(
                 &widths
                     .iter()
                     .map(|size| "─".repeat(*size))
@@ -263,7 +294,6 @@ fn table<'a>(
                     .join("─┼─"),
                 muted,
                 *byte,
-                false,
             );
             builder.boundary(*byte);
         }
@@ -374,6 +404,15 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                 text.push_str("│ ");
             }
             builder.prefix = prefix(&text, muted);
+            let start = quote_depth * 2
+                + item_prefix
+                    .chars()
+                    .take_while(|c| c.is_whitespace())
+                    .count();
+            let end = quote_depth * 2 + item_prefix.chars().count();
+            for glyph in &mut builder.prefix[start..end] {
+                glyph.copy = true;
+            }
             let mut continuation = "│ ".repeat(quote_depth);
             continuation.push_str(&" ".repeat(item_prefix.chars().count()));
             if code {
@@ -487,7 +526,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                     CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or("code"),
                     CodeBlockKind::Indented => "code",
                 };
-                builder.text(&format!("┌ {language}"), muted, range.start, false);
+                builder.decoration(&format!("┌ {language}"), muted, range.start);
                 builder.boundary(range.start);
                 code_block = Some((builder.lines.len(), language.to_owned()));
                 code = true;
@@ -502,7 +541,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                 code = false;
                 styles.pop();
                 update_prefix(&mut builder, quote_depth, &item_prefix, code);
-                builder.text("└", muted, range.end, false);
+                builder.decoration("└", muted, range.end);
                 builder.boundary(range.end);
                 // The closing border belongs to the same filled code block.
                 builder.fill = None;
@@ -572,7 +611,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             Event::End(TagEnd::HtmlBlock) => builder.blank(range.end),
             Event::Rule => {
                 builder.blank(range.start);
-                builder.text("────────", muted, range.start, false);
+                builder.decoration("────────", muted, range.start);
                 builder.blank(range.end);
             }
             Event::TaskListMarker(checked) => builder.text(
@@ -608,6 +647,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         mut continuation,
         byte: fallback,
         fill,
+        table,
     } in builder.lines
     {
         // A narrow pane still leaves a column for content. Prefix decoration may shrink.
@@ -634,6 +674,7 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
         let mut row = prefix.clone();
         let mut columns = prefix_width;
         let mut row_source = None;
+        let mut joined = false;
         for glyph in glyphs {
             let size = glyph.character.width().unwrap_or(0);
             if columns + size > usize::from(width) && row_source.is_some() {
@@ -642,7 +683,10 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                     row_source.unwrap_or(fallback),
                     fill,
                     width,
+                    joined,
+                    table,
                 ));
+                joined = true;
                 row = continuation.clone();
                 columns = prefix_width;
                 row_source = None;
@@ -665,6 +709,8 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
             row_source.unwrap_or(fallback),
             fill,
             width,
+            joined,
+            table,
         ));
     }
     lines
@@ -681,7 +727,11 @@ fn project_line(glyphs: &[Glyph], byte: usize) -> MarkdownLine {
             spans.push(Span::styled(glyph.character.to_string(), glyph.style));
         }
     }
-    MarkdownLine { spans, byte }
+    MarkdownLine {
+        spans,
+        byte,
+        copy: CopyRow::default(),
+    }
 }
 
 fn project_filled_line(
@@ -689,8 +739,57 @@ fn project_filled_line(
     byte: usize,
     fill: Option<Style>,
     width: u16,
+    joined: bool,
+    table: Option<(usize, usize)>,
 ) -> MarkdownLine {
     let mut line = project_line(glyphs, byte);
+    let mut copy = CopyRow {
+        joined,
+        present: glyphs.is_empty()
+            || glyphs.iter().all(|g| g.byte.is_none())
+            || glyphs.iter().any(|g| g.copy),
+        ..CopyRow::default()
+    };
+    let mut display_column = 0u16;
+    let mut fragments = Vec::<(u16, String, Option<usize>)>::new();
+    for glyph in glyphs {
+        if glyph.copy {
+            if let Some((_, text, column)) = fragments.last_mut()
+                && !text.is_empty()
+                && *column == glyph.column
+            {
+                text.push(glyph.character);
+            } else {
+                fragments.push((display_column, glyph.character.to_string(), glyph.column));
+            }
+        } else {
+            fragments.push((display_column, String::new(), None));
+        }
+        display_column = display_column.saturating_add(glyph.character.width().unwrap_or(0) as u16);
+    }
+    if let Some((row, count)) = table {
+        let mut columns = Vec::new();
+        for column in 0..count {
+            if column > 0 {
+                copy.text.push('\t');
+            }
+            let start = copy.text.len();
+            for (x, text, cell) in &fragments {
+                if *cell == Some(column) {
+                    copy.append(text, *x);
+                }
+            }
+            columns.push(start..copy.text.len());
+        }
+        copy.table = Some(TableCopy { row, columns });
+        copy.joined = false;
+        copy.present = true;
+    } else {
+        for (x, text, _) in fragments {
+            copy.append(&text, x);
+        }
+    }
+    line.copy = copy;
     if let Some(style) = fill {
         for span in &mut line.spans {
             span.style = span.style.bg(theme::COMPOSER);
@@ -723,6 +822,65 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn copied(lines: &[MarkdownLine]) -> String {
+        let mut result = String::new();
+        let mut present = false;
+        for line in lines.iter().filter(|line| line.copy.present) {
+            if present && !line.copy.joined {
+                result.push('\n');
+            }
+            result.push_str(&line.copy.text);
+            present = true;
+        }
+        result
+    }
+
+    #[test]
+    fn copy_code_joins_soft_wraps_preserves_indent_and_hard_empty_rows() {
+        let lines = render("```text\n  abcdefghijkl\n\n  end\n```", 8);
+        assert_eq!(copied(&lines), "  abcdefghijkl\n\n  end");
+        let first = lines
+            .iter()
+            .find(|line| line.copy.text.starts_with("  abc"))
+            .unwrap();
+        assert_eq!(first.copy.cells[0].0, 2);
+        assert!(lines.iter().any(|line| line.copy.joined));
+    }
+
+    #[test]
+    fn copy_markdown_uses_visible_semantics_without_container_markers() {
+        let lines = render("> **bold** and `code`  \n> next\n\n1. item", 60);
+        assert_eq!(copied(&lines), "bold and code\nnext\n\n1. item");
+        assert_eq!(lines[0].copy.cells[0].0, 2);
+    }
+
+    #[test]
+    fn copy_table_keeps_column_fragments_separate_without_alignment_padding() {
+        let lines = render("| A | B |\n|---|---:|\n| abcdefghij | xyzzzzzzzz |", 13);
+        let body = lines
+            .iter()
+            .filter(|line| line.copy.table.as_ref().is_some_and(|table| table.row > 0))
+            .collect::<Vec<_>>();
+        let mut columns = [String::new(), String::new()];
+        for line in body {
+            let table = line.copy.table.as_ref().unwrap();
+            assert_eq!(table.columns.len(), 2);
+            for (column, range) in table.columns.iter().enumerate() {
+                columns[column].push_str(&line.copy.text[range.clone()]);
+            }
+            assert!(!line.copy.joined);
+            for (_, cell) in &line.copy.cells {
+                assert!(
+                    table
+                        .columns
+                        .iter()
+                        .any(|column| cell.start >= column.start && cell.end <= column.end)
+                );
+            }
+        }
+        assert_eq!(columns, ["abcdefghij", "xyzzzzzzzz"]);
     }
 
     fn foreground_at(lines: &[MarkdownLine], needle: &str) -> Option<Color> {

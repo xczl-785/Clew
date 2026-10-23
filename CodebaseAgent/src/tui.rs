@@ -30,6 +30,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Padding, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+mod clipboard;
+mod copy_text;
+mod input_editor;
+mod selection;
+use input_editor::{InputEditor, InputRow};
 mod cursor_backend;
 #[cfg(test)]
 mod presentation_regression_tests;
@@ -49,6 +54,7 @@ mod theme {
     pub const SUCCESS: Color = Color::Rgb(149, 216, 186);
     pub const WARNING: Color = Color::Rgb(227, 198, 134);
     pub const ERROR: Color = Color::Rgb(238, 159, 159);
+    pub const SELECTION: Color = Color::Rgb(70, 82, 94);
     pub const SELECTED: Color = Color::Rgb(27, 43, 53);
 }
 
@@ -408,6 +414,7 @@ pub struct TerminalHost {
     pub(crate) titles: crate::conversation_title::TitleTasks,
     terminal: TuiTerminal,
     search_cursor: bool,
+    clipboard: clipboard::ClipboardWorker,
     restored: bool,
 }
 impl TerminalHost {
@@ -418,6 +425,7 @@ impl TerminalHost {
             titles: Default::default(),
             terminal: initialize_terminal(&locale)?,
             search_cursor: false,
+            clipboard: Default::default(),
             restored: false,
         })
     }
@@ -498,6 +506,7 @@ where
         terminal,
         search_cursor,
         titles,
+        clipboard,
         language,
         ..
     } = host;
@@ -520,8 +529,11 @@ where
         refresh_sessions(&mut state, managed);
     }
 
+    let mut interaction_tick = tokio::time::interval(Duration::from_millis(80));
+    interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
+        redraw |= state.service_copy(clipboard);
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, managed);
             redraw = true;
@@ -545,6 +557,7 @@ where
                     input.acknowledge(state.app_settings.is_none());
                     action
                 }
+                _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -648,6 +661,7 @@ where
                     // in the select below; every observation still reaches the timeline.
                     redraw |= drain_ready_observations(&mut state, observations, 128) > 0;
                     redraw |= cancellation.is_cancelled() && !state.activity.cancellation_requested;
+                    redraw |= state.service_copy(clipboard);
                     state.observe_cancellation(&cancellation);
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
@@ -657,6 +671,7 @@ where
                         redraw = false;
                     }
                     tokio::select! {
+                        _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); }
                         _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
@@ -670,7 +685,7 @@ where
                             let event = event
                                 .ok_or_else(|| state.locale.format(&messages::terminal_closed()))?
                                 .map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
-                            if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
+                            if matches!(&event, Event::Key(key) if is_exit_key(*key)) && !state.has_copy_selection() {
                                 return Ok(TuiOutcome::Exit);
                             }
                             if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
@@ -697,7 +712,7 @@ where
                             // clear a draft restored by finish_turn in the idle loop.
                             while let Some(Some(event)) = input.events.next().now_or_never() {
                                 let event = event.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
-                                if matches!(&event, Event::Key(key) if is_exit_key(*key)) {
+                                if matches!(&event, Event::Key(key) if is_exit_key(*key)) && !state.has_copy_selection() {
                                     return Ok(TuiOutcome::Exit);
                                 }
                                 let action = state.handle_event_with_preferences(event, preferences);
@@ -877,6 +892,7 @@ async fn run_blank_loop(
         terminal,
         search_cursor,
         titles,
+        clipboard,
         language,
         ..
     } = host;
@@ -891,8 +907,11 @@ async fn run_blank_loop(
     if state.sessions.is_some() {
         refresh_sessions(&mut state, Some(managed));
     }
+    let mut interaction_tick = tokio::time::interval(Duration::from_millis(80));
+    interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
+        redraw |= state.service_copy(clipboard);
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, Some(managed));
             redraw = true;
@@ -903,6 +922,7 @@ async fn run_blank_loop(
         }
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
+            _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1325,7 +1345,7 @@ struct ModelPopup {
     error: Option<Text>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ToolDetail {
     tool_name: String,
     arguments: Option<String>,
@@ -1415,6 +1435,7 @@ struct ContextGauge {
 
 #[derive(Default)]
 struct ConversationLayoutCache {
+    copy_document: selection::CopyDocument,
     width: u16,
     lines: Vec<ConversationLine>,
     anchor: Option<ConversationPosition>,
@@ -1445,6 +1466,7 @@ struct MessageDecoration {
 
 #[derive(Clone)]
 struct ConversationLine {
+    copy: copy_text::CopyRow,
     decoration: MessageDecoration,
     /// Presentation identity is independent of original-content byte anchors.
     is_header: bool,
@@ -1472,158 +1494,6 @@ fn context_phase(tokens: u64, threshold_tokens: u64) -> ContextGaugePhase {
         ContextGaugePhase::Approaching
     } else {
         ContextGaugePhase::Normal
-    }
-}
-
-#[derive(Default)]
-struct InputEditor {
-    text: String,
-    cursor_byte: usize,
-    preferred_column: Option<usize>,
-    viewport_row: usize,
-}
-
-impl From<String> for InputEditor {
-    fn from(text: String) -> Self {
-        Self {
-            cursor_byte: text.len(),
-            text,
-            ..Self::default()
-        }
-    }
-}
-
-struct InputRow {
-    start: usize,
-    end: usize,
-}
-
-impl InputEditor {
-    fn insert(&mut self, text: &str) {
-        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-        let clean = normalized.chars().fold(String::new(), |mut output, ch| {
-            if ch == '\t' {
-                output.push_str("    ");
-            } else if ch == '\n' || !ch.is_control() {
-                output.push(ch);
-            }
-            output
-        });
-        self.text.insert_str(self.cursor_byte, &clean);
-        self.cursor_byte += clean.len();
-        self.preferred_column = None;
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    fn previous(&self) -> usize {
-        self.text[..self.cursor_byte]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(index, _)| index)
-    }
-
-    fn next(&self) -> usize {
-        self.cursor_byte
-            + self.text[self.cursor_byte..]
-                .chars()
-                .next()
-                .map_or(0, char::len_utf8)
-    }
-
-    fn rows(&self, width: usize) -> Vec<InputRow> {
-        let width = width.max(1);
-        let mut rows = Vec::new();
-        let (mut start, mut columns) = (0, 0);
-        for (byte, ch) in self.text.char_indices() {
-            if ch == '\n' {
-                rows.push(InputRow { start, end: byte });
-                start = byte + 1;
-                columns = 0;
-                continue;
-            }
-            let size = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if columns > 0 && columns + size > width {
-                rows.push(InputRow { start, end: byte });
-                start = byte;
-                columns = 0;
-            }
-            columns += size;
-        }
-        rows.push(InputRow {
-            start,
-            end: self.text.len(),
-        });
-        if columns >= width {
-            rows.push(InputRow {
-                start: self.text.len(),
-                end: self.text.len(),
-            });
-        }
-        rows
-    }
-
-    fn position(&self, rows: &[InputRow]) -> (usize, usize) {
-        let row = rows
-            .iter()
-            .rposition(|row| row.start <= self.cursor_byte)
-            .unwrap_or(0);
-        (row, self.text[rows[row].start..self.cursor_byte].width())
-    }
-
-    fn edit_key(&mut self, key: KeyCode, width: usize) {
-        if matches!(key, KeyCode::Up | KeyCode::Down) {
-            let rows = self.rows(width);
-            let (row, column) = self.position(&rows);
-            let desired = *self.preferred_column.get_or_insert(column);
-            let target = if key == KeyCode::Up {
-                row.saturating_sub(1)
-            } else {
-                (row + 1).min(rows.len() - 1)
-            };
-            let line = &rows[target];
-            let mut column = 0;
-            self.cursor_byte = line.start;
-            for (offset, ch) in self.text[line.start..line.end].char_indices() {
-                let next_column = column + UnicodeWidthChar::width(ch).unwrap_or(0);
-                let next = line.start + offset + ch.len_utf8();
-                if next_column > desired
-                    || (next == line.end
-                        && rows.get(target + 1).is_some_and(|row| row.start == next))
-                {
-                    break;
-                }
-                self.cursor_byte = next;
-                column = next_column;
-            }
-            return;
-        }
-        self.preferred_column = None;
-        match key {
-            KeyCode::Left => self.cursor_byte = self.previous(),
-            KeyCode::Right => self.cursor_byte = self.next(),
-            KeyCode::Home => {
-                self.cursor_byte = self.text[..self.cursor_byte]
-                    .rfind('\n')
-                    .map_or(0, |byte| byte + 1)
-            }
-            KeyCode::End => {
-                self.cursor_byte += self.text[self.cursor_byte..]
-                    .find('\n')
-                    .unwrap_or(self.text.len() - self.cursor_byte)
-            }
-            KeyCode::Backspace => {
-                let previous = self.previous();
-                self.text.drain(previous..self.cursor_byte);
-                self.cursor_byte = previous;
-            }
-            KeyCode::Delete => {
-                self.text.drain(self.cursor_byte..self.next());
-            }
-            _ => {}
-        }
     }
 }
 
@@ -1718,6 +1588,11 @@ struct TuiState {
     conversation_unread: usize,
     latest_region: Rect,
     input_region: Rect,
+    input_body: Rect,
+    selection: selection::SelectionState,
+    selection_snapshot: Option<Box<selection::DisplaySnapshot>>,
+    copy_notice: Option<Text>,
+    readonly_surfaces: Vec<selection::ReadonlySurface>,
     observation_area: Rect,
     observation_toggle: Rect,
     observation_auto: Rect,
@@ -1852,6 +1727,7 @@ impl TuiState {
             popup.feedback_scroll = 0;
         }
         state.observation_mode = preferences.observation_mode;
+        state.reset_selection_for_view();
         state
     }
 
@@ -2158,6 +2034,11 @@ impl TuiState {
             conversation_unread: 0,
             latest_region: Rect::default(),
             input_region: Rect::default(),
+            input_body: Rect::default(),
+            selection: Default::default(),
+            selection_snapshot: None,
+            copy_notice: None,
+            readonly_surfaces: Vec::new(),
             observation_area: Rect::default(),
             observation_toggle: Rect::default(),
             observation_auto: Rect::default(),
@@ -2203,6 +2084,9 @@ impl TuiState {
             return UiAction::Continue;
         }
         self.scroll_drag = None;
+        if self.selection_copy_key(key) {
+            return UiAction::Continue;
+        }
         if is_exit_key(key) {
             return UiAction::Exit;
         }
@@ -2582,6 +2466,9 @@ impl TuiState {
     }
 
     fn handle_event(&mut self, event: Event) -> UiAction {
+        if self.handle_selection_event(&event) {
+            return UiAction::Continue;
+        }
         match event {
             Event::Paste(_) if self.app_settings.is_some() => UiAction::Continue,
             Event::Mouse(mouse) if self.app_settings.is_some() => {
@@ -2601,6 +2488,7 @@ impl TuiState {
                     && self.models.is_none()
                     && self.focus == Focus::Input =>
             {
+                self.release_reading_selection();
                 self.input.insert(&text);
                 self.reset_slash_completion();
                 UiAction::Continue
@@ -3144,6 +3032,7 @@ impl TuiState {
     }
 
     fn return_to_latest(&mut self) {
+        self.release_reading_selection();
         self.conversation_scroll.jump_to_end();
         self.conversation_unread = 0;
         self.conversation_layout.anchor = None;

@@ -141,10 +141,12 @@ fn input_geometry(area: Rect, state: &TuiState) -> InputGeometry {
 }
 
 pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    state.readonly_surfaces.clear();
     if let Some(popup) = &mut state.sessions {
         popup.area = Rect::default();
     }
     state.input_region = Rect::default();
+    state.input_body = Rect::default();
     state.observation_toggle = Rect::default();
     state.observation_auto = Rect::default();
     if frame.area().width < 12 || frame.area().height < 9 {
@@ -249,6 +251,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     if state.app_settings.is_some() {
         settings_panel::draw(frame, state);
     }
+    state.paint_readonly_selection(frame);
 }
 
 pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
@@ -331,20 +334,28 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
     let detail = popup.error.as_ref().map_or(detail.clone(), |error| {
         format!("{}\n\n{detail}", state.locale.text(error))
     });
+    let detail = state.readonly_text("model-details", &detail);
     let detail_lines = wrap_conversation(&detail, rows[1].width);
+    let popup = state.models.as_mut().unwrap();
     popup.detail_max_scroll = detail_lines
         .len()
         .saturating_sub(usize::from(rows[1].height))
         .min(usize::from(u16::MAX)) as u16;
     popup.detail_scroll = popup.detail_scroll.min(popup.detail_max_scroll);
+    let offset = usize::from(popup.detail_scroll);
     frame.render_widget(
         Paragraph::new(detail_lines.join("\n"))
             .wrap(ratatui::widgets::Wrap { trim: false })
             .scroll((popup.detail_scroll, 0)),
         rows[1],
     );
+    if state.management.is_none() && state.app_settings.is_none() {
+        state.register_readonly_surface("model-details", rows[1], &detail, offset);
+    }
     frame.render_widget(
-        Paragraph::new(if rows[2].width < 30 {
+        Paragraph::new(if let Some(notice) = &state.copy_notice {
+            state.locale.text(notice)
+        } else if rows[2].width < 30 {
             "↑↓ Enter Esc · PgDn".to_owned()
         } else {
             state.locale.format(&messages::render_models_help())
@@ -772,6 +783,7 @@ pub(super) fn conversation_lines(entries: &[String], width: u16) -> Vec<Conversa
         lines.extend(message_lines(message, width));
         if message.id + 1 < entries.len() {
             lines.push(ConversationLine {
+                copy: super::copy_text::CopyRow::default(),
                 decoration: MessageDecoration::default(),
                 is_header: false,
                 text: String::new(),
@@ -856,6 +868,7 @@ pub(super) fn message_lines_localized(
     if matches!(message.format, ContentFormat::Markdown) && product.is_none() {
         for line in markdown::render(body, if conversational { plain_width } else { width }) {
             lines.push(ConversationLine {
+                copy: line.copy,
                 decoration: MessageDecoration::default(),
                 is_header: false,
                 text: line
@@ -894,6 +907,7 @@ pub(super) fn message_lines_localized(
     }
     if conversational {
         for (index, line) in lines.iter_mut().enumerate() {
+            line.copy = std::mem::take(&mut line.copy).shift(message_inset);
             line.decoration = MessageDecoration {
                 inset: message_inset,
                 marker: (index == first_body && message_inset > 0).then_some(
@@ -971,6 +985,7 @@ fn append_user_padding(lines: &mut Vec<ConversationLine>, message: &DisplayMessa
     // and place decorative rows at the source boundaries rather than inserting
     // newline characters into the message or borrowing the entry separator.
     let padding = |position| ConversationLine {
+        copy: super::copy_text::CopyRow::default(),
         decoration: MessageDecoration {
             background: true,
             ..MessageDecoration::default()
@@ -1037,6 +1052,7 @@ pub(super) fn plain_lines(
         let mut columns = 0;
         let mut push = |start: usize, end: usize| {
             lines.push(ConversationLine {
+                copy: super::copy_text::CopyRow::plain(&logical_line[start..end], start > 0),
                 decoration: MessageDecoration::default(),
                 is_header: false,
                 spans: Vec::new(),
@@ -1068,6 +1084,25 @@ pub(super) fn plain_lines(
 }
 
 pub(super) fn update_conversation_viewport(state: &mut TuiState) {
+    let (conversation, activity, active_group, active_answer, running) = state
+        .selection_snapshot
+        .as_ref()
+        .map(|snapshot| {
+            (
+                &snapshot.conversation,
+                &snapshot.activity,
+                snapshot.active_group,
+                snapshot.active_answer,
+                snapshot.running,
+            )
+        })
+        .unwrap_or((
+            &state.conversation,
+            &state.activity,
+            state.active_group,
+            state.active_answer,
+            state.running,
+        ));
     let content = state.regions.conversation_content();
     if content.width == 0 || content.height == 0 {
         return;
@@ -1082,8 +1117,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
             cache.anchor = cache.lines.get(viewport.offset).map(|line| line.position);
         }
         state.conversation_unread = state.conversation_unread.saturating_add(
-            state
-                .conversation
+            conversation
                 .messages
                 .iter()
                 .enumerate()
@@ -1096,11 +1130,11 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         );
     }
     let content_width = content.width;
-    let changed = cache.messages.len() != state.conversation.len()
+    let changed = cache.messages.len() != conversation.len()
         || cache
             .messages
             .iter()
-            .zip(&state.conversation.messages)
+            .zip(&conversation.messages)
             .any(|(cached, message)| {
                 cached.id != message.id || cached.revision != message.revision
             });
@@ -1109,7 +1143,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         let width_changed = cache.width != content_width;
         cache.lines.clear();
         let mut separator = None;
-        for (index, message) in state.conversation.messages.iter().enumerate() {
+        for (index, message) in conversation.messages.iter().enumerate() {
             let lines = if !width_changed {
                 previous
                     .get(index)
@@ -1118,24 +1152,19 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
             } else {
                 None
             }
-            .unwrap_or_else(|| match state.conversation.group(message.id) {
+            .unwrap_or_else(|| match conversation.group(message.id) {
                 Some(group) => group.lines_localized(
                     message.id,
                     content_width,
-                    &state.conversation.tools,
-                    if state
-                        .conversation
-                        .is_group_segment(message.id, state.active_group)
-                    {
-                        Some(&state.activity)
+                    &conversation.tools,
+                    if conversation.is_group_segment(message.id, active_group) {
+                        Some(activity)
                     } else {
                         None
                     },
-                    state
-                        .conversation
-                        .is_group_segment(message.id, state.active_group)
-                        && state.active_answer.is_some()
-                        && state.running,
+                    conversation.is_group_segment(message.id, active_group)
+                        && active_answer.is_some()
+                        && running,
                     &state.locale,
                 ),
                 None => message_lines_localized(message, content_width, &state.locale),
@@ -1157,6 +1186,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                     ..last
                 };
                 separator = Some(ConversationLine {
+                    copy: super::copy_text::CopyRow::default(),
                     decoration: MessageDecoration::default(),
                     is_header: false,
                     text: String::new(),
@@ -1171,6 +1201,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 lines,
             });
         }
+        cache.copy_document = super::selection::CopyDocument::new(&cache.lines);
         cache.width = content_width;
     }
     viewport.set_dimensions(cache.lines.len(), usize::from(content.height));
@@ -1252,7 +1283,8 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                     .take(state.conversation_scroll.viewport_lines)
                     .map(|line| {
                         let mut rendered = conversation_display_line(line);
-                        if state.running
+                        if state.selection_snapshot.is_none()
+                            && state.running
                             && state
                                 .conversation
                                 .is_group_segment(line.position.entry, state.active_group)
@@ -1272,6 +1304,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             ),
             content,
         );
+        state.paint_conversation_selection(frame);
         let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
         if let Some(ScrollDrag::Conversation {
             geometry: captured, ..
@@ -1500,11 +1533,19 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     } else {
         details
     };
-    let wrapped_details = wrap_conversation(&details, right[1].width.saturating_sub(2));
-    state.navigation.detail_scroll.set_dimensions(
-        wrapped_details.len(),
-        usize::from(right[1].height.saturating_sub(2)),
-    );
+    let details = state.readonly_text("detail", &details);
+    let detail_block = Block::default()
+        .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
+        .padding(Padding::new(0, 1, 0, 0))
+        .border_style(focused_border(state.focus == Focus::Detail))
+        .title_style(Style::default().fg(theme::MUTED))
+        .title(state.locale.format(&messages::render_details_title()));
+    let detail_content = detail_block.inner(right[1]);
+    let wrapped_details = wrap_conversation(&details, detail_content.width);
+    state
+        .navigation
+        .detail_scroll
+        .set_dimensions(wrapped_details.len(), usize::from(detail_content.height));
     frame.render_widget(
         Paragraph::new(
             wrapped_details
@@ -1517,17 +1558,22 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                 })
                 .collect::<Vec<_>>(),
         )
-        .block(
-            Block::default()
-                .borders(Borders::TOP | Borders::BOTTOM | Borders::LEFT)
-                .padding(Padding::new(0, 1, 0, 0))
-                .border_style(focused_border(state.focus == Focus::Detail))
-                .title_style(Style::default().fg(theme::MUTED))
-                .title(state.locale.format(&messages::render_details_title())),
-        )
+        .block(detail_block)
         .style(Style::default().fg(theme::TEXT).bg(theme::PANEL)),
         right[1],
     );
+    if state.management.is_none()
+        && state.models.is_none()
+        && state.sessions.is_none()
+        && state.app_settings.is_none()
+    {
+        state.register_readonly_surface(
+            "detail",
+            detail_content,
+            &details,
+            state.navigation.detail_scroll.offset,
+        );
+    }
     draw_timeline_latest(frame, state);
 }
 
@@ -1632,7 +1678,10 @@ pub(super) fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mu
     );
     let meta = state.metadata_region;
     if meta.height > 0 {
-        let lines = wrap_conversation(&metadata_text(state), meta.width.saturating_sub(2));
+        let text = state.readonly_text("metadata", &metadata_text(state));
+        let block = Block::default().padding(Padding::horizontal(1));
+        let content = block.inner(meta);
+        let lines = wrap_conversation(&text, content.width);
         state
             .metadata_scroll
             .set_dimensions(lines.len(), usize::from(meta.height));
@@ -1645,10 +1694,22 @@ pub(super) fn draw_observation_header(frame: &mut ratatui::Frame<'_>, state: &mu
                     .map(Line::raw)
                     .collect::<Vec<_>>(),
             )
-            .block(Block::default().padding(Padding::horizontal(1)))
+            .block(block)
             .style(Style::default().fg(theme::MUTED).bg(theme::PANEL)),
             meta,
         );
+        if state.management.is_none()
+            && state.models.is_none()
+            && state.sessions.is_none()
+            && state.app_settings.is_none()
+        {
+            state.register_readonly_surface(
+                "metadata",
+                content,
+                &text,
+                state.metadata_scroll.offset,
+            );
+        }
     }
 }
 
@@ -1740,9 +1801,13 @@ pub(super) fn composer_feedback_text(state: &TuiState) -> Option<String> {
 }
 
 pub(super) fn composer_feedback_lines(state: &TuiState, width: u16) -> Vec<String> {
-    composer_feedback_text(state)
+    let mut lines = composer_feedback_text(state)
         .map(|text| wrap_conversation(&text, width))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(notice) = &state.copy_notice {
+        lines.extend(wrap_conversation(&state.locale.text(notice), width));
+    }
+    lines
 }
 
 fn draw_input(
@@ -1778,9 +1843,16 @@ fn draw_input(
         };
     }
     frame.render_widget(
-        Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
+        Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(
+            if composer_feedback_text(state).is_some() {
+                theme::ERROR
+            } else {
+                theme::MUTED
+            },
+        )),
         feedback,
     );
+    state.input_body = body;
     state.input.viewport_row = viewport_row;
     let empty = state.input.text.is_empty();
     let display = if state.running && !state.delivery.steering_enabled {
@@ -1824,6 +1896,33 @@ fn draw_input(
         )),
         body,
     );
+    if (!state.running || state.delivery.steering_enabled)
+        && !empty
+        && let Some(selected) = state.input.selection_range()
+    {
+        for (y, row) in rows
+            .iter()
+            .skip(viewport_row)
+            .take(usize::from(body.height))
+            .enumerate()
+        {
+            let span = Span::raw(&state.input.text[row.start..row.end]);
+            let mut byte = row.start;
+            let mut x = 0u16;
+            for glyph in span.styled_graphemes(Style::default()) {
+                let end = byte + glyph.symbol.len();
+                let size = glyph.symbol.width() as u16;
+                if byte < selected.end && end > selected.start {
+                    for column in x..x.saturating_add(size).min(body.width) {
+                        frame.buffer_mut()[(body.x + column, body.y + y as u16)]
+                            .set_bg(theme::SELECTION);
+                    }
+                }
+                x = x.saturating_add(size);
+                byte = end;
+            }
+        }
+    }
     if let Some((hint, hint_area)) = line_hint {
         frame.render_widget(
             Paragraph::new(hint).style(Style::default().fg(theme::MUTED).bg(theme::COMPOSER)),
@@ -2323,5 +2422,38 @@ mod localization_tests {
                 .collect::<Vec<_>>(),
             ["raw content without role", "next line"]
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_surface_tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+
+    fn render(state: &mut TuiState, width: u16, height: u16) {
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, state)).unwrap();
+    }
+
+    #[test]
+    fn readonly_surfaces_follow_topmost_popup_and_clear_on_tiny_terminal() {
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.observation_mode = super::super::ObservationMode::Open;
+        state.metadata_expanded = true;
+        render(&mut state, 140, 48);
+        assert!(!state.readonly_surfaces.is_empty());
+        state.open_model_popup(None);
+        render(&mut state, 140, 48);
+        assert_eq!(state.readonly_surfaces.len(), 1);
+        state.app_settings = Some(settings_panel::SettingsPanel::new(
+            false,
+            &state.language_preference,
+        ));
+        render(&mut state, 140, 48);
+        assert!(state.readonly_surfaces.is_empty());
+        assert_ne!(state.input_body, Rect::default());
+        render(&mut state, 11, 8);
+        assert!(state.readonly_surfaces.is_empty());
+        assert_eq!(state.input_body, Rect::default());
     }
 }
