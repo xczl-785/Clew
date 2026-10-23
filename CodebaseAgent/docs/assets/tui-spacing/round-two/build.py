@@ -92,7 +92,7 @@ page = ['''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="v
 <title>TUI · 第二轮视觉对照</title><style>
 *{box-sizing:border-box}body{margin:0;background:#15181d;color:#e7edf3;font:16px/1.75 system-ui,sans-serif}main{max-width:2160px;margin:auto;padding:32px}header{max-width:1080px}h1{font-size:32px;line-height:1.3}h2{font-size:23px;margin:0}h3{font-size:14px;color:#90d8cf;margin:10px 0}p{color:#b9c4cf}a{color:#90d8cf}nav{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0}nav a{padding:5px 12px;background:#252c35;border-radius:5px;text-decoration:none}.note{border-left:3px solid #90d8cf;padding:4px 20px;background:#1c232b}section{padding:28px 0;border-top:1px solid #35404b;scroll-margin-top:16px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:20px}.panel{min-width:0;overflow:auto}img{display:block;border:1px solid #35404b;max-width:100%;height:auto}body.actual img{max-width:none}.caption{max-width:1100px}.tag{font-size:13px;color:#90d8cf}label{display:block;margin:20px 0}footer{max-width:1100px;padding:24px 0}@media(max-width:900px){main{padding:18px}.pair{grid-template-columns:1fr}h1{font-size:27px}}
 </style><main><header><span class="tag">CodebaseAgent / 第二轮 / 待确认设计</span><h1>减少组内空白，让层级靠对齐表达</h1>
-<p>左侧来自当前程序的真实 Ratatui 渲染（合成公开数据），右侧是同一字符网格上的设计示意，尚未实现。建议只动三个点：角色标题后的空行、过程状态缩进、语言弹窗的内部布局。</p>
+<p>本页保留已确认的设计对照：左侧是修改前真实 Ratatui 渲染（合成公开数据），右侧是同一字符网格上的设计示意。三处调整已实现，查看<a href="implemented/index.html">交付后的真实渲染</a>。</p>
 <div class="note"><p>看三个问题：标题与正文是否太贴？过程状态是否更像同一组？弹窗收紧后是否仍从容清楚？多行输入作为保留项一起展示。</p><p>文字仍按整数行列排版，浏览器字体不等同实际终端。宽屏图默认缩放以便并排；需要判断字距时切到原尺寸。窄屏问答保留真实滚动位置，不编造屏幕外内容。</p></div>
 <label><input id="actual" type="checkbox"> 按原尺寸显示（10 × 20 像素对应一格；超宽时横向滚动）</label></header><nav>''']
 for i,(_,label,_,_) in enumerate(CASES):

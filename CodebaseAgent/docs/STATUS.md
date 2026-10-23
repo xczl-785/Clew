@@ -6,15 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `second visual comparison ready; feedback pending` |
-| Active | 共享几何已交付；第二轮8组并排视觉对照已准备，运行时样式尚未调整 |
-| Recommended action | 查看第二轮对照，集中反馈角色到正文间隔、过程状态缩进与语言弹窗布局，再实施确认的方案 |
+| State | `second visual adjustment delivered; terminal feedback pending` |
+| Active | 已确认的消息间隔、过程缩进及语言弹窗布局已实现；253项TUI回归和8组设计核对通过，本机已安装 |
+| Recommended action | 在实际终端体验已交付样式，集中处理本轮相关反馈；不自动扩展到其他弹窗改造 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
-用户要求准备视觉对照，已生成[第二轮8组对照](assets/tui-spacing/round-two/index.html)：普通/窄屏问答、宽/窄过程区、宽/窄语言弹窗、宽/低窗口多行输入。左侧来自当前真实渲染，右侧是保持文字内容的设计示意；多行输入和标题已滚出视口的窄屏问答建议保留现状。14组原始fixture、变换方法与验证边界见[制作说明](assets/tui-spacing/round-two/README.md)。这轮只增加样例与对照页面，尚未实施新样式，等待集中反馈。
+用户确认[第二轮对照](assets/tui-spacing/round-two/index.html)并要求实施。消息标题间隔、过程状态缩进与语言弹窗布局现已交付；253项TUI回归通过，14组[真实实现画面](assets/tui-spacing/round-two/implemented/index.html)已导出，8组设计场景核对通过。集中复核发现的极窄窗口选项不可辨识问题已修正，本机已安装，详见[交付记录](archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待集中反馈，其他弹窗与产品转型未扩展。
 
 2026-10-23用户明确确认“国际化做完了”，本专题关闭；技术证据与平台限制见[交付记录](archive/2026-10-23-internationalization-delivery.md)。该确认不扩展为未测试平台或所有机制均已复述验证。
 

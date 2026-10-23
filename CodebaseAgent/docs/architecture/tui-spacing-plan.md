@@ -70,7 +70,7 @@
 
 ## 轻量场景审查
 
-结构整理后的[第二轮对照](../assets/tui-spacing/round-two/index.html)集中比较角色到正文间隔、过程状态缩进及语言弹窗内部布局，同时保留多行输入边界样例。它是待确认设计稿，来源与变换见[制作说明](../assets/tui-spacing/round-two/README.md)，不作为已实现能力或验收证据。
+结构整理后的[第二轮对照](../assets/tui-spacing/round-two/index.html)集中比较角色到正文间隔、过程状态缩进及语言弹窗内部布局，同时保留多行输入边界样例。用户已确认并交付实现，见[交付证据](../archive/2026-10-23-tui-visual-delivery.md)；设计示意仍保留原时点，真实画面与来源见[制作说明](../assets/tui-spacing/round-two/README.md)。
 
 - 正常：同组内容清楚紧凑，独立组容易辨认；用户可以继续输入、查看过程和阅读回答。
 - 失败：错误或拒绝反馈出现时不被装饰压缩隐藏，消失后不留无意义空白。

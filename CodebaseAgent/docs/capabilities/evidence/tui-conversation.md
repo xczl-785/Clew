@@ -26,7 +26,17 @@
 
 验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
 
+## 第二轮视觉调整
+
+实现：`rendering::message_lines_localized`移除角色后合成空行；`ActivityGroup::lines_localized`在状态换行后添加装饰缩进；`settings_panel::draw`按内容测量语言页、分配留白并共用命中区域。
+
+新增`role_header_touches_body_without_removing_source_blank_lines`、`language_panel_sizes_to_content_and_clicks_only_visible_options`、`language_panel_keeps_selection_and_scrollable_errors_in_low_windows`；扩展`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`验证三语状态缩进及源字节定位。旧角色间距测试同步更新预期，阅读锚点、活动点击、草稿及Esc生命周期回归继续通过。
+
+2026-10-23：253项TUI回归通过、6项默认忽略；另显式样例导出1项通过、14组实现画面生成、8组设计核对通过。极窄窗口名称可见及长错误末尾逐行滚动断言通过；集中复核问题已修复，本机已构建安装。见[交付记录](../../archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待用户反馈。
+
 ## 共享几何
+
+后续样式变化见[第二轮视觉调整](#第二轮视觉调整)；本节保留结构整理时的行为保持证据。
 
 对应规则：CV-009 / 正文与终端呈现。
 

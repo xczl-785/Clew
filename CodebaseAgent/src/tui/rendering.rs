@@ -839,18 +839,6 @@ pub(super) fn message_lines_localized(
         for line in &mut lines[header_start..] {
             line.is_header = true;
         }
-        lines.push(ConversationLine {
-            is_header: false,
-            text: String::new(),
-            spans: Vec::new(),
-            position: ConversationPosition {
-                part: 0,
-                field: 0,
-                entry: message.id,
-                byte: message.body_start.saturating_sub(1),
-            },
-            presentation,
-        });
     }
     let product = message.product.as_ref().map(|text| locale.text(text));
     let body_start = if has_role { message.body_start } else { 0 };
@@ -1858,6 +1846,25 @@ mod localization_tests {
         };
         assert_eq!(body(en), body(zh));
         assert_eq!(message.source, original);
+    }
+
+    #[test]
+    fn role_header_touches_body_without_removing_source_blank_lines() {
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            for role in [MessagePresentation::User, MessagePresentation::Agent] {
+                let mut conversation = Conversation::default();
+                conversation.push_message(role, "Role", "first\n\nlast", DeliveryState::Delivered);
+                let message = &conversation.messages[0];
+                let lines =
+                    message_lines_localized(message, 80, &LocaleSnapshot::new(language).unwrap());
+                assert!(lines[0].is_header);
+                assert_eq!(lines[1].text, "first");
+                assert_eq!(lines[1].position.byte, message.body_start);
+                assert!(lines[2].text.is_empty());
+                assert_eq!(lines[3].text, "last");
+                assert_eq!(&message.source[lines[3].position.byte..], "last");
+            }
+        }
     }
 
     #[test]

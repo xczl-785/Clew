@@ -5370,8 +5370,8 @@ mod tests {
                 assert!(source.is_char_boundary(line.position.byte));
             }
         }
-        assert_eq!(lines[1].text, "");
-        assert_eq!(lines[2].position.byte, "You\n".len());
+        assert_eq!(lines[1].text, "中文输入与");
+        assert_eq!(lines[1].position.byte, "You\n".len());
     }
 
     #[test]

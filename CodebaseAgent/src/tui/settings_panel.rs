@@ -80,10 +80,28 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     modal::dim(frame);
     let screen = frame.area();
     let width = screen.width.saturating_sub(2).min(76);
-    let height = screen.height.saturating_sub(2).min(16);
+    let padding = if panel.language_page {
+        width.saturating_sub(10).min(4) / 2
+    } else {
+        0
+    };
+    let content_width = width.saturating_sub(2 + padding * 2);
+    let error_lines = panel
+        .error
+        .as_ref()
+        .map(|error| wrap_conversation(&locale.format(error), content_width))
+        .unwrap_or_default();
+    let option_count = (codebase_agent::i18n::locales().len() + 1).min(u16::MAX as usize) as u16;
+    let desired_error = error_lines.len().min(3) as u16;
+    let desired_height = if panel.language_page {
+        option_count.saturating_add(7 + desired_error)
+    } else {
+        16
+    };
+    let height = screen.height.saturating_sub(2).min(desired_height);
     let area = Rect::new(
-        (screen.width - width) / 2,
-        (screen.height - height) / 2,
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
         width,
         height,
     );
@@ -96,27 +114,54 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
+        .padding(Padding::horizontal(padding))
         .style(Style::default().bg(theme::PANEL).fg(theme::TEXT));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     panel.rows.clear();
     let help_height = u16::from(inner.height > 0);
-    let info_height = if inner.height >= 10 { 2 } else { 0 };
-    let error_height = if panel.error.is_some() {
-        inner
+    let (info_height, body_height, error_height, info_gap, footer_gap) = if panel.language_page {
+        // Reserve an actionable option, feedback and help before spending rows on
+        // metadata or decoration. A scrolled list keeps the selected option visible.
+        let minimum_error = u16::from(desired_error > 0 && inner.height >= 3);
+        let body_height =
+            option_count.min(inner.height.saturating_sub(help_height + minimum_error));
+        let remaining = inner
             .height
-            .saturating_sub(info_height + help_height + 1)
-            .min(3)
+            .saturating_sub(help_height + minimum_error + body_height);
+        let info_height = if remaining >= 2 { 2 } else { 0 };
+        let remaining = remaining - info_height;
+        let error_height =
+            minimum_error + desired_error.saturating_sub(minimum_error).min(remaining);
+        let remaining = remaining - (error_height - minimum_error);
+        let info_gap = u16::from(info_height > 0 && remaining > 0);
+        let footer_gap = u16::from(remaining > info_gap);
+        (info_height, body_height, error_height, info_gap, footer_gap)
     } else {
-        0
+        let info_height = if inner.height >= 10 { 2 } else { 0 };
+        let error_height = if panel.error.is_some() {
+            inner
+                .height
+                .saturating_sub(info_height + help_height + 1)
+                .min(3)
+        } else {
+            0
+        };
+        (
+            info_height,
+            inner
+                .height
+                .saturating_sub(info_height + help_height + error_height),
+            error_height,
+            0,
+            0,
+        )
     };
     let body = Rect::new(
         inner.x,
-        inner.y + info_height,
+        inner.y + info_height + info_gap,
         inner.width,
-        inner
-            .height
-            .saturating_sub(info_height + help_height + error_height),
+        body_height,
     );
     if info_height > 0 {
         frame.render_widget(
@@ -168,7 +213,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
                 .rows
                 .push((Rect::new(body.x, row, body.width, 1), index));
         }
-    } else {
+    } else if body.height > 0 && body.width > 0 {
         panel
             .rows
             .push((Rect::new(body.x, body.y, body.width, 1), panel.selected));
@@ -180,25 +225,27 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             body,
         );
     }
-    if let Some(error) = &panel.error {
-        let wrapped = wrap_conversation(&locale.format(error), inner.width).join("\n");
-        let max_scroll = wrapped
-            .lines()
-            .count()
-            .saturating_sub(usize::from(error_height));
+    if panel.error.is_some() {
+        let max_scroll = error_lines.len().saturating_sub(usize::from(error_height));
         panel.error_scroll = panel
             .error_scroll
             .min(max_scroll.min(u16::MAX as usize) as u16);
         frame.render_widget(
-            Paragraph::new(wrapped)
+            Paragraph::new(error_lines.join("\n"))
                 .scroll((panel.error_scroll, 0))
-                .style(Style::default().fg(theme::ERROR))
-                .wrap(ratatui::widgets::Wrap { trim: false }),
-            Rect::new(inner.x, body.bottom(), inner.width, error_height),
+                .style(Style::default().fg(theme::ERROR)),
+            Rect::new(
+                inner.x,
+                body.bottom() + footer_gap,
+                inner.width,
+                error_height,
+            ),
         );
     }
     let help = if inner.width >= 60 {
         locale.format(&messages::settings_help())
+    } else if panel.language_page && inner.width < 7 {
+        "Esc".into()
     } else {
         "↵ / Esc".into()
     };
@@ -217,6 +264,152 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+
+    fn screen_text(terminal: &Terminal<TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in buffer.area.y..buffer.area.bottom() {
+            let mut x = buffer.area.x;
+            while x < buffer.area.right() {
+                let symbol = buffer[(x, y)].symbol();
+                text.push_str(symbol);
+                x += UnicodeWidthStr::width(symbol).max(1) as u16;
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn language_panel_sizes_to_content_and_clicks_only_visible_options() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            for (width, height) in [(100, 32), (40, 24)] {
+                let mut state = TuiState::new(super::super::tests::metadata());
+                state.locale = LocaleSnapshot::new(language).unwrap();
+                state.app_settings = Some(SettingsPanel::new(true, "auto"));
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let text = screen_text(&terminal);
+                assert!(text.contains(&state.locale.format(&messages::settings_current(language))));
+                assert!(
+                    text.contains(&state.locale.format(&messages::settings_source(
+                        state.locale.format(&state.language_source.message()),
+                    )))
+                );
+                let panel = state.app_settings.as_mut().unwrap();
+                assert_eq!(panel.rows.len(), 4);
+                let left = (width - width.saturating_sub(2).min(76)) / 2 + 3;
+                let top = (height - 11) / 2;
+                assert_eq!(
+                    panel.rows[0].0,
+                    Rect::new(left, top + 4, width.saturating_sub(2).min(76) - 6, 1)
+                );
+                assert_eq!(panel.rows[3].0.y, top + 7);
+                for gap in [top + 3, top + 8] {
+                    assert_eq!(terminal.backend().buffer()[(left, gap)].symbol(), " ");
+                    assert!(matches!(
+                        panel.handle_mouse(MouseEvent {
+                            kind: MouseEventKind::Down(MouseButton::Left),
+                            column: left,
+                            row: gap,
+                            modifiers: KeyModifiers::NONE,
+                        }),
+                        UiAction::Continue
+                    ));
+                }
+                let (area, index) = panel.rows[3];
+                let action = panel.handle_mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: area.x,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+                assert!(matches!(action, UiAction::ChangeLanguage(id)
+                    if id == codebase_agent::i18n::locales()[index - 1].id));
+            }
+        }
+    }
+
+    #[test]
+    fn language_panel_keeps_selection_and_scrollable_errors_in_low_windows() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            for (width, height, visible_errors) in
+                [(12, 9, 1), (40, 9, 1), (40, 12, 1), (100, 24, 3)]
+            {
+                let mut state = TuiState::new(super::super::tests::metadata());
+                state.locale = LocaleSnapshot::new(language).unwrap();
+                state.input = "draft remains".to_owned().into();
+                let mut panel = SettingsPanel::new(true, "auto");
+                panel.selected = 3;
+                panel.error = Some(messages::settings_save_failed(format!(
+                    "{} END",
+                    "detail ".repeat(50)
+                )));
+                state.app_settings = Some(panel);
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let panel = state.app_settings.as_mut().unwrap();
+                assert!(panel.rows.iter().any(|(_, index)| *index == 3));
+                assert!(
+                    panel
+                        .rows
+                        .iter()
+                        .all(|(area, _)| area.height == 1 && area.bottom() < height)
+                );
+                for _ in 0..1000 {
+                    panel.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+                }
+                terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                let panel = state.app_settings.as_ref().unwrap();
+                let panel_width = width.saturating_sub(2).min(76);
+                let padding = panel_width.saturating_sub(10).min(4) / 2;
+                let content_width = panel_width - 2 - padding * 2;
+                let error_lines = wrap_conversation(
+                    &state.locale.format(panel.error.as_ref().unwrap()),
+                    content_width,
+                );
+                assert_eq!(
+                    usize::from(panel.error_scroll),
+                    error_lines.len() - visible_errors
+                );
+                let panel_height = height.saturating_sub(2).min(14);
+                let last_error_row = (height - panel_height) / 2 + panel_height - 3;
+                let left = (width - panel_width) / 2 + 1 + padding;
+                for (index, expected) in error_lines.iter().rev().take(visible_errors).enumerate() {
+                    let actual = (left..left + content_width)
+                        .map(|x| {
+                            terminal.backend().buffer()[(x, last_error_row - index as u16)].symbol()
+                        })
+                        .collect::<String>();
+                    assert_eq!(
+                        actual.trim_end(),
+                        expected.trim_end(),
+                        "{language} {width}x{height} error tail"
+                    );
+                }
+                assert_eq!(panel.selected, 3);
+                let selected_area = panel.rows.iter().find(|(_, index)| *index == 3).unwrap().0;
+                let mut selected_text = String::new();
+                let mut x = selected_area.x;
+                while x < selected_area.right() {
+                    let symbol = terminal.backend().buffer()[(x, selected_area.y)].symbol();
+                    selected_text.push_str(symbol);
+                    x += UnicodeWidthStr::width(symbol).max(1) as u16;
+                }
+                let name = &codebase_agent::i18n::locales()[2].name;
+                let visible_name = name.chars().take(2).collect::<String>();
+                assert!(!visible_name.is_empty());
+                assert!(
+                    selected_text.contains(&visible_name),
+                    "{language} {width}x{height}: {selected_text}"
+                );
+                assert!(panel.error_scroll > 0);
+                assert_eq!(state.input.text, "draft remains");
+                assert!(screen_text(&terminal).contains("Esc"));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn rapid_settings_escape_is_ordered_and_never_cancels_the_active_turn() {
         let mut state = TuiState::new(super::super::tests::metadata());

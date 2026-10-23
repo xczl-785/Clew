@@ -514,14 +514,22 @@ impl ActivityGroup {
             && let Some(activity) = activity
             && (activity.executing.is_empty() || activity.cancellation_requested)
         {
-            lines.extend(rows(
+            let indent = width.saturating_sub(1).min(2);
+            let mut status = rows(
                 entry,
                 self.next_node_id + 1,
                 0,
                 &activity.summary(locale),
-                width,
+                width.saturating_sub(indent),
                 theme::MUTED,
-            ));
+            );
+            // Decoration is outside the source byte range, including wrapped rows.
+            for line in &mut status {
+                let padding = " ".repeat(usize::from(indent));
+                line.text.insert_str(0, &padding);
+                line.spans.insert(0, Span::raw(padding));
+            }
+            lines.extend(status);
         }
         lines
     }
@@ -911,6 +919,7 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use unicode_width::UnicodeWidthStr;
     #[test]
     fn expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets() {
         let mut group = ActivityGroup::new("s".into(), Some(1));
@@ -939,6 +948,28 @@ mod tests {
             1
         );
         assert!(!lines[0].text.contains("正在思考中"));
+        assert!(lines.last().unwrap().text.starts_with("  正在思考中"));
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let status = group
+                .lines_localized(1, 8, &tools, Some(&activity), false, &locale)
+                .into_iter()
+                .filter(|line| line.position.part == group.next_node_id + 1)
+                .collect::<Vec<_>>();
+            let label = activity.summary(&locale);
+            assert_eq!(
+                status
+                    .iter()
+                    .map(|line| &line.text[2..])
+                    .collect::<String>(),
+                label
+            );
+            for line in status {
+                assert!(line.text.starts_with("  "));
+                assert!(line.text.width() <= 8);
+                assert!(label[line.position.byte..].starts_with(&line.text[2..]));
+            }
+        }
         let summary = lines.iter().find(|l| l.position.part == 1).unwrap();
         assert!(summary.text.contains("查找文件  中文路径🦀"));
         assert!(!summary.text.contains("成功"));
