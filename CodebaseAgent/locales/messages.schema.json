@@ -366,6 +366,11 @@
     "context": "Conversation activity; preserve lifecycle meaning and source content",
     "max_columns": null
   },
+  "tool-running": {
+    "args": {},
+    "context": "Tool call is executing; distinct from accepted but queued",
+    "max_columns": null
+  },
   "tool-queued": {
     "args": {},
     "context": "Conversation activity; preserve lifecycle meaning and source content",

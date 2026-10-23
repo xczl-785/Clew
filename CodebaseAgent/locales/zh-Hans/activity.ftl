@@ -71,6 +71,8 @@ tool-no-result = 尚无结果
 
 tool-queued = 等待执行
 
+tool-running = 执行中
+
 tool-failure = 失败
 
 tool-rejected = 未执行：被拒绝

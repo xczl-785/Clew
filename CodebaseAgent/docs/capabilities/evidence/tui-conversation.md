@@ -28,11 +28,13 @@
 
 ## 消息呈现
 
+工具状态符号与详情灰度：`ToolStatus::marker/color/label`统一拥有八状态呈现，`tool_states_have_distinct_shapes_and_muted_details`覆盖三语符号、状态文字与详情弱化色；`tool_indentation_preserves_source_and_running_dot_across_widths`扩展为七种字形、六种宽度及路径内伪标记，证明状态标记定位与源位置不依赖具体字形。运行动画、恢复Unknown和工具折叠回归沿用；工具状态对比提供彩色/灰度两种观察方式。
+
 用户截图反馈后的组标题调整：`group_title_is_neutral_and_contains_only_disclosure_and_count`覆盖三语、五种组结局及展开/折叠；标题仅保留箭头、过程名称与计数，中性颜色不随失败变化。三语标题参数和无用后缀资源同步清理，节点失败详情与运行状态仍保留。
 
 实现：`rendering::message_lines_localized`按正文可用列宽生成消息，`conversation_display_line`应用首行/续行装饰，`draw_body`填充用户消息背景；`elapsed::append_footer`不再插入合成空白；`activity::indented_rows`保留工具摘要与详情源位置并增加视觉缩进。
 
-2026-10-23：259项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
+2026-10-23：260项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
 
 `tool_group_and_answer_have_a_separate_visual_boundary`验证展开/折叠工具组与回答保留独立分隔；分隔使用非摘要字段，不触发节点点击。设计与真实字符缓冲的[并排对照](../../assets/conversation-design/comparison.html)覆盖9种场景与两种宽度，含超长用户消息、工具折叠/详情/失败和非正常交付状态。HTML与SVG字体观感不能代替原生终端验收，当前反馈归[STATUS](../../STATUS.md)。
 

@@ -966,6 +966,7 @@ fn export_conversation_design() {
         "tools-collapsed",
         "tools-details",
         "tools-failure",
+        "tool-states",
         "states",
     ] {
         for width in [64u16, 36] {
@@ -979,6 +980,44 @@ fn export_conversation_design() {
                     let group_id = state
                         .conversation
                         .push_activity(ActivityGroup::new(state.session_id.clone(), Some(1)));
+                    if kind == "tool-states" {
+                        // A state catalogue, not a real turn: do not finish the group,
+                        // since finish reconciles outstanding calls into terminal states.
+                        for (index, (status, name)) in [
+                            (ToolStatus::Queued, "queued"),
+                            (ToolStatus::Running, "running"),
+                            (ToolStatus::Success, "success"),
+                            (ToolStatus::Failure, "failure"),
+                            (ToolStatus::Rejected, "rejected"),
+                            (ToolStatus::Skipped, "skipped"),
+                            (ToolStatus::Aborted, "aborted"),
+                            (ToolStatus::Unknown, "unknown"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let call_id = index as u64 + 1;
+                            state
+                                .conversation
+                                .group_mut(group_id)
+                                .unwrap()
+                                .add_tool(call_id)
+                                .status = status;
+                            state.conversation.tools.insert(
+                                (state.session_id.clone(), call_id),
+                                ToolDetail {
+                                    tool_name: "read_file".into(),
+                                    arguments: Some(format!(r#"{{"path":"src/{name}.rs"}}"#)),
+                                    output: None,
+                                    is_error: status == ToolStatus::Failure,
+                                },
+                            );
+                        }
+                        let group = state.conversation.group_mut(group_id).unwrap();
+                        group.outcome = GroupOutcome::Running;
+                        group.set_expanded(true);
+                        continue;
+                    }
                     for (call_id, name, arguments, output) in [
                         (
                             1,

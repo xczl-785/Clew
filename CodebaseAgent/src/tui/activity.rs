@@ -31,10 +31,23 @@ pub(super) enum ToolStatus {
     Unknown,
 }
 impl ToolStatus {
+    fn marker(self) -> &'static str {
+        match self {
+            Self::Queued => "○",
+            Self::Running => "●",
+            Self::Success => "✓",
+            Self::Failure => "×",
+            Self::Rejected => "!",
+            Self::Skipped => "–",
+            Self::Aborted | Self::Unknown => "?",
+        }
+    }
+
     fn label(self, locale: &LocaleSnapshot) -> String {
         match self {
             Self::Queued => locale.format(&messages::tool_queued()),
-            Self::Running | Self::Success => String::new(),
+            Self::Running => locale.format(&messages::tool_running()),
+            Self::Success => String::new(),
             Self::Failure => locale.format(&messages::tool_failure()),
             Self::Rejected => locale.format(&messages::tool_rejected()),
             Self::Skipped => locale.format(&messages::tool_skipped()),
@@ -44,10 +57,10 @@ impl ToolStatus {
     }
     fn color(self) -> Color {
         match self {
-            Self::Success => Color::Rgb(19, 161, 14),
-            Self::Failure | Self::Rejected => theme::ERROR,
-            Self::Skipped | Self::Aborted | Self::Unknown => theme::WARNING,
-            Self::Queued | Self::Running => theme::MUTED,
+            Self::Success => theme::SUCCESS,
+            Self::Failure => theme::ERROR,
+            Self::Rejected | Self::Aborted | Self::Unknown => theme::WARNING,
+            Self::Queued | Self::Running | Self::Skipped => theme::MUTED,
         }
     }
 }
@@ -437,12 +450,8 @@ impl ActivityGroup {
                             Style::default().fg(Color::Rgb(90, 96, 104)),
                         ),
                         Span::styled(
-                            "● ",
-                            Style::default().fg(if tool.status == ToolStatus::Failure {
-                                Color::Rgb(197, 15, 31)
-                            } else {
-                                tool.status.color()
-                            }),
+                            format!("{} ", tool.status.marker()),
+                            Style::default().fg(tool.status.color()),
                         ),
                         Span::styled(
                             name,
@@ -481,7 +490,7 @@ impl ActivityGroup {
                             entry,
                             part,
                             1,
-                            vec![Span::styled(content, Style::default().fg(theme::TEXT))],
+                            vec![Span::styled(content, Style::default().fg(theme::MUTED))],
                             width,
                             false,
                         ));
@@ -676,7 +685,7 @@ fn styled_rows_with_indent(
     result
 }
 // Locate the marker by its source byte offset, never by user-controlled path text.
-fn tool_dot_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<usize> {
+fn tool_status_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<usize> {
     let mut byte = position.byte;
     for (index, span) in spans.iter().enumerate() {
         // Continuation indentation is presentation only, outside source offsets.
@@ -684,7 +693,7 @@ fn tool_dot_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<u
         {
             continue;
         }
-        if byte == "  ▸ ".len() && span.content.starts_with('●') {
+        if byte == "  ▸ ".len() {
             return Some(index);
         }
         byte += span.content.len();
@@ -715,7 +724,7 @@ impl ActivityGroup {
             || (self.expanded
                 && position.part > 0
                 && matches!(self.nodes.iter().find(|node| node.id == position.part-1).map(|node| &node.content),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
-                && tool_dot_span(position, spans).is_some())
+                && tool_status_span(position, spans).is_some())
     }
     pub(super) fn animate_line(
         &self,
@@ -743,7 +752,7 @@ impl ActivityGroup {
                 .find(|node| node.id == position.part - 1)
                 .map(|node| &node.content)
             && tool.status == ToolStatus::Running
-            && let Some(index) = tool_dot_span(position, spans)
+            && let Some(index) = tool_status_span(position, spans)
         {
             spans[index].style = spans[index].style.fg(color);
         }
@@ -962,6 +971,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tool_states_have_distinct_shapes_and_muted_details() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for (status, marker) in [
+                (ToolStatus::Queued, "○"),
+                (ToolStatus::Running, "●"),
+                (ToolStatus::Success, "✓"),
+                (ToolStatus::Failure, "×"),
+                (ToolStatus::Rejected, "!"),
+                (ToolStatus::Skipped, "–"),
+                (ToolStatus::Aborted, "?"),
+                (ToolStatus::Unknown, "?"),
+            ] {
+                let mut group = ActivityGroup::new("s".into(), Some(1));
+                let tool = group.add_tool(1);
+                tool.status = status;
+                tool.expanded = true;
+                let tools = BTreeMap::from([(
+                    ("s".into(), 1),
+                    ToolDetail {
+                        tool_name: "read_file".into(),
+                        arguments: Some("{}".into()),
+                        output: Some("raw output".into()),
+                        is_error: status == ToolStatus::Failure,
+                    },
+                )]);
+                let lines = group.lines_localized(0, 100, &tools, None, false, &locale);
+                let summary = lines
+                    .iter()
+                    .find(|line| line.position.part == 1 && line.position.field == 0)
+                    .unwrap();
+                assert!(
+                    summary.text.starts_with(&format!("  ▾ {marker} ")),
+                    "{}",
+                    summary.text
+                );
+                assert_eq!(
+                    status.label(&locale).is_empty(),
+                    status == ToolStatus::Success
+                );
+                for line in lines.iter().filter(|line| line.position.field == 1) {
+                    assert!(
+                        line.spans
+                            .iter()
+                            .filter(|span| !span.content.trim().is_empty())
+                            .all(|span| span.style.fg == Some(theme::MUTED))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn group_title_is_neutral_and_contains_only_disclosure_and_count() {
         for language in ["zh-Hans", "zh-Hant", "en"] {
             let locale = LocaleSnapshot::new(language).unwrap();
@@ -1057,7 +1119,7 @@ mod tests {
             summary
                 .spans
                 .iter()
-                .any(|s| s.content == "● " && s.style.fg == Some(Color::Rgb(19, 161, 14)))
+                .any(|s| s.content == "✓ " && s.style.fg == Some(theme::SUCCESS))
         );
         for width in [1, 3, 7, 14] {
             let wrapped = group
@@ -1150,37 +1212,39 @@ mod tests {
     }
     #[test]
     fn tool_indentation_preserves_source_and_running_dot_across_widths() {
-        let source = "  ▸ ● read_file  中文/path.rs";
-        for width in [2, 3, 4, 5, 8, 30] {
-            let spans = vec![
-                Span::styled("  ▸ ", Style::default().fg(theme::MUTED)),
-                Span::styled("● ", Style::default().fg(theme::MUTED)),
-                Span::styled("read_file  中文/path.rs", Style::default().fg(theme::TEXT)),
-            ];
-            let lines = indented_rows(1, 1, 0, spans, width, true);
-            assert_eq!(
-                lines
-                    .iter()
-                    .map(|line| line.text.as_str())
-                    .collect::<String>(),
-                source
-            );
-            let mut offset = 0;
-            let mut dots = 0;
-            for (index, line) in lines.iter().enumerate() {
-                assert_eq!(line.position.byte, offset);
-                offset += line.text.len();
-                let visible = ratatui::text::Line::from(line.spans.clone());
-                assert!(visible.width() <= usize::from(width));
-                if width >= 4 && index > 0 {
-                    assert_eq!(line.spans[0].content, "  ");
+        for marker in ["○", "●", "✓", "×", "!", "–", "?"] {
+            let source = format!("  ▸ {marker} read_file  中文/●✓.rs");
+            for width in [2, 3, 4, 5, 8, 30] {
+                let spans = vec![
+                    Span::styled("  ▸ ", Style::default().fg(theme::MUTED)),
+                    Span::styled(format!("{marker} "), Style::default().fg(theme::MUTED)),
+                    Span::styled("read_file  中文/●✓.rs", Style::default().fg(theme::TEXT)),
+                ];
+                let lines = indented_rows(1, 1, 0, spans, width, true);
+                assert_eq!(
+                    lines
+                        .iter()
+                        .map(|line| line.text.as_str())
+                        .collect::<String>(),
+                    source
+                );
+                let mut offset = 0;
+                let mut dots = 0;
+                for (index, line) in lines.iter().enumerate() {
+                    assert_eq!(line.position.byte, offset);
+                    offset += line.text.len();
+                    let visible = ratatui::text::Line::from(line.spans.clone());
+                    assert!(visible.width() <= usize::from(width));
+                    if width >= 4 && index > 0 {
+                        assert_eq!(line.spans[0].content, "  ");
+                    }
+                    if let Some(dot) = tool_status_span(line.position, &line.spans) {
+                        assert!(line.spans[dot].content.starts_with(marker));
+                        dots += 1;
+                    }
                 }
-                if let Some(dot) = tool_dot_span(line.position, &line.spans) {
-                    assert!(line.spans[dot].content.starts_with('●'));
-                    dots += 1;
-                }
+                assert_eq!(dots, 1);
             }
-            assert_eq!(dots, 1);
         }
     }
 

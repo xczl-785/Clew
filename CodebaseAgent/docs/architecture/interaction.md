@@ -28,6 +28,8 @@
 
 ## Process messages and elapsed time
 
+工具状态的标记、颜色和本地化标签统一归`activity::ToolStatus`；摘要和详情只消费该投影，不推断执行结局。`tool_status_span`按生成摘要中的源字节位置定位状态标记，不依赖具体符号字形，也不匹配路径或工具输出中的符号。仅Running标记参与动画；恢复的Unknown不能显示为执行失败。
+
 普通消息由`rendering::message_lines_localized`统一派生正文列宽后交给纯文本/Markdown换行；`ConversationLine::decoration`独立承载首行标记、续行缩进与用户背景，`conversation_display_line`在正文样式之后应用装饰，`draw_body`补齐用户消息行右侧背景。状态标题仍由DeliveryState投影，原文与body_start不随普通角色标题退役改变。`elapsed::append_footer`保留独立元数据位置并紧接回答；工具标题续行与详情由`activity::indented_rows`管理视觉缩进，装饰不写入节点源字节。
 
 过程回复由模型适配层按正文与 phase 区分，`history::AssistantState` 统一提供有稳定身份的展示投影；Agent 在提交成功后发布 `AssistantProcessMessageCommitted`，Thread 恢复投影生成对应 `AssistantProcessMessage`。TUI 将其作为工作组中的 Markdown 节点，与工具共享组级折叠及阅读锚点，最终回答仍是独立记录。过程消息不另建业务生命周期、不复制 History，也不通过 Trace 携带正文。

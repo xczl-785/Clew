@@ -75,6 +75,8 @@ tool-no-result = No result yet
 
 tool-queued = Queued
 
+tool-running = Running
+
 tool-failure = Failed
 
 tool-rejected = Not run: rejected

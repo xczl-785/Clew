@@ -87,12 +87,12 @@
     "note":"保留组标题与调用次数，节点和详情随工作组折叠。此页按钮切换静态样例，不等于 TUI 的交互验收。"
   },
   "tools-details": {
-    "messages": [["user","检查配置读取失败时有没有明确提示。"],["process","▾ 工作过程 · 2 次工具调用\n  ▾ ● 读取文件  src/main.rs\n参数：{\"path\":\"src/main.rs\"}\n输出：\n1: fn main() {\n2:     let config = load_config();\n3: }\n  ▾ ● 搜索文本  config error\n参数：{\"query\":\"config error\",\"path\":\"src\"}\n输出：\nsrc/config.rs:42: config error: invalid format"],["agent","已检查：文件不存在时使用默认值；解析失败时会报告原因。\n\n需要改进的是错误提示缺少配置文件路径。建议补充路径，方便用户定位。","12 秒"]],
+    "messages": [["user","检查配置读取失败时有没有明确提示。"],["process","▾ 工作过程 · 2 次工具调用\n  ▾ ✓ 读取文件  src/main.rs\n参数：{\"path\":\"src/main.rs\"}\n输出：\n1: fn main() {\n2:     let config = load_config();\n3: }\n  ▾ ✓ 搜索文本  config error\n参数：{\"query\":\"config error\",\"path\":\"src\"}\n输出：\nsrc/config.rs:42: config error: invalid format"],["agent","已检查：文件不存在时使用默认值；解析失败时会报告原因。\n\n需要改进的是错误提示缺少配置文件路径。建议补充路径，方便用户定位。","12 秒"]],
     "title":"工具节点展开 · 补充设计示意",
     "note":"原稿没有展开详情规格。左侧补充同一组工具输入和输出；右侧沿用真实本地化标题、调用标记与详情格式，不能为匹配网页删掉参数和结果。"
   },
   "tools-failure": {
-    "messages": [["user","检查配置读取失败时有没有明确提示。"],["process","▾ 工作过程 · 2 次工具调用\n  ▸ ● 读取文件  src/main.rs\n  ▾ ● 搜索文本  config error · 失败\n参数：{\"query\":\"config error\",\"path\":\"src\"}\n输出：\n搜索 src 失败：目录不存在。"],["agent","搜索失败，尚不能确认错误提示是否包含路径。已保留失败原因，请检查文件后重试。"]],
+    "messages": [["user","检查配置读取失败时有没有明确提示。"],["process","▾ 工作过程 · 2 次工具调用\n  ▸ ✓ 读取文件  src/main.rs\n  ▾ × 搜索文本  config error · 失败\n参数：{\"query\":\"config error\",\"path\":\"src\"}\n输出：\n搜索 src 失败：目录不存在。"],["agent","搜索失败，尚不能确认错误提示是否包含路径。已保留失败原因，请检查文件后重试。"]],
     "title":"工具失败 · 补充设计示意",
     "note":"必须显示失败文字、执行对象及失败原因；最终回答不能把失败改写为已经验证。此合成样例不附成功回合耗时。"
   },
@@ -100,6 +100,11 @@
     "messages": [["user","请结合这段较长的说明检查对话显示。用户消息的首行需要有清楚的身份标记，后续自动换行应当和正文对齐，而不是回到标记所在的位置。浅色背景需要覆盖整个消息块，包括每一行末尾的空白，但不要增加额外的上下装饰空行。\n\n我希望在窄窗口中也能完整阅读中文、文件路径 src/config.rs 和标识符 load_config，不丢失字词或挤掉行尾。调整窗口宽度时，阅读位置和消息内容应当保持稳定。最后请检查长消息之后的助手回复是否仍然容易辨认，背景不要延伸到回复区域。"],["agent","会检查续行对齐、整段背景、窄屏换行和消息边界。","5 秒"]],
     "title":"超长用户消息 · 补充设计示意",
     "note":"首行 ›、续行正文齐头，原文空行保留；背景连续覆盖全部消息行，消息之间的空白和助手回复不染色。不增加上下装饰空行。"
+  },
+  "tool-states": {
+    "messages": [["user","检查工具状态在彩色和灰度下能否清楚区分。"],["process","▾ 工作过程 · 8 次工具调用\n  ▸ ○ 读取文件  src/queued.rs · 等待执行\n  ▸ ● 读取文件  src/running.rs · 执行中\n  ▸ ✓ 读取文件  src/success.rs\n  ▸ × 读取文件  src/failure.rs · 失败\n  ▸ ! 读取文件  src/rejected.rs · 未执行：被拒绝\n  ▸ – 读取文件  src/skipped.rs · 未执行：已取消\n  ▸ ? 读取文件  src/aborted.rs · 已停止等待：结果未确认\n  ▸ ? 读取文件  src/unknown.rs · 结果未知"]],
+    "title":"工具八状态 · 补充设计示意",
+    "note":"这是八种状态的合成目录，不是一轮真实执行。符号依次为 ○ ● ✓ × ! – ? ?；停止等待但结果未确认与结果未知共用问号，靠文字区分；停止等待不代表底层工具已经停止。运行态为静态样例，不验收呼吸动画。切换灰度后仍应能辨认状态。"
   },
   "states": {
     "messages": [["user","检查配置入口。","","submitting"],["user","检查失败提示。","","failed"],["agent","正在整理配置读取的证据。","","preview"],["agent","这段回答尚未交付。","","audit"]],
