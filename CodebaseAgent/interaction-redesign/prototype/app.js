@@ -117,7 +117,7 @@ function run(kind='running', question=DEMO.question){
 function cancel(){if(!state.running)return;clearTimers();setStatus('正在取消',true);later(700,()=>{addMessage('note',[['p','本轮已取消。已有对话保留，可以输入新的问题。']]);addEvent('取消','完成','已停止本轮模拟计时器。');finish('已取消');});}
 function resetScenario(){
   clearTimers();endDrag();state.running=false;state.exited=false;state.follow=true;state.unread=0;state.events=[];state.selected=-1;state.eventFollow=true;state.eventUnread=0;state.detail=false;state.scenario=ui.scenario.value;ui.exitScreen.hidden=true;ui.question.value='';ui.messages.replaceChildren();ui.context.textContent='Context 1.8K / 934.5K · 0.2%';$('guide').textContent=DEMO.guides[state.scenario];setStatus('就绪');
-  if(state.scenario==='empty'){const box=el('div','empty');box.append(el('div','empty-mark','◈'),el('h2','','从一个问题开始'),el('p','','当前仓库 fixture-rust-sample。你可以询问入口、调用关系或错误路径。在底部输入问题即可开始；本页只演示交互，不读取真实代码。'));ui.messages.append(box);}
+  if(state.scenario==='empty'){const box=el('div','empty');box.append(el('div','empty-mark','◇ CodebaseAgent'));ui.messages.append(box);}
   else {
     addMessage('user',[['p','这个程序的职责是怎样划分的？']]);addMessage('agent',DEMO.answer);
     if(state.scenario==='complete'){addMessage('user',[['p','如果解析失败，后面的报告还会生成吗？']]);addMessage('agent',[['h3','失败会沿返回路径退出'],['p','【模拟答复】不会。parser::parse 返回错误后，app::run 将错误向上传递，不会进入 report::format。main 最后负责将错误展示给用户。'],['pre','parse(input)?;  // 失败时提前返回\nformat(result)  // 仅成功时执行'],['p','可以继续提问，也可以向上滚动阅读上一轮的完整结构说明。']]);state.events=DEMO.events.map(e=>({...e}));state.selected=state.events.length-1;setStatus('已完成');}

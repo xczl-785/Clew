@@ -1,7 +1,7 @@
 /* Deliberately local, invented fixture content. No provider or repository access. */
 window.DEMO = {
   guides: {
-    empty: '在底部输入任意问题；空白页也不移动输入区。',
+    empty: '空白场景：检查缩放前后输入区位置保持一致。',
     complete: '向上阅读 → 拉宽窗口 → 追加新消息，检查阅读位置是否保留。',
     running: '约 12 秒的模拟运行；打开观察栏选旧事件，或按 Esc 取消。',
     toolFailure: '工具失败不等于整轮失败；观察主状态继续前进并最终完成。',
