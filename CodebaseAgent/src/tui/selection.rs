@@ -204,7 +204,6 @@ impl TuiState {
         self.release_reading_selection();
         self.selection = SelectionState::default();
         self.input.clear_selection();
-        self.copy_notice = None;
     }
 
     fn selection_modal(&self) -> bool {
@@ -240,7 +239,6 @@ impl TuiState {
     }
     fn queue_copy(&mut self) {
         if self.selection.request.is_some() || self.selection.pending.is_some() {
-            self.copy_notice = Some(messages::selection_busy().into());
             return;
         }
         let request = if let Some(range) = self.input.selection_range() {
@@ -264,7 +262,6 @@ impl TuiState {
         if let Some(request) = request {
             self.selection.drag = None;
             self.selection.request = Some(request);
-            self.copy_notice = Some(messages::selection_copying().into());
         }
     }
     pub(super) fn service_copy(&mut self, worker: &mut clipboard::ClipboardWorker) -> bool {
@@ -307,29 +304,12 @@ impl TuiState {
                         _ => {}
                     }
                 }
-                self.copy_notice = Some(
-                    match result {
-                        Ok(()) => messages::selection_copied(),
-                        Err(clipboard::CopyError::Busy) => messages::selection_busy(),
-                        Err(_) => messages::selection_failed(),
-                    }
-                    .into(),
-                );
                 changed = true;
             }
         }
         if let Some((text, owner)) = self.selection.request.take() {
-            match worker.request(text) {
-                Ok(id) => self.selection.pending = Some((id, owner)),
-                Err(error) => {
-                    self.copy_notice = Some(
-                        match error {
-                            clipboard::CopyError::Busy => messages::selection_busy(),
-                            _ => messages::selection_failed(),
-                        }
-                        .into(),
-                    )
-                }
+            if let Ok(id) = worker.request(text) {
+                self.selection.pending = Some((id, owner));
             }
             changed = true;
         }
@@ -452,7 +432,6 @@ impl TuiState {
         let content = self.regions.conversation_content();
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                self.copy_notice = None;
                 let clicks = self.clicks(*mouse);
                 self.selection.generation = self.selection.generation.wrapping_add(1);
                 if let Some(surface) = self

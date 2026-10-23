@@ -149,16 +149,8 @@ fn delayed_copy_success_does_not_clear_a_new_input_selection() {
         body.y,
     );
     assert_eq!(state.input.selected_text().as_deref(), Some("second"));
-    state.copy_notice = Some("new selection notice".into());
     release.send(()).unwrap();
     drain_copy(&mut state, &mut worker);
-    assert_eq!(
-        state
-            .copy_notice
-            .as_ref()
-            .map(|text| state.locale.text(text)),
-        Some("new selection notice".into())
-    );
     assert_eq!(state.input.selected_text().as_deref(), Some("second"));
 }
 
@@ -181,16 +173,8 @@ fn delayed_copy_success_does_not_clear_reselected_identical_input_range() {
     state.selection.last_click = None;
     drag_input(&mut state);
     assert_eq!(state.input.selected_text().as_deref(), Some("first second"));
-    state.copy_notice = Some("new selection notice".into());
     release.send(()).unwrap();
     drain_copy(&mut state, &mut worker);
-    assert_eq!(
-        state
-            .copy_notice
-            .as_ref()
-            .map(|text| state.locale.text(text)),
-        Some("new selection notice".into())
-    );
     assert_eq!(state.input.selected_text().as_deref(), Some("first second"));
 }
 
@@ -461,7 +445,6 @@ fn restoring_saved_view_discards_copy_owner_but_keeps_draft() {
     assert!(restored.selection.pending.is_none());
     assert!(restored.selection.request.is_none());
     assert!(restored.input.selection_range().is_none());
-    assert!(restored.copy_notice.is_none());
 }
 
 #[test]

@@ -353,9 +353,7 @@ pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) 
         state.register_readonly_surface("model-details", rows[1], &detail, offset);
     }
     frame.render_widget(
-        Paragraph::new(if let Some(notice) = &state.copy_notice {
-            state.locale.text(notice)
-        } else if rows[2].width < 30 {
+        Paragraph::new(if rows[2].width < 30 {
             "↑↓ Enter Esc · PgDn".to_owned()
         } else {
             state.locale.format(&messages::render_models_help())
@@ -1801,13 +1799,9 @@ pub(super) fn composer_feedback_text(state: &TuiState) -> Option<String> {
 }
 
 pub(super) fn composer_feedback_lines(state: &TuiState, width: u16) -> Vec<String> {
-    let mut lines = composer_feedback_text(state)
+    composer_feedback_text(state)
         .map(|text| wrap_conversation(&text, width))
-        .unwrap_or_default();
-    if let Some(notice) = &state.copy_notice {
-        lines.extend(wrap_conversation(&state.locale.text(notice), width));
-    }
-    lines
+        .unwrap_or_default()
 }
 
 fn draw_input(

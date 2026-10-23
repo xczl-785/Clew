@@ -1,6 +1,0 @@
-{
-  "selection-copying": {"args": {}, "context": "Native plain-text clipboard write is pending", "max_columns": null},
-  "selection-copied": {"args": {}, "context": "Native plain-text clipboard write succeeded", "max_columns": null},
-  "selection-busy": {"args": {}, "context": "Clipboard already has a pending write; retry later", "max_columns": null},
-  "selection-failed": {"args": {}, "context": "Native clipboard unavailable; selection is retained", "max_columns": null}
-}
