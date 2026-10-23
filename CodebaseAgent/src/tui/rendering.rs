@@ -941,6 +941,40 @@ pub(super) fn message_lines_localized(
             };
         }
     }
+    if matches!(presentation, MessagePresentation::User) {
+        // Background padding is display-only. Keep all body byte positions intact,
+        // and place decorative rows at the source boundaries rather than inserting
+        // newline characters into the message or borrowing the entry separator.
+        let padding = |position| ConversationLine {
+            decoration: MessageDecoration {
+                background: true,
+                ..MessageDecoration::default()
+            },
+            is_header: false,
+            text: String::new(),
+            spans: Vec::new(),
+            position,
+            presentation,
+        };
+        let last = lines
+            .last()
+            .expect("plain user body produces a row")
+            .position;
+        let bottom = ConversationPosition {
+            byte: message.source.len().max(last.byte),
+            ..last
+        };
+        lines.insert(
+            0,
+            padding(ConversationPosition {
+                entry: message.id,
+                part: 0,
+                field: 0,
+                byte: 0,
+            }),
+        );
+        lines.push(padding(bottom));
+    }
     lines
 }
 
@@ -1988,7 +2022,11 @@ mod localization_tests {
                             width,
                             &LocaleSnapshot::new(language).unwrap(),
                         );
-                        assert_eq!(lines[0].is_header, delivery != DeliveryState::Delivered);
+                        let first_content = usize::from(matches!(role, MessagePresentation::User));
+                        assert_eq!(
+                            lines[first_content].is_header,
+                            delivery != DeliveryState::Delivered
+                        );
                         assert!(
                             lines
                                 .windows(2)
@@ -2042,11 +2080,15 @@ mod localization_tests {
         let content = state.regions.conversation_content();
         let buffer = terminal.backend().buffer();
         for x in content.x..content.right() {
-            assert_eq!(buffer[(x, content.y)].bg, theme::USER_MESSAGE);
-            assert_ne!(buffer[(x, content.y + 1)].bg, theme::USER_MESSAGE);
+            for row in 0..3 {
+                assert_eq!(buffer[(x, content.y + row)].bg, theme::USER_MESSAGE);
+            }
+            assert_eq!(buffer[(x, content.y)].symbol(), " ");
+            assert_eq!(buffer[(x, content.y + 2)].symbol(), " ");
+            assert_ne!(buffer[(x, content.y + 3)].bg, theme::USER_MESSAGE);
         }
-        assert_eq!(buffer[(content.x, content.y)].symbol(), "›");
-        assert_eq!(buffer[(content.x, content.y + 2)].symbol(), "◇");
+        assert_eq!(buffer[(content.x, content.y + 1)].symbol(), "›");
+        assert_eq!(buffer[(content.x, content.y + 4)].symbol(), "◇");
         let lines = &state.conversation_layout.lines;
         let footer = lines
             .iter()
@@ -2054,6 +2096,41 @@ mod localization_tests {
             .unwrap();
         assert_eq!(lines[footer - 1].text, "answer");
         assert_eq!(lines[footer].decoration.inset, 2);
+    }
+
+    #[test]
+    fn user_padding_keeps_source_anchor_across_reflow_and_delivery_changes() {
+        let mut state = TuiState::new(super::super::tests::metadata());
+        let body = "中文🙂 e\u{301} alpha\n\nnext paragraph\n".repeat(30);
+        let id = state.conversation.push_message(
+            MessagePresentation::User,
+            "You",
+            &body,
+            DeliveryState::Submitting,
+        );
+        let source = state.conversation.messages[0].source.clone();
+        let render = |state: &mut TuiState, width, height| {
+            let mut terminal =
+                Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, state)).unwrap();
+        };
+        render(&mut state, 80, 24);
+        state.conversation_scroll.jump_to_start();
+        state.conversation_scroll.scroll_down(15);
+        render(&mut state, 80, 24);
+        let anchor = state.conversation_layout.anchor.unwrap();
+        assert!(anchor.byte >= state.conversation.messages[0].body_start);
+        for delivery in [DeliveryState::SubmissionFailed, DeliveryState::Delivered] {
+            state.conversation.set_submission_delivery(id, delivery);
+            for (width, height) in [(31, 15), (100, 30), (80, 24)] {
+                render(&mut state, width, height);
+                assert_eq!(state.conversation_layout.anchor, Some(anchor));
+                let line = &state.conversation_layout.lines[state.conversation_scroll.offset];
+                assert!(line.position <= anchor);
+                assert_eq!(state.conversation.messages[0].source, source);
+                assert_eq!(&source[state.conversation.messages[0].body_start..], body);
+            }
+        }
     }
 
     #[test]
@@ -2074,7 +2151,7 @@ mod localization_tests {
                         let lines = message_lines_localized(message, width, &locale);
                         let headers = lines
                             .iter()
-                            .take_while(|line| line.is_header)
+                            .filter(|line| line.is_header)
                             .collect::<Vec<_>>();
                         let text = headers
                             .iter()
@@ -2123,7 +2200,7 @@ mod localization_tests {
     }
 
     #[test]
-    fn normal_messages_start_with_body_and_preserve_source_blank_lines() {
+    fn normal_messages_preserve_source_blank_lines_inside_user_padding() {
         for language in ["en", "zh-Hans", "zh-Hant"] {
             for role in [MessagePresentation::User, MessagePresentation::Agent] {
                 let mut conversation = Conversation::default();
@@ -2131,6 +2208,17 @@ mod localization_tests {
                 let message = &conversation.messages[0];
                 let lines =
                     message_lines_localized(message, 80, &LocaleSnapshot::new(language).unwrap());
+                let lines = if matches!(role, MessagePresentation::User) {
+                    for padding in [lines.first().unwrap(), lines.last().unwrap()] {
+                        assert!(padding.text.is_empty());
+                        assert!(padding.decoration.background);
+                        assert!(padding.decoration.marker.is_none());
+                        assert!(!padding.is_header);
+                    }
+                    &lines[1..lines.len() - 1]
+                } else {
+                    &lines[..]
+                };
                 assert!(!lines[0].is_header);
                 assert_eq!(lines[0].text, "first");
                 assert_eq!(lines[0].position.byte, message.body_start);
@@ -2163,7 +2251,11 @@ mod localization_tests {
         ] {
             let lines =
                 message_lines_localized(message, 100, &LocaleSnapshot::new(locale).unwrap());
-            assert!(lines[0].text.contains(expected));
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.is_header && line.text.contains(expected))
+            );
             assert!(
                 lines
                     .iter()

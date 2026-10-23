@@ -7,12 +7,14 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `conversation presentation delivered; terminal feedback pending` |
-| Active | 消息身份、正文对齐、耗时附注及工具详情缩进已实现；261项TUI回归通过，本机已安装 |
-| Recommended action | 本批视觉调整已落地；查看[消息状态及整体对照](assets/conversation-design/comparison.html)与[工具区核对](assets/conversation-design/tool-style-preview.html)，由用户集中验收 |
+| Active | 用户消息背景上下留白已实现；262项TUI回归通过；空工作组多余分隔与每帧光标显隐已定位，尚未修复 |
+| Recommended action | 处理真实终端反馈：用户背景增加上下内边距；消息间空白与光标快闪先定位，诊断见下文；继续由用户集中验收 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
+
+本轮真实终端反馈限定三项：用户消息背景上下各增加一终端行内边距；用户与回答间距偏大先定位；输入光标快闪先查原因。背景留白属于显示装饰，不写入源文本，不合并或更改消息间分隔。后两项本轮不修改生产行为，定位证据见[消息呈现诊断](capabilities/evidence/tui-conversation.md#真实终端反馈诊断)。
 
 用户确认最后一项交付状态视觉方案：已移除普通问答状态行的角色名、括号和加粗；状态对齐正文，仅未交付限定词警示，取回提示仍保留。用户背景、交付生命周期及原文锚点不变，设计/真实渲染已同步。当前等待用户集中体验验收，不再主动扩展样式范围。
 

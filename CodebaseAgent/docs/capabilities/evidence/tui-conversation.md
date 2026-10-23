@@ -28,6 +28,10 @@
 
 ## 消息呈现
 
+用户背景内边距由`message_lines_localized`生成上下各一行装饰，源文本与正文源字节位置保持不变；顶部装饰使用起始锚点，底部不早于源末尾及已有附注位置，首行身份标记仍属于正文。`normal_messages_preserve_source_blank_lines_inside_user_padding`覆盖三语及正文自身空行，原`normal_messages_start_with_body_and_preserve_source_blank_lines`测试随此规则更名；背景绘制、交付状态与缩放锚点沿用相关回归。
+
+本次背景留白验证：262项TUI测试通过、9项默认忽略（含两项显式诊断探针），用户原文锚点在状态转换和宽高变化下保持。真实宿主的视觉密度仍由用户验收。
+
 交付状态说明简化：`delivery_headers_are_plain_metadata_with_only_undelivered_highlighted`覆盖三语、用户/助手、四种非正常交付状态及4/8/80列；验证普通字重、原文锚点、Ctrl+U提示、只强调未交付限定词和Delivered无状态行。三语旧role参数文案改为独立delivery文案，渲染仅为已生成的产品说明应用颜色，不改写消息原文。
 
 工具字重/颜色校准已实施：工具名称、对象及状态说明采用普通字重正文色，仅状态标记着色；详情继续弱化。`tool_states_have_distinct_shapes_and_muted_details`新增三语八状态的摘要文字颜色与非粗体断言；`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`验证名称字重和成功标记。自然字形对比页按已确认规则与更新后的生产缓冲核对，展示字号不改变实际终端字号。
@@ -41,6 +45,15 @@
 2026-10-23：261项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
 
 `tool_group_and_answer_have_a_separate_visual_boundary`验证展开/折叠工具组与回答保留独立分隔；分隔使用非摘要字段，不触发节点点击。设计与真实字符缓冲的[并排对照](../../assets/conversation-design/comparison.html)覆盖9种场景与两种宽度，含超长用户消息、工具折叠/详情/失败和非正常交付状态。HTML与SVG字体观感不能代替原生终端验收，当前反馈归[STATUS](../../STATUS.md)。
+
+## 真实终端反馈诊断
+
+本轮仅定位消息间距和光标快闪，不修改这两项生产行为。复现入口为`src/tui/presentation_diagnostic_tests.rs`，两个探针默认忽略，避免将问题现状固定为正确行为；执行`cargo test --bin codebase-agent presentation_diagnostic_tests -- --ignored --nocapture`，两项通过。探针使用本地假模型，无网络请求。
+
+- **额外空行已复现**：`diagnostic_completed_empty_group_spacing`走`begin_turn → Agent.run_turn → finish_turn`，无工具结束组自身渲染为0行；`update_conversation_viewport`仍按entry添加分隔，所以用户消息之后出现两行未着色分隔，而直接构造用户/助手消息只有一行。本轮新增的背景内边距另计，不是此问题来源。空组的分隔还借用了前一行的entry锚点。推荐后续仅在实际可见内容块之间生成分隔，保留工作过程事实及节点顺序。
+- **重复光标显隐命令已复现**：`diagnostic_repeated_draw_cursor_commands`通过现有`CursorBackend`模拟`draw_terminal`的绘制顺序，20帧固定编辑位置、0个变化字符格，仍计数20次Hide、20次Show、20次Move。运行循环在活动动画可见时使用50ms tick，事件到达也触发绘制；空闲轮询为750ms，不能概括成所有时刻固定20Hz。当前包装只保证Move成功后Show，不合并每帧显隐。
+
+光标探针证明应用层反复控制显隐，尚不等于对宿主终端可见闪烁频率的录像测量。它是截图所述快闪的高可信原因；后续应处理绘制事务与光标显隐的协调，并保留原有防止光标出现在最后重绘字符处的保障，不宜只延长动画tick或改变系统闪烁设置。真实终端需在运行、空闲、编辑和弹窗切换下复验。
 
 ## 第二轮视觉调整
 

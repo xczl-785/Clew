@@ -31,6 +31,8 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Padding
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod cursor_backend;
+#[cfg(test)]
+mod presentation_diagnostic_tests;
 use cursor_backend::CursorBackend;
 
 mod theme {
@@ -5379,8 +5381,8 @@ mod tests {
                 assert!(source.is_char_boundary(line.position.byte));
             }
         }
-        assert_eq!(lines[0].text, "中文输入与");
-        assert_eq!(lines[0].position.byte, "You\n".len());
+        assert_eq!(lines[1].text, "中文输入与");
+        assert_eq!(lines[1].position.byte, "You\n".len());
     }
 
     #[test]
