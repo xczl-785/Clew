@@ -1,0 +1,107 @@
+# tui-conversation 实现与回归定位
+
+本页供修改后的证据定位与回归选择使用，按[能力正文](../tui-conversation.md)的稳定规则分组；当前行为与影响面由正文拥有。本页保留既有测试名称、执行记录及其限制，列出测试不表示本次已运行。涉及真实服务或终端的验证范围仍按原记录判断。
+
+## 路径与命令分发
+
+对应规则：Scoped UI feedback
+
+**Evidence**: `src/tui.rs` — `slash_command_token`、`TuiState::handle_key`、`slash_paths_and_explicit_literal_input_submit_as_text`、`unknown_slash_command_reports_only_name_and_preserves_entire_draft`；既有`alias_completion_and_direct_submission_share_one_command`与`scoped_feedback_unknown_command_keeps_draft_and_clears_on_edit`覆盖别名及拒绝后编辑。上述测试在路径输入修复时的TUI定向验证中运行通过；具体批次及安装结果见[交付记录](../../archive/2026-10-22-subagent-delivery.md)。
+
+## 操作反馈与历史验证
+
+对应规则：Scoped UI feedback
+
+**Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后错误清除、长提示全文入口、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。该专项历史结果为 **194 passed / 0 failed / 4 ignored**，本地输出 `target/ui-feedback-final-tui.txt`；不作为当前全库结果，真实终端差异仍需独立体验。
+
+## 表格、输入溢出和详情
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+验证：`tables_align_unicode_and_stack_without_losing_values_or_anchors`、`nested_table_keeps_links_and_empty_code_rows_keep_panel_background`、`overflowing_input_reports_visible_rows_without_changing_draft`及既有会话/详情/历史阅读测试。
+
+## 终端布局与帮助
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
+
+## 会话投影、恢复、正文与滚动
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+**Evidence**:
+- implementation: `src/tui.rs` — `run_loop`, `TuiState::new`, `TuiState::handle_key`, `TuiState::observe`, `draw_body`; `src/thread_store/projection.rs` — `project_display_history`; `src/agent/mod.rs` — `Agent::restored_session_view`
+- recovery display tests: `tests/recovery_tool_display.rs` — `scoped_tool_facts_survive_checkpoint_partial_results_and_repeated_recovery`, `undelivered_answer_and_cancelled_turn_remain_explicit`; `src/tui.rs` — `restored_normal_tool_summaries_do_not_clutter_conversation`, `recovered_tool_details_are_scoped_collapsed_and_stable_during_live_activity`, `restored_view_preserves_exception_markers_and_hides_bodies_until_expanded`
+- streaming implementation/tests: `src/tui/content_channel.rs`、`src/tui/content_tests.rs`；`src/model/{configured_wire_tests,responses_wire_tests}.rs` 与 `src/model/siwc/tests.rs` 的 gated HTTP 测试证明 terminal 前可见；`crates/responses-protocol/tests/content_preview.rs` 验证公共解析状态的有序投影与排除规则。
+- markdown implementation/tests: `src/tui/conversation.rs` — `Conversation::replace_body`; `src/tui/markdown.rs` — `render`, `semantic_styles_code_indent_links_and_nested_lists_are_readable`, `unsupported_tables_html_and_footnotes_keep_visible_source`, `arbitrary_utf8_snapshot_prefixes_are_bounded_and_source_backed`; `src/tui.rs` — `same_message_content_growth_invalidates_layout_without_appending_an_entry`, `snapshot_updates_finalize_in_one_slot_and_match_one_shot_rendering`, `markdown_reflow_and_active_updates_preserve_historical_reading_anchor`, `only_answer_bodies_use_markdown_including_restored_answers`, `display_preview_stops_on_cancel_without_becoming_a_delivered_answer`, `successful_turn_replaces_preview_with_authoritative_final_text_once`
+- syntax implementation/tests: `src/tui/markdown.rs` — `highlight_code`, `fenced_code_highlights_tokens_and_keeps_multiline_parser_state`, `common_fence_languages_highlight_without_leaking_state_between_blocks`, `highlighted_nested_code_preserves_unicode_wrapping_background_and_anchors`, `unknown_and_unspecified_code_keep_plain_color_and_inline_code_is_plain`
+- timeline implementation/tests: `src/tui/timeline.rs` — `summarize`, `display`, `narrow_rows_keep_source_and_uncertain_result_before_tool_name`, `output_error_does_not_rewrite_prior_start_event`, `unicode_crop_respects_terminal_columns_and_one_row`, `model_failure_and_cancellation_are_distinct_facts`
+- tests: `src/tui.rs` — `esc_signals_cancellation_without_waiting_for_the_ui_loop`, `ctrl_c_exits_tui_even_during_a_turn_but_esc_does_not`, `input_submits_only_when_idle_and_ctrl_q_exits_only_when_idle`, `conversation_scroll_is_available_without_leaving_input`, `conversation_navigation_remains_available_while_a_turn_runs`, `conversation_scroll_follows_new_content_until_the_user_scrolls_up`, `tab_only_switches_between_input_and_timeline`, `mouse_wheel_scrolls_the_region_under_the_pointer`, `tool_body_stays_collapsed_until_the_selected_trace_is_expanded`, `long_detail_uses_prewrapped_dimensions_and_opens_at_top`, `recovery_events_are_visible_before_new_turn_events`, `conversation_scrollbar_appears_only_when_wrapped_content_overflows`, `conversation_draws_a_scrollbar_thumb_only_for_overflowing_content`, `conversation_scrollbar_can_be_clicked_and_dragged`, `input_cursor_uses_terminal_columns_and_keeps_a_complete_visible_suffix`, `context_gauge_tracks_measurement_warning_and_compaction_states`; `tests/history_display_scale.rs` — `five_hundred_turns_and_repeated_checkpoints_restore_as_one_timeline`
+
+## 活动组交互
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+**活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。活动显示已获用户体验反馈验收；这些确定性技术证据不覆盖所有宿主终端差异。
+
+## 过程回复分组与恢复
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+过程回复证据：`src/tui/activity_tests.rs` 的 `process_replies_share_manual_fold_and_keep_tool_detail_independent`、`restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_interrupt`、`process_reply_source_anchor_survives_tools_new_messages_and_resize`，以及 `process_reply_is_readable_inside_work_group_before_tool_and_final_answer` 和 `process_reply_without_tools_and_final_answer_have_separate_display_lifetimes`。当前集成验证与体验边界见 STATUS。
+
+## 过程流式生命周期
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+流式证据：`src/tui/content_tests.rs` — `process_channel_coalesces_all_messages_and_flushes_before_acceptance`、`process_stream_updates_in_place_promotes_and_preserves_manual_fold`、`process_stream_retry_discards_attempt_and_failure_keeps_audit_without_late_revival`；`tests/process_stream.rs` 验证执行尝试身份、提交映射与取消边界。源消息身份到正式身份由模型投影提供，UI 不靠正文配对。
+
+## 成功耗时
+
+对应规则：CV-009: TUI is a sequential Session projection
+
+实现：`src/tui/elapsed.rs`、`conversation::Conversation::set_elapsed`；证据：`elapsed_footer_is_muted_metadata_and_invalidates_layout`、`recovered_elapsed_belongs_only_to_last_successful_answer_and_missing_stays_absent` 及该模块实时成功/失败/取消测试。计时来源见 `agent-runtime` 的 AR-001。
+
+## 托管会话与命令
+
+对应规则：CV-010: Managed conversations remain outside the workspace
+
+**Evidence**:
+- implementation: `src/main.rs` — `run_managed_tui`; `src/conversation_catalog.rs`; `src/tui.rs` — `run_blank`, `refresh_sessions`, `TuiState::handle_session_key`；`src/tui/session_picker.rs` — `SessionPopup::handle_key`、`filter`；`src/tui/rendering.rs` — `draw`
+- command presentation: `src/tui.rs` — `TuiState::slash_suggestions`；`src/tui/rendering.rs` — `draw_slash_suggestions`；`src/tui.rs` — `slash_menu_resolves_aliases_to_canonical_commands_and_chinese_guidance`。候选按正式命令去重，别名前缀命中正式命令并提示别名，补全使用正式命令，完整别名可直接执行同一动作；中文用途按宽度使用单行或双行展示，确认只填入命令。
+- tests: `tests/conversation_catalog.rs`; `src/main.rs` — `no_arguments_selects_managed_tui_for_the_current_directory`, `debug_compaction_profile_is_explicit_and_works_with_managed_tui`; `src/tui.rs` — `session_activity_is_rendered_relatively_and_degrades_when_unknown`, `session_and_new_slash_commands_are_local_actions`, `slash_completion_filters_navigates_and_fills_before_execution`, `slash_completion_is_drawn_above_the_input`, `session_popup_switches_and_requires_two_delete_keys`, `session_popup_refuses_to_delete_the_running_current_thread`
+
+## 队列布局
+
+对应规则：CV-011: Queue/Steer client projection and serial delivery
+
+证据：`src/tui/rendering.rs::draw`；`src/tui/steering_tests.rs::queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts`。其原阶段未运行限制已由后续完整回归补齐，阶段证据见[正文验证边界](../tui-conversation.md#verification-limits-and-history)；真实终端体验与自动化验证分开。
+
+## 工作节点与显示段
+
+对应规则：CV-011: Queue/Steer client projection and serial delivery
+
+证据：timeline_segment_tests.rs 的 steer_segments_share_disclosure_and_keep_late_tool_output_in_its_original_slot、commentary_precedes_existing_final_preview_and_committed_answer_is_a_boundary、preview_reconciliation_and_retry_preserve_later_segment_node_identity、restored_segments_match_live_durable_message_order_and_share_final_outcome。
+
+## 启动交付与回执
+
+对应规则：CV-011: Queue/Steer client projection and serial delivery
+
+证据：steering_tests.rs 的 starting_inputs_queue_and_failure_keeps_one_recoverable_user_message、idle_queue_and_managed_handoff_use_the_same_start_identity，以及 content_tests.rs 的真实运行时回执测试。交付和验证状态见 STATUS。
+
+## 取消后合并重提
+
+对应规则：CV-011: Queue/Steer client projection and serial delivery
+
+证据：`steering_integration_tests.rs` 的 `cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn`、单条取消重提及迟到回执测试，`steering_tests.rs` 的 `merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting`，以及 `pending_inputs.rs` 的部分确认与合并来源去重测试；产品体验与理解复核状态以 [STATUS](../../STATUS.md) 为准。
+
+布局定位：`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标；测试名称保留原标识，当前摆放规则见能力正文 CV-010 与 CV-011。
+
+### 会话目录补充回归
+
+- session regressions: `tests/conversation_catalog.rs` — `custom_titles_are_independent_of_history_and_survive_reopening`, `rename_failure_retains_history_and_cleanup_failure_still_reports_deleted`, `duplicate_titles_do_not_merge_identity_or_reorder_sessions`, `catalog_user_text_survives_compaction_without_changing_records`；`src/tui.rs` — `session_rename_is_modal_and_preserves_search_on_cancel`, `session_rename_save_failure_keeps_the_editor_for_retry`, `session_rename_allows_reset_and_refresh_selects_matching_neighbor`, `deleting_current_keeps_filtered_candidates_over_a_fresh_blank_background`, `deleting_last_candidate_keeps_empty_list_and_query`。既有会话交互已获用户验收；这些测试的阶段执行记录及终端体验边界见[正文验证边界](../tui-conversation.md#verification-limits-and-history)。
+
+### 自动标题
+
+- automatic title: `src/conversation_title.rs` — `TitleTasks`、`generate`、`eligible`及6项离线测试；`tests/conversation_catalog.rs` — `generated_titles_are_once_only_and_manual_reset_rejects_late_results`、`generated_title_cannot_revive_deleted_thread_or_override_legacy_manual_title`。首个成功回合触发、后台失败回退、手动决定优先及调用边界归[界面契约](../../contracts/INTERFACE_CONTRACT.md)。

@@ -10,7 +10,7 @@
 - **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`
 - **verification**: 既有管理、目录、认证与模型切换证据沿用；本次职责拆分未重跑测试。历史执行与真实服务范围见文末。
 
-接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS 编号跨两页保持唯一。
+接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS 编号跨两页保持唯一。产品提示随[界面语言](internationalization.md)切换，下文中文提示含义不限定当前语言。
 
 ## Current Rules
 
@@ -18,109 +18,151 @@
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
-**Evidence**: `src/model_management.rs` — `apply_debug_model`；`src/app_config.rs` — `ServiceBackend`, `resolve_model`, `validate_auth`, `sdk_and_custom_are_explicit_and_old_custom_documents_keep_their_backend`；`src/model_runtime.rs` — `ModelSnapshot::prepare`；`tests/cli_views.rs` — profile错误的进程入口验证。
-
+[证据：配置与启动](evidence/model-services.md#配置与启动)。
 
 ### MS-003: 托管TUI空闲切换模型
 
-通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在root选择成功后记忆并跨重启恢复，不改启动默认或文件原reasoning。自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
+通过`/models`、`/model`或F4本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在root选择成功后记忆并跨重启恢复，不改启动默认或文件原reasoning。
 
-**Evidence**: `src/model_management.rs::tests` — `file_poll_accepts_new_valid_settings_without_publishing_a_new_running_model`, `external_deletion_blocks_next_question_and_stale_confirmation_checks_the_actual_file`；`src/model_runtime.rs::tests` — 同Thread成功、候选失败回退、双重失败、认证只解析一次、`sdk_and_custom_keep_the_same_thread_and_failed_switch_restores_the_frozen_backend`；`src/tui/model_selector.rs::tests` — 版本化模型/思考选择、取消保持旧选择、详情列宽省略；`src/tui.rs` — 草稿/历史/共享执行域回切测试。
+自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。
+
+运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。
+
+整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
+
+[证据：模型切换与回退](evidence/model-services.md#模型切换与回退)。
 
 历史不兼容原因经`ModelErrorReason`、`SessionPreparationError`、`ModelSelectionError`传至选择器，区分候选失败后恢复成功和双重失败；未分类错误保守展示，恢复失败不宣称原模型可用。用户已验收错误反馈；`native_history_projection_admission_keeps_durable_facts`、`selection_feedback_renders_reasons_and_actual_recovery_outcome`有既有离线回归证据。历史投影及验证边界见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
-
 
 ### MS-004: 单一配置提交与独立凭据基础
 
 默认用户级来源不随cwd/--repo变化，`--config`选择单文件。可编辑文档区分显示名与稳定标识，缺凭据仍是结构有效配置。配置owner提供版本检查、跨实例锁、保留无关设置、有效备份与坏文件恢复；绑定仓库写入在创建辅助文件前拒绝。新密钥先取得新引用，配置失败只清理新引用；Windows使用系统Credential Manager，其他平台无明文兜底。
 
-**Evidence**: `src/config_store.rs::tests` — 外部冲突、锁、备份恢复、崩溃残留、仓库与符号链接写保护、凭据失败回滚；`src/credentials.rs::tests` — 唯一新假凭据读/写/删除；`tests/cli_views.rs` — 显式单来源、固定用户位置和restore离线入口。
-
+[证据：配置事务与凭据](evidence/model-services.md#配置事务与凭据)。
 
 ### MS-005: 托管模型管理与修复
 
-F4与模型命令进入同一工作选择器，Provider配置与选择分离，不通过F2/F3互相跳转或打开旧向导；当前选择与文件默认分离，共享服务密钥也纳入影响确认。Provider表单版本冲突保留草稿，明确重载可重放修改字段并采用最新未改字段；本机密钥遮蔽、不回填。首次无默认不隐式云端回退；坏JSON和读取错误仍可进入独立文件修复子页，未知内容不允许盲覆盖，返回保持Provider草稿。首次提问缺凭据保留未发送草稿且不创建Thread。旧高级表单、裸管理列表和专属命令退役，文件中的高级设置继续有效。
+F4与模型命令进入同一工作选择器，Provider配置与选择分离，不通过F2/F3互相跳转或打开旧向导；当前选择与文件默认分离，共享服务密钥也纳入影响确认。Provider表单版本冲突保留草稿，明确重载可重放修改字段并采用最新未改字段；本机密钥遮蔽、不回填。
 
-**Evidence**: `src/model_management.rs::tests` — 默认/当前、稳定ID、共享密钥、表单版本、读取错误、编辑器只读边界、`switching_mimo_api_and_token_plan_requires_an_explicit_new_credential`、`provider_save_updates_custom_target_and_preserves_other_profiles`、`provider_target_and_failed_secret_save_leave_all_configuration_untouched`；`src/tui/provider_configuration.rs::tests` — `explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`、`sdk_form_has_only_masked_key_and_retains_legacy_service_fields`；`src/tui/model_management.rs::tests` — `overlay_shortcuts_and_provider_esc_do_not_cross_into_selection`、`file_repair_returns_to_the_same_draft_and_exit_checks_unsaved_input`、`file_repair_confirmation_and_mouse_preserve_parent_and_cancel_before_return`；`src/tui/config_files.rs::tests` — 恢复/新建确认及取消；`src/tui.rs` — 管理覆盖与未发送草稿投影；`tests/cli_views.rs` — 受管配置修复生命周期与文件恢复入口无默认拒绝。
+首次无默认不隐式云端回退；坏JSON和读取错误仍可进入独立文件修复子页，未知内容不允许盲覆盖，返回保持Provider草稿。
 
+首次提问缺凭据保留未发送草稿且不创建Thread。旧高级表单、裸管理列表和专属命令退役，文件中的高级设置继续有效。
 
-模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。实现：`src/tui/modal.rs`及各管理页面的`presentation`/`draw`；证据：`management_modal_retains_dimmed_conversation_and_draft_at_supported_sizes`，`export_modal_text_renderings`导出的TestBackend字符网格。当前体验验收见STATUS。
+[证据：管理修复与草稿](evidence/model-services.md#管理修复与草稿)。
 
-工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。实现：`tui/model_selector.rs`的`mouse`/`draw_search`、管理页事件转发及TUI光标样式切换；证据：`search_draw_exposes_native_cursor_and_edits_immediately`、`mouse_uses_rendered_scrolled_rows_and_hover_never_applies`、`single_line_viewport_scrolls_past_service_heading_and_arrows_still_move_candidates`、`long_unicode_search_keeps_cursor_visible_and_paste_is_single_line`、`mouse_model_then_thinking_matches_keyboard_application_and_unavailable_stays_open`及`model_modal_routes_paste_hover_wheel_and_click_without_touching_background`。光标闪烁由支持相应指令的宿主终端执行，TestBackend不验证宿主终端的闪烁行为。
+模型/思考选择与接入配置采用共享模态弹窗布局，原对话背景保留并弱化；页面尺寸适配宽、窄、短终端，背景输入光标隐藏。只调整呈现，既有管理按键、业务命令及选择/保存语义保持。
+
+[证据：管理弹窗呈现](evidence/model-services.md#管理弹窗呈现)。
+
+工作模型弹窗的搜索框显示原生编辑光标，键入和粘贴即时过滤，中文长输入保持光标可见；模型与思考列表支持视口滚轮、悬停反馈及左键沿Enter路径选择。鼠标行映射取自真实绘制区域与ListState offset，分组标题不可选，单行视口可跨分组滚动。
+
+[证据：搜索、鼠标与终端光标](evidence/model-services.md#搜索鼠标与终端光标)。
 
 模型搜索字段回归：`search_matches_model_and_connection_names_without_protocol_details` 验证仅模型/接入显示名称参与匹配，协议字段不导致误匹配，大小写、清空及可见性规则保持。
 
-`/configure` 提供 OpenAI API SDK 的密钥表单，普通 API 认证与订阅登录分开；目录补缺 profile 采用 Responses/Off，不换默认或当前模型。精确官网资料、旧预算保护及认证/端点缓存作用域沿既有规则。证据：`app_config::tests::openai_sdk_uses_responses_and_keeps_explicit_auth_and_reasoning_boundary`、`model_management::tests::openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings`、`model_metadata::tests::openai_evidence_is_protocol_specific_exact_and_endpoint_scoped`、`tui::provider_configuration::tests::openai_sdk_entry_uses_existing_key_form_without_custom_fields`。
+`/configure` 提供 OpenAI API SDK 的密钥表单，普通 API 认证与订阅登录分开；目录补缺 profile 采用 Responses/Off，不换默认或当前模型。精确官网资料、旧预算保护及认证/端点缓存作用域沿既有规则。
+
+[证据：OpenAI API SDK 接入](evidence/model-services.md#openai-api-sdk-接入)。
 
 ### MS-006: Custom草稿连接验证
 
 验证作用域、期限、取消与结果有效性遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。管理owner记录带revision的Custom草稿连接结果；旧已保存profile的问答/工具测试任务及结果投影退役。测试不改变当前模型、默认或研究Thread。新key在草稿探针中只存在内存，认证准备仅冻结一次。工具调用的协议能力仍由正式请求与wire测试覆盖。
 
-**Evidence**: `src/model_probe.rs::tests` — `probe_question_and_tool_roundtrip_use_the_real_wire_without_research_tools`, `probe_cancellation_and_outer_deadline_discard_delayed_wire_answers`；`src/model_management.rs::tests` — `draft_probe_refuses_external_file_change_before_network_start`、`draft_probe_uses_ephemeral_key_and_leaves_configuration_and_credentials_untouched`、`draft_probe_freezes_credentials_once_and_binds_scope_to_the_wire_key`、`draft_probe_queued_result_is_rejected_after_cancel_version_or_credential_change`；`src/tui/provider_configuration.rs::tests` — `custom_buttons_dispatch_draft_probe_and_save_with_unique_revisions`、`configured_check_stays_green_when_selected_and_old_probe_result_is_hidden`。
-
+[证据：Custom 草稿验证](evidence/model-services.md#custom-草稿验证)。
 
 ### MS-008: Provider配置与后台目录补全
 
-`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。保存或关闭直接回对话，不进入目录或发布工作选择。后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。旧高级目录/参数向导移除，高级参数通过配置文件设置。默认值不冒充服务实际容量。
+`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。保存或关闭直接回对话，不进入目录或发布工作选择。
 
-**Evidence**: `src/model_management.rs::tests` — `sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`、`sdk_provider_save_runs_background_directory_and_adds_profiles_without_apply`、`explicit_sdk_directory_retry_adds_profiles_without_configuration_overlay`及目录过期回归；`src/tui/provider_configuration.rs::tests` — `custom_capacity_defaults_are_empty_placeholders_and_numbers_override`、`multiprofile_custom_requires_explicit_target_and_keeps_all_choices`、`provider_wheel_moves_viewport_immediately_and_form_background_is_inert`；`src/tui.rs::tests::provider_modal_routes_custom_mouse_buttons_to_management_commands`；`src/tui/model_selector.rs` — F5发现命令及提示回归。
+后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。
 
+旧高级目录/参数向导移除，高级参数通过配置文件设置。默认值不冒充服务实际容量。
+
+[证据：Provider 保存与目录补缺](evidence/model-services.md#provider-保存与目录补缺)。
 
 ### MS-009: 跨重启模型接入记忆
 
-最后成功工作模型、思考选择与接入目录保存到独立、可重建sidecar；托管启动explicit→default→有效last，既有思考恢复规则不变。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
+最后成功工作模型、思考选择与接入目录保存到独立、可重建sidecar；托管启动explicit→default→有效last，既有思考恢复规则不变。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。
 
-**Evidence**: `config_store::tests::model_memory_commit_is_separate_conflict_checked_and_readonly_guarded`；`model_management::tests::memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity`（临时文件/fake凭据，含取消、失败、原reasoning修改、配置字节不变）；`memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection`。持久文件检查不含fake明文key/认证引用或ModelAuth。
+不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。
 
-**启动恢复补充证据**: `startup_restores_last_success_without_default_but_explicit_and_default_have_priority`，无默认重启、明确选择优先、删除last不任选。
+取消/失败不提交，损坏与写失败不破坏有效配置或模型；验证结果仍进程内。
 
+[证据：接入记忆与作用域](evidence/model-services.md#接入记忆与作用域)。
+
+[证据：启动选择优先级](evidence/model-services.md#启动选择优先级)。
 
 ### MS-010: 接入操作的安全错误提示
 
-SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI、Custom草稿及目录按操作统一生成安全中文提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。选择器显示选中已有模型服务的后台目录失败，SDK资料的显式重试见MS-012，不跳转配置。
+SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agent到实时TurnError；正式TUI、Custom草稿及目录按操作统一生成安全本地化提示。只有精确官方SDK端点获得厂商细分语义：402余额、MiMo401密钥/端点配对、Token Plan429频率或套餐限额；Custom和覆盖地址保守。
 
-配置提交/恢复在实际producer生成typed类别，共享确认携带影响项，不由文案猜测。冲突保留草稿并提示Provider的Ctrl+R或文件页的r；凭据存储、落盘、读取、锁和备份问题分别解释。清理失败附加告警保留主要类别；SDK保存和目录失败继续独立。同草稿保存错误优先于旧测试，实际修改后恢复revision过滤；长影响列表页内可滚动。共享确认按模型服务契约绑定当前草稿，实际编辑或显式重载后重新确认，未变化输入及导航保留确认。
+403不直接等同密钥错误，404不直接等同模型不存在，目录404不证明生成不可用。
 
-**Evidence**: `src/model/failure_facts.rs` — 网络安全事实；`src/model/production.rs::tests::sdk_wire_http_facts_preserve_classification_and_do_not_expose_error_bodies`；`tests/model_retry.rs::safe_facts_reach_turn_error_without_changing_trace_or_history`；Custom/Responses wire事实回归；`src/access_diagnostics.rs::tests` — 官方作用域、HTTP歧义、目录404；`src/tui.rs::access_feedback_regression` — 实际实时错误投影；`src/model_probe.rs::tests::draft_http_failure_keeps_status_and_does_not_expose_body_or_guess_model_missing`；`src/model_catalog.rs::tests::catalog_http_failure_preserves_status_and_safe_repair_guidance`；`src/tui/model_selector.rs::tests::existing_service_models_still_expose_catalog_failure_without_unavailable_retry`。
+诊断不解析、保存或透传错误body/message；Trace/History及重试语义保持。
 
-**配置反馈证据**：`config_store::tests::commit_failures_have_typed_causes_and_keep_disk_untouched`、`credential_failures_are_safe_and_cleanup_keeps_primary_cause`、`recovery_failures_are_backup_errors_and_blocked_write_is_write_failure`；`model_management::tests::invalid_save_and_reload_have_typed_causes_and_preserve_accepted_configuration`、`sdk_save_success_is_separate_from_safe_catalog_preparation_failure`；`tui/provider_configuration::tests::ordinary_shared_word_error_never_grants_shared_confirmation`、`typed_shared_confirmation_lists_affected_models_without_closing`、`shared_feedback_scrolls_all_affected_items_without_moving_form_focus`、`save_failure_overrides_probe_only_until_actual_draft_change`、`shared_confirmation_is_invalidated_by_keyboard_paste_and_protocol_edits`、`shared_confirmation_survives_navigation_and_unchanged_input`、`shared_confirmation_after_edit_requires_prompt_before_persisting`、`explicit_reload_rebases_modified_fields_and_retains_latest_hidden_settings`；文件页操作提示、确认及既有事务/作用域回归。
+选择器显示选中已有模型服务的后台目录失败，SDK资料的显式重试见MS-012，不跳转配置。
 
+配置提交/恢复在实际producer生成typed类别，共享确认携带影响项，不由文案猜测。冲突保留草稿并提示Provider的Ctrl+R或文件页的r；凭据存储、落盘、读取、锁和备份问题分别解释。清理失败附加告警保留主要类别；SDK保存和目录失败继续独立。
+
+同草稿保存错误优先于旧测试，实际修改后恢复revision过滤；长影响列表页内可滚动。
+
+共享确认按模型服务契约绑定当前草稿，实际编辑或显式重载后重新确认，未变化输入及导航保留确认。
+
+[证据：网络与操作错误](evidence/model-services.md#网络与操作错误)。
+
+[证据：配置提交与共享确认](evidence/model-services.md#配置提交与共享确认)。
 
 ### MS-011: 模型适用性与预算资料
 
-目录身份只用id，name/display_name用于展示；实际模态、effort按认证/地址作用域读取，三态资料分别表达文本输入/输出、工具、思考和Chat。精确官方SDK端点/ID的官网资料补缺并记录来源，不给Custom或代理推定厂商保证，不生成未发现权限。明确音频任务保留完整目录但不自动补工作profile；未知ID仍可选并标记，已有不适用profile保留并拒绝新候选，不强停当前实例。旧cache缺metadata仍读取last与偏好。
+目录身份只用id，name/display_name用于展示；实际模态、effort按认证/地址作用域读取，三态资料分别表达文本输入/输出、工具、思考和Chat。精确官方SDK端点/ID的官网资料补缺并记录来源，不给Custom或代理推定厂商保证，不生成未发现权限。
 
-SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按已知限制收窄；资料不足采用262144/8192客户端兜底。Custom的256k/4k不套SDK，服务最大输出不直接当请求默认。输出预留与压缩阈值保持合法；已有profile始终保护，包括恰等于默认的用户值。选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
+明确音频任务保留完整目录但不自动补工作profile；未知ID仍可选并标记，已有不适用profile保留并拒绝新候选，不强停当前实例。旧cache缺metadata仍读取last与偏好。
 
-**Evidence**: `src/model_facts.rs` — 共同目录、字段问题与三态资料定义，旧模块路径通过re-export保持兼容；`model_metadata::tests` — 精确资料、覆盖端点、音频字段证据、真实旧sidecar兼容；`model_catalog::tests::catalog_display_name_does_not_replace_execution_id`；`model_management::tests::mixed_catalog_keeps_unknown_profiles_and_preserves_existing_audio_configuration`、`modality_evidence_isolated_by_key_endpoint_and_backend_keeps_current_instance_running`、`sdk_initial_budgets_use_limits_without_overwriting_existing_defaults`、`sdk_profile_preparation_uses_catalog_metadata_then_defaults_and_preserves_existing`；`model_budget::tests` — 实际字段优先、精确容量、未知/较小/不可能容量；`tui::model_selector::tests::capacity_notice_distinguishes_sources_and_never_overrides_errors` — 来源、错误优先级和窄窗口。
+SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按已知限制收窄；资料不足采用262144/8192客户端兜底。Custom的256k/4k不套SDK，服务最大输出不直接当请求默认。
 
+输出预留与压缩阈值保持合法；已有profile始终保护，包括恰等于默认的用户值。
+
+选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
+
+[证据：适用性与预算](evidence/model-services.md#适用性与预算)。
 
 ### MS-012: SDK资料显式刷新与成功时间
 
-选中已有SDK模型可F5刷新所属服务，Custom不增加刷新入口，缺模型SDK仍可显式获取。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。成功快照记录客户端接受时间；失败、取消、配置/凭据/端点变化保留旧资料与时间。旧cache缺时间保持未知、last和偏好保留；相对时间与官网核对日期分开显示，时钟倒退不伪装刚更新，小窗口仍优先错误。
+选中已有SDK模型可F5刷新所属服务，Custom不增加刷新入口，缺模型SDK仍可显式获取。相同服务获取中不重复请求，保存新接入版本取代同服务旧任务。
 
-刷新只补适用/未知的新成员，不改旧预算、可见性、默认或当前模型；成功空目录不删profile，新快照缺字段不沿用旧字段冒充本次资料。完成时重读文件，坏/不可读配置拒收且不隐式修复。多服务队列仅传播自身成功补profile事务的版本推进，外部修改与认证/地址保护继续有效；Provider草稿版本不推进。
+成功快照记录客户端接受时间；失败、取消、配置/凭据/端点变化保留旧资料与时间。
 
-**Evidence**: `model_management::tests::explicit_existing_sdk_refresh_gets_new_members_without_changing_working_settings`、`own_catalog_population_does_not_expire_other_completed_or_pending_services`、`owned_version_advance_does_not_override_changed_credentials_or_old_success_time`、`sdk_save_replaces_same_service_foreground_refresh_with_one_background_job`、`snapshot_refresh_replaces_missing_fields_and_empty_catalog_without_deleting_profiles`、`external_file_change_cannot_be_rebased_as_owned_catalog_population`、`bad_or_unreadable_config_never_accepts_refresh_or_repairs_it_implicitly`；原目录失败/取消/作用域回归；`model_metadata::tests::old_catalog_cache_preserves_preferences_and_last_selection`；`tui::model_selector::tests` — 刷新目标、重复获取、时间、旧cache、时钟倒退、来源/错误优先级与小窗口。
+旧cache缺时间保持未知、last和偏好保留；相对时间与官网核对日期分开显示，时钟倒退不伪装刚更新，小窗口仍优先错误。
 
+刷新只补适用/未知的新成员，不改旧预算、可见性、默认或当前模型；成功空目录不删profile，新快照缺字段不沿用旧字段冒充本次资料。
+
+完成时重读文件，坏/不可读配置拒收且不隐式修复。
+
+多服务队列仅传播自身成功补profile事务的版本推进，外部修改与认证/地址保护继续有效；Provider草稿版本不推进。
+
+[证据：目录刷新与版本](evidence/model-services.md#目录刷新与版本)。
 
 ### MS-013: 可选字段隔离与来源差异
 
 模型数组及ID错误仍拒绝整份目录；坏容量、模态、展示名和effort只隔离相应字段，保留有效模型/字段。alias有效值一致时保留、冲突时未知；坏默认不丢有效档位，默认缺乏有效档位可核验时未确认。坏模态未知，不当不支持；合法上下文1保留事实并跳过该自动工作模型，全部成员容量不足时明确提示原因。
 
-缺失字段仍可精确官网补缺，损坏/冲突后的未知字段不自动补成可信资料。合法目录与官网不同采用目录，只派生提示；实际问题以有界类别缓存，不含错误原值，官网差异不写回实际缓存。旧cache缺issues仍读取last和偏好，问题范围/重复/类别校验保持。所选模型问题可PgUp/PgDn逐条查看，不改模型或搜索；正常高度保留预算、问题及时间，错误优先。
+缺失字段仍可精确官网补缺，损坏/冲突后的未知字段不自动补成可信资料。合法目录与官网不同采用目录，只派生提示；实际问题以有界类别缓存，不含错误原值，官网差异不写回实际缓存。
 
-**Evidence**: `model_catalog::tests::optional_catalog_damage_does_not_discard_valid_members_or_fields`、`all_capacity_aliases_are_checked_and_invalid_values_do_not_mask_valid_ones`、`identity_and_array_failures_still_reject_whole_directory`及标签/partial effort回归；`model_metadata::tests::damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual`；`model_memory::tests` — 问题往返、旧字段省略/偏好、无界/重复/派生差异拒收；`model_management::tests::partial_refresh_keeps_profiles_and_replaces_issues_without_reviving_old_fields`、`all_insufficient_directory_is_cached_and_reported_without_creating_profiles`及原身份失败/作用域/时间保护；`tui::model_selector::tests::field_issues_cycle_without_editing_search_or_model_and_keep_time_visible`、`missing_sdk_with_only_insufficient_models_explains_why_no_profile_was_added`。
+旧cache缺issues仍读取last和偏好，问题范围/重复/类别校验保持。所选模型问题可PgUp/PgDn逐条查看，不改模型或搜索；正常高度保留预算、问题及时间，错误优先。
 
+[证据：可选字段与来源差异](evidence/model-services.md#可选字段与来源差异)。
 
 ### MS-016: ChatGPT账号授权与生产模型接入
 
-账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../contracts/INTERFACE_CONTRACT.md)。配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
+账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
 
-**Evidence**: `src/siwc_auth.rs` — `SiwcConnection::begin_login`、`access_token`、`disconnect`；`src/siwc_auth/oidc.rs` — `verify`；`src/siwc_auth/tests.rs` — `siwc_cancelled_lease_wait_keeps_completed_rotation_and_serializes_other_connection`、账号签名/身份/权限与真实loopback/DPAPI场景；`src/model/siwc/tests.rs` — `actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_frozen_wire`、`actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_retry`、`actual_http_token_threshold_summarizes_and_capacity_rejects_before_network`；`src/app_config.rs::tests::siwc_configuration_is_account_bound_and_supports_thinking_without_changing_api`；`src/model_catalog.rs::tests::siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort`；`src/tui/siwc_configuration.rs::tests` — 未验证编号隐藏、缺邮箱身份标签及登录动作；`src/siwc_auth/tests.rs` — discovery403和初次取消不产生可选账号、断开注册保留；manager/controller/selector账号回归；`tests/cli_views.rs::siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxiliary_files`覆盖普通界面及文件恢复入口的零辅助写入。
+配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。
 
+账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
 
-登录隔离证据：`src/siwc_auth/login.rs::tests::siwc_callback_binding_allocates_independent_loopback_listeners`、`siwc_callback_binding_falls_back_without_closing_occupied_listener`，及 `src/siwc_auth/tests.rs::siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate`。测试域使用独立临时端口，生产仍优先 1455、占用时回退；此变更不扩大认证或平台支持。既有并行重复验证范围见[登录测试交付](../archive/2026-10-22-login-test-isolation.md)，本次未重跑。
+[证据：SIWC 授权与生产接入](evidence/model-services.md#siwc-授权与生产接入)。
+
+[证据：登录端口隔离](evidence/model-services.md#登录端口隔离)。
 
 ## Impact Surface
 
@@ -135,7 +177,6 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | 目录适用性、资料补缺或新profile预算 | MS-011、[协议 MS-007](model-protocols.md#ms-007-明确声明的chat思考与状态续接)、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 | 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
-
 
 ## Verification limits
 
