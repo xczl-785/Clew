@@ -6,7 +6,7 @@ use super::{
 use codebase_agent::i18n::{LocaleSnapshot, Message, messages};
 use codebase_agent::{ToolOutcome, TraceEvent};
 use ratatui::{
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::Span,
 };
 use std::collections::BTreeMap;
@@ -55,12 +55,12 @@ impl ToolStatus {
             Self::Unknown => locale.format(&messages::tool_unknown()),
         }
     }
-    fn color(self) -> Color {
+    fn marker_color(self) -> Color {
         match self {
-            Self::Success => theme::SUCCESS,
-            Self::Failure => theme::ERROR,
-            Self::Rejected | Self::Aborted | Self::Unknown => theme::WARNING,
-            Self::Queued | Self::Running | Self::Skipped => theme::MUTED,
+            Self::Success => Color::Rgb(19, 161, 14),
+            Self::Failure => Color::Rgb(197, 15, 31),
+            Self::Rejected | Self::Aborted | Self::Unknown => Color::Rgb(229, 181, 103),
+            Self::Queued | Self::Running | Self::Skipped => Color::Rgb(132, 144, 155),
         }
     }
 }
@@ -451,25 +451,20 @@ impl ActivityGroup {
                         ),
                         Span::styled(
                             format!("{} ", tool.status.marker()),
-                            Style::default().fg(tool.status.color()),
+                            Style::default().fg(tool.status.marker_color()),
                         ),
-                        Span::styled(
-                            name,
-                            Style::default()
-                                .fg(theme::TEXT)
-                                .add_modifier(Modifier::BOLD),
-                        ),
+                        Span::styled(name, Style::default().fg(theme::TEXT)),
                     ];
                     if let Some(argument) = argument {
                         spans.push(Span::styled(
                             format!("  {argument}"),
-                            Style::default().fg(theme::MUTED),
+                            Style::default().fg(theme::TEXT),
                         ));
                     }
                     if !tool.status.label(locale).is_empty() {
                         spans.push(Span::styled(
                             format!(" · {}", tool.status.label(locale)),
-                            Style::default().fg(tool.status.color()),
+                            Style::default().fg(theme::TEXT),
                         ));
                     }
                     lines.extend(indented_rows(entry, part, 0, spans, width, true));
@@ -969,6 +964,7 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Modifier;
 
     #[test]
     fn tool_states_have_distinct_shapes_and_muted_details() {
@@ -992,7 +988,7 @@ mod tests {
                     ("s".into(), 1),
                     ToolDetail {
                         tool_name: "read_file".into(),
-                        arguments: Some("{}".into()),
+                        arguments: Some(r#"{"path":"src/main.rs"}"#.into()),
                         output: Some("raw output".into()),
                         is_error: status == ToolStatus::Failure,
                     },
@@ -1011,6 +1007,10 @@ mod tests {
                     status.label(&locale).is_empty(),
                     status == ToolStatus::Success
                 );
+                assert!(summary.spans.iter().skip(2).all(|span| {
+                    span.style.fg == Some(theme::TEXT)
+                        && !span.style.add_modifier.contains(Modifier::BOLD)
+                }));
                 for line in lines.iter().filter(|line| line.position.field == 1) {
                     assert!(
                         line.spans
@@ -1114,12 +1114,11 @@ mod tests {
         assert!(!summary.text.contains("成功"));
         assert!(summary.spans.iter().any(|s| s.content == "查找文件"
             && s.style.fg == Some(theme::TEXT)
-            && s.style.add_modifier.contains(Modifier::BOLD)));
+            && !s.style.add_modifier.contains(Modifier::BOLD)));
         assert!(
-            summary
-                .spans
-                .iter()
-                .any(|s| s.content == "✓ " && s.style.fg == Some(theme::SUCCESS))
+            summary.spans.iter().any(
+                |s| s.content == "✓ " && s.style.fg == Some(ToolStatus::Success.marker_color())
+            )
         );
         for width in [1, 3, 7, 14] {
             let wrapped = group

@@ -28,7 +28,9 @@
 
 ## 消息呈现
 
-工具状态符号与详情灰度：`ToolStatus::marker/color/label`统一拥有八状态呈现，`tool_states_have_distinct_shapes_and_muted_details`覆盖三语符号、状态文字与详情弱化色；`tool_indentation_preserves_source_and_running_dot_across_widths`扩展为七种字形、六种宽度及路径内伪标记，证明状态标记定位与源位置不依赖具体字形。运行动画、恢复Unknown和工具折叠回归沿用；工具状态对比提供彩色/灰度两种观察方式。
+工具字重/颜色校准已实施：工具名称、对象及状态说明采用普通字重正文色，仅状态标记着色；详情继续弱化。`tool_states_have_distinct_shapes_and_muted_details`新增三语八状态的摘要文字颜色与非粗体断言；`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`验证名称字重和成功标记。自然字形对比页按已确认规则与更新后的生产缓冲核对，展示字号不改变实际终端字号。
+
+工具状态符号与详情灰度：`ToolStatus::marker/marker_color/label`统一拥有八状态呈现，`tool_states_have_distinct_shapes_and_muted_details`覆盖三语符号、状态文字与详情弱化色；`tool_indentation_preserves_source_and_running_dot_across_widths`扩展为七种字形、六种宽度及路径内伪标记，证明状态标记定位与源位置不依赖具体字形。运行动画、恢复Unknown和工具折叠回归沿用；工具状态对比提供彩色/灰度两种观察方式。
 
 用户截图反馈后的组标题调整：`group_title_is_neutral_and_contains_only_disclosure_and_count`覆盖三语、五种组结局及展开/折叠；标题仅保留箭头、过程名称与计数，中性颜色不随失败变化。三语标题参数和无用后缀资源同步清理，节点失败详情与运行状态仍保留。
 

@@ -1,4 +1,4 @@
-"""Build a design-only comparison from preserved production cells; never edit fixtures."""
+"""Compare approved design rules with production cells; never edit fixtures."""
 import json
 from pathlib import Path
 
@@ -12,4 +12,4 @@ template = (root / "tool-style-preview.template.html").read_text(encoding="utf-8
 (root / "tool-style-preview.html").write_text(
     template.replace("/* CELLS */", json.dumps(data, ensure_ascii=False)), encoding="utf-8"
 )
-print("Built design-only tool-style-preview.html; production fixtures unchanged")
+print("Built tool-style-preview.html from approved rules and production cells")
