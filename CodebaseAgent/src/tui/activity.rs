@@ -425,6 +425,7 @@ impl ActivityGroup {
                         let mut spans = vec![Span::raw("  ")];
                         spans.extend(line.spans);
                         lines.push(ConversationLine {
+                            decoration: super::MessageDecoration::default(),
                             is_header: false,
                             text: spans.iter().map(|span| span.content.as_ref()).collect(),
                             spans,
@@ -489,7 +490,7 @@ impl ActivityGroup {
                             Style::default().fg(tool.status.color()),
                         ));
                     }
-                    lines.extend(styled_rows(entry, part, 0, spans, width));
+                    lines.extend(indented_rows(entry, part, 0, spans, width, true));
                     if tool.expanded
                         && let Some(detail) = detail
                     {
@@ -503,7 +504,14 @@ impl ActivityGroup {
                                 .clone()
                                 .unwrap_or_else(|| locale.format(&messages::tool_no_result())),
                         ));
-                        lines.extend(rows(entry, part, 1, &content, width, theme::TEXT));
+                        lines.extend(indented_rows(
+                            entry,
+                            part,
+                            1,
+                            vec![Span::styled(content, Style::default().fg(theme::TEXT))],
+                            width,
+                            false,
+                        ));
                     }
                 }
             }
@@ -585,6 +593,38 @@ fn styled_rows(
     spans: Vec<Span<'static>>,
     width: u16,
 ) -> Vec<ConversationLine> {
+    styled_rows_with_indent(entry, part, field, spans, width, 0, false)
+}
+
+fn indented_rows(
+    entry: usize,
+    part: usize,
+    field: u8,
+    spans: Vec<Span<'static>>,
+    width: u16,
+    first_has_source_indent: bool,
+) -> Vec<ConversationLine> {
+    let indent = if width >= 4 { 2 } else { 0 };
+    styled_rows_with_indent(
+        entry,
+        part,
+        field,
+        spans,
+        width,
+        indent,
+        first_has_source_indent,
+    )
+}
+
+fn styled_rows_with_indent(
+    entry: usize,
+    part: usize,
+    field: u8,
+    spans: Vec<Span<'static>>,
+    width: u16,
+    indent: u16,
+    first_has_source_indent: bool,
+) -> Vec<ConversationLine> {
     // Wrap one source string, then intersect each row with the original style ranges.
     // Byte offsets remain scoped to the stable node, including wrapped summaries.
     let spans = spans
@@ -607,11 +647,33 @@ fn styled_rows(
     let mut result = Vec::new();
     for line in clean.split('\n') {
         let mut offset = 0;
-        for wrapped in wrap_conversation(line, width.max(1)) {
+        let wrapped_rows = if result.is_empty() && first_has_source_indent && indent > 0 {
+            let mut full_width = wrap_conversation(line, width.max(1));
+            let first = full_width.remove(0);
+            let mut wrapped = vec![first.clone()];
+            if first.len() < line.len() {
+                wrapped.extend(wrap_conversation(
+                    &line[first.len()..],
+                    width.saturating_sub(indent).max(1),
+                ));
+            }
+            wrapped
+        } else {
+            wrap_conversation(line, width.saturating_sub(indent).max(1))
+        };
+        for wrapped in wrapped_rows {
+            let padding = if result.is_empty() && first_has_source_indent {
+                0
+            } else {
+                indent
+            };
             let start = byte + offset;
             let end = start + wrapped.len();
             let mut span_start = 0;
             let mut row_spans = Vec::new();
+            if padding > 0 {
+                row_spans.push(Span::raw(" ".repeat(usize::from(padding))));
+            }
             for span in &spans {
                 let span_end = span_start + span.content.len();
                 let from = start.max(span_start);
@@ -622,6 +684,7 @@ fn styled_rows(
                 span_start = span_end;
             }
             result.push(ConversationLine {
+                decoration: super::MessageDecoration::default(),
                 is_header: false,
                 text: wrapped.clone(),
                 position: ConversationPosition {
@@ -643,6 +706,11 @@ fn styled_rows(
 fn tool_dot_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<usize> {
     let mut byte = position.byte;
     for (index, span) in spans.iter().enumerate() {
+        // Continuation indentation is presentation only, outside source offsets.
+        if index == 0 && position.byte > 0 && span.content == "  " && span.style == Style::default()
+        {
+            continue;
+        }
         if byte == "  ▸ ".len() && span.content.starts_with('●') {
             return Some(index);
         }
@@ -993,13 +1061,20 @@ mod tests {
                 summary.text
             );
             for line in wrapped {
+                let decoration_spans = usize::from(width >= 4 && line.position.byte > 0);
+                if decoration_spans > 0 {
+                    assert_eq!(line.spans[0].content, "  ");
+                    assert_eq!(line.spans[0].style, Style::default());
+                }
                 let text = line
                     .spans
                     .iter()
+                    .skip(decoration_spans)
                     .map(|s| s.content.as_ref())
                     .collect::<String>();
                 assert_eq!(text, line.text);
                 assert!(summary.text.is_char_boundary(line.position.byte));
+                assert!(summary.text[line.position.byte..].starts_with(&line.text));
             }
         }
         group.set_expanded(false);
@@ -1065,6 +1140,66 @@ mod tests {
             "结果未知"
         );
     }
+    #[test]
+    fn tool_indentation_preserves_source_and_running_dot_across_widths() {
+        let source = "  ▸ ● read_file  中文/path.rs";
+        for width in [2, 3, 4, 5, 8, 30] {
+            let spans = vec![
+                Span::styled("  ▸ ", Style::default().fg(theme::MUTED)),
+                Span::styled("● ", Style::default().fg(theme::MUTED)),
+                Span::styled("read_file  中文/path.rs", Style::default().fg(theme::TEXT)),
+            ];
+            let lines = indented_rows(1, 1, 0, spans, width, true);
+            assert_eq!(
+                lines
+                    .iter()
+                    .map(|line| line.text.as_str())
+                    .collect::<String>(),
+                source
+            );
+            let mut offset = 0;
+            let mut dots = 0;
+            for (index, line) in lines.iter().enumerate() {
+                assert_eq!(line.position.byte, offset);
+                offset += line.text.len();
+                let visible = ratatui::text::Line::from(line.spans.clone());
+                assert!(visible.width() <= usize::from(width));
+                if width >= 4 && index > 0 {
+                    assert_eq!(line.spans[0].content, "  ");
+                }
+                if let Some(dot) = tool_dot_span(line.position, &line.spans) {
+                    assert!(line.spans[dot].content.starts_with('●'));
+                    dots += 1;
+                }
+            }
+            assert_eq!(dots, 1);
+        }
+    }
+
+    #[test]
+    fn tool_detail_indentation_is_outside_source_bytes() {
+        let source = "参数：{}\n结果：中文 abc";
+        for width in [3, 4, 8, 30] {
+            let lines = indented_rows(
+                1,
+                1,
+                1,
+                vec![Span::styled(source, Style::default().fg(theme::TEXT))],
+                width,
+                false,
+            );
+            for line in lines {
+                assert!(source[line.position.byte..].starts_with(&line.text));
+                let visible = ratatui::text::Line::from(line.spans.clone());
+                assert!(visible.width() <= usize::from(width));
+                if width >= 4 {
+                    assert_eq!(line.spans[0].content, "  ");
+                }
+                assert_eq!(line.position.field, 1);
+            }
+        }
+    }
+
     #[test]
     fn automatic_close_respects_manual_choice_and_reading() {
         let mut group = ActivityGroup::new("s".into(), Some(1));

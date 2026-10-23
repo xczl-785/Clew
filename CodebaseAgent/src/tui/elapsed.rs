@@ -29,19 +29,6 @@ pub(super) fn append_footer(
         format: ContentFormat::Plain,
         elapsed_ms: None,
     };
-    let position = ConversationPosition {
-        part: 0,
-        field: 1,
-        entry: message.id,
-        byte: message.source.len(),
-    };
-    lines.push(ConversationLine {
-        is_header: false,
-        text: String::new(),
-        spans: Vec::new(),
-        position,
-        presentation: MessagePresentation::Plain,
-    });
     for mut line in message_lines_localized(&footer, width, locale) {
         line.spans = vec![Span::styled(
             line.text.clone(),

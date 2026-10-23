@@ -26,7 +26,17 @@
 
 验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
 
+## 消息呈现
+
+实现：`rendering::message_lines_localized`按正文可用列宽生成消息，`conversation_display_line`应用首行/续行装饰，`draw_body`填充用户消息背景；`elapsed::append_footer`不再插入合成空白；`activity::indented_rows`保留工具摘要与详情源位置并增加视觉缩进。
+
+2026-10-23：258项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
+
+`tool_group_and_answer_have_a_separate_visual_boundary`验证展开/折叠工具组与回答保留独立分隔；分隔使用非摘要字段，不触发节点点击。设计与真实字符缓冲的[并排对照](../../assets/conversation-design/comparison.html)覆盖9种场景与两种宽度，含超长用户消息、工具折叠/详情/失败和非正常交付状态。HTML与SVG字体观感不能代替原生终端验收，当前反馈归[STATUS](../../STATUS.md)。
+
 ## 第二轮视觉调整
+
+后续普通问答与工具详情呈现已调整，见[消息呈现](#消息呈现)；本节保留前序阶段证据。
 
 实现：`rendering::message_lines_localized`移除角色后合成空行；`ActivityGroup::lines_localized`在状态换行后添加装饰缩进；`settings_panel::draw`按内容测量语言页、分配留白并共用命中区域。
 

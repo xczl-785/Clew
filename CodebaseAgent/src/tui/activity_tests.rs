@@ -914,3 +914,191 @@ async fn export_tui_spacing_baseline() {
     }
     std::fs::write(directory.join("index.html"), index).unwrap();
 }
+
+/// Production draw cells for the conversation design review; all inputs are public fixtures.
+#[test]
+fn tool_group_and_answer_have_a_separate_visual_boundary() {
+    for expanded in [false, true] {
+        let mut state = state();
+        let group = tools(&mut state);
+        state
+            .conversation
+            .group_mut(group)
+            .unwrap()
+            .set_expanded(expanded);
+        let answer = state.conversation.push_message(
+            MessagePresentation::Agent,
+            "Agent",
+            "final answer",
+            DeliveryState::Delivered,
+        );
+        render(&mut state, 64, 30);
+        let lines = &state.conversation_layout.lines;
+        let first = lines
+            .iter()
+            .position(|line| line.position.entry == answer)
+            .unwrap();
+        assert!(lines[first - 1].text.is_empty());
+        assert_eq!(lines[first - 1].position.entry, group);
+        assert_ne!(lines[first - 1].position.field, 0);
+        assert!(lines[first - 2].position <= lines[first - 1].position);
+        assert_eq!(lines[first].text, "final answer");
+    }
+}
+
+/// Opt-in export, never calls a model or reads user data.
+#[test]
+#[ignore = "exports conversation design comparison fixtures"]
+fn export_conversation_design() {
+    let examples: serde_json::Value = serde_json::from_str(include_str!(
+        "../../docs/assets/conversation-design/scenarios.json"
+    ))
+    .unwrap();
+    let directory = std::path::PathBuf::from("docs/assets/conversation-design/implemented");
+    std::fs::create_dir_all(&directory).unwrap();
+    for kind in [
+        "short",
+        "long-user",
+        "multi",
+        "long",
+        "tools",
+        "tools-collapsed",
+        "tools-details",
+        "tools-failure",
+        "states",
+    ] {
+        for width in [64u16, 36] {
+            let mut state = state();
+            state.locale = codebase_agent::i18n::LocaleSnapshot::new("zh-Hans").unwrap();
+            let fixture = &examples[kind];
+            for message in fixture["messages"].as_array().unwrap() {
+                let role = message[0].as_str().unwrap();
+                let body = message[1].as_str().unwrap();
+                if role == "process" {
+                    let group_id = state
+                        .conversation
+                        .push_activity(ActivityGroup::new(state.session_id.clone(), Some(1)));
+                    for (call_id, name, arguments, output) in [
+                        (
+                            1,
+                            "read_file",
+                            r#"{"path":"src/main.rs"}"#,
+                            "1: fn main() {\n2:     let config = load_config();\n3: }",
+                        ),
+                        (
+                            2,
+                            "search_text",
+                            r#"{"query":"config error","path":"src"}"#,
+                            "src/config.rs:42: config error: invalid format",
+                        ),
+                    ] {
+                        let failed = kind == "tools-failure" && call_id == 2;
+                        let node = state
+                            .conversation
+                            .group_mut(group_id)
+                            .unwrap()
+                            .add_tool(call_id);
+                        node.status = if failed {
+                            ToolStatus::Failure
+                        } else {
+                            ToolStatus::Success
+                        };
+                        node.expanded = kind == "tools-details" || failed;
+                        state.conversation.tools.insert(
+                            (state.session_id.clone(), call_id),
+                            ToolDetail {
+                                tool_name: name.into(),
+                                arguments: Some(arguments.into()),
+                                output: Some(
+                                    if failed {
+                                        "搜索 src 失败：目录不存在。"
+                                    } else {
+                                        output
+                                    }
+                                    .into(),
+                                ),
+                                is_error: failed,
+                            },
+                        );
+                    }
+                    let group = state.conversation.group_mut(group_id).unwrap();
+                    group.finish(
+                        if kind == "tools-failure" {
+                            GroupOutcome::Failed
+                        } else {
+                            GroupOutcome::Completed
+                        },
+                        false,
+                    );
+                    group.set_expanded(kind != "tools-collapsed");
+                    continue;
+                }
+                let presentation = if role == "user" {
+                    MessagePresentation::User
+                } else {
+                    MessagePresentation::Agent
+                };
+                let delivery = match message.get(3).and_then(|v| v.as_str()) {
+                    Some("submitting") => DeliveryState::Submitting,
+                    Some("failed") => DeliveryState::SubmissionFailed,
+                    Some("preview") => DeliveryState::Preview,
+                    Some("audit") => DeliveryState::Audit,
+                    _ => DeliveryState::Delivered,
+                };
+                let id = state.conversation.push_message(
+                    presentation,
+                    if role == "user" { "You" } else { "Agent" },
+                    body,
+                    delivery,
+                );
+                if let Some(time) = message
+                    .get(2)
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                {
+                    let seconds: u64 = time.split_whitespace().next().unwrap().parse().unwrap();
+                    state.conversation.set_elapsed(id, seconds * 1000);
+                }
+            }
+            // Four columns belong to the existing outer conversation padding.
+            // Extra height keeps every fixture visible; crop only after production draw.
+            let mut terminal = Terminal::new(TestBackend::new(width + 4, 150)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let content = state.regions.conversation_content();
+            assert_eq!(content.width, width);
+            let height = u16::try_from(state.conversation_layout.lines.len())
+                .unwrap()
+                .max(1);
+            assert!(
+                height <= content.height,
+                "fixture must fit without scrolling"
+            );
+            let rgb = |color, default| match color {
+                ratatui::style::Color::Rgb(r, g, b) => [r, g, b],
+                _ => default,
+            };
+            let mut cells = Vec::new();
+            let mut rows = Vec::new();
+            for y in 0..height {
+                let mut row = String::new();
+                let mut x = 0;
+                while x < width {
+                    let cell = &terminal.backend().buffer()[(content.x + x, content.y + y)];
+                    row.push_str(cell.symbol());
+                    x += cell.symbol().width().max(1) as u16;
+                }
+                rows.push(row.trim_end().to_owned());
+                for x in 0..width {
+                    let cell = &terminal.backend().buffer()[(content.x + x, content.y + y)];
+                    cells.push(serde_json::json!({"text":cell.symbol(),"fg":rgb(cell.fg,[214,223,231]),"bg":rgb(cell.bg,[12,12,12]),"bold":cell.modifier.contains(Modifier::BOLD),"columns":cell.symbol().width().max(1)}));
+                }
+            }
+            let data = serde_json::json!({"fixture":kind,"locale":"zh-Hans","width":width,"height":height,"crop":{"x":content.x,"y":content.y},"rows":rows,"cells":cells});
+            std::fs::write(
+                directory.join(format!("{kind}-{width}.json")),
+                serde_json::to_vec(&data).unwrap(),
+            )
+            .unwrap();
+        }
+    }
+}

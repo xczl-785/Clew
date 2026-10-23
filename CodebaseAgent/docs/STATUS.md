@@ -6,17 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `conversation presentation proposal ready; visual feedback pending` |
-| Active | 已交付间距调整；根据用户截图准备消息身份、正文对齐与耗时层级的新 HTML 对照，尚未修改生产显示 |
-| Recommended action | 按[消息呈现实施方案](architecture/conversation-presentation-plan.md)推进局部消息排版，保留状态、源位置和过程交互；生产尚未实施 |
+| State | `conversation presentation delivered; terminal feedback pending` |
+| Active | 消息身份、正文对齐、耗时附注及工具详情缩进已实现；258项TUI回归通过，本机已安装 |
+| Recommended action | 查看[设计与真实TUI对照](assets/conversation-design/comparison.html)，集中体验长用户消息、工具展开/失败与窄屏阅读 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
-用户认可 HTML 方向并要求架构分析；已核对当前消息换行、行装饰、耗时和缓存/锚点链路，整理[实施方案](architecture/conversation-presentation-plan.md)。视觉差异明显，但主布局与运行机制可沿用；关键补齐点是原角色标题承载的非正常交付状态，以及装饰宽度必须参与 Markdown 换行。
+用户授权实现并要求并排比较；消息呈现方案已落地，正常问答去独立角色标题，状态语义保留，用户背景/正文列/耗时统一，工具仅调整续行与详情缩进并保留完整信息。258项TUI回归通过、显式真实渲染导出完成，本机已构建安装。对比页包含用户补充的超长消息参考，来源、已知HTML差异与复现见[说明](assets/conversation-design/README.md)。技术交付不代替真实终端观感确认。
 
-用户要求清理旧展示稿并用 HTML 展示新建议，现见[设计稿与说明](assets/conversation-design/README.md)。推荐取消独占角色标题、使用轻量身份标记、统一正文起始列并将耗时贴近回答。旧两轮展示页及专用示意 SVG 已退役，历史链接固定到 Git 版本，真实渲染样例与复现脚本保留。此轮只交付设计稿，不代表新样式已获确认或已实现。
+实施依据为[消息呈现方案](architecture/conversation-presentation-plan.md)。视觉差异明显，但主布局与运行机制沿用；原角色标题承载的非正常交付状态保留，装饰宽度参与Markdown换行。
+
+此前按用户要求清理旧展示稿并制作HTML视觉方向稿；旧两轮展示页及专用示意SVG已退役，历史链接固定到Git版本，真实渲染样例与复现脚本保留。原方向稿不作为完整交互原型，现已另提供实现对照。
 
 用户确认[第二轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)并要求实施。消息标题间隔、过程状态缩进与语言弹窗布局现已交付；253项TUI回归通过，14组[真实实现画面](assets/tui-spacing/round-two/implemented/index.html)已导出，8组设计场景核对通过。集中复核发现的极窄窗口选项不可辨识问题已修正，本机已安装，详见[交付记录](archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待集中反馈，其他弹窗与产品转型未扩展。
 

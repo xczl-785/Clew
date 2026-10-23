@@ -772,6 +772,7 @@ pub(super) fn conversation_lines(entries: &[String], width: u16) -> Vec<Conversa
         lines.extend(message_lines(message, width));
         if message.id + 1 < entries.len() {
             lines.push(ConversationLine {
+                decoration: MessageDecoration::default(),
                 is_header: false,
                 text: String::new(),
                 spans: Vec::new(),
@@ -801,11 +802,18 @@ pub(super) fn message_lines_localized(
 ) -> Vec<ConversationLine> {
     let mut lines = Vec::new();
     let presentation = message.presentation;
+    let conversational = matches!(
+        presentation,
+        MessagePresentation::User | MessagePresentation::Agent
+    );
+    let message_inset = if conversational && width >= 4 { 2 } else { 0 };
     let inset = matches!(
         presentation,
         MessagePresentation::User | MessagePresentation::Error
     );
-    let plain_width = if inset {
+    let plain_width = if conversational {
+        width.saturating_sub(message_inset).max(1)
+    } else if inset {
         width.saturating_sub(2).max(1)
     } else {
         width
@@ -818,13 +826,10 @@ pub(super) fn message_lines_localized(
         _ => None,
     };
     let has_role = role.is_some();
-    if let Some(role) = role {
+    if let Some(role) =
+        role.filter(|_| !conversational || message.delivery != DeliveryState::Delivered)
+    {
         let role = locale.format(&role);
-        let role = if matches!(presentation, MessagePresentation::Agent) {
-            format!("◇ {role}")
-        } else {
-            role
-        };
         let label = match message.delivery {
             DeliveryState::Submitting => locale.format(&messages::render_role_submitting(role)),
             DeliveryState::SubmissionFailed => {
@@ -843,9 +848,11 @@ pub(super) fn message_lines_localized(
     let product = message.product.as_ref().map(|text| locale.text(text));
     let body_start = if has_role { message.body_start } else { 0 };
     let body = product.as_deref().unwrap_or(&message.source[body_start..]);
+    let first_body = lines.len();
     if matches!(message.format, ContentFormat::Markdown) && product.is_none() {
-        for line in markdown::render(body, width) {
+        for line in markdown::render(body, if conversational { plain_width } else { width }) {
             lines.push(ConversationLine {
+                decoration: MessageDecoration::default(),
                 is_header: false,
                 text: line
                     .spans
@@ -873,7 +880,28 @@ pub(super) fn message_lines_localized(
         );
     }
     if let Some(elapsed_ms) = message.elapsed_ms {
-        elapsed::append_footer(&mut lines, message, width, elapsed_ms, locale);
+        elapsed::append_footer(
+            &mut lines,
+            message,
+            if conversational { plain_width } else { width },
+            elapsed_ms,
+            locale,
+        );
+    }
+    if conversational {
+        for (index, line) in lines.iter_mut().enumerate() {
+            line.decoration = MessageDecoration {
+                inset: message_inset,
+                marker: (index == first_body && message_inset > 0).then_some(
+                    if matches!(presentation, MessagePresentation::User) {
+                        "› "
+                    } else {
+                        "◇ "
+                    },
+                ),
+                background: matches!(presentation, MessagePresentation::User),
+            };
+        }
     }
     lines
 }
@@ -892,6 +920,7 @@ fn append_plain(
         let mut columns = 0;
         let mut push = |start: usize, end: usize| {
             lines.push(ConversationLine {
+                decoration: MessageDecoration::default(),
                 is_header: false,
                 spans: Vec::new(),
                 text: logical_line[start..end].to_owned(),
@@ -1000,17 +1029,30 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 revision: message.revision,
                 lines,
             });
-            if index + 1 < state.conversation.len() && message.activity.is_none() {
-                cache.lines.push(ConversationLine {
-                    is_header: false,
-                    text: String::new(),
-                    spans: Vec::new(),
-                    position: ConversationPosition {
+            if index + 1 < state.conversation.len() {
+                let position = if message.activity.is_some() {
+                    // Keep the separator after the group's last node in anchor order.
+                    let last = cache.lines.last().expect("activity has a summary").position;
+                    ConversationPosition {
+                        // A separator is not a clickable node summary (field 0).
+                        field: u8::MAX,
+                        byte: last.byte.saturating_add(1),
+                        ..last
+                    }
+                } else {
+                    ConversationPosition {
                         part: 0,
                         field: 0,
                         entry: message.id,
                         byte: message.source.len() + 1,
-                    },
+                    }
+                };
+                cache.lines.push(ConversationLine {
+                    decoration: MessageDecoration::default(),
+                    is_header: false,
+                    text: String::new(),
+                    spans: Vec::new(),
+                    position,
                     presentation: MessagePresentation::Plain,
                 });
             }
@@ -1071,6 +1113,21 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     let activity_color = activity::breathing_color(state.activity_clock.elapsed());
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
+        for (row, line) in state
+            .conversation_layout
+            .lines
+            .iter()
+            .skip(state.conversation_scroll.offset)
+            .take(usize::from(content.height))
+            .enumerate()
+        {
+            if line.decoration.background {
+                frame.buffer_mut().set_style(
+                    Rect::new(content.x, content.y + row as u16, content.width, 1),
+                    Style::default().bg(theme::USER_MESSAGE),
+                );
+            }
+        }
         frame.render_widget(
             Paragraph::new(
                 state
@@ -1368,6 +1425,27 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
 }
 
 pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
+    let mut rendered = conversation_content_line(line);
+    if line.decoration.inset > 0 {
+        rendered.spans.insert(
+            0,
+            Span::styled(
+                line.decoration.marker.unwrap_or("  "),
+                Style::default().fg(if matches!(line.presentation, MessagePresentation::User) {
+                    theme::MUTED
+                } else {
+                    theme::ACCENT
+                }),
+            ),
+        );
+    }
+    if line.decoration.background {
+        rendered = rendered.style(Style::default().bg(theme::USER_MESSAGE));
+    }
+    rendered
+}
+
+fn conversation_content_line(line: &ConversationLine) -> Line<'_> {
     if !line.spans.is_empty() {
         return Line::from(line.spans.clone());
     }
@@ -1386,10 +1464,7 @@ pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
     } else {
         style
     };
-    if matches!(
-        line.presentation,
-        MessagePresentation::User | MessagePresentation::Error
-    ) {
+    if matches!(line.presentation, MessagePresentation::Error) {
         Line::from(vec![
             Span::styled(
                 "│ ",
@@ -1849,7 +1924,102 @@ mod localization_tests {
     }
 
     #[test]
-    fn role_header_touches_body_without_removing_source_blank_lines() {
+    fn message_decoration_wraps_before_painting_and_retains_delivery_states() {
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            for role in [MessagePresentation::User, MessagePresentation::Agent] {
+                for delivery in [
+                    DeliveryState::Delivered,
+                    DeliveryState::Submitting,
+                    DeliveryState::SubmissionFailed,
+                    DeliveryState::Preview,
+                    DeliveryState::Audit,
+                ] {
+                    let mut conversation = Conversation::default();
+                    let id = conversation.push_message(
+                        role,
+                        "Role",
+                        "中文 e\u{301} 🚀 long line\n\nnext",
+                        delivery,
+                    );
+                    conversation.set_elapsed(id, 9_000);
+                    let message = &conversation.messages[0];
+                    let original = message.source.clone();
+                    for width in [1, 2, 3, 4, 12, 40] {
+                        let lines = message_lines_localized(
+                            message,
+                            width,
+                            &LocaleSnapshot::new(language).unwrap(),
+                        );
+                        assert_eq!(lines[0].is_header, delivery != DeliveryState::Delivered);
+                        assert!(
+                            lines
+                                .windows(2)
+                                .all(|pair| pair[0].position <= pair[1].position)
+                        );
+                        assert_eq!(
+                            lines
+                                .iter()
+                                .filter(|line| line.decoration.marker.is_some())
+                                .count(),
+                            usize::from(width >= 4)
+                        );
+                        for line in &lines {
+                            let rendered = conversation_display_line(line);
+                            // A wide grapheme cannot fit a one-column terminal; retain its source.
+                            assert!(rendered.width() <= usize::from(width.max(2)));
+                            if line.position.field == 0 {
+                                assert!(message.source.is_char_boundary(line.position.byte));
+                            }
+                        }
+                        assert_eq!(
+                            lines.last().unwrap().position.field,
+                            u8::from(message.elapsed_ms.is_some())
+                        );
+                        assert_eq!(message.source, original);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn user_background_covers_only_message_rows_and_elapsed_touches_answer() {
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.conversation.push_message(
+            MessagePresentation::User,
+            "You",
+            "hello",
+            DeliveryState::Delivered,
+        );
+        let id = state.conversation.push_message(
+            MessagePresentation::Agent,
+            "Agent",
+            "answer",
+            DeliveryState::Delivered,
+        );
+        state.conversation.set_elapsed(id, 9_000);
+        state.observation_mode = ObservationMode::Hidden;
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let content = state.regions.conversation_content();
+        let buffer = terminal.backend().buffer();
+        for x in content.x..content.right() {
+            assert_eq!(buffer[(x, content.y)].bg, theme::USER_MESSAGE);
+            assert_ne!(buffer[(x, content.y + 1)].bg, theme::USER_MESSAGE);
+        }
+        assert_eq!(buffer[(content.x, content.y)].symbol(), "›");
+        assert_eq!(buffer[(content.x, content.y + 2)].symbol(), "◇");
+        let lines = &state.conversation_layout.lines;
+        let footer = lines
+            .iter()
+            .position(|line| line.position.field == 1)
+            .unwrap();
+        assert_eq!(lines[footer - 1].text, "answer");
+        assert_eq!(lines[footer].decoration.inset, 2);
+    }
+
+    #[test]
+    fn normal_messages_start_with_body_and_preserve_source_blank_lines() {
         for language in ["en", "zh-Hans", "zh-Hant"] {
             for role in [MessagePresentation::User, MessagePresentation::Agent] {
                 let mut conversation = Conversation::default();
@@ -1857,12 +2027,12 @@ mod localization_tests {
                 let message = &conversation.messages[0];
                 let lines =
                     message_lines_localized(message, 80, &LocaleSnapshot::new(language).unwrap());
-                assert!(lines[0].is_header);
-                assert_eq!(lines[1].text, "first");
-                assert_eq!(lines[1].position.byte, message.body_start);
-                assert!(lines[2].text.is_empty());
-                assert_eq!(lines[3].text, "last");
-                assert_eq!(&message.source[lines[3].position.byte..], "last");
+                assert!(!lines[0].is_header);
+                assert_eq!(lines[0].text, "first");
+                assert_eq!(lines[0].position.byte, message.body_start);
+                assert!(lines[1].text.is_empty());
+                assert_eq!(lines[2].text, "last");
+                assert_eq!(&message.source[lines[2].position.byte..], "last");
             }
         }
     }

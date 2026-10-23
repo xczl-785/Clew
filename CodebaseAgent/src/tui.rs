@@ -39,6 +39,7 @@ mod theme {
     pub const BACKGROUND: Color = Color::Rgb(12, 12, 12);
     pub const PANEL: Color = Color::Rgb(18, 20, 23);
     pub const COMPOSER: Color = Color::Rgb(22, 25, 29);
+    pub const USER_MESSAGE: Color = Color::Rgb(23, 30, 37);
     pub const LINE: Color = Color::Rgb(35, 39, 44);
     pub const TEXT: Color = Color::Rgb(214, 223, 231);
     pub const MUTED: Color = Color::Rgb(126, 139, 153);
@@ -1406,8 +1407,16 @@ struct ConversationPosition {
     byte: usize,
 }
 
+#[derive(Clone, Copy, Default)]
+struct MessageDecoration {
+    inset: u16,
+    marker: Option<&'static str>,
+    background: bool,
+}
+
 #[derive(Clone)]
 struct ConversationLine {
+    decoration: MessageDecoration,
     /// Presentation identity is independent of original-content byte anchors.
     is_header: bool,
     text: String,
@@ -5346,7 +5355,7 @@ mod tests {
     }
 
     #[test]
-    fn role_spacing_and_rails_keep_source_positions_and_column_budget() {
+    fn message_markers_keep_source_positions_and_column_budget() {
         use unicode_width::UnicodeWidthStr;
         let messages = vec![
             "You\n中文输入与 Unicode 🚀 文本".to_owned(),
@@ -5370,8 +5379,8 @@ mod tests {
                 assert!(source.is_char_boundary(line.position.byte));
             }
         }
-        assert_eq!(lines[1].text, "中文输入与");
-        assert_eq!(lines[1].position.byte, "You\n".len());
+        assert_eq!(lines[0].text, "中文输入与");
+        assert_eq!(lines[0].position.byte, "You\n".len());
     }
 
     #[test]
