@@ -6,39 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `conversation presentation delivered; terminal feedback pending` |
-| Active | 按Codex对照完善按需刷新与真实差异光标保护，代码块关闭行背景已修复；271项TUI回归通过 |
-| Recommended action | 同一终端分别体验空闲、持续输出、输出中输入、输出结束的光标节奏，并检查代码块底部背景；技术证据不代替体感确认 |
-| Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
-| Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
+| State | `TUI optimization accepted; mouse selection/copy research active` |
+| Active | 用户确认本次Ratatui间距与视觉边界优化Deferred通过；验收范围见归档 |
+| Recommended action | 先推送验收记录，再调研Codex输入框与对话区鼠标选择/复制；整理独立结构审查发现，不直接扩展实现 |
+| Truth sources | [集中验收](archive/2026-10-23-tui-optimization-acceptance.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[当前能力](capabilities/tui-conversation.md) |
+| Open decision | 鼠标选择与复制的交互、文本语义、剪贴板兼容边界待调研；产品转型与其他Deferred维持原范围 |
 
 ## Active
 
-真实终端反馈后的Codex对照方案已授权实施：配置轮询无变化不重绘，空差异同位置不发送光标命令；真实字符变化先隐藏、绘制后定位再显示，同步帧保护保留。普通输入沿用终端默认光标，不人为设置运行/空闲两套闪烁节奏。代码块关闭标记现与主体共用背景，正文缩进不变。271项TUI回归通过、7项默认忽略，真实渲染导出及两页浏览核对通过。原用户背景留白与可见内容间单行分隔保持；测试及终端验收边界见[消息呈现诊断](capabilities/evidence/tui-conversation.md#真实终端反馈诊断)。
+2026-10-23用户确认已安装的`07ddf5d`通过，本次间距、消息/工具呈现与光标优化Deferred关闭，详见[集中验收记录](archive/2026-10-23-tui-optimization-acceptance.md)。前序准备与交付过程已由该记录路由，不再作为当前待办。后续小修改按用户安排逐项处理。
 
-用户确认最后一项交付状态视觉方案：已移除普通问答状态行的角色名、括号和加粗；状态对齐正文，仅未交付限定词警示，取回提示仍保留。用户背景、交付生命周期及原文锚点不变，设计/真实渲染已同步。当前等待用户集中体验验收，不再主动扩展样式范围。
+用户要求先推送文档，再详细调研本地Codex的鼠标选择与复制，覆盖输入框及界面内容；本次先形成实现方案，不提前修改复制行为。独立subagent同时复核本轮全部优化的代码结构，结果待主方整合，不将用户视觉验收等同于代码审查无问题。
 
-用户已确认工具区校准稿并要求先完成本批：名称/对象/状态说明普通字重同色，颜色集中在状态标记，详情保持灰色。生产实现与真实缓冲已更新，采用自然字形的对照页核对设计与实现。后续细节等待用户另行提出，不扩展本批范围。
-
-用户截图反馈：工作过程组标题已统一为中性“工作过程 · x 次工具调用”。随后批准八状态符号方案：等待/执行/成功/失败/拒绝/取消/结果未确认分别使用对应形状与明确文字，颜色仅作辅助；工具展开详情改为弱化灰色。对比页新增八状态目录与灰度切换，供集中验收；不改变工具执行和恢复语义。
-
-用户授权实现并要求并排比较；消息呈现方案已落地，正常问答去独立角色标题，状态语义保留，用户背景/正文列/耗时统一，工具仅调整续行与详情缩进并保留完整信息。261项TUI回归通过、显式真实渲染导出完成，本机已构建安装。对比页包含用户补充的超长消息参考，来源、已知HTML差异与复现见[说明](assets/conversation-design/README.md)。技术交付不代替真实终端观感确认。
-
-实施依据为[消息呈现方案](architecture/conversation-presentation-plan.md)。视觉差异明显，但主布局与运行机制沿用；原角色标题承载的非正常交付状态保留，装饰宽度参与Markdown换行。
-
-此前按用户要求清理旧展示稿并制作HTML视觉方向稿；旧两轮展示页及专用示意SVG已退役，历史链接固定到Git版本，真实渲染样例与复现脚本保留。原方向稿不作为完整交互原型，现已另提供实现对照。
-
-用户确认[第二轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)并要求实施。消息标题间隔、过程状态缩进与语言弹窗布局现已交付；253项TUI回归通过，14组[真实实现画面](assets/tui-spacing/round-two/implemented/index.html)已导出，8组设计场景核对通过。集中复核发现的极窄窗口选项不可辨识问题已修正，本机已安装，详见[交付记录](archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待集中反馈，其他弹窗与产品转型未扩展。
-
-2026-10-23用户明确确认“国际化做完了”，本专题关闭；技术证据与平台限制见[交付记录](archive/2026-10-23-internationalization-delivery.md)。该确认不扩展为未测试平台或所有机制均已复述验证。
-
-已按用户要求移除对话空态两行引导，清理渲染及三语资源并安装；验证与后续转型核对点见[清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)。产品后续转型方向尚未定义，本次不据此更改运行时Prompt、工具边界或整体产品定位。当前准备间距与视觉边界优化，先集中对齐方案，再分阶段实施；工作节奏沿用用户提供的偏好。标题与性能基准的体验边界仍见[独立交付证据](archive/2026-10-22-titles-and-tui-performance.md)，其他Deferred保持原范围。
-
-独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
-
-用户查看[首轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。用户随后反馈“通过了”；其他消息内部与弹窗新样式未实施，不推定尚未展示的视觉方案已获接受。
-
-用户在架构盘点后要求开始，主布局、输入及对话内容几何两块已实施，集中复核无阻塞项；250项TUI测试通过，另显式运行11组样例导出，与修改前当前版本逐格一致，本机程序已更新。详见[结构交付证据](archive/2026-10-23-tui-geometry-delivery.md)与[界面能力](capabilities/tui-conversation.md)。弹窗共享壳与页面内容边界已明确，暂不全面迁移；本轮没有调整视觉数值。后续按[方案](architecture/tui-spacing-plan.md)集中比较样例，不将结构完成视为整个视觉优化已验收。
+国际化、空态清理等已完成专题的记录分别见[国际化交付](archive/2026-10-23-internationalization-delivery.md)、[空态清理](archive/2026-10-23-empty-state-copy-cleanup.md)。独立[interaction-redesign](../interaction-redesign/README.md)与其他Deferred保持自身边界。必要验证后的提交推送继续沿用既有授权。
 
 ## Deferred
 
@@ -57,14 +37,6 @@
 现场接手：先记录复现时间、模型切换顺序、是否为同一父会话及第几条消息；立即读取本机日志目录（Windows默认`%LOCALAPPDATA%/CodebaseAgent/logs`）并按Thread/Session/Turn/attempt关联上述两类诊断及原有错误事件，必要时只读核对Thread历史。默认INFO即可，无须打开DEBUG；若日志过滤或安装版本不同，先确认是否启用这些诊断。不要覆盖现场历史或回显敏感原文；活跃文件读取受锁限制时使用只读方式或待用户正常退出后读取，不强杀程序。日志保留有上限，应及时收集。依据明确分支再制定最小复现；问题定位后删除临时诊断或整理为正式稳定错误类别，本专题目前不算修复完成。
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
-
-### Ratatui 文本与区域间距、视觉边界优化实施
-
-2026-10-23按用户要求从Codex实践目录引入[2026-10-21调研资料](archive/2026-10-21-tui-spacing-investigation.md)。问题是文本与区域的疏密关系难以自然调校，尤其纵向“不留空行太挤，留一行又太空”；覆盖消息、工具过程、状态、提示、输入与弹窗，输入框上下文案只是代表性例子。
-
-已确认约束：继续使用Ratatui、控制改动范围。推荐先以同一终端环境的代表性画面定位重复留白、对齐与装饰问题，明确父布局间隔和区域内部留白的责任，让测量、绘制、光标与命中共用几何；按需尝试背景、侧边标记或半块装饰。具体布局和值尚未通过视觉样例确定，不承诺普通文字任意半行或像素排版，不默认迁移框架、重写终端层或依赖特殊协议。
-
-首轮底部间距已交付，见Active；本节保留其他区域的候选，不重复开启已完成切片。新增区域先定位实际视觉问题并集中对齐样例。不重启独立interaction-redesign任务，也不启动超大历史性能优化或Subagent专用界面。验收需有真实终端前后对照的用户确认，并保持窄/低窗口、多行输入、提示显隐、阅读位置、光标与命中行为正确。
 
 ### Subagent 协作界面
 
