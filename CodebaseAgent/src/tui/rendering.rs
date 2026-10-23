@@ -1068,18 +1068,6 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
             conversation,
         );
-        if state.conversation.is_empty() && conversation.width > 8 && conversation.height > 4 {
-            frame.render_widget(
-                Paragraph::new(Line::styled(
-                    "◇ CodebaseAgent",
-                    Style::default()
-                        .fg(theme::ACCENT)
-                        .add_modifier(Modifier::BOLD),
-                ))
-                .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
-                conversation,
-            );
-        }
         let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
         if let Some(ScrollDrag::Conversation {
             geometry: captured, ..
