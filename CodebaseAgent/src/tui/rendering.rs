@@ -11,21 +11,74 @@ pub(super) fn help_height(terminal_height: u16) -> u16 {
     }
 }
 
-// One calculation owns input wrapping, feedback space, viewport and the optional
-// bottom-row label. The outer layout must use the same visible-label decision.
+// Shared by measurement, final layout and editing against the last drawn area.
+pub(super) fn input_content_width(outer_width: u16) -> u16 {
+    outer_width.saturating_sub(6)
+}
+
+struct MainLayout {
+    header: Rect,
+    body: Rect,
+    dock: Rect,
+    input: Rect,
+    help: Rect,
+}
+
+impl MainLayout {
+    fn new(screen: Rect, dock_height: u16, input_height: u16, help_height: u16) -> Self {
+        let areas = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(dock_height),
+            Constraint::Length(input_height),
+            Constraint::Length(help_height),
+        ])
+        .split(screen);
+        Self {
+            header: areas[0],
+            body: areas[1],
+            dock: areas[2],
+            input: areas[3],
+            help: areas[4],
+        }
+    }
+}
+
+// Desired height is measured before allocation; final clipping belongs to
+// input_geometry because dock pressure can reduce the allocated area.
+fn input_requested_height(screen: Rect, help_height: u16, state: &TuiState) -> u16 {
+    let width = input_content_width(screen.width);
+    let rows = if state.running && !state.delivery.steering_enabled {
+        1
+    } else {
+        state.input.rows(width as usize).len().min(5)
+    }
+    .min(usize::from(
+        screen.height.saturating_sub(6 + help_height).max(1),
+    )) as u16;
+    let feedback = composer_feedback_lines(state, width)
+        .len()
+        .min(4)
+        .min(screen.height.saturating_sub(8) as usize) as u16;
+    rows + 2 + feedback
+}
+
+// One calculation owns all internal regions, wrapping, viewport and cursor.
+// The outer layout must use the same visible-label decision.
 struct InputGeometry {
-    width: u16,
-    height: usize,
+    background: Rect,
+    prompt: Rect,
+    body: Rect,
+    feedback: Rect,
     feedback_lines: Vec<String>,
-    feedback_height: u16,
     rows: Vec<InputRow>,
-    cursor: (usize, usize),
+    cursor: (u16, u16),
     viewport_row: usize,
-    line_hint: Option<String>,
+    line_hint: Option<(String, Rect)>,
 }
 
 fn input_geometry(area: Rect, state: &TuiState) -> InputGeometry {
-    let width = area.width.saturating_sub(6);
+    let width = input_content_width(area.width);
     let feedback_lines = composer_feedback_lines(state, width);
     let feedback_height = feedback_lines
         .len()
@@ -48,17 +101,40 @@ fn input_geometry(area: Rect, state: &TuiState) -> InputGeometry {
             (viewport_row + height).min(rows.len()) as u64,
             (viewport_row + 1) as u64,
         ));
-        (hint.width() + 4 <= usize::from(area.width)).then_some(hint)
+        (hint.width() + 4 <= usize::from(area.width)).then(|| {
+            let hint_area = Rect::new(
+                area.right() - 2 - hint.width() as u16,
+                area.bottom() - 1,
+                hint.width() as u16,
+                1,
+            );
+            (hint, hint_area)
+        })
     } else {
         None
     };
+    let body = Rect::new(area.x + 4, area.y + 1, width, height as u16);
     InputGeometry {
-        width,
-        height,
+        background: Rect::new(
+            area.x + 1,
+            area.y,
+            area.width.saturating_sub(2),
+            area.height,
+        ),
+        prompt: Rect::new(area.x + 2, body.y, 2, 1),
+        body,
+        feedback: Rect::new(
+            body.x,
+            area.bottom().saturating_sub(feedback_height + 1),
+            width,
+            feedback_height,
+        ),
         feedback_lines,
-        feedback_height,
         rows,
-        cursor,
+        cursor: (
+            body.x + (cursor.1 as u16).min(body.width),
+            body.y + (cursor.0 - viewport_row) as u16,
+        ),
         viewport_row,
         line_hint,
     }
@@ -90,22 +166,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         frame.area(),
     );
     let help_lines = help_height(frame.area().height);
-    let input_lines = if state.running && !state.delivery.steering_enabled {
-        1
-    } else {
-        state
-            .input
-            .rows(frame.area().width.saturating_sub(6) as usize)
-            .len()
-            .min(5)
-    }
-    .min(usize::from(
-        frame.area().height.saturating_sub(6 + help_lines).max(1),
-    )) as u16;
-    let feedback_height = composer_feedback_lines(state, frame.area().width.saturating_sub(6))
-        .len()
-        .min(4)
-        .min(frame.area().height.saturating_sub(8) as usize) as u16;
+    let input_height = input_requested_height(frame.area(), help_lines, state);
     let dock_width = frame.area().width;
     let model_width = compact_model_label_localized(
         state.model_presentation.as_ref(),
@@ -129,18 +190,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     } else {
         pending_lines.len() as u16 + model_height
     };
-    let layout = |help_lines| {
-        Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(0),
-            Constraint::Length(dock_height),
-            Constraint::Length(input_lines + 2 + feedback_height),
-            Constraint::Length(help_lines),
-        ])
-        .split(frame.area())
-    };
+    let layout = |help_lines| MainLayout::new(frame.area(), dock_height, input_height, help_lines);
     let mut sections = layout(help_lines);
-    let mut input = input_geometry(sections[3], state);
+    let mut input = input_geometry(sections.input, state);
     if help_lines == 3
         && state.management.is_none()
         && state.models.is_none()
@@ -149,15 +201,15 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         && input.line_hint.is_none()
     {
         let compact = layout(2);
-        let compact_input = input_geometry(compact[3], state);
+        let compact_input = input_geometry(compact.input, state);
         if compact_input.line_hint.is_none() {
             sections = compact;
             input = compact_input;
         }
     }
-    draw_header(frame, sections[0], state);
-    draw_body(frame, sections[1], state);
-    let dock = sections[2];
+    draw_header(frame, sections.header, state);
+    draw_body(frame, sections.body, state);
+    let dock = sections.dock;
     let model_height = model_height.min(dock.height);
     let model_area = Rect::new(
         dock.x,
@@ -177,9 +229,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     if model_height > 0 {
         draw_model_summary(frame, model_area, state);
     }
-    state.input_region = sections[3];
-    draw_input(frame, sections[3], state, input);
-    draw_help(frame, sections[4], state);
+    state.input_region = sections.input;
+    draw_input(frame, sections.input, state, input);
+    draw_help(frame, sections.help, state);
     if let Some(management) = state.management.as_mut() {
         modal::dim(frame);
         management.draw_localized(frame, &state.locale);
@@ -192,7 +244,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             &state.locale,
         );
     } else {
-        draw_slash_suggestions(frame, sections[3], state);
+        draw_slash_suggestions(frame, sections.input, state);
     }
     if state.app_settings.is_some() {
         settings_panel::draw(frame, state);
@@ -883,8 +935,8 @@ fn append_plain(
 }
 
 pub(super) fn update_conversation_viewport(state: &mut TuiState) {
-    let conversation = state.regions.conversation;
-    if conversation.width <= 4 || conversation.height <= 2 {
+    let content = state.regions.conversation_content();
+    if content.width == 0 || content.height == 0 {
         return;
     }
     let cache = &mut state.conversation_layout;
@@ -910,7 +962,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 .count(),
         );
     }
-    let content_width = conversation.width - 4;
+    let content_width = content.width;
     let changed = cache.messages.len() != state.conversation.len()
         || cache
             .messages
@@ -977,7 +1029,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         }
         cache.width = content_width;
     }
-    viewport.set_dimensions(cache.lines.len(), usize::from(conversation.height - 2));
+    viewport.set_dimensions(cache.lines.len(), usize::from(content.height));
     if !viewport.follow_tail
         && let Some(anchor) = cache.anchor
     {
@@ -1027,6 +1079,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     state.update_regions();
     draw_observation_header(frame, state);
     let conversation = state.regions.conversation;
+    let content = state.regions.conversation_content();
     let activity_color = activity::breathing_color(state.activity_clock.elapsed());
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
@@ -1064,9 +1117,8 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                         rendered
                     })
                     .collect::<Vec<_>>(),
-            )
-            .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
-            conversation,
+            ),
+            content,
         );
         let geometry = ScrollbarGeometry::new(conversation, state.conversation_scroll);
         if let Some(ScrollDrag::Conversation {
@@ -1531,32 +1583,22 @@ fn draw_input(
 ) {
     frame.render_widget(
         Block::default().style(Style::default().bg(theme::COMPOSER)),
-        Rect::new(
-            area.x + 1,
-            area.y,
-            area.width.saturating_sub(2),
-            area.height,
-        ),
+        input.background,
     );
     let InputGeometry {
-        width,
-        height,
+        background: _,
+        prompt,
+        body,
+        feedback,
         mut feedback_lines,
-        feedback_height,
         rows,
-        cursor: (cursor_row, cursor_column),
+        cursor,
         viewport_row,
         line_hint,
     } = input;
-    let feedback_area = Rect::new(
-        area.x + 4,
-        area.bottom().saturating_sub(feedback_height + 1),
-        width,
-        feedback_height,
-    );
-    if feedback_lines.len() > usize::from(feedback_height) && feedback_height > 0 {
-        feedback_lines.truncate(usize::from(feedback_height));
-        *feedback_lines.last_mut().unwrap() = if width >= 14 {
+    if feedback_lines.len() > usize::from(feedback.height) && feedback.height > 0 {
+        feedback_lines.truncate(usize::from(feedback.height));
+        *feedback_lines.last_mut().unwrap() = if feedback.width >= 14 {
             state
                 .locale
                 .format(&messages::render_feedback_more())
@@ -1567,7 +1609,7 @@ fn draw_input(
     }
     frame.render_widget(
         Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(theme::ERROR)),
-        feedback_area,
+        feedback,
     );
     state.input.viewport_row = viewport_row;
     let empty = state.input.text.is_empty();
@@ -1589,7 +1631,7 @@ fn draw_input(
     } else {
         rows.iter()
             .skip(state.input.viewport_row)
-            .take(height)
+            .take(usize::from(body.height))
             .map(|row| &state.input.text[row.start..row.end])
             .collect::<Vec<_>>()
             .join("\n")
@@ -1600,7 +1642,7 @@ fn draw_input(
         } else {
             theme::MUTED
         })),
-        Rect::new(area.x + 2, area.y + 1, 2, 1),
+        prompt,
     );
     frame.render_widget(
         Paragraph::new(display).style(Style::default().fg(
@@ -1610,18 +1652,12 @@ fn draw_input(
                 theme::TEXT
             },
         )),
-        Rect::new(area.x + 4, area.y + 1, width, height as u16),
+        body,
     );
-    if let Some(hint) = line_hint {
+    if let Some((hint, hint_area)) = line_hint {
         frame.render_widget(
-            Paragraph::new(hint.clone())
-                .style(Style::default().fg(theme::MUTED).bg(theme::COMPOSER)),
-            Rect::new(
-                area.right() - 2 - hint.width() as u16,
-                area.bottom() - 1,
-                hint.width() as u16,
-                1,
-            ),
+            Paragraph::new(hint).style(Style::default().fg(theme::MUTED).bg(theme::COMPOSER)),
+            hint_area,
         );
     }
     if (!state.running || state.delivery.steering_enabled)
@@ -1632,10 +1668,7 @@ fn draw_input(
         && area.width >= 7
         && area.height >= 3
     {
-        frame.set_cursor_position((
-            area.x + 4 + (cursor_column as u16).min(width),
-            area.y + 1 + (cursor_row - state.input.viewport_row) as u16,
-        ));
+        frame.set_cursor_position(cursor);
     }
 }
 

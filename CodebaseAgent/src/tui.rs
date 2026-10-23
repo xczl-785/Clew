@@ -1152,6 +1152,14 @@ struct TuiRegions {
     detail: Rect,
 }
 
+impl TuiRegions {
+    fn conversation_content(&self) -> Rect {
+        Block::default()
+            .padding(Padding::new(2, 2, 1, 1))
+            .inner(self.conversation)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ScrollViewport {
     offset: usize,
@@ -1696,12 +1704,13 @@ impl TuiState {
         self.language_source = selection.source;
     }
     fn activity_animation_visible(&self) -> bool {
+        let content = self.regions.conversation_content();
         if !self.running
             || self.management.is_some()
             || self.models.is_some()
             || self.sessions.is_some()
-            || self.regions.conversation.width <= 4
-            || self.regions.conversation.height <= 2
+            || content.width == 0
+            || content.height == 0
         {
             return false;
         }
@@ -1715,7 +1724,7 @@ impl TuiState {
             .lines
             .iter()
             .skip(self.conversation_scroll.offset)
-            .take(usize::from(self.regions.conversation.height - 2))
+            .take(usize::from(content.height))
             .any(|line| {
                 self.conversation
                     .is_group_segment(line.position.entry, Some(id))
@@ -2437,7 +2446,7 @@ impl TuiState {
                 KeyCode::Backspace => {
                     self.input.edit_key(
                         KeyCode::Backspace,
-                        self.input_region.width.saturating_sub(6) as usize,
+                        rendering::input_content_width(self.input_region.width) as usize,
                     );
                     self.reset_slash_completion();
                     UiAction::Continue
@@ -2477,8 +2486,10 @@ impl TuiState {
                 | KeyCode::Home
                 | KeyCode::End
                 | KeyCode::Delete => {
-                    self.input
-                        .edit_key(key.code, self.input_region.width.saturating_sub(6) as usize);
+                    self.input.edit_key(
+                        key.code,
+                        rendering::input_content_width(self.input_region.width) as usize,
+                    );
                     self.reset_slash_completion();
                     UiAction::Continue
                 }
@@ -2728,19 +2739,11 @@ impl TuiState {
             }
             return;
         }
+        let content = self.regions.conversation_content();
         if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
-            && contains(
-                Rect::new(
-                    self.regions.conversation.x + 2,
-                    self.regions.conversation.y + 1,
-                    self.regions.conversation.width.saturating_sub(4),
-                    self.regions.conversation.height.saturating_sub(2),
-                ),
-                mouse.column,
-                mouse.row,
-            )
+            && contains(content, mouse.column, mouse.row)
         {
-            let y = mouse.row.saturating_sub(self.regions.conversation.y + 1) as usize;
+            let y = usize::from(mouse.row - content.y);
             let position = self
                 .conversation_layout
                 .lines
@@ -4406,6 +4409,48 @@ mod tests {
         state.handle_key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
         assert_eq!(state.conversation_scroll.offset(), 0);
         assert_eq!(state.input.cursor_byte, state.input.text.len());
+    }
+
+    #[test]
+    fn input_editing_tracks_drawn_wrap_width_after_resize_and_edge_focus() {
+        let mut state = state();
+        state.input = "中文abcdef".to_owned().into();
+        let mut terminal = Terminal::new(TestBackend::new(14, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        // Eight content columns: the first row is 中文abcd, the second is ef.
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!((cursor.x, cursor.y), (6, state.input_region.y + 2));
+        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(state.input.cursor_byte, "中".len());
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!((cursor.x, cursor.y), (6, state.input_region.y + 1));
+
+        let mut terminal = Terminal::new(TestBackend::new(12, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        // Six columns after redraw: 中文ab / cdef. Down preserves column two.
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(state.input.cursor_byte, "中文abcd".len());
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!((cursor.x, cursor.y), (6, state.input_region.y + 2));
+        assert_eq!(
+            terminal.backend().buffer()[(cursor.x, cursor.y)].symbol(),
+            "e"
+        );
+
+        let cursor_byte = state.input.cursor_byte;
+        state.focus = Focus::Timeline;
+        state.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: state.input_region.x,
+            row: state.input_region.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(state.focus, Focus::Input);
+        assert_eq!(state.input.cursor_byte, cursor_byte);
+        render_at(&mut state, 11, 8);
+        assert_eq!(state.input_region, Rect::default());
     }
 
     #[test]
@@ -6830,6 +6875,28 @@ mod tests {
         assert_eq!(state.conversation_scroll.offset(), 0);
         mouse(&mut state, MouseEventKind::Drag(MouseButton::Left), 1);
         assert_eq!(state.conversation_scroll.offset(), 5);
+    }
+
+    #[test]
+    fn conversation_content_geometry_matches_wrapping_and_drawing_at_an_offset() {
+        let mut state = state();
+        state.observation_mode = super::ObservationMode::Hidden;
+        state.conversation.push("abcdefghijk".into());
+        let area = Rect::new(5, 3, 12, 6);
+        let mut terminal = Terminal::new(TestBackend::new(24, 12)).unwrap();
+        terminal
+            .draw(|frame| draw_body(frame, area, &mut state))
+            .unwrap();
+        assert_eq!(state.regions.conversation_content(), Rect::new(7, 4, 8, 4));
+        assert_eq!(state.conversation_layout.width, 8);
+        assert_eq!(state.conversation_scroll.viewport_lines, 4);
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(7, 4)].symbol(), "a");
+        assert_eq!(buffer[(14, 4)].symbol(), "h");
+        assert_eq!(buffer[(7, 5)].symbol(), "i");
+        for (x, y) in [(6, 4), (15, 4), (7, 3), (7, 8)] {
+            assert_eq!(buffer[(x, y)].symbol(), " ");
+        }
     }
 
     #[test]

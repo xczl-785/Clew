@@ -26,6 +26,16 @@
 
 验证：`shell_blends_with_observed_host_gutter_and_footer_has_vertical_space`、`help_spacing_and_complete_key_hints_adapt_to_size_and_state`、`observation_and_status_labels_have_room_at_panel_edges`。
 
+## 共享几何
+
+对应规则：CV-009 / 正文与终端呈现。
+
+实现定位：`rendering::MainLayout`、`input_requested_height`、`input_content_width`、`InputGeometry`；`TuiRegions::conversation_content`；输入键盘分支与对话鼠标分支。
+
+新增`input_editing_tracks_drawn_wrap_width_after_resize_and_edge_focus`验证中文列宽、缩放后上下移动与实际绘制光标一致、输入边缘点击只恢复焦点、小窗口清理命中区；`conversation_content_geometry_matches_wrapping_and_drawing_at_an_offset`验证非零原点正文换行、可视高度和绘制边界。既有`wrapped_activity_summary_click_uses_content_padding_and_f6_hint`、Unicode锚点、滚动条、多行输入及三语帮助间距回归共同保护跨区域行为。
+
+2026-10-23执行：250项TUI测试通过、6项默认忽略；显式运行样例导出另1项通过。与`c8d8af3`版本重新导出的11组JSON完整比较，字符、前背景色、粗体、文本行和区域几何一致；构建安装成功。范围与复现方式见[交付记录](../../archive/2026-10-23-tui-geometry-delivery.md)。不宣称所有真实终端或新视觉样式已验收。
+
 ## 会话投影、恢复、正文与滚动
 
 对应规则：CV-009: TUI is a sequential Session projection

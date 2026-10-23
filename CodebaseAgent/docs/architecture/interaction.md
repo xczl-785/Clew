@@ -16,6 +16,8 @@
 
 ## Terminal, delivery and conversation projection
 
+主布局由`rendering::MainLayout`返回具名区域，拥有屏幕预算与兄弟区域间隔。输入期望高度由`input_requested_height`测量，最终`InputGeometry`拥有正文、提示符、反馈、底行提示和光标几何；两阶段共用`input_content_width`。键盘从最近绘制的输入外框经同一宽度规则取得编辑列数，不缓存第二份宽度；输入外框仍用于点击聚焦。`TuiRegions::conversation_content`唯一派生对话内容矩形，供换行缓存、视口、绘制、动画可见范围及内容行命中使用；外框继续拥有滚动条和区域焦点。输入编辑器、阅读锚点和事件顺序的所有权不变。
+
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。托管应用在外层循环持有唯一`tui::TerminalHost`，空白页和Agent页借用同一终端及差分缓冲；首条提交、模型/会话切换不退出备用屏幕。Agent/store仍按会话操作释放，不与终端寿命绑定。正常退出和错误返回统一恢复终端，Drop为未正常收尾提供兜底。
 
 实际终端绘制统一经过 tui.rs::draw_terminal 和 tui/rendering.rs 与 tui/cursor_backend.rs：绘制前隐藏光标，绘制作用域内暂存显示请求，后端定位成功才显示；错误或退出清理取消暂存。此适配修正依赖的显示/定位顺序，输入框和弹窗仍通过 Frame 声明编辑位置，不让业务状态行自行管理宿主光标。
