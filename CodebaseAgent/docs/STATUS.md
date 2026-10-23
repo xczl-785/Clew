@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `empty-state copy cleanup delivered; spacing preparation` |
-| Active | 空态两行引导已清理、验证并安装；准备间距与视觉边界优化 |
-| Recommended action | 按准备方案制作代表性前后视觉样例，集中对齐密度与样式，再进入布局实现 |
+| State | `spacing phase 1 samples ready; visual alignment pending` |
+| Active | 产品及旧原型空态引导已清理；间距优化阶段1已提供现状样例与推荐对照 |
+| Recommended action | 查看前后对照，集中对齐底部间距与保留条件，然后进入主界面实现 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 优化的具体视觉密度与样式尚待样例对齐；产品转型方向未定义；其他Deferred保持原边界 |
 
@@ -20,7 +20,7 @@
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
-优化[准备方案](architecture/tui-spacing-plan.md)已完成：样例与集中对齐→主界面→弹窗及边界→集中收尾。当前仅获准备授权，尚未实施布局。默认主Agent统筹，subagent承担独立盘点和回归，阶段2与阶段4后轻量复核，按可交付增量提交推送；具体视觉样式先以样例集中对齐。
+用户已要求清理旧原型并开始优化；旧原型清理已推送`ec2c4c5`。按[准备方案](architecture/tui-spacing-plan.md)启动阶段1，已完成[11组现状样例](assets/tui-spacing/index.html)及[4组推荐对照](assets/tui-spacing/comparison.html)。推荐合并输入底边为空时的重复留白，底边显示行数则保留间隔。当前尚未修改生产布局，先集中对齐这些可见样式，再连续推进已确定范围。默认主Agent统筹，subagent承担独立盘点和回归，阶段2与阶段4后轻量复核，按可交付增量提交推送。
 
 ## Deferred
 

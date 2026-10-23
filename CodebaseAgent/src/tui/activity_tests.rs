@@ -770,3 +770,142 @@ fn breathing_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
     state.running = false;
     assert!(!state.activity_animation_visible());
 }
+
+/// Opt-in visual fixture export; never connects to a provider or loads user data.
+#[tokio::test]
+#[ignore = "exports current spacing fixtures for visual review"]
+async fn export_tui_spacing_baseline() {
+    struct Answer;
+    impl Model for Answer {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(ModelResponse::final_text(
+                "## Review result / 检查结果\n\nThe entry delegates to the worker.\n入口负责校验，工作模块执行任务。\n\n- `src/main.rs`: entry\n- `src/worker.rs`: execution\n\n```rust\nfn run() {\n    worker::execute();\n}\n```",
+            ))
+        }
+    }
+    fn escape(value: &str) -> String {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    }
+    let directory = std::path::Path::new("docs/assets/tui-spacing");
+    std::fs::create_dir_all(directory).unwrap();
+    let mut cases = Vec::new();
+    for language in ["zh-Hans", "zh-Hant", "en"] {
+        cases.push((
+            format!("answer-{language}-wide"),
+            language,
+            "answer",
+            100,
+            32,
+        ));
+        cases.push((
+            format!("answer-{language}-narrow"),
+            language,
+            "answer",
+            40,
+            24,
+        ));
+    }
+    for (kind, width, height) in [
+        ("empty", 100, 32),
+        ("running-queue", 100, 32),
+        ("error", 40, 16),
+        ("multiline", 40, 16),
+        ("language-popup", 100, 32),
+    ] {
+        cases.push((kind.to_owned(), "zh-Hans", kind, width, height));
+    }
+    let mut index = String::from(
+        "<!doctype html><meta charset=\"utf-8\"><title>TUI spacing baseline</title><style>body{background:#202326;color:#eee;font:16px sans-serif;margin:24px}article{margin-bottom:40px}img{max-width:100%;border:1px solid #555}</style><h1>Current Ratatui spacing fixtures</h1><p>Actual TestBackend cells from the production draw function; synthetic public fixture data. Browser font rendering is illustrative, not a native terminal screenshot. Body text intentionally remains bilingual in every locale.</p>",
+    );
+    for (name, language, kind, width, height) in cases {
+        let mut state = state();
+        state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+        state.managed_commands = true;
+        if kind == "answer" {
+            state.begin_turn("Explain the entry / 解释入口".into());
+            let mut agent = Agent::new(
+                Answer,
+                AgentLimits::new(1, 1_000_000).unwrap(),
+                SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
+            );
+            state.finish_turn(agent.run_turn("Explain the entry / 解释入口").await);
+        } else if kind == "running-queue" {
+            tools(&mut state);
+            state.activity.phase = RunPhase::Request {
+                compaction: false,
+                attempt: 1,
+                waiting: false,
+            };
+            state
+                .delivery
+                .pending_inputs
+                .enqueue("Next: check error handling / 下一步检查错误处理".into())
+                .unwrap();
+            state.input.insert("Current draft / 当前草稿");
+        } else if kind == "error" {
+            state.input.insert("/unknown");
+            state.input_feedback = Some(ComposerFeedback::UnknownCommand("/unknown".into()));
+        } else if kind == "multiline" {
+            state.input.insert("First line / 第一行\nSecond line: preserve text and cursor when wrapping.\n第三行：中文长输入也应该保持自然换行。\nFourth line\nFifth line\nSixth line");
+        } else if kind == "language-popup" {
+            state.app_settings = Some(settings_panel::SettingsPanel::new(true, language));
+        }
+        state.delivery.steering_enabled = true;
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let rgb = |color, default| match color {
+            ratatui::style::Color::Rgb(r, g, b) => [r, g, b],
+            _ => default,
+        };
+        let cells = terminal.backend().buffer().content().iter().map(|cell| serde_json::json!({"text":cell.symbol(),"fg":rgb(cell.fg,[214,223,231]),"bg":rgb(cell.bg,[12,12,12]),"bold":cell.modifier.contains(ratatui::style::Modifier::BOLD)})).collect::<Vec<_>>();
+        let mut svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\"><rect width=\"100%\" height=\"100%\" fill=\"#0c0c0c\"/>",
+            width * 10,
+            height * 20,
+            width * 10,
+            height * 20
+        );
+        for (i, cell) in terminal.backend().buffer().content().iter().enumerate() {
+            let [r, g, b] = rgb(cell.bg, [12, 12, 12]);
+            svg.push_str(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"10\" height=\"20\" fill=\"rgb({r},{g},{b})\"/>",
+                i % usize::from(width) * 10,
+                i / usize::from(width) * 20
+            ));
+        }
+        for y in 0..height {
+            let mut x = 0;
+            while x < width {
+                let cell = &terminal.backend().buffer()[(x, y)];
+                let columns = cell.symbol().width().max(1) as u16;
+                let [r, g, b] = rgb(cell.fg, [214, 223, 231]);
+                if !cell.symbol().trim().is_empty() {
+                    svg.push_str(&format!("<text x=\"{}\" y=\"{}\" font-family=\"Consolas,Microsoft YaHei,monospace\" font-size=\"16\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\" fill=\"rgb({r},{g},{b})\"{}>{}</text>",x*10,y*20+16,columns*10,if cell.modifier.contains(ratatui::style::Modifier::BOLD) {" font-weight=\"bold\""} else {""},escape(cell.symbol())));
+                }
+                x += columns;
+            }
+        }
+        svg.push_str("</svg>");
+        std::fs::write(directory.join(format!("{name}.svg")), svg).unwrap();
+        let rect = |area: Rect| serde_json::json!({"x":area.x,"y":area.y,"width":area.width,"height":area.height});
+        let rows = (0..height)
+            .map(|y| {
+                let mut text = String::new();
+                let mut x = 0;
+                while x < width {
+                    let cell = &terminal.backend().buffer()[(x, y)];
+                    text.push_str(cell.symbol());
+                    x += cell.symbol().width().max(1) as u16;
+                }
+                serde_json::json!({"y":y,"text":text.trim_end()})
+            })
+            .collect::<Vec<_>>();
+        std::fs::write(directory.join(format!("{name}.json")),serde_json::to_vec(&serde_json::json!({"fixture":kind,"locale":language,"width":width,"height":height,"input":rect(state.input_region),"body":rect(state.body_area),"help_rows":help_height(height),"rows":rows,"cells":cells})).unwrap()).unwrap();
+        index.push_str(&format!("<article><h2>{name} ({width} × {height})</h2><img src=\"{name}.svg\" alt=\"{name}\"><p><a href=\"{name}.json\">Cell and geometry data</a></p></article>"));
+    }
+    std::fs::write(directory.join("index.html"), index).unwrap();
+}
