@@ -32,7 +32,7 @@
 
 `tui/input_editor.rs` 拥有原始草稿、字素光标、视觉行与编辑选区；主绘制器给出实际输入几何并按同一范围高亮。`ConversationLine::copy` 由正文投影生成可复制语义文本和单元格映射，独立于阅读锚点和视觉装饰。`tui/selection.rs` 的 `SelectionState`、`CopyDocument` 协调选择、工具点击释放、快照重排和只读详情区域；显示快照不成为第二份运行事实，实时 Conversation 继续更新。
 
-`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步写入及结果，不持有草稿/选区。Windows 通过 arboard 写原生纯文本，后台线程按需启动并复用；退出不等待阻塞 OS 调用。TuiState 以请求身份和选区代数接收结果，旧完成不能操作新选择。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 的 Esc 取消路径仍独立。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
+`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步读写及结果，不持有草稿/选区。Windows 通过 arboard 读写原生纯文本，后台线程按需启动并复用；读写共用一个在途槽位，退出不等待阻塞 OS 调用。TuiState 以请求身份、选区或输入文本/光标及操作代数接收结果，旧完成不能操作新选择或新草稿；粘贴结果经 `Event::Paste` 复用输入清理，不触发提交。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 的 Esc 取消路径仍独立。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
 
 ## Process messages and elapsed time
 

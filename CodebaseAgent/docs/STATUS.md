@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Plain-text selection/copy delivered; experience verification pending` |
-| Active | 当前界面的纯文本选择与复制已完成技术交付，等待本机体验核对 |
-| Recommended action | 在新启动的终端体验输入框、对话与只读详情复制；本次之后评估并支持右键粘贴 |
+| State | `Silent copy accepted; right-click paste delivered for experience verification` |
+| Active | 用户已确认静默复制通过；右键粘贴已完成技术交付，等待本机体验核对 |
+| Recommended action | 新启动终端体验无选区右键粘贴、有选区右键复制；核对光标插入和无自动发送 |
 | Truth sources | [集中验收](archive/2026-10-23-tui-optimization-acceptance.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[当前能力](capabilities/tui-conversation.md) |
-| Open decision | 复制范围已确认，不扩展远程、图片或富文本；右键粘贴在本次复制交付后评估并支持 |
+| Open decision | 右键粘贴沿用静默交互；仍限当前 Windows 纯文本功能，不扩展远程、图片或富文本 |
 
 ## Active
 
@@ -18,11 +18,11 @@
 
 验收记录已由`6899995`推送。能力文档收尾将阶段执行、验收及诊断过程移至归档，仅保留现行规则和具名证据；没有扩大其他能力的整理范围。
 
-本地Codex输入框与界面选择/复制的[调研](architecture/mouse-selection-copy-research.md)已用于本次实现，前期静态调查不代表真实终端或剪贴板验证。实现、独立审查修复和离线技术验证见[复制交付记录](archive/2026-10-23-selection-copy-delivery.md)；用户体验尚未验收。
+本地Codex输入框与界面选择/复制的[调研](architecture/mouse-selection-copy-research.md)已用于本次实现，前期静态调查不代表真实终端或剪贴板验证。实现、独立审查修复、离线技术验证和后续用户确认见[复制交付记录](archive/2026-10-23-selection-copy-delivery.md)。
 
 用户随后授权两位subagent分别处理评审与F6退役。历史耗时分隔排序风险已有失败复现和修复回归；交付说明/padding拆分、耗时低层换行复用与工具前缀集中完成。无性能证据的重复换行优化保持现状，真实瓶颈出现后再评估。F6专用键盘活动模式及状态/高亮/三语提示已移除，鼠标直接切换工具详情，不抢输入焦点。技术验证与退役边界见[交付记录](archive/2026-10-23-tui-review-fixes-and-f6-retirement.md)，这些后续修改未代替用户体验验收。
 
-复制的[架构评估与渐进计划](architecture/mouse-selection-copy-plan.md)已获用户启动授权：沿用统一几何和投影，分别管理草稿选区、只读快照和应用级后台剪贴板；四阶段连续交付，每两阶段轻量复核。用户明确只覆盖当前功能，复制可见纯文本，保留源换行和代码缩进，排除软折行和装饰，不带隐藏工具详情，不还原Markdown源码。有选区Ctrl+C及右键复制，无选区Ctrl+C仍退出，Esc仍即时取消；右键粘贴本次不实现，作为紧接着的独立事项评估并支持。
+用户确认 `28d0980` 的静默复制通过，并授权按相同方式推进右键粘贴。当前在同一后台剪贴板服务加入纯文本读取，无选区右键粘贴到可编辑对话输入框；有选区仍复制，不显示提示、不自动发送，异步结果失效保护覆盖后续编辑、移动光标、失焦和视图恢复。方案见[剪贴板方案](architecture/mouse-selection-copy-plan.md)，技术验证见[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)。此项技术验证不替代用户体验确认。
 
 国际化、空态清理等已完成专题的记录分别见[国际化交付](archive/2026-10-23-internationalization-delivery.md)、[空态清理](archive/2026-10-23-empty-state-copy-cleanup.md)。独立[interaction-redesign](../interaction-redesign/README.md)与其他Deferred保持自身边界。必要验证后的提交推送继续沿用既有授权。
 

@@ -16,9 +16,11 @@
 
 ## 选择与纯文本复制
 
+右键粘贴：`src/tui/selection.rs` — `queue_paste`、`composer_accepts_paste`、`service_clipboard`；`src/tui/selection_tests.rs` — `right_click_pastes_at_existing_cursor_using_normal_paste_without_submit`、`right_click_read_failure_or_empty_clipboard_preserves_draft`、`delayed_right_click_paste_is_discarded_after_edit_cursor_roundtrip_or_focus_loss`、`right_click_paste_respects_running_composer_and_modal_boundaries`。读写共享后台 `ClipboardWorker::request_read` / `request`，测试注入纯文本结果，不读取用户系统剪贴板。
+
 对应规则：CV-009 的“选择与纯文本复制”。
 
-**Evidence**：`src/tui/input_editor.rs` — `InputEditor::hit_test`、`begin_selection`、`extend_selection`、`edit_key`；`src/tui/selection.rs` — `CopyDocument`、`TuiState::handle_selection_event`、`service_copy`、`register_readonly_surface`；`src/tui/clipboard.rs` — `ClipboardWorker::request`、`poll`。渲染器消费 `ConversationLine::copy`，选择不从屏幕装饰反推源文本。
+**Evidence**：`src/tui/input_editor.rs` — `InputEditor::hit_test`、`begin_selection`、`extend_selection`、`edit_key`；`src/tui/selection.rs` — `CopyDocument`、`TuiState::handle_selection_event`、`service_clipboard`、`register_readonly_surface`；`src/tui/clipboard.rs` — `ClipboardWorker::request`、`poll`。渲染器消费 `ConversationLine::copy`，选择不从屏幕装饰反推源文本。
 
 具名回归：`src/tui/selection_tests.rs` — `input_mouse_selection_uses_drawn_geometry_and_copies_plain_multiline_text`、`right_click_copy_failure_preserves_draft_and_selection`、`delayed_copy_success_does_not_clear_reselected_identical_input_range`、`ctrl_c_exit_and_running_escape_keep_existing_semantics_without_selection`、`markdown_copy_omits_soft_wraps_and_freezes_streaming_text_across_resize`、`tool_summary_drag_selects_but_stationary_click_toggles_disclosure`、`switching_from_readonly_to_conversation_copies_the_new_surface`。
 

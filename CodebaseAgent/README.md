@@ -160,7 +160,7 @@ codebase-agent --repo D:\path\to\repository --profile strata
 | 阅读对话与工作过程 | PageUp / PageDown，Ctrl+Home / Ctrl+End；鼠标点击工作组或工具摘要展开/收起，工具详情独立展开 |
 | 管理会话 | `/sessions` 搜索与选择，Enter 打开，Ctrl+R 改名，连续两次 Ctrl+D 确认删除；`/new` 进入空白会话 |
 | 查看身份与诊断 | F3 查看完整模型身份、容量来源及详细提示；日志入口见[日志指南](docs/guides/LOGGING.md) |
-| 选择与复制 | 鼠标拖选、双击词、三击逻辑行；有选区时 Ctrl+C / Ctrl+Insert / 右键复制纯文本（Windows），范围见[选择规则](docs/capabilities/tui-conversation.md#选择与纯文本复制)；右键粘贴另行评估 |
+| 选择与剪贴板 | 鼠标拖选、双击词、三击逻辑行；有选区时 Ctrl+C / Ctrl+Insert / 右键复制纯文本（Windows）；无选区时右键粘贴到当前可编辑的对话输入框，不自动发送，见[选择规则](docs/capabilities/tui-conversation.md#选择与纯文本复制) |
 | 退出 | 空闲时 Ctrl+Q；无选区时 Ctrl+C 退出，未完成 Turn 下次按中断恢复 |
 
 新会话首个成功回合后，后台使用当前模型尝试生成一次会话标题，最多增加一次请求；失败保留本地标题，不阻塞对话。手动改名优先，清空标题恢复本地默认且不再自动生成。已完成回合的旧会话不批量补生成。

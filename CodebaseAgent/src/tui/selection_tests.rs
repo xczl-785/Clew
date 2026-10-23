@@ -52,13 +52,16 @@ fn drag_input(state: &mut TuiState) {
 fn drain_copy(state: &mut TuiState, worker: &mut clipboard::ClipboardWorker) {
     let deadline = Instant::now() + Duration::from_secs(2);
     while state.selection.pending.is_some() || state.selection.request.is_some() {
-        state.service_copy(worker);
+        state.service_clipboard(worker);
         assert!(Instant::now() < deadline, "copy did not settle");
         std::thread::yield_now();
     }
 }
 fn request_text(state: &TuiState) -> &str {
-    &state.selection.request.as_ref().expect("copy queued").0
+    match &state.selection.request.as_ref().expect("copy queued").0 {
+        clipboard::Operation::Write(text) => text,
+        clipboard::Operation::Read => panic!("expected copy request"),
+    }
 }
 
 #[test]
@@ -127,7 +130,7 @@ fn delayed_copy_success_does_not_clear_a_new_input_selection() {
         gate.recv().unwrap();
         Ok(())
     });
-    state.service_copy(&mut worker);
+    state.service_clipboard(&mut worker);
     observed.recv_timeout(Duration::from_secs(1)).unwrap();
     let body = state.input_body;
     mouse(
@@ -168,7 +171,7 @@ fn delayed_copy_success_does_not_clear_reselected_identical_input_range() {
         gate.recv().unwrap();
         Ok(())
     });
-    state.service_copy(&mut worker);
+    state.service_clipboard(&mut worker);
     observed.recv_timeout(Duration::from_secs(1)).unwrap();
     state.selection.last_click = None;
     drag_input(&mut state);
@@ -522,4 +525,113 @@ fn stationary_edge_drag_scrolls_input_without_changing_draft() {
     assert_eq!(state.input.text, text);
     state.handle_event(Event::FocusLost);
     assert!(!state.selection_autoscroll_active());
+}
+
+fn right_click(state: &mut TuiState) {
+    let body = state.input_body;
+    mouse(
+        state,
+        MouseEventKind::Down(MouseButton::Right),
+        body.x,
+        body.y,
+    );
+}
+
+#[test]
+fn right_click_pastes_at_existing_cursor_using_normal_paste_without_submit() {
+    let mut state = state();
+    state.input.insert("before after");
+    state.input.cursor_byte = 7;
+    render(&mut state, 80);
+    right_click(&mut state);
+    right_click(&mut state);
+    assert!(matches!(
+        state.selection.request.as_ref().unwrap().0,
+        clipboard::Operation::Read
+    ));
+    let mut worker = clipboard::ClipboardWorker::with_operations_backend(|operation| {
+        assert!(matches!(operation, clipboard::Operation::Read));
+        Ok(Some(
+            "\u{4e2d}\u{1f469}\u{200d}\u{1f4bb}\r\n\tnew\u{1b}".into(),
+        ))
+    });
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(
+        state.input.text,
+        "before \u{4e2d}\u{1f469}\u{200d}\u{1f4bb}\n    newafter"
+    );
+    assert!(!state.running);
+    assert!(state.conversation.messages.is_empty());
+    assert!(composer_feedback_lines(&state, 80).is_empty());
+}
+
+#[test]
+fn right_click_read_failure_or_empty_clipboard_preserves_draft() {
+    for result in [
+        Err(clipboard::CopyError::Unavailable),
+        Ok(Some(String::new())),
+    ] {
+        let mut state = state();
+        state.input.insert("draft");
+        render(&mut state, 80);
+        right_click(&mut state);
+        let mut worker =
+            clipboard::ClipboardWorker::with_operations_backend(move |_| result.clone());
+        drain_copy(&mut state, &mut worker);
+        assert_eq!(state.input.text, "draft");
+        assert!(composer_feedback_lines(&state, 80).is_empty());
+    }
+}
+
+#[test]
+fn delayed_right_click_paste_is_discarded_after_edit_cursor_roundtrip_or_focus_loss() {
+    for change in 0..3 {
+        let mut state = state();
+        state.input.insert("draft");
+        render(&mut state, 80);
+        right_click(&mut state);
+        let (started, observed) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let mut worker = clipboard::ClipboardWorker::with_operations_backend(move |_| {
+            started.send(()).unwrap();
+            gate.recv().unwrap();
+            Ok(Some("late".into()))
+        });
+        state.service_clipboard(&mut worker);
+        observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        match change {
+            0 => {
+                key(&mut state, KeyCode::Char('x'), KeyModifiers::NONE);
+                key(&mut state, KeyCode::Backspace, KeyModifiers::NONE);
+            }
+            1 => {
+                key(&mut state, KeyCode::Left, KeyModifiers::NONE);
+                key(&mut state, KeyCode::Right, KeyModifiers::NONE);
+            }
+            _ => {
+                state.handle_event(Event::FocusLost);
+            }
+        }
+        release.send(()).unwrap();
+        drain_copy(&mut state, &mut worker);
+        assert_eq!(state.input.text, "draft");
+    }
+}
+
+#[test]
+fn right_click_paste_respects_running_composer_and_modal_boundaries() {
+    let mut state = state();
+    render(&mut state, 80);
+    state.running = true;
+    state.delivery.steering_enabled = false;
+    right_click(&mut state);
+    assert!(state.selection.request.is_none());
+    state.delivery.steering_enabled = true;
+    right_click(&mut state);
+    assert!(state.selection.request.is_some());
+    state.reset_selection_for_view();
+    state.running = false;
+    state.open_model_popup(None);
+    right_click(&mut state);
+    assert!(state.selection.request.is_none());
 }

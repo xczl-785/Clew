@@ -533,7 +533,7 @@ where
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
-        redraw |= state.service_copy(clipboard);
+        redraw |= state.service_clipboard(clipboard);
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, managed);
             redraw = true;
@@ -557,7 +557,7 @@ where
                     input.acknowledge(state.app_settings.is_none());
                     action
                 }
-                _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); UiAction::Continue }
+                _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -661,7 +661,7 @@ where
                     // in the select below; every observation still reaches the timeline.
                     redraw |= drain_ready_observations(&mut state, observations, 128) > 0;
                     redraw |= cancellation.is_cancelled() && !state.activity.cancellation_requested;
-                    redraw |= state.service_copy(clipboard);
+                    redraw |= state.service_clipboard(clipboard);
                     state.observe_cancellation(&cancellation);
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
@@ -671,7 +671,7 @@ where
                         redraw = false;
                     }
                     tokio::select! {
-                        _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); }
+                        _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); }
                         _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
@@ -911,7 +911,7 @@ async fn run_blank_loop(
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
-        redraw |= state.service_copy(clipboard);
+        redraw |= state.service_clipboard(clipboard);
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, Some(managed));
             redraw = true;
@@ -922,7 +922,7 @@ async fn run_blank_loop(
         }
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
-            _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_copy(clipboard); redraw |= state.advance_selection_scroll(); continue; }
+            _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -2480,12 +2480,7 @@ impl TuiState {
                 self.management.as_mut().unwrap().paste(&text);
                 UiAction::Continue
             }
-            Event::Paste(text)
-                if (!self.running || self.delivery.steering_enabled)
-                    && self.sessions.is_none()
-                    && self.models.is_none()
-                    && self.focus == Focus::Input =>
-            {
+            Event::Paste(text) if self.composer_accepts_paste() => {
                 self.release_reading_selection();
                 self.input.insert(&text);
                 self.reset_slash_completion();

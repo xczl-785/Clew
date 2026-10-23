@@ -1,4 +1,4 @@
-//! Bounded, asynchronous native plain-text clipboard writes.
+//! Bounded, asynchronous native plain-text clipboard reads and writes.
 
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 
@@ -9,11 +9,17 @@ pub(super) enum CopyError {
     Unsupported,
 }
 
-type Backend = Box<dyn FnMut(String) -> Result<(), CopyError> + Send>;
-type Completion = (u64, Result<(), CopyError>);
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Operation {
+    Write(String),
+    Read,
+}
+
+type Backend = Box<dyn FnMut(Operation) -> Result<Option<String>, CopyError> + Send>;
+type Completion = (u64, Result<Option<String>, CopyError>);
 
 struct Connection {
-    requests: SyncSender<(u64, String)>,
+    requests: SyncSender<(u64, Operation)>,
     completions: Receiver<Completion>,
 }
 
@@ -33,15 +39,18 @@ impl Default for ClipboardWorker {
         #[cfg(windows)]
         {
             let mut clipboard = None;
-            Self::with_backend(move |text| {
+            Self::with_operations_backend(move |operation| {
                 if clipboard.is_none() {
                     clipboard = Some(arboard::Clipboard::new().map_err(native_error)?);
                 }
-                clipboard
-                    .as_mut()
-                    .unwrap()
-                    .set_text(text)
-                    .map_err(native_error)
+                let clipboard = clipboard.as_mut().unwrap();
+                match operation {
+                    Operation::Write(text) => clipboard
+                        .set_text(text)
+                        .map(|()| None)
+                        .map_err(native_error),
+                    Operation::Read => clipboard.get_text().map(Some).map_err(native_error),
+                }
             })
         }
         #[cfg(not(windows))]
@@ -67,8 +76,18 @@ fn native_error(error: arboard::Error) -> CopyError {
 }
 
 impl ClipboardWorker {
+    #[cfg(test)]
     pub(super) fn with_backend(
-        backend: impl FnMut(String) -> Result<(), CopyError> + Send + 'static,
+        mut backend: impl FnMut(String) -> Result<(), CopyError> + Send + 'static,
+    ) -> Self {
+        Self::with_operations_backend(move |operation| match operation {
+            Operation::Write(text) => backend(text).map(|()| None),
+            Operation::Read => Err(CopyError::Unsupported),
+        })
+    }
+
+    pub(super) fn with_operations_backend(
+        backend: impl FnMut(Operation) -> Result<Option<String>, CopyError> + Send + 'static,
     ) -> Self {
         Self {
             backend: Some(Box::new(backend)),
@@ -89,8 +108,8 @@ impl ClipboardWorker {
         std::thread::Builder::new()
             .name("clipboard".into())
             .spawn(move || {
-                while let Ok((id, text)) = incoming.recv() {
-                    let result = backend(text);
+                while let Ok((id, operation)) = incoming.recv() {
+                    let result = backend(operation);
                     if outgoing.send((id, result)).is_err() {
                         break;
                     }
@@ -105,6 +124,14 @@ impl ClipboardWorker {
     }
 
     pub(super) fn request(&mut self, text: String) -> Result<u64, CopyError> {
+        self.request_operation(Operation::Write(text))
+    }
+
+    pub(super) fn request_read(&mut self) -> Result<u64, CopyError> {
+        self.request_operation(Operation::Read)
+    }
+
+    fn request_operation(&mut self, operation: Operation) -> Result<u64, CopyError> {
         if self.is_pending() {
             return Err(CopyError::Busy);
         }
@@ -115,7 +142,7 @@ impl ClipboardWorker {
             .as_ref()
             .unwrap()
             .requests
-            .try_send((id, text))
+            .try_send((id, operation))
         {
             Ok(()) => {
                 self.next_id = id;
@@ -153,7 +180,7 @@ mod tests {
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
-    fn completion(worker: &mut ClipboardWorker) -> (u64, Result<(), CopyError>) {
+    fn completion(worker: &mut ClipboardWorker) -> Completion {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             if let Some(result) = worker.poll() {
@@ -186,9 +213,66 @@ mod tests {
         );
         assert!(worker.poll().is_none());
         release.send(()).unwrap();
-        assert_eq!(completion(&mut worker), (id, Ok(())));
+        assert_eq!(completion(&mut worker), (id, Ok(None)));
         assert!(!worker.is_pending());
         assert!(worker.poll().is_none());
+    }
+
+    #[test]
+    fn reads_and_writes_share_one_worker_and_pending_slot() {
+        let (started, observed) = mpsc::sync_channel(1);
+        let (release, gate) = mpsc::sync_channel(1);
+        let mut stored = String::new();
+        let mut worker = ClipboardWorker::with_operations_backend(move |operation| {
+            started.send(std::thread::current().id()).unwrap();
+            gate.recv().unwrap();
+            match operation {
+                Operation::Write(text) => {
+                    stored = text;
+                    Ok(None)
+                }
+                Operation::Read => Ok(Some(stored.clone())),
+            }
+        });
+        let written = worker.request("??\nplain text".into()).unwrap();
+        let thread = observed.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(worker.request_read(), Err(CopyError::Busy));
+        release.send(()).unwrap();
+        assert_eq!(completion(&mut worker), (written, Ok(None)));
+        let read = worker.request_read().unwrap();
+        assert!(read > written);
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+            thread
+        );
+        assert_eq!(worker.request("cannot queue".into()), Err(CopyError::Busy));
+        assert_eq!(worker.request_read(), Err(CopyError::Busy));
+        release.send(()).unwrap();
+        assert_eq!(
+            completion(&mut worker),
+            (read, Ok(Some("??\nplain text".into())))
+        );
+    }
+
+    #[test]
+    fn read_failure_and_empty_text_are_distinct() {
+        let mut calls = 0;
+        let mut worker = ClipboardWorker::with_operations_backend(move |operation| {
+            assert_eq!(operation, Operation::Read);
+            calls += 1;
+            if calls == 1 {
+                Err(CopyError::Unavailable)
+            } else {
+                Ok(Some(String::new()))
+            }
+        });
+        let first = worker.request_read().unwrap();
+        assert_eq!(
+            completion(&mut worker),
+            (first, Err(CopyError::Unavailable))
+        );
+        let second = worker.request_read().unwrap();
+        assert_eq!(completion(&mut worker), (second, Ok(Some(String::new()))));
     }
 
     #[test]
@@ -298,6 +382,7 @@ mod tests {
     fn other_platforms_report_unsupported_without_starting_a_worker() {
         let mut worker = ClipboardWorker::default();
         assert_eq!(worker.request("text".into()), Err(CopyError::Unsupported));
+        assert_eq!(worker.request_read(), Err(CopyError::Unsupported));
         assert!(!worker.is_pending());
         assert!(worker.poll().is_none());
     }

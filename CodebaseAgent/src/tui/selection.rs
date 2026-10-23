@@ -17,18 +17,23 @@ pub(super) struct SelectionState {
     pointer: Option<MouseEvent>,
     drag: Option<Drag>,
     read: Option<ReadSelection>,
-    request: Option<(String, CopyOwner)>,
-    pending: Option<(u64, CopyOwner)>,
+    request: Option<(clipboard::Operation, ClipboardOwner)>,
+    pending: Option<(u64, ClipboardOwner)>,
     generation: u64,
     surface: Option<(&'static str, String)>,
 }
-enum CopyOwner {
+enum ClipboardOwner {
     Input {
         text: String,
         range: Range<usize>,
         generation: u64,
     },
     Read(u64),
+    Paste {
+        text: String,
+        cursor: usize,
+        generation: u64,
+    },
 }
 enum Drag {
     Input,
@@ -244,7 +249,7 @@ impl TuiState {
         let request = if let Some(range) = self.input.selection_range() {
             Some((
                 self.input.text[range.clone()].to_owned(),
-                CopyOwner::Input {
+                ClipboardOwner::Input {
                     text: self.input.text.clone(),
                     range,
                     generation: self.selection.generation,
@@ -255,16 +260,47 @@ impl TuiState {
             self.selected_document()
                 .and_then(|doc| doc.text.get(range))
                 .filter(|text| !text.is_empty())
-                .map(|text| (text.to_owned(), CopyOwner::Read(self.selection.generation)))
+                .map(|text| {
+                    (
+                        text.to_owned(),
+                        ClipboardOwner::Read(self.selection.generation),
+                    )
+                })
         } else {
             None
         };
         if let Some(request) = request {
             self.selection.drag = None;
-            self.selection.request = Some(request);
+            self.selection.request = Some((clipboard::Operation::Write(request.0), request.1));
         }
     }
-    pub(super) fn service_copy(&mut self, worker: &mut clipboard::ClipboardWorker) -> bool {
+    pub(super) fn composer_accepts_paste(&self) -> bool {
+        !self.selection_modal()
+            && self.models.is_none()
+            && (!self.running || self.delivery.steering_enabled)
+            && self.focus == Focus::Input
+    }
+
+    fn queue_paste(&mut self) {
+        if !self.composer_accepts_paste()
+            || self.input_body.width == 0
+            || self.selection.request.is_some()
+            || self.selection.pending.is_some()
+        {
+            return;
+        }
+        self.release_reading_selection();
+        self.selection.request = Some((
+            clipboard::Operation::Read,
+            ClipboardOwner::Paste {
+                text: self.input.text.clone(),
+                cursor: self.input.cursor_byte,
+                generation: self.selection.generation,
+            },
+        ));
+    }
+
+    pub(super) fn service_clipboard(&mut self, worker: &mut clipboard::ClipboardWorker) -> bool {
         let mut changed = false;
         if let Some((id, result)) = worker.poll() {
             if self
@@ -275,7 +311,7 @@ impl TuiState {
             {
                 let (_, owner) = self.selection.pending.take().unwrap();
                 let owner_current = match &owner {
-                    CopyOwner::Input {
+                    ClipboardOwner::Input {
                         text,
                         range,
                         generation,
@@ -284,22 +320,40 @@ impl TuiState {
                             && *text == self.input.text
                             && self.input.selection_range().as_ref() == Some(range)
                     }
-                    CopyOwner::Read(generation) => *generation == self.selection.generation,
+                    ClipboardOwner::Read(generation) => *generation == self.selection.generation,
+                    ClipboardOwner::Paste {
+                        text,
+                        cursor,
+                        generation,
+                    } => {
+                        *generation == self.selection.generation
+                            && *text == self.input.text
+                            && *cursor == self.input.cursor_byte
+                            && self.composer_accepts_paste()
+                            && !self.has_copy_selection()
+                    }
                 };
                 if !owner_current {
                     return changed;
                 }
-                if result.is_ok() {
+                if let Ok(content) = result {
                     match owner {
-                        CopyOwner::Input {
+                        ClipboardOwner::Input {
                             text,
                             range,
                             generation,
                         } if generation == self.selection.generation => {
                             self.input.clear_selection_if(&text, &range);
                         }
-                        CopyOwner::Read(generation) if generation == self.selection.generation => {
+                        ClipboardOwner::Read(generation)
+                            if generation == self.selection.generation =>
+                        {
                             self.selection.read = None;
+                        }
+                        ClipboardOwner::Paste { .. } => {
+                            if let Some(text) = content {
+                                self.handle_event(Event::Paste(text));
+                            }
                         }
                         _ => {}
                     }
@@ -307,8 +361,12 @@ impl TuiState {
                 changed = true;
             }
         }
-        if let Some((text, owner)) = self.selection.request.take() {
-            if let Ok(id) = worker.request(text) {
+        if let Some((operation, owner)) = self.selection.request.take() {
+            let result = match operation {
+                clipboard::Operation::Write(text) => worker.request(text),
+                clipboard::Operation::Read => worker.request_read(),
+            };
+            if let Ok(id) = result {
                 self.selection.pending = Some((id, owner));
             }
             changed = true;
@@ -381,9 +439,13 @@ impl TuiState {
             return false;
         }
         if let Event::Key(key) = event {
+            if key.kind == KeyEventKind::Release {
+                return false;
+            }
             if self.selection_copy_key(*key) {
                 return true;
             }
+            self.selection.generation = self.selection.generation.wrapping_add(1);
             if matches!(
                 key.code,
                 KeyCode::F(_)
@@ -399,6 +461,7 @@ impl TuiState {
             return false;
         }
         if matches!(event, Event::FocusLost) {
+            self.selection.generation = self.selection.generation.wrapping_add(1);
             if let Some(Drag::Conversation { following, .. }) = self.selection.drag.take() {
                 if self
                     .selection
@@ -416,8 +479,15 @@ impl TuiState {
             return false;
         };
         self.selection.pointer = Some(*mouse);
-        if mouse.kind == MouseEventKind::Down(MouseButton::Right) && self.has_copy_selection() {
-            self.queue_copy();
+        if mouse.kind == MouseEventKind::Down(MouseButton::Right) {
+            if self.has_copy_selection() {
+                self.queue_copy();
+            } else {
+                if self.models.is_none() && contains(self.input_region, mouse.column, mouse.row) {
+                    self.focus = Focus::Input;
+                }
+                self.queue_paste();
+            }
             return true;
         }
         if matches!(
