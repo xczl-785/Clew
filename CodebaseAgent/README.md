@@ -157,7 +157,7 @@ codebase-agent --repo D:\path\to\repository --profile strata
 | --- | --- |
 | 提问或补充当前执行 | Enter；运行中为 Steer，F7 排到下一轮，Ctrl+J / Shift+Enter 换行 |
 | 取消与取回未发送输入 | Esc 请求取消并等待收尾；空闲时 Ctrl+U 取回保留项。Queue 与未确认 Steer 的取消处理不同，见[输入交付规则](docs/capabilities/tui-conversation.md#cv-011-queuesteer-client-projection-and-serial-delivery) |
-| 阅读对话与工作过程 | PageUp / PageDown，Ctrl+Home / Ctrl+End；F6 进入活动焦点，Enter 或左右键展开/收起工作组，工具详情独立展开 |
+| 阅读对话与工作过程 | PageUp / PageDown，Ctrl+Home / Ctrl+End；鼠标点击工作组或工具摘要展开/收起，工具详情独立展开 |
 | 管理会话 | `/sessions` 搜索与选择，Enter 打开，Ctrl+R 改名，连续两次 Ctrl+D 确认删除；`/new` 进入空白会话 |
 | 查看身份与诊断 | F3 查看完整模型身份、容量来源及详细提示；日志入口见[日志指南](docs/guides/LOGGING.md) |
 | 退出 | 空闲时 Ctrl+Q；Ctrl+C 可直接退出，未完成 Turn 下次按中断恢复 |

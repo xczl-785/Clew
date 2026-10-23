@@ -17,26 +17,19 @@ pub(super) fn append_footer(
     elapsed_ms: u64,
     locale: &LocaleSnapshot,
 ) {
-    let footer = DisplayMessage {
-        activity: None,
-        product: None,
-        id: message.id,
-        revision: message.revision,
-        source: localized_label(elapsed_ms, locale),
-        presentation: MessagePresentation::Plain,
-        body_start: 0,
-        delivery: DeliveryState::Delivered,
-        format: ContentFormat::Plain,
-        elapsed_ms: None,
+    let label = localized_label(elapsed_ms, locale);
+    let origin = ConversationPosition {
+        entry: message.id,
+        part: 0,
+        field: 1,
+        byte: message.source.len(),
     };
-    for mut line in message_lines_localized(&footer, width, locale) {
+    for mut line in rendering::plain_lines(&label, width, origin, MessagePresentation::Plain, true)
+    {
         line.spans = vec![Span::styled(
             line.text.clone(),
             Style::default().fg(theme::MUTED),
         )];
-        line.position.entry = message.id;
-        line.position.field = 1;
-        line.position.byte += message.source.len();
         lines.push(line);
     }
 }

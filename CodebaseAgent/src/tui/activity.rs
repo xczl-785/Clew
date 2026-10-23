@@ -11,6 +11,12 @@ use ratatui::{
 };
 use std::collections::BTreeMap;
 
+// Tool summary source prefixes retain their byte coordinates across disclosure
+// changes. Continuation indentation is a visual span, outside those coordinates.
+const TOOL_COLLAPSED_PREFIX: &str = "  ▸ ";
+const TOOL_EXPANDED_PREFIX: &str = "  ▾ ";
+const CONTINUATION_INDENT: &str = "  ";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupOutcome {
     Running,
@@ -446,7 +452,11 @@ impl ActivityGroup {
                     );
                     let mut spans = vec![
                         Span::styled(
-                            format!("  {} ", if tool.expanded { "▾" } else { "▸" }),
+                            if tool.expanded {
+                                TOOL_EXPANDED_PREFIX
+                            } else {
+                                TOOL_COLLAPSED_PREFIX
+                            },
                             Style::default().fg(Color::Rgb(90, 96, 104)),
                         ),
                         Span::styled(
@@ -581,7 +591,11 @@ fn indented_rows(
     width: u16,
     first_has_source_indent: bool,
 ) -> Vec<ConversationLine> {
-    let indent = if width >= 4 { 2 } else { 0 };
+    let indent = if width >= 4 {
+        CONTINUATION_INDENT.len() as u16
+    } else {
+        0
+    };
     styled_rows_with_indent(
         entry,
         part,
@@ -649,7 +663,7 @@ fn styled_rows_with_indent(
             let mut span_start = 0;
             let mut row_spans = Vec::new();
             if padding > 0 {
-                row_spans.push(Span::raw(" ".repeat(usize::from(padding))));
+                row_spans.push(Span::raw(CONTINUATION_INDENT));
             }
             for span in &spans {
                 let span_end = span_start + span.content.len();
@@ -684,11 +698,14 @@ fn tool_status_span(position: ConversationPosition, spans: &[Span<'_>]) -> Optio
     let mut byte = position.byte;
     for (index, span) in spans.iter().enumerate() {
         // Continuation indentation is presentation only, outside source offsets.
-        if index == 0 && position.byte > 0 && span.content == "  " && span.style == Style::default()
+        if index == 0
+            && position.byte > 0
+            && span.content == CONTINUATION_INDENT
+            && span.style == Style::default()
         {
             continue;
         }
-        if byte == "  ▸ ".len() {
+        if byte == TOOL_COLLAPSED_PREFIX.len() {
             return Some(index);
         }
         byte += span.content.len();

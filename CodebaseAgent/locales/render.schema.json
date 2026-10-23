@@ -244,11 +244,6 @@
     "context": "Terminal display: help-metadata",
     "max_columns": null
   },
-  "render-help-activity": {
-    "args": {},
-    "context": "Terminal display: help-activity",
-    "max_columns": null
-  },
   "render-help-steer-full": {
     "args": {},
     "context": "Terminal display: help-steer-full",
@@ -327,11 +322,6 @@
   "render-help-collapse": {
     "args": {},
     "context": "Terminal display: help-collapse",
-    "max_columns": null
-  },
-  "render-help-input-minimal": {
-    "args": {},
-    "context": "Terminal display: help-input-minimal",
     "max_columns": null
   },
   "render-help-input-models": {

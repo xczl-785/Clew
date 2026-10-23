@@ -155,11 +155,9 @@ async fn steer_segments_share_disclosure_and_keep_late_tool_output_in_its_origin
         content: "late-result".into(),
         is_error: false,
     });
-    ui.selected_activity = Some(tool_anchor);
-    ui.toggle_activity(Some(true));
+    ui.toggle_activity(tool_anchor);
     ordered(&text(&mut ui), &["late-result", "supplement-one"]);
-    ui.selected_activity = Some((entries[1], 0));
-    ui.toggle_activity(Some(false));
+    ui.toggle_activity((entries[1], 0));
     let folded = text(&mut ui);
     for hidden in [
         "process-before",
@@ -178,8 +176,7 @@ async fn steer_segments_share_disclosure_and_keep_late_tool_output_in_its_origin
             .iter()
             .all(|id| !ui.conversation.group(*id).unwrap().expanded)
     );
-    ui.selected_activity = Some((entries[2], 0));
-    ui.toggle_activity(Some(true));
+    ui.toggle_activity((entries[2], 0));
     assert!(text(&mut ui).contains("late-result"));
 }
 
@@ -251,7 +248,7 @@ async fn preview_reconciliation_and_retry_preserve_later_segment_node_identity()
     let remaining = &ui.conversation.group(group).unwrap().nodes[0];
     assert_eq!((remaining.segment, remaining.id + 1), anchor);
     assert!(matches!(remaining.content, ActivityNode::Tool(_)));
-    assert!(ui.activity_targets().contains(&anchor));
+    assert!(ui.disclosure_targets().contains(&anchor));
     ui.observe(RunObservation::ProcessSnapshot {
         scope: retry,
         messages: vec![ProcessContent {
@@ -333,8 +330,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
             .iter()
             .all(|id| !restored.conversation.group(*id).unwrap().expanded)
     );
-    restored.selected_activity = Some((entries[1], 0));
-    restored.toggle_activity(Some(true));
+    restored.toggle_activity((entries[1], 0));
     let expected = [
         "question",
         "process-before",

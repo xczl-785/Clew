@@ -1162,7 +1162,6 @@ fn format_session_activity(modified: Option<SystemTime>, now: SystemTime) -> Str
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
     Input,
-    Activity,
     Timeline,
     Detail,
     Metadata,
@@ -1701,7 +1700,6 @@ struct TuiState {
     conversation_layout: ConversationLayoutCache,
     activity_clock: Instant,
     active_group: Option<usize>,
-    selected_activity: Option<(usize, usize)>,
     focus: Focus,
     running: bool,
     detail_expanded: bool,
@@ -2142,7 +2140,6 @@ impl TuiState {
             conversation_layout: ConversationLayoutCache::default(),
             activity_clock: Instant::now(),
             active_group: None,
-            selected_activity: None,
             focus: Focus::Input,
             running: false,
             detail_expanded: false,
@@ -2269,17 +2266,6 @@ impl TuiState {
         }
         if self.sessions.is_some() {
             return self.handle_session_key(key);
-        }
-        if key.code == KeyCode::F(6) {
-            if self.focus == Focus::Activity {
-                self.focus = Focus::Input;
-            } else {
-                self.reveal_conversation();
-                if let Some(target) = self.activity_targets().last().copied() {
-                    self.select_activity(target);
-                }
-            }
-            return UiAction::Continue;
         }
         if key.code == KeyCode::F(3) {
             if !self.observation_visible() {
@@ -2591,10 +2577,6 @@ impl TuiState {
                 }
                 UiAction::Continue
             }
-            Focus::Activity => {
-                self.handle_activity_key(key.code);
-                UiAction::Continue
-            }
             Focus::Input => UiAction::Continue,
         }
     }
@@ -2793,9 +2775,8 @@ impl TuiState {
                 && self.conversation.group(position.entry).is_some()
             {
                 let target = (position.entry, position.part);
-                if self.activity_targets().contains(&target) {
-                    self.select_activity(target);
-                    self.toggle_activity(None);
+                if self.disclosure_targets().contains(&target) {
+                    self.toggle_activity(target);
                 }
             }
             return;
@@ -2957,7 +2938,7 @@ impl TuiState {
         }
     }
 
-    fn activity_targets(&self) -> Vec<(usize, usize)> {
+    fn disclosure_targets(&self) -> Vec<(usize, usize)> {
         let mut targets = Vec::new();
         for message in &self.conversation.messages {
             if let Some(group) = self.conversation.group(message.id)
@@ -2975,73 +2956,14 @@ impl TuiState {
         }
         targets
     }
-    fn select_activity(&mut self, target: (usize, usize)) {
-        self.selected_activity = Some(target);
-        self.focus = Focus::Activity;
-        if let Some(group) = self.conversation.group_mut(target.0) {
-            group.manual = true;
-        }
-        update_conversation_viewport(self);
-        if let Some(row) = self
-            .conversation_layout
-            .lines
-            .iter()
-            .position(|l| l.position.entry == target.0 && l.position.part == target.1)
-        {
-            let end = self.conversation_scroll.offset + self.conversation_scroll.viewport_lines;
-            if row < self.conversation_scroll.offset {
-                self.conversation_scroll.offset = row;
-            } else if row >= end {
-                self.conversation_scroll.offset =
-                    row.saturating_sub(self.conversation_scroll.viewport_lines.saturating_sub(1));
-            }
-            self.conversation_scroll.follow_tail = false;
-            self.conversation_layout.anchor = None;
-        }
-    }
-    fn toggle_activity(&mut self, expanded: Option<bool>) {
-        if let Some((id, part)) = self.selected_activity
-            && let Some(group) = self.conversation.group_mut(id)
-        {
+    fn toggle_activity(&mut self, (id, part): (usize, usize)) {
+        if let Some(group) = self.conversation.group_mut(id) {
             group.manual = true;
             if part == 0 {
-                group.set_expanded(expanded.unwrap_or(!group.expanded));
+                group.set_expanded(!group.expanded);
             } else if let Some(ActivityNode::Tool(tool)) = group.node_mut(part - 1) {
-                tool.expanded = expanded.unwrap_or(!tool.expanded);
+                tool.expanded = !tool.expanded;
             }
-        }
-    }
-    fn handle_activity_key(&mut self, key: KeyCode) {
-        match key {
-            KeyCode::Up | KeyCode::Down => {
-                let targets = self.activity_targets();
-                if targets.is_empty() {
-                    self.focus = Focus::Input;
-                    return;
-                }
-                let index = self
-                    .selected_activity
-                    .and_then(|target| targets.iter().position(|t| *t == target))
-                    .unwrap_or(0);
-                let index = if key == KeyCode::Up {
-                    index.saturating_sub(1)
-                } else {
-                    (index + 1).min(targets.len() - 1)
-                };
-                self.select_activity(targets[index]);
-            }
-            KeyCode::Left => self.toggle_activity(Some(false)),
-            KeyCode::Right => self.toggle_activity(Some(true)),
-            KeyCode::Enter => self.toggle_activity(None),
-            KeyCode::PageUp => {
-                self.conversation_layout.anchor = None;
-                self.conversation_scroll.page_up();
-            }
-            KeyCode::PageDown => {
-                self.conversation_layout.anchor = None;
-                self.conversation_scroll.page_down();
-            }
-            _ => {}
         }
     }
 
@@ -3084,7 +3006,7 @@ impl TuiState {
             self.input_feedback = None;
         }
         if let Some(id) = self.active_group {
-            let reading = !self.conversation_scroll.follow_tail || self.focus == Focus::Activity;
+            let reading = !self.conversation_scroll.follow_tail;
             let outcome = match &result {
                 Ok(_) => GroupOutcome::Completed,
                 Err(TurnError::Cancelled) => GroupOutcome::Cancelled,

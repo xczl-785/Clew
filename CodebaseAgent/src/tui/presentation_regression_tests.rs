@@ -3,6 +3,71 @@ use super::*;
 use ratatui::backend::TestBackend;
 
 #[test]
+fn elapsed_followed_by_another_turn_keeps_ordered_positions_and_reading_anchor() {
+    let mut state = TuiState::new(tests::metadata());
+    state.observation_mode = ObservationMode::Hidden;
+    let answer = state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        "first answer",
+        DeliveryState::Delivered,
+    );
+    state.conversation.set_elapsed(answer, 133_000);
+    state.conversation.push_message(
+        MessagePresentation::User,
+        "You",
+        "next question",
+        DeliveryState::Delivered,
+    );
+    state.conversation.push_message(
+        MessagePresentation::Agent,
+        "Agent",
+        &"additional answer\n".repeat(40),
+        DeliveryState::Delivered,
+    );
+    let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+    terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+    let lines = &state.conversation_layout.lines;
+    assert!(
+        lines
+            .windows(2)
+            .all(|pair| pair[0].position <= pair[1].position),
+        "visible block separators must sort after elapsed metadata"
+    );
+    let footer = lines
+        .iter()
+        .position(|line| line.position.entry == answer && line.position.field == 1)
+        .unwrap();
+    let expected = lines[footer].position;
+    state.conversation_scroll.follow_tail = false;
+    state.conversation_scroll.offset = footer;
+    for width in [80, 28, 80] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        assert_eq!(state.conversation_layout.anchor, Some(expected));
+        let line = &state.conversation_layout.lines[state.conversation_scroll.offset];
+        assert_eq!(line.position, expected);
+        assert_eq!(line.position.field, 1);
+        assert!(!line.text.is_empty());
+    }
+    let offset = state.conversation_scroll.offset;
+    state.conversation.push_message(
+        MessagePresentation::User,
+        "You",
+        "appended while reading elapsed metadata",
+        DeliveryState::Delivered,
+    );
+    terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+    assert!(!state.conversation_scroll.follow_tail);
+    assert_eq!(state.conversation_layout.anchor, Some(expected));
+    assert_eq!(state.conversation_scroll.offset, offset);
+    let line = &state.conversation_layout.lines[state.conversation_scroll.offset];
+    assert_eq!(line.position, expected);
+    assert_eq!(line.position.field, 1);
+    assert!(!line.text.is_empty());
+}
+
+#[test]
 fn configuration_poll_requests_redraw_only_on_a_change() {
     let root = std::env::temp_dir().join(crate::new_runtime_id("redraw-poll"));
     std::fs::create_dir_all(root.join("repository")).unwrap();
@@ -103,7 +168,7 @@ async fn completed_empty_group_does_not_add_message_spacing() {
         let separator = &lines[question + 2];
         assert!(!separator.decoration.background);
         assert_eq!(separator.position.entry, lines[question].position.entry);
-        assert_eq!(separator.position.field, 0);
+        assert_eq!(separator.position.field, u8::MAX);
     }
 }
 

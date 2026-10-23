@@ -39,6 +39,8 @@
 
 对应规则：CV-009 / 按需绘制、可见块分隔与终端呈现。
 
+- anchor test: `src/tui/presentation_regression_tests.rs` — `elapsed_followed_by_another_turn_keeps_ordered_positions_and_reading_anchor`，覆盖带耗时回答后的消息分隔位置单调，以及宽窄重排、追加消息时的阅读锚点。
+
 - implementation: `src/tui/rendering.rs` — `update_conversation_viewport`；`src/tui/cursor_backend.rs` — `CursorBackend`；`src/tui.rs` — `draw_terminal`。
 - spacing/redraw tests: `src/tui/presentation_regression_tests.rs` — `completed_empty_group_does_not_add_message_spacing`、`invisible_entries_do_not_create_leading_trailing_or_duplicate_separators`、`configuration_poll_requests_redraw_only_on_a_change`。使用本地模型及配置fixture，不请求远端服务。
 - cursor tests: `src/tui/cursor_backend.rs` — `changed_frames_hide_before_paint_and_restore_only_after_position`、`cursor_only_motion_and_hidden_frames_do_not_toggle_visibility`、`cursor_position_cache_is_invalidated_by_screen_and_raw_operations`。记录Crossterm写入，检查动态帧、静态帧、仅移动光标及原始写入的命令顺序和缓存边界。
@@ -59,7 +61,7 @@
 
 - implementation: `src/tui/rendering.rs` — `MainLayout`、`input_requested_height`、`input_content_width`、`InputGeometry`；`src/tui.rs` — `TuiRegions::conversation_content`、输入键盘分支与对话鼠标分支。
 - tests: `src/tui.rs` — `input_editing_tracks_drawn_wrap_width_after_resize_and_edge_focus`、`conversation_content_geometry_matches_wrapping_and_drawing_at_an_offset`，覆盖中文列宽、缩放后光标、输入边缘聚焦、小窗口命中清理及非零原点正文。
-- consumer test: `src/tui/activity_tests.rs` — `wrapped_activity_summary_click_uses_content_padding_and_f6_hint`。
+- consumer test: `src/tui/activity_tests.rs` — `wrapped_activity_summary_click_uses_content_padding_without_stealing_focus`。
 
 ## 会话投影、恢复、正文与滚动
 
@@ -78,7 +80,7 @@
 
 对应规则：CV-009: TUI is a sequential Session projection
 
-**活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。这些确定性技术证据不覆盖所有宿主终端差异。
+**活动证据**：`src/tui/activity_tests.rs`的`real_tool_events_update_one_group_and_successful_finish_closes_it`、`mouse_disclosure_keeps_input_focus_and_manual_choice_survives_finish`?`retired_activity_shortcut_is_absent_from_help_in_each_locale`、`node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary`、`restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_state`；`tests/m4_0_live_observation.rs::accepted_batch_details_precede_skipped_tools_and_are_published_once`。这些确定性技术证据不覆盖所有宿主终端差异。
 
 ## 过程回复分组与恢复
 

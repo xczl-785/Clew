@@ -88,15 +88,13 @@ render-input-empty = Ask a question, or type / for commands…
 
 render-help-commands = Arrows Select · Enter Insert · Esc Close
 
-render-help-input = Enter Send · Ctrl+J Newline · F6 Activity · PgUp/PgDn Read
+render-help-input = Enter Send · Ctrl+J Newline · PgUp/PgDn Read
 
 render-help-timeline = Arrows Select · Enter Details · End Latest
 
 render-help-detail = Arrows/PgUp/PgDn Read · Enter Back · End Latest
 
 render-help-metadata = Arrows/PgUp/PgDn Read · F3 Collapse
-
-render-help-activity = ↑↓ Select · ←→ Expand/Collapse · F6 Input
 
 render-help-steer-full = Enter Add · F7 Queue · Ctrl+J Newline · Esc Cancel
 
@@ -129,8 +127,6 @@ render-help-details = Enter Details
 render-help-back = Enter Back
 
 render-help-collapse = F3 Collapse
-
-render-help-input-minimal = F6 Input
 
 render-help-input-models = Enter Send · F4 Models · F8 Settings · Ctrl+Q Quit
 

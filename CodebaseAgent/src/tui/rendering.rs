@@ -840,48 +840,14 @@ pub(super) fn message_lines_localized(
             DeliveryState::Preview => locale.format(&messages::render_delivery_preview()),
             DeliveryState::Delivered => role,
         };
-        let header_start = lines.len();
-        append_plain(&mut lines, &label, plain_width, message, 0, false);
-        // Highlight only the localized delivery qualifier, never source content.
-        let qualifier = locale.format(&messages::render_delivery_audit());
-        let warning = conversational
-            .then(|| label.find(&qualifier))
-            .flatten()
-            .map(|start| start..start + qualifier.len());
-        let mut offset = 0;
-        for line in &mut lines[header_start..] {
-            line.is_header = true;
-            if conversational {
-                let end = offset + line.text.len();
-                line.spans = if let Some(range) = warning
-                    .as_ref()
-                    .filter(|range| range.start < end && range.end > offset)
-                {
-                    let start = range.start.saturating_sub(offset);
-                    let stop = range.end.min(end) - offset;
-                    vec![
-                        Span::styled(
-                            line.text[..start].to_owned(),
-                            Style::default().fg(theme::MUTED),
-                        ),
-                        Span::styled(
-                            line.text[start..stop].to_owned(),
-                            Style::default().fg(theme::WARNING),
-                        ),
-                        Span::styled(
-                            line.text[stop..].to_owned(),
-                            Style::default().fg(theme::MUTED),
-                        ),
-                    ]
-                } else {
-                    vec![Span::styled(
-                        line.text.clone(),
-                        Style::default().fg(theme::MUTED),
-                    )]
-                };
-                offset = end;
-            }
-        }
+        append_caption(
+            &mut lines,
+            &label,
+            plain_width,
+            message,
+            conversational,
+            locale,
+        );
     }
     let product = message.product.as_ref().map(|text| locale.text(text));
     let body_start = if has_role { message.body_start } else { 0 };
@@ -942,40 +908,97 @@ pub(super) fn message_lines_localized(
         }
     }
     if matches!(presentation, MessagePresentation::User) {
-        // Background padding is display-only. Keep all body byte positions intact,
-        // and place decorative rows at the source boundaries rather than inserting
-        // newline characters into the message or borrowing the entry separator.
-        let padding = |position| ConversationLine {
-            decoration: MessageDecoration {
-                background: true,
-                ..MessageDecoration::default()
-            },
-            is_header: false,
-            text: String::new(),
-            spans: Vec::new(),
-            position,
-            presentation,
-        };
-        let last = lines
-            .last()
-            .expect("plain user body produces a row")
-            .position;
-        let bottom = ConversationPosition {
-            byte: message.source.len().max(last.byte),
-            ..last
-        };
-        lines.insert(
-            0,
-            padding(ConversationPosition {
-                entry: message.id,
-                part: 0,
-                field: 0,
-                byte: 0,
-            }),
-        );
-        lines.push(padding(bottom));
+        append_user_padding(&mut lines, message);
     }
     lines
+}
+
+fn append_caption(
+    lines: &mut Vec<ConversationLine>,
+    label: &str,
+    width: u16,
+    message: &DisplayMessage,
+    conversational: bool,
+    locale: &LocaleSnapshot,
+) {
+    let header_start = lines.len();
+    append_plain(lines, label, width, message, 0, false);
+    // Highlight only the localized delivery qualifier, never source content.
+    let qualifier = locale.format(&messages::render_delivery_audit());
+    let warning = conversational
+        .then(|| label.find(&qualifier))
+        .flatten()
+        .map(|start| start..start + qualifier.len());
+    let mut offset = 0;
+    for line in &mut lines[header_start..] {
+        line.is_header = true;
+        if conversational {
+            let end = offset + line.text.len();
+            line.spans = if let Some(range) = warning
+                .as_ref()
+                .filter(|range| range.start < end && range.end > offset)
+            {
+                let start = range.start.saturating_sub(offset);
+                let stop = range.end.min(end) - offset;
+                vec![
+                    Span::styled(
+                        line.text[..start].to_owned(),
+                        Style::default().fg(theme::MUTED),
+                    ),
+                    Span::styled(
+                        line.text[start..stop].to_owned(),
+                        Style::default().fg(theme::WARNING),
+                    ),
+                    Span::styled(
+                        line.text[stop..].to_owned(),
+                        Style::default().fg(theme::MUTED),
+                    ),
+                ]
+            } else {
+                vec![Span::styled(
+                    line.text.clone(),
+                    Style::default().fg(theme::MUTED),
+                )]
+            };
+            offset = end;
+        }
+    }
+}
+
+fn append_user_padding(lines: &mut Vec<ConversationLine>, message: &DisplayMessage) {
+    let presentation = message.presentation;
+    // Background padding is display-only. Keep all body byte positions intact,
+    // and place decorative rows at the source boundaries rather than inserting
+    // newline characters into the message or borrowing the entry separator.
+    let padding = |position| ConversationLine {
+        decoration: MessageDecoration {
+            background: true,
+            ..MessageDecoration::default()
+        },
+        is_header: false,
+        text: String::new(),
+        spans: Vec::new(),
+        position,
+        presentation,
+    };
+    let last = lines
+        .last()
+        .expect("plain user body produces a row")
+        .position;
+    let bottom = ConversationPosition {
+        byte: message.source.len().max(last.byte),
+        ..last
+    };
+    lines.insert(
+        0,
+        padding(ConversationPosition {
+            entry: message.id,
+            part: 0,
+            field: 0,
+            byte: 0,
+        }),
+    );
+    lines.push(padding(bottom));
 }
 
 fn append_plain(
@@ -986,7 +1009,29 @@ fn append_plain(
     source_start: usize,
     source_offsets: bool,
 ) {
-    let mut byte = source_start;
+    lines.extend(plain_lines(
+        text,
+        width,
+        ConversationPosition {
+            entry: message.id,
+            part: 0,
+            field: 0,
+            byte: source_start,
+        },
+        message.presentation,
+        source_offsets,
+    ));
+}
+
+pub(super) fn plain_lines(
+    text: &str,
+    width: u16,
+    origin: ConversationPosition,
+    presentation: MessagePresentation,
+    source_offsets: bool,
+) -> Vec<ConversationLine> {
+    let mut lines = Vec::new();
+    let mut byte = origin.byte;
     for logical_line in text.split('\n') {
         let mut start = 0;
         let mut columns = 0;
@@ -997,16 +1042,14 @@ fn append_plain(
                 spans: Vec::new(),
                 text: logical_line[start..end].to_owned(),
                 position: ConversationPosition {
-                    part: 0,
-                    field: 0,
-                    entry: message.id,
                     byte: if source_offsets {
                         byte + start
                     } else {
-                        source_start
+                        origin.byte
                     },
+                    ..origin
                 },
-                presentation: message.presentation,
+                presentation,
             })
         };
         for (index, character) in logical_line.char_indices() {
@@ -1021,6 +1064,7 @@ fn append_plain(
         push(start, logical_line.len());
         byte += logical_line.len() + 1;
     }
+    lines
 }
 
 pub(super) fn update_conversation_viewport(state: &mut TuiState) {
@@ -1104,22 +1148,13 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                     cache.lines.push(previous);
                 }
                 cache.lines.extend(lines.iter().cloned());
-                let position = if message.activity.is_some() {
-                    // Keep the separator after the group's last node in anchor order.
-                    let last = cache.lines.last().expect("activity has a summary").position;
-                    ConversationPosition {
-                        // A separator is not a clickable node summary (field 0).
-                        field: u8::MAX,
-                        byte: last.byte.saturating_add(1),
-                        ..last
-                    }
-                } else {
-                    ConversationPosition {
-                        part: 0,
-                        field: 0,
-                        entry: message.id,
-                        byte: message.source.len() + 1,
-                    }
+                let last = lines.last().expect("visible block has a row").position;
+                let position = ConversationPosition {
+                    // Follow every field of the visible block, including elapsed
+                    // metadata. Separators are not clickable node summaries.
+                    field: u8::MAX,
+                    byte: last.byte.saturating_add(1),
+                    ..last
                 };
                 separator = Some(ConversationLine {
                     decoration: MessageDecoration::default(),
@@ -1230,13 +1265,6 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                                 state.active_answer.is_some(),
                                 activity_color,
                             );
-                        }
-                        if state.focus == Focus::Activity
-                            && state.selected_activity
-                                == Some((line.position.entry, line.position.part))
-                            && line.position.field == 0
-                        {
-                            rendered = rendered.style(Style::default().bg(theme::SELECTED));
                         }
                         rendered
                     })
@@ -1823,7 +1851,6 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
             Focus::Timeline => state.locale.format(&messages::render_help_timeline()),
             Focus::Detail => state.locale.format(&messages::render_help_detail()),
             Focus::Metadata => state.locale.format(&messages::render_help_metadata()),
-            Focus::Activity => state.locale.format(&messages::render_help_activity()),
         }
     };
     let candidates = if state.running && state.delivery.steering_enabled {
@@ -1880,14 +1907,12 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
             Focus::Timeline => state.locale.format(&messages::render_help_timeline_short()),
             Focus::Detail => state.locale.format(&messages::render_help_detail_short()),
             Focus::Metadata => state.locale.format(&messages::render_help_metadata_short()),
-            Focus::Activity => state.locale.format(&messages::render_help_activity()),
         };
         let minimal = match state.focus {
             Focus::Input => state.locale.format(&messages::render_help_send()),
             Focus::Timeline => state.locale.format(&messages::render_help_details()),
             Focus::Detail => state.locale.format(&messages::render_help_back()),
             Focus::Metadata => state.locale.format(&messages::render_help_collapse()),
-            Focus::Activity => state.locale.format(&messages::render_help_input_minimal()),
         };
         let key = if state.focus == Focus::Metadata {
             "F3"

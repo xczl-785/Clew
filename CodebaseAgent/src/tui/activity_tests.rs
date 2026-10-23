@@ -256,7 +256,7 @@ fn process_replies_share_manual_fold_and_keep_tool_detail_independent() {
     let group = state.conversation.group(id).unwrap();
     assert!(matches!(&group.nodes[1].content, ActivityNode::Tool(t) if t.expanded));
     assert!(matches!(&group.nodes[3].content, ActivityNode::Tool(t) if !t.expanded));
-    assert_eq!(state.activity_targets(), vec![(id, 0), (id, 2), (id, 4)]);
+    assert_eq!(state.disclosure_targets(), vec![(id, 0), (id, 2), (id, 4)]);
     let visible = state
         .conversation_layout
         .lines
@@ -548,18 +548,18 @@ async fn real_tool_events_update_one_group_and_successful_finish_closes_it() {
 }
 
 #[test]
-fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
+fn mouse_disclosure_keeps_input_focus_and_manual_choice_survives_finish() {
     let mut state = state();
     let id = tools(&mut state);
     render(&mut state, 90, 32);
     state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
-    assert_eq!(state.selected_activity, Some((id, 2)));
+    assert_eq!(state.focus, Focus::Input);
     state.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
     assert!(
-        matches!(&state.conversation.group(id).unwrap().nodes[1].content,ActivityNode::Tool(t) if t.expanded)
+        matches!(&state.conversation.group(id).unwrap().nodes[1].content, ActivityNode::Tool(t) if !t.expanded)
     );
-    state.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
-    render(&mut state, 90, 32);
+    let follow_tail = state.conversation_scroll.follow_tail;
+    let offset = state.conversation_scroll.offset;
     let row = state
         .conversation_layout
         .lines
@@ -572,7 +572,9 @@ fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
         row: state.regions.conversation.y + 1 + (row - state.conversation_scroll.offset) as u16,
         modifiers: KeyModifiers::NONE,
     });
-    assert_eq!(state.selected_activity, Some((id, 1)));
+    assert_eq!(state.focus, Focus::Input);
+    assert_eq!(state.conversation_scroll.follow_tail, follow_tail);
+    assert_eq!(state.conversation_scroll.offset, offset);
     assert!(
         matches!(&state.conversation.group(id).unwrap().nodes[0].content,ActivityNode::Tool(t) if t.expanded)
     );
@@ -585,10 +587,32 @@ fn mouse_and_keyboard_share_node_identity_and_manual_choice_survives_finish() {
         .unwrap()
         .finish(GroupOutcome::Completed, false);
     assert!(state.conversation.group(id).unwrap().expanded);
-    state.selected_activity = Some((id, 0));
-    state.toggle_activity(Some(false));
+    state.toggle_activity((id, 0));
     state.conversation.group_mut(id).unwrap().add_tool(3);
     assert!(!state.conversation.group(id).unwrap().expanded);
+}
+
+#[test]
+fn retired_activity_shortcut_is_absent_from_help_in_each_locale() {
+    for language in ["en", "zh-Hans", "zh-Hant"] {
+        for width in [24, 100] {
+            let mut state = state();
+            state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            tools(&mut state);
+            let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let visible = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(!visible.contains("F6"), "{language}/{width}");
+            state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
+            assert_eq!(state.focus, Focus::Input);
+        }
+    }
 }
 
 #[test]
@@ -628,13 +652,11 @@ fn node_source_anchor_survives_other_expansion_resize_and_collapses_to_summary()
         assert_eq!(visible.part, 2);
         assert_eq!(visible.field, 1);
     }
-    state.selected_activity = Some((id, 2));
-    state.toggle_activity(Some(false));
+    state.toggle_activity((id, 2));
     render(&mut state, 90, 24);
     assert_eq!(state.conversation_layout.anchor.unwrap().part, 2);
     assert_eq!(state.conversation_layout.anchor.unwrap().field, 0);
-    state.selected_activity = Some((id, 0));
-    state.toggle_activity(Some(false));
+    state.toggle_activity((id, 0));
     render(&mut state, 90, 24);
     assert_eq!(state.conversation_layout.anchor.unwrap().part, 0);
 }
@@ -716,7 +738,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
 }
 
 #[test]
-fn wrapped_activity_summary_click_uses_content_padding_and_f6_hint() {
+fn wrapped_activity_summary_click_uses_content_padding_without_stealing_focus() {
     let mut state = state();
     let id = tools(&mut state);
     state.observation_mode = ObservationMode::Hidden;
@@ -744,8 +766,7 @@ fn wrapped_activity_summary_click_uses_content_padding_and_f6_hint() {
         modifiers: KeyModifiers::NONE,
     });
     assert!(!state.conversation.group(id).unwrap().expanded);
-    assert_eq!(state.selected_activity, Some((id, 0)));
-    state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
+    assert!(state.conversation.group(id).unwrap().manual);
     assert_eq!(state.focus, Focus::Input);
 }
 

@@ -88,15 +88,13 @@ render-input-empty = 描述问题，或输入 / 查看命令…
 
 render-help-commands = 方向键选择 · Enter 填入 · Esc 关闭
 
-render-help-input = Enter 提交 · Ctrl+J 换行 · F6 活动 · PgUp/PgDn 阅读
+render-help-input = Enter 提交 · Ctrl+J 换行 · PgUp/PgDn 阅读
 
 render-help-timeline = 方向键选择 · Enter 详情 · End 最新
 
 render-help-detail = 方向键/翻页 阅读 · Enter 返回 · End 最新
 
 render-help-metadata = 方向键/翻页 阅读 · F3 收起
-
-render-help-activity = ↑↓ 选择 · ←→ 展开/收起 · F6 输入
 
 render-help-steer-full = Enter 补充 · F7 排队 · Ctrl+J 换行 · Esc 取消
 
@@ -129,8 +127,6 @@ render-help-details = Enter 详情
 render-help-back = Enter 返回
 
 render-help-collapse = F3 收起
-
-render-help-input-minimal = F6 输入
 
 render-help-input-models = Enter 提交 · F4 模型 · Ctrl+Q 退出
 
