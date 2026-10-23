@@ -28,6 +28,8 @@
 
 ## 消息呈现
 
+交付状态说明简化：`delivery_headers_are_plain_metadata_with_only_undelivered_highlighted`覆盖三语、用户/助手、四种非正常交付状态及4/8/80列；验证普通字重、原文锚点、Ctrl+U提示、只强调未交付限定词和Delivered无状态行。三语旧role参数文案改为独立delivery文案，渲染仅为已生成的产品说明应用颜色，不改写消息原文。
+
 工具字重/颜色校准已实施：工具名称、对象及状态说明采用普通字重正文色，仅状态标记着色；详情继续弱化。`tool_states_have_distinct_shapes_and_muted_details`新增三语八状态的摘要文字颜色与非粗体断言；`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`验证名称字重和成功标记。自然字形对比页按已确认规则与更新后的生产缓冲核对，展示字号不改变实际终端字号。
 
 工具状态符号与详情灰度：`ToolStatus::marker/marker_color/label`统一拥有八状态呈现，`tool_states_have_distinct_shapes_and_muted_details`覆盖三语符号、状态文字与详情弱化色；`tool_indentation_preserves_source_and_running_dot_across_widths`扩展为七种字形、六种宽度及路径内伪标记，证明状态标记定位与源位置不依赖具体字形。运行动画、恢复Unknown和工具折叠回归沿用；工具状态对比提供彩色/灰度两种观察方式。
@@ -36,7 +38,7 @@
 
 实现：`rendering::message_lines_localized`按正文可用列宽生成消息，`conversation_display_line`应用首行/续行装饰，`draw_body`填充用户消息背景；`elapsed::append_footer`不再插入合成空白；`activity::indented_rows`保留工具摘要与详情源位置并增加视觉缩进。
 
-2026-10-23：260项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
+2026-10-23：261项TUI测试通过、7项默认忽略；另显式运行`export_conversation_design`。关键测试包括`normal_messages_start_with_body_and_preserve_source_blank_lines`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`；既有流式状态、三语、源锚点、折叠、鼠标和恢复回归共同通过。
 
 `tool_group_and_answer_have_a_separate_visual_boundary`验证展开/折叠工具组与回答保留独立分隔；分隔使用非摘要字段，不触发节点点击。设计与真实字符缓冲的[并排对照](../../assets/conversation-design/comparison.html)覆盖9种场景与两种宽度，含超长用户消息、工具折叠/详情/失败和非正常交付状态。HTML与SVG字体观感不能代替原生终端验收，当前反馈归[STATUS](../../STATUS.md)。
 

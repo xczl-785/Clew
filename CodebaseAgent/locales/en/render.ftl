@@ -1,10 +1,10 @@
-render-role-submitting = { $role } (submitting)
+render-delivery-submitting = submitting
 
-render-role-submission-failed = { $role } (not delivered · Ctrl+U to recover when idle)
+render-delivery-submission-failed = not delivered · Ctrl+U to recover when idle
 
-render-role-audit = { $role } (not delivered)
+render-delivery-audit = not delivered
 
-render-role-preview = { $role } (generating · not delivered)
+render-delivery-preview = generating · not delivered
 
 render-terminal-small = Resize terminal (min 12 × 9)
 

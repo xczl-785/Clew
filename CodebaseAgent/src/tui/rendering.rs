@@ -831,18 +831,56 @@ pub(super) fn message_lines_localized(
     {
         let role = locale.format(&role);
         let label = match message.delivery {
-            DeliveryState::Submitting => locale.format(&messages::render_role_submitting(role)),
+            _ if !conversational => role,
+            DeliveryState::Submitting => locale.format(&messages::render_delivery_submitting()),
             DeliveryState::SubmissionFailed => {
-                locale.format(&messages::render_role_submission_failed(role))
+                locale.format(&messages::render_delivery_submission_failed())
             }
-            DeliveryState::Audit => locale.format(&messages::render_role_audit(role)),
-            DeliveryState::Preview => locale.format(&messages::render_role_preview(role)),
+            DeliveryState::Audit => locale.format(&messages::render_delivery_audit()),
+            DeliveryState::Preview => locale.format(&messages::render_delivery_preview()),
             DeliveryState::Delivered => role,
         };
         let header_start = lines.len();
         append_plain(&mut lines, &label, plain_width, message, 0, false);
+        // Highlight only the localized delivery qualifier, never source content.
+        let qualifier = locale.format(&messages::render_delivery_audit());
+        let warning = conversational
+            .then(|| label.find(&qualifier))
+            .flatten()
+            .map(|start| start..start + qualifier.len());
+        let mut offset = 0;
         for line in &mut lines[header_start..] {
             line.is_header = true;
+            if conversational {
+                let end = offset + line.text.len();
+                line.spans = if let Some(range) = warning
+                    .as_ref()
+                    .filter(|range| range.start < end && range.end > offset)
+                {
+                    let start = range.start.saturating_sub(offset);
+                    let stop = range.end.min(end) - offset;
+                    vec![
+                        Span::styled(
+                            line.text[..start].to_owned(),
+                            Style::default().fg(theme::MUTED),
+                        ),
+                        Span::styled(
+                            line.text[start..stop].to_owned(),
+                            Style::default().fg(theme::WARNING),
+                        ),
+                        Span::styled(
+                            line.text[stop..].to_owned(),
+                            Style::default().fg(theme::MUTED),
+                        ),
+                    ]
+                } else {
+                    vec![Span::styled(
+                        line.text.clone(),
+                        Style::default().fg(theme::MUTED),
+                    )]
+                };
+                offset = end;
+            }
         }
     }
     let product = message.product.as_ref().map(|text| locale.text(text));
@@ -2016,6 +2054,72 @@ mod localization_tests {
             .unwrap();
         assert_eq!(lines[footer - 1].text, "answer");
         assert_eq!(lines[footer].decoration.inset, 2);
+    }
+
+    #[test]
+    fn delivery_headers_are_plain_metadata_with_only_undelivered_highlighted() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for role in [MessagePresentation::User, MessagePresentation::Agent] {
+                for delivery in [
+                    DeliveryState::Submitting,
+                    DeliveryState::SubmissionFailed,
+                    DeliveryState::Preview,
+                    DeliveryState::Audit,
+                ] {
+                    let mut conversation = Conversation::default();
+                    conversation.push_message(role, "Role", "body 原文", delivery);
+                    let message = &conversation.messages[0];
+                    for width in [4, 8, 80] {
+                        let lines = message_lines_localized(message, width, &locale);
+                        let headers = lines
+                            .iter()
+                            .take_while(|line| line.is_header)
+                            .collect::<Vec<_>>();
+                        let text = headers
+                            .iter()
+                            .map(|line| line.text.as_str())
+                            .collect::<String>();
+                        assert!(!text.contains('（') && !text.contains('('));
+                        if delivery == DeliveryState::SubmissionFailed {
+                            assert!(text.contains("Ctrl+U"));
+                        }
+                        let mut highlighted = String::new();
+                        for line in headers {
+                            assert_eq!(line.position.byte, 0);
+                            for span in conversation_display_line(line).spans {
+                                assert!(!span.style.add_modifier.contains(Modifier::BOLD));
+                                if span.style.fg == Some(theme::WARNING) {
+                                    highlighted.push_str(&span.content);
+                                }
+                            }
+                        }
+                        assert_eq!(
+                            highlighted,
+                            if delivery == DeliveryState::Submitting {
+                                String::new()
+                            } else {
+                                locale.format(&messages::render_delivery_audit())
+                            }
+                        );
+                        assert!(lines.iter().any(
+                            |line| !line.is_header && line.position.byte == message.body_start
+                        ));
+                    }
+                }
+                conversation_delivery_disappears(role, &locale);
+            }
+        }
+    }
+
+    fn conversation_delivery_disappears(role: MessagePresentation, locale: &LocaleSnapshot) {
+        let mut conversation = Conversation::default();
+        conversation.push_message(role, "Role", "body", DeliveryState::Delivered);
+        assert!(
+            message_lines_localized(&conversation.messages[0], 80, locale)
+                .iter()
+                .all(|line| !line.is_header)
+        );
     }
 
     #[test]

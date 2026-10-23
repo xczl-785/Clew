@@ -1,10 +1,10 @@
-render-role-submitting = { $role }（提交中）
+render-delivery-submitting = 提交中
 
-render-role-submission-failed = { $role }（未交付 · 空闲时 Ctrl+U 取回）
+render-delivery-submission-failed = 未交付 · 空闲时 Ctrl+U 取回
 
-render-role-audit = { $role }（未交付）
+render-delivery-audit = 未交付
 
-render-role-preview = { $role }（生成中 · 未交付）
+render-delivery-preview = 生成中 · 未交付
 
 render-terminal-small = Resize terminal (min 12 x 9)
 

@@ -1,10 +1,10 @@
-render-role-submitting = { $role }（傳送中）
+render-delivery-submitting = 傳送中
 
-render-role-submission-failed = { $role }（未送出 · 閒置時 Ctrl+U 取回）
+render-delivery-submission-failed = 未送出 · 閒置時 Ctrl+U 取回
 
-render-role-audit = { $role }（未送出）
+render-delivery-audit = 未送出
 
-render-role-preview = { $role }（產生中 · 未送出）
+render-delivery-preview = 產生中 · 未送出
 
 render-terminal-small = 請放大終端（至少 12 × 9）
 

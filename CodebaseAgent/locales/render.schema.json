@@ -1,29 +1,21 @@
 {
-  "render-role-submitting": {
-    "args": {
-      "role": "text"
-    },
+  "render-delivery-submitting": {
+    "args": {},
     "context": "Terminal display: role-submitting",
     "max_columns": null
   },
-  "render-role-submission-failed": {
-    "args": {
-      "role": "text"
-    },
+  "render-delivery-submission-failed": {
+    "args": {},
     "context": "Terminal display: role-submission-failed",
     "max_columns": null
   },
-  "render-role-audit": {
-    "args": {
-      "role": "text"
-    },
+  "render-delivery-audit": {
+    "args": {},
     "context": "Terminal display: role-audit",
     "max_columns": null
   },
-  "render-role-preview": {
-    "args": {
-      "role": "text"
-    },
+  "render-delivery-preview": {
+    "args": {},
     "context": "Terminal display: role-preview",
     "max_columns": null
   },

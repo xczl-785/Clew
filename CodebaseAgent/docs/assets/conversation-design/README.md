@@ -27,7 +27,7 @@ python docs/assets/conversation-design/build-comparison.py
 
 第一步导出 20 份 `implemented/*.json`；第二步产生对应 SVG 和可直接本地打开的 `comparison.html`。模板为 `comparison.template.html`，无需网络或第三方 Python 包。固定大高度让每个样例完整显示，再裁取内容区，避免用滚动截断冒充完整效果。
 
-本轮验证：260 项 TUI 测试通过，7 项显式忽略，7 项 i18n 测试通过；单独运行本导出测试 1 项通过。无头 Chromium 检查 10 场景 × 2 宽度共 20 张图片加载、消息源正文逐行保留、切换无脚本错误，620 像素页面无横向溢出；检查两侧实际 CSS filter 为 `grayscale(1)` 且文字不变。已查看八状态彩色、灰度及工具浅灰详情截图。
+本轮验证：261 项 TUI 测试通过，7 项显式忽略，7 项 i18n 测试通过；单独运行本导出测试 1 项通过。无头 Chromium 检查 10 场景 × 2 宽度共 20 张图片加载、消息源正文逐行保留、切换无脚本错误，620 像素页面无横向溢出；检查两侧实际 CSS filter 为 `grayscale(1)` 且文字不变。已查看八状态彩色、灰度及工具浅灰详情截图。
 
 ## 原始方向及校准边界
 

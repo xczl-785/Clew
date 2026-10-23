@@ -9,7 +9,7 @@
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/F7/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
-- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息呈现调整通过260项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
+- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息呈现调整通过261项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
@@ -67,6 +67,8 @@ Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，�
 时间线逐项投影结构化事件的本地化动作/结果摘要，保留实时、历史、恢复来源；按Unicode列宽省略次要字段，不合并事件、不改写既有Trace。已知工具使用本地化名称；完整记录在选中详情中可滚动阅读，工具参数/输出优先展示。错误结果不会反向把对应早期排队/开始事件标为错误，停止等待不表示底层工作已退出。
 
 #### 正文与终端呈现
+
+非正常交付状态行采用正文列对齐的普通字重说明，不重复角色标题；仅未交付限定词使用警示色，提交/生成过程与取回提示为灰色，确认交付后状态行消失。具体交付与操作语义沿用原规则，见[界面契约](../contracts/INTERFACE_CONTRACT.md#visual-grouping)。
 
 正常问答使用首行身份标记与统一正文列，用户消息使用整行淡背景，耗时贴近回答；非正常交付状态继续明确显示。工作过程组标题固定为中性的名称与调用数量，不显示结局后缀；工具状态由形状、颜色与文字共同表达，名称/对象/状态文字普通字重同色，仅状态标记着色。摘要续行与灰色详情采用两列组内缩进，节点执行信息与展开行为保留。具体规则归[界面契约](../contracts/INTERFACE_CONTRACT.md#visual-grouping)，验证见[消息呈现证据](evidence/tui-conversation.md#消息呈现)。
 
