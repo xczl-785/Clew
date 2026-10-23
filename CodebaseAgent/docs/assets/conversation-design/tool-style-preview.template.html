@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>工具区视觉校准 · 待确认</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111519;color:#d6dfe7;font:15px/1.7 system-ui,sans-serif}main{max-width:1500px;margin:auto;padding:30px}h1{font-size:27px}h2{font-size:18px;margin:0}p{color:#9aa8b5}a,small{color:#8acbd1}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:24px 0}button,select{font:inherit;background:#1d252d;color:#d6dfe7;border:1px solid #384550;border-radius:5px;padding:7px 10px}button[aria-pressed=true]{border-color:#8acbd1;background:#254047}button:focus-visible,select:focus-visible{outline:2px solid #8acbd1}.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.heading span{color:#91a1af;font-size:12px}.viewport{overflow:auto;background:#0c0c0c;border:1px solid #303b43;padding:16px;min-height:300px}.grid{position:relative;font-family:Consolas,"Microsoft YaHei",monospace}.cell{position:absolute;white-space:pre;text-align:center;font-weight:400}.gray .viewport{filter:grayscale(1)}.note{padding:18px 22px;margin-top:22px;border:1px solid #303b43;background:#171e25;border-radius:7px}.note p{margin:6px 0}footer{margin-top:24px;font-size:13px;color:#9aa8b5}@media(max-width:900px){main{padding:18px}.pair{grid-template-columns:1fr}}
+</style><main>
+<small>CODEBASEAGENT / 工具区视觉校准 / 仅设计稿，尚未实施</small>
+<h1>减轻工具名称的字重，让执行对象更容易读</h1>
+<p>左侧为本轮建议，右侧为当前 TUI 字符与样式数据。两侧使用完全相同的内容、换行、字体、字号和字符格位置，只比较字重与颜色。</p>
+<div class="controls">
+<button data-scene="tools-details" aria-pressed="true">工具展开详情</button><button data-scene="tools-failure" aria-pressed="false">工具失败</button><button data-scene="tool-states" aria-pressed="false">工具八状态</button>
+<label>宽度 <select id="width"><option>64</option><option>36</option></select> 列</label>
+<label>预览字号 <select id="size"><option>14</option><option selected>16</option><option>18</option></select> px</label>
+<label><input type="checkbox" id="gray"> 灰度检查</label>
+</div>
+<div class="pair"><section><div class="heading"><h2>建议样式</h2><span>普通字重 · 对象同色 · 仅标记着色</span></div><div class="viewport"><div id="proposal" class="grid"></div></div></section><section><div class="heading"><h2>当前 TUI 样式</h2><span>真实字符缓冲 · 统一网页字形绘制</span></div><div class="viewport"><div id="current" class="grid"></div></div></section></div>
+<div class="note"><strong>本轮建议</strong><p>工具名称、文件路径或搜索内容、状态说明：统一普通字重和柔和白色。成功、失败、拒绝等状态只在小面积标记上着色；等待、执行中、未执行取消采用中性色。组标题、参数和结果保留灰色。</p><p>状态颜色参考你偏好的左侧：绿色对号、红色叉号、金色警示标记。灰度下仍用符号和文字区分状态；不会把取消或结果未确认当作失败。</p></div>
+<footer><p>字号校准：不再通过 SVG textLength 拉伸字形。两侧共同按浏览器实际测得的等宽字符宽度定位，每个中文字占两列，字形保持自然大小。换行仍来自同一份 TUI 缓冲，调整预览字号不会更改生产布局。右侧不是原生终端截图。</p><p>这轮没有修改 Rust、生产样式、安装程序或真实缓冲。<a href="comparison.html">返回已交付版本对比</a> · <a id="source" href="#">查看原始字符数据</a></p></footer>
+</main><script>
+const fixtures=/* CELLS */;
+let scene='tools-details';
+const rgb=c=>`rgb(${c.join(',')})`;
+function summaryRows(data){let active=false;return data.rows.map(row=>{if(/^  [▸▾] [○●✓×!–?] /.test(row))active=true;else if(!row.trim()||!row.startsWith('  ')||/^\s*(参数|结果)[：:]/.test(row))active=false;return active;});}
+function draw(id,data,suggested,unit,size,height){const root=document.getElementById(id);root.replaceChildren();root.style.width=`${data.width*unit}px`;root.style.height=`${data.height*height}px`;root.style.fontSize=`${size}px`;const summary=summaryRows(data);for(let y=0;y<data.height;y++){for(let x=0;x<data.width;){const cell=data.cells[y*data.width+x],cols=cell.columns;const node=document.createElement('span');node.className='cell';node.textContent=cell.text;let fg=cell.fg,bold=cell.bold;if(suggested&&summary[y]){bold=false;fg=[214,223,231];const isStart=/^  [▸▾] [○●✓×!–?] /.test(data.rows[y]);if(isStart&&x<4)fg=[90,96,104];if(isStart&&x===4){fg=cell.text==='✓'?[19,161,14]:cell.text==='×'?[197,15,31]:/[!?]/.test(cell.text)?[229,181,103]:[132,144,155];}}
+node.style.cssText=`left:${x*unit}px;top:${y*height}px;width:${cols*unit}px;height:${height}px;line-height:${height}px;color:${rgb(fg)};background:${rgb(cell.bg)};font-weight:${bold?700:400}`;root.append(node);x+=cols;}}}
+function update(){const width=document.getElementById('width').value,size=Number(document.getElementById('size').value),data=fixtures[`${scene}-${width}`];const ctx=document.createElement('canvas').getContext('2d');ctx.font=`${size}px Consolas, "Microsoft YaHei", monospace`;const unit=ctx.measureText('0').width,height=Math.round(size*1.35);draw('proposal',data,true,unit,size,height);draw('current',data,false,unit,size,height);document.getElementById('source').href=`implemented/${scene}-${width}.json`;document.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scene===scene)));}
+document.querySelectorAll('[data-scene]').forEach(b=>b.addEventListener('click',()=>{scene=b.dataset.scene;update();}));document.getElementById('width').addEventListener('change',update);document.getElementById('size').addEventListener('change',update);document.getElementById('gray').addEventListener('change',e=>document.querySelector('.pair').classList.toggle('gray',e.target.checked));document.fonts.ready.then(update);
+</script></html>

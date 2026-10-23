@@ -8,11 +8,13 @@
 | --- | --- |
 | State | `conversation presentation delivered; terminal feedback pending` |
 | Active | 消息身份、正文对齐、耗时附注及工具详情缩进已实现；260项TUI回归通过，本机已安装 |
-| Recommended action | 查看[设计与真实TUI对照](assets/conversation-design/comparison.html)，集中体验长用户消息、工具展开/失败与窄屏阅读 |
+| Recommended action | 查看[工具区字重与颜色校准稿](assets/conversation-design/tool-style-preview.html)，先对齐视觉，再实施；已交付TUI暂不修改 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
+
+用户要求先做视觉对齐：新增工具区校准稿，建议名称/对象/状态说明普通字重同色，颜色集中在状态标记，详情保持灰色。采用同一份真实缓冲和自然字形渲染，排除旧SVG拉伸造成的字号干扰。本轮只有设计文档与展示页面变更，未改Rust或安装程序；方案待反馈，不计入当前已实现能力。
 
 用户截图反馈：工作过程组标题已统一为中性“工作过程 · x 次工具调用”。随后批准八状态符号方案：等待/执行/成功/失败/拒绝/取消/结果未确认分别使用对应形状与明确文字，颜色仅作辅助；工具展开详情改为弱化灰色。对比页新增八状态目录与灰度切换，供集中验收；不改变工具执行和恢复语义。
 
