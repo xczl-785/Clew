@@ -999,21 +999,12 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
         );
         if state.conversation.is_empty() && conversation.width > 8 && conversation.height > 4 {
             frame.render_widget(
-                Paragraph::new(vec![
-                    Line::styled(
-                        "◇ CodebaseAgent",
-                        Style::default()
-                            .fg(theme::ACCENT)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Line::raw(""),
-                    Line::raw(state.locale.format(&messages::render_welcome_title())),
-                    Line::raw(""),
-                    Line::styled(
-                        state.locale.format(&messages::render_welcome_help()),
-                        Style::default().fg(theme::MUTED),
-                    ),
-                ])
+                Paragraph::new(Line::styled(
+                    "◇ CodebaseAgent",
+                    Style::default()
+                        .fg(theme::ACCENT)
+                        .add_modifier(Modifier::BOLD),
+                ))
                 .block(Block::default().padding(Padding::new(2, 2, 1, 1))),
                 conversation,
             );

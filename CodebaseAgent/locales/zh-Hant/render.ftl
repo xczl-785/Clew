@@ -52,10 +52,6 @@ render-reasoning-default = 思考預設
 
 render-reasoning-on = 思考開
 
-render-welcome-title = 從一個問題開始，理解這份程式碼。
-
-render-welcome-help = 在下方輸入問題；/sessions 查看過往對話。
-
 render-conversation-latest-key = [Ctrl+End 最新]
 
 render-latest = [最新]

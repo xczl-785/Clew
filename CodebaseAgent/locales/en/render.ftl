@@ -52,10 +52,6 @@ render-reasoning-default = Reasoning default
 
 render-reasoning-on = Reasoning on
 
-render-welcome-title = Ask a question to explore this codebase.
-
-render-welcome-help = Type below; /sessions opens past conversations.
-
 render-conversation-latest-key = [Ctrl+End Latest]
 
 render-latest = [Latest]

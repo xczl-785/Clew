@@ -142,16 +142,6 @@
     "context": "Terminal display: reasoning-on",
     "max_columns": 24
   },
-  "render-welcome-title": {
-    "args": {},
-    "context": "Terminal display: welcome-title",
-    "max_columns": null
-  },
-  "render-welcome-help": {
-    "args": {},
-    "context": "Terminal display: welcome-help",
-    "max_columns": null
-  },
   "render-conversation-latest-key": {
     "args": {},
     "context": "Terminal display: conversation-latest-key",

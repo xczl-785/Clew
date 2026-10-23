@@ -6,17 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `internationalization closed; empty-state copy cleanup active` |
-| Active | 国际化已由用户确认完成；清理对话空态的两行引导文案及其专用链路 |
-| Recommended action | 完成空态文案清理、验证并推送，然后准备间距与视觉边界优化方案 |
-| Truth sources | [国际化能力](capabilities/internationalization.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#界面语言)、[文案规范](guides/LOCALIZATION_STANDARD.md)、[交付证据](archive/2026-10-23-internationalization-delivery.md) |
-| Open decision | 没有阻塞技术交付的开放决定；其他Deferred保持原边界 |
+| State | `empty-state copy cleanup delivered; spacing preparation` |
+| Active | 空态两行引导已清理、验证并安装；准备间距与视觉边界优化 |
+| Recommended action | 整理完整优化方案与代表性样例，供用户集中纠偏，再进入布局实现 |
+| Truth sources | [空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
+| Open decision | 优化的具体视觉密度与样式尚待样例对齐；产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
 2026-10-23用户明确确认“国际化做完了”，本专题关闭；技术证据与平台限制见[交付记录](archive/2026-10-23-internationalization-delivery.md)。该确认不扩展为未测试平台或所有机制均已复述验证。
 
-当前按用户要求移除对话空态“从一个问题开始，理解这份代码。”及底部输入/历史会话引导，清理其渲染、三语资源与测试引用。产品后续转型方向尚未定义，本次不据此更改运行时Prompt、工具边界或整体产品定位。清理交付后准备间距与视觉边界优化，先集中对齐方案，再分阶段实施；工作节奏沿用用户提供的偏好。标题与性能基准的体验边界仍见[独立交付证据](archive/2026-10-22-titles-and-tui-performance.md)，其他Deferred保持原范围。
+已按用户要求移除对话空态两行引导，清理渲染及三语资源并安装；验证与后续转型核对点见[清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)。产品后续转型方向尚未定义，本次不据此更改运行时Prompt、工具边界或整体产品定位。当前准备间距与视觉边界优化，先集中对齐方案，再分阶段实施；工作节奏沿用用户提供的偏好。标题与性能基准的体验边界仍见[独立交付证据](archive/2026-10-22-titles-and-tui-performance.md)，其他Deferred保持原范围。
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
@@ -151,6 +151,7 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 | 范围 | 结论与来源 |
 | --- | --- |
 | 国际化 | 2026-10-23用户明确确认完成并要求更新文档；技术交付、824项离线测试及平台边界见[交付记录](archive/2026-10-23-internationalization-delivery.md) |
+| 空态两行引导清理 | 已清理运行渲染、schema及三语资源，247项TUI与7项国际化测试通过并安装；见[清理记录](archive/2026-10-23-empty-state-copy-cleanup.md)，不代表后续产品转型已完成 |
 | 超大历史性能基准与自动标题技术交付 | 两项技术交付并安装；基准原始数据、外部参考和796项离线回归见[交付记录](archive/2026-10-22-titles-and-tui-performance.md)。标题真实体验与理解反馈仍见Active，性能优化独立留在Deferred |
 | Subagent M1–M4与试用修复 | 技术交付并安装，用户结束本轮测试；真实场景覆盖与机制理解不作额外推断，见[交付记录](archive/2026-10-22-subagent-delivery.md)。偶发Responses错误与专用协作界面仍归Deferred |
 | 开发构建安装与启动目录 | `1b0e753` 已交付，用户反馈“我试过了，可以了”，本专题体验通过；CLI退役、脚本与路径证据见[近期交付](archive/2026-10-22-development-workflow-delivery.md)，不扩大为其他专题或平台验收 |
