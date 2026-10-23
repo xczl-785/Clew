@@ -1,6 +1,6 @@
 ﻿# 鼠标选择与复制：实现方案与验证边界
 
-本轮已授权并进入实现收尾。本文记录取舍和责任，不作为测试批次、安装结果或用户验收记录；当前行为由[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)和[界面契约](../contracts/INTERFACE_CONTRACT.md#selection-and-copy)拥有。前期证据见[调研](mouse-selection-copy-research.md)及[Codex只读视图证据](mouse-selection-transcript-notes.md)。
+本文记录剪贴板实现的取舍和责任，不维护任务进度、测试批次、安装结果或用户验收记录；当前行为由[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)和[界面契约](../contracts/INTERFACE_CONTRACT.md#selection-and-copy)拥有。前期证据见[调研](mouse-selection-copy-research.md)及[Codex只读视图证据](mouse-selection-transcript-notes.md)。
 
 ## 范围与取舍
 
@@ -21,7 +21,7 @@ Windows 原生纯文本复制覆盖当前输入草稿、对话可见语义内容
 | `ConversationLine::copy` / Markdown投影 | 语义文本、硬/软换行与显示列映射；装饰与布局填充不进入载荷 |
 | `selection::SelectionState` / `CopyDocument` | 手势归属、显示快照、只读区域选择、高亮、复制请求及代数；工具静止点击在释放时切换，拖动用于选择 |
 | `TuiState` / 事件循环 | 模态和输入交付约束、复制优先于退出、完成结果路由；运行事实继续正常消费 |
-| `clipboard::ClipboardWorker` | 单个有界后台请求、Windows原生写入、忙/失败/完成；不拥有草稿或选区 |
+| `clipboard::ClipboardWorker` | 单个有界后台读写请求、Windows原生纯文本、忙/失败/完成；不拥有草稿或选区 |
 
 ```text
 鼠标/快捷键 → 现有几何与选区所有者
@@ -47,4 +47,4 @@ Windows 原生纯文本复制覆盖当前输入草稿、对话可见语义内容
 
 自动回归按输入编辑、真实 draw/鼠标接线、Markdown/工具映射及后台失败/忙/迟到分层组织，具名入口见[能力证据](../capabilities/evidence/tui-conversation.md#选择与纯文本复制)。输入验证中文、组合字素、emoji、多行、反向选择和替换；对话验证软换行、代码缩进、表格及隐藏内容；事件验证选择与工具点击、模态、取消、退出和快照重排的边界。
 
-真实终端仍需核对宿主鼠标捕获、系统剪贴板粘贴结果及长会话选择成本。它们是运行体验与测量事项，不从单元测试推导为已验收。执行批次、安装及推送结果由 STATUS 和交付归档记录，本文不维护数字。
+宿主鼠标捕获、系统剪贴板粘贴结果及长会话选择成本属于运行体验与测量事项，不从单元测试推导结论。执行批次、安装、推送和用户验收由交付归档记录，当前动作由 STATUS 拥有；本文不维护数字或待办。

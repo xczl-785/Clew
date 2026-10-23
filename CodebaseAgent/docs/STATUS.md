@@ -6,25 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Silent copy accepted; right-click paste delivered for experience verification` |
-| Active | 用户已确认静默复制通过；右键粘贴已完成技术交付，等待本机体验核对 |
-| Recommended action | 新启动终端体验无选区右键粘贴、有选区右键复制；核对光标插入和无自动发送 |
+| State | `Accepted; no active task` |
+| Active | 今日任务全部结束；静默复制与右键粘贴均已由用户确认通过 |
+| Recommended action | 等待用户安排下一项工作，不自动启动 Deferred |
 | Truth sources | [集中验收](archive/2026-10-23-tui-optimization-acceptance.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[当前能力](capabilities/tui-conversation.md) |
-| Open decision | 右键粘贴沿用静默交互；仍限当前 Windows 纯文本功能，不扩展远程、图片或富文本 |
+| Open decision | 本次交付无开放决定；其他延期事项保留各自启动条件 |
 
 ## Active
 
-2026-10-23用户确认已安装的`07ddf5d`通过，本次间距、消息/工具呈现与光标优化Deferred关闭，详见[集中验收记录](archive/2026-10-23-tui-optimization-acceptance.md)。前序准备与交付过程已由该记录路由，不再作为当前待办。后续小修改按用户安排逐项处理。
+当前无活动任务。2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，并明确今日任务全部结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
 
-验收记录已由`6899995`推送。能力文档收尾将阶段执行、验收及诊断过程移至归档，仅保留现行规则和具名证据；没有扩大其他能力的整理范围。
-
-本地Codex输入框与界面选择/复制的[调研](architecture/mouse-selection-copy-research.md)已用于本次实现，前期静态调查不代表真实终端或剪贴板验证。实现、独立审查修复、离线技术验证和后续用户确认见[复制交付记录](archive/2026-10-23-selection-copy-delivery.md)。
-
-用户随后授权两位subagent分别处理评审与F6退役。历史耗时分隔排序风险已有失败复现和修复回归；交付说明/padding拆分、耗时低层换行复用与工具前缀集中完成。无性能证据的重复换行优化保持现状，真实瓶颈出现后再评估。F6专用键盘活动模式及状态/高亮/三语提示已移除，鼠标直接切换工具详情，不抢输入焦点。技术验证与退役边界见[交付记录](archive/2026-10-23-tui-review-fixes-and-f6-retirement.md)，这些后续修改未代替用户体验验收。
-
-用户确认 `28d0980` 的静默复制通过，并授权按相同方式推进右键粘贴。当前在同一后台剪贴板服务加入纯文本读取，无选区右键粘贴到可编辑对话输入框；有选区仍复制，不显示提示、不自动发送，异步结果失效保护覆盖后续编辑、移动光标、失焦和视图恢复。方案见[剪贴板方案](architecture/mouse-selection-copy-plan.md)，技术验证见[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)。此项技术验证不替代用户体验确认。
-
-国际化、空态清理等已完成专题的记录分别见[国际化交付](archive/2026-10-23-internationalization-delivery.md)、[空态清理](archive/2026-10-23-empty-state-copy-cleanup.md)。独立[interaction-redesign](../interaction-redesign/README.md)与其他Deferred保持自身边界。必要验证后的提交推送继续沿用既有授权。
+能力文档只保留当前行为与具名证据，不承载验收流水。独立 [interaction-redesign](../interaction-redesign/README.md) 与下列 Deferred 保持各自边界；今日结束不自动关闭延期问题，也不授权启动新任务。
 
 ## Deferred
 

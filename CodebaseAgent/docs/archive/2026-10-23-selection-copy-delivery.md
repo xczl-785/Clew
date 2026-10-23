@@ -1,6 +1,6 @@
 # 2026-10-23 鼠标选择与纯文本复制交付
 
-本记录保存此次实现和技术验证，不代表用户体验验收。现行行为见[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)，当前动作见[STATUS](../STATUS.md)。
+本记录分别保存此次实现、技术验证和后续用户验收；自动测试不代替用户确认。现行行为见[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)，当前动作见[STATUS](../STATUS.md)。
 
 ## 范围和实现
 
