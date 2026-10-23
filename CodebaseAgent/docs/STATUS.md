@@ -8,8 +8,8 @@
 | --- | --- |
 | State | `empty-state copy cleanup delivered; spacing preparation` |
 | Active | 空态两行引导已清理、验证并安装；准备间距与视觉边界优化 |
-| Recommended action | 整理完整优化方案与代表性样例，供用户集中纠偏，再进入布局实现 |
-| Truth sources | [空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
+| Recommended action | 按准备方案制作代表性前后视觉样例，集中对齐密度与样式，再进入布局实现 |
+| Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 优化的具体视觉密度与样式尚待样例对齐；产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
@@ -19,6 +19,8 @@
 已按用户要求移除对话空态两行引导，清理渲染及三语资源并安装；验证与后续转型核对点见[清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)。产品后续转型方向尚未定义，本次不据此更改运行时Prompt、工具边界或整体产品定位。当前准备间距与视觉边界优化，先集中对齐方案，再分阶段实施；工作节奏沿用用户提供的偏好。标题与性能基准的体验边界仍见[独立交付证据](archive/2026-10-22-titles-and-tui-performance.md)，其他Deferred保持原范围。
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
+
+优化[准备方案](architecture/tui-spacing-plan.md)已完成：样例与集中对齐→主界面→弹窗及边界→集中收尾。当前仅获准备授权，尚未实施布局。默认主Agent统筹，subagent承担独立盘点和回归，阶段2与阶段4后轻量复核，按可交付增量提交推送；具体视觉样式先以样例集中对齐。
 
 ## Deferred
 
@@ -38,13 +40,13 @@
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 
-### Ratatui 文本与区域间距、视觉边界优化
+### Ratatui 文本与区域间距、视觉边界优化实施
 
 2026-10-23按用户要求从Codex实践目录引入[2026-10-21调研资料](archive/2026-10-21-tui-spacing-investigation.md)。问题是文本与区域的疏密关系难以自然调校，尤其纵向“不留空行太挤，留一行又太空”；覆盖消息、工具过程、状态、提示、输入与弹窗，输入框上下文案只是代表性例子。
 
 已确认约束：继续使用Ratatui、控制改动范围。推荐先以同一终端环境的代表性画面定位重复留白、对齐与装饰问题，明确父布局间隔和区域内部留白的责任，让测量、绘制、光标与命中共用几何；按需尝试背景、侧边标记或半块装饰。具体布局和值尚未通过视觉样例确定，不承诺普通文字任意半行或像素排版，不默认迁移框架、重写终端层或依赖特殊协议。
 
-启动条件：用户明确安排本间距与视觉边界专题；本次迁入与登记不启动实现，不重启独立interaction-redesign任务，也不启动超大历史性能优化或Subagent专用界面。实施前重新核对当前布局及国际化后的文案长度；验收需有真实终端前后对照的用户确认，并保持窄/低窗口、多行输入、提示显隐、阅读位置、光标与命中行为正确。
+用户已安排准备工作，方案与下一动作见Active；布局实施仍待代表性样例和完整方案集中对齐后启动。不重启独立interaction-redesign任务，也不启动超大历史性能优化或Subagent专用界面。实施前重新核对当前布局及国际化后的文案长度；验收需有真实终端前后对照的用户确认，并保持窄/低窗口、多行输入、提示显隐、阅读位置、光标与命中行为正确。
 
 ### Subagent 协作界面
 
