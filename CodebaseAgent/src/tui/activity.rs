@@ -356,38 +356,11 @@ impl ActivityGroup {
             .iter()
             .filter(|n| n.segment == entry && matches!(&n.content, ActivityNode::Tool(_)))
             .count();
-        let issues = self.nodes.iter().any(|n| n.segment == entry && matches!(&n.content,ActivityNode::Tool(t) if !matches!(t.status,ToolStatus::Queued|ToolStatus::Running|ToolStatus::Success)));
-        let checkpoint = self
-            .nodes
-            .iter()
-            .any(|n| n.segment == entry && matches!(&n.content, ActivityNode::Checkpoint(_)));
         let title = locale.format(&messages::activity_group_title(
             if self.expanded { "▾" } else { "▸" },
-            if checkpoint {
-                locale.format(&messages::activity_checkpoint_suffix())
-            } else {
-                String::new()
-            },
             count as u64,
-            if issues {
-                locale.format(&messages::activity_issues_suffix())
-            } else {
-                String::new()
-            },
-            if self.expanded && self.outcome == GroupOutcome::Running {
-                String::new()
-            } else {
-                format!(" · {label}")
-            },
         ));
-        let mut lines = rows(
-            entry,
-            0,
-            0,
-            &title,
-            width,
-            if issues { theme::WARNING } else { theme::MUTED },
-        );
+        let mut lines = rows(entry, 0, 0, &title, width, theme::MUTED);
         if !self.expanded {
             return lines;
         }
@@ -987,6 +960,42 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_title_is_neutral_and_contains_only_disclosure_and_count() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for outcome in [
+                GroupOutcome::Running,
+                GroupOutcome::Completed,
+                GroupOutcome::Failed,
+                GroupOutcome::Cancelled,
+                GroupOutcome::Interrupted,
+            ] {
+                for expanded in [false, true] {
+                    let mut group = ActivityGroup::new("fixture".into(), Some(1));
+                    group.add_tool(1).status = ToolStatus::Failure;
+                    group.finish(outcome, false);
+                    group.set_expanded(expanded);
+                    let lines =
+                        group.lines_localized(0, 100, &BTreeMap::new(), None, false, &locale);
+                    let arrow = if expanded { "▾" } else { "▸" };
+                    let label = match language {
+                        "zh-Hans" => "工作过程 · 1 次工具调用",
+                        "zh-Hant" => "工作過程 · 1 次工具呼叫",
+                        _ => "Work · 1 tool call",
+                    };
+                    assert_eq!(lines[0].text, format!("{arrow} {label}"));
+                    assert!(
+                        lines[0]
+                            .spans
+                            .iter()
+                            .all(|span| span.style.fg == Some(theme::MUTED))
+                    );
+                }
+            }
+        }
+    }
     use unicode_width::UnicodeWidthStr;
     #[test]
     fn expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets() {
@@ -1078,10 +1087,9 @@ mod tests {
             }
         }
         group.set_expanded(false);
-        assert!(
-            group.lines(1, 80, &tools, Some(&activity), false)[0]
-                .text
-                .contains("正在思考中")
+        assert_eq!(
+            group.lines(1, 80, &tools, Some(&activity), false)[0].text,
+            "▸ 工作过程 · 1 次工具调用"
         );
         group.set_expanded(true);
         group.add_tool(1).status = ToolStatus::Failure;

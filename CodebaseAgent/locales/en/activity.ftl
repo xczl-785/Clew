@@ -60,11 +60,7 @@ activity-group-title =
     { $arrow } Work · { $count ->
         [one] { $count } tool call
        *[other] { $count } tool calls
-    }{ $status }{ $issues }{ $checkpoint }
-
-activity-issues-suffix = { " " }· has tool issues
-
-activity-checkpoint-suffix = { " " }· has context boundary
+    }
 
 activity-unconfirmed = { "  " }Unconfirmed process content
 

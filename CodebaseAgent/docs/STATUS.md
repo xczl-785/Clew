@@ -7,14 +7,16 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `conversation presentation delivered; terminal feedback pending` |
-| Active | 消息身份、正文对齐、耗时附注及工具详情缩进已实现；258项TUI回归通过，本机已安装 |
+| Active | 消息身份、正文对齐、耗时附注及工具详情缩进已实现；259项TUI回归通过，本机已安装 |
 | Recommended action | 查看[设计与真实TUI对照](assets/conversation-design/comparison.html)，集中体验长用户消息、工具展开/失败与窄屏阅读 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
-用户授权实现并要求并排比较；消息呈现方案已落地，正常问答去独立角色标题，状态语义保留，用户背景/正文列/耗时统一，工具仅调整续行与详情缩进并保留完整信息。258项TUI回归通过、显式真实渲染导出完成，本机已构建安装。对比页包含用户补充的超长消息参考，来源、已知HTML差异与复现见[说明](assets/conversation-design/README.md)。技术交付不代替真实终端观感确认。
+用户截图反馈：工作过程组标题已统一为中性“工作过程 · x 次工具调用”，展开/折叠均不再带结局、异常或上下文后缀；工具节点状态与详情保留。工具状态圆点或形状的整套方案仍待分析，本次未更换符号。
+
+用户授权实现并要求并排比较；消息呈现方案已落地，正常问答去独立角色标题，状态语义保留，用户背景/正文列/耗时统一，工具仅调整续行与详情缩进并保留完整信息。259项TUI回归通过、显式真实渲染导出完成，本机已构建安装。对比页包含用户补充的超长消息参考，来源、已知HTML差异与复现见[说明](assets/conversation-design/README.md)。技术交付不代替真实终端观感确认。
 
 实施依据为[消息呈现方案](architecture/conversation-presentation-plan.md)。视觉差异明显，但主布局与运行机制沿用；原角色标题承载的非正常交付状态保留，装饰宽度参与Markdown换行。
 

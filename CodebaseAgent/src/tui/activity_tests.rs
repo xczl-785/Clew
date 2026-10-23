@@ -435,7 +435,8 @@ async fn real_tool_events_update_one_group_and_successful_finish_closes_it() {
         .map(|l| l.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(lines.contains("含异常调用"));
+    assert!(lines.contains("工作过程 · 2 次工具调用"));
+    assert!(!lines.contains("含异常调用"));
     assert!(lines.contains("final answer"));
     assert!(!lines.contains("正在思考"));
     assert!(!lines.contains("missing"));

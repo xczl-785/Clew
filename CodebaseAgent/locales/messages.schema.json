@@ -331,21 +331,8 @@
   "activity-group-title": {
     "args": {
       "arrow": "text",
-      "count": "number",
-      "status": "text",
-      "issues": "text",
-      "checkpoint": "text"
+      "count": "number"
     },
-    "context": "Conversation activity; preserve lifecycle meaning and source content",
-    "max_columns": null
-  },
-  "activity-issues-suffix": {
-    "args": {},
-    "context": "Conversation activity; preserve lifecycle meaning and source content",
-    "max_columns": null
-  },
-  "activity-checkpoint-suffix": {
-    "args": {},
     "context": "Conversation activity; preserve lifecycle meaning and source content",
     "max_columns": null
   },

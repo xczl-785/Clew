@@ -56,11 +56,7 @@ activity-retry-detail = { $phase } · 第{ $attempt }次 · 等待{ $delay }ms
 
 activity-tools-detail = 工具執行中 { $count }
 
-activity-group-title = { $arrow } 工作過程 · { $count } 次工具呼叫{ $status }{ $issues }{ $checkpoint }
-
-activity-issues-suffix = { " " }· 含異常呼叫
-
-activity-checkpoint-suffix = { " " }· 含上下文邊界
+activity-group-title = { $arrow } 工作過程 · { $count } 次工具呼叫
 
 activity-unconfirmed = { "  " }未確認的過程內容
 

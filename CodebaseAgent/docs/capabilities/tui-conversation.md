@@ -9,7 +9,7 @@
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/F7/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
-- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息呈现调整通过258项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
+- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息呈现调整通过259项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
@@ -68,7 +68,7 @@ Conversation 默认定位末尾；滚动条支持点击轨道和拖动滑块，�
 
 #### 正文与终端呈现
 
-正常问答使用首行身份标记与统一正文列，用户消息使用整行淡背景，耗时贴近回答；非正常交付状态继续明确显示。工具摘要续行与详情采用两列组内缩进，执行信息与展开行为保留。具体规则归[界面契约](../contracts/INTERFACE_CONTRACT.md#visual-grouping)，验证见[消息呈现证据](evidence/tui-conversation.md#消息呈现)。
+正常问答使用首行身份标记与统一正文列，用户消息使用整行淡背景，耗时贴近回答；非正常交付状态继续明确显示。工作过程组标题固定为中性的名称与调用数量，不显示结局后缀；工具摘要续行与详情采用两列组内缩进，节点执行信息与展开行为保留。具体规则归[界面契约](../contracts/INTERFACE_CONTRACT.md#visual-grouping)，验证见[消息呈现证据](evidence/tui-conversation.md#消息呈现)。
 
 语言弹窗按选项与错误测量高度，通常无错误为11行；元信息与选项、选项与操作之间各留一行，左右各留两列。极窄或低窗口先缩减装饰，保留可辨识选项、可滚动错误和退出提示，绘制与命中共用区域。普通设置页及其他弹窗沿用原布局；多行输入、待发与底部帮助不变。见[第二轮视觉证据](evidence/tui-conversation.md#第二轮视觉调整)。
 
