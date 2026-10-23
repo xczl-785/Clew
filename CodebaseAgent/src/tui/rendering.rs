@@ -1064,6 +1064,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         let previous = std::mem::take(&mut cache.messages);
         let width_changed = cache.width != content_width;
         cache.lines.clear();
+        let mut separator = None;
         for (index, message) in state.conversation.messages.iter().enumerate() {
             let lines = if !width_changed {
                 previous
@@ -1095,13 +1096,14 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 ),
                 None => message_lines_localized(message, content_width, &state.locale),
             });
-            cache.lines.extend(lines.iter().cloned());
-            cache.messages.push(CachedMessageLayout {
-                id: message.id,
-                revision: message.revision,
-                lines,
-            });
-            if index + 1 < state.conversation.len() {
+            // Logical entries can render no rows (for example a completed empty
+            // activity). Only separate visible blocks, retaining the preceding
+            // visible block's anchor and never appending a trailing separator.
+            if !lines.is_empty() {
+                if let Some(previous) = separator.take() {
+                    cache.lines.push(previous);
+                }
+                cache.lines.extend(lines.iter().cloned());
                 let position = if message.activity.is_some() {
                     // Keep the separator after the group's last node in anchor order.
                     let last = cache.lines.last().expect("activity has a summary").position;
@@ -1119,7 +1121,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                         byte: message.source.len() + 1,
                     }
                 };
-                cache.lines.push(ConversationLine {
+                separator = Some(ConversationLine {
                     decoration: MessageDecoration::default(),
                     is_header: false,
                     text: String::new(),
@@ -1128,6 +1130,11 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                     presentation: MessagePresentation::Plain,
                 });
             }
+            cache.messages.push(CachedMessageLayout {
+                id: message.id,
+                revision: message.revision,
+                lines,
+            });
         }
         cache.width = content_width;
     }

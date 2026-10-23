@@ -32,7 +32,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 mod cursor_backend;
 #[cfg(test)]
-mod presentation_diagnostic_tests;
+mod presentation_regression_tests;
 use cursor_backend::CursorBackend;
 
 mod theme {
@@ -763,23 +763,11 @@ fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
 type TuiTerminal = Terminal<CursorBackend<CrosstermBackend<io::Stdout>>>;
 
 fn draw_terminal(terminal: &mut TuiTerminal, state: &mut TuiState) -> Result<(), String> {
-    // Hide throughout the diff; the backend defers Show until MoveTo succeeds.
-    terminal.hide_cursor().map_err(|error| {
+    cursor_backend::draw_synchronized(terminal, |frame| draw(frame, state)).map_err(|error| {
         state
             .locale
-            .format(&messages::terminal_hide(error.to_string()))
-    })?;
-    terminal.backend_mut().begin_draw();
-    let result = terminal
-        .draw(|frame| draw(frame, state))
-        .map(|_| ())
-        .map_err(|error| {
-            state
-                .locale
-                .format(&messages::terminal_draw(error.to_string()))
-        });
-    terminal.backend_mut().end_draw();
-    result
+            .format(&messages::terminal_draw(error.to_string()))
+    })
 }
 
 fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
@@ -828,7 +816,13 @@ fn restore_terminal<T>(
     locale: &LocaleSnapshot,
 ) -> Result<T, String> {
     // Cleanup also runs during unwinding, possibly before draw_terminal resets its scope.
+    // Hide before releasing a possibly interrupted synchronized frame.
+    let _ = terminal.hide_cursor();
     terminal.backend_mut().end_draw();
+    let _ = execute!(
+        terminal.backend_mut(),
+        crossterm::terminal::EndSynchronizedUpdate
+    );
     let _ = execute!(
         terminal.backend_mut(),
         DisableBracketedPaste,

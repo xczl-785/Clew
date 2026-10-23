@@ -9,7 +9,7 @@
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/F7/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
-- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息呈现及用户背景留白通过262项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
+- **verification**: 原 M0.5、后续合并重提与结构治理的证据分阶段保留；消息留白与光标修复通过267项TUI回归，真实渲染与设计并排展示；当前体验验收与执行范围见 [STATUS](../STATUS.md) 和文末验证边界。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
@@ -43,6 +43,8 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 一个打开的 TUI 会话持有一个 Agent Session；托管外壳可在空闲时切换会话。同一 Session 不并发启动多个 Turn；运行中输入由 Queue/Steer 交付策略处理，见下文对应能力。Session 未因持久化失败停止时可继续提问。
 
 对话区显示问题、回答和稳定错误；内容按终端单元格宽度换行，超过可视区域时显示垂直滚动条，并把滚动位置约束在有效范围内。
+
+消息间隔按实际可见块生成，空的结束过程不额外占行。原生光标显隐随编辑状态变化，连续刷新不重复切换；同步输出帧包含字符绘制与最终光标定位。实现、回归及旧终端兼容边界见[真实终端反馈诊断](evidence/tui-conversation.md#真实终端反馈诊断)。
 
 Conversation 是默认阅读视口：输入区保持焦点时，即使 Turn 正在运行，也无需切换焦点即可按实际视口高度翻页；首尾跳转全局可用。底部状态随新增内容跟随，向上阅读后保持位置。鼠标滚轮按指针所在区域滚动 Conversation、选择 Timeline 事件或滚动 Local detail。`Tab` 只在输入与 Timeline 事件选择之间切换。
 

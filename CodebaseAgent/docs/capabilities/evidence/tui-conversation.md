@@ -48,12 +48,16 @@
 
 ## 真实终端反馈诊断
 
-本轮仅定位消息间距和光标快闪，不修改这两项生产行为。复现入口为`src/tui/presentation_diagnostic_tests.rs`，两个探针默认忽略，避免将问题现状固定为正确行为；执行`cargo test --bin codebase-agent presentation_diagnostic_tests -- --ignored --nocapture`，两项通过。探针使用本地假模型，无网络请求。
+前序诊断（`ac1605d`）复现了两个问题：无工具结束组自身0行却额外插入一行分隔；20个无内容变化的绘制帧仍发出20次Hide/Show。用户随后授权修复，间距探针转为`src/tui/presentation_regression_tests.rs`中的常规回归，使用本地假模型，无网络请求；旧光标重放探针退役，由真实Crossterm输出回归接替。
 
-- **额外空行已复现**：`diagnostic_completed_empty_group_spacing`走`begin_turn → Agent.run_turn → finish_turn`，无工具结束组自身渲染为0行；`update_conversation_viewport`仍按entry添加分隔，所以用户消息之后出现两行未着色分隔，而直接构造用户/助手消息只有一行。本轮新增的背景内边距另计，不是此问题来源。空组的分隔还借用了前一行的entry锚点。推荐后续仅在实际可见内容块之间生成分隔，保留工作过程事实及节点顺序。
-- **重复光标显隐命令已复现**：`diagnostic_repeated_draw_cursor_commands`通过现有`CursorBackend`模拟`draw_terminal`的绘制顺序，20帧固定编辑位置、0个变化字符格，仍计数20次Hide、20次Show、20次Move。运行循环在活动动画可见时使用50ms tick，事件到达也触发绘制；空闲轮询为750ms，不能概括成所有时刻固定20Hz。当前包装只保证Move成功后Show，不合并每帧显隐。
+- **消息间隔修复**：`update_conversation_viewport`只在下一可见块出现时插入上一可见块的分隔。`completed_empty_group_does_not_add_message_spacing`走`begin_turn → Agent.run_turn → finish_turn`，与直接消息对照均只有一行未着色分隔。`invisible_entries_do_not_create_leading_trailing_or_duplicate_separators`覆盖首尾、连续空组、缓存命中及重排，空条目保留缓存槽位与事实身份，不占显示行，分隔归实际前一可见块。
+- **光标修复**：同步输出事务包含差异绘制及最终光标定位；`CursorBackend`按实际可见性变化发送Hide/Show，连续编辑帧复用可见状态。活动动画仍为50ms，空闲配置轮询仍为750ms，不用降低刷新频率掩盖问题。显示请求仍延后至定位成功，无编辑器或绘制失败时隐藏，清理结束同步输出并恢复终端。
 
-光标探针证明应用层反复控制显隐，尚不等于对宿主终端可见闪烁频率的录像测量。它是截图所述快闪的高可信原因；后续应处理绘制事务与光标显隐的协调，并保留原有防止光标出现在最后重绘字符处的保障，不宜只延长动画tick或改变系统闪烁设置。真实终端需在运行、空闲、编辑和弹窗切换下复验。
+`cursor_backend::tests::changing_frames_are_synchronized_without_repeated_visibility_commands`记录真实Crossterm输出：20个内容持续变化的帧，Begin/End各20次、Hide为0、Show仅首次1次；无编辑器的连续帧仅隐藏一次，返回编辑时先定位再显示。故障注入验证同步事务开始、绘制和结束写入失败的清理与错误传播；既有定位、放弃帧和退出恢复测试保留。
+
+自动化覆盖应用层命令与状态，不等于对宿主终端可见闪烁频率的录像测量。支持同步输出的终端按完整帧呈现；忽略该协议的旧终端不再收到每帧Hide/Show，但仍可能展示差异绘制的中间光标位置。真实终端需在运行、空闲、编辑和弹窗切换下复验。
+
+修复验证：267项TUI测试通过、7项默认忽略；显式真实渲染导出1项通过，20组对照产物重新生成。历史诊断保存在`ac1605d`，不再把已退役绘制路径作为当前测试入口。
 
 ## 第二轮视觉调整
 
