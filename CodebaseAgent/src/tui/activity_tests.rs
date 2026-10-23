@@ -12,6 +12,102 @@ fn render(state: &mut TuiState, width: u16, height: u16) {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw(frame, state)).unwrap();
 }
+
+#[test]
+fn code_block_closing_row_shares_background_without_leaking_into_following_text() {
+    let commands = [
+        "harness2-judge --bench lab --substrate cx --k 1 --mode parallel",
+        "harness2-report --bench lab --substrate cx --k 1 --mode parallel",
+    ];
+    let body = format!(
+        "Before\n\n```bash\n{}\n{}\n```\n\nAfter",
+        commands[0], commands[1]
+    );
+    for width in [100, 40] {
+        let mut state = state();
+        state.observation_mode = ObservationMode::Hidden;
+        state.conversation.push_message(
+            MessagePresentation::Agent,
+            "Agent",
+            &body,
+            DeliveryState::Delivered,
+        );
+        let original = state.conversation.messages[0].source.clone();
+        let body_start = state.conversation.messages[0].body_start;
+        let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+        let area = state.regions.conversation_content();
+        let lines = &state.conversation_layout.lines;
+        let start = lines
+            .iter()
+            .position(|line| line.text.starts_with("┌ bash"))
+            .unwrap();
+        let end = lines
+            .iter()
+            .position(|line| line.text.trim_end() == "└")
+            .unwrap();
+        let after = lines.iter().position(|line| line.text == "After").unwrap();
+        let buffer = terminal.backend().buffer();
+        let border_x = area.x + 2;
+        for row in start..=end {
+            let y = area.y + row as u16;
+            assert_eq!(lines[row].decoration.inset, 2);
+            assert_eq!(
+                buffer[(border_x, y)].symbol(),
+                if row == start {
+                    "┌"
+                } else if row == end {
+                    "└"
+                } else {
+                    "│"
+                }
+            );
+            for x in border_x..area.right() {
+                assert_eq!(
+                    buffer[(x, y)].bg,
+                    theme::COMPOSER,
+                    "{width} cols, cell {x},{y}"
+                );
+            }
+            assert_ne!(buffer[(border_x - 1, y)].bg, theme::COMPOSER);
+        }
+        assert_eq!(buffer[(border_x + 2, area.y + start as u16)].symbol(), "b");
+        for command in commands {
+            let source_byte = original.find(command).unwrap();
+            let row = lines
+                .iter()
+                .position(|line| line.position.byte == source_byte)
+                .unwrap();
+            assert_eq!(buffer[(border_x + 2, area.y + row as u16)].symbol(), "h");
+            let rendered = lines[row..end]
+                .iter()
+                .take_while(|line| line.position.byte < source_byte + command.len())
+                .map(|line| line.text.strip_prefix("│ ").unwrap().trim_end())
+                .collect::<String>();
+            assert_eq!(rendered, command);
+        }
+        for row in end + 1..=after {
+            for x in area.x..area.right() {
+                assert_ne!(buffer[(x, area.y + row as u16)].bg, theme::COMPOSER);
+            }
+        }
+        assert!(
+            lines
+                .windows(2)
+                .all(|pair| pair[0].position <= pair[1].position)
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| original.is_char_boundary(line.position.byte))
+        );
+        assert_eq!(
+            lines[after].position.byte,
+            body_start + body.find("After").unwrap()
+        );
+        assert_eq!(state.conversation.messages[0].source, original);
+    }
+}
 fn tools(state: &mut TuiState) -> usize {
     state.begin_turn("question".into());
     let id = state.active_group.unwrap();

@@ -499,12 +499,13 @@ pub(super) fn render(source: &str, width: u16) -> Vec<MarkdownLine> {
                 if let Some((start, language)) = code_block.take() {
                     highlight_code(&mut builder.lines[start..], &language);
                 }
-                builder.fill = None;
                 code = false;
                 styles.pop();
                 update_prefix(&mut builder, quote_depth, &item_prefix, code);
                 builder.text("└", muted, range.end, false);
                 builder.boundary(range.end);
+                // The closing border belongs to the same filled code block.
+                builder.fill = None;
                 builder.blank(range.end);
             }
             Event::Start(Tag::Strong) => styles.push(

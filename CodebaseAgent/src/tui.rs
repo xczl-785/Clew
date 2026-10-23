@@ -520,12 +520,17 @@ where
         refresh_sessions(&mut state, managed);
     }
 
+    let mut redraw = true;
     loop {
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, managed);
+            redraw = true;
         }
-        update_search_cursor(terminal, &state, search_cursor);
-        draw_terminal(terminal, &mut state)?;
+        if redraw {
+            update_search_cursor(terminal, &state, search_cursor);
+            draw_terminal(terminal, &mut state)?;
+            redraw = false;
+        }
         let queued_start = state.next_queued_start();
         let action = if let Some(input) = &queued_start {
             UiAction::Submit(input.content().to_owned())
@@ -534,12 +539,13 @@ where
         } else {
             tokio::select! {
                 event = input.events.next() => {
+                    redraw = true;
                     let event = event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
                     let action = state.handle_event_with_preferences(event, preferences);
                     input.acknowledge(state.app_settings.is_none());
                     action
                 }
-                _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); UiAction::Continue }
+                _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
         let action = language_action(action, &mut state, language.as_ref());
@@ -582,7 +588,11 @@ where
                 {
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
-                    if let Err(error) = controller.can_submit() {
+                    let admission = controller.can_submit();
+                    drop(controller);
+                    refresh_configuration(&mut state, managed, false);
+                    redraw = true;
+                    if let Err(error) = admission {
                         if state.delivery.pending_inputs.starting() {
                             state.fail_start_submission(&error);
                         } else if let Some(input) = queued_start {
@@ -632,21 +642,31 @@ where
                             .await
                     }
                 });
+                redraw = true;
                 loop {
                     // Bound each ready batch so input and completion remain eligible
                     // in the select below; every observation still reaches the timeline.
-                    drain_ready_observations(&mut state, observations, 128);
+                    redraw |= drain_ready_observations(&mut state, observations, 128) > 0;
+                    redraw |= cancellation.is_cancelled() && !state.activity.cancellation_requested;
                     state.observe_cancellation(&cancellation);
-                    draw_terminal(terminal, &mut state)?;
+                    // The first running frame and subsequent visible changes share
+                    // one request; background polling alone must not reset the cursor.
+                    if redraw {
+                        update_search_cursor(terminal, &state, search_cursor);
+                        draw_terminal(terminal, &mut state)?;
+                        redraw = false;
+                    }
                     tokio::select! {
-                        _ = activity_tick.tick(), if state.activity_animation_visible() => {}
-                        _ = configuration_tick.tick() => { refresh_configuration(&mut state, managed, true); }
+                        _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; }
+                        _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
                                 state.observe(observation);
+                                redraw = true;
                             }
                         }
                         event = input.events.next() => {
+                            redraw = true;
                             let event = event
                                 .ok_or_else(|| state.locale.format(&messages::terminal_closed()))?
                                 .map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?;
@@ -697,6 +717,7 @@ where
                             }
                             state.finish_turn(result);
                             refresh_configuration(&mut state, managed, false);
+                            redraw = true;
                             break;
                         }
                     }
@@ -870,16 +891,21 @@ async fn run_blank_loop(
     if state.sessions.is_some() {
         refresh_sessions(&mut state, Some(managed));
     }
+    let mut redraw = true;
     loop {
         if titles.poll() && state.sessions.is_some() {
             refresh_sessions(&mut state, Some(managed));
+            redraw = true;
         }
-        update_search_cursor(terminal, &state, search_cursor);
-        draw_terminal(terminal, &mut state)?;
+        if redraw {
+            update_search_cursor(terminal, &state, search_cursor);
+            draw_terminal(terminal, &mut state)?;
+        }
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
-            _ = configuration_tick.tick() => { refresh_configuration(&mut state, Some(managed), true); continue; }
+            _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
+        redraw = true;
         let action = state.handle_event_with_preferences(event, preferences);
         let action = language_action(action, &mut state, language.as_ref());
         match action {
@@ -893,7 +919,10 @@ async fn run_blank_loop(
                 if let Some(controller) = managed.model_management.as_ref() {
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
-                    if let Err(error) = controller.can_submit() {
+                    let admission = controller.can_submit();
+                    drop(controller);
+                    refresh_configuration(&mut state, Some(managed), false);
+                    if let Err(error) = admission {
                         state.input = question.into();
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
@@ -959,13 +988,17 @@ fn open_management(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     }
 }
 
-fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContext>, poll: bool) {
+fn refresh_configuration(
+    state: &mut TuiState,
+    managed: Option<&ManagedTuiContext>,
+    poll: bool,
+) -> bool {
     let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
-        return;
+        return false;
     };
     let mut controller = controller.lock().unwrap();
-    if poll {
-        controller.poll();
+    if poll && !controller.poll() {
+        return false;
     }
     let view = controller.view();
     state.model_identity = view
@@ -982,6 +1015,7 @@ fn refresh_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContex
     if let Some(overlay) = state.management.as_mut() {
         overlay.refresh(view);
     }
+    true
 }
 
 fn execute_management(

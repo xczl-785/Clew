@@ -2,6 +2,55 @@
 use super::*;
 use ratatui::backend::TestBackend;
 
+#[test]
+fn configuration_poll_requests_redraw_only_on_a_change() {
+    let root = std::env::temp_dir().join(crate::new_runtime_id("redraw-poll"));
+    std::fs::create_dir_all(root.join("repository")).unwrap();
+    let path = root.join("config.json");
+    let contents = include_str!("../../config.example.json");
+    std::fs::write(&path, contents).unwrap();
+    let store = crate::config_store::ConfigStore::new(&path, None).unwrap();
+    let snapshot = store.load().unwrap();
+    let repository = codebase_agent::RepositoryBinding::new(root.join("repository")).unwrap();
+    let managed = ManagedTuiContext {
+        catalog: ConversationCatalog::at(root.join("data"), repository).unwrap(),
+        current_path: None,
+        model_management: Some(Arc::new(Mutex::new(
+            crate::model_management::ModelManagement::new(store, snapshot),
+        ))),
+    };
+    let mut state = TuiState::new(tests::metadata());
+    assert!(refresh_configuration(&mut state, Some(&managed), false));
+    for _ in 0..4 {
+        assert!(!refresh_configuration(&mut state, Some(&managed), true));
+    }
+    std::fs::write(&path, "invalid configuration").unwrap();
+    assert!(refresh_configuration(&mut state, Some(&managed), true));
+    assert!(!refresh_configuration(&mut state, Some(&managed), true));
+    std::fs::write(&path, contents).unwrap();
+    assert!(refresh_configuration(&mut state, Some(&managed), true));
+    assert!(!refresh_configuration(&mut state, Some(&managed), true));
+    // Submission admission can consume the poll result before the timed path.
+    // Its explicit refresh must still publish the new configuration to the UI.
+    let healthy = state.configuration_details.clone();
+    std::fs::write(&path, "invalid configuration").unwrap();
+    assert!(
+        managed
+            .model_management
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .poll()
+    );
+    assert!(refresh_configuration(&mut state, Some(&managed), false));
+    assert_ne!(state.configuration_details, healthy);
+    assert!(!refresh_configuration(&mut state, Some(&managed), true));
+    assert!(!refresh_configuration(&mut state, None, true));
+    drop(managed);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn completed_empty_group_does_not_add_message_spacing() {
     struct Answer;
