@@ -11,7 +11,7 @@
 
 ## 验证与样例
 
-修改前[基线](../assets/tui-spacing/index.html)及已确认[设计对照](../assets/tui-spacing/comparison.html)保留。修改后生产渲染另行导出，不覆盖原证据。样例使用离线fixture，不调用真实模型、不读取用户配置或会话；浏览器字体映射不代替真实终端体验。
+修改前[基线](../assets/tui-spacing/index.html)及已确认[设计对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/comparison.html)保留。修改后生产渲染另行导出，不覆盖原证据。样例使用离线fixture，不调用真实模型、不读取用户配置或会话；浏览器字体映射不代替真实终端体验。
 
 2026-10-23 Windows验证：
 

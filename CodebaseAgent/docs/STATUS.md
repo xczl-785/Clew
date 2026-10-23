@@ -6,15 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `second visual adjustment delivered; terminal feedback pending` |
-| Active | 已确认的消息间隔、过程缩进及语言弹窗布局已实现；253项TUI回归和8组设计核对通过，本机已安装 |
-| Recommended action | 在实际终端体验已交付样式，集中处理本轮相关反馈；不自动扩展到其他弹窗改造 |
+| State | `conversation presentation proposal ready; visual feedback pending` |
+| Active | 已交付间距调整；根据用户截图准备消息身份、正文对齐与耗时层级的新 HTML 对照，尚未修改生产显示 |
+| Recommended action | 查看[对话设计稿](assets/conversation-design/index.html)，集中确认四场景与宽窄视图的视觉方向 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
 ## Active
 
-用户确认[第二轮对照](assets/tui-spacing/round-two/index.html)并要求实施。消息标题间隔、过程状态缩进与语言弹窗布局现已交付；253项TUI回归通过，14组[真实实现画面](assets/tui-spacing/round-two/implemented/index.html)已导出，8组设计场景核对通过。集中复核发现的极窄窗口选项不可辨识问题已修正，本机已安装，详见[交付记录](archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待集中反馈，其他弹窗与产品转型未扩展。
+用户要求清理旧展示稿并用 HTML 展示新建议，现见[设计稿与说明](assets/conversation-design/README.md)。推荐取消独占角色标题、使用轻量身份标记、统一正文起始列并将耗时贴近回答。旧两轮展示页及专用示意 SVG 已退役，历史链接固定到 Git 版本，真实渲染样例与复现脚本保留。此轮只交付设计稿，不代表新样式已获确认或已实现。
+
+用户确认[第二轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)并要求实施。消息标题间隔、过程状态缩进与语言弹窗布局现已交付；253项TUI回归通过，14组[真实实现画面](assets/tui-spacing/round-two/implemented/index.html)已导出，8组设计场景核对通过。集中复核发现的极窄窗口选项不可辨识问题已修正，本机已安装，详见[交付记录](archive/2026-10-23-tui-visual-delivery.md)。真实终端观感待集中反馈，其他弹窗与产品转型未扩展。
 
 2026-10-23用户明确确认“国际化做完了”，本专题关闭；技术证据与平台限制见[交付记录](archive/2026-10-23-internationalization-delivery.md)。该确认不扩展为未测试平台或所有机制均已复述验证。
 
@@ -22,7 +24,7 @@
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
-用户查看[首轮对照](assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。用户随后反馈“通过了”；其他消息内部与弹窗新样式未实施，不推定尚未展示的视觉方案已获接受。
+用户查看[首轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。用户随后反馈“通过了”；其他消息内部与弹窗新样式未实施，不推定尚未展示的视觉方案已获接受。
 
 用户在架构盘点后要求开始，主布局、输入及对话内容几何两块已实施，集中复核无阻塞项；250项TUI测试通过，另显式运行11组样例导出，与修改前当前版本逐格一致，本机程序已更新。详见[结构交付证据](archive/2026-10-23-tui-geometry-delivery.md)与[界面能力](capabilities/tui-conversation.md)。弹窗共享壳与页面内容边界已明确，暂不全面迁移；本轮没有调整视觉数值。后续按[方案](architecture/tui-spacing-plan.md)集中比较样例，不将结构完成视为整个视觉优化已验收。
 

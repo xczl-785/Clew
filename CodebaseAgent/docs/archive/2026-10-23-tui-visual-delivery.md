@@ -1,6 +1,6 @@
 # 第二轮视觉调整交付
 
-用户批准`637770c`中的[8组对照](../assets/tui-spacing/round-two/index.html)后实施。修改范围是消息角色到正文的合成间隔、展开过程组尾状态缩进、语言弹窗内部布局；未改多行输入、待发、底部帮助或其他管理弹窗。
+用户批准`637770c`中的[8组对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)后实施。修改范围是消息角色到正文的合成间隔、展开过程组尾状态缩进、语言弹窗内部布局；未改多行输入、待发、底部帮助或其他管理弹窗。
 
 ## 行为与边界
 

@@ -1,6 +1,8 @@
 # TUI 间距基线样例
 
-入口：[推荐前后对照](comparison.html) · [完整现状索引](index.html)。11 组基线 SVG 与同名 JSON 由当前生产 `draw` 函数绘制到 Ratatui `TestBackend`，不连接真实模型、不读取用户配置或真实会话。导出代码位于 `src/tui/activity_tests.rs::export_tui_spacing_baseline`。
+维护说明：旧对照 HTML 与专用示意 SVG 已按用户要求清理，当前视觉讨论入口为[对话设计稿](../conversation-design/index.html)。下文保留历史阶段记录；旧展示链接指向 Git 历史。真实基线、实现证据及脚本继续保留，运行旧生成脚本会重新生成已退役展示文件，不作为日常更新入口。
+
+入口：[推荐前后对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/comparison.html) · [完整现状索引](index.html)。11 组基线 SVG 与同名 JSON 由当前生产 `draw` 函数绘制到 Ratatui `TestBackend`，不连接真实模型、不读取用户配置或真实会话。导出代码位于 `src/tui/activity_tests.rs::export_tui_spacing_baseline`。
 
 首轮已实现，最新生产渲染见[实现样例](implemented/index.html)。本目录根层JSON/SVG保留修改前基线，不覆盖为新画面。导出新版本时设置`CBA_TUI_SPACING_OUTPUT=docs/assets/tui-spacing/implemented`；`help_rows`记录实际帮助区高度。
 

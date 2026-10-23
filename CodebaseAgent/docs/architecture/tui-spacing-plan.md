@@ -70,12 +70,14 @@
 
 ## 轻量场景审查
 
-结构整理后的[第二轮对照](../assets/tui-spacing/round-two/index.html)集中比较角色到正文间隔、过程状态缩进及语言弹窗内部布局，同时保留多行输入边界样例。用户已确认并交付实现，见[交付证据](../archive/2026-10-23-tui-visual-delivery.md)；设计示意仍保留原时点，真实画面与来源见[制作说明](../assets/tui-spacing/round-two/README.md)。
+2026-10-23 后续消息呈现建议已制作成[HTML 对照](../assets/conversation-design/index.html)，范围与限制见[说明](../assets/conversation-design/README.md)。目标是降低短消息的角色标题开销、统一用户与助手正文对齐、让耗时明确归属回答，并保留必要过程信息。此项处于视觉确认阶段，未更改生产行为。旧两轮展示稿已清理，以下历史链接固定到 Git 版本，真实实现证据仍保留。
+
+结构整理后的[第二轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)集中比较角色到正文间隔、过程状态缩进及语言弹窗内部布局，同时保留多行输入边界样例。用户已确认并交付实现，见[交付证据](../archive/2026-10-23-tui-visual-delivery.md)；设计示意仍保留原时点，真实画面与来源见[制作说明](../assets/tui-spacing/round-two/README.md)。
 
 - 正常：同组内容清楚紧凑，独立组容易辨认；用户可以继续输入、查看过程和阅读回答。
 - 失败：错误或拒绝反馈出现时不被装饰压缩隐藏，消失后不留无意义空白。
 - 边界：窄/低窗口、三语长短差异、输入多行和缩放不得造成光标错位、点击误投或阅读位置跳失。
 
-用户已确认[首轮对照](../assets/tui-spacing/comparison.html)，[11组修改前样例](../assets/tui-spacing/index.html)保留为基线。本轮落实底部间距，其他区域仍按实际问题推进，不从本次确认推导未经展示的新样式。不得只凭“更紧凑”统一所有区域padding，也不把字符网格硬限制解释为已被装饰解决。
+用户已确认[首轮对照](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/comparison.html)，[11组修改前样例](../assets/tui-spacing/index.html)保留为基线。本轮落实底部间距，其他区域仍按实际问题推进，不从本次确认推导未经展示的新样式。不得只凭“更紧凑”统一所有区域padding，也不把字符网格硬限制解释为已被装饰解决。
 
 首轮已确认行为：仅在输入底边为空白时，合并输入底部与帮助顶部的重复空白，给正文增加一行；输入内部上下留白不变。若输入底边显示行数，保留帮助顶部间隔，避免信息挤在一起。低于16行窗口、消息内部和弹窗保持现状。行数提示是否占用底边以实际几何、当前可见范围及语言宽度为准，不仅判断输入是否超过五行。

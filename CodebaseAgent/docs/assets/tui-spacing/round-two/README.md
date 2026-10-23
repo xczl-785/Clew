@@ -1,6 +1,8 @@
 # 第二轮视觉对照
 
-打开[index.html](index.html)查看8组已确认的设计对照。左侧是修改前真实字符缓冲，右侧为设计示意；交付后真实渲染在[implemented](implemented/index.html)。
+维护说明：本轮展示 HTML 与顶层专用示意 SVG 已退役；真实 `current/`、`implemented/` 样例和复现脚本保留。当前讨论见[对话设计稿](../../conversation-design/index.html)。下文为历史阶段记录，展示链接指向 Git 历史；旧脚本会重建已退役展示文件，仅用于历史复现。
+
+打开[index.html](https://github.com/xczl-785/AgentLab/blob/56e7d5d/CodebaseAgent/docs/assets/tui-spacing/round-two/index.html)查看8组已确认的设计对照。左侧是修改前真实字符缓冲，右侧为设计示意；交付后真实渲染在[implemented](implemented/index.html)。
 
 生产渲染基于`e8913af`；本轮只为已有显式忽略的样例导出测试增加窄屏过程、窄屏语言弹窗和宽屏多行输入三种fixture。14组原始JSON/SVG在`current/`，没有使用真实模型、会话或凭据。正文有意使用中英混排。
 
