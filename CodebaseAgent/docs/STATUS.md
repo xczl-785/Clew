@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `composer spacing delivered; experience pending` |
-| Active | 已批准的底部重复留白合并已实现、验证并安装；等待实际终端体验反馈 |
-| Recommended action | 试用普通输入、错误及多行输入的底部间距；按反馈校正，再选择有明确问题的其他区域 |
+| State | `spacing architecture mapped; structural consolidation next` |
+| Active | 底部间距与空态清理已获用户反馈通过；已完成间距责任与共享几何架构梳理，结构整理尚未实施 |
+| Recommended action | 先保持画面与交互，收敛主布局、输入及对话内容几何；再集中对齐后续视觉样例 |
 | Truth sources | [优化准备方案](architecture/tui-spacing-plan.md)、[空态清理证据](archive/2026-10-23-empty-state-copy-cleanup.md)、[间距调研](archive/2026-10-21-tui-spacing-investigation.md)、[界面契约](contracts/INTERFACE_CONTRACT.md) |
 | Open decision | 首轮底部间距方案已确认并交付；其他区域具体样式及产品转型方向未定义；其他Deferred保持原边界 |
 
@@ -20,7 +20,9 @@
 
 独立[interaction-redesign](../interaction-redesign/README.md)保留自身状态。必要验证后提交推送的既有授权继续有效；日常工作按[工作区流程](../../WORKFLOW.md)执行，技术交付不改变其他专题和忽略测试的授权边界。
 
-用户查看[首轮对照](assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。实际终端体验待用户反馈，其他消息内部与弹窗新样式未实施；后续按已确认范围连续推进，不推定尚未展示的视觉方案已获接受。
+用户查看[首轮对照](assets/tui-spacing/comparison.html)后要求修改并推送。底部留白合并已实现：输入底边为空时省一行给正文，显示行数提示时保留间隔，低窗口和弹窗保持原布局。三语8场景及既有TUI回归共248项通过，11组[实现样例](assets/tui-spacing/implemented/index.html)与批准几何一致，本机程序已更新；阶段2的首轮切片轻量复核通过，详见[交付记录](archive/2026-10-23-composer-spacing-delivery.md)。用户随后反馈“通过了”；其他消息内部与弹窗新样式未实施，不推定尚未展示的视觉方案已获接受。
+
+当前按用户“先梳理”的要求完成[架构责任盘点与结构切片](architecture/tui-spacing-plan.md#结构梳理先归属再收敛后调样式)：优先收敛主布局、输入及对话内容几何，保持当前画面和交互，再对齐后续视觉方案。已核对弹窗共享壳与页面内容边界，暂不全面迁移。此次仅更新方案与状态，运行时代码尚未进入结构整理。
 
 ## Deferred
 
