@@ -817,6 +817,9 @@ async fn export_tui_spacing_baseline() {
         ("error", 40, 16),
         ("multiline", 40, 16),
         ("language-popup", 100, 32),
+        ("language-popup-narrow", 40, 24),
+        ("running-queue-narrow", 40, 24),
+        ("multiline-wide", 100, 32),
     ] {
         cases.push((kind.to_owned(), "zh-Hans", kind, width, height));
     }
@@ -835,7 +838,7 @@ async fn export_tui_spacing_baseline() {
                 SessionIdentity::new("fixture-thread", "fixture-session").unwrap(),
             );
             state.finish_turn(agent.run_turn("Explain the entry / 解释入口").await);
-        } else if kind == "running-queue" {
+        } else if kind.starts_with("running-queue") {
             tools(&mut state);
             state.activity.phase = RunPhase::Request {
                 compaction: false,
@@ -851,9 +854,9 @@ async fn export_tui_spacing_baseline() {
         } else if kind == "error" {
             state.input.insert("/unknown");
             state.input_feedback = Some(ComposerFeedback::UnknownCommand("/unknown".into()));
-        } else if kind == "multiline" {
+        } else if kind.starts_with("multiline") {
             state.input.insert("First line / 第一行\nSecond line: preserve text and cursor when wrapping.\n第三行：中文长输入也应该保持自然换行。\nFourth line\nFifth line\nSixth line");
-        } else if kind == "language-popup" {
+        } else if kind.starts_with("language-popup") {
             state.app_settings = Some(settings_panel::SettingsPanel::new(true, language));
         }
         state.delivery.steering_enabled = true;
