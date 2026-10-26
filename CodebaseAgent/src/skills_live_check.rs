@@ -16,7 +16,8 @@ async fn live_skills_recovery_comparison() {
         .expect("set an explicitly authorized profile");
     let selected = settings
         .resolve_model(Some(&profile))
-        .expect("existing authorized profile required");
+        .expect("existing authorized profile required")
+        .with_accounts_root(crate::siwc_management::accounts_root(&path));
     let snapshot = crate::model_runtime::ModelSnapshot::prepare(selected)
         .expect("existing credentials required");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

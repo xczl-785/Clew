@@ -33,7 +33,19 @@ SkillsSession 持有可重建目录与当前授权；Agent 决定接纳与请求
 
 新增人工 `recovery-sample` 仓库与 `recovery-analysis` 方法包；方法仅包含分析步骤，不注入样本答案。显式测试 `skills_live_check::live_skills_recovery_comparison` 以同一模型、同一问题对照有/无 Skill 两组，单组最多 90 秒，无自动重试，不修改配置；只记录模型名、回答、工具名、成功读取数及受限失败状态，不记录凭据。
 
-首次真实调用尚未执行：自动审批拒绝使用既有模型配置外发，要求明确数据和目的地授权。已向用户提出具体批准项：现有 ChatGPT 登录的 gpt-6.1-sol、OpenAI `https://api.openai.com/v1/responses`、人工 fixture 与方法包、两组有界任务。在获准前不改用其他模型或通道绕过。日常安装与该外发确认独立推进，最新安装/真实任务状态由 STATUS 维护。
+首次尝试被自动审批拒绝，要求明确数据和目的地授权，未发出模型请求。用户随后明确允许：现有 ChatGPT 登录的 gpt-6.1-sol、OpenAI `https://api.openai.com/v1/responses`、人工 fixture 与方法包、两组有界任务。授权后测试入口在请求前发现缺少账号目录；按正式应用的 `with_accounts_root(accounts_root(config_path))` 装配补齐后，执行成功。该修复仅在 `cfg(test)` 中，不影响已安装生产程序。
+
+真实对照测试 **1 passed**，包含两个成功 Turn，总耗时 **121.69 秒**，各组均未触发 90 秒上限，配置前后字节相同。模型报告为 gpt-6.1-sol；[原始回答与工具记录](2026-10-26-skills-live-comparison.json)不包含凭据。
+
+| 观察项 | 无 Skill | 有 Skill |
+| --- | --- | --- |
+| 核心事实 | 正确解释 Requested → execute → Acknowledged、远端结果不确定、恢复不重放 | 同样正确 |
+| 代码证据 | 读取样本并引用对应行号，说明缺少底层实现 | 同样做到，并明确日志/远端/临时列表的责任 |
+| 附加失败窗口 | 描述执行成功但确认未持久化的窗口 | 另指出 OutcomeUnknown 持久化后、返回列表前崩溃会让恢复通知丢失 |
+| 工具调用 | find_files、read_file，共 2 次 | read_skill、find_files、read_file、list_files，共 4 次 |
+| 成功接纳的方法身份数 | 0 | 1（显式加载后模型又调用 read_skill，同身份去重） |
+
+人工核对附加窗口成立：`reopen` 先写终结标记，再加入本次返回列表；若期间崩溃，下次会因终结标记跳过。两组均未错误宣称恰好一次或自动续跑。有 Skill 回答本次更全面，但成本也更高；单次固定顺序样本没有控制模型随机性，不能证明稳定增益、因果效应或效率提升。此样本也不覆盖真实长任务压缩、自主匹配质量和真实子方协作效果，这些机制已有确定性证据，未冒充真实验收。
 
 接手运行时先确认已有明确外发授权，再设置 `CODEBASE_AGENT_SKILLS_PROFILE` 为获准的现有 profile、`CODEBASE_AGENT_SKILLS_REPORT` 为受控输出文件，使用 `cargo test --offline --bin codebase-agent skills_live_check::live_skills_recovery_comparison -- --ignored --exact --nocapture`。本机未配置默认 profile，测试因此要求显式 profile；不得自行改写默认模型。`--offline` 仅限制 Cargo 下载，并不表示该显式测试没有模型网络请求。
 

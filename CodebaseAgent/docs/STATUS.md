@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills practice: M2–M4 verified; M5 live authorization pending` |
-| Active | 完整离线技术验证通过，实现已提交 `e2de8d9` 并安装日常版本；真实模型对照尚未发出 |
-| Recommended action | 等待明确外发授权后运行两组真实对照；用户可先试用 `/skills`，随后集中复核体验和理解 |
+| State | `Skills practice: technical delivery and M5 comparison verified; user review pending` |
+| Active | 离线技术验证、日常安装及获准的有/无 Skill 真实对照均完成；用户体验和理解复核待集中进行 |
+| Recommended action | 结合 `/skills` 试用反馈和两组回答，集中复核身份、接纳、压缩后重读及失败停止的控制流 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
-| Open decision | 已请求 OpenAI/gpt-6.1-sol 人工 fixture 两组对照的明确外发授权；非行为设计重开，Deferred 保持原启动条件 |
+| Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
 
 ## Active
 
@@ -22,7 +22,9 @@ M1 提交为 `6574278`。M2–M4 已接入真实 Agent 和应用入口：显式�
 
 最终离线回归：独立临时应用数据根、串行执行全部测试，947 项通过、16 项忽略；格式通过，普通 Clippy 完成且新增 Skills 无告警。包括 32 项 Skills 单元、8 项运行时、3 项自动压缩和应用 491 项通过。环境失败、并行测试隔离限制、复核修正和固定 Codex 对照见[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
 
-真实模型对照的首次调用被自动审批拒绝，尚未发出请求；原因是测试数据与外部目的地未获明确授权。已提出具体批准项：向 OpenAI 的 Responses 端点使用现有 gpt-6.1-sol 配置，只发送人工 recovery-sample 与 recovery-analysis，最多两个 90 秒任务。等待用户回答，不绕过拒绝。本机没有默认 profile，后续获准后须显式设置测试 profile；不能把原来未发出的默认配置调用记为模型失败。日常安装已通过 `scripts/dev-install.ps1 -NoPathUpdate` 完成，安装产物与构建文件 SHA-256 相同，体验和学习理解复核未关闭。
+用户随后明确允许既定外发范围。真实对照使用现有 gpt-6.1-sol/OpenAI Responses 和两份人工 fixture，两个 Turn 均成功，单组未超过 90 秒，测试共 121.69 秒，配置前后相同。无 Skill 组 2 次工具调用、有 Skill 组 4 次，成功接纳的方法身份分别为 0 和 1；两组核心结论均正确，有 Skill 组额外指出恢复通知丢失窗口。单样本不证明稳定质量收益或效率提升；真实压缩后模型是否主动重读等仍只有离线控制流证据，不扩大为真实场景全面验收。详见[原始回答](archive/2026-10-26-skills-live-comparison.json)和[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
+
+本次修复测试入口缺少账号目录的装配问题，失败发生在请求前；修复只位于 `cfg(test)`，不改变已安装日常程序。此前自动审批拒绝已由用户明确授权解除。日常安装仍对应 `e2de8d9` 的生产代码，经标准脚本安装且与构建文件 SHA-256 相同。体验和学习理解复核未关闭。
 
 2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
 
