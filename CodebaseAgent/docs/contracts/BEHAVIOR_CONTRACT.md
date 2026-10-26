@@ -9,6 +9,7 @@
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
+| Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
 | 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
 | Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |
 | 模型服务配置、选择、认证与目录 | [模型接入契约](MODEL_SERVICE_CONTRACT.md) |
@@ -67,7 +68,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 6. `provider_call_id` 由 Model adapter 提供并保存在 Call 中，只用于无损重建供应商协议关联；它不替代内部 `call_id`，也不被假定为跨 Step 或 Session 唯一。
 7. 未知工具、参数错误、文件不存在和读取拒绝不会触发未定义外部动作。
 8. 非致命工具失败作为 Output 进入下一 Step，使模型有机会修正。
-9. 所有文件访问只能落在规范化后的 RepositoryRoot 内。
+9. 仓库工具的文件访问只能落在规范化后的 RepositoryRoot 内。Skills 的读取只允许进入按 [Skills 接入契约](SKILLS_CONTRACT.md)发现的本地包，不改变仓库工具边界，也不授予任意文件访问或执行能力。
 10. 所有工具结果必须受文件大小、行数、匹配数和输出长度硬上限约束。
 11. 最终代码事实应来自本 Turn 获得的仓库证据；不得把未验证的实现、调用关系或配置说成事实。关键结论尽可能引用相对文件路径和行号，证据不足时明确说明无法确认，但不强制固定回答层级或逐句引用格式。
 12. 模型只返回完整回答且没有待处理调用时，可 Steer Turn 还须复查待输入，再完成收尾；普通单问题入口保持原结束行为。Turn 结束后 Thread 仍然存在。

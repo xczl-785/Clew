@@ -76,6 +76,9 @@ impl LocalDataRoot {
     pub fn logs_dir(&self) -> PathBuf {
         self.path.join("logs")
     }
+    pub fn skills_dir(&self) -> PathBuf {
+        self.path.join("skills")
+    }
 }
 
 #[cfg(test)]

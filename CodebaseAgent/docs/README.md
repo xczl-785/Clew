@@ -4,6 +4,8 @@
 
 ## 权威边界
 
+Skills 实践入口：[已确认功能范围](architecture/skills-scope-comparison.md)、[已确认接入契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[延期登记](SKILLS_DEFERRED.md)。当前推进状态仍只看 STATUS；Skills 延期明细由独立登记维护。
+
 | 文档 | 唯一职责 | 何时读取 | 何时更新 |
 | --- | --- | --- | --- |
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |

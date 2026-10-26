@@ -13,6 +13,7 @@ pub mod logging;
 mod model;
 mod repository;
 pub mod siwc_auth;
+pub mod skills;
 mod state_files;
 pub mod subagent_catalog;
 pub mod subagent_context;

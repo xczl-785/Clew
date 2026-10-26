@@ -6,19 +6,29 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Accepted; no active task` |
-| Active | 今日任务全部结束；静默复制与右键粘贴均已由用户确认通过 |
-| Recommended action | 等待用户安排下一项工作，不自动启动 Deferred |
-| Truth sources | [集中验收](archive/2026-10-23-tui-optimization-acceptance.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[当前能力](capabilities/tui-conversation.md) |
-| Open decision | 本次交付无开放决定；其他延期事项保留各自启动条件 |
+| State | `Skills practice: M1 verified; M2 next` |
+| Active | 本地包发现、策略与受控读取库基础层已验证；尚未接入模型主循环 |
+| Recommended action | 进入 M2 输入/读取/请求闭环；M1/M2 后集中复核，不要求重复确认已接受行为 |
+| Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
+| Open decision | 当前无阻塞行为决定；Deferred 保持原启动条件 |
 
 ## Active
 
-当前无活动任务。2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，并明确今日任务全部结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
+2026-10-26 用户启动 Skills 实践的目标与基线梳理，指定 software-architecture，并确认按全局工作节奏偏好推进；随后确认 Codex 功能面对照清单，要求独立登记所有 Skills Deferred 并继续流程。当前范围已确认，完整行为方案待集中纠偏。开始时 Git 工作区干净，本轮仅静态核对与文档沉淀，未运行测试或修改业务代码。用户补充：本次使用的 subagent 统一为 gpt-6.1-sol、中等推理；该要求是本轮协作安排，不是产品的子 Agent 默认模型配置。
 
-能力文档只保留当前行为与具名证据，不承载验收流水。独立 [interaction-redesign](../interaction-redesign/README.md) 与下列 Deferred 保持各自边界；今日结束不自动关闭延期问题，也不授权启动新任务。
+后续集中纠偏已确认：默认来源增加 LocalDataRoot/skills；压缩只保留有界使用清单并核对失效，不固定保留正文或绑定旧版本，后续按需读最新文件。此前固定正文及旧版恢复方案已明确废弃，研究保留取舍依据。清单登记只来自成功接纳的正文读取；清理区分确定失效与临时不可用/扫描不完整。用户已选择显式失败停止后续采样并提示修正，进入 M1 实施。实现中的文件与测试在取得结果后记录，不将骨架或未运行检查声明为已交付能力。
+
+M1 已验证：`src/skills/` 与 LocalDataRoot/skills 提供独立库基础层；20 项定向测试及 224 项库/仓库工具/工具接口回归通过，格式检查通过。普通 Clippy 完成且新增模块无告警，严格 Clippy 因未改动的 6 项基线告警失败；具体位置与平台范围见[能力与验证](capabilities/skills-local-packages.md)。不为本切片安装尚未接线的日常程序；未运行真实模型调用。M2 尚需生产配置、输入及工具装配，M3–M5 尚未实现，学习理解复核也未关闭。
+
+2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
+
+能力文档只保留当前行为与具名证据，不承载验收流水。独立 [interaction-redesign](../interaction-redesign/README.md) 与下列 Deferred 保持各自边界；Skills 范围讨论不自动启动这些延期事项。
 
 ## Deferred
+
+### Skills 延期索引
+
+S14、S18、S22-D、S23、S24-D、S25、S27 已按用户确认范围记录于 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。该文档唯一维护明细与启动条件；本次行为对齐不启动延期功能。
 
 ### GPT账号偶发Responses未知事件拒绝
 
