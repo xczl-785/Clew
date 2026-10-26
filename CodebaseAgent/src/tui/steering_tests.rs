@@ -6,6 +6,143 @@ fn state() -> TuiState {
     state
 }
 
+fn selected_skill(path: &str) -> codebase_agent::skills::SkillSelection {
+    codebase_agent::skills::SkillSelection {
+        id: std::path::PathBuf::from(path),
+        name: "chosen".into(),
+        description: "method".into(),
+        allow_implicit_invocation: false,
+    }
+}
+
+#[test]
+fn submitting_composer_keeps_identity_until_admission_or_restoration() {
+    let mut ui = state();
+    let skill = selected_skill("selected/SKILL.md");
+    ui.input.insert_skill(0..0, skill.clone());
+    let UiAction::Submit(content) =
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    else {
+        panic!("input should submit");
+    };
+    assert!(ui.input.text.is_empty());
+    assert!(ui.input.skill_selections().is_empty());
+    assert_eq!(ui.submitted_skill_choices, [skill.clone()]);
+    ui.restore_submitted_draft(content);
+    assert_eq!(ui.input.text, "$chosen");
+    assert_eq!(ui.input.skill_selections(), [skill]);
+    assert!(ui.submitted_skill_choices.is_empty());
+}
+
+#[test]
+fn failed_submission_restores_exact_mention_binding_and_editor_position() {
+    let mut ui = state();
+    ui.input.insert("$chosen plain ");
+    let start = ui.input.text.len();
+    let skill = selected_skill("selected/SKILL.md");
+    ui.input.insert_skill(start..start, skill.clone());
+    ui.input.cursor_byte = 0;
+    let UiAction::Submit(content) =
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+    else {
+        panic!("input should submit");
+    };
+    ui.restore_submitted_draft(content);
+    assert_eq!(ui.input.mention_ranges(), [start..start + "$chosen".len()]);
+    assert_eq!(ui.input.skill_selections(), [skill]);
+    assert_eq!(ui.input.cursor_byte, 0);
+}
+
+#[test]
+fn queue_recovery_preserves_same_name_identities_in_unrelated_draft() {
+    let mut ui = state();
+    let queued_skill = selected_skill("queued/SKILL.md");
+    let draft_skill = selected_skill("draft/SKILL.md");
+    let input = ui
+        .delivery
+        .pending_inputs
+        .create("$chosen queued".into())
+        .unwrap()
+        .with_skills(vec![queued_skill.clone()]);
+    ui.delivery.pending_inputs.enqueue_input(input);
+    ui.input.insert_skill(0..0, draft_skill.clone());
+    ui.input.insert(" draft");
+    ui.restore_queue_draft();
+    assert_eq!(ui.input.text, "$chosen queued\n$chosen draft");
+    assert_eq!(ui.input.skill_selections(), [queued_skill, draft_skill]);
+    assert!(ui.submitted_skill_choices.is_empty());
+}
+
+#[test]
+fn queue_and_rejected_recovery_keep_original_bound_occurrence_and_retire_snapshots() {
+    for queued in [true, false] {
+        let mut ui = state();
+        ui.input.insert("$chosen plain ");
+        let start = ui.input.text.len();
+        ui.input
+            .insert_skill(start..start, selected_skill("selected/SKILL.md"));
+        let input = ui
+            .delivery
+            .pending_inputs
+            .create(ui.input.text.clone())
+            .unwrap()
+            .with_skills(ui.input.skill_selections());
+        ui.capture_submitted_draft();
+        ui.remember_submitted_input(&input);
+        if queued {
+            ui.delivery.pending_inputs.enqueue_input(input);
+            ui.restore_queue_draft();
+        } else {
+            ui.delivery
+                .pending_inputs
+                .register_pending(input.clone(), 1);
+            ui.delivery.pending_inputs.reject(input.id(), "rejected");
+            ui.recover_rejected_draft();
+        }
+        assert_eq!(ui.input.mention_ranges(), [start..start + "$chosen".len()]);
+        assert!(ui.delivery.drafts.is_empty());
+    }
+}
+
+#[test]
+fn cancelled_steer_merge_preserves_each_structural_draft_until_recovery() {
+    let mut ui = state();
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    for path in ["one/SKILL.md", "two/SKILL.md"] {
+        ui.input.insert("$chosen plain ");
+        let start = ui.input.text.len();
+        ui.input.insert_skill(start..start, selected_skill(path));
+        ranges.push(offset + start..offset + start + "$chosen".len());
+        offset += ui.input.text.len() + 1;
+        let input = ui
+            .delivery
+            .pending_inputs
+            .create(ui.input.text.clone())
+            .unwrap()
+            .with_skills(ui.input.skill_selections());
+        ui.capture_submitted_draft();
+        ui.remember_submitted_input(&input);
+        ui.delivery
+            .pending_inputs
+            .register_pending(input.clone(), 1);
+        ui.delivery.pending_inputs.mark_steer(input.id());
+    }
+    ui.finish_input_delivery(&Err(TurnError::Cancelled));
+    assert_eq!(ui.delivery.drafts.len(), 1);
+    ui.fail_start_submission("failed");
+    ui.recover_rejected_draft();
+    assert_eq!(ui.input.mention_ranges(), ranges);
+    assert_eq!(
+        ui.input.skill_selections(),
+        [
+            selected_skill("one/SKILL.md"),
+            selected_skill("two/SKILL.md")
+        ]
+    );
+    assert!(ui.delivery.drafts.is_empty());
+}
+
 #[test]
 fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
     let mut ui = state();

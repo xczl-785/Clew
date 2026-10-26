@@ -17,7 +17,15 @@ pub(super) async fn refresh_workspace_skills(state: &mut TuiState, preferences: 
         })
         .await;
     match result {
-        Ok(Ok(catalog)) => session.install_catalog(catalog),
+        Ok(Ok(catalog)) => {
+            if state.skill_management_open {
+                state.skill_list = catalog.entries().to_vec();
+                state.skill_management_selection = state
+                    .skill_management_selection
+                    .min(state.skill_list.len().saturating_sub(1));
+            }
+            session.install_catalog(catalog);
+        }
         _ => {
             session.request_refresh();
             state.input_feedback = Some(ComposerFeedback::Submission(
@@ -28,6 +36,88 @@ pub(super) async fn refresh_workspace_skills(state: &mut TuiState, preferences: 
 }
 
 impl TuiState {
+    pub(super) fn sync_skill_popup(&mut self) {
+        let entries = self
+            .skills
+            .as_ref()
+            .and_then(|session| session.catalog())
+            .map(|catalog| catalog.entries().to_vec())
+            .unwrap_or_default();
+        self.skill_popup.update(
+            &self.input.text,
+            self.input.cursor_byte,
+            &self.input.mention_ranges(),
+            entries,
+        );
+    }
+
+    pub(super) fn handle_skill_popup_key(&mut self, key: KeyEvent) -> Option<UiAction> {
+        if self.skill_management_open {
+            let count = self.skill_list.len();
+            return match key.code {
+                KeyCode::Esc => {
+                    self.skill_management_open = false;
+                    Some(UiAction::Continue)
+                }
+                KeyCode::Up => {
+                    self.skill_management_selection = self
+                        .skill_management_selection
+                        .checked_sub(1)
+                        .unwrap_or(count.saturating_sub(1));
+                    Some(UiAction::Continue)
+                }
+                KeyCode::Down => {
+                    self.skill_management_selection =
+                        (self.skill_management_selection + 1) % count.max(1);
+                    Some(UiAction::Continue)
+                }
+                KeyCode::Enter if count > 0 => Some(UiAction::Skills(format!(
+                    "/skills choose {}",
+                    self.skill_management_selection + 1
+                ))),
+                KeyCode::Char(' ') if count > 0 => {
+                    let enabled = self.skill_list[self.skill_management_selection].enabled;
+                    Some(UiAction::Skills(format!(
+                        "/skills {} {}",
+                        if enabled { "disable" } else { "enable" },
+                        self.skill_management_selection + 1
+                    )))
+                }
+                KeyCode::Char('r') => Some(UiAction::Skills("/skills refresh".into())),
+                _ => Some(UiAction::Continue),
+            };
+        }
+        if self.focus != Focus::Input || (self.running && !self.delivery.steering_enabled) {
+            return None;
+        }
+        self.sync_skill_popup();
+        if !self.skill_popup.is_open() {
+            return None;
+        }
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('g') {
+            return Some(UiAction::Skills("/skills manage".into()));
+        }
+        match key.code {
+            KeyCode::Up if key.modifiers.is_empty() => self.skill_popup.previous(),
+            KeyCode::Down if key.modifiers.is_empty() => self.skill_popup.next(),
+            KeyCode::Char('p') if key.modifiers == KeyModifiers::CONTROL => {
+                self.skill_popup.previous()
+            }
+            KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => self.skill_popup.next(),
+            KeyCode::Esc => self.skill_popup.dismiss(),
+            KeyCode::Tab | KeyCode::Enter if key.modifiers.is_empty() => {
+                if let Some((range, selection)) = self.skill_popup.selected() {
+                    self.input.insert_skill(range, selection);
+                    self.input.insert(" ");
+                    self.input_feedback = None;
+                    self.sync_skill_popup();
+                }
+            }
+            _ => return None,
+        }
+        Some(UiAction::Continue)
+    }
+
     pub(super) fn preflight_skills(
         &self,
         content: &str,
@@ -37,7 +127,8 @@ impl TuiState {
             return Ok(attached.to_vec());
         };
         let mut choices = attached.to_vec();
-        choices.extend(self.skill_choices.clone());
+        choices.extend(self.input.skill_selections());
+        choices.extend(self.submitted_skill_choices.clone());
         session
             .select_input(content, &choices)
             .map_err(|error| messages::skills_error(error.to_string()).into())
@@ -47,12 +138,14 @@ impl TuiState {
         let result = self.apply_skills_command(command, managed);
         match result {
             Ok(text) => {
-                self.conversation
-                    .push_product(MessagePresentation::System, text);
-                self.conversation_scroll.follow_tail = true;
+                if command != "/skills" && command != "/skills manage" {
+                    self.input_feedback = Some(ComposerFeedback::Notice(text));
+                }
             }
             Err(error) => {
-                self.input = command.to_owned().into();
+                if self.input.text.is_empty() {
+                    self.input = command.to_owned().into();
+                }
                 self.input_feedback = Some(ComposerFeedback::Submission(error));
             }
         }
@@ -73,61 +166,24 @@ impl TuiState {
             return Ok(messages::skills_refresh().into());
         }
         if tokens == ["/skills", "clear"] {
-            self.skill_choices.clear();
+            self.input.clear_skill_mentions();
+            self.clear_submitted_draft();
             return Ok(messages::skills_cleared().into());
         }
         let catalog = session
             .catalog()
             .ok_or_else(|| Text::from(messages::skills_refresh()))?;
+        if tokens == ["/skills", "manage"] {
+            self.skill_list = catalog.entries().to_vec();
+            self.skill_management_selection = 0;
+            self.skill_management_open = true;
+            return Ok(messages::skills_help().into());
+        }
         if tokens.len() == 1 {
             self.skill_list = catalog.entries().to_vec();
-            let mut lines = vec![Text::from(messages::skills_help())];
-            if !catalog.is_complete() {
-                lines.push(messages::skills_incomplete().into());
-            }
-            for (index, entry) in catalog.entries().iter().enumerate() {
-                let policy = if !entry.enabled {
-                    messages::skills_disabled()
-                } else if entry.package.allows_implicit_invocation() {
-                    messages::skills_implicit()
-                } else {
-                    messages::skills_explicit()
-                };
-                let source = match entry.source {
-                    codebase_agent::skills::SkillSource::User => messages::skills_source_user(),
-                    codebase_agent::skills::SkillSource::Application => {
-                        messages::skills_source_application()
-                    }
-                    codebase_agent::skills::SkillSource::Project => {
-                        messages::skills_source_project()
-                    }
-                    codebase_agent::skills::SkillSource::Extra => messages::skills_source_extra(),
-                };
-                lines.push(
-                    messages::skills_entry(
-                        entry.package.description(),
-                        entry.package.id().path().display().to_string(),
-                        (index + 1) as u64,
-                        entry.package.name(),
-                        policy,
-                        source,
-                    )
-                    .into(),
-                );
-            }
-            for diagnostic in catalog.diagnostics() {
-                lines.push(
-                    messages::skills_diagnostic(
-                        diagnostic.path.display().to_string(),
-                        diagnostic.error.to_string(),
-                    )
-                    .into(),
-                );
-            }
-            if catalog.diagnostics_truncated() {
-                lines.push(messages::skills_incomplete().into());
-            }
-            return Ok(Text::Lines(lines));
+            self.input.insert("$");
+            self.sync_skill_popup();
+            return Ok(messages::skills_help().into());
         }
         if tokens.len() != 3 {
             return Err(messages::skills_help().into());
@@ -145,10 +201,19 @@ impl TuiState {
                 session
                     .validate_selections(std::slice::from_ref(&selection))
                     .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
-                if !self.skill_choices.iter().any(|item| item.id == identity) {
-                    self.skill_choices.push(selection);
-                }
-                Ok(messages::skills_chosen(entry.package.name()).into())
+                let name = entry.package.name().to_owned();
+                let cursor = self.input.cursor_byte;
+                let range = super::skill_popup::completion_token(
+                    &self.input.text,
+                    cursor,
+                    &self.input.mention_ranges(),
+                )
+                .map(|token| token.range)
+                .unwrap_or(cursor..cursor);
+                self.input.insert_skill(range, selection);
+                self.input.insert(" ");
+                self.skill_management_open = false;
+                Ok(messages::skills_chosen(name).into())
             }
             "enable" | "disable" => {
                 let enabled = tokens[1] == "enable";
@@ -159,7 +224,12 @@ impl TuiState {
                     .lock()
                     .unwrap()
                     .set_skill_enabled(identity.clone(), enabled)?;
-                session.set_enabled(identity, enabled);
+                session.set_enabled(identity.clone(), enabled);
+                for entry in &mut self.skill_list {
+                    if entry.package.id().path() == identity {
+                        entry.enabled = enabled;
+                    }
+                }
                 Ok(messages::skills_policy_saved().into())
             }
             _ => Err(messages::skills_help().into()),
@@ -171,6 +241,151 @@ impl TuiState {
 mod tests {
     use super::*;
     use codebase_agent::skills::SkillsSession;
+
+    fn composer_fixture() -> (TuiState, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(crate::new_runtime_id("skill-composer"));
+        std::fs::create_dir_all(root.join("method")).unwrap();
+        std::fs::write(
+            root.join("method/SKILL.md"),
+            "---\nname: method\ndescription: Review a method\n---\nUse evidence.",
+        )
+        .unwrap();
+        let session = SkillsSession::new(
+            vec![codebase_agent::skills::SkillRoot {
+                path: root.clone(),
+                source: codebase_agent::skills::SkillSource::Extra,
+            }],
+            vec![],
+            Default::default(),
+        )
+        .unwrap();
+        session.install_catalog(session.discover(&TurnCancellation::new()).unwrap());
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.skills = Some(session);
+        (state, root)
+    }
+
+    #[test]
+    fn completion_enter_inserts_then_submit_carries_identity_and_delete_removes_it() {
+        let (mut state, root) = composer_fixture();
+        state.input.insert("请使用 $met");
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        assert!(matches!(state.handle_key(enter), UiAction::Continue));
+        assert_eq!(state.input.text, "请使用 $method ");
+        let choices = state.input.skill_selections();
+        assert_eq!(choices.len(), 1);
+        state.input.insert("分析");
+        let UiAction::Submit(text) = state.handle_key(enter) else {
+            panic!("second enter must submit")
+        };
+        assert_eq!(state.preflight_skills(&text, &[]).unwrap(), choices);
+        state.restore_submitted_draft(text);
+        state.input.cursor_byte = "请使用 $method".len();
+        state.input.edit_key(KeyCode::Backspace, 80);
+        assert_eq!(state.input.text, "请使用  分析");
+        assert!(
+            state
+                .preflight_skills(&state.input.text, &[])
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn skills_entry_opens_composer_without_conversation_flood_and_escape_preserves_text() {
+        let (mut state, root) = composer_fixture();
+        let before = state.conversation.messages.len();
+        state.skills_command("/skills", None);
+        assert_eq!(state.conversation.messages.len(), before);
+        assert_eq!(state.input.text, "$");
+        assert!(state.skill_popup.is_open());
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        state.sync_skill_popup();
+        assert!(!state.skill_popup.is_open());
+        assert_eq!(state.input.text, "$");
+        state.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        state.sync_skill_popup();
+        assert!(state.skill_popup.is_open());
+        state.skills_command("/skills manage", None);
+        assert!(state.skill_management_open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn selected_file_disappearing_blocks_preflight_without_replacing_visible_reference() {
+        let (mut state, root) = composer_fixture();
+        state.input.insert("$met");
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        let selections = state.input.skill_selections();
+        std::fs::remove_dir_all(&root).unwrap();
+        let session = state.skills.as_ref().unwrap();
+        session.install_catalog(session.discover(&TurnCancellation::new()).unwrap());
+        assert!(state.preflight_skills(&state.input.text, &[]).is_err());
+        assert_eq!(state.input.skill_selections(), selections);
+        assert_eq!(state.input.text, "$method ");
+    }
+
+    #[test]
+    fn composer_and_management_render_localized_content_at_small_sizes() {
+        let (mut state, root) = composer_fixture();
+        state.locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        state.input.insert("$met");
+        for (width, height) in [(80, 24), (30, 10), (8, 4)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| rendering::draw(frame, &mut state))
+                .unwrap();
+            if width == 80 {
+                let text = terminal
+                    .backend()
+                    .buffer()
+                    .content()
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                assert!(text.contains("$method"));
+                assert!(text.contains("Enter/Tab"));
+                assert!(!text.contains("??"));
+            }
+        }
+        state.skills_command("/skills manage", None);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| rendering::draw(frame, &mut state))
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("method"));
+        assert!(text.contains("Enter"));
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 6)).unwrap();
+        terminal
+            .draw(|frame| rendering::draw(frame, &mut state))
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("method"));
+        state.focus = Focus::Timeline;
+        let before = state.input.text.clone();
+        state.handle_event(Event::Paste("must not enter covered draft".into()));
+        assert_eq!(state.input.text, before);
+        state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!state.skill_management_open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn local_skill_command_preserves_draft_when_session_is_unavailable() {
         let mut state = TuiState::new(super::super::tests::metadata());
@@ -227,9 +442,9 @@ mod tests {
             .with_skills(vec![skill.clone()]);
         state.delivery.pending_inputs.enqueue_input(input);
         state.restore_queue_draft();
-        assert_eq!(state.input.text, "queued");
-        assert_eq!(state.skill_choices, vec![skill.clone()]);
-        state.skill_choices.clear();
+        assert!(state.input.text.contains("queued"));
+        assert_eq!(state.input.skill_selections(), vec![skill.clone()]);
+        state.input.clear();
         let input = state
             .delivery
             .pending_inputs
@@ -242,7 +457,7 @@ mod tests {
             .register_pending(input.clone(), 0);
         state.delivery.pending_inputs.reject(input.id(), "failed");
         state.recover_rejected_draft();
-        assert_eq!(state.skill_choices, vec![skill]);
+        assert_eq!(state.input.skill_selections(), vec![skill]);
         assert!(state.input.text.contains("rejected"));
     }
 
@@ -277,8 +492,8 @@ mod tests {
         .unwrap();
         session.install_catalog(session.discover(&TurnCancellation::new()).unwrap());
         state.skills_command("/skills choose 1", None);
-        assert!(state.skill_choices.is_empty());
-        assert_eq!(state.input.text, "/skills choose 1");
+        assert!(state.submitted_skill_choices.is_empty());
+        assert!(state.input_feedback.is_some());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

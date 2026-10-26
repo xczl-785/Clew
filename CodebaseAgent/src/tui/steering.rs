@@ -14,6 +14,7 @@ pub(super) struct InputDelivery {
     pub(super) recorded_inputs: std::collections::HashSet<String>,
     pub(super) committed_answers: std::collections::HashSet<(u64, u64)>,
     pub(super) active_turn_id: Option<TurnId>,
+    pub(super) drafts: std::collections::HashMap<String, InputEditor>,
 }
 
 impl InputDelivery {
@@ -43,8 +44,52 @@ impl InputDelivery {
 }
 
 impl TuiState {
+    pub(super) fn remember_submitted_input(&mut self, input: &TurnInput) {
+        if let Some(draft) = self.submitted_draft.take() {
+            self.delivery.drafts.insert(input.id().to_owned(), draft);
+        }
+        self.submitted_skill_choices.clear();
+    }
+
+    fn take_input_draft(&mut self, input: &TurnInput) -> InputEditor {
+        self.delivery.drafts.remove(input.id()).unwrap_or_else(|| {
+            let mut draft: InputEditor = input.content().to_owned().into();
+            draft.restore_skills(input.skills());
+            draft
+        })
+    }
+
+    fn take_combined_drafts(&mut self, inputs: &[TurnInput]) -> InputEditor {
+        let mut combined = InputEditor::default();
+        for input in inputs.iter().rev() {
+            combined.prepend_editor(self.take_input_draft(input));
+        }
+        combined
+    }
+
+    pub(super) fn capture_submitted_draft(&mut self) {
+        self.submitted_skill_choices = self.input.skill_selections();
+        self.submitted_draft = Some(std::mem::take(&mut self.input));
+    }
+
+    pub(super) fn clear_submitted_draft(&mut self) {
+        self.submitted_skill_choices.clear();
+        self.submitted_draft = None;
+    }
+
+    pub(super) fn restore_submitted_draft(&mut self, content: String) {
+        let selections = std::mem::take(&mut self.submitted_skill_choices);
+        if let Some(draft) = self.submitted_draft.take() {
+            self.input = draft;
+            return;
+        }
+        self.input = content.into();
+        self.input.restore_skills(&selections);
+    }
+
     /// Called after local prechecks, before the execution future is polled.
     pub(super) fn begin_input_turn(&mut self, input: &TurnInput) {
+        self.remember_submitted_input(input);
         self.delivery
             .pending_inputs
             .register_pending(input.clone(), 0);
@@ -107,6 +152,18 @@ impl TuiState {
             .iter()
             .find(|item| item.input.id() == id)
             .and_then(|item| item.display_message);
+        if let Some(item) = self
+            .delivery
+            .pending_inputs
+            .pending()
+            .iter()
+            .find(|item| item.input.id() == id)
+        {
+            for source in &item.source_input_ids {
+                self.delivery.drafts.remove(source);
+            }
+        }
+        self.delivery.drafts.remove(&id);
         self.delivery.pending_inputs.acknowledge(&id);
         self.delivery.active_turn_id = Some(turn);
         if let Some(message) = displayed {
@@ -165,7 +222,7 @@ impl TuiState {
         let selections = match self.preflight_skills(&content, &[]) {
             Ok(selections) => selections,
             Err(error) => {
-                self.input = content.into();
+                self.restore_submitted_draft(content);
                 self.input_feedback = Some(ComposerFeedback::Submission(error));
                 return;
             }
@@ -174,7 +231,7 @@ impl TuiState {
             return;
         };
         let input = input.with_skills(selections);
-        self.skill_choices.clear();
+        self.remember_submitted_input(&input);
         let expected = self
             .delivery
             .active_turn_id
@@ -241,12 +298,26 @@ impl TuiState {
         }
         if matches!(result, Err(TurnError::Cancelled)) {
             // Receipts have already been drained. Never freeze the list at Esc time.
+            let merged_inputs = self
+                .delivery
+                .pending_inputs
+                .pending()
+                .iter()
+                .filter(|item| item.is_steer && item.status == PendingStatus::AwaitingRecord)
+                .map(|item| item.input.clone())
+                .collect::<Vec<_>>();
+            let merged_draft = self.take_combined_drafts(&merged_inputs);
             self.delivery.scheduled_starts = self
                 .delivery
                 .pending_inputs
                 .merge_cancelled_steers()
                 .into_iter()
                 .collect();
+            if let Some(input) = self.delivery.scheduled_starts.front() {
+                self.delivery
+                    .drafts
+                    .insert(input.id().to_owned(), merged_draft);
+            }
             if !self.delivery.scheduled_starts.is_empty() {
                 self.delivery.queue_ready = true;
                 return;
@@ -274,50 +345,34 @@ impl TuiState {
     }
 
     pub(super) fn recover_rejected_draft(&mut self) {
-        for selection in self
+        let inputs = self
             .delivery
             .pending_inputs
             .pending()
             .iter()
             .filter(|item| matches!(item.status, PendingStatus::Rejected(_)))
-            .flat_map(|item| item.input.skills())
-        {
-            if !self.skill_choices.contains(selection) {
-                self.skill_choices.push(selection.clone());
-            }
-        }
+            .map(|item| item.input.clone())
+            .collect::<Vec<_>>();
+        let draft = self.take_combined_drafts(&inputs);
         let text = self.delivery.pending_inputs.take_rejected_text();
         if !text.is_empty() {
-            self.input = if self.input.text.is_empty() {
-                text
-            } else {
-                format!("{text}\n{}", self.input.text)
-            }
-            .into();
+            self.input.prepend_editor(draft);
             self.delivery.queue_ready = false;
         }
     }
 
     pub(super) fn restore_queue_draft(&mut self) {
-        for selection in self
+        let inputs = self
             .delivery
             .pending_inputs
             .queued()
             .iter()
-            .flat_map(|input| input.skills())
-        {
-            if !self.skill_choices.contains(selection) {
-                self.skill_choices.push(selection.clone());
-            }
-        }
+            .cloned()
+            .collect::<Vec<_>>();
+        let draft = self.take_combined_drafts(&inputs);
         let queued = self.delivery.pending_inputs.drain_queue_to_draft();
         if !queued.is_empty() {
-            self.input = if self.input.text.is_empty() {
-                queued
-            } else {
-                format!("{queued}\n{}", self.input.text)
-            }
-            .into();
+            self.input.prepend_editor(draft);
         }
         self.delivery.queue_ready = false;
     }

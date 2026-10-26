@@ -77,6 +77,7 @@ mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
 mod observation_navigation;
 mod rendering;
+mod skill_popup;
 mod skills_interaction;
 mod steering;
 use rendering::*;
@@ -295,7 +296,7 @@ impl TuiPreferences {
 
     pub fn restore_draft(&mut self, question: String) {
         if let Some(state) = self.model_switch_view.as_mut() {
-            state.input = question.into();
+            state.restore_submitted_draft(question);
         }
     }
 }
@@ -647,17 +648,20 @@ where
                 } {
                     Ok(selected) => selected,
                     Err(error) => {
-                        if let Some(input) = existing_input {
-                            for selection in input.skills() {
-                                if !state.skill_choices.contains(selection) {
-                                    state.skill_choices.push(selection.clone());
-                                }
-                            }
-                        }
                         if state.delivery.pending_inputs.starting() {
                             state.fail_start_submission(error.clone());
+                        } else if let Some(input) = queued_start.as_ref() {
+                            state
+                                .delivery
+                                .pending_inputs
+                                .register_pending(input.clone(), 0);
+                            state
+                                .delivery
+                                .pending_inputs
+                                .reject(input.id(), error.clone());
+                        } else {
+                            state.restore_submitted_draft(question);
                         }
-                        state.input = question.into();
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
@@ -685,14 +689,13 @@ where
                                 .pending_inputs
                                 .reject(input.id(), error.clone());
                         } else {
-                            state.input = question.into();
+                            state.restore_submitted_draft(question);
                         }
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
                 }
                 let steering_input = if state.delivery.steering_enabled {
-                    let from_queue = queued_start.is_some();
                     let input = queued_start
                         .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
                         .unwrap_or_else(|| {
@@ -702,9 +705,6 @@ where
                                 .create(question.clone())
                                 .expect("nonempty submission")
                         });
-                    if !from_queue {
-                        state.skill_choices.clear();
-                    }
                     Some(input.with_skills(selected))
                 } else {
                     None
@@ -712,6 +712,7 @@ where
                 if let Some(input) = &steering_input {
                     state.begin_input_turn(input);
                 } else {
+                    state.clear_submitted_draft();
                     state.begin_turn(question.clone());
                 }
                 let cancellation = TurnCancellation::new();
@@ -1023,7 +1024,7 @@ async fn run_blank_loop(
                 let selections = match state.preflight_skills(&question, &[]) {
                     Ok(selections) => selections,
                     Err(error) => {
-                        state.input = question.into();
+                        state.restore_submitted_draft(question);
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
@@ -1035,7 +1036,7 @@ async fn run_blank_loop(
                     drop(controller);
                     refresh_configuration(&mut state, Some(managed), false);
                     if let Err(error) = admission {
-                        state.input = question.into();
+                        state.restore_submitted_draft(question);
                         state.input_feedback = Some(ComposerFeedback::Submission(error));
                         continue;
                     }
@@ -1047,7 +1048,6 @@ async fn run_blank_loop(
                     .create(question.clone())
                     .expect("nonempty submission")
                     .with_skills(selections);
-                state.skill_choices.clear();
                 state.begin_input_turn(&input);
                 draw_terminal(terminal, &mut state)?;
                 preferences.model_switch_view = Some(Box::new(state));
@@ -1624,6 +1624,7 @@ impl ModelAccessNotice {
 
 enum ComposerFeedback {
     Submission(Text),
+    Notice(Text),
     UnknownCommand(String),
     ExitWhileRunning,
 }
@@ -1631,6 +1632,7 @@ impl ComposerFeedback {
     fn text_localized(&self, locale: &LocaleSnapshot) -> String {
         locale.format(&match self {
             Self::Submission(error) => messages::ui_submission(error),
+            Self::Notice(text) => return locale.text(text),
             Self::UnknownCommand(command) => messages::ui_unknown_command(command),
             Self::ExitWhileRunning => messages::ui_exit_running(),
         })
@@ -1656,7 +1658,12 @@ struct TuiState {
     input: InputEditor,
     input_feedback: Option<ComposerFeedback>,
     skills: Option<codebase_agent::skills::SkillsSession>,
-    skill_choices: Vec<codebase_agent::skills::SkillSelection>,
+    // Identity snapshot between clearing the composer and admitting its submission.
+    submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
+    submitted_draft: Option<InputEditor>,
+    skill_popup: skill_popup::SkillPopup,
+    skill_management_open: bool,
+    skill_management_selection: usize,
     skill_list: Vec<codebase_agent::skills::SkillEntry>,
     submission_blocked: Option<Text>,
     model_access_notice: Option<ModelAccessNotice>,
@@ -2104,7 +2111,11 @@ impl TuiState {
             input: InputEditor::default(),
             input_feedback: None,
             skills: None,
-            skill_choices: Vec::new(),
+            submitted_skill_choices: Vec::new(),
+            submitted_draft: None,
+            skill_popup: skill_popup::SkillPopup::default(),
+            skill_management_open: false,
+            skill_management_selection: 0,
             skill_list: Vec::new(),
             submission_blocked: None,
             model_access_notice: None,
@@ -2183,6 +2194,11 @@ impl TuiState {
             return UiAction::Continue;
         }
         self.scroll_drag = None;
+        if self.skill_management_open && !is_exit_key(key) {
+            return self
+                .handle_skill_popup_key(key)
+                .unwrap_or(UiAction::Continue);
+        }
         if self.selection_copy_key(key) {
             return UiAction::Continue;
         }
@@ -2250,6 +2266,9 @@ impl TuiState {
         if self.sessions.is_some() {
             return self.handle_session_key(key);
         }
+        if let Some(action) = self.handle_skill_popup_key(key) {
+            return action;
+        }
         if key.code == KeyCode::Enter
             && self.focus == Focus::Input
             && !self.input.text.contains('\n')
@@ -2257,6 +2276,7 @@ impl TuiState {
         {
             let command = self.input.text.clone();
             self.input.clear();
+            self.clear_submitted_draft();
             return UiAction::Skills(command);
         }
         if key.code == KeyCode::F(3) {
@@ -2380,7 +2400,7 @@ impl TuiState {
                             return UiAction::Continue;
                         }
                     };
-                    self.input.clear();
+                    self.capture_submitted_draft();
                     if key.code == KeyCode::F(7) || self.delivery.pending_inputs.starting() {
                         let input = self
                             .delivery
@@ -2388,8 +2408,8 @@ impl TuiState {
                             .create(content)
                             .expect("nonempty composer")
                             .with_skills(selections);
+                        self.remember_submitted_input(&input);
                         self.delivery.pending_inputs.enqueue_input(input);
-                        self.skill_choices.clear();
                         UiAction::Continue
                     } else {
                         UiAction::Submit(content)
@@ -2420,7 +2440,7 @@ impl TuiState {
                     if question.trim().is_empty() {
                         UiAction::Continue
                     } else {
-                        self.input.clear();
+                        self.capture_submitted_draft();
                         self.input_feedback = None;
                         self.slash_selection = 0;
                         self.slash_completion_hidden = false;
@@ -2431,7 +2451,7 @@ impl TuiState {
                             .iter()
                             .find(|command| command.accepts(&question))
                             .map_or(question.as_str(), |command| command.name);
-                        match command_name {
+                        let action = match command_name {
                             "/models" => self.open_models(),
                             "/configure" if self.managed_commands => {
                                 if self.running {
@@ -2460,7 +2480,7 @@ impl TuiState {
                                 if self.managed_commands
                                     && slash_command_token(command).is_some() =>
                             {
-                                self.input = question.clone().into();
+                                self.restore_submitted_draft(question.clone());
                                 self.slash_completion_hidden = true;
                                 self.input_feedback = Some(ComposerFeedback::UnknownCommand(
                                     slash_command_token(command).unwrap().to_owned(),
@@ -2468,7 +2488,11 @@ impl TuiState {
                                 UiAction::Continue
                             }
                             _ => UiAction::Submit(question),
+                        };
+                        if !matches!(&action, UiAction::Submit(_)) {
+                            self.clear_submitted_draft();
                         }
+                        action
                     }
                 }
                 KeyCode::Backspace => {
@@ -2585,6 +2609,9 @@ impl TuiState {
     }
 
     fn handle_event(&mut self, event: Event) -> UiAction {
+        if self.skill_management_open && matches!(event, Event::Mouse(_) | Event::Paste(_)) {
+            return UiAction::Continue;
+        }
         if self.handle_selection_event(&event) {
             return UiAction::Continue;
         }
@@ -2629,6 +2656,9 @@ impl TuiState {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.skill_management_open {
+            return;
+        }
         if self.management.is_some() {
             return;
         }

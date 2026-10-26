@@ -1450,5 +1450,30 @@
     "args": {},
     "context": "Skills source",
     "max_columns": null
+  },
+  "skills-popup-title": {
+    "args": {},
+    "context": "Skill composer completion and management",
+    "max_columns": null
+  },
+  "skills-popup-hint": {
+    "args": {},
+    "context": "Skill composer completion and management",
+    "max_columns": null
+  },
+  "skills-popup-empty": {
+    "args": {},
+    "context": "Skill composer completion and management",
+    "max_columns": null
+  },
+  "skills-manage-title": {
+    "args": {},
+    "context": "Skill composer completion and management",
+    "max_columns": null
+  },
+  "skills-manage-hint": {
+    "args": {},
+    "context": "Skill composer completion and management",
+    "max_columns": null
   }
 }

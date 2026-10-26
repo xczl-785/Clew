@@ -179,16 +179,28 @@ impl SkillsSession {
             .catalog
             .as_ref()
             .ok_or(SkillError::IncompleteCatalog)?;
-        let mut selections = choices.to_vec();
-        for name in names {
-            selections.push(SkillSelection::from_entry(
-                catalog.select_name(&name, SkillAccess::Explicit)?,
-            ));
-        }
+        let mut selections = Vec::new();
         let mut seen = HashSet::new();
-        selections.retain(|selection| seen.insert(selection.id.clone()));
-        for selection in &selections {
-            validate_selection(&state, selection)?;
+        for choice in choices {
+            // Validate every attached identity before deduplication. A stale choice
+            // must not disappear behind another choice for the same name or path.
+            validate_selection(&state, choice)?;
+            if seen.insert(choice.id.clone()) {
+                selections.push(choice.clone());
+            }
+        }
+        for name in names {
+            // The visible token of a structured selection is a label, not a new
+            // name lookup that could become ambiguous or bind to another package.
+            if choices.iter().any(|choice| choice.name == name) {
+                continue;
+            }
+            let selection =
+                SkillSelection::from_entry(catalog.select_name(&name, SkillAccess::Explicit)?);
+            validate_selection(&state, &selection)?;
+            if seen.insert(selection.id.clone()) {
+                selections.push(selection);
+            }
         }
         Ok(selections)
     }
@@ -523,6 +535,68 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn structured_selection_resolves_same_name_by_identity_and_deduplicates() {
+        let f = Fixture::new();
+        let first = f.skill("first", "review", false);
+        f.skill("second", "review", false);
+        let session = f.session();
+        let catalog = session.catalog().unwrap();
+        let choice = SkillSelection::from_entry(
+            catalog
+                .entries()
+                .iter()
+                .find(|entry| entry.package.id().path() == first)
+                .unwrap(),
+        );
+        assert_eq!(
+            session
+                .select_input("Use $review", &[choice.clone(), choice.clone()])
+                .unwrap(),
+            [choice]
+        );
+    }
+    #[test]
+    fn invalid_structured_identity_never_falls_back_to_valid_same_name() {
+        let f = Fixture::new();
+        f.skill("valid", "review", true);
+        let session = f.session();
+        let valid = session.resolve_mentions("$review").unwrap().remove(0);
+        let mut invalid = valid.clone();
+        invalid.id = f.0.join("missing/SKILL.md");
+        assert_eq!(
+            session
+                .select_input("Use $review", &[invalid.clone()])
+                .unwrap_err(),
+            SkillError::UnknownSkill
+        );
+        assert_eq!(
+            session
+                .select_input("Use $review", &[valid.clone(), invalid])
+                .unwrap_err(),
+            SkillError::UnknownSkill
+        );
+        // A duplicate identity with stale metadata also cannot be discarded first.
+        let mut stale = valid.clone();
+        stale.description = "old metadata".into();
+        assert_eq!(
+            session
+                .select_input("Use $review", &[valid, stale])
+                .unwrap_err(),
+            SkillError::SelectionChanged
+        );
+    }
+    #[test]
+    fn bare_same_name_mention_remains_ambiguous() {
+        let f = Fixture::new();
+        f.skill("first", "review", true);
+        f.skill("second", "review", true);
+        let session = f.session();
+        assert_eq!(
+            session.select_input("$review", &[]).unwrap_err(),
+            SkillError::AmbiguousName
+        );
     }
     #[test]
     fn explicit_authorization_requires_accepted_complete_group_and_expires_next_turn() {

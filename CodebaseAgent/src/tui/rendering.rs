@@ -160,6 +160,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         if let Some(management) = state.management.as_mut() {
             modal::dim(frame);
             management.draw_localized(frame, &state.locale);
+        } else if state.skill_management_open {
+            draw_skill_management(frame, state);
         }
         return;
     }
@@ -245,13 +247,134 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
             state.sessions.as_mut().expect("session popup is open"),
             &state.locale,
         );
+    } else if state.skill_management_open {
+        draw_skill_management(frame, state);
     } else {
-        draw_slash_suggestions(frame, sections.input, state);
+        state.sync_skill_popup();
+        if state.focus == Focus::Input && state.skill_popup.is_open() {
+            let height = state
+                .skill_popup
+                .height()
+                .min(sections.input.y.saturating_sub(frame.area().y));
+            let area = Rect::new(
+                sections.input.x,
+                sections.input.y.saturating_sub(height),
+                sections.input.width,
+                height,
+            );
+            state.skill_popup.draw(
+                frame,
+                area,
+                &state.locale,
+                &state.locale.format(&messages::skills_popup_title()),
+                &state.locale.format(&messages::skills_popup_hint()),
+                &state.locale.format(&messages::skills_popup_empty()),
+            );
+        } else {
+            draw_slash_suggestions(frame, sections.input, state);
+        }
     }
     if state.app_settings.is_some() {
         settings_panel::draw(frame, state);
     }
     state.paint_readonly_selection(frame);
+}
+
+fn draw_skill_management(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(2).min(100);
+    let height = screen.height.saturating_sub(2).min(16);
+    if width < 4 || height < 4 {
+        frame.render_widget(Clear, screen);
+        let label = state
+            .skill_list
+            .get(state.skill_management_selection)
+            .map(|entry| format!("{} · Esc", entry.package.name()))
+            .unwrap_or_else(|| "Skills · Esc".into());
+        frame.render_widget(Paragraph::new(label), screen);
+        return;
+    }
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(state.locale.format(&messages::skills_manage_title()));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let details = inner.height >= 5;
+    let reserved = if details { 3 } else { 1 };
+    let rows = inner.height.saturating_sub(reserved).max(1) as usize;
+    let start = state
+        .skill_management_selection
+        .saturating_sub(rows.saturating_sub(1));
+    let mut lines = Vec::new();
+    for (index, entry) in state.skill_list.iter().enumerate().skip(start).take(rows) {
+        let selected = index == state.skill_management_selection;
+        let text = format!(
+            "{} {} {} — {}",
+            if selected { "›" } else { " " },
+            if entry.enabled { "[✓]" } else { "[ ]" },
+            entry.package.name(),
+            entry.package.description()
+        );
+        lines.push(Line::styled(
+            text,
+            if selected {
+                Style::default().fg(theme::ACCENT)
+            } else {
+                Style::default()
+            },
+        ));
+    }
+    if state.skill_list.is_empty() {
+        lines.push(Line::raw(
+            state.locale.format(&messages::skills_popup_empty()),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect::new(inner.x, inner.y, inner.width, rows as u16),
+    );
+    if details && let Some(entry) = state.skill_list.get(state.skill_management_selection) {
+        let path = entry.package.id().path().display().to_string();
+        let display = path.strip_prefix("\\\\?\\").unwrap_or(&path);
+        frame.render_widget(
+            Paragraph::new(display),
+            Rect::new(inner.x, inner.bottom().saturating_sub(3), inner.width, 1),
+        );
+    }
+    let diagnostics = state
+        .skills
+        .as_ref()
+        .and_then(|session| session.catalog())
+        .and_then(|catalog| {
+            if !catalog.is_complete() {
+                Some(state.locale.format(&messages::skills_incomplete()))
+            } else {
+                catalog.diagnostics().first().map(|diagnostic| {
+                    state.locale.format(&messages::skills_diagnostic(
+                        diagnostic.path.display().to_string(),
+                        diagnostic.error.to_string(),
+                    ))
+                })
+            }
+        })
+        .unwrap_or_default();
+    if details {
+        frame.render_widget(
+            Paragraph::new(diagnostics).style(Style::default().fg(theme::WARNING)),
+            Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
+        );
+    }
+    frame.render_widget(
+        Paragraph::new(state.locale.format(&messages::skills_manage_hint())),
+        Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1),
+    );
 }
 
 pub(super) fn draw_models(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
@@ -1838,7 +1961,9 @@ fn draw_input(
     }
     frame.render_widget(
         Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(
-            if composer_feedback_text(state).is_some() {
+            if composer_feedback_text(state).is_some()
+                && !matches!(state.input_feedback, Some(ComposerFeedback::Notice(_)))
+            {
                 theme::ERROR
             } else {
                 theme::MUTED
@@ -1880,8 +2005,42 @@ fn draw_input(
         })),
         prompt,
     );
+    let displayed_lines = if !empty && (!state.running || state.delivery.steering_enabled) {
+        let mentions = state.input.mention_ranges();
+        rows.iter()
+            .skip(state.input.viewport_row)
+            .take(usize::from(body.height))
+            .map(|row| {
+                let mut spans = Vec::new();
+                let mut start = row.start;
+                for mention in &mentions {
+                    let from = mention.start.max(row.start);
+                    let to = mention.end.min(row.end);
+                    if from >= to {
+                        continue;
+                    }
+                    if start < from {
+                        spans.push(Span::raw(state.input.text[start..from].to_owned()));
+                    }
+                    spans.push(Span::styled(
+                        state.input.text[from..to].to_owned(),
+                        Style::default()
+                            .fg(theme::ACCENT)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                    start = to;
+                }
+                if start < row.end {
+                    spans.push(Span::raw(state.input.text[start..row.end].to_owned()));
+                }
+                Line::from(spans)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        vec![Line::raw(display)]
+    };
     frame.render_widget(
-        Paragraph::new(display).style(Style::default().fg(
+        Paragraph::new(displayed_lines).style(Style::default().fg(
             if empty || (state.running && !state.delivery.steering_enabled) {
                 theme::MUTED
             } else {

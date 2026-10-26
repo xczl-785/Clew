@@ -71,7 +71,7 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
-在工作区中输入 `/skills` 查看本地方法包的来源、身份、策略和发现诊断；`/skills choose N` 将列表中的第 N 项绑定到下一次输入，也可在问题中使用唯一的 `$name`。`/skills clear` 清除下一次输入的选择，`/skills enable N`、`/skills disable N` 按身份保存启用覆盖，`/skills refresh` 刷新发现（活动 Turn 在下个安全边界应用）。选择仅表示输入意图；正文成功读取并接纳后另有状态，任务是否完成仍独立判断。未知、歧义或禁用的显式选择会保留草稿并提示修正。
+在输入框输入 `$`（或 `/skills`）打开 Skill 候选，继续输入筛选，↑↓ 选择，Enter/Tab 插入；此时不会发送消息，继续写需求后再次 Enter 提交。选中引用整体编辑、删除，并携带具体包身份；Esc 关闭候选并保留文字。`/skills manage`（候选中 Ctrl+G）管理启用/禁用：空格切换、Enter 插入、R 刷新。`/skills refresh` 仍可显式刷新。选择不表示正文已读取；未知、歧义、失效或禁用的显式要求会保留草稿并提示修正，实际加载由运行时复验。
 
 默认发现用户 `~/.agents/skills`、LocalDataRoot 下的 `skills/`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。Windows 应用根默认为 `%LOCALAPPDATA%/CodebaseAgent`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
 

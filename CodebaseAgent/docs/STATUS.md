@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills practice: technical delivery and M5 comparison verified; user review pending` |
-| Active | 离线技术验证、日常安装及获准的有/无 Skill 真实对照均完成；用户体验和理解复核待集中进行 |
-| Recommended action | 结合 `/skills` 试用反馈和两组回答，集中复核身份、接纳、压缩后重读及失败停止的控制流 |
+| State | `Skills composer: implementation authorized` |
+| Active | 用户反馈列表命令与隐藏选择不好用，已完成 Codex `$` 链路调查并授权四阶段连续改进 |
+| Recommended action | 按 Practice Plan 的输入引用、候选交互、生命周期与集中验收四阶段推进；每两阶段轻量复核 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
 

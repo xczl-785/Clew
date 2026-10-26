@@ -1,15 +1,23 @@
+use codebase_agent::skills::SkillSelection;
 use crossterm::event::KeyCode;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct InputEditor {
     pub(super) text: String,
     pub(super) cursor_byte: usize,
     pub(super) preferred_column: Option<usize>,
     pub(super) viewport_row: usize,
     pub(super) selection: Option<Selection>,
+    skill_mentions: Vec<SkillMention>,
+}
+
+#[derive(Clone)]
+struct SkillMention {
+    range: Range<usize>,
+    selection: SkillSelection,
 }
 
 impl From<String> for InputEditor {
@@ -28,6 +36,169 @@ pub(super) struct InputRow {
 }
 
 impl InputEditor {
+    pub(super) fn insert_skill(&mut self, range: Range<usize>, selection: SkillSelection) {
+        let range = self.expand_skill_range(range);
+        let token = format!("${}", selection.name);
+        let start = range.start;
+        self.replace(range, &token);
+        self.skill_mentions.push(SkillMention {
+            range: start..start + token.len(),
+            selection,
+        });
+        self.skill_mentions
+            .sort_by_key(|mention| mention.range.start);
+        self.cursor_byte = start + token.len();
+        self.clear_selection();
+        self.preferred_column = None;
+    }
+
+    pub(super) fn skill_selections(&self) -> Vec<SkillSelection> {
+        self.skill_mentions
+            .iter()
+            .filter(|mention| self.valid_mention(mention))
+            .map(|mention| mention.selection.clone())
+            .collect()
+    }
+
+    pub(super) fn mention_ranges(&self) -> Vec<Range<usize>> {
+        self.skill_mentions
+            .iter()
+            .filter(|mention| self.valid_mention(mention))
+            .map(|mention| mention.range.clone())
+            .collect()
+    }
+
+    pub(super) fn is_skill_range(&self, range: &Range<usize>) -> bool {
+        self.mention_ranges().iter().any(|mention| {
+            if range.is_empty() {
+                mention.start < range.start && range.start < mention.end
+            } else {
+                mention.start < range.end && range.start < mention.end
+            }
+        })
+    }
+
+    pub(super) fn restore_skills(&mut self, selections: &[SkillSelection]) {
+        self.skill_mentions.clear();
+        for selection in selections {
+            let token = format!("${}", selection.name);
+            let existing = self.text.match_indices(&token).find_map(|(start, _)| {
+                let range = start..start + token.len();
+                let terminated = self.text[range.end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '-');
+                (terminated && !self.is_skill_range(&range)).then_some(range)
+            });
+            let range = existing.unwrap_or_else(|| {
+                if !self.text.is_empty() && !self.text.ends_with(char::is_whitespace) {
+                    self.text.push(' ');
+                }
+                let start = self.text.len();
+                self.text.push_str(&token);
+                start..self.text.len()
+            });
+            self.skill_mentions.push(SkillMention {
+                range,
+                selection: selection.clone(),
+            });
+        }
+        self.skill_mentions
+            .sort_by_key(|mention| mention.range.start);
+        self.cursor_byte = self.text.len();
+        self.clear_selection();
+        self.preferred_column = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn prepend_draft(&mut self, text: &str, selections: &[SkillSelection]) {
+        let mut recovered = Self::from(text.to_owned());
+        recovered.restore_skills(selections);
+        self.prepend_editor(recovered);
+    }
+
+    pub(super) fn prepend_editor(&mut self, mut recovered: Self) {
+        if !recovered.text.is_empty() && !self.text.is_empty() {
+            recovered.text.push('\n');
+        }
+        self.replace(0..0, &recovered.text);
+        self.skill_mentions.extend(recovered.skill_mentions);
+        self.skill_mentions
+            .sort_by_key(|mention| mention.range.start);
+        self.cursor_byte = self.text.len();
+        self.clear_selection();
+        self.preferred_column = None;
+    }
+
+    pub(super) fn clear_skill_mentions(&mut self) {
+        for range in self.mention_ranges().into_iter().rev() {
+            if self.cursor_byte >= range.end {
+                self.cursor_byte -= range.len();
+            } else if self.cursor_byte > range.start {
+                self.cursor_byte = range.start;
+            }
+            self.replace(range, "");
+        }
+        self.skill_mentions.clear();
+        self.clear_selection();
+        self.normalize_cursor();
+        self.preferred_column = None;
+    }
+
+    fn valid_mention(&self, mention: &SkillMention) -> bool {
+        self.text
+            .get(mention.range.clone())
+            .is_some_and(|text| text.strip_prefix('$') == Some(mention.selection.name.as_str()))
+    }
+
+    fn snap_skill_boundary(&self, byte: usize) -> usize {
+        self.mention_ranges()
+            .into_iter()
+            .find(|range| range.start < byte && byte < range.end)
+            .map_or(byte, |range| {
+                if byte - range.start < range.end - byte {
+                    range.start
+                } else {
+                    range.end
+                }
+            })
+    }
+
+    fn expand_skill_range(&self, range: Range<usize>) -> Range<usize> {
+        if range.is_empty() {
+            let byte = self.snap_skill_boundary(self.boundary(range.start));
+            return byte..byte;
+        }
+        let mut expanded = self.boundary(range.start)..self.boundary(range.end);
+        for mention in self.mention_ranges() {
+            if mention.start < expanded.end && expanded.start < mention.end {
+                expanded.start = expanded.start.min(mention.start);
+                expanded.end = expanded.end.max(mention.end);
+            }
+        }
+        expanded
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        let valid: Vec<_> = self.mention_ranges();
+        self.skill_mentions.retain_mut(|mention| {
+            if !valid.contains(&mention.range) {
+                return false;
+            }
+            if mention.range.end <= range.start {
+                return true;
+            }
+            if mention.range.start >= range.end {
+                let shift = text.len() as isize - range.len() as isize;
+                mention.range.start = mention.range.start.checked_add_signed(shift).unwrap();
+                mention.range.end = mention.range.end.checked_add_signed(shift).unwrap();
+                return true;
+            }
+            false
+        });
+        self.text.replace_range(range, text);
+    }
+
     pub(super) fn insert(&mut self, text: &str) {
         let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
         let clean = normalized.chars().fold(String::new(), |mut output, ch| {
@@ -39,7 +210,8 @@ impl InputEditor {
             output
         });
         self.delete_selection();
-        self.text.insert_str(self.cursor_byte, &clean);
+        self.cursor_byte = self.snap_skill_boundary(self.cursor_byte);
+        self.replace(self.cursor_byte..self.cursor_byte, &clean);
         self.cursor_byte += clean.len();
         self.normalize_cursor();
         self.preferred_column = None;
@@ -50,20 +222,44 @@ impl InputEditor {
     }
 
     pub(super) fn previous(&self) -> usize {
-        self.text
+        if let Some(range) = self
+            .mention_ranges()
+            .into_iter()
+            .find(|range| range.start < self.cursor_byte && self.cursor_byte <= range.end)
+        {
+            return range.start;
+        }
+        let byte = self
+            .text
             .grapheme_indices(true)
             .map(|(byte, _)| byte)
             .take_while(|byte| *byte < self.cursor_byte)
             .last()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        self.mention_ranges()
+            .into_iter()
+            .find(|range| range.start < byte && byte < range.end)
+            .map_or(byte, |range| range.start)
     }
 
     pub(super) fn next(&self) -> usize {
-        self.text
+        if let Some(range) = self
+            .mention_ranges()
+            .into_iter()
+            .find(|range| range.start <= self.cursor_byte && self.cursor_byte < range.end)
+        {
+            return range.end;
+        }
+        let byte = self
+            .text
             .grapheme_indices(true)
             .map(|(byte, _)| byte)
             .find(|byte| *byte > self.cursor_byte)
-            .unwrap_or(self.text.len())
+            .unwrap_or(self.text.len());
+        self.mention_ranges()
+            .into_iter()
+            .find(|range| range.start < byte && byte < range.end)
+            .map_or(byte, |range| range.end)
     }
 
     pub(super) fn rows(&self, width: usize) -> Vec<InputRow> {
@@ -170,12 +366,14 @@ impl InputEditor {
                     .unwrap_or(self.text.len() - self.cursor_byte)
             }
             KeyCode::Backspace => {
-                let previous = self.previous();
-                self.text.drain(previous..self.cursor_byte);
-                self.cursor_byte = previous;
+                let range = self.expand_skill_range(self.previous()..self.cursor_byte);
+                self.cursor_byte = range.start;
+                self.replace(range, "");
             }
             KeyCode::Delete => {
-                self.text.drain(self.cursor_byte..self.next());
+                let range = self.expand_skill_range(self.cursor_byte..self.next());
+                self.cursor_byte = range.start;
+                self.replace(range, "");
             }
             _ => {}
         }
@@ -190,6 +388,7 @@ pub(super) enum SelectionUnit {
     Line,
 }
 
+#[derive(Clone)]
 pub(super) struct Selection {
     anchor: Range<usize>,
     range: Range<usize>,
@@ -199,16 +398,31 @@ pub(super) struct Selection {
 impl InputEditor {
     // Editing can join formerly separate graphemes across the edit boundary.
     fn normalize_cursor(&mut self) {
+        if self
+            .mention_ranges()
+            .iter()
+            .any(|range| range.start == self.cursor_byte || range.end == self.cursor_byte)
+        {
+            return;
+        }
         self.cursor_byte = self
             .text
             .grapheme_indices(true)
             .map(|(byte, _)| byte)
             .find(|byte| *byte >= self.cursor_byte)
             .unwrap_or(self.text.len());
+        self.cursor_byte = self.snap_skill_boundary(self.cursor_byte);
     }
 
     fn boundary(&self, byte: usize) -> usize {
         let byte = byte.min(self.text.len());
+        if self
+            .mention_ranges()
+            .iter()
+            .any(|range| range.start == byte || range.end == byte)
+        {
+            return byte;
+        }
         if byte == self.text.len() {
             return byte;
         }
@@ -247,7 +461,15 @@ impl InputEditor {
     }
 
     fn unit_range(&self, byte: usize, unit: SelectionUnit) -> Range<usize> {
-        match unit {
+        if matches!(unit, SelectionUnit::Word)
+            && let Some(range) = self
+                .mention_ranges()
+                .into_iter()
+                .find(|range| range.contains(&byte))
+        {
+            return range;
+        }
+        self.expand_skill_range(match unit {
             SelectionUnit::Grapheme => byte..byte,
             SelectionUnit::Word => self
                 .text
@@ -262,11 +484,15 @@ impl InputEditor {
                     .map_or(self.text.len(), |index| byte + index + 1);
                 start..end
             }
-        }
+        })
     }
 
     pub(super) fn begin_selection(&mut self, byte: usize, clicks: u8) {
-        let byte = self.boundary(byte);
+        let byte = if clicks == 1 {
+            self.snap_skill_boundary(self.boundary(byte))
+        } else {
+            self.boundary(byte)
+        };
         let unit = match clicks {
             2 => SelectionUnit::Word,
             3.. => SelectionUnit::Line,
@@ -283,7 +509,7 @@ impl InputEditor {
     }
 
     pub(super) fn extend_selection(&mut self, byte: usize) {
-        let byte = self.boundary(byte);
+        let byte = self.snap_skill_boundary(self.boundary(byte));
         let Some(selection) = self.selection.as_ref() else {
             return;
         };
@@ -307,8 +533,9 @@ impl InputEditor {
         let range = self.selection_range();
         self.clear_selection();
         if let Some(range) = range {
+            let range = self.expand_skill_range(range);
             self.cursor_byte = range.start;
-            self.text.replace_range(range, "");
+            self.replace(range, "");
             true
         } else {
             false
@@ -322,16 +549,92 @@ impl InputEditor {
         for (offset, grapheme) in self.text[row.start..row.end].grapheme_indices(true) {
             let end_column = columns + grapheme.width();
             if column < end_column {
-                return row.start + offset;
+                return self.snap_skill_boundary(row.start + offset);
             }
             columns = end_column;
         }
-        row.end
+        self.snap_skill_boundary(row.end)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn skill(name: &str, path: &str) -> codebase_agent::skills::SkillSelection {
+        codebase_agent::skills::SkillSelection {
+            id: path.into(),
+            name: name.to_owned(),
+            description: String::new(),
+            allow_implicit_invocation: false,
+        }
+    }
+
+    #[test]
+    fn skill_mentions_move_and_delete_as_whole_units() {
+        let mut editor = InputEditor::default();
+        editor.insert_skill(0..0, skill("audit", "a/SKILL.md"));
+        editor.edit_key(KeyCode::Left, 20);
+        assert_eq!(editor.cursor_byte, 0);
+        editor.edit_key(KeyCode::Right, 20);
+        assert_eq!(editor.cursor_byte, 6);
+        editor.edit_key(KeyCode::Backspace, 20);
+        assert!(editor.text.is_empty());
+        assert!(editor.skill_selections().is_empty());
+        editor.insert_skill(0..0, skill("audit", "a/SKILL.md"));
+        editor.cursor_byte = 0;
+        editor.edit_key(KeyCode::Delete, 20);
+        assert!(editor.text.is_empty());
+        assert!(editor.skill_selections().is_empty());
+    }
+
+    #[test]
+    fn unicode_edits_shift_mentions_and_selection_replacement_removes_identity() {
+        let mut editor = InputEditor::from("中🙂".to_owned());
+        editor.insert_skill(3..3, skill("audit", "a/SKILL.md"));
+        editor.cursor_byte = 0;
+        editor.insert("👩‍💻");
+        let start = "👩‍💻中".len();
+        assert_eq!(editor.mention_ranges(), vec![start..start + 6]);
+        assert_eq!(editor.hit_test(40, 0, 6), start);
+        editor.begin_selection(start + 2, 2);
+        editor.insert("替换");
+        assert_eq!(editor.text, "👩‍💻中替换🙂");
+        assert!(editor.skill_selections().is_empty());
+    }
+
+    #[test]
+    fn restoring_same_named_skills_preserves_distinct_identities_and_appends_missing() {
+        let first = skill("audit", "a/SKILL.md");
+        let second = skill("audit", "b/SKILL.md");
+        let mut editor = InputEditor::from("中 $audit 后".to_owned());
+        editor.restore_skills(&[first.clone(), second.clone()]);
+        assert_eq!(editor.text, "中 $audit 后 $audit");
+        assert_eq!(
+            editor.skill_selections(),
+            vec![first.clone(), second.clone()]
+        );
+        let ranges = editor.mention_ranges();
+        editor.cursor_byte = ranges[0].start;
+        editor.edit_key(KeyCode::Delete, 40);
+        assert_eq!(editor.skill_selections(), vec![second]);
+        editor.clear();
+        assert!(editor.skill_selections().is_empty());
+    }
+
+    #[test]
+    fn prepending_and_clearing_preserve_distinct_bindings_and_plain_text() {
+        let first = skill("audit", "a/SKILL.md");
+        let second = skill("audit", "b/SKILL.md");
+        let mut editor = InputEditor::from("draft ".to_owned());
+        editor.insert_skill(6..6, second.clone());
+        editor.prepend_draft("$audit queued", &[first.clone()]);
+        assert_eq!(editor.text, "$audit queued\ndraft $audit");
+        assert_eq!(editor.skill_selections(), vec![first, second]);
+        editor.clear_skill_mentions();
+        assert_eq!(editor.text, " queued\ndraft ");
+        assert_eq!(editor.cursor_byte, editor.text.len());
+        assert!(editor.skill_selections().is_empty());
+    }
 
     #[test]
     fn movement_deletion_and_wrapping_preserve_graphemes() {
