@@ -2,6 +2,8 @@
 pub(crate) mod fault_injection;
 mod projection;
 #[cfg(test)]
+mod skills_tests;
+#[cfg(test)]
 mod subagent_tests;
 
 use std::collections::HashSet;
@@ -70,6 +72,7 @@ pub struct JsonlThreadStore {
     writer: Option<BufWriter<StoreFile>>,
     thread_id: String,
     subagent_origin: Option<SubagentOrigin>,
+    skills_discovery_directory: Option<PathBuf>,
     repository: RepositoryBinding,
     restored_history: InMemoryHistory,
     display_history: Vec<ThreadDisplayEntry>,
@@ -241,6 +244,29 @@ pub(crate) enum ThreadEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_origin: Option<SubagentOrigin>,
     },
+    SkillsDiscoveryDirectory {
+        directory: PathBuf,
+    },
+    SkillContexts {
+        contexts: Vec<crate::skills::SkillContext>,
+    },
+    SkillUserMessageSubmitted {
+        input_id: String,
+        content: String,
+        selections: Vec<crate::skills::SkillSelection>,
+    },
+    SkillFunctionCallOutput {
+        call_id: u64,
+        content: String,
+        usage: crate::skills::SkillUse,
+    },
+    SkillsCompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+    },
     TurnStarted,
     UserMessage {
         content: String,
@@ -411,6 +437,7 @@ impl JsonlThreadStore {
                 .as_ref()
                 .map_or_else(InMemoryHistory::new, SubagentOrigin::initial_history),
             subagent_origin: subagent_origin.clone(),
+            skills_discovery_directory: None,
             display_history: Vec::new(),
             recovery_events: Vec::new(),
             next_sequence: 1,
@@ -510,6 +537,10 @@ impl JsonlThreadStore {
                     model_context: Some(ModelContextTransition::NewContext),
                     ..
                 }
+                | ThreadEvent::SkillsCompactionCheckpoint {
+                    model_context: Some(ModelContextTransition::NewContext),
+                    ..
+                }
                 | ThreadEvent::CollaborationCompactionCheckpoint {
                     model_context: Some(ModelContextTransition::NewContext),
                     ..
@@ -532,6 +563,13 @@ impl JsonlThreadStore {
             thread_id,
             repository,
             subagent_origin,
+            skills_discovery_directory: records.iter().find_map(|r| {
+                if let ThreadEvent::SkillsDiscoveryDirectory { directory } = &r.event {
+                    Some(directory.clone())
+                } else {
+                    None
+                }
+            }),
             restored_history,
             display_history,
             recovery_events,
@@ -586,6 +624,7 @@ impl JsonlThreadStore {
             .iter()
             .filter_map(|record| match &record.event {
                 ThreadEvent::UserMessage { content }
+                | ThreadEvent::SkillUserMessageSubmitted { content, .. }
                 | ThreadEvent::UserMessageSubmitted { content, .. } => {
                     let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
                     (!text.is_empty()).then_some(text)
@@ -675,6 +714,7 @@ impl JsonlThreadStore {
         restore_history(&records[1..], header_origin(&records))?;
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn compact_with_pending_collaboration(
         &mut self,
         summary: String,
@@ -699,6 +739,27 @@ impl JsonlThreadStore {
         model_context: Option<ModelContextTransition>,
         pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
+        // Derive usage from durable accepted facts, never from mutable tool state.
+        let bytes = fs::read(&self.path).map_err(|e| ThreadStoreError::Io(e.kind()))?;
+        let (mut records, _) = parse_records(&bytes)?;
+        if let Some(repair) = find_incomplete_turn(&records[1..])? {
+            extend_with_repair_records(&mut records, &self.thread_id, &repair);
+        }
+        let (current, _) = restore_history(&records[1..], header_origin(&records))?;
+        let mut manifest = current.skill_usage_manifest();
+        // Administrative compaction has no live catalog. Preserve clues without
+        // claiming that the old availability observation is still current.
+        for item in &mut manifest.items {
+            item.status = crate::skills::SkillUsageStatus::Unverified;
+        }
+        if !manifest.is_empty() {
+            return self.compact_with_skills(
+                summary,
+                model_context.is_some(),
+                pending_collaboration,
+                manifest,
+            );
+        }
         if summary.trim().is_empty() {
             return Err(ThreadStoreError::EmptyCompactionSummary);
         }
@@ -733,6 +794,87 @@ impl JsonlThreadStore {
         })
     }
 
+    pub fn skills_discovery_directory(&self) -> Option<&Path> {
+        self.skills_discovery_directory.as_deref()
+    }
+    pub fn ensure_skills_discovery_directory(
+        &mut self,
+        directory: &Path,
+    ) -> Result<(), ThreadStoreError> {
+        if let Some(saved) = &self.skills_discovery_directory {
+            return if saved == directory {
+                Ok(())
+            } else {
+                Err(ThreadStoreError::InvalidRecord)
+            };
+        }
+        if !directory.is_absolute() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        self.append_recovery(ThreadEvent::SkillsDiscoveryDirectory {
+            directory: directory.to_owned(),
+        })?;
+        self.skills_discovery_directory = Some(directory.to_owned());
+        Ok(())
+    }
+    pub(crate) fn compact_with_skills(
+        &mut self,
+        summary: String,
+        new_context: bool,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        if !skill_usage.is_valid() {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
+        if new_context {
+            self.validate_new_model_context()?;
+        } else if self.responses_state_seen {
+            return Err(ThreadStoreError::ResponsesCompactionUnsupported);
+        }
+        if summary.trim().is_empty() {
+            return Err(ThreadStoreError::EmptyCompactionSummary);
+        }
+        let compacted_through_sequence = self.next_sequence - 1;
+        let checkpoint_sequence = self.next_sequence;
+        let checkpoint = if skill_usage.is_empty() {
+            if pending.is_empty() {
+                ThreadEvent::CompactionCheckpoint {
+                    compacted_through_sequence,
+                    summary: summary.clone(),
+                    model_context: new_context.then_some(ModelContextTransition::NewContext),
+                }
+            } else {
+                ThreadEvent::CollaborationCompactionCheckpoint {
+                    compacted_through_sequence,
+                    summary: summary.clone(),
+                    model_context: new_context.then_some(ModelContextTransition::NewContext),
+                    pending_collaboration: pending.clone(),
+                }
+            }
+        } else {
+            ThreadEvent::SkillsCompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context: new_context.then_some(ModelContextTransition::NewContext),
+                pending_collaboration: pending.clone(),
+                skill_usage: skill_usage.clone(),
+            }
+        };
+        self.append_recovery(checkpoint)?;
+        self.restored_history
+            .replace_with_compaction_summary_and_skills(summary.clone(), skill_usage);
+        for message in pending {
+            self.restored_history
+                .append_user_message(message.model_content());
+        }
+        self.next_call_id = 1;
+        Ok(CompactionReceipt {
+            checkpoint_sequence,
+            compacted_through_sequence,
+            summary_bytes: summary.len(),
+        })
+    }
     pub fn restored_history(&self) -> &InMemoryHistory {
         &self.restored_history
     }
@@ -775,6 +917,11 @@ impl JsonlThreadStore {
     ) -> Result<(), ThreadStoreError> {
         let stage = match &event {
             ThreadEvent::ThreadCreated { .. } => "thread_created",
+            ThreadEvent::SkillsDiscoveryDirectory { .. } => "skills_discovery_directory",
+            ThreadEvent::SkillContexts { .. } => "skill_contexts",
+            ThreadEvent::SkillUserMessageSubmitted { .. } => "skill_user_message_submitted",
+            ThreadEvent::SkillFunctionCallOutput { .. } => "skill_tool_output",
+            ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
             ThreadEvent::TurnStarted => "turn_started",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
@@ -836,9 +983,39 @@ impl JsonlThreadStore {
         if matches!(&event, ThreadEvent::CollaborationMessage { message } if !message.is_valid()) {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        if matches!(&event, ThreadEvent::UserMessageSubmitted { input_id, .. } if input_id.trim().is_empty())
+        if matches!(&event, ThreadEvent::UserMessageSubmitted { input_id, .. } | ThreadEvent::SkillUserMessageSubmitted { input_id, .. } if input_id.trim().is_empty())
         {
             return Err(ThreadStoreError::InvalidRecord);
+        }
+        match &event {
+            ThreadEvent::SkillContexts { contexts } => {
+                let mut ids = HashSet::new();
+                if contexts.is_empty()
+                    || contexts.iter().any(|c| {
+                        !c.usage.is_valid() || c.content.is_empty() || !ids.insert(&c.usage.id)
+                    })
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+            }
+            ThreadEvent::SkillFunctionCallOutput { usage, .. } if !usage.is_valid() => {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            ThreadEvent::SkillsCompactionCheckpoint {
+                skill_usage,
+                pending_collaboration,
+                ..
+            } => {
+                let mut ids = HashSet::new();
+                if !skill_usage.is_valid()
+                    || pending_collaboration
+                        .iter()
+                        .any(|m| !m.is_valid() || !ids.insert(&m.id))
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+            }
+            _ => {}
         }
         #[cfg(test)]
         if let Some(remaining) = self.successful_appends_before_failure.as_mut() {
@@ -902,6 +1079,9 @@ impl JsonlThreadStore {
         if matches!(
             &record.event,
             ThreadEvent::CompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
+            } | ThreadEvent::SkillsCompactionCheckpoint {
                 model_context: Some(ModelContextTransition::NewContext),
                 ..
             } | ThreadEvent::CollaborationCompactionCheckpoint {
@@ -1124,6 +1304,11 @@ fn find_incomplete_turn(
                 summary,
                 ..
             }
+            | ThreadEvent::SkillsCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                ..
+            }
             | ThreadEvent::CollaborationCompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
@@ -1134,6 +1319,15 @@ fn find_incomplete_turn(
                 }
                 ensure_valid_checkpoint(record, *compacted_through_sequence, summary)?;
                 pending.clear();
+            }
+            ThreadEvent::SkillsDiscoveryDirectory { directory } => {
+                if !directory.is_absolute()
+                    || record.session_id.is_some()
+                    || record.turn_id.is_some()
+                    || active_turn.is_some()
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
             }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
@@ -1175,7 +1369,8 @@ fn unresolved_call_ids(
                     call_order.push(call.call_id);
                 }
             }
-            ThreadEvent::FunctionCallOutput { call_id, .. } => {
+            ThreadEvent::FunctionCallOutput { call_id, .. }
+            | ThreadEvent::SkillFunctionCallOutput { call_id, .. } => {
                 if !calls.contains(call_id) || !resolved.insert(*call_id) {
                     return Err(ThreadStoreError::InvalidRecord);
                 }
@@ -1194,6 +1389,8 @@ fn unresolved_call_ids(
                 }
             }
             ThreadEvent::UserMessage { .. }
+            | ThreadEvent::SkillContexts { .. }
+            | ThreadEvent::SkillUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }
             | ThreadEvent::CollaborationMessage { .. }
             | ThreadEvent::AssistantMessage { .. }
@@ -1203,6 +1400,8 @@ fn unresolved_call_ids(
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::SkillsDiscoveryDirectory { .. }
+            | ThreadEvent::SkillsCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),

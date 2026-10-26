@@ -19,6 +19,7 @@ pub(super) fn trace(record: &TraceRecord) {
     use TraceEvent::*;
     match &record.event {
         TurnStarted => info!("turn_started"),
+        SkillsLoaded { count } => info!("skills_loaded", count = *count),
         ModelRequested { history_len } => info!("model_requested", history_len = *history_len),
         ModelWaitThresholdReached { threshold_millis } => {
             info!("model_wait_threshold", elapsed_ms = *threshold_millis)

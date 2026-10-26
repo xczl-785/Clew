@@ -90,6 +90,7 @@ impl ToolSpec {
 pub struct ToolResult {
     content: String,
     is_error: bool,
+    skill_use: Option<crate::skills::SkillUse>,
 }
 
 impl ToolResult {
@@ -97,6 +98,7 @@ impl ToolResult {
         Self {
             content: content.into(),
             is_error: false,
+            skill_use: None,
         }
     }
 
@@ -104,6 +106,7 @@ impl ToolResult {
         Self {
             content: content.into(),
             is_error: true,
+            skill_use: None,
         }
     }
 
@@ -113,6 +116,17 @@ impl ToolResult {
 
     pub fn is_error(&self) -> bool {
         self.is_error
+    }
+
+    pub fn with_skill_use(mut self, usage: crate::skills::SkillUse) -> Self {
+        if !self.is_error {
+            self.skill_use = Some(usage);
+        }
+        self
+    }
+
+    pub fn skill_use(&self) -> Option<&crate::skills::SkillUse> {
+        self.skill_use.as_ref()
     }
 }
 
@@ -131,6 +145,10 @@ pub struct ToolCallContext<'a> {
 }
 
 pub trait ToolExecutor {
+    fn skills_session(&self) -> Option<crate::skills::SkillsSession> {
+        None
+    }
+
     fn specifications(&self) -> Vec<ToolSpec> {
         Vec::new()
     }
@@ -192,11 +210,20 @@ pub trait ToolExecutor {
 #[derive(Clone)]
 pub struct ToolRegistry {
     repository: RepositoryBinding,
+    skills: Option<crate::skills::SkillsSession>,
 }
 
 impl ToolRegistry {
     pub fn new(repository: RepositoryBinding) -> Self {
-        Self { repository }
+        Self {
+            repository,
+            skills: None,
+        }
+    }
+
+    pub fn with_skills(mut self, skills: crate::skills::SkillsSession) -> Self {
+        self.skills = Some(skills);
+        self
     }
 
     fn read_file(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
@@ -442,11 +469,24 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn skills_session(&self) -> Option<crate::skills::SkillsSession> {
+        self.skills.clone()
+    }
+
     fn specifications(&self) -> Vec<ToolSpec> {
-        repository_tool_specs()
+        let mut specs = repository_tool_specs();
+        if self.skills.is_some() {
+            specs.extend(crate::skills::skill_tool_specs());
+        }
+        specs
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
+        if let Some(skills) = &self.skills
+            && let Some(job) = crate::skills::prepare_skill_tool(skills, tool_name, arguments)
+        {
+            return job;
+        }
         let registry = self.clone();
         let name = tool_name.to_owned();
         let arguments = arguments.to_owned();

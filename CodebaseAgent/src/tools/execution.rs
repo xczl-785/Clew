@@ -12,6 +12,59 @@ pub struct ToolExecutionRuntime {
     supervisor: std::sync::mpsc::Sender<WorkerEvent>,
 }
 
+struct HostJob(Option<super::ToolJob>);
+impl ToolExecutor for HostJob {
+    fn prepare(&mut self, _: &str, _: &str) -> super::ToolJob {
+        self.0.take().expect("host preparation admitted once")
+    }
+}
+
+impl ToolExecutionRuntime {
+    /// Supervised host preparation; no model Call or Output is synthesized.
+    /// The caller commits returned state only after this cancellation boundary.
+    pub async fn run_host_job<R: Send + 'static>(
+        &self,
+        owner: &str,
+        cancellation: &TurnCancellation,
+        work: impl FnOnce(&TurnCancellation) -> R + Send + 'static,
+    ) -> Result<R, ToolResult> {
+        if cancellation.is_cancelled() {
+            return Err(super::cancelled());
+        }
+        let value = Arc::new(Mutex::new(None));
+        let result_slot = value.clone();
+        let mut worker = HostJob(Some(Box::new(move |token| {
+            if token.is_cancelled() {
+                return super::cancelled();
+            }
+            *result_slot.lock().expect("host result lock") = Some(work(&token));
+            ToolResult::success("")
+        })));
+        let receiver = self.start_in_context(
+            &mut worker,
+            owner,
+            "host_preparation",
+            "",
+            ToolConcurrency::Shared,
+            cancellation.clone(),
+            None,
+        )?;
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(super::cancelled()),
+            result = receiver => {
+                let result = result.map_err(|_| failure("HostPreparationFailed", "host worker did not return"))?;
+                if result.is_error() { return Err(result); }
+            }
+        }
+        if cancellation.is_cancelled() {
+            return Err(super::cancelled());
+        }
+        let result = value.lock().expect("host result lock").take();
+        result.ok_or_else(|| failure("HostPreparationFailed", "host worker did not return"))
+    }
+}
+
 #[derive(Default)]
 struct ExecutionState {
     running: usize,

@@ -71,6 +71,10 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
+在工作区中输入 `/skills` 查看本地方法包的来源、身份、策略和发现诊断；`/skills choose N` 将列表中的第 N 项绑定到下一次输入，也可在问题中使用唯一的 `$name`。`/skills clear` 清除下一次输入的选择，`/skills enable N`、`/skills disable N` 按身份保存启用覆盖，`/skills refresh` 刷新发现（活动 Turn 在下个安全边界应用）。选择仅表示输入意图；正文成功读取并接纳后另有状态，任务是否完成仍独立判断。未知、歧义或禁用的显式选择会保留草稿并提示修正。
+
+默认发现用户 `~/.agents/skills`、LocalDataRoot 下的 `skills/`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。Windows 应用根默认为 `%LOCALAPPDATA%/CodebaseAgent`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
+
 ### 构建并安装（日常开发主入口）
 
 首次安装和每次修改后的日常开发构建，统一运行以下脚本。**脚本编译成功后自动更新本机安装程序，不需要再手工复制。** 这是开发期快速安装/更新工具，正式分发的安装体系以后另定。机器需要 Rust/Cargo 及宿主构建工具（Windows MSVC 工具链需要对应 C++ Build Tools）。

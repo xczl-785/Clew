@@ -11,6 +11,8 @@ use codebase_agent::{
     ProductionModel, RepositoryBinding, SessionIdentity, TokenContextPolicy, ToolRegistry,
 };
 use codebase_agent::{local_data_root::LocalDataRoot, logging};
+#[cfg(test)]
+mod skills_live_check;
 use model_management::{DEBUG_OUTPUT_RESERVE_TOKENS, apply_debug_model};
 use serde_json::json;
 use tracing::Instrument;
@@ -376,7 +378,12 @@ async fn run(
     let timing = selected_model.timing();
     let model = ProductionModel::new(model_config.clone());
     let compactor = ModelCompactor::new(ProductionModel::new(model_config));
-    let tools = ToolRegistry::new(repository);
+    let environment = skill_environment(data_root, config_store.path())?;
+    let tools = ToolRegistry::new(repository).with_skills(
+        environment
+            .session(&store, &app_config)
+            .map_err(|error| locale.text(&error))?,
+    );
     let limits = execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
@@ -444,12 +451,14 @@ async fn run_managed_tui(
     )
     .map_err(|error| locale.format(&messages::cli_catalog_failed(format!("{error:?}"))))?;
     let tool_runtime = startup_settings.execution_runtime();
+    let skill_environment = skill_environment(data_root, &management.view().path)?;
     let factory = model_runtime::SessionFactory::new(
         repository,
         startup_settings.clone(),
         tool_runtime,
         arguments.debug_compact,
-    );
+    )
+    .with_skill_environment(skill_environment);
     let management = std::sync::Arc::new(std::sync::Mutex::new(management));
     let mut runtime = model_runtime::ModelRuntime::new(selected_model);
     let mut initial_question = None;
@@ -481,6 +490,17 @@ async fn run_managed_tui(
                 current_path: runtime.thread_path.clone(),
                 model_management: Some(management.clone()),
             };
+            if runtime.thread_path.is_none() {
+                match factory.workspace_skills() {
+                    Ok(session) => {
+                        preferences.set_workspace_skills(session, factory.tool_runtime())
+                    }
+                    Err(error) => {
+                        preferences.set_workspace_skills(None, factory.tool_runtime());
+                        preferences.workspace_skills_failed(error);
+                    }
+                }
+            }
             let outcome = if let Some(prepared) = runtime.take_prepared() {
                 let session = collaboration.attach(&prepared.thread_id, &factory, &catalog);
                 let inbox = session.inbox();
@@ -650,6 +670,26 @@ fn create_managed_conversation(
     catalog
         .create(&new_runtime_id("thread"))
         .map_err(|error| format!("thread creation failed: {error:?}"))
+}
+
+fn skill_environment(
+    data_root: Option<&LocalDataRoot>,
+    config_path: &Path,
+) -> Result<model_runtime::SkillEnvironment, String> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE");
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME");
+    Ok(model_runtime::SkillEnvironment {
+        application: data_root
+            .cloned()
+            .ok_or_else(|| "application data directory unavailable".to_owned())?,
+        home: home
+            .map(PathBuf::from)
+            .ok_or_else(|| "user home directory unavailable".to_owned())?,
+        discovery_directory: std::env::current_dir().map_err(|error| error.to_string())?,
+        config_path: config_path.to_owned(),
+    })
 }
 
 fn managed_model_items(management: &model_management::ModelManagement) -> Vec<tui::ModelListItem> {

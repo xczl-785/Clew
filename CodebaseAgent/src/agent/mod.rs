@@ -19,6 +19,7 @@ mod diagnostics;
 mod model_sampling;
 mod turn_context;
 use tracing::Instrument;
+mod skills;
 mod tool_batch;
 mod turn_input;
 use context_limit::ContextLimit;
@@ -378,6 +379,7 @@ impl EventSequence {
 #[derive(Debug, PartialEq, Eq)]
 pub enum TurnError {
     Cancelled,
+    Skills(crate::skills::SkillError),
     Model {
         kind: ModelErrorKind,
         diagnostic: String,
@@ -425,6 +427,7 @@ pub enum HistoryOperation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFailureKind {
+    Skills,
     Model,
     History,
     ContextLimit,
@@ -436,6 +439,7 @@ pub enum TurnFailureKind {
 impl TurnFailureKind {
     fn as_persisted_str(self) -> &'static str {
         match self {
+            Self::Skills => "skills",
             Self::Model => "model",
             Self::History => "history",
             Self::ContextLimit => "context_limit",
@@ -449,6 +453,9 @@ impl TurnFailureKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceEvent {
     TurnStarted,
+    SkillsLoaded {
+        count: usize,
+    },
     ModelRequested {
         history_len: usize,
     },
@@ -965,6 +972,12 @@ where
                         HistoryEntry::UserMessage(content) => {
                             RestoredConversationEntry::UserMessage(content.clone())
                         }
+                        HistoryEntry::SkillContext(context) => {
+                            RestoredConversationEntry::UserMessage(context.model_content())
+                        }
+                        HistoryEntry::SkillUsageManifest(manifest) => {
+                            RestoredConversationEntry::UserMessage(manifest.model_content())
+                        }
                         HistoryEntry::AssistantMessage(content)
                         | HistoryEntry::AssistantMessageWithState { content, .. } => {
                             RestoredConversationEntry::AssistantMessage {
@@ -1140,6 +1153,19 @@ where
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
         }
+        self.refresh_skills(cancellation).await?;
+        if let Some(session) = self.skills_session() {
+            session.clear_turn_authorization();
+            let text = initial_input
+                .as_ref()
+                .map(TurnInput::content)
+                .or(question.as_deref())
+                .unwrap_or("");
+            let choices = initial_input.as_ref().map(TurnInput::skills).unwrap_or(&[]);
+            session
+                .select_input(text, choices)
+                .map_err(TurnError::Skills)?;
+        }
         self.trace_records.clear();
         let started = std::time::Instant::now();
         let turn_id = self.allocate_turn_id();
@@ -1153,10 +1179,12 @@ where
         self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
         self.record_trace(turn_id, None, TraceEvent::TurnStarted);
         if let Some(input) = initial_input {
-            self.record_turn_input(turn_id, input)?;
+            self.record_turn_input(turn_id, input.clone())?;
             if let Some(committed) = committed {
                 committed(turn_id);
             }
+            self.load_input_skills(turn_id, &input, cancellation)
+                .await?;
         } else if let Some(question) = question {
             self.persist_event(
                 turn_id,
@@ -1165,7 +1193,11 @@ where
                     content: question.clone(),
                 },
             )?;
-            self.history.append_user_message(question);
+            self.history.append_user_message(question.clone());
+            if let Ok(input) = TurnInput::new("host-question", question) {
+                self.load_input_skills(turn_id, &input, cancellation)
+                    .await?;
+            }
         }
         let mut step_sequence = 0u64;
         loop {
@@ -1234,12 +1266,26 @@ where
             }
             // Initial input receives its first sampling before later supplements.
             if *step_sequence > 0 {
-                for input in active.take_pending() {
-                    self.record_turn_input(turn_id, input)?;
+                let pending = active.take_pending();
+                // Persist every admitted input before a failed method can terminate the Turn.
+                for input in &pending {
+                    self.record_turn_input(turn_id, input.clone())?;
+                }
+                if !pending.is_empty() {
+                    self.refresh_skills_in_turn(turn_id, cancellation).await?;
+                }
+                for input in &pending {
+                    self.load_input_skills(turn_id, input, cancellation).await?;
                 }
             }
+            if self
+                .skills_session()
+                .is_some_and(|session| session.take_refresh_request())
+            {
+                self.refresh_skills_in_turn(turn_id, cancellation).await?;
+            }
             self.record_collaboration_input(turn_id)?;
-            let prepared = self.prepare_model_request(turn_id);
+            let prepared = self.prepare_model_request(turn_id)?;
             let request_bytes = prepared.encoded_bytes;
             let request_tokens = prepared.estimated_tokens;
             if self.should_auto_compact(
@@ -1368,10 +1414,16 @@ where
         (self.model, self.tool_executor, self.history, self.compactor)
     }
 
-    fn prepare_model_request(&mut self, turn_id: TurnId) -> PreparedModelRequest {
+    fn prepare_model_request(
+        &mut self,
+        turn_id: TurnId,
+    ) -> Result<PreparedModelRequest, TurnError> {
+        let mut history = self.history.entries().to_vec();
+        self.append_skill_catalog(&mut history)
+            .map_err(|error| self.fail_skills(turn_id, error))?;
         let request = ModelRequest::new(
             CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
-            self.history.entries().to_vec(),
+            history,
             self.tool_executor.specifications(),
         );
         let encoded_bytes = request.encoded_size_bytes();
@@ -1403,11 +1455,11 @@ where
                 },
             );
         }
-        PreparedModelRequest {
+        Ok(PreparedModelRequest {
             request,
             encoded_bytes,
             estimated_tokens,
-        }
+        })
     }
 
     fn complete_turn(
@@ -1521,10 +1573,18 @@ where
         self.persist_event(
             turn_id,
             Some(step_id),
-            ThreadEvent::FunctionCallOutput {
-                call_id: call_id.value(),
-                content: output.content().to_owned(),
-                is_error: output.is_error(),
+            if let Some(usage) = output.skill_use() {
+                ThreadEvent::SkillFunctionCallOutput {
+                    call_id: call_id.value(),
+                    content: output.content().to_owned(),
+                    usage: usage.clone(),
+                }
+            } else {
+                ThreadEvent::FunctionCallOutput {
+                    call_id: call_id.value(),
+                    content: output.content().to_owned(),
+                    is_error: output.is_error(),
+                }
             },
         )?;
         self.history = updated_history;
@@ -1588,9 +1648,17 @@ where
         self.persist_event(
             turn_id,
             None,
-            ThreadEvent::UserMessageSubmitted {
-                input_id: input.id().to_owned(),
-                content: input.content().to_owned(),
+            if input.skills().is_empty() {
+                ThreadEvent::UserMessageSubmitted {
+                    input_id: input.id().to_owned(),
+                    content: input.content().to_owned(),
+                }
+            } else {
+                ThreadEvent::SkillUserMessageSubmitted {
+                    input_id: input.id().to_owned(),
+                    content: input.content().to_owned(),
+                    selections: input.skills().to_vec(),
+                }
             },
         )?;
         self.history.append_user_message(input.content());

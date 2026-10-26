@@ -294,6 +294,10 @@ where
         } else {
             FunctionCallOutput::success(call.id(), result.content())
         };
+        let output = match result.skill_use() {
+            Some(usage) => output.with_skill_use(usage.clone()),
+            None => output,
+        };
         self.commit_tool_output(turn_id, step_id, output)
     }
 }

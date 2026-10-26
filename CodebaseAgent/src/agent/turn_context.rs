@@ -159,14 +159,20 @@ where
                 ));
             }
         };
+        let skill_usage = self.compacted_skill_usage(turn_id, cancellation).await?;
         let mut replacement = vec![crate::history::HistoryEntry::CompactionSummary(
             summary.clone(),
         )];
+        if !skill_usage.is_empty() {
+            replacement.push(HistoryEntry::SkillUsageManifest(skill_usage.clone()));
+        }
         replacement.extend(
             pending_collaboration
                 .iter()
                 .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
         );
+        self.append_skill_catalog(&mut replacement)
+            .map_err(|error| self.fail_skills(turn_id, error))?;
         let compacted_request = ModelRequest::new(
             CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
             replacement,
@@ -275,10 +281,11 @@ where
                 },
             ));
         };
-        let receipt = match thread_store.compact_with_pending_collaboration(
+        let receipt = match thread_store.compact_with_skills(
             summary.clone(),
             establishes_new_context,
             pending_collaboration.clone(),
+            skill_usage.clone(),
         ) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -294,7 +301,8 @@ where
                 return Err(TurnError::ThreadStore(error));
             }
         };
-        self.history.replace_with_compaction_summary(summary);
+        self.history
+            .replace_with_compaction_summary_and_skills(summary, skill_usage);
         for message in pending_collaboration {
             self.history.append_user_message(message.model_content());
         }

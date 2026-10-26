@@ -1547,6 +1547,15 @@ impl ModelManagement {
         }
         view
     }
+    pub fn set_skill_enabled(&mut self, identity: PathBuf, enabled: bool) -> Result<(), Text> {
+        let mut document = self.document()?;
+        document.skills.disabled.retain(|path| path != &identity);
+        if !enabled {
+            document.skills.disabled.push(identity);
+        }
+        self.save_document(&document)
+    }
+
     fn document(&self) -> Result<ConfigFile, Text> {
         self.accepted
             .clone()
@@ -2041,6 +2050,30 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skill_policy_is_persisted_by_identity_without_changing_other_settings() {
+        let fixture = Fixture::new(Some(
+            r#"{"tools":{"parallel_limit":3},"skills":{"extra_roots":[]}}"#,
+        ));
+        let mut manager = fixture.management();
+        let identity = fixture.directory.join("method/SKILL.md");
+        manager.set_skill_enabled(identity.clone(), false).unwrap();
+        manager.set_skill_enabled(identity.clone(), false).unwrap();
+        let document: ConfigFile =
+            serde_json::from_str(&fs::read_to_string(&fixture.path).unwrap()).unwrap();
+        assert_eq!(document.skills.disabled, vec![identity.clone()]);
+        assert_eq!(document.tools.parallel_limit, 3);
+        manager.set_skill_enabled(identity, true).unwrap();
+        assert!(
+            fixture
+                .management()
+                .config()
+                .unwrap()
+                .skills()
+                .disabled
+                .is_empty()
+        );
+    }
     fn test_text(text: impl Into<codebase_agent::i18n::Text>) -> String {
         codebase_agent::i18n::LocaleSnapshot::new("zh-Hans")
             .unwrap()

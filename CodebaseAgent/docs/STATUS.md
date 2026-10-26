@@ -6,19 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills practice: M1 verified; M2 next` |
-| Active | 本地包发现、策略与受控读取库基础层已验证；尚未接入模型主循环 |
-| Recommended action | 进入 M2 输入/读取/请求闭环；M1/M2 后集中复核，不要求重复确认已接受行为 |
+| State | `Skills practice: M2–M4 verified; M5 live authorization pending` |
+| Active | 完整离线技术验证通过，正在 Git 交付及日常安装；真实模型对照尚未发出 |
+| Recommended action | 完成安装和交付；明确外发授权后运行两组真实对照，再结合体验集中复核理解 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
-| Open decision | 当前无阻塞行为决定；Deferred 保持原启动条件 |
+| Open decision | 已请求 OpenAI/gpt-6.1-sol 人工 fixture 两组对照的明确外发授权；非行为设计重开，Deferred 保持原启动条件 |
 
 ## Active
 
-2026-10-26 用户启动 Skills 实践的目标与基线梳理，指定 software-architecture，并确认按全局工作节奏偏好推进；随后确认 Codex 功能面对照清单，要求独立登记所有 Skills Deferred 并继续流程。当前范围已确认，完整行为方案待集中纠偏。开始时 Git 工作区干净，本轮仅静态核对与文档沉淀，未运行测试或修改业务代码。用户补充：本次使用的 subagent 统一为 gpt-6.1-sol、中等推理；该要求是本轮协作安排，不是产品的子 Agent 默认模型配置。
+2026-10-26 用户启动 Skills 实践，指定 software-architecture 并确认按工作节奏推进；已通过功能面对照清单、独立 Deferred 登记和行为集中纠偏，授权连续完成 M2–M5。本次 subagent 统一使用 gpt-6.1-sol、中等推理；这是协作安排，不改变产品的子 Agent 默认模型配置。
 
 后续集中纠偏已确认：默认来源增加 LocalDataRoot/skills；压缩只保留有界使用清单并核对失效，不固定保留正文或绑定旧版本，后续按需读最新文件。此前固定正文及旧版恢复方案已明确废弃，研究保留取舍依据。清单登记只来自成功接纳的正文读取；清理区分确定失效与临时不可用/扫描不完整。用户已选择显式失败停止后续采样并提示修正，进入 M1 实施。实现中的文件与测试在取得结果后记录，不将骨架或未运行检查声明为已交付能力。
 
-M1 已验证：`src/skills/` 与 LocalDataRoot/skills 提供独立库基础层；20 项定向测试及 224 项库/仓库工具/工具接口回归通过，格式检查通过。普通 Clippy 完成且新增模块无告警，严格 Clippy 因未改动的 6 项基线告警失败；具体位置与平台范围见[能力与验证](capabilities/skills-local-packages.md)。不为本切片安装尚未接线的日常程序；未运行真实模型调用。M2 尚需生产配置、输入及工具装配，M3–M5 尚未实现，学习理解复核也未关闭。
+M1 提交为 `6574278`。M2–M4 已接入真实 Agent 和应用入口：显式失败停止采样，整组容量检查后持久接纳；自主读取使用真实 Call/Output；压缩原子保留有界使用清单，刷新后按需读最新正文；子方 all/none 背景保留来源；`/skills` 首次提问前可用，Queue/Steer/草稿恢复保留结构化身份。两次轻量复核分别修正了正文提交前容量检查和恢复草稿丢失选择身份的问题，未扩大 Deferred。
+
+最终离线回归：独立临时应用数据根、串行执行全部测试，947 项通过、16 项忽略；格式通过，普通 Clippy 完成且新增 Skills 无告警。包括 32 项 Skills 单元、8 项运行时、3 项自动压缩和应用 491 项通过。环境失败、并行测试隔离限制、复核修正和固定 Codex 对照见[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
+
+真实模型对照的首次调用被自动审批拒绝，尚未发出请求；原因是测试数据与外部目的地未获明确授权。已提出具体批准项：向 OpenAI 的 Responses 端点使用现有 gpt-6.1-sol 配置，只发送人工 recovery-sample 与 recovery-analysis，最多两个 90 秒任务。等待用户回答，不绕过拒绝。日常安装正在标准脚本执行，体验和学习理解复核未关闭。
 
 2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
 

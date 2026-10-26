@@ -18,7 +18,13 @@
 
 Skills 本地基础层拥有来源根推导、有界发现、包身份与元信息/策略解析、同名消歧及包内文本读取。`roots` 从用户目录、绑定仓库祖先范围和 LocalDataRoot/skills 推导默认来源，额外根由调用方显式传入；不创建安装目录。`catalog` 保留元信息、来源和有界诊断，不持有全部正文；不完整扫描不能证明名称唯一。`package` 使用 serde_yaml_ng 解析 YAML，采用实际规范化路径和有界文件读取，包内链接不能扩大访问范围。
 
-重读沿原发现入口复验身份和策略，返回当前正文，不提供旧版本恢复。当前 API 为独立库基础能力，生产配置装配、Turn 接入、持久使用清单与 TUI 尚需后续阶段接线，进度见 STATUS。SkillCatalog 不拥有 History、Turn 生命周期或工具调度；取消检查只拒绝接纳迟到读取，不声称可以中断宿主阻塞文件 I/O。实际模型工具读取仍须通过已有 ToolExecutionRuntime 监督执行。
+重读沿原发现入口复验身份和策略，返回当前正文，不提供旧版本恢复。`session` 持有当前目录快照、结构化选择及 Turn 范围权限；`tool` 适配真实读取工具，不另建执行循环。`facts` 定义已接纳 `SkillContext`、成功读取 `SkillUse` 和有界 `SkillUsageManifest`。使用清单从 History 中的显式正文、成功 Output 回执及 checkpoint 清单导出，不能以工具缓存或摘要文字替代事实来源。权限作用域见[Skills 契约](../contracts/SKILLS_CONTRACT.md#按需读取最新版)。
+
+`agent/skills.rs` 是 Agent 私有准备阶段；宿主发现和显式加载复用 `ToolExecutionRuntime` 监督，不伪造模型 Call。正文组先经完整请求容量检查，再持久化 `SkillContexts`，之后才更新 History 和选择权限。自主读取继续沿原 Call/Output 提交链。`model/history_projection` 将显式正文和使用线索映射为带标签的方法文本，保持原生 Provider 事实与调用身份。
+
+压缩候选同时携带摘要、使用清单和待采样协作输入，由 Agent 检查总容量；Thread store 的 `SkillsCompactionCheckpoint` 一次持久提交，成功后再替换运行态投影。清单记录最近身份、当前可核实状态、裁剪标志和祖先来源，不保存正文恢复指针。`SubagentOrigin` 只提取当前可见 Skill 正文或已压缩线索，作为带来源背景；继承不生成子方工具读取事实。持久格式兼容约束见[Skills 契约](../contracts/SKILLS_CONTRACT.md#提交恢复与子方)。
+
+SkillCatalog 不拥有 History、Turn 生命周期或工具调度；取消检查只拒绝接纳迟到读取，不声称可以中断宿主阻塞文件 I/O。应用入口与完整交付验证进度见 STATUS。
 
 三类路径中仓库工具继续只读 RepositoryBinding；Skill 包读取单独校验包边界，不伪装成第二个代码仓库。当前安全假设沿用普通本地文件系统非对抗性并发变化；规范化与打开之间的恶意 TOCTOU 替换防护并未因此得到增强。
 

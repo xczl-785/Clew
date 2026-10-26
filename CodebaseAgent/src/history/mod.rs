@@ -1,3 +1,4 @@
+use crate::skills::{SkillContext, SkillUsageManifest, SkillUse};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 mod responses;
@@ -187,6 +188,7 @@ pub struct FunctionCallOutput {
     call_id: CallId,
     content: String,
     is_error: bool,
+    skill_use: Option<SkillUse>,
 }
 
 impl FunctionCallOutput {
@@ -195,6 +197,7 @@ impl FunctionCallOutput {
             call_id,
             content: content.into(),
             is_error: false,
+            skill_use: None,
         }
     }
 
@@ -203,7 +206,19 @@ impl FunctionCallOutput {
             call_id,
             content: content.into(),
             is_error: true,
+            skill_use: None,
         }
+    }
+
+    /// Only a successful, accepted body read may carry this receipt.
+    pub fn with_skill_use(mut self, usage: SkillUse) -> Self {
+        if !self.is_error {
+            self.skill_use = Some(usage);
+        }
+        self
+    }
+    pub fn skill_use(&self) -> Option<&SkillUse> {
+        self.skill_use.as_ref()
     }
 
     pub fn call_id(&self) -> CallId {
@@ -221,6 +236,8 @@ impl FunctionCallOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEntry {
+    SkillContext(SkillContext),
+    SkillUsageManifest(SkillUsageManifest),
     CompactionSummary(String),
     UserMessage(String),
     FunctionCallBatch(FunctionCallBatch),
@@ -271,6 +288,43 @@ impl InMemoryHistory {
 
     pub(crate) fn has_pending_calls(&self) -> bool {
         self.output_recorded.values().any(|recorded| !recorded)
+    }
+
+    pub(crate) fn append_skill_context(&mut self, context: SkillContext) {
+        self.entries.push(HistoryEntry::SkillContext(context));
+    }
+    pub(crate) fn append_skill_usage_manifest(&mut self, manifest: SkillUsageManifest) {
+        if !manifest.is_empty() {
+            self.entries
+                .push(HistoryEntry::SkillUsageManifest(manifest));
+        }
+    }
+    pub fn skill_usage_manifest(&self) -> SkillUsageManifest {
+        let mut manifest = SkillUsageManifest::default();
+        for entry in &self.entries {
+            match entry {
+                HistoryEntry::SkillUsageManifest(saved) => manifest.merge(saved),
+                HistoryEntry::SkillContext(context) => manifest.record(context.usage.clone()),
+                HistoryEntry::FunctionCallOutput(output) => {
+                    if let Some(usage) = output.skill_use() {
+                        manifest.record(usage.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        manifest
+    }
+    pub(crate) fn replace_with_compaction_summary_and_skills(
+        &mut self,
+        content: String,
+        manifest: SkillUsageManifest,
+    ) {
+        self.replace_with_compaction_summary(content);
+        if !manifest.is_empty() {
+            self.entries
+                .push(HistoryEntry::SkillUsageManifest(manifest));
+        }
     }
 
     pub(crate) fn append_user_message(&mut self, content: impl Into<String>) {

@@ -1319,5 +1319,136 @@
     "args": {},
     "context": "Model switch failed when no frozen model is available to restore",
     "max_columns": null
+  },
+  "skills-absolute-paths": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-error": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-config-unavailable": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-command": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-start-first": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-refresh": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-cleared": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-help": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-incomplete": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-disabled": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-implicit": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-explicit": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-entry": {
+    "args": {
+      "index": "number",
+      "name": "text",
+      "source": "text",
+      "policy": "text",
+      "identity": "text",
+      "description": "text"
+    },
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-diagnostic": {
+    "args": {
+      "path": "text",
+      "reason": "text"
+    },
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-chosen": {
+    "args": {
+      "name": "text"
+    },
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-policy-saved": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-failure": {
+    "args": {},
+    "context": "Skill failure timeline",
+    "max_columns": null
+  },
+  "skills-discovery-unavailable": {
+    "args": {},
+    "context": "Saved discovery directory recovery",
+    "max_columns": null
+  },
+  "skills-loaded": {
+    "args": {
+      "count": "number"
+    },
+    "context": "Durably loaded method bodies, not task completion",
+    "max_columns": null
+  },
+  "skills-source-user": {
+    "args": {},
+    "context": "Skills source",
+    "max_columns": null
+  },
+  "skills-source-application": {
+    "args": {},
+    "context": "Skills source",
+    "max_columns": null
+  },
+  "skills-source-project": {
+    "args": {},
+    "context": "Skills source",
+    "max_columns": null
+  },
+  "skills-source-extra": {
+    "args": {},
+    "context": "Skills source",
+    "max_columns": null
   }
 }

@@ -162,9 +162,19 @@ impl TuiState {
     }
 
     pub(super) fn submit_steer(&mut self, handle: &TurnInputHandle, content: String) {
+        let selections = match self.preflight_skills(&content, &[]) {
+            Ok(selections) => selections,
+            Err(error) => {
+                self.input = content.into();
+                self.input_feedback = Some(ComposerFeedback::Submission(error));
+                return;
+            }
+        };
         let Ok(input) = self.delivery.pending_inputs.create(content) else {
             return;
         };
+        let input = input.with_skills(selections);
+        self.skill_choices.clear();
         let expected = self
             .delivery
             .active_turn_id
@@ -264,6 +274,18 @@ impl TuiState {
     }
 
     pub(super) fn recover_rejected_draft(&mut self) {
+        for selection in self
+            .delivery
+            .pending_inputs
+            .pending()
+            .iter()
+            .filter(|item| matches!(item.status, PendingStatus::Rejected(_)))
+            .flat_map(|item| item.input.skills())
+        {
+            if !self.skill_choices.contains(selection) {
+                self.skill_choices.push(selection.clone());
+            }
+        }
         let text = self.delivery.pending_inputs.take_rejected_text();
         if !text.is_empty() {
             self.input = if self.input.text.is_empty() {
@@ -277,6 +299,17 @@ impl TuiState {
     }
 
     pub(super) fn restore_queue_draft(&mut self) {
+        for selection in self
+            .delivery
+            .pending_inputs
+            .queued()
+            .iter()
+            .flat_map(|input| input.skills())
+        {
+            if !self.skill_choices.contains(selection) {
+                self.skill_choices.push(selection.clone());
+            }
+        }
         let queued = self.delivery.pending_inputs.drain_queue_to_draft();
         if !queued.is_empty() {
             self.input = if self.input.text.is_empty() {

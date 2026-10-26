@@ -172,6 +172,12 @@ fn trace_event_json(record: &codebase_agent::TraceRecord) -> Value {
 
 fn history_entry_json(entry: &HistoryEntry) -> Value {
     match entry {
+        HistoryEntry::SkillContext(context) => {
+            json!({"kind":"skill_context","content":context.model_content()})
+        }
+        HistoryEntry::SkillUsageManifest(manifest) => {
+            json!({"kind":"skill_usage","content":manifest.model_content()})
+        }
         HistoryEntry::CompactionSummary(content) => {
             json!({ "kind": "compaction_summary", "content": content })
         }

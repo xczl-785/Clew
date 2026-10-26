@@ -1,4 +1,8 @@
 {
+  "skills": {
+    "extra_roots": [],
+    "disabled": []
+  },
   "subagents": {
     "max_agents": 4
   },

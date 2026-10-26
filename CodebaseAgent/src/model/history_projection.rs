@@ -167,6 +167,18 @@ pub(super) fn project(
             continue;
         }
         match entry {
+            HistoryEntry::SkillContext(context) => {
+                if !context.usage.is_valid() || context.content.is_empty() {
+                    return Err(invalid("invalid Skill context"));
+                }
+                projected.push(Entry::User(context.model_content()))
+            }
+            HistoryEntry::SkillUsageManifest(manifest) => {
+                if !manifest.is_valid() {
+                    return Err(invalid("invalid Skill usage manifest"));
+                }
+                projected.push(Entry::User(manifest.model_content()))
+            }
             HistoryEntry::CompactionSummary(text) => {
                 if summary_seen || !projected.is_empty() {
                     return Err(invalid("misplaced or duplicate compaction summary"));

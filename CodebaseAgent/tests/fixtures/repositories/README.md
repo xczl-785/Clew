@@ -12,6 +12,12 @@ fixture 的价值在于：文件内容、问题、正确答案和证据位置都
 - fixture 保持微型、稳定和带有刻意干扰，不追求表达完整语言生态。
 - 样本用于静态读取，不要求编译。
 
+## Skills recovery sample
+
+`recovery-sample/recovery.rs` 是 Skills 实践的微型恢复问题，按只读文本读取，不编译。问题：请求执行后崩溃，重开能否判断远端结果、是否自动重放？标准事实：`dispatch` 先同步 Requested、执行远端、再同步 Acknowledged；执行后确认前崩溃时，只有 Requested 不能证明远端结果。`reopen` 将无终结记录的请求标为 OutcomeUnknown，不调用 Remote，不自动重放；下一次 reopen 不重复返回已标记的不确定项。接口本身不证明底层存储的真实断电持久性。
+
+对应方法包在 `tests/fixtures/skills/recovery-analysis/`，仅说明分析步骤，不包含此样本答案。`skills_live_check::live_skills_recovery_comparison` 是显式启动的真实模型对照，默认测试忽略；两组均读取相同仓库，仅第二组加载方法。一次成功回答不证明方法稳定提升分析质量。
+
 ## Rust sample
 
 ### 文件树

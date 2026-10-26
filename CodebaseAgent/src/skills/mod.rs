@@ -1,7 +1,15 @@
 //! Local method packages. Discovery grants package access, never repository or execution rights.
 mod catalog;
+mod facts;
+mod input;
 mod package;
 mod roots;
+mod session;
+mod tool;
+
+pub use facts::{SkillContext, SkillUsageItem, SkillUsageManifest, SkillUsageStatus, SkillUse};
+pub use session::{PreparedSkills, SkillSelection, SkillsSession};
+pub use tool::{prepare_skill_tool, skill_tool_specs};
 
 use std::path::{Path, PathBuf};
 
@@ -88,6 +96,7 @@ impl SkillResource {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillError {
+    ExecutionUnavailable,
     Io(std::io::ErrorKind),
     NotFound,
     NotAFile,

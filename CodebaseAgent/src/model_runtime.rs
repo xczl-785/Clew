@@ -119,6 +119,69 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn skills_new_thread_saves_discovery_directory_and_reopen_ignores_new_cwd() {
+        let mut fixture = Fixture::new();
+        fs::create_dir_all(fixture.root.join("repo/module")).unwrap();
+        let directory = fs::canonicalize(fixture.root.join("repo/module")).unwrap();
+        let environment = SkillEnvironment {
+            application: codebase_agent::local_data_root::LocalDataRoot::new(
+                fixture.root.join("app"),
+            ),
+            home: fixture.root.join("home"),
+            discovery_directory: directory.clone(),
+            config_path: fixture.root.join("absent-config.json"),
+        };
+        fixture.factory = fixture
+            .factory
+            .clone()
+            .with_skill_environment(environment.clone());
+        let runtime = fixture.active();
+        let path = runtime.thread_path.unwrap();
+        let store = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(
+            store.skills_discovery_directory(),
+            Some(directory.as_path())
+        );
+        let mut changed = environment.clone();
+        changed.discovery_directory = fixture.root.clone();
+        assert!(
+            changed
+                .session(&store, &fixture.factory.startup_settings)
+                .is_ok()
+        );
+        fs::remove_dir(&directory).unwrap();
+        assert!(
+            changed
+                .session(&store, &fixture.factory.startup_settings)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn skills_legacy_thread_uses_bound_root_and_policy_reloads() {
+        let fixture = Fixture::new();
+        let store = fixture.catalog.create("legacy-skills").unwrap();
+        let identity = fixture.root.join("home/method/SKILL.md");
+        let environment = SkillEnvironment {
+            application: codebase_agent::local_data_root::LocalDataRoot::new(
+                fixture.root.join("app"),
+            ),
+            home: fixture.root.join("home"),
+            discovery_directory: fixture.root.join("nonexistent"),
+            config_path: fixture.root.join("skills-config.json"),
+        };
+        fs::write(
+            &environment.config_path,
+            serde_json::json!({"skills":{"disabled":[identity]}}).to_string(),
+        )
+        .unwrap();
+        let session = environment
+            .session(&store, &fixture.factory.startup_settings)
+            .unwrap();
+        assert_eq!(session.disabled(), vec![identity]);
+    }
+
+    #[test]
     fn subagent_crash_discovery_is_read_only_and_explicit_reopen_repairs_once() {
         use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
         use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
@@ -1166,8 +1229,57 @@ pub(crate) struct SessionFactory {
     startup_settings: AppConfig,
     tool_runtime: ToolExecutionRuntime,
     debug_compact: bool,
+    skill_environment: Option<SkillEnvironment>,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct SkillEnvironment {
+    pub application: codebase_agent::local_data_root::LocalDataRoot,
+    pub home: PathBuf,
+    pub discovery_directory: PathBuf,
+    pub config_path: PathBuf,
+}
+
+impl SkillEnvironment {
+    pub fn session(
+        &self,
+        store: &JsonlThreadStore,
+        settings: &AppConfig,
+    ) -> Result<codebase_agent::skills::SkillsSession, Text> {
+        let current = match std::fs::read_to_string(&self.config_path) {
+            Ok(text) => Some(AppConfig::parse_text(&text)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(messages::skills_config_unavailable().into()),
+        };
+        let settings = current.as_ref().unwrap_or(settings).skills();
+        let directory = store
+            .skills_discovery_directory()
+            .unwrap_or(store.repository().root());
+        let canonical = std::fs::canonicalize(directory)
+            .map_err(|_| Text::from(messages::skills_discovery_unavailable()))?;
+        if canonical != directory
+            || !canonical.starts_with(store.repository().root())
+            || !canonical.is_dir()
+        {
+            return Err(messages::skills_discovery_unavailable().into());
+        }
+        let roots = codebase_agent::skills::discover_roots(
+            store.repository(),
+            directory,
+            &self.home,
+            &self.application,
+            &settings.extra_roots,
+        )
+        .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
+        codebase_agent::skills::SkillsSession::new(
+            roots,
+            settings.disabled.clone(),
+            Default::default(),
+        )
+        .map_err(|error| messages::skills_error(error.to_string()).into())
+    }
 }
 
 #[cfg(test)]
@@ -1189,9 +1301,48 @@ impl SessionFactory {
             startup_settings,
             tool_runtime,
             debug_compact,
+            skill_environment: None,
             #[cfg(test)]
             faults: Default::default(),
         }
+    }
+
+    pub fn with_skill_environment(mut self, environment: SkillEnvironment) -> Self {
+        self.skill_environment = Some(environment);
+        self
+    }
+
+    pub fn workspace_skills(&self) -> Result<Option<codebase_agent::skills::SkillsSession>, Text> {
+        let Some(environment) = &self.skill_environment else {
+            return Ok(None);
+        };
+        let current = match std::fs::read_to_string(&environment.config_path) {
+            Ok(text) => AppConfig::parse_text(&text)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.startup_settings.clone()
+            }
+            Err(_) => return Err(messages::skills_config_unavailable().into()),
+        };
+        let settings = current.skills();
+        let roots = codebase_agent::skills::discover_roots(
+            &self.repository,
+            &environment.discovery_directory,
+            &environment.home,
+            &environment.application,
+            &settings.extra_roots,
+        )
+        .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
+        codebase_agent::skills::SkillsSession::new(
+            roots,
+            settings.disabled.clone(),
+            Default::default(),
+        )
+        .map(Some)
+        .map_err(|error| messages::skills_error(error.to_string()).into())
+    }
+
+    pub fn tool_runtime(&self) -> ToolExecutionRuntime {
+        self.tool_runtime.clone()
     }
 
     pub fn open(
@@ -1348,7 +1499,7 @@ impl SessionFactory {
 
     fn assemble_with_identity(
         &self,
-        store: JsonlThreadStore,
+        mut store: JsonlThreadStore,
         snapshot: &ModelSnapshot,
         identity: SessionIdentity,
     ) -> Result<PreparedSession, SessionPreparationError> {
@@ -1369,26 +1520,34 @@ impl SessionFactory {
             self.debug_compact,
             &snapshot.model,
         );
-        let agent = Agent::with_tool_executor(
-            model,
-            ToolRegistry::new(self.repository.clone()),
-            limits,
-            identity,
-        )
-        .with_tool_execution_runtime(self.tool_runtime.clone())
-        .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)
-        .expect("validated auto compaction threshold")
-        .with_model_request_timing(snapshot.model.timing())
-        .with_model_retry_policy(
-            ModelRetryPolicy::new(
-                crate::MODEL_RETRY_ATTEMPTS,
-                crate::MODEL_RETRY_INITIAL_BACKOFF,
+        let tools = if let Some(environment) = &self.skill_environment {
+            if store.skills_discovery_directory().is_none() {
+                // Legacy records intentionally use the repository root, never this process cwd.
+                let directory = store.repository().root().to_owned();
+                store
+                    .ensure_skills_discovery_directory(&directory)
+                    .map_err(|error| format!("skills discovery metadata failed: {error:?}"))?;
+            }
+            ToolRegistry::new(self.repository.clone())
+                .with_skills(environment.session(&store, &self.startup_settings)?)
+        } else {
+            ToolRegistry::new(self.repository.clone())
+        };
+        let agent = Agent::with_tool_executor(model, tools, limits, identity)
+            .with_tool_execution_runtime(self.tool_runtime.clone())
+            .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)
+            .expect("validated auto compaction threshold")
+            .with_model_request_timing(snapshot.model.timing())
+            .with_model_retry_policy(
+                ModelRetryPolicy::new(
+                    crate::MODEL_RETRY_ATTEMPTS,
+                    crate::MODEL_RETRY_INITIAL_BACKOFF,
+                )
+                .expect("fixed retry policy"),
             )
-            .expect("fixed retry policy"),
-        )
-        .expect("model timing configured")
-        .with_thread_store(store)
-        .map_err(|error| format!("session restoration failed: {error:?}"))?;
+            .expect("model timing configured")
+            .with_thread_store(store)
+            .map_err(|error| format!("session restoration failed: {error:?}"))?;
         Ok(PreparedSession {
             agent,
             thread_id,
@@ -1515,9 +1674,21 @@ impl ModelRuntime {
         let result = if let Some(path) = &self.thread_path {
             factory.open(path, &snapshot)
         } else {
-            let store = catalog
+            let mut store = catalog
                 .create(&crate::new_runtime_id("thread"))
                 .map_err(|error| messages::runtime_thread_create(format!("{error:?}")))?;
+            if let Some(environment) = &factory.skill_environment {
+                let cwd = std::fs::canonicalize(&environment.discovery_directory)
+                    .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
+                let directory = if cwd.starts_with(factory.repository.root()) {
+                    cwd
+                } else {
+                    factory.repository.root().to_owned()
+                };
+                store
+                    .ensure_skills_discovery_directory(&directory)
+                    .map_err(|error| Text::from(messages::skills_error(format!("{error:?}"))))?;
+            }
             self.thread_path = Some(store.path().to_owned());
             self.thread_id = Some(store.thread_id().to_owned());
             factory.assemble(store, &snapshot)

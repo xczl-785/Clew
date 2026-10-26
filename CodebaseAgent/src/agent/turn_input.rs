@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 pub struct TurnInput {
     id: String,
     content: String,
+    skills: Vec<crate::skills::SkillSelection>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +21,7 @@ impl TurnInput {
         let input = Self {
             id: id.into(),
             content: content.into(),
+            skills: Vec::new(),
         };
         if input.id.trim().is_empty() {
             return Err(TurnInputError::EmptyId);
@@ -34,6 +36,15 @@ impl TurnInput {
     }
     pub fn content(&self) -> &str {
         &self.content
+    }
+
+    pub fn with_skills(mut self, skills: Vec<crate::skills::SkillSelection>) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    pub fn skills(&self) -> &[crate::skills::SkillSelection] {
+        &self.skills
     }
 }
 

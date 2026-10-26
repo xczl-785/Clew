@@ -19,6 +19,7 @@ pub(super) fn restore_history(
     let mut call_ids = HashMap::<(String, u64), CallId>::new();
     let mut next_call_id = 1;
     let mut responses_state_seen = false;
+    let mut discovery_seen = false;
 
     for record in records {
         // Validate durable attachment facts even when an interrupted final is not delivered/replayed.
@@ -45,7 +46,8 @@ pub(super) fn restore_history(
         {
             return Err(ThreadStoreError::InvalidRecord);
         }
-        if let ThreadEvent::UserMessageSubmitted { input_id, .. } = &record.event
+        if let ThreadEvent::UserMessageSubmitted { input_id, .. }
+        | ThreadEvent::SkillUserMessageSubmitted { input_id, .. } = &record.event
             && input_id.trim().is_empty()
         {
             return Err(ThreadStoreError::InvalidRecord);
@@ -125,6 +127,12 @@ pub(super) fn restore_history(
                 summary,
                 model_context,
             }
+            | ThreadEvent::SkillsCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                model_context,
+                ..
+            }
             | ThreadEvent::CollaborationCompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
@@ -149,8 +157,22 @@ pub(super) fn restore_history(
                     }
                     responses_state_seen = false;
                 }
-                history.replace_with_compaction_summary(summary.clone());
-                if let ThreadEvent::CollaborationCompactionCheckpoint {
+                if let ThreadEvent::SkillsCompactionCheckpoint { skill_usage, .. } = &record.event {
+                    if !skill_usage.is_valid() {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    history.replace_with_compaction_summary_and_skills(
+                        summary.clone(),
+                        skill_usage.clone(),
+                    );
+                } else {
+                    history.replace_with_compaction_summary(summary.clone());
+                }
+                if let ThreadEvent::SkillsCompactionCheckpoint {
+                    pending_collaboration,
+                    ..
+                }
+                | ThreadEvent::CollaborationCompactionCheckpoint {
                     pending_collaboration,
                     ..
                 } = &record.event
@@ -166,6 +188,17 @@ pub(super) fn restore_history(
                 pending.clear();
                 call_ids.clear();
                 next_call_id = 1;
+            }
+            ThreadEvent::SkillsDiscoveryDirectory { directory } => {
+                if discovery_seen
+                    || !directory.is_absolute()
+                    || active_turn.is_some()
+                    || record.session_id.is_some()
+                    || record.turn_id.is_some()
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                discovery_seen = true;
             }
             ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
             _ => {
@@ -245,6 +278,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 })
             }
             ThreadEvent::UserMessage { content }
+            | ThreadEvent::SkillUserMessageSubmitted { content, .. }
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 entries.push(ThreadDisplayEntry::UserMessage(content.clone()))
             }
@@ -286,6 +320,17 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                     }));
                 }
             }
+            ThreadEvent::SkillFunctionCallOutput {
+                call_id, content, ..
+            } => {
+                if let Some(index) =
+                    tool_entries.get(&(record.session_id.clone().unwrap_or_default(), *call_id))
+                    && let ThreadDisplayEntry::ToolCall(tool) = &mut entries[*index]
+                {
+                    tool.output = Some(content.clone());
+                    tool.is_error = false;
+                }
+            }
             ThreadEvent::FunctionCallOutput {
                 call_id,
                 content,
@@ -319,12 +364,15 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
             ThreadEvent::CompactionCheckpoint { .. }
+            | ThreadEvent::SkillsCompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. } => {
                 entries.push(ThreadDisplayEntry::CompactionCheckpoint {
                     sequence: record.sequence,
                 })
             }
-            ThreadEvent::ThreadCreated { .. } => {}
+            ThreadEvent::ThreadCreated { .. }
+            | ThreadEvent::SkillContexts { .. }
+            | ThreadEvent::SkillsDiscoveryDirectory { .. } => {}
         }
     }
     entries
@@ -388,11 +436,47 @@ fn replay_turn(
     for record in records {
         match &record.event {
             ThreadEvent::UserMessage { content }
+            | ThreadEvent::SkillUserMessageSubmitted { content, .. }
             | ThreadEvent::UserMessageSubmitted { content, .. } => {
                 history.append_user_message(content.clone())
             }
             ThreadEvent::CollaborationMessage { message } => {
                 history.append_user_message(message.model_content())
+            }
+            ThreadEvent::SkillContexts { contexts } => {
+                if contexts.is_empty()
+                    || contexts
+                        .iter()
+                        .any(|c| !c.usage.is_valid() || c.content.is_empty())
+                {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                for context in contexts {
+                    history.append_skill_context(context.clone());
+                }
+            }
+            ThreadEvent::SkillFunctionCallOutput {
+                call_id,
+                content,
+                usage,
+            } => {
+                if !usage.is_valid() {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                let session = record
+                    .session_id
+                    .as_ref()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                let id = call_ids
+                    .get(&(session.clone(), *call_id))
+                    .copied()
+                    .ok_or(ThreadStoreError::InvalidRecord)?;
+                history
+                    .append_output(
+                        FunctionCallOutput::success(id, content.clone())
+                            .with_skill_use(usage.clone()),
+                    )
+                    .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::FunctionCallBatch {
                 calls,
@@ -488,6 +572,8 @@ fn replay_turn(
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
             | ThreadEvent::Interrupted { .. }
+            | ThreadEvent::SkillsDiscoveryDirectory { .. }
+            | ThreadEvent::SkillsCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),

@@ -77,6 +77,7 @@ mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
 mod observation_navigation;
 mod rendering;
+mod skills_interaction;
 mod steering;
 use rendering::*;
 #[cfg(test)]
@@ -207,6 +208,10 @@ pub struct ManagedTuiContext {
 
 #[derive(Default)]
 pub struct TuiPreferences {
+    workspace_skills: Option<(
+        codebase_agent::skills::SkillsSession,
+        codebase_agent::ToolExecutionRuntime,
+    )>,
     observation_mode: ObservationMode,
     model_switch_view: Option<Box<TuiState>>,
     session_list_view: Option<SavedSessionList>,
@@ -226,6 +231,16 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
+    pub fn workspace_skills_failed(&mut self, error: Text) {
+        self.submission_error = Some(error);
+    }
+    pub fn set_workspace_skills(
+        &mut self,
+        session: Option<codebase_agent::skills::SkillsSession>,
+        runtime: codebase_agent::ToolExecutionRuntime,
+    ) {
+        self.workspace_skills = session.map(|session| (session, runtime));
+    }
     pub fn submission_failed(&mut self, question: String, error: Text) {
         if let Some(state) = self
             .model_switch_view
@@ -305,6 +320,7 @@ impl SlashCommand {
             "/configure" => messages::ui_command_configure(),
             "/settings" => messages::ui_command_settings(),
             "/language" => messages::ui_command_language(),
+            "/skills" => messages::skills_command(),
             _ => unreachable!("registered command"),
         }
     }
@@ -348,6 +364,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/language",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/skills",
         aliases: &[],
     },
 ];
@@ -514,6 +534,11 @@ where
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    agent
+        .refresh_skills(&TurnCancellation::new())
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    state.skills = agent.skills_session();
     initialize_language(&mut state, language.as_ref());
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
@@ -567,6 +592,14 @@ where
                 unreachable!("local language action handled")
             }
             UiAction::Continue => {}
+            UiAction::Skills(command) => {
+                state.skills_command(&command, managed);
+                agent
+                    .refresh_skills(&TurnCancellation::new())
+                    .await
+                    .map_err(|error| format!("{error:?}"))?;
+                redraw = true;
+            }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::SwitchConversation(path) => {
@@ -595,6 +628,40 @@ where
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
             UiAction::Submit(question) => {
+                let existing_input = queued_start
+                    .as_ref()
+                    .or_else(|| state.delivery.pending_inputs.starting_input());
+                let selected = match if let Some(input) = existing_input {
+                    state.skills.as_ref().map_or_else(
+                        || Ok(input.skills().to_vec()),
+                        |session| {
+                            session
+                                .select_input(&question, input.skills())
+                                .map_err(|error| {
+                                    Text::from(messages::skills_error(error.to_string()))
+                                })
+                        },
+                    )
+                } else {
+                    state.preflight_skills(&question, &[])
+                } {
+                    Ok(selected) => selected,
+                    Err(error) => {
+                        if let Some(input) = existing_input {
+                            for selection in input.skills() {
+                                if !state.skill_choices.contains(selection) {
+                                    state.skill_choices.push(selection.clone());
+                                }
+                            }
+                        }
+                        if state.delivery.pending_inputs.starting() {
+                            state.fail_start_submission(error.clone());
+                        }
+                        state.input = question.into();
+                        state.input_feedback = Some(ComposerFeedback::Submission(error));
+                        continue;
+                    }
+                };
                 let title_question = title_eligible.then(|| question.clone());
                 if let Some(controller) =
                     managed.and_then(|context| context.model_management.as_ref())
@@ -625,6 +692,7 @@ where
                     }
                 }
                 let steering_input = if state.delivery.steering_enabled {
+                    let from_queue = queued_start.is_some();
                     let input = queued_start
                         .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
                         .unwrap_or_else(|| {
@@ -634,7 +702,10 @@ where
                                 .create(question.clone())
                                 .expect("nonempty submission")
                         });
-                    Some(input)
+                    if !from_queue {
+                        state.skill_choices.clear();
+                    }
+                    Some(input.with_skills(selected))
                 } else {
                     None
                 };
@@ -694,6 +765,7 @@ where
                             let action = state.handle_event_with_preferences(event, preferences);
                             input.acknowledge(state.app_settings.is_none());
                             let action = language_action(action,&mut state,language.as_ref());
+                            if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
                             if let UiAction::Submit(content) = action
                                 && state.delivery.steering_enabled {
                                 state.submit_steer(&input_handle, content);
@@ -718,6 +790,7 @@ where
                                 let action = state.handle_event_with_preferences(event, preferences);
                                 input.acknowledge(state.app_settings.is_none());
                                 let action = language_action(action,&mut state,language.as_ref());
+                                if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
                                 if let UiAction::Submit(content) = action
                                     && state.delivery.steering_enabled {
                                     state.submit_steer(&input_handle, content);
@@ -899,6 +972,13 @@ async fn run_blank_loop(
     let mut state = TuiState::with_preferences(metadata, preferences);
     initialize_language(&mut state, language.as_ref());
     state.managed_commands = true;
+    if managed.current_path.is_none() {
+        state.skills = preferences
+            .workspace_skills
+            .as_ref()
+            .map(|(session, _)| session.clone());
+        skills_interaction::refresh_workspace_skills(&mut state, preferences).await;
+    }
     state.management_available = managed.model_management.is_some();
     let mut events = EventStream::new();
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
@@ -933,9 +1013,21 @@ async fn run_blank_loop(
                 unreachable!("local language action handled")
             }
             UiAction::Continue => {}
+            UiAction::Skills(command) => {
+                state.skills_command(&command, Some(managed));
+                skills_interaction::refresh_workspace_skills(&mut state, preferences).await;
+            }
             UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => {
+                let selections = match state.preflight_skills(&question, &[]) {
+                    Ok(selections) => selections,
+                    Err(error) => {
+                        state.input = question.into();
+                        state.input_feedback = Some(ComposerFeedback::Submission(error));
+                        continue;
+                    }
+                };
                 if let Some(controller) = managed.model_management.as_ref() {
                     let mut controller = controller.lock().unwrap();
                     controller.poll();
@@ -953,7 +1045,9 @@ async fn run_blank_loop(
                     .delivery
                     .pending_inputs
                     .create(question.clone())
-                    .expect("nonempty submission");
+                    .expect("nonempty submission")
+                    .with_skills(selections);
+                state.skill_choices.clear();
                 state.begin_input_turn(&input);
                 draw_terminal(terminal, &mut state)?;
                 preferences.model_switch_view = Some(Box::new(state));
@@ -1298,6 +1392,7 @@ impl ScrollViewport {
 
 enum UiAction {
     Continue,
+    Skills(String),
     ChangeLanguage(String),
     ReloadLanguage,
     Submit(String),
@@ -1560,6 +1655,9 @@ struct TuiState {
     management_available: bool,
     input: InputEditor,
     input_feedback: Option<ComposerFeedback>,
+    skills: Option<codebase_agent::skills::SkillsSession>,
+    skill_choices: Vec<codebase_agent::skills::SkillSelection>,
+    skill_list: Vec<codebase_agent::skills::SkillEntry>,
     submission_blocked: Option<Text>,
     model_access_notice: Option<ModelAccessNotice>,
     conversation: Conversation,
@@ -2005,6 +2103,9 @@ impl TuiState {
             management_available: false,
             input: InputEditor::default(),
             input_feedback: None,
+            skills: None,
+            skill_choices: Vec::new(),
+            skill_list: Vec::new(),
             submission_blocked: None,
             model_access_notice: None,
             conversation,
@@ -2149,6 +2250,15 @@ impl TuiState {
         if self.sessions.is_some() {
             return self.handle_session_key(key);
         }
+        if key.code == KeyCode::Enter
+            && self.focus == Focus::Input
+            && !self.input.text.contains('\n')
+            && (self.input.text == "/skills" || self.input.text.starts_with("/skills "))
+        {
+            let command = self.input.text.clone();
+            self.input.clear();
+            return UiAction::Skills(command);
+        }
         if key.code == KeyCode::F(3) {
             if !self.observation_visible() {
                 self.observation_mode = ObservationMode::Open;
@@ -2263,12 +2373,23 @@ impl TuiState {
                         return UiAction::Continue;
                     }
                     let content = self.input.text.clone();
+                    let selections = match self.preflight_skills(&content, &[]) {
+                        Ok(selections) => selections,
+                        Err(error) => {
+                            self.input_feedback = Some(ComposerFeedback::Submission(error));
+                            return UiAction::Continue;
+                        }
+                    };
                     self.input.clear();
                     if key.code == KeyCode::F(7) || self.delivery.pending_inputs.starting() {
-                        self.delivery
+                        let input = self
+                            .delivery
                             .pending_inputs
-                            .enqueue(content)
-                            .expect("nonempty composer");
+                            .create(content)
+                            .expect("nonempty composer")
+                            .with_skills(selections);
+                        self.delivery.pending_inputs.enqueue_input(input);
+                        self.skill_choices.clear();
                         UiAction::Continue
                     } else {
                         UiAction::Submit(content)
@@ -3571,6 +3692,7 @@ fn format_trace(record: &codebase_agent::TraceRecord) -> String {
             format!("model returned {count} tool call(s)")
         }
         TraceEvent::ModelReturnedFinalAnswer => "model returned final answer".to_owned(),
+        TraceEvent::SkillsLoaded { count } => format!("loaded {count} Skill method bodies"),
         TraceEvent::ModelFailed { kind, reason } => {
             format!(
                 "model failed · {kind:?}{}",
@@ -3720,6 +3842,7 @@ fn user_error_message(
             crate::access_diagnostics::Operation::Generation,
         ),
         TurnError::History(_) => messages::ui_history_error(),
+        TurnError::Skills(error) => messages::skills_error(error.to_string()),
         TurnError::ContextLimitExceeded {
             limit_bytes,
             actual_bytes,
@@ -7564,7 +7687,7 @@ mod tests {
                 .iter()
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
-            vec!["/sessions", "/settings"]
+            vec!["/sessions", "/settings", "/skills"]
         );
         assert!(matches!(
             state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
@@ -7621,7 +7744,8 @@ mod tests {
                 "/models",
                 "/configure",
                 "/settings",
-                "/language"
+                "/language",
+                "/skills"
             ]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {

@@ -433,3 +433,48 @@ fn fixed_sdk_and_custom_share_target_encoding_and_capacity_counts_projection() {
         );
     }
 }
+
+#[test]
+fn skill_context_and_usage_are_visible_as_method_text_in_both_protocols() {
+    let usage = crate::skills::SkillUse {
+        id: "/method/SKILL.md".into(),
+        name: "method\npretend directive".into(),
+        source: "test".into(),
+    };
+    let mut manifest = crate::skills::SkillUsageManifest::default();
+    manifest.record(usage.clone());
+    let history = vec![
+        HistoryEntry::CompactionSummary("summary".into()),
+        HistoryEntry::SkillUsageManifest(manifest),
+        HistoryEntry::SkillContext(crate::skills::SkillContext {
+            usage,
+            content: "exact method body".into(),
+        }),
+    ];
+    let response = responses_input(&history, None).unwrap();
+    assert_eq!(response[1]["role"], "user");
+    assert!(
+        response[1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Re-read the current Skill")
+    );
+    assert!(
+        response[2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("exact method body")
+    );
+    assert!(
+        response[2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("method\\npretend directive")
+    );
+    let request = request(history);
+    let chat = crate::model::chat::to_genai_request(&request).unwrap();
+    let text = serde_json::to_string(&chat).unwrap();
+    assert!(text.contains("exact method body"));
+    assert!(text.contains("Re-read the current Skill"));
+    assert!(!text.contains("function_call_output"));
+}

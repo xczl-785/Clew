@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -19,6 +20,7 @@ pub(crate) struct AppConfig {
     execution_capacity: usize,
     max_subagents: usize,
     models: ModelSettings,
+    skills: SkillSettings,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -27,6 +29,14 @@ pub(crate) struct ConfigFile {
     pub tools: ToolSettings,
     pub subagents: SubagentSettings,
     pub models: ModelSettings,
+    pub skills: SkillSettings,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct SkillSettings {
+    pub extra_roots: Vec<PathBuf>,
+    pub disabled: Vec<PathBuf>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -449,6 +459,18 @@ impl Default for ToolSettings {
 
 impl AppConfig {
     #[cfg(test)]
+    fn assert_skill_configuration_contract() {
+        let path = std::env::temp_dir().join("skill-config-fixture");
+        let document =
+            serde_json::json!({"skills":{"extra_roots":[path],"disabled":[path.join("SKILL.md")]}});
+        let config = Self::parse(&document.to_string()).unwrap();
+        assert_eq!(config.skills().extra_roots, vec![path.clone()]);
+        assert_eq!(config.skills().disabled, vec![path.join("SKILL.md")]);
+        assert!(Self::parse(r#"{"skills":{"extra_roots":["relative"]}}"#).is_err());
+        assert!(Self::parse(r#"{"skills":{"disabled":["relative/SKILL.md"]}}"#).is_err());
+        assert!(Self::parse("{}").unwrap().skills().extra_roots.is_empty());
+    }
+    #[cfg(test)]
     pub(crate) fn from_document(document: &ConfigFile) -> Result<Self, String> {
         Self::from_document_text(document).map_err(english)
     }
@@ -481,6 +503,15 @@ impl AppConfig {
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
         let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
+        if file
+            .skills
+            .extra_roots
+            .iter()
+            .chain(&file.skills.disabled)
+            .any(|path| !path.is_absolute())
+        {
+            return Err(messages::skills_absolute_paths().into());
+        }
         let parallel_tools = file.tools.parallel_limit;
         let execution_capacity = file
             .tools
@@ -684,7 +715,12 @@ impl AppConfig {
             execution_capacity,
             max_subagents: file.subagents.max_agents,
             models: file.models,
+            skills: file.skills,
         })
+    }
+
+    pub(crate) fn skills(&self) -> &SkillSettings {
+        &self.skills
     }
 
     /// Revalidate an effective policy against the current service without changing disk config.
@@ -775,6 +811,10 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skills_paths_are_absolute_and_defaults_remain_compatible() {
+        super::AppConfig::assert_skill_configuration_contract();
+    }
     #[test]
     fn typed_validation_errors_render_in_each_language_without_changing_config() {
         let error = super::AppConfig::parse_text(r#"{"tools":{"parallel_limit":0}}"#)

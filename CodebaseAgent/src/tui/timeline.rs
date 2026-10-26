@@ -130,10 +130,12 @@ pub(super) fn summarize(event: &TraceEvent) -> Text {
             HistoryOperation::RecordOutput => m::timeline_history_output(),
         },
         TraceEvent::TurnCompleted => m::timeline_turn_complete(),
+        TraceEvent::SkillsLoaded { count } => m::skills_loaded(*count as u64),
         TraceEvent::TurnCancelled => m::timeline_turn_cancel(),
         TraceEvent::TurnFailed { kind } => m::timeline_turn_failed(match kind {
             TurnFailureKind::Model => m::timeline_failure_model(),
             TurnFailureKind::History => m::timeline_failure_history(),
+            TurnFailureKind::Skills => m::skills_failure(),
             TurnFailureKind::ContextLimit => m::timeline_failure_context(),
             TurnFailureKind::Compaction => m::timeline_failure_compact(),
             TurnFailureKind::IneffectiveCompaction => m::timeline_failure_ineffective(),

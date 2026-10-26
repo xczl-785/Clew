@@ -243,6 +243,8 @@ impl ModelRequest {
             .history
             .iter()
             .map(|entry| match entry {
+                HistoryEntry::SkillContext(context) => json!({"kind":"skill_context","context":context}),
+                HistoryEntry::SkillUsageManifest(manifest) => json!({"kind":"skill_usage_manifest","manifest":manifest}),
                 HistoryEntry::CompactionSummary(content) => {
                     json!({ "kind": "compaction_summary", "content": content })
                 }
@@ -267,7 +269,7 @@ impl ModelRequest {
                     "kind": "function_call_output",
                     "call_id": output.call_id().value(),
                     "content": output.content(),
-                    "is_error": output.is_error()
+                    "is_error": output.is_error(), "skill_use":output.skill_use()
                 }),
             })
             .collect::<Vec<Value>>();

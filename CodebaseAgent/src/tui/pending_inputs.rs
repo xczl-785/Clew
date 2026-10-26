@@ -63,10 +63,15 @@ impl PendingInputs {
         TurnInput::new(format!("{}-{}", self.prefix, self.next_input), content)
     }
 
+    #[cfg(test)]
     pub fn enqueue(&mut self, content: String) -> Result<TurnInput, TurnInputError> {
         let input = self.create(content)?;
         self.queue.push_back(input.clone());
         Ok(input)
+    }
+
+    pub fn enqueue_input(&mut self, input: TurnInput) {
+        self.queue.push_back(input);
     }
 
     /// The caller alone decides when another Turn may be started.
@@ -126,6 +131,12 @@ impl PendingInputs {
             .map(|item| item.input.content())
             .collect::<Vec<_>>()
             .join("\n");
+        let mut skills = Vec::new();
+        for selection in inputs.iter().flat_map(|item| item.input.skills()) {
+            if !skills.contains(selection) {
+                skills.push(selection.clone());
+            }
+        }
         let source_input_ids = inputs
             .iter()
             .flat_map(|item| item.source_input_ids.clone())
@@ -133,7 +144,8 @@ impl PendingInputs {
         // Existing inputs are nonempty, so joining them cannot fail validation.
         let input = self
             .create(content)
-            .expect("merged Steer content is nonempty");
+            .expect("merged Steer content is nonempty")
+            .with_skills(skills);
         self.pending
             .retain(|item| !(item.is_steer && item.status == PendingStatus::AwaitingRecord));
         self.register_pending(input.clone(), 0);
@@ -299,6 +311,28 @@ mod tests {
         }
         inputs.acknowledge(first.id());
         assert_eq!(inputs.merge_cancelled_steers(), Some(second));
+    }
+
+    #[test]
+    fn merged_skills_selections_keep_identities_and_deduplicate() {
+        let mut inputs = PendingInputs::default();
+        let skill = codebase_agent::skills::SkillSelection {
+            id: std::env::temp_dir().join("SKILL.md"),
+            name: "method".into(),
+            description: "method description".into(),
+            allow_implicit_invocation: false,
+        };
+        for content in ["one", "two"] {
+            let input = inputs
+                .create(content.into())
+                .unwrap()
+                .with_skills(vec![skill.clone()]);
+            inputs.register_pending(input.clone(), 1);
+            inputs.mark_steer(input.id());
+        }
+        let merged = inputs.merge_cancelled_steers().unwrap();
+        assert_eq!(merged.content(), "one\ntwo");
+        assert_eq!(merged.skills(), &[skill]);
     }
 
     #[test]
