@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills composer: implementation authorized` |
-| Active | 用户反馈列表命令与隐藏选择不好用，已完成 Codex `$` 链路调查并授权四阶段连续改进 |
-| Recommended action | 按 Practice Plan 的输入引用、候选交互、生命周期与集中验收四阶段推进；每两阶段轻量复核 |
+| State | `Skills composer: verified and installed; user experience pending` |
+| Active | 四阶段交互改进已完成技术验证，967 项通过、16 项忽略；最终日常版本已安装，本地实现提交 `00940c5` |
+| Recommended action | 重启日常程序试用 `$` 候选、删除与重新选择、Queue/Steer 恢复；集中确认体验及关键机制理解 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
 
 ## Active
+
+用户反馈原 `/skills choose N` 交互不好用后，完成固定 Codex 源码调查，并授权四阶段连续改进。`$` 补全现直接插入带身份的可见引用；提交失败和待发恢复保留编辑快照，结构化名称不再重复按名解析。`/skills` 打开候选，`/skills manage` 管理启停与刷新，列表不刷入对话。两次轻量复核修正同名解析、恢复位置、弹层事件穿透和极小窗口分支。最终串行隔离测试 967 项通过、16 项忽略；格式通过，普通 Clippy 保持 6 项库告警及 24 项应用告警。标准安装脚本成功，安装文件与构建文件 SHA-256 一致。详见[输入交互交付](archive/2026-10-26-skills-composer-delivery.md)。本轮没有新增真实模型请求；人工体验与理解复核仍待确认，技术验证不代表实践整体验收。
 
 2026-10-26 用户启动 Skills 实践，指定 software-architecture 并确认按工作节奏推进；已通过功能面对照清单、独立 Deferred 登记和行为集中纠偏，授权连续完成 M2–M5。本次 subagent 统一使用 gpt-6.1-sol、中等推理；这是协作安排，不改变产品的子 Agent 默认模型配置。
 
