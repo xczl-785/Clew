@@ -6,6 +6,8 @@
 
 M1 的本地包基础层提交为 `6574278`。本轮连续实现 M2–M4：三类默认来源与额外配置；文本 mention/身份选择；显式整组读取及失败停采样；自主读取的真实 Call/Output；刷新、请求快照和最新正文；有界使用清单及持久 checkpoint；恢复后的当前可用性核对；子方 all/none 的来源背景；首次提问前可用的 `/skills`、策略控制和 Queue/Steer 元信息。
 
+实现提交为 `e2de8d9`。日常安装使用 `scripts/dev-install.ps1 -NoPathUpdate`，debug 构建成功并更新本机程序；安装文件与 `target/dev-install` 对应构建产物 SHA-256 一致。未修改 PATH，未推送外部 Git 仓库。
+
 方法正文仍是普通方法上下文，不获得系统权限；读包不授予脚本执行、安装或写入。重复历史不作为当前加载权限。显式授权限当前 live Turn，涵盖其 Steer 和压缩；重启不会恢复旧执行现场，新 Turn 的仅显式包要求重新选择。
 
 SkillsSession 持有可重建目录与当前授权；Agent 决定接纳与请求时点；监督执行器运行阻塞读取，取消后不交付迟到结果；History/Thread store 保存已接纳事实。压缩保留元信息而不固定正文；后续读取获得现在的文件。管理命令直接压缩时仅保留 Unverified 线索，运行时再按当前目录核验。
@@ -32,5 +34,7 @@ SkillsSession 持有可重建目录与当前授权；Agent 决定接纳与请求
 新增人工 `recovery-sample` 仓库与 `recovery-analysis` 方法包；方法仅包含分析步骤，不注入样本答案。显式测试 `skills_live_check::live_skills_recovery_comparison` 以同一模型、同一问题对照有/无 Skill 两组，单组最多 90 秒，无自动重试，不修改配置；只记录模型名、回答、工具名、成功读取数及受限失败状态，不记录凭据。
 
 首次真实调用尚未执行：自动审批拒绝使用既有模型配置外发，要求明确数据和目的地授权。已向用户提出具体批准项：现有 ChatGPT 登录的 gpt-6.1-sol、OpenAI `https://api.openai.com/v1/responses`、人工 fixture 与方法包、两组有界任务。在获准前不改用其他模型或通道绕过。日常安装与该外发确认独立推进，最新安装/真实任务状态由 STATUS 维护。
+
+接手运行时先确认已有明确外发授权，再设置 `CODEBASE_AGENT_SKILLS_PROFILE` 为获准的现有 profile、`CODEBASE_AGENT_SKILLS_REPORT` 为受控输出文件，使用 `cargo test --offline --bin codebase-agent skills_live_check::live_skills_recovery_comparison -- --ignored --exact --nocapture`。本机未配置默认 profile，测试因此要求显式 profile；不得自行改写默认模型。`--offline` 仅限制 Cargo 下载，并不表示该显式测试没有模型网络请求。
 
 技术验证、人工交互体验及学习理解复核分开记录。用户尚未确认体验和关键控制流理解；本记录不关闭整个实践。

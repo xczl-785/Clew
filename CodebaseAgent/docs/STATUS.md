@@ -7,8 +7,8 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `Skills practice: M2–M4 verified; M5 live authorization pending` |
-| Active | 完整离线技术验证通过，正在 Git 交付及日常安装；真实模型对照尚未发出 |
-| Recommended action | 完成安装和交付；明确外发授权后运行两组真实对照，再结合体验集中复核理解 |
+| Active | 完整离线技术验证通过，实现已提交 `e2de8d9` 并安装日常版本；真实模型对照尚未发出 |
+| Recommended action | 等待明确外发授权后运行两组真实对照；用户可先试用 `/skills`，随后集中复核体验和理解 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 已请求 OpenAI/gpt-6.1-sol 人工 fixture 两组对照的明确外发授权；非行为设计重开，Deferred 保持原启动条件 |
 
@@ -22,7 +22,7 @@ M1 提交为 `6574278`。M2–M4 已接入真实 Agent 和应用入口：显式�
 
 最终离线回归：独立临时应用数据根、串行执行全部测试，947 项通过、16 项忽略；格式通过，普通 Clippy 完成且新增 Skills 无告警。包括 32 项 Skills 单元、8 项运行时、3 项自动压缩和应用 491 项通过。环境失败、并行测试隔离限制、复核修正和固定 Codex 对照见[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
 
-真实模型对照的首次调用被自动审批拒绝，尚未发出请求；原因是测试数据与外部目的地未获明确授权。已提出具体批准项：向 OpenAI 的 Responses 端点使用现有 gpt-6.1-sol 配置，只发送人工 recovery-sample 与 recovery-analysis，最多两个 90 秒任务。等待用户回答，不绕过拒绝。日常安装正在标准脚本执行，体验和学习理解复核未关闭。
+真实模型对照的首次调用被自动审批拒绝，尚未发出请求；原因是测试数据与外部目的地未获明确授权。已提出具体批准项：向 OpenAI 的 Responses 端点使用现有 gpt-6.1-sol 配置，只发送人工 recovery-sample 与 recovery-analysis，最多两个 90 秒任务。等待用户回答，不绕过拒绝。本机没有默认 profile，后续获准后须显式设置测试 profile；不能把原来未发出的默认配置调用记为模型失败。日常安装已通过 `scripts/dev-install.ps1 -NoPathUpdate` 完成，安装产物与构建文件 SHA-256 相同，体验和学习理解复核未关闭。
 
 2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
 
