@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills composer: verified and installed; user experience pending` |
-| Active | 四阶段交互改进已完成技术验证，967 项通过、16 项忽略；最终日常版本已安装，本地实现提交 `00940c5` |
-| Recommended action | 重启日常程序试用 `$` 候选、删除与重新选择、Queue/Steer 恢复；集中确认体验及关键机制理解 |
+| State | `Skills composer: user testing passed; deferred reviewed` |
+| Active | 2026-10-27 用户确认测试通过；技术验证与本轮体验均已确认，七项 Deferred 复核后保留 |
+| Recommended action | 本轮不再等待重复体验验收；后续按真实场景选择专题，不自动启动延期项，关键机制理解不由测试通过代为认定 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
 
 ## Active
+
+2026-10-27 用户明确反馈“测试通过了”，本轮输入交互体验验收关闭。相关七项延期已经回顾，均未达到可关闭条件，也无必须立即补做项，见 [Skills 延期回顾](SKILLS_DEFERRED.md#2026-10-27-验收后回顾)。此前 `be1b367` 已按用户要求推送；当前日常生产实现为 `00940c5`。以下保留先前实施过程，其中“待体验”是当时状态，以本段及 Current 表为准。用户测试通过不扩大为所有真实模型场景或学习理解已验证。
 
 用户反馈原 `/skills choose N` 交互不好用后，完成固定 Codex 源码调查，并授权四阶段连续改进。`$` 补全现直接插入带身份的可见引用；提交失败和待发恢复保留编辑快照，结构化名称不再重复按名解析。`/skills` 打开候选，`/skills manage` 管理启停与刷新，列表不刷入对话。两次轻量复核修正同名解析、恢复位置、弹层事件穿透和极小窗口分支。最终串行隔离测试 967 项通过、16 项忽略；格式通过，普通 Clippy 保持 6 项库告警及 24 项应用告警。标准安装脚本成功，安装文件与构建文件 SHA-256 一致。详见[输入交互交付](archive/2026-10-26-skills-composer-delivery.md)。本轮没有新增真实模型请求；人工体验与理解复核仍待确认，技术验证不代表实践整体验收。
 
@@ -26,7 +28,7 @@ M1 提交为 `6574278`。M2–M4 已接入真实 Agent 和应用入口：显式�
 
 用户随后明确允许既定外发范围。真实对照使用现有 gpt-6.1-sol/OpenAI Responses 和两份人工 fixture，两个 Turn 均成功，单组未超过 90 秒，测试共 121.69 秒，配置前后相同。无 Skill 组 2 次工具调用、有 Skill 组 4 次，成功接纳的方法身份分别为 0 和 1；两组核心结论均正确，有 Skill 组额外指出恢复通知丢失窗口。单样本不证明稳定质量收益或效率提升；真实压缩后模型是否主动重读等仍只有离线控制流证据，不扩大为真实场景全面验收。详见[原始回答](archive/2026-10-26-skills-live-comparison.json)和[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
 
-本次修复测试入口缺少账号目录的装配问题，失败发生在请求前；修复只位于 `cfg(test)`，不改变已安装日常程序。此前自动审批拒绝已由用户明确授权解除。日常安装仍对应 `e2de8d9` 的生产代码，经标准脚本安装且与构建文件 SHA-256 相同。体验和学习理解复核未关闭。
+M5 时修复测试入口缺少账号目录的装配问题，失败发生在请求前；修复只位于 `cfg(test)`。此前自动审批拒绝已由用户明确授权解除。该阶段安装对应 `e2de8d9`，后续已由输入交互版本 `00940c5` 更新，当前验收状态见 Current 表。
 
 2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
 
