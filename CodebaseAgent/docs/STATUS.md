@@ -6,41 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Text sweep animation: delivered; experience pending` |
-| Active | 斜向拖尾扫光的终端逐字近似已替换整段呼吸；989 项回归通过并安装 |
-| Recommended action | 重启日常程序体验文字扫光；根据视觉反馈仅调整公共动效参数 |
-| Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#local-system-notifications)、[交互架构](architecture/interaction.md)、[Skills 延期](SKILLS_DEFERRED.md) |
-| Open decision | 技术验证完成，人工体验待确认；持续操作 API 已验证但未新增真实长操作业务入口 |
+| State | `Idle; Skills practice closed` |
+| Active | 无活动切片；用户已确认通过并结束本次 Skills 实践 |
+| Recommended action | 等待用户安排新主题；不自动启动 Deferred 或追加性能测量 |
+| Truth sources | [Skills 能力](capabilities/skills-local-packages.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[收口记录](archive/2026-10-27-skills-practice-closure.md) |
+| Open decision | 本次无待决项；独立延期仍按各自启动条件处理 |
 
 ## Active
 
-2026-10-27 按用户选定样例实现独立文字扫光模块，思考／本地操作文字动效与消息生命周期解耦，工具标记静止；保留可见性门控及 50ms 调度。新增 4 项纯动画测试，完整隔离串行回归 989 通过、17 忽略；标准脚本已安装 debug 版本并核对 SHA-256。Release 离线绘制基准在 5000 条历史下 P95 约 0.34–0.38ms，不能等同真实终端占用。无真实模型调用，主观流畅度待用户体验。见[交付与性能记录](archive/2026-10-27-text-sweep-animation.md)。下段呼吸效果为前序交付事实，当前以本段及行为契约为准。
-
-2026-10-27 用户通过公共消息形态梳理并授权 software-architecture 设计和实施。公共基础现承载一次性通知、持续操作和持续状态；“正在思考”等由事件适配为公共状态槽位，位置身份稳定，共用呼吸动效及可见性调度。新增 7 项测试，完整串行隔离回归 985 通过、16 忽略，格式与差异检查通过，标准脚本已安装日常 debug 版本。未调用真实模型，未新增真实长操作业务／刷新／监控；操作入口由 fixtures 验证，人工体验待确认。见[设计](architecture/shared-message-lifecycle.md)与[交付记录](archive/2026-10-27-shared-message-lifecycle.md)。
-
-2026-10-27 用户确认公共本地系统消息闭环，并要求先记录长操作 Deferred 再实施。新增视图内公共入口，业务与渲染分离；普通回执在消息／采样安全边界或 Turn 终止后显示，紧急操作错误立即显示，输入和弹窗校验保留原归属。通知不进入模型上下文或 Thread 持久记录；重建会话不恢复旧回执。7 项定向测试通过，完整串行隔离回归 978 通过、16 忽略，格式和静态差异检查通过。标准脚本安装日常 debug 程序，无真实模型调用；人工体验待确认。见[交付记录](archive/2026-10-27-local-system-notifications.md)。
-
-2026-10-27 按用户要求完成 S24-D 的最小展示子集：两个可选字段解析、校验、回退，中文显示名/真实名称搜索，以及刷新后保持选择身份。完整串行隔离回归 971 通过、16 忽略；格式和静态差异检查通过，Clippy 维持既有告警。标准安装脚本成功更新日常 debug 程序，不更改 PATH/配置。创建/更新由作者编辑 YAML，程序只读；剩余图标、品牌色、默认提示、依赖和产品限制继续延期。见[交付记录](archive/2026-10-27-skills-display-metadata.md)。本次新增显示字段体验待用户试用，不撤回此前输入交互的测试通过结论。
-
-2026-10-27 用户明确反馈“测试通过了”，本轮输入交互体验验收关闭。相关七项延期已经回顾，均未达到可关闭条件，也无必须立即补做项，见 [Skills 延期回顾](SKILLS_DEFERRED.md#2026-10-27-验收后回顾)。此前 `be1b367` 已按用户要求推送；当前日常生产实现为 `00940c5`。以下保留先前实施过程，其中“待体验”是当时状态，以本段及 Current 表为准。用户测试通过不扩大为所有真实模型场景或学习理解已验证。
-
-用户反馈原 `/skills choose N` 交互不好用后，完成固定 Codex 源码调查，并授权四阶段连续改进。`$` 补全现直接插入带身份的可见引用；提交失败和待发恢复保留编辑快照，结构化名称不再重复按名解析。`/skills` 打开候选，`/skills manage` 管理启停与刷新，列表不刷入对话。两次轻量复核修正同名解析、恢复位置、弹层事件穿透和极小窗口分支。最终串行隔离测试 967 项通过、16 项忽略；格式通过，普通 Clippy 保持 6 项库告警及 24 项应用告警。标准安装脚本成功，安装文件与构建文件 SHA-256 一致。详见[输入交互交付](archive/2026-10-26-skills-composer-delivery.md)。本轮没有新增真实模型请求；人工体验与理解复核仍待确认，技术验证不代表实践整体验收。
-
-2026-10-26 用户启动 Skills 实践，指定 software-architecture 并确认按工作节奏推进；已通过功能面对照清单、独立 Deferred 登记和行为集中纠偏，授权连续完成 M2–M5。本次 subagent 统一使用 gpt-6.1-sol、中等推理；这是协作安排，不改变产品的子 Agent 默认模型配置。
-
-后续集中纠偏已确认：默认来源增加 LocalDataRoot/skills；压缩只保留有界使用清单并核对失效，不固定保留正文或绑定旧版本，后续按需读最新文件。此前固定正文及旧版恢复方案已明确废弃，研究保留取舍依据。清单登记只来自成功接纳的正文读取；清理区分确定失效与临时不可用/扫描不完整。用户已选择显式失败停止后续采样并提示修正，进入 M1 实施。实现中的文件与测试在取得结果后记录，不将骨架或未运行检查声明为已交付能力。
-
-M1 提交为 `6574278`。M2–M4 已接入真实 Agent 和应用入口：显式失败停止采样，整组容量检查后持久接纳；自主读取使用真实 Call/Output；压缩原子保留有界使用清单，刷新后按需读最新正文；子方 all/none 背景保留来源；`/skills` 首次提问前可用，Queue/Steer/草稿恢复保留结构化身份。两次轻量复核分别修正了正文提交前容量检查和恢复草稿丢失选择身份的问题，未扩大 Deferred。
-
-最终离线回归：独立临时应用数据根、串行执行全部测试，947 项通过、16 项忽略；格式通过，普通 Clippy 完成且新增 Skills 无告警。包括 32 项 Skills 单元、8 项运行时、3 项自动压缩和应用 491 项通过。环境失败、并行测试隔离限制、复核修正和固定 Codex 对照见[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
-
-用户随后明确允许既定外发范围。真实对照使用现有 gpt-6.1-sol/OpenAI Responses 和两份人工 fixture，两个 Turn 均成功，单组未超过 90 秒，测试共 121.69 秒，配置前后相同。无 Skill 组 2 次工具调用、有 Skill 组 4 次，成功接纳的方法身份分别为 0 和 1；两组核心结论均正确，有 Skill 组额外指出恢复通知丢失窗口。单样本不证明稳定质量收益或效率提升；真实压缩后模型是否主动重读等仍只有离线控制流证据，不扩大为真实场景全面验收。详见[原始回答](archive/2026-10-26-skills-live-comparison.json)和[交付记录](archive/2026-10-26-skills-integration-delivery.md)。
-
-M5 时修复测试入口缺少账号目录的装配问题，失败发生在请求前；修复只位于 `cfg(test)`。此前自动审批拒绝已由用户明确授权解除。该阶段安装对应 `e2de8d9`，后续已由输入交互版本 `00940c5` 更新，当前验收状态见 Current 表。
-
-2026-10-23 用户确认静默复制 `28d0980`、右键粘贴 `1465474` 通过，前项任务已结束。验收和技术证据分别归[复制交付](archive/2026-10-23-selection-copy-delivery.md)、[右键粘贴交付](archive/2026-10-23-right-click-paste-delivery.md)；前序界面优化、评审修复、F6退役、国际化与空态清理的结束记录由[归档索引](archive/README.md)路由。
-
-能力文档只保留当前行为与具名证据，不承载验收流水。独立 [interaction-redesign](../interaction-redesign/README.md) 与下列 Deferred 保持各自边界；Skills 范围讨论不自动启动这些延期事项。
+无。实践关闭、实现推送与验收边界见[收口记录](archive/2026-10-27-skills-practice-closure.md)。当前默认安装为已验收的文字扫光版本；后续专题不能据旧阶段计划自动启动。
 
 ## Deferred
 
@@ -192,6 +166,7 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 | 范围 | 结论与来源 |
 | --- | --- |
+| Skills 与公共消息体验 | 2026-10-27 用户确认通过并结束本次实践；实现推送至 `f8fd38e`，989 项回归通过；[收口记录](archive/2026-10-27-skills-practice-closure.md)保留验证边界，Skills 增强及多窗口生命周期调研仍为 Deferred |
 | 国际化 | 2026-10-23用户明确确认完成并要求更新文档；技术交付、824项离线测试及平台边界见[交付记录](archive/2026-10-23-internationalization-delivery.md) |
 | 空态两行引导清理 | 已清理运行渲染、schema及三语资源，247项TUI与7项国际化测试通过并安装；见[清理记录](archive/2026-10-23-empty-state-copy-cleanup.md)，不代表后续产品转型已完成 |
 | 超大历史性能基准与自动标题技术交付 | 两项技术交付并安装；基准原始数据、外部参考和796项离线回归见[交付记录](archive/2026-10-22-titles-and-tui-performance.md)。标题真实体验与理解反馈仍见Active，性能优化独立留在Deferred |

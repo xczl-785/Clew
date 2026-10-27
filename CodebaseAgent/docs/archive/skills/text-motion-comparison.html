@@ -1,0 +1,95 @@
+<div id="text-motion-study" aria-label="文字动画比较">
+  <style>
+    #text-motion-study .motion-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+    #text-motion-study .motion-panel{background:#101214;color:#b6bbc2;border:1px solid #30353a;border-radius:8px;padding:18px 16px;font-family:Consolas,'Microsoft YaHei',monospace;min-width:0}
+    #text-motion-study .motion-panel h3{font-size:14px;font-weight:500;margin:0 0 26px;color:#e0e3e6}
+    #text-motion-study .sample{font-size:18px;line-height:1.9;white-space:nowrap;margin:0;letter-spacing:.03em;width:max-content;max-width:100%}
+    #text-motion-study .sample span{display:inline}
+    #text-motion-study .secondary{font-size:13px;line-height:1.7;color:#8f99a3;margin-top:24px;min-height:44px}
+    #text-motion-study .motion-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px;padding-right:90px}
+    #text-motion-study .motion-controls button,#text-motion-study select{font:inherit;border:1px solid #485058;border-radius:6px;background:#20252a;color:#e2e6ea;padding:7px 10px}
+    #text-motion-study .skew-ink{color:transparent;background-clip:text;-webkit-background-clip:text;background-repeat:no-repeat}
+    #text-motion-study .mini-select{margin-top:10px;font-size:12px}
+    @media(max-width:680px){#text-motion-study .motion-grid{grid-template-columns:1fr}#text-motion-study .motion-panel h3{margin-bottom:12px}#text-motion-study .secondary{margin-top:12px;min-height:0}}
+  </style>
+  <div class="motion-controls">
+    <button type="button" id="motion-play" class="cursor-interaction">暂停</button>
+    <label>节奏 <select id="motion-speed"><option value="1">正常</option><option value="0.65">慢速</option><option value="1.4">快速</option></select></label>
+  </div>
+  <div class="motion-grid">
+    <section class="motion-panel" aria-label="整体呼吸">
+      <h3>整体呼吸 · 当前基准</h3>
+      <p class="sample" data-kind="breath">正在思考中……</p>
+      <p class="sample" data-kind="breath">正在整理结果</p>
+      <div class="secondary">整段同步明暗<br>周期 2.8 秒</div>
+    </section>
+    <section class="motion-panel" aria-label="柔和横向扫光">
+      <h3>柔和横向扫光</h3>
+      <p class="sample" data-kind="sweep">正在思考中……</p>
+      <p class="sample" data-kind="sweep">正在整理结果</p>
+      <div class="secondary">逐字提亮，左右对称过渡<br>终端可实现</div>
+    </section>
+    <section class="motion-panel" aria-label="斜向拖尾扫光">
+      <h3>斜向拖尾扫光</h3>
+      <p class="sample" data-kind="skew">正在思考中……</p>
+      <p class="sample" data-kind="skew">正在整理结果</p>
+      <div class="secondary" id="skew-caption">斜光切过字形，尾部柔和拖长<br>像素级概念，终端不能精确还原</div>
+      <select id="skew-mode" class="mini-select" aria-label="斜向扫光展示方式"><option value="pixel">像素级斜光</option><option value="terminal">终端逐字近似</option></select>
+    </section>
+  </div>
+  <script>
+  (() => {
+    const root=document.getElementById('text-motion-study');
+    const play=root.querySelector('#motion-play');
+    const speed=root.querySelector('#motion-speed');
+    const mode=root.querySelector('#skew-mode');
+    const caption=root.querySelector('#skew-caption');
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const state={playing:!reduced,speed:1,mode:'pixel'};
+    const samples=[...root.querySelectorAll('.sample')].map(el=>{
+      const text=el.textContent;
+      el.setAttribute('aria-label',text);
+      el.textContent='';
+      const letters=Array.from(text).map(ch=>{const s=document.createElement('span');s.textContent=ch;s.setAttribute('aria-hidden','true');el.appendChild(s);return s;});
+      return {el,letters,kind:el.dataset.kind};
+    });
+    let elapsed=0,last=null,alive=true;
+    function paint(){
+      play.textContent=state.playing?'暂停':'播放';
+      play.setAttribute('aria-pressed',String(state.playing));
+      speed.value=String(state.speed);mode.value=state.mode;
+      caption.innerHTML=state.mode==='pixel'?'斜光切过字形，尾部柔和拖长<br>像素级概念，终端不能精确还原':'前沿较窄、尾部较长，逐字流动<br>终端可实现；不切分单个字形';
+      const cycle=(elapsed%2500)/2500;
+      const progress=Math.min(cycle/0.84,1);
+      for(const sample of samples){
+        const pixel=sample.kind==='skew'&&state.mode==='pixel';
+        sample.el.classList.toggle('skew-ink',pixel);
+        sample.el.style.backgroundImage='none';
+        if(pixel){
+          const width=sample.el.getBoundingClientRect().width;
+          const x=-100+(width+220)*progress;
+          sample.el.style.backgroundImage=`linear-gradient(112deg,rgb(145,145,145) ${x-95}px,rgb(163,163,163) ${x-60}px,rgb(205,205,205) ${x-20}px,rgb(238,238,238) ${x}px,rgb(145,145,145) ${x+24}px)`;
+          for(const letter of sample.letters)letter.style.color='transparent';
+        }else{
+          const center=-3+(sample.letters.length+5)*progress;
+          sample.letters.forEach((letter,index)=>{
+            let level;
+            if(sample.kind==='breath')level=132+84*(1-Math.cos(elapsed/2800*Math.PI*2))/2;
+            else{const d=index-center;const sigma=sample.kind==='skew'?(d<0?2.2:0.65):1.15;level=145+93*Math.exp(-0.5*(d/sigma)**2);}
+            level=Math.round(level);letter.style.color=`rgb(${level},${level},${level})`;
+          });
+        }
+      }
+    }
+    function save(){if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{textAnimationPreview:{mode:state.mode,speed:state.speed}},privateContent:{playing:state.playing}}).catch(()=>{});}
+    function restore(saved){const s=saved?.modelContent?.textAnimationPreview;if(s){if(['pixel','terminal'].includes(s.mode))state.mode=s.mode;if([0.65,1,1.4].includes(s.speed))state.speed=s.speed;}if(typeof saved?.privateContent?.playing==='boolean')state.playing=saved.privateContent.playing;paint();}
+    play.addEventListener('click',()=>{state.playing=!state.playing;paint();save();});
+    speed.addEventListener('change',()=>{state.speed=Number(speed.value);paint();save();});
+    mode.addEventListener('change',()=>{state.mode=mode.value;paint();save();});
+    window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState);});
+    function tick(now){if(!alive||!root.isConnected)return;if(last!==null&&state.playing)elapsed+=Math.min(now-last,100)*state.speed;last=now;paint();requestAnimationFrame(tick);}
+    restore(window.openai?.widgetState);paint();requestAnimationFrame(tick);
+    window.addEventListener('pagehide',()=>{alive=false;},{once:true});
+  })();
+  </script>
+</div>

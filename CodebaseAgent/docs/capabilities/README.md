@@ -4,7 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
-| `skills-local-packages` | 有界发现与读取、选择权限、使用事实持久化及跨协议/祖先背景投影 | `SkillCatalog`、`SkillsSession`、History/Thread store | 复用受监督执行、请求容量与恢复边界，完整交付验证见 STATUS | [本地 Skills 包](skills-local-packages.md) |
+| `skills-local-packages` | 有界发现与读取、选择权限、使用事实持久化及跨协议/祖先背景投影 | `SkillCatalog`、`SkillsSession`、History/Thread store | 复用受监督执行、请求容量与恢复边界；能力正文路由到具名测试及交付证据 | [本地 Skills 包](skills-local-packages.md) |
 | `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language`、F8 | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
 | `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭及显式恢复 | 普通受管会话七个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |

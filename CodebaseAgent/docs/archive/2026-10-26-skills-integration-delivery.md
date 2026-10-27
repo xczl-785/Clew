@@ -27,7 +27,7 @@ SkillsSession 持有可重建目录与当前授权；Agent 决定接纳与请求
 
 按工作节奏在 M1/M2、M3/M4 集中复核，subagent 均为 gpt-6.1-sol、中等推理。实质修正包括整组正文的持久化前容量门禁、恢复草稿时保留结构化选择、空清单 checkpoint 兼容，以及恢复时失效清单投影。不存在新审批层或重复行为问答。
 
-对照对象仍是 [已确认功能面清单](../architecture/skills-scope-comparison.md) 固定的 Codex `235e145d4b9136ebd5361480daa7f77dec4b399a`。本地保留包身份、显式/隐式策略、按需正文、调用事实等必要机制；采用专门读取工具代替 Shell 启发式识别；采用用户确认的使用线索和最新版重读，不绑定旧正文版本；使用明确刷新和普通 ToolSpec，不接入 watcher、完整 world state 或 AdditionalTools。七组 Deferred 未启动，详见 [SKILLS_DEFERRED](../SKILLS_DEFERRED.md)。
+对照对象仍是 [已确认功能面清单](skills/skills-scope-comparison.md) 固定的 Codex `235e145d4b9136ebd5361480daa7f77dec4b399a`。本地保留包身份、显式/隐式策略、按需正文、调用事实等必要机制；采用专门读取工具代替 Shell 启发式识别；采用用户确认的使用线索和最新版重读，不绑定旧正文版本；使用明确刷新和普通 ToolSpec，不接入 watcher、完整 world state 或 AdditionalTools。七组 Deferred 未启动，详见 [SKILLS_DEFERRED](../SKILLS_DEFERRED.md)。
 
 ## 真实任务与验收边界
 

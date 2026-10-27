@@ -4,7 +4,7 @@
 
 ## 权威边界
 
-Skills 实践入口：[已确认功能范围](architecture/skills-scope-comparison.md)、[已确认接入契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[延期登记](SKILLS_DEFERRED.md)。当前推进状态仍只看 STATUS；Skills 延期明细由独立登记维护。
+Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现能力](capabilities/skills-local-packages.md)、[延期登记](SKILLS_DEFERRED.md)。固定 Codex 比较、原方案与压缩取舍归[历史包](archive/skills/README.md)，不再承担推进入口；当前动作仍只看 STATUS。
 
 | 文档 | 唯一职责 | 何时读取 | 何时更新 |
 | --- | --- | --- | --- |
@@ -50,6 +50,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | guides/ | 操作者的接入、人工验收与排障步骤；不承担实现契约或验证流水 |
 | capabilities/ | 当前能力与稳定源码/测试证据；不记录阶段执行、评审或用户验收，相关历史由archive承接 |
 | archive/ | 已结束阶段的计划、调研、取舍和验证快照；只用于追溯，不据旧“待办”开启工作 |
+| [archive/skills/](archive/skills/README.md) | Skills 固定版本功能对照、原行为方案、压缩取舍与视觉选型样例；现行行为仍由契约和能力文档维护 |
 | archive/2026-10-21-steer-*.md | M0.5 原实施计划、交付证据及固定版本 Codex 对照；现行规则仍在主题契约，历史比较不覆盖后续已实施决定 |
 | archive/2026-10-21-architecture-*.md | 治理前健康评估、已执行计划与技术交付；评分和旧验证缺口均有日期边界，不作为当前健康结论或新待办 |
 | archive/model-access/ | 模型接入、资料补全、诊断、思考与SIWC的历史方案和行为基线 |
