@@ -373,9 +373,19 @@ fn draw_skill_management(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
             }
         })
         .unwrap_or_default();
-    if details {
+    let feedback = state
+        .skill_management_feedback
+        .as_ref()
+        .map(|text| state.locale.text(text));
+    if details || feedback.is_some() {
         frame.render_widget(
-            Paragraph::new(diagnostics).style(Style::default().fg(theme::WARNING)),
+            Paragraph::new(feedback.unwrap_or(diagnostics)).style(Style::default().fg(
+                if state.skill_management_feedback.is_some() {
+                    theme::ERROR
+                } else {
+                    theme::WARNING
+                },
+            )),
             Rect::new(inner.x, inner.bottom().saturating_sub(2), inner.width, 1),
         );
     }
@@ -947,12 +957,20 @@ pub(super) fn message_lines_localized(
         presentation,
         MessagePresentation::User | MessagePresentation::Agent
     );
-    let message_inset = if conversational && width >= 4 { 2 } else { 0 };
+    let local_notice = matches!(
+        presentation,
+        MessagePresentation::LocalNotice | MessagePresentation::LocalError
+    );
+    let message_inset = if (conversational || local_notice) && width >= 4 {
+        2
+    } else {
+        0
+    };
     let inset = matches!(
         presentation,
         MessagePresentation::User | MessagePresentation::Error
     );
-    let plain_width = if conversational {
+    let plain_width = if conversational || local_notice {
         width.saturating_sub(message_inset).max(1)
     } else if inset {
         width.saturating_sub(2).max(1)
@@ -1034,7 +1052,7 @@ pub(super) fn message_lines_localized(
             locale,
         );
     }
-    if conversational {
+    if conversational || local_notice {
         for (index, line) in lines.iter_mut().enumerate() {
             line.copy = std::mem::take(&mut line.copy).shift(message_inset);
             line.decoration = MessageDecoration {
@@ -1042,6 +1060,10 @@ pub(super) fn message_lines_localized(
                 marker: (index == first_body && message_inset > 0).then_some(
                     if matches!(presentation, MessagePresentation::User) {
                         "› "
+                    } else if matches!(presentation, MessagePresentation::LocalError) {
+                        "! "
+                    } else if local_notice {
+                        "\u{2022} "
                     } else {
                         "◇ "
                     },
@@ -1713,10 +1735,10 @@ pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
             0,
             Span::styled(
                 line.decoration.marker.unwrap_or("  "),
-                Style::default().fg(if matches!(line.presentation, MessagePresentation::User) {
-                    theme::MUTED
-                } else {
-                    theme::ACCENT
+                Style::default().fg(match line.presentation {
+                    MessagePresentation::User | MessagePresentation::LocalNotice => theme::MUTED,
+                    MessagePresentation::LocalError => theme::ERROR,
+                    _ => theme::ACCENT,
                 }),
             ),
         );
@@ -1733,8 +1755,10 @@ fn conversation_content_line(line: &ConversationLine) -> Line<'_> {
     }
     let label = line.is_header;
     let color = match line.presentation {
-        MessagePresentation::Error => theme::ERROR,
-        MessagePresentation::Checkpoint | MessagePresentation::System => theme::MUTED,
+        MessagePresentation::Error | MessagePresentation::LocalError => theme::ERROR,
+        MessagePresentation::Checkpoint
+        | MessagePresentation::System
+        | MessagePresentation::LocalNotice => theme::MUTED,
         MessagePresentation::User if label => theme::MUTED,
         MessagePresentation::Agent if label => theme::ACCENT,
         _ => theme::TEXT,
@@ -1969,9 +1993,7 @@ fn draw_input(
     }
     frame.render_widget(
         Paragraph::new(feedback_lines.join("\n")).style(Style::default().fg(
-            if composer_feedback_text(state).is_some()
-                && !matches!(state.input_feedback, Some(ComposerFeedback::Notice(_)))
-            {
+            if composer_feedback_text(state).is_some() {
                 theme::ERROR
             } else {
                 theme::MUTED

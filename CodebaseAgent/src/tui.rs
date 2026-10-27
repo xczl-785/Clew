@@ -75,10 +75,12 @@ mod session_picker;
 mod settings_panel;
 mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
+mod local_notice;
 mod observation_navigation;
 mod rendering;
 mod skill_popup;
 mod skills_interaction;
+use local_notice::LocalNotice;
 mod steering;
 use rendering::*;
 #[cfg(test)]
@@ -1579,6 +1581,8 @@ enum MessagePresentation {
     Agent,
     Error,
     System,
+    LocalNotice,
+    LocalError,
     Checkpoint,
 }
 
@@ -1624,7 +1628,6 @@ impl ModelAccessNotice {
 
 enum ComposerFeedback {
     Submission(Text),
-    Notice(Text),
     UnknownCommand(String),
     ExitWhileRunning,
 }
@@ -1632,7 +1635,6 @@ impl ComposerFeedback {
     fn text_localized(&self, locale: &LocaleSnapshot) -> String {
         locale.format(&match self {
             Self::Submission(error) => messages::ui_submission(error),
-            Self::Notice(text) => return locale.text(text),
             Self::UnknownCommand(command) => messages::ui_unknown_command(command),
             Self::ExitWhileRunning => messages::ui_exit_running(),
         })
@@ -1657,6 +1659,7 @@ struct TuiState {
     management_available: bool,
     input: InputEditor,
     input_feedback: Option<ComposerFeedback>,
+    pending_notices: Vec<Text>,
     skills: Option<codebase_agent::skills::SkillsSession>,
     // Identity snapshot between clearing the composer and admitting its submission.
     submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
@@ -1664,6 +1667,7 @@ struct TuiState {
     skill_popup: skill_popup::SkillPopup,
     skill_management_open: bool,
     skill_management_selection: usize,
+    skill_management_feedback: Option<Text>,
     skill_list: Vec<codebase_agent::skills::SkillEntry>,
     submission_blocked: Option<Text>,
     model_access_notice: Option<ModelAccessNotice>,
@@ -2110,12 +2114,14 @@ impl TuiState {
             management_available: false,
             input: InputEditor::default(),
             input_feedback: None,
+            pending_notices: Vec::new(),
             skills: None,
             submitted_skill_choices: Vec::new(),
             submitted_draft: None,
             skill_popup: skill_popup::SkillPopup::default(),
             skill_management_open: false,
             skill_management_selection: 0,
+            skill_management_feedback: None,
             skill_list: Vec::new(),
             submission_blocked: None,
             model_access_notice: None,
@@ -3122,6 +3128,7 @@ impl TuiState {
             }
         }
         self.running = false;
+        self.flush_local_notices();
         if let Some(gauge) = self.context_gauge.as_mut()
             && gauge.phase == ContextGaugePhase::Compacting
         {
@@ -3512,6 +3519,13 @@ impl TuiState {
                     {
                         return;
                     }
+                    if self.active_answer.is_none()
+                        && self.content_scope.is_none()
+                        && self.process_scope.is_none()
+                    {
+                        self.flush_local_notices();
+                    }
+                    let group = self.conversation.group(id).unwrap();
                     if !group.nodes.iter().any(|node| matches!(&node.content, ActivityNode::Tool(tool) if tool.call_id == call_id.value())) {
                         self.conversation.continue_activity(id, self.active_answer);
                     }

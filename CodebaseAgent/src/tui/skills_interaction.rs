@@ -28,10 +28,23 @@ pub(super) async fn refresh_workspace_skills(state: &mut TuiState, preferences: 
         }
         _ => {
             session.request_refresh();
-            state.input_feedback = Some(ComposerFeedback::Submission(
-                messages::skills_config_unavailable().into(),
-            ));
+            let error = messages::skills_config_unavailable().into();
+            if state.skill_management_open {
+                state.skill_management_feedback = Some(error);
+            } else {
+                state.notify_local(LocalNotice::UrgentError(error));
+            }
         }
+    }
+}
+
+enum SkillsCommandFailure {
+    Validation(Text),
+    Operation(Text),
+}
+impl From<Text> for SkillsCommandFailure {
+    fn from(text: Text) -> Self {
+        Self::Validation(text)
     }
 }
 
@@ -135,14 +148,25 @@ impl TuiState {
     }
 
     pub(super) fn skills_command(&mut self, command: &str, managed: Option<&ManagedTuiContext>) {
+        self.skill_management_feedback = None;
         let result = self.apply_skills_command(command, managed);
         match result {
             Ok(text) => {
                 if command != "/skills" && command != "/skills manage" {
-                    self.input_feedback = Some(ComposerFeedback::Notice(text));
+                    self.notify_local(LocalNotice::Notice(text));
                 }
             }
-            Err(error) => {
+            Err(SkillsCommandFailure::Operation(error)) if !self.skill_management_open => {
+                self.notify_local(LocalNotice::UrgentError(error));
+            }
+            Err(
+                SkillsCommandFailure::Validation(error) | SkillsCommandFailure::Operation(error),
+            ) if self.skill_management_open => {
+                self.skill_management_feedback = Some(error);
+            }
+            Err(
+                SkillsCommandFailure::Validation(error) | SkillsCommandFailure::Operation(error),
+            ) => {
                 if self.input.text.is_empty() {
                     self.input = command.to_owned().into();
                 }
@@ -155,7 +179,7 @@ impl TuiState {
         &mut self,
         command: &str,
         managed: Option<&ManagedTuiContext>,
-    ) -> Result<Text, Text> {
+    ) -> Result<Text, SkillsCommandFailure> {
         let session = self
             .skills
             .clone()
@@ -186,7 +210,9 @@ impl TuiState {
             return Ok(messages::skills_help().into());
         }
         if tokens.len() != 3 {
-            return Err(messages::skills_help().into());
+            return Err(SkillsCommandFailure::Validation(
+                messages::skills_help().into(),
+            ));
         }
         let entry = tokens[2]
             .parse::<usize>()
@@ -219,11 +245,16 @@ impl TuiState {
                 let enabled = tokens[1] == "enable";
                 let controller = managed
                     .and_then(|context| context.model_management.as_ref())
-                    .ok_or_else(|| Text::from(messages::skills_config_unavailable()))?;
+                    .ok_or_else(|| {
+                        SkillsCommandFailure::Operation(
+                            messages::skills_config_unavailable().into(),
+                        )
+                    })?;
                 controller
                     .lock()
                     .unwrap()
-                    .set_skill_enabled(identity.clone(), enabled)?;
+                    .set_skill_enabled(identity.clone(), enabled)
+                    .map_err(SkillsCommandFailure::Operation)?;
                 session.set_enabled(identity.clone(), enabled);
                 for entry in &mut self.skill_list {
                     if entry.package.id().path() == identity {
@@ -232,7 +263,9 @@ impl TuiState {
                 }
                 Ok(messages::skills_policy_saved().into())
             }
-            _ => Err(messages::skills_help().into()),
+            _ => Err(SkillsCommandFailure::Validation(
+                messages::skills_help().into(),
+            )),
         }
     }
 }
@@ -263,6 +296,40 @@ mod tests {
         let mut state = TuiState::new(super::super::tests::metadata());
         state.skills = Some(session);
         (state, root)
+    }
+
+    #[test]
+    fn local_notice_skills_success_and_operation_failure_leave_input_validation_separate() {
+        let (mut state, root) = composer_fixture();
+        state.skills_command("/skills", None);
+        state.input.clear();
+        state.skills_command("/skills clear", None);
+        assert!(state.input_feedback.is_none());
+        assert!(matches!(
+            state.conversation.messages.last().unwrap().presentation,
+            MessagePresentation::LocalNotice
+        ));
+        state.input.insert("keep draft");
+        state.skills_command("/skills disable 1", None);
+        assert_eq!(state.input.text, "keep draft");
+        assert!(state.input_feedback.is_none());
+        assert!(matches!(
+            state.conversation.messages.last().unwrap().presentation,
+            MessagePresentation::LocalError
+        ));
+        state.skills_command("/skills choose 999", None);
+        assert!(matches!(
+            state.input_feedback,
+            Some(ComposerFeedback::Submission(_))
+        ));
+        state.input_feedback = None;
+        state.skills_command("/skills manage", None);
+        let before = state.conversation.messages.len();
+        state.skills_command("/skills disable 1", None);
+        assert!(state.skill_management_feedback.is_some());
+        assert!(state.input_feedback.is_none());
+        assert_eq!(state.conversation.messages.len(), before);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 ## 路径与命令分发
 
+公共通知定位：`src/tui/local_notice.rs::notify_local` 与 `flush_local_notices`，`steering.rs::commit_answer` 和 TuiState 的工具／终态处理负责安全边界；`rendering.rs` 的 LocalNotice／LocalError 样式负责历史展示。具名回归包括 `local_notice_waits_for_committed_answer_without_duplicate_final_or_preview_loss`、`local_notice_waits_for_sample_acceptance_then_flushes_before_tool_execution`、`local_notice_flushes_after_failure_and_cancellation`、`local_notice_is_compact_localized_copyable_and_redraw_stable` 和 `local_notice_does_not_reappear_in_a_rebuilt_view`；Skills 调用归属见 `skills_interaction.rs` 中 `local_notice` 定向测试。
+
 对应规则：Scoped UI feedback
 
 **Evidence**: `src/tui.rs` — `slash_command_token`、`TuiState::handle_key`、`slash_paths_and_explicit_literal_input_submit_as_text`、`unknown_slash_command_reports_only_name_and_preserves_entire_draft`；既有`alias_completion_and_direct_submission_share_one_command`与`scoped_feedback_unknown_command_keeps_draft_and_clears_on_edit`覆盖别名及拒绝后编辑。

@@ -216,6 +216,7 @@ impl TuiState {
                 DeliveryState::Delivered,
             );
         }
+        self.flush_local_notices();
     }
 
     pub(super) fn submit_steer(&mut self, handle: &TurnInputHandle, content: String) {

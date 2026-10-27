@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills display metadata: verified and installed` |
-| Active | display_name / short_description 最小闭环已实现，971 项通过、16 项忽略，日常版本已安装；其余 S24-D 保留 |
-| Recommended action | 作者按 README 示例添加或更新字段，重启程序并刷新候选试用；不自动启动剩余元数据功能 |
-| Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
-| Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
+| State | `Local system notifications: verified and installed` |
+| Active | 公共通知入口、紧凑历史展示与安全边界排队已实现；978 项通过、16 忽略，日常版本已安装 |
+| Recommended action | 重启日常程序体验本地操作提示；长操作原地更新和 S14 刷新／监控继续延期 |
+| Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#local-system-notifications)、[交互架构](architecture/interaction.md)、[Skills 延期](SKILLS_DEFERRED.md) |
+| Open decision | 无待决行为；公共通知已获实施授权，Deferred 保持原启动条件，人工体验待实现验证后进行 |
 
 ## Active
+
+2026-10-27 用户确认公共本地系统消息闭环，并要求先记录长操作 Deferred 再实施。新增视图内公共入口，业务与渲染分离；普通回执在消息／采样安全边界或 Turn 终止后显示，紧急操作错误立即显示，输入和弹窗校验保留原归属。通知不进入模型上下文或 Thread 持久记录；重建会话不恢复旧回执。7 项定向测试通过，完整串行隔离回归 978 通过、16 忽略，格式和静态差异检查通过。标准脚本安装日常 debug 程序，无真实模型调用；人工体验待确认。见[交付记录](archive/2026-10-27-local-system-notifications.md)。
 
 2026-10-27 按用户要求完成 S24-D 的最小展示子集：两个可选字段解析、校验、回退，中文显示名/真实名称搜索，以及刷新后保持选择身份。完整串行隔离回归 971 通过、16 忽略；格式和静态差异检查通过，Clippy 维持既有告警。标准安装脚本成功更新日常 debug 程序，不更改 PATH/配置。创建/更新由作者编辑 YAML，程序只读；剩余图标、品牌色、默认提示、依赖和产品限制继续延期。见[交付记录](archive/2026-10-27-skills-display-metadata.md)。本次新增显示字段体验待用户试用，不撤回此前输入交互的测试通过结论。
 
@@ -37,6 +39,12 @@ M5 时修复测试入口缺少账号目录的装配问题，失败发生在请�
 能力文档只保留当前行为与具名证据，不承载验收流水。独立 [interaction-redesign](../interaction-redesign/README.md) 与下列 Deferred 保持各自边界；Skills 范围讨论不自动启动这些延期事项。
 
 ## Deferred
+
+### 本地长操作进度与可更新通知（Deferred）
+
+2026-10-27 用户确认先交付公共本地系统消息，长操作原地更新另行延期。未来出现明确的长操作展示需求后，再设计操作标识、进度更新、终态保留、取消／失败、切换会话和退出时的生命周期；届时核对 Codex 状态卡和其他 Agent TUI 实现。普通追加式通知本轮不预留更新 ID 或通用事件总线。
+
+此项属于公共通知机制，与 [Skills S14 主动刷新／文件监控](SKILLS_DEFERRED.md) 关联，但不归 Skills 独占。S14 启动时评估是否确实需要可更新通知；刷新功能本身和公共通知的交付都不自动启动本项。
 
 ### Skills 延期索引
 

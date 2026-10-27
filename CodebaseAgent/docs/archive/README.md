@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-27 公共本地系统通知](2026-10-27-local-system-notifications.md) | 公共入口、历史显示与恢复边界；长操作原地更新单独延期 |
 | [2026-10-27 Skill 展示元数据](2026-10-27-skills-display-metadata.md) | display_name/short_description 创建、使用与刷新，971 项回归；剩余 S24-D 保留 |
 | [2026-10-26 Skills 输入交互](2026-10-26-skills-composer-delivery.md) | `$` 补全、原子引用与待发恢复、两次复核、967 项回归和本机安装；2026-10-27 用户确认测试通过 |
 | [2026-10-26 Skills 接入](2026-10-26-skills-integration-delivery.md) | M2–M4 接线、947 项离线回归、轻量复核及两组获准的真实对照；用户体验/理解仍单独确认 |
