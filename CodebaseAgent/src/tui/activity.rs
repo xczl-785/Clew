@@ -736,74 +736,18 @@ fn styled_rows_with_indent(
     }
     result
 }
-// Locate the marker by its source byte offset, never by user-controlled path text.
-fn tool_status_span(position: ConversationPosition, spans: &[Span<'_>]) -> Option<usize> {
-    let mut byte = position.byte;
-    for (index, span) in spans.iter().enumerate() {
-        // Continuation indentation is presentation only, outside source offsets.
-        if index == 0
-            && position.byte > 0
-            && span.content == CONTINUATION_INDENT
-            && span.style == Style::default()
-        {
-            continue;
-        }
-        if byte == TOOL_COLLAPSED_PREFIX.len() {
-            return Some(index);
-        }
-        byte += span.content.len();
-    }
-    None
-}
-pub(super) use super::display_messages::breathing_color;
 impl ActivityGroup {
-    pub(super) fn has_breathing_line(
+    pub(super) fn has_animated_line(
         &self,
         position: ConversationPosition,
-        spans: &[Span<'_>],
         activity: &RunActivity,
         preview_active: bool,
     ) -> bool {
-        if self.outcome != GroupOutcome::Running || position.field != 0 {
-            return false;
-        }
-        (activity.transient_status(preview_active).breathing()
-            && (self.nodes.is_empty()
-                || (self.expanded && position.part == super::display_messages::STATUS_PART)))
-            || (self.expanded
-                && position.part > 0
-                && matches!(self.nodes.iter().find(|node| node.id == position.part-1).map(|node| &node.content),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
-                && tool_status_span(position, spans).is_some())
-    }
-    pub(super) fn animate_line(
-        &self,
-        position: ConversationPosition,
-        spans: &mut [Span<'_>],
-        activity: &RunActivity,
-        preview_active: bool,
-        color: Color,
-    ) {
-        if self.outcome != GroupOutcome::Running || position.field != 0 {
-            return;
-        }
-        let thinking = activity.transient_status(preview_active).breathing();
-        if thinking
+        self.outcome == GroupOutcome::Running
+            && position.field == 0
+            && activity.transient_status(preview_active).animated()
             && (self.nodes.is_empty()
                 || (self.expanded && position.part == super::display_messages::STATUS_PART))
-        {
-            super::display_messages::animate_spans(spans, color);
-        } else if self.expanded
-            && position.part > 0
-            && let Some(ActivityNode::Tool(tool)) = self
-                .nodes
-                .iter()
-                .find(|node| node.id == position.part - 1)
-                .map(|node| &node.content)
-            && tool.status == ToolStatus::Running
-            && let Some(index) = tool_status_span(position, spans)
-        {
-            spans[index].style = spans[index].style.fg(color);
-        }
     }
 }
 
@@ -1277,44 +1221,7 @@ mod tests {
         );
     }
     #[test]
-    fn breathing_changes_only_wait_text_or_running_dot_without_disappearing() {
-        use std::time::Duration;
-        assert_eq!(breathing_color(Duration::ZERO), Color::Rgb(132, 132, 132));
-        assert_eq!(
-            breathing_color(Duration::from_millis(1400)),
-            Color::Rgb(216, 216, 216)
-        );
-        assert_eq!(
-            breathing_color(Duration::from_millis(2800)),
-            Color::Rgb(132, 132, 132)
-        );
-        let mut group = ActivityGroup::new("s".into(), Some(1));
-        group.segment = 1;
-        group.add_tool(1).status = ToolStatus::Running;
-        let activity = RunActivity {
-            phase: RunPhase::Tools,
-            executing: std::collections::BTreeSet::from([1]),
-            ..RunActivity::default()
-        };
-        let mut lines = group.lines(1, 80, &BTreeMap::new(), Some(&activity), false);
-        assert!(!lines.iter().any(|l| l.text.contains("正在思考中")));
-        let line = lines.iter_mut().find(|l| l.position.part == 1).unwrap();
-        let original = line.spans.clone();
-        group.animate_line(
-            line.position,
-            &mut line.spans,
-            &activity,
-            false,
-            Color::White,
-        );
-        for (before, after) in original.iter().zip(&line.spans) {
-            assert_eq!(before.content, after.content);
-            if before.content.trim() == "●" {
-                assert_eq!(after.style.fg, Some(Color::White));
-            } else {
-                assert_eq!(before.style, after.style);
-            }
-        }
+    fn running_tool_marker_is_static_and_does_not_schedule_animation() {
         assert_eq!(
             ToolStatus::Skipped.label(&LocaleSnapshot::new("zh-Hans").unwrap()),
             "未执行：已取消"
@@ -1323,6 +1230,16 @@ mod tests {
             ToolStatus::Unknown.label(&LocaleSnapshot::new("zh-Hans").unwrap()),
             "结果未知"
         );
+        let mut group = ActivityGroup::new("s".into(), Some(1));
+        group.segment = 1;
+        group.add_tool(1).status = ToolStatus::Running;
+        let activity = RunActivity {
+            phase: RunPhase::Tools,
+            ..RunActivity::default()
+        };
+        for line in group.lines(1, 80, &BTreeMap::new(), Some(&activity), false) {
+            assert!(!group.has_animated_line(line.position, &activity, false));
+        }
     }
     #[test]
     fn tool_indentation_preserves_source_and_running_dot_across_widths() {
@@ -1343,7 +1260,6 @@ mod tests {
                     source
                 );
                 let mut offset = 0;
-                let mut dots = 0;
                 for (index, line) in lines.iter().enumerate() {
                     assert_eq!(line.position.byte, offset);
                     offset += line.text.len();
@@ -1352,12 +1268,7 @@ mod tests {
                     if width >= 4 && index > 0 {
                         assert_eq!(line.spans[0].content, "  ");
                     }
-                    if let Some(dot) = tool_status_span(line.position, &line.spans) {
-                        assert!(line.spans[dot].content.starts_with(marker));
-                        dots += 1;
-                    }
                 }
-                assert_eq!(dots, 1);
             }
         }
     }

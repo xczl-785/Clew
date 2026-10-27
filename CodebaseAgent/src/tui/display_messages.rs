@@ -1,6 +1,5 @@
 //! View-local operation feedback. These entries never enter Agent History or persistence.
 use super::*;
-use ratatui::style::Color;
 
 /// Producers choose delivery semantics; conversation projection owns their appearance.
 pub(super) enum LocalNotice {
@@ -8,44 +7,30 @@ pub(super) enum LocalNotice {
     UrgentError(Text),
 }
 
-/// UI-only luminance; no text movement, hidden phase, or lifecycle mutation.
-pub(super) fn breathing_color(elapsed: std::time::Duration) -> Color {
-    let phase = elapsed.as_secs_f64() % 2.8 / 2.8;
-    let amount = (1.0 - (phase * std::f64::consts::TAU).cos()) / 2.0;
-    let level = (132.0 + amount * 84.0).round() as u8;
-    Color::Rgb(level, level, level)
-}
-
 /// A replaceable, withdrawable UI status slot. It never adds conversation history.
 #[derive(Clone, Default)]
 pub(super) struct TransientStatus {
     text: Option<Text>,
-    breathing: bool,
+    animated: bool,
 }
 impl TransientStatus {
-    pub fn replace(&mut self, text: impl Into<Text>, breathing: bool) {
+    pub fn replace(&mut self, text: impl Into<Text>, animated: bool) {
         self.text = Some(text.into());
-        self.breathing = breathing;
+        self.animated = animated;
     }
     pub fn withdraw(&mut self) {
         self.text = None;
-        self.breathing = false;
+        self.animated = false;
     }
     pub fn text(&self, locale: &LocaleSnapshot) -> Option<String> {
         self.text.as_ref().map(|text| locale.text(text))
     }
-    pub fn breathing(&self) -> bool {
-        self.text.is_some() && self.breathing
+    pub fn animated(&self) -> bool {
+        self.text.is_some() && self.animated
     }
 }
 /// Fixed source identity, independent of the group's growing node collection.
 pub(super) const STATUS_PART: usize = usize::MAX;
-
-pub(super) fn animate_spans(spans: &mut [Span<'_>], color: Color) {
-    for span in spans {
-        span.style = span.style.fg(color);
-    }
-}
 
 #[derive(Clone)]
 pub(super) struct OperationHandle {
@@ -81,7 +66,7 @@ impl LocalOperations {
         }
         self.operations.get_mut(handle.index)
     }
-    pub fn breathing(&self, entry: usize) -> bool {
+    pub fn animated(&self, entry: usize) -> bool {
         self.operations
             .iter()
             .any(|operation| operation.entry == Some(entry) && operation.outcome.is_none())
@@ -278,7 +263,7 @@ mod tests {
             assert_eq!(state.conversation.messages.len(), 1);
             assert_eq!(state.conversation.messages[0].id, id);
             assert_eq!(products(&state), ["done"]);
-            assert!(!state.local_operations.breathing(id));
+            assert!(!state.local_operations.animated(id));
             assert_eq!(
                 matches!(
                     state.conversation.messages[0].presentation,
@@ -343,18 +328,18 @@ mod tests {
         let locale = LocaleSnapshot::new("en").unwrap();
         let mut status = TransientStatus::default();
         status.replace(messages::activity_thinking(), true);
-        assert!(status.breathing());
+        assert!(status.animated());
         status.replace(messages::activity_retry(), false);
         assert_eq!(
             status.text(&locale).unwrap(),
             locale.format(&messages::activity_retry())
         );
-        assert!(!status.breathing());
+        assert!(!status.animated());
         status.withdraw();
         assert!(status.text(&locale).is_none());
         let mut activity = RunActivity::default();
         activity.observe(&TraceEvent::ModelRequested { history_len: 1 });
-        assert!(activity.transient_status(false).breathing());
+        assert!(activity.transient_status(false).animated());
         assert!(activity.transient_status(true).text(&locale).is_none());
         activity.finish(RunPhase::Completed);
         assert!(activity.transient_status(false).text(&locale).is_none());

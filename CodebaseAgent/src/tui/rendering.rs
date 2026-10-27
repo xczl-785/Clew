@@ -1,5 +1,6 @@
 //! Terminal layout and display projections. No delivery or lifecycle decisions.
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn help_height(terminal_height: u16) -> u16 {
     if terminal_height >= 16 {
@@ -1219,8 +1220,8 @@ pub(super) fn plain_lines(
                 presentation,
             })
         };
-        for (index, character) in logical_line.char_indices() {
-            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+        for (index, grapheme) in logical_line.grapheme_indices(true) {
+            let character_width = grapheme.width();
             if index > start && columns + character_width > usize::from(width) {
                 push(start, index);
                 start = index;
@@ -1352,6 +1353,7 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
                 lines,
             });
         }
+        cache.animation_rows = super::text_animation::rows(&cache.lines);
         cache.copy_document = super::selection::CopyDocument::new(&cache.lines);
         cache.width = content_width;
     }
@@ -1406,7 +1408,7 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     draw_observation_header(frame, state);
     let conversation = state.regions.conversation;
     let content = state.regions.conversation_content();
-    let activity_color = activity::breathing_color(state.activity_clock.elapsed());
+    let animation_elapsed = state.activity_clock.elapsed();
     if conversation.width > 0 && conversation.height > 0 {
         update_conversation_viewport(state);
         for (row, line) in state
@@ -1432,29 +1434,33 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                     .iter()
                     .skip(state.conversation_scroll.offset)
                     .take(state.conversation_scroll.viewport_lines)
-                    .map(|line| {
-                        let mut rendered = conversation_display_line(line);
-                        if state.selection_snapshot.is_none()
-                            && state.running
-                            && state
-                                .conversation
-                                .is_group_segment(line.position.entry, state.active_group)
-                            && let Some(group) = state.conversation.group(line.position.entry)
-                        {
-                            group.animate_line(
-                                line.position,
-                                &mut rendered.spans,
-                                &state.activity,
-                                state.active_answer.is_some(),
-                                activity_color,
-                            );
+                    .enumerate()
+                    .map(|(row, line)| {
+                        // Decorators remain static: only source text receives animation.
+                        let mut rendered = conversation_content_line(line);
+                        let animated = (line.position.field == 0
+                            && !line.is_header
+                            && !line.text.is_empty()
+                            && state.local_operations.animated(line.position.entry))
+                            || (state.running
+                                && state
+                                    .conversation
+                                    .is_group_segment(line.position.entry, state.active_group)
+                                && state.conversation.group(line.position.entry).is_some_and(
+                                    |group| {
+                                        group.has_animated_line(
+                                            line.position,
+                                            &state.activity,
+                                            state.active_answer.is_some(),
+                                        )
+                                    },
+                                ));
+                        if state.selection_snapshot.is_none() && animated {
+                            let geometry = state.conversation_layout.animation_rows
+                                [state.conversation_scroll.offset + row];
+                            geometry.apply(&mut rendered.spans, animation_elapsed);
                         }
-                        if state.selection_snapshot.is_none()
-                            && state.local_operations.breathing(line.position.entry)
-                        {
-                            display_messages::animate_spans(&mut rendered.spans, activity_color);
-                        }
-                        rendered
+                        decorate_conversation_line(line, rendered)
                     })
                     .collect::<Vec<_>>(),
             ),
@@ -1733,8 +1739,12 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
     draw_timeline_latest(frame, state);
 }
 
+#[cfg(test)]
 pub(super) fn conversation_display_line(line: &ConversationLine) -> Line<'_> {
-    let mut rendered = conversation_content_line(line);
+    decorate_conversation_line(line, conversation_content_line(line))
+}
+
+fn decorate_conversation_line<'a>(line: &ConversationLine, mut rendered: Line<'a>) -> Line<'a> {
     if line.decoration.inset > 0 {
         rendered.spans.insert(
             0,
@@ -1926,14 +1936,14 @@ pub(super) fn wrap_conversation(content: &str, width: u16) -> Vec<String> {
         }
         let mut line = String::new();
         let mut line_width = 0usize;
-        for character in logical_line.chars() {
-            let character_width = UnicodeWidthChar::width(character).unwrap_or(0);
+        for grapheme in logical_line.graphemes(true) {
+            let character_width = grapheme.width();
             if !line.is_empty() && line_width.saturating_add(character_width) > width {
                 wrapped.push(line);
                 line = String::new();
                 line_width = 0;
             }
-            line.push(character);
+            line.push_str(grapheme);
             line_width = line_width.saturating_add(character_width);
         }
         wrapped.push(line);

@@ -830,7 +830,7 @@ async fn export_conversation_experience_renderings() {
 }
 
 #[test]
-fn breathing_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
+fn animated_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
     let mut state = state();
     let id = tools(&mut state);
     state.activity.phase = RunPhase::Request {
@@ -853,6 +853,9 @@ fn breathing_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
         .map(|l| l.position)
         .collect::<Vec<_>>();
     let unread = state.conversation_unread;
+    let anchor = state.conversation_layout.anchor;
+    let copy = state.conversation_layout.copy_document.text.clone();
+    let rows = state.conversation_layout.animation_rows.clone();
     state.activity_clock = Instant::now() - Duration::from_millis(1400);
     render(&mut state, 40, 20);
     assert_eq!(
@@ -874,6 +877,9 @@ fn breathing_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
             .collect::<Vec<_>>()
     );
     assert_eq!(unread, state.conversation_unread);
+    assert_eq!(anchor, state.conversation_layout.anchor);
+    assert_eq!(copy, state.conversation_layout.copy_document.text);
+    assert_eq!(rows, state.conversation_layout.animation_rows);
     state
         .conversation
         .group_mut(id)

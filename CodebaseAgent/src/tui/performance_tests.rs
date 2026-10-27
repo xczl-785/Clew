@@ -187,3 +187,76 @@ fn selection_large_history_benchmark() {
         report(count, "cached_selection_drag_draw", samples);
     }
 }
+
+#[test]
+#[ignore = "offline text-animation measurement; run release with --ignored --exact --nocapture"]
+fn text_animation_tui_benchmark() {
+    println!(
+        "{}",
+        serde_json::json!({"benchmark":"text_animation_tui", "profile":if cfg!(debug_assertions){"debug"}else{"release"}, "viewport":"120x40", "backend":"TestBackend; includes full UI draw and diff, excludes terminal I/O and provider latency", "frames_per_mode":200, "order":"alternating animated/static; static disables projection without changing layout or source"})
+    );
+    for history in [0, 500, 5_000] {
+        for repeat in [1, 4] {
+            let mut state = TuiState::new(super::tests::metadata());
+            state.observation_mode = ObservationMode::Hidden;
+            for index in 0..history {
+                state.conversation.push_message(
+                    MessagePresentation::Agent,
+                    "Agent",
+                    &format!("History {index}: short static content"),
+                    DeliveryState::Delivered,
+                );
+            }
+            state.start_local_operation(if repeat == 1 {
+                "正在思考中".into()
+            } else {
+                "正在检查中文 English e\u{301} 👩‍💻 status across wrapped lines ".repeat(repeat)
+            });
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+            let pointer = state.conversation_layout.lines.as_ptr();
+            let geometry = state.conversation_layout.animation_rows.as_ptr();
+            let copy = state.conversation_layout.copy_document.text.clone();
+            assert!(state.activity_animation_visible());
+            let mut operations = display_messages::LocalOperations::default();
+            let mut sweep_samples = Vec::new();
+            let mut static_samples = Vec::new();
+            for frame_index in 0..200 {
+                for animated in if frame_index % 2 == 0 {
+                    [true, false]
+                } else {
+                    [false, true]
+                } {
+                    if !animated {
+                        std::mem::swap(&mut operations, &mut state.local_operations);
+                    }
+                    state.activity_clock = Instant::now() - Duration::from_millis(frame_index * 50);
+                    let started = Instant::now();
+                    black_box(state.activity_animation_visible());
+                    terminal.draw(|frame| draw(frame, &mut state)).unwrap();
+                    if animated {
+                        sweep_samples.push(elapsed_ms(started));
+                    } else {
+                        static_samples.push(elapsed_ms(started));
+                    }
+                    if !animated {
+                        std::mem::swap(&mut operations, &mut state.local_operations);
+                    }
+                    assert_eq!(pointer, state.conversation_layout.lines.as_ptr());
+                    assert_eq!(geometry, state.conversation_layout.animation_rows.as_ptr());
+                    assert_eq!(copy, state.conversation_layout.copy_document.text);
+                }
+            }
+            report(
+                history,
+                &format!("sweep_full_ui_frame_text_repeat_{repeat}"),
+                sweep_samples,
+            );
+            report(
+                history,
+                &format!("static_full_ui_frame_text_repeat_{repeat}"),
+                static_samples,
+            );
+        }
+    }
+}

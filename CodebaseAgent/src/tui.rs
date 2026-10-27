@@ -64,6 +64,7 @@ mod activity_tests;
 mod config_files;
 mod conversation;
 mod elapsed;
+mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;
 mod modal;
@@ -1536,6 +1537,7 @@ struct ContextGauge {
 
 #[derive(Default)]
 struct ConversationLayoutCache {
+    animation_rows: Vec<text_animation::SweepRow>,
     copy_document: selection::CopyDocument,
     width: u16,
     lines: Vec<ConversationLine>,
@@ -1747,7 +1749,10 @@ impl TuiState {
             .skip(self.conversation_scroll.offset)
             .take(usize::from(content.height))
             .any(|line| {
-                self.local_operations.breathing(line.position.entry)
+                (line.position.field == 0
+                    && !line.is_header
+                    && !line.text.is_empty()
+                    && self.local_operations.animated(line.position.entry))
                     || (self.running
                         && self
                             .conversation
@@ -1756,9 +1761,8 @@ impl TuiState {
                             .conversation
                             .group(line.position.entry)
                             .is_some_and(|group| {
-                                group.has_breathing_line(
+                                group.has_animated_line(
                                     line.position,
-                                    &line.spans,
                                     &self.activity,
                                     self.active_answer.is_some(),
                                 )

@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Shared message lifecycle: verified and installed` |
-| Active | 公共持续操作／状态基础、“正在思考”适配和共享动效调度已实现；985 项通过、16 忽略，已安装 |
-| Recommended action | 体验思考状态及既有通知；动画视觉调整等待用户要求，具体长操作业务接入另选场景；不启动 S14 |
+| State | `Text sweep animation: delivered; experience pending` |
+| Active | 斜向拖尾扫光的终端逐字近似已替换整段呼吸；989 项回归通过并安装 |
+| Recommended action | 重启日常程序体验文字扫光；根据视觉反馈仅调整公共动效参数 |
 | Truth sources | [界面契约](contracts/INTERFACE_CONTRACT.md#local-system-notifications)、[交互架构](architecture/interaction.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 技术验证完成，人工体验待确认；持续操作 API 已验证但未新增真实长操作业务入口 |
 
 ## Active
+
+2026-10-27 按用户选定样例实现独立文字扫光模块，思考／本地操作文字动效与消息生命周期解耦，工具标记静止；保留可见性门控及 50ms 调度。新增 4 项纯动画测试，完整隔离串行回归 989 通过、17 忽略；标准脚本已安装 debug 版本并核对 SHA-256。Release 离线绘制基准在 5000 条历史下 P95 约 0.34–0.38ms，不能等同真实终端占用。无真实模型调用，主观流畅度待用户体验。见[交付与性能记录](archive/2026-10-27-text-sweep-animation.md)。下段呼吸效果为前序交付事实，当前以本段及行为契约为准。
 
 2026-10-27 用户通过公共消息形态梳理并授权 software-architecture 设计和实施。公共基础现承载一次性通知、持续操作和持续状态；“正在思考”等由事件适配为公共状态槽位，位置身份稳定，共用呼吸动效及可见性调度。新增 7 项测试，完整串行隔离回归 985 通过、16 忽略，格式与差异检查通过，标准脚本已安装日常 debug 版本。未调用真实模型，未新增真实长操作业务／刷新／监控；操作入口由 fixtures 验证，人工体验待确认。见[设计](architecture/shared-message-lifecycle.md)与[交付记录](archive/2026-10-27-shared-message-lifecycle.md)。
 
@@ -46,7 +48,7 @@ M5 时修复测试入口缺少账号目录的装配问题，失败发生在请�
 
 2026-10-27 原“本地长操作进度与可更新通知”中的公共生命周期已单独交付，见[交付记录](archive/2026-10-27-shared-message-lifecycle.md)。仍延期取消按钮、跨视图后台任务中心和持久进度恢复：这些需要具体操作拥有者、取消协议和恢复数据，不能由显示消息自行推断。用户明确启动真实后台任务管理需求时再设计。
 
-此项不归 Skills 独占，也不改变 [Skills S14 主动刷新／文件监控](SKILLS_DEFERRED.md) 的延期状态。现有呼吸效果暂时保留，用户后续要求调整时再修改公共表现层。
+此项不归 Skills 独占，也不改变 [Skills S14 主动刷新／文件监控](SKILLS_DEFERRED.md) 的延期状态。文字动画调整已由用户单独启动，属于公共表现层，不属于此延期项。
 
 ### Skills 延期索引
 

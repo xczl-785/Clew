@@ -50,7 +50,7 @@
 
 - implementation: `src/tui/rendering.rs` — `message_lines_localized`、`conversation_display_line`、`draw_body`；`src/tui/elapsed.rs` — `append_footer`；`src/tui/activity.rs` — `indented_rows`、`ToolStatus::marker`、`marker_color`、`label`。
 - message tests: `src/tui/rendering.rs` — `normal_messages_preserve_source_blank_lines_inside_user_padding`、`message_decoration_wraps_before_painting_and_retains_delivery_states`、`delivery_headers_are_plain_metadata_with_only_undelivered_highlighted`、`user_background_covers_only_message_rows_and_elapsed_touches_answer`。覆盖原文空行、背景留白、交付状态和源字节锚点。
-- activity tests: `src/tui/activity.rs` — `tool_states_have_distinct_shapes_and_muted_details`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`、`group_title_is_neutral_and_contains_only_disclosure_and_count`、`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`。覆盖三语状态符号、字重/颜色、缩进源位置和动画标记。
+- activity tests: `src/tui/activity.rs` — `tool_states_have_distinct_shapes_and_muted_details`、`tool_indentation_preserves_source_and_running_dot_across_widths`、`tool_detail_indentation_is_outside_source_bytes`、`group_title_is_neutral_and_contains_only_disclosure_and_count`、`expanded_wait_is_single_and_tool_spans_preserve_chinese_offsets`。覆盖三语状态符号、字重/颜色与缩进源位置；`running_tool_marker_is_static_and_does_not_schedule_animation` 确认工具标记静止。
 - boundary test: `src/tui/activity_tests.rs` — `tool_group_and_answer_have_a_separate_visual_boundary`覆盖展开/折叠过程组与回答的分隔，分隔不作为可点击节点。
 
 ## 真实终端反馈诊断
@@ -156,6 +156,12 @@
 证据：`steering_integration_tests.rs` 的 `cancelled_turn_merges_unrecorded_steers_into_one_replacement_turn`、单条取消重提及迟到回执测试，`steering_tests.rs` 的 `merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting`，以及 `pending_inputs.rs` 的部分确认与合并来源去重测试。
 
 布局定位：`header_is_one_row_with_centered_capacity_and_right_model_reasoning`及既有TestBackend导出覆盖布局与点击坐标；测试名称保留原标识，当前摆放规则见能力正文 CV-010 与 CV-011。
+
+### 文字拖尾扫光
+
+- `src/tui/text_animation.rs`：`sweep_moves_right_with_a_longer_trail_and_repeats_without_hiding`、`span_boundaries_do_not_restart_sweep_or_split_grapheme_brightness`、`sweep_preserves_background_modifiers_and_source`、`soft_wraps_continue_one_cell_coordinate_space_and_keep_emoji_intact` 覆盖方向、亮度、样式、组合字符和跨行连续性。
+- `activity_tests.rs` 的 `animated_refresh_is_visible_only_and_does_not_mutate_layout_identity` 与 `display_messages.rs` 的 `idle_operation_animation_is_visible_only_and_never_changes_content` 覆盖可见性、终态、复制与身份不变。
+- `performance_tests.rs` 的 `text_animation_tui_benchmark` 为离线显式运行项，对同一布局交错测量静态／扫光完整绘制；包含短状态、折行混合文字及 0／500／5000 条历史，不包含真实终端 I/O。
 
 ### 会话目录补充回归
 

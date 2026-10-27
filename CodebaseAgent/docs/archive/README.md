@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-10-27 文字拖尾扫光](2026-10-27-text-sweep-animation.md) | 独立逐字动效、Unicode／布局不变性、989 项回归与离线绘制成本测量 |
 | [2026-10-27 公共消息生命周期](2026-10-27-shared-message-lifecycle.md) | 持续操作／状态载体、稳定身份、共享动效调度及 985 项回归；真实长操作业务入口未新增 |
 | [2026-10-27 公共本地系统通知](2026-10-27-local-system-notifications.md) | 公共入口、历史显示与恢复边界；长操作原地更新单独延期 |
 | [2026-10-27 Skill 展示元数据](2026-10-27-skills-display-metadata.md) | display_name/short_description 创建、使用与刷新，971 项回归；剩余 S24-D 保留 |
