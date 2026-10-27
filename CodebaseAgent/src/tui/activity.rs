@@ -3,7 +3,7 @@ use super::{
     ConversationLine, ConversationPosition, MessagePresentation, ToolDetail, theme,
     wrap_conversation,
 };
-use codebase_agent::i18n::{LocaleSnapshot, Message, messages};
+use codebase_agent::i18n::{LocaleSnapshot, Message, Text, messages};
 use codebase_agent::{ToolOutcome, TraceEvent};
 use ratatui::{
     style::{Color, Style},
@@ -358,21 +358,34 @@ impl ActivityGroup {
         if segment_empty && (self.outcome != GroupOutcome::Running || entry != self.segment) {
             return Vec::new();
         }
+        let status = activity.map(|activity| activity.transient_status(preview_active));
         let label = match self.outcome {
             GroupOutcome::Running if preview_active => {
                 locale.format(&messages::activity_answering())
             }
-            GroupOutcome::Running => activity.map_or_else(
-                || locale.format(&messages::activity_preparing()),
-                |activity| activity.summary(locale),
-            ),
+            GroupOutcome::Running => status
+                .as_ref()
+                .and_then(|status| status.text(locale))
+                .unwrap_or_else(|| {
+                    activity.map_or_else(
+                        || locale.format(&messages::activity_preparing()),
+                        |activity| activity.summary(locale),
+                    )
+                }),
             GroupOutcome::Completed => locale.format(&messages::activity_completed()),
             GroupOutcome::Failed => locale.format(&messages::activity_failed()),
             GroupOutcome::Cancelled => locale.format(&messages::activity_cancelled()),
             GroupOutcome::Interrupted => locale.format(&messages::activity_interrupted()),
         };
         if segment_empty {
-            return rows(entry, 0, 0, &label, width, theme::MUTED);
+            return rows(
+                entry,
+                super::display_messages::STATUS_PART,
+                0,
+                &label,
+                width,
+                theme::MUTED,
+            );
         }
         let count = self
             .nodes
@@ -523,15 +536,14 @@ impl ActivityGroup {
         if self.outcome == GroupOutcome::Running
             && entry == self.segment
             && !preview_active
-            && let Some(activity) = activity
-            && (activity.executing.is_empty() || activity.cancellation_requested)
+            && let Some(label) = status.as_ref().and_then(|status| status.text(locale))
         {
             let indent = width.saturating_sub(1).min(2);
             let mut status = rows(
                 entry,
-                self.next_node_id + 1,
+                super::display_messages::STATUS_PART,
                 0,
-                &activity.summary(locale),
+                &label,
                 width.saturating_sub(indent),
                 theme::MUTED,
             );
@@ -743,13 +755,7 @@ fn tool_status_span(position: ConversationPosition, spans: &[Span<'_>]) -> Optio
     }
     None
 }
-/// UI-only luminance; no text movement, hidden phase, or lifecycle mutation.
-pub(super) fn breathing_color(elapsed: std::time::Duration) -> Color {
-    let phase = elapsed.as_secs_f64() % 2.8 / 2.8;
-    let amount = (1.0 - (phase * std::f64::consts::TAU).cos()) / 2.0;
-    let level = (132.0 + amount * 84.0).round() as u8;
-    Color::Rgb(level, level, level)
-}
+pub(super) use super::display_messages::breathing_color;
 impl ActivityGroup {
     pub(super) fn has_breathing_line(
         &self,
@@ -761,9 +767,9 @@ impl ActivityGroup {
         if self.outcome != GroupOutcome::Running || position.field != 0 {
             return false;
         }
-        (activity.thinking()
-            && !preview_active
-            && (self.nodes.is_empty() || (self.expanded && position.part == self.next_node_id + 1)))
+        (activity.transient_status(preview_active).breathing()
+            && (self.nodes.is_empty()
+                || (self.expanded && position.part == super::display_messages::STATUS_PART)))
             || (self.expanded
                 && position.part > 0
                 && matches!(self.nodes.iter().find(|node| node.id == position.part-1).map(|node| &node.content),Some(ActivityNode::Tool(tool)) if tool.status==ToolStatus::Running)
@@ -780,13 +786,12 @@ impl ActivityGroup {
         if self.outcome != GroupOutcome::Running || position.field != 0 {
             return;
         }
-        let thinking = activity.thinking() && !preview_active;
+        let thinking = activity.transient_status(preview_active).breathing();
         if thinking
-            && (self.nodes.is_empty() || (self.expanded && position.part == self.next_node_id + 1))
+            && (self.nodes.is_empty()
+                || (self.expanded && position.part == super::display_messages::STATUS_PART))
         {
-            for span in spans {
-                span.style = span.style.fg(color);
-            }
+            super::display_messages::animate_spans(spans, color);
         } else if self.expanded
             && position.part > 0
             && let Some(ActivityNode::Tool(tool)) = self
@@ -843,31 +848,49 @@ impl RunActivity {
                 }
             )
     }
-    pub(super) fn summary(&self, locale: &LocaleSnapshot) -> String {
-        if self.cancellation_requested && !self.terminal() {
-            return locale.format(&messages::activity_cancelling());
+    /// Adapt Agent facts to the common withdrawable status slot; no parallel lifecycle cache.
+    pub(super) fn transient_status(
+        &self,
+        preview_active: bool,
+    ) -> super::display_messages::TransientStatus {
+        let mut status = super::display_messages::TransientStatus::default();
+        if preview_active
+            || self.terminal()
+            || (!self.executing.is_empty() && !self.cancellation_requested)
+        {
+            status.withdraw();
+            return status;
         }
-        match &self.phase {
-            RunPhase::Idle => locale.format(&messages::activity_ready()),
-            RunPhase::Processing(text) => locale.format(text),
+        status.replace(self.status_text(), self.thinking());
+        status
+    }
+    pub(super) fn summary(&self, locale: &LocaleSnapshot) -> String {
+        let mut status = super::display_messages::TransientStatus::default();
+        status.replace(self.status_text(), false);
+        status.text(locale).unwrap_or_default()
+    }
+    fn status_text(&self) -> Text {
+        if self.cancellation_requested && !self.terminal() {
+            return messages::activity_cancelling().into();
+        }
+        let text = match &self.phase {
+            RunPhase::Idle => messages::activity_ready(),
+            RunPhase::Processing(text) => text.clone(),
             RunPhase::Request {
                 compaction: true, ..
-            } => locale.format(&messages::activity_compacting()),
-            RunPhase::Request {
-                compaction: false, ..
-            } => locale.format(&messages::activity_thinking()),
+            } => messages::activity_compacting(),
+            RunPhase::Request { .. } => messages::activity_thinking(),
             RunPhase::Retry {
                 compaction: true, ..
-            } => locale.format(&messages::activity_compact_retry()),
-            RunPhase::Retry { .. } => locale.format(&messages::activity_retry()),
-            RunPhase::Tools if self.executing.is_empty() => {
-                locale.format(&messages::activity_results())
-            }
-            RunPhase::Tools => locale.format(&messages::activity_tools()),
-            RunPhase::Completed => locale.format(&messages::activity_completed()),
-            RunPhase::Cancelled => locale.format(&messages::activity_cancelled()),
-            RunPhase::Failed => locale.format(&messages::activity_failed()),
-        }
+            } => messages::activity_compact_retry(),
+            RunPhase::Retry { .. } => messages::activity_retry(),
+            RunPhase::Tools if self.executing.is_empty() => messages::activity_results(),
+            RunPhase::Tools => messages::activity_tools(),
+            RunPhase::Completed => messages::activity_completed(),
+            RunPhase::Cancelled => messages::activity_cancelled(),
+            RunPhase::Failed => messages::activity_failed(),
+        };
+        text.into()
     }
 
     pub(super) fn terminal(&self) -> bool {
@@ -1185,7 +1208,7 @@ mod tests {
             let status = group
                 .lines_localized(1, 8, &tools, Some(&activity), false, &locale)
                 .into_iter()
-                .filter(|line| line.position.part == group.next_node_id + 1)
+                .filter(|line| line.position.part == super::super::display_messages::STATUS_PART)
                 .collect::<Vec<_>>();
             let label = activity.summary(&locale);
             assert_eq!(

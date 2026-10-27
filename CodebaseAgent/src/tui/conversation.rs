@@ -139,6 +139,27 @@ impl Conversation {
         id
     }
 
+    pub fn replace_product(
+        &mut self,
+        id: usize,
+        presentation: MessagePresentation,
+        product: Text,
+    ) -> bool {
+        let Some(message) = self
+            .messages
+            .iter_mut()
+            .find(|message| message.id == id && message.product.is_some())
+        else {
+            return false;
+        };
+        if message.product.as_ref() != Some(&product) || message.presentation != presentation {
+            message.product = Some(product);
+            message.presentation = presentation;
+            message.revision += 1;
+        }
+        true
+    }
+
     pub fn set_submission_delivery(&mut self, id: usize, delivery: DeliveryState) {
         if let Some(message) = self.messages.iter_mut().find(|message| message.id == id)
             && message.delivery != delivery

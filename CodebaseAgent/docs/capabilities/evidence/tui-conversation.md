@@ -4,7 +4,9 @@
 
 ## 路径与命令分发
 
-公共通知定位：`src/tui/local_notice.rs::notify_local` 与 `flush_local_notices`，`steering.rs::commit_answer` 和 TuiState 的工具／终态处理负责安全边界；`rendering.rs` 的 LocalNotice／LocalError 样式负责历史展示。具名回归包括 `local_notice_waits_for_committed_answer_without_duplicate_final_or_preview_loss`、`local_notice_waits_for_sample_acceptance_then_flushes_before_tool_execution`、`local_notice_flushes_after_failure_and_cancellation`、`local_notice_is_compact_localized_copyable_and_redraw_stable` 和 `local_notice_does_not_reappear_in_a_rebuilt_view`；Skills 调用归属见 `skills_interaction.rs` 中 `local_notice` 定向测试。
+持续生命周期新增回归：`operations_keep_identity_and_terminal_states_absorb_late_updates` 覆盖三种终态和同内容不增加 revision；`operations_reject_handles_from_other_views_even_with_same_entry_id` 验证视图身份隔离；`pending_operation_coalesces_and_preserves_notice_order` 验证首次显示前合并；`operation_product_updates_relocalize_and_copy_the_current_text` 验证语言和复制；`transient_status_replaces_withdraws_and_adapts_agent_facts`、`transient_group_slot_keeps_source_identity_as_nodes_grow` 验证公共状态适配和稳定槽位；`idle_operation_animation_is_visible_only_and_never_changes_content` 验证无 Agent 运行时的动效及内容稳定性。以上位于 `src/tui/display_messages.rs`，执行证据由阶段记录拥有。
+
+公共通知定位：`src/tui/display_messages.rs::notify_local` 与 `flush_local_notices`，`steering.rs::commit_answer` 和 TuiState 的工具／终态处理负责安全边界；`rendering.rs` 的 LocalNotice／LocalError 样式负责历史展示。具名回归包括 `local_notice_waits_for_committed_answer_without_duplicate_final_or_preview_loss`、`local_notice_waits_for_sample_acceptance_then_flushes_before_tool_execution`、`local_notice_flushes_after_failure_and_cancellation`、`local_notice_is_compact_localized_copyable_and_redraw_stable` 和 `local_notice_does_not_reappear_in_a_rebuilt_view`；Skills 调用归属见 `skills_interaction.rs` 中 `local_notice` 定向测试。持续操作／状态定位同模块的 `OperationHandle`、`TransientStatus` 与生命周期测试，状态适配位于 `activity.rs::RunActivity::transient_status`。
 
 对应规则：Scoped UI feedback
 

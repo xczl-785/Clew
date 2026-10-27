@@ -75,12 +75,12 @@ mod session_picker;
 mod settings_panel;
 mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
-mod local_notice;
+mod display_messages;
 mod observation_navigation;
 mod rendering;
 mod skill_popup;
 mod skills_interaction;
-use local_notice::LocalNotice;
+use display_messages::LocalNotice;
 mod steering;
 use rendering::*;
 #[cfg(test)]
@@ -586,6 +586,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); UiAction::Continue }
+                _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -992,6 +993,8 @@ async fn run_blank_loop(
     }
     let mut interaction_tick = tokio::time::interval(Duration::from_millis(80));
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
+    activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
         redraw |= state.service_clipboard(clipboard);
@@ -1006,6 +1009,7 @@ async fn run_blank_loop(
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
+            _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1573,7 +1577,7 @@ struct ConversationLine {
     spans: Vec<Span<'static>>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum MessagePresentation {
     #[default]
     Plain,
@@ -1659,7 +1663,8 @@ struct TuiState {
     management_available: bool,
     input: InputEditor,
     input_feedback: Option<ComposerFeedback>,
-    pending_notices: Vec<Text>,
+    pending_notices: Vec<display_messages::PendingMessage>,
+    local_operations: display_messages::LocalOperations,
     skills: Option<codebase_agent::skills::SkillsSession>,
     // Identity snapshot between clearing the composer and admitting its submission.
     submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
@@ -1725,35 +1730,39 @@ impl TuiState {
     }
     fn activity_animation_visible(&self) -> bool {
         let content = self.regions.conversation_content();
-        if !self.running
+        if self.selection_snapshot.is_some()
             || self.management.is_some()
             || self.models.is_some()
             || self.sessions.is_some()
+            || self.app_settings.is_some()
+            || self.skill_management_open
             || content.width == 0
             || content.height == 0
         {
             return false;
         }
-        let Some(id) = self.active_group else {
-            return false;
-        };
-        let Some(group) = self.conversation.group(id) else {
-            return false;
-        };
         self.conversation_layout
             .lines
             .iter()
             .skip(self.conversation_scroll.offset)
             .take(usize::from(content.height))
             .any(|line| {
-                self.conversation
-                    .is_group_segment(line.position.entry, Some(id))
-                    && group.has_breathing_line(
-                        line.position,
-                        &line.spans,
-                        &self.activity,
-                        self.active_answer.is_some(),
-                    )
+                self.local_operations.breathing(line.position.entry)
+                    || (self.running
+                        && self
+                            .conversation
+                            .is_group_segment(line.position.entry, self.active_group)
+                        && self
+                            .conversation
+                            .group(line.position.entry)
+                            .is_some_and(|group| {
+                                group.has_breathing_line(
+                                    line.position,
+                                    &line.spans,
+                                    &self.activity,
+                                    self.active_answer.is_some(),
+                                )
+                            }))
             })
     }
 
@@ -2115,6 +2124,7 @@ impl TuiState {
             input: InputEditor::default(),
             input_feedback: None,
             pending_notices: Vec::new(),
+            local_operations: display_messages::LocalOperations::default(),
             skills: None,
             submitted_skill_choices: Vec::new(),
             submitted_draft: None,

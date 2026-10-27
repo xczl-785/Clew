@@ -1449,6 +1449,11 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
                                 activity_color,
                             );
                         }
+                        if state.selection_snapshot.is_none()
+                            && state.local_operations.breathing(line.position.entry)
+                        {
+                            display_messages::animate_spans(&mut rendered.spans, activity_color);
+                        }
                         rendered
                     })
                     .collect::<Vec<_>>(),
