@@ -59,36 +59,6 @@
     "context": "Terminal display: commands-title",
     "max_columns": null
   },
-  "render-observation-auto": {
-    "args": {},
-    "context": "Terminal display: observation-auto",
-    "max_columns": 24
-  },
-  "render-observation-hidden": {
-    "args": {},
-    "context": "Terminal display: observation-hidden",
-    "max_columns": 24
-  },
-  "render-observation-open": {
-    "args": {},
-    "context": "Terminal display: observation-open",
-    "max_columns": 24
-  },
-  "render-observation-reset": {
-    "args": {},
-    "context": "Terminal display: observation-reset",
-    "max_columns": 24
-  },
-  "render-feedback-none": {
-    "args": {},
-    "context": "Terminal display: feedback-none",
-    "max_columns": null
-  },
-  "render-configuration-valid": {
-    "args": {},
-    "context": "Terminal display: configuration-valid",
-    "max_columns": null
-  },
   "render-context-approaching": {
     "args": {},
     "context": "Terminal display: context-approaching",
@@ -108,11 +78,6 @@
     "args": {},
     "context": "Terminal display: context-failed",
     "max_columns": 24
-  },
-  "render-context-unmeasured": {
-    "args": {},
-    "context": "Terminal display: context-unmeasured",
-    "max_columns": null
   },
   "render-model-none": {
     "args": {},
@@ -144,66 +109,6 @@
     "context": "Terminal display: latest",
     "max_columns": 24
   },
-  "render-timeline-collapse": {
-    "args": {},
-    "context": "Terminal display: timeline-collapse",
-    "max_columns": null
-  },
-  "render-timeline-expand": {
-    "args": {},
-    "context": "Terminal display: timeline-expand",
-    "max_columns": null
-  },
-  "render-observation-title": {
-    "args": {},
-    "context": "Terminal display: observation-title",
-    "max_columns": null
-  },
-  "render-timeline-empty": {
-    "args": {},
-    "context": "Terminal display: timeline-empty",
-    "max_columns": null
-  },
-  "render-record-unselected": {
-    "args": {},
-    "context": "Terminal display: record-unselected",
-    "max_columns": null
-  },
-  "render-record-no-body": {
-    "args": {},
-    "context": "Terminal display: record-no-body",
-    "max_columns": null
-  },
-  "render-details-title": {
-    "args": {},
-    "context": "Terminal display: details-title",
-    "max_columns": null
-  },
-  "render-observation-panel": {
-    "args": {},
-    "context": "Terminal display: observation-panel",
-    "max_columns": null
-  },
-  "render-metadata-collapse": {
-    "args": {},
-    "context": "Terminal display: metadata-collapse",
-    "max_columns": null
-  },
-  "render-metadata-expand": {
-    "args": {},
-    "context": "Terminal display: metadata-expand",
-    "max_columns": null
-  },
-  "render-timeline-latest-key": {
-    "args": {},
-    "context": "Terminal display: timeline-latest-key",
-    "max_columns": null
-  },
-  "render-feedback-more": {
-    "args": {},
-    "context": "Terminal display: feedback-more",
-    "max_columns": null
-  },
   "render-input-running": {
     "args": {},
     "context": "Terminal display: input-running",
@@ -227,21 +132,6 @@
   "render-help-input": {
     "args": {},
     "context": "Terminal display: help-input",
-    "max_columns": null
-  },
-  "render-help-timeline": {
-    "args": {},
-    "context": "Terminal display: help-timeline",
-    "max_columns": null
-  },
-  "render-help-detail": {
-    "args": {},
-    "context": "Terminal display: help-detail",
-    "max_columns": null
-  },
-  "render-help-metadata": {
-    "args": {},
-    "context": "Terminal display: help-metadata",
     "max_columns": null
   },
   "render-help-steer-full": {
@@ -289,61 +179,14 @@
     "context": "Terminal display: help-input-short",
     "max_columns": null
   },
-  "render-help-timeline-short": {
-    "args": {},
-    "context": "Terminal display: help-timeline-short",
-    "max_columns": null
-  },
-  "render-help-detail-short": {
-    "args": {},
-    "context": "Terminal display: help-detail-short",
-    "max_columns": null
-  },
-  "render-help-metadata-short": {
-    "args": {},
-    "context": "Terminal display: help-metadata-short",
-    "max_columns": null
-  },
   "render-help-send": {
     "args": {},
     "context": "Terminal display: help-send",
     "max_columns": null
   },
-  "render-help-details": {
-    "args": {},
-    "context": "Terminal display: help-details",
-    "max_columns": null
-  },
-  "render-help-back": {
-    "args": {},
-    "context": "Terminal display: help-back",
-    "max_columns": null
-  },
-  "render-help-collapse": {
-    "args": {},
-    "context": "Terminal display: help-collapse",
-    "max_columns": null
-  },
   "render-help-input-models": {
     "args": {},
     "context": "Terminal display: help-input-models",
-    "max_columns": null
-  },
-  "render-details-prompt": {
-    "args": {},
-    "context": "Terminal display: details-prompt",
-    "max_columns": null
-  },
-  "render-new-conversation": {
-    "args": {},
-    "context": "Terminal display: new-conversation",
-    "max_columns": null
-  },
-  "render-observation-control": {
-    "args": {
-      "mode": "text"
-    },
-    "context": "Terminal display: observation-control",
     "max_columns": null
   },
   "render-reasoning-effort": {
@@ -353,48 +196,11 @@
     "context": "Terminal display: reasoning-effort",
     "max_columns": null
   },
-  "render-context-guidance": {
-    "args": {},
-    "context": "Terminal display: context-guidance",
-    "max_columns": null
-  },
   "render-conversation-unread": {
     "args": {
       "count": "number"
     },
     "context": "Terminal display: conversation-unread",
-    "max_columns": null
-  },
-  "render-timeline-unread": {
-    "args": {
-      "count": "number"
-    },
-    "context": "Terminal display: timeline-unread",
-    "max_columns": null
-  },
-  "render-record-without-body": {
-    "args": {
-      "label": "text"
-    },
-    "context": "Terminal display: record-without-body",
-    "max_columns": null
-  },
-  "render-details-summary": {
-    "args": {
-      "details": "text",
-      "summary": "text",
-      "label": "text"
-    },
-    "context": "Terminal display: details-summary",
-    "max_columns": null
-  },
-  "render-summary-details": {
-    "args": {
-      "summary": "text",
-      "label": "text",
-      "details": "text"
-    },
-    "context": "Terminal display: summary-details",
     "max_columns": null
   },
   "render-input-lines": {
@@ -413,28 +219,6 @@
     "context": "Terminal display: help-full",
     "max_columns": null
   },
-  "render-metadata": {
-    "args": {
-      "activity": "text",
-      "feedback": "text",
-      "repository": "text",
-      "model": "text",
-      "configuration": "text",
-      "identity": "text",
-      "context": "text",
-      "guidance": "text"
-    },
-    "context": "Terminal display: metadata",
-    "max_columns": null
-  },
-  "render-identity": {
-    "args": {
-      "thread": "text",
-      "session": "text"
-    },
-    "context": "Terminal display: identity",
-    "max_columns": null
-  },
   "render-context-values": {
     "args": {
       "tokens": "text",
@@ -449,55 +233,6 @@
       "percentage": "text"
     },
     "context": "Terminal display: context-percent",
-    "max_columns": null
-  },
-  "render-context-normal": {
-    "args": {},
-    "context": "Terminal display: context-normal",
-    "max_columns": 24
-  },
-  "render-context-estimated": {
-    "args": {},
-    "context": "Terminal display: context-estimated",
-    "max_columns": 24
-  },
-  "render-context-hybrid": {
-    "args": {},
-    "context": "Terminal display: context-hybrid",
-    "max_columns": 24
-  },
-  "render-context-gauge": {
-    "args": {
-      "tokens": "text",
-      "capacity": "text",
-      "percentage": "text",
-      "threshold": "text",
-      "source": "text",
-      "phase": "text"
-    },
-    "context": "Terminal display: context-gauge",
-    "max_columns": null
-  },
-  "render-tool-details": {
-    "args": {
-      "session": "text",
-      "call": "text",
-      "tool": "text",
-      "arguments": "text",
-      "error": "text",
-      "output": "text"
-    },
-    "context": "Terminal display: tool-details",
-    "max_columns": null
-  },
-  "render-tool-pending": {
-    "args": {},
-    "context": "Terminal display: tool-pending",
-    "max_columns": null
-  },
-  "render-tool-error": {
-    "args": {},
-    "context": "Terminal display: tool-error",
     "max_columns": null
   }
 }

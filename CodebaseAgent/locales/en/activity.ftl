@@ -36,26 +36,6 @@ activity-compact-failed = Compaction failed
 
 activity-request-failed = Request failed
 
-activity-cancelling-detail = Cancelling · waiting for turn cleanup
-
-activity-compact-wait = Waiting for compaction
-
-activity-compact-active = Compacting
-
-activity-model-wait = Waiting for model
-
-activity-model-request = Requesting model
-
-activity-compact-retry-wait = Waiting to retry compaction
-
-activity-retry-wait = Waiting to retry
-
-activity-request-detail = { $phase } · attempt { $attempt }
-
-activity-retry-detail = { $phase } · attempt { $attempt } · backoff { $delay } ms
-
-activity-tools-detail = Running tools: { $count }
-
 activity-group-title =
     { $arrow } Work · { $count ->
         [one] { $count } tool call

@@ -34,7 +34,7 @@ language-source-system = 系统
 
 language-source-selection = 本次选择
 
-language-command-help = 打开应用设置（F8）
+language-command-help = 打开应用设置
 
 language-direct-help = 选择界面语言
 
@@ -53,8 +53,6 @@ role-agent = 助手
 role-system = 系统
 
 role-error = 错误
-
-activity-tool-count = { $count } 次工具调用
 
 language-prefix-value-required = { $flag } 缺少参数值。
 

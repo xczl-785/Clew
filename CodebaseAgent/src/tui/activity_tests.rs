@@ -25,7 +25,6 @@ fn code_block_closing_row_shares_background_without_leaking_into_following_text(
     );
     for width in [100, 40] {
         let mut state = state();
-        state.observation_mode = ObservationMode::Hidden;
         state.conversation.push_message(
             MessagePresentation::Agent,
             "Agent",
@@ -553,7 +552,6 @@ fn mouse_disclosure_keeps_input_focus_and_manual_choice_survives_finish() {
     let id = tools(&mut state);
     render(&mut state, 90, 32);
     state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
-    assert_eq!(state.focus, Focus::Input);
     state.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
     assert!(
         matches!(&state.conversation.group(id).unwrap().nodes[1].content, ActivityNode::Tool(t) if !t.expanded)
@@ -572,14 +570,12 @@ fn mouse_disclosure_keeps_input_focus_and_manual_choice_survives_finish() {
         row: state.regions.conversation.y + 1 + (row - state.conversation_scroll.offset) as u16,
         modifiers: KeyModifiers::NONE,
     });
-    assert_eq!(state.focus, Focus::Input);
     assert_eq!(state.conversation_scroll.follow_tail, follow_tail);
     assert_eq!(state.conversation_scroll.offset, offset);
     assert!(
         matches!(&state.conversation.group(id).unwrap().nodes[0].content,ActivityNode::Tool(t) if t.expanded)
     );
     state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
-    assert_eq!(state.focus, Focus::Input);
     state.return_to_latest();
     state
         .conversation
@@ -610,7 +606,6 @@ fn retired_activity_shortcut_is_absent_from_help_in_each_locale() {
                 .collect::<String>();
             assert!(!visible.contains("F6"), "{language}/{width}");
             state.handle_key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE));
-            assert_eq!(state.focus, Focus::Input);
         }
     }
 }
@@ -741,7 +736,6 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
 fn wrapped_activity_summary_click_uses_content_padding_without_stealing_focus() {
     let mut state = state();
     let id = tools(&mut state);
-    state.observation_mode = ObservationMode::Hidden;
     render(&mut state, 24, 22);
     state.conversation_scroll.jump_to_start();
     render(&mut state, 24, 22);
@@ -767,7 +761,6 @@ fn wrapped_activity_summary_click_uses_content_padding_without_stealing_focus() 
     });
     assert!(!state.conversation.group(id).unwrap().expanded);
     assert!(state.conversation.group(id).unwrap().manual);
-    assert_eq!(state.focus, Focus::Input);
 }
 
 #[tokio::test]
@@ -833,11 +826,7 @@ async fn export_conversation_experience_renderings() {
 fn animated_refresh_is_visible_only_and_does_not_mutate_layout_identity() {
     let mut state = state();
     let id = tools(&mut state);
-    state.activity.phase = RunPhase::Request {
-        compaction: false,
-        attempt: 1,
-        waiting: false,
-    };
+    state.activity.phase = RunPhase::Request { compaction: false };
     render(&mut state, 40, 20);
     assert!(state.activity_animation_visible());
     let revisions = state
@@ -964,11 +953,7 @@ async fn export_tui_spacing_baseline() {
             state.finish_turn(agent.run_turn("Explain the entry / 解释入口").await);
         } else if kind.starts_with("running-queue") {
             tools(&mut state);
-            state.activity.phase = RunPhase::Request {
-                compaction: false,
-                attempt: 1,
-                waiting: false,
-            };
+            state.activity.phase = RunPhase::Request { compaction: false };
             state
                 .delivery
                 .pending_inputs
@@ -977,7 +962,7 @@ async fn export_tui_spacing_baseline() {
             state.input.insert("Current draft / 当前草稿");
         } else if kind == "error" {
             state.input.insert("/unknown");
-            state.input_feedback = Some(ComposerFeedback::UnknownCommand("/unknown".into()));
+            state.report_input_feedback(ComposerFeedback::UnknownCommand("/unknown".into()));
         } else if kind.starts_with("multiline") {
             state.input.insert("First line / 第一行\nSecond line: preserve text and cursor when wrapping.\n第三行：中文长输入也应该保持自然换行。\nFourth line\nFifth line\nSixth line");
         } else if kind.starts_with("language-popup") {

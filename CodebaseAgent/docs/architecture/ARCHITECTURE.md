@@ -286,4 +286,4 @@ CodebaseAgent 不加入 Codex workspace：
 
 `src/i18n/` 拥有不可变语言注册表、Fluent资源、生成的类型化消息工厂及显式 `LocaleSnapshot`。`Text` 表达原始数据、待解析消息和独立行列表；领域错误提供消息投影，不持有全局语言，也不从译文反推状态。`locales/*.schema.json` 由 `build.rs` 校验并生成工厂，语言资源独立于业务控制流。
 
-`src/application_settings/` 拥有启动来源选择、平台系统语言检测与用户级 `settings.json`；锁、版本比较和共享原子替换机制负责先保存后发布。它不依赖模型配置、目标仓库或Thread。TUI保存语言快照，切换只使布局失效，不写回对话源文。设置模态的事件确认先于下一事件取消判定，避免快速F8/Esc误取消后台任务。入口与测试见[国际化能力](../capabilities/internationalization.md)。
+`src/application_settings/` 拥有启动来源选择、平台系统语言检测与用户级 `settings.json`；锁、版本比较和共享原子替换机制负责先保存后发布。它不依赖模型配置、目标仓库或Thread。TUI保存语言快照，切换只使布局失效，不写回对话源文。设置模态的事件确认先于下一事件取消判定，避免快速Esc误取消后台任务。入口与测试见[国际化能力](../capabilities/internationalization.md)。

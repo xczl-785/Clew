@@ -1,8 +1,8 @@
 ui-command-sessions = Browse this repository’s conversations
 ui-command-new = Start a new conversation; keep history
-ui-command-models = Select a model (F4); keep this conversation
+ui-command-models = Select a model ; keep this conversation
 ui-command-configure = Configure access, discover and test models
-ui-command-settings = Open settings (F8)
+ui-command-settings = Open settings
 ui-command-language = Choose the interface language
 ui-switch-running = Cannot switch models while running; press Esc to cancel first
 ui-switch-running-short = Cannot switch while running

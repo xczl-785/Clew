@@ -8,13 +8,13 @@ panel-file-empty-confirm = 確定建立空白設定？這會清除服務、模�
 panel-file-accepted = 檔案結構已接受
 panel-file-writable = 應用程式資料可寫入；禁止寫入繫結的儲存庫
 panel-file-body = { $status }
-    
+
     唯一設定檔：
     { $path }
-    
+
     { $details }
     { $permission }
-    
+
     o開啟系統編輯器（儲存後按r重載）
     r重新載入 · b還原備份
     n建立空白設定 · Esc返回
@@ -22,9 +22,9 @@ panel-file-body = { $status }
 panel-confirm-hint = Enter確認 · Esc取消
 panel-file-hint = o開啟 · r重載 · b還原 · n新建 · Esc返回
 panel-session-recovery = 對話還原失敗：{ $error }；用 /sessions 重新開啟或 /new 新建
-panel-model-removed = 目前模型設定已移除；按F4選擇或修復後才能傳送新問題
+panel-model-removed = 目前模型設定已移除；使用 /models 選擇或修復後才能傳送新問題
 panel-config-rejected = 設定檔未接受；保留原有設定：{ $error }
-panel-config-pending = 設定更新尚未套用；本次執行保留原快照，閒置後按F4選擇目前模型並確認
+panel-config-pending = 設定更新尚未套用；本次執行保留原快照，閒置後使用 /models 選擇目前模型並確認
 panel-tools-restart = 工具排程設定已變更；重新啟動後生效，目前執行範圍維持不變
 panel-model-title = 選擇工作模型
 panel-thinking-title = 選擇思考
@@ -45,7 +45,7 @@ panel-model-hint = ↑↓選擇 · Enter繼續 · Esc返回
 panel-thinking-hint-long = ↑↓選擇 · Enter使用並回對話 · Esc返回模型
 panel-thinking-hint = ↑↓選擇 · Enter使用 · Esc返回
 panel-model-problem = { $error }
-    
+
     Enter/Esc返回選擇 · n在新對話使用
 panel-policy-off = 關閉
 panel-policy-service = 服務預設（可能開啟）
@@ -75,7 +75,7 @@ panel-limit-unknown = 未確認
 panel-source-catalog = 目錄
 panel-source-official = 官網參考
 provider-reloaded = 已重新載入並保留修改欄位；請檢查後儲存
-provider-bound = 已選擇此連線；請按F4選擇模型，工作模型未自動變更
+provider-bound = 已選擇此連線；請使用 /models 選擇模型，工作模型未自動變更
 provider-shared-confirm = 尚未儲存；共用服務變更影響 { $count } 個模型，確認後請再次儲存：
     { $models }
 provider-version-conflict = { $error }；Ctrl+R重新載入，保留修改欄位後檢查

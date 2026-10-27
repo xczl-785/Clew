@@ -1,4 +1,4 @@
-runtime-select-first = No model selected; choose with F4 or configure with /configure
+runtime-select-first = No model selected; choose with /models or configure with /configure
 runtime-tools-running = Tools for this conversation are still running; try deleting later
 runtime-other-window = This conversation is open in another window; close it before deleting
 runtime-delete-failed = Delete failed: { $error }

@@ -1,8 +1,8 @@
 ui-command-sessions = 檢視並切換目前儲存庫的對話
 ui-command-new = 建立空白對話，保留歷史記錄
-ui-command-models = 選擇模型設定（F4），保留目前對話
+ui-command-models = 選擇模型設定，保留目前對話
 ui-command-configure = 設定連線、探索與測試模型
-ui-command-settings = 開啟應用程式設定（F8）
+ui-command-settings = 開啟應用程式設定
 ui-command-language = 選擇介面語言
 ui-switch-running = 執行中無法切換模型；按 Esc 取消後再試
 ui-switch-running-short = 執行中無法切換

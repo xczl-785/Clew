@@ -8,13 +8,13 @@ panel-file-empty-confirm = Create an empty configuration? This clears services, 
 panel-file-accepted = File structure accepted
 panel-file-writable = Application data writable; repository writes prohibited
 panel-file-body = { $status }
-    
+
     Configuration file:
     { $path }
-    
+
     { $details }
     { $permission }
-    
+
     o: open editor (save, then r to reload)
     r: reload · b: restore backup
     n: create empty configuration · Esc: back
@@ -22,9 +22,9 @@ panel-file-body = { $status }
 panel-confirm-hint = Enter: confirm · Esc: cancel
 panel-file-hint = o: open · r: reload · b: restore · n: new · Esc: back
 panel-session-recovery = Conversation recovery failed: { $error }; reopen with /sessions or start with /new
-panel-model-removed = Current model configuration removed; select or repair it with F4 before sending
+panel-model-removed = Current model configuration removed; select or repair it with /models before sending
 panel-config-rejected = Configuration rejected; previous settings kept: { $error }
-panel-config-pending = Configuration update pending; this run keeps its snapshot. When idle, press F4 and confirm the current model.
+panel-config-pending = Configuration update pending; this run keeps its snapshot. When idle, use /models and confirm the current model.
 panel-tools-restart = Tool scheduling changed; restart to apply. The current execution scope stays unchanged.
 panel-model-title = Choose model
 panel-thinking-title = Thinking
@@ -45,7 +45,7 @@ panel-model-hint = ↑↓: select · Enter: next · Esc: back
 panel-thinking-hint-long = ↑↓: select · Enter: use and return · Esc: models
 panel-thinking-hint = ↑↓: select · Enter: use · Esc: back
 panel-model-problem = { $error }
-    
+
     Enter/Esc: back · n: use in a new conversation
 panel-policy-off = Off
 panel-policy-service = Service default (may be on)
@@ -78,7 +78,7 @@ panel-limit-unknown = Unconfirmed
 panel-source-catalog = Catalog
 panel-source-official = Official reference
 provider-reloaded = Reloaded; edited fields kept. Review before saving.
-provider-bound = Connection selected; use F4 to select a model. The working model has not changed.
+provider-bound = Connection selected; use /models to select a model. The working model has not changed.
 provider-shared-confirm = { $count ->
     [one] Not saved; this shared service change affects one model. Review and save again:
         { $models }

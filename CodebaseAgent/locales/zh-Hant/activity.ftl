@@ -36,26 +36,6 @@ activity-compact-failed = 壓縮失敗
 
 activity-request-failed = 請求失敗
 
-activity-cancelling-detail = 取消中 · 等待本輪收尾
-
-activity-compact-wait = 等待壓縮
-
-activity-compact-active = 壓縮中
-
-activity-model-wait = 等待模型
-
-activity-model-request = 請求模型
-
-activity-compact-retry-wait = 等待重試壓縮
-
-activity-retry-wait = 等待重試
-
-activity-request-detail = { $phase } · 第{ $attempt }次
-
-activity-retry-detail = { $phase } · 第{ $attempt }次 · 等待{ $delay }ms
-
-activity-tools-detail = 工具執行中 { $count }
-
 activity-group-title = { $arrow } 工作過程 · { $count } 次工具呼叫
 
 activity-unconfirmed = { "  " }未確認的過程內容

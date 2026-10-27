@@ -414,12 +414,12 @@ mod tests {
     async fn rapid_settings_escape_is_ordered_and_never_cancels_the_active_turn() {
         let mut state = TuiState::new(super::super::tests::metadata());
         state.running = true;
-        state.input = "unchanged 草稿".to_owned().into();
+        state.input = "/settings".to_owned().into();
         let cancellation = TurnCancellation::new();
         let active = Arc::new(Mutex::new(Some(cancellation.clone())));
         let (sender, source) = unbounded();
         let mut reader = EventReader::from_stream(source, active);
-        for code in [KeyCode::F(8), KeyCode::Esc] {
+        for code in [KeyCode::Enter, KeyCode::Esc] {
             sender
                 .unbounded_send(Ok(Event::Key(KeyEvent::new(code, KeyModifiers::NONE))))
                 .unwrap();
@@ -427,13 +427,13 @@ mod tests {
         let event = reader.events.next().await.unwrap().unwrap();
         assert!(matches!(state.handle_event(event), UiAction::Continue));
         assert!(state.app_settings.is_some());
-        reader.acknowledge(state.app_settings.is_none());
+        reader.acknowledge(state.escape_cancels_turn());
         let event = reader.events.next().await.unwrap().unwrap();
         assert!(!cancellation.is_cancelled());
         state.handle_event(event);
-        reader.acknowledge(state.app_settings.is_none());
+        reader.acknowledge(state.escape_cancels_turn());
         assert!(state.app_settings.is_none());
-        assert_eq!(state.input.text, "unchanged 草稿");
+        assert!(state.input.text.is_empty());
         assert!(!cancellation.is_cancelled());
         assert!(state.running);
         sender

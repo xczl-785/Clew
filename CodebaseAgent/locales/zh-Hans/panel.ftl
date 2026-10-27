@@ -8,13 +8,13 @@ panel-file-empty-confirm = 确认新建空配置？会清空服务、模型、�
 panel-file-accepted = 文件结构已接受
 panel-file-writable = 应用可写；绑定仓库写入禁止
 panel-file-body = { $status }
-    
+
     唯一配置文件：
     { $path }
-    
+
     { $details }
     { $permission }
-    
+
     o打开系统编辑器（保存后r重载）
     r重新加载 · b恢复备份
     n明确新建空配置 · Esc返回
@@ -22,9 +22,9 @@ panel-file-body = { $status }
 panel-confirm-hint = Enter确认 · Esc取消
 panel-file-hint = o打开 · r重载 · b恢复 · n新建 · Esc返回
 panel-session-recovery = 会话恢复失败：{ $error }；/sessions 重新打开或 /new 新建
-panel-model-removed = 当前模型配置已移除；F4 选择或修复后才能发送新问题
+panel-model-removed = 当前模型配置已移除；/models 选择或修复后才能发送新问题
 panel-config-rejected = 配置文件未接受；旧设置保留：{ $error }
-panel-config-pending = 配置更新待应用；当前运行保持原快照，空闲后 F4 选择当前模型并确认
+panel-config-pending = 配置更新待应用；当前运行保持原快照，空闲后 /models 选择当前模型并确认
 panel-tools-restart = 工具调度设置已修改；重启后生效，当前执行域保持
 panel-model-title = 选择工作模型
 panel-thinking-title = 选择思考
@@ -45,7 +45,7 @@ panel-model-hint = ↑↓选择 · Enter继续 · Esc返回
 panel-thinking-hint-long = ↑↓选择 · Enter使用并回对话 · Esc返回模型
 panel-thinking-hint = ↑↓选择 · Enter使用 · Esc返回
 panel-model-problem = { $error }
-    
+
     Enter/Esc返回选择 · n明确在新对话使用
 panel-policy-off = 关闭
 panel-policy-service = 服务默认（可能开启）
@@ -75,7 +75,7 @@ panel-limit-unknown = 未确认
 panel-source-catalog = 目录
 panel-source-official = 官网参考
 provider-reloaded = 已重载，保留修改字段；请复核后保存
-provider-bound = 已选择该连接；请用F4选择模型，工作模型未自动改变
+provider-bound = 已选择该连接；请用/models选择模型，工作模型未自动改变
 provider-shared-confirm = 本次尚未保存；共享接入修改影响 { $count } 个模型，确认后再次保存：
     { $models }
 provider-version-conflict = { $error }；Ctrl+R重新加载，保留修改字段后复核

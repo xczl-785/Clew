@@ -10,13 +10,13 @@
 
 对应规则：Scoped UI feedback
 
-**Evidence**: `src/tui.rs` — `slash_command_token`、`TuiState::handle_key`、`slash_paths_and_explicit_literal_input_submit_as_text`、`unknown_slash_command_reports_only_name_and_preserves_entire_draft`；既有`alias_completion_and_direct_submission_share_one_command`与`scoped_feedback_unknown_command_keeps_draft_and_clears_on_edit`覆盖别名及拒绝后编辑。
+**Evidence**: `src/tui.rs` — `slash_command_token`、`TuiState::handle_key`、`slash_paths_and_explicit_literal_input_submit_as_text`、`unknown_slash_command_reports_only_name_and_preserves_entire_draft`；既有`alias_completion_and_direct_submission_share_one_command`与`scoped_feedback_unknown_command_keeps_draft_and_remains_readable`覆盖别名及拒绝后编辑。
 
 ## 操作反馈与历史验证
 
 对应规则：Scoped UI feedback
 
-**Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后错误清除、长提示全文入口、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。
+**Evidence**: `src/tui.rs` 的 `scoped_feedback_*` 11 个场景测试覆盖未知命令、会话失败刷新、恢复失败、并存配置条件、运行期模型拒绝、换模后保留操作错误历史、公共消息中的长提示全文、左侧空白与模型配色、非阻断配置详情、切换失败返回列表、读取失败与清理告警并存。
 
 ## 选择与纯文本复制
 
@@ -170,3 +170,9 @@
 ### 自动标题
 
 - automatic title: `src/conversation_title.rs` — `TitleTasks`、`generate`、`eligible`及同模块离线测试；`tests/conversation_catalog.rs` — `generated_titles_are_once_only_and_manual_reset_rejects_late_results`、`generated_title_cannot_revive_deleted_thread_or_override_legacy_manual_title`。首个成功回合触发、后台失败回退、手动决定优先及调用边界归[界面契约](../../contracts/INTERFACE_CONTRACT.md)。
+
+## 公共反馈、诊断侧栏退役与Esc
+
+`display_messages::report_input_feedback` 将输入失败即时投影到公共消息区；`rejected_input_is_a_public_message_and_preserves_the_draft`、`scoped_feedback_long_input_error_has_a_visible_and_scrollable_full_text_route`覆盖草稿保留及长错误阅读。`retired_observation_keys_leave_conversation_and_draft_unchanged`覆盖宽窄正文与退役按键；`recovery_actions_remain_public_without_a_diagnostic_panel`覆盖恢复提示不随重绘重复。
+
+`TuiState::escape_cancels_turn`向EventReader发布前台归属；`rapid_completion_escape_waits_for_foreground_ownership`、`skills_escape_closes_foreground_before_cancelling_turn`和`rapid_settings_escape_is_ordered_and_never_cancels_the_active_turn`覆盖快速候选/设置关闭、草稿保留及下一Esc取消。主对话分段仍由`timeline_segment_tests.rs`覆盖，该文件不是退役诊断时间线。

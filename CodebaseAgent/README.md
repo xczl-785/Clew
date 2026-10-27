@@ -161,7 +161,7 @@ cargo test --offline --test repository_binding allows_internal_symlinks_and_reje
 codebase-agent --repo D:\path\to\repository --profile strata
 ```
 
-首次使用，输入 `/configure` 配置接入，再按 F4 或输入 `/models` 选择模型与可用思考选项。普通 API key 与 ChatGPT 订阅账号使用各自的接入入口。接入、测试、选择及会话内来回切换步骤见[模型服务操作与测试指南](docs/guides/model-service-testing.md)；配置字段、凭据和启动选择顺序见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。密钥不写入配置 JSON。
+首次使用，输入 `/configure` 配置接入，再输入 `/models` 选择模型与可用思考选项。普通 API key 与 ChatGPT 订阅账号使用各自的接入入口。接入、测试、选择及会话内来回切换步骤见[模型服务操作与测试指南](docs/guides/model-service-testing.md)；配置字段、凭据和启动选择顺序见[模型服务契约](docs/contracts/MODEL_SERVICE_CONTRACT.md)。密钥不写入配置 JSON。
 
 应用使用固定用户级配置，不从目标仓库搜索。`codebase-agent config path` 显示文件位置，`--config <文件>` 选择独立配置，`codebase-agent config restore` 明确恢复有效备份；模板见 [config.example.json](config.example.json)。工具并行和 Subagent 数量等限制也在同一配置中维护，取值与生效时机分别见[工具调度规则](docs/contracts/INTERFACE_CONTRACT.md#managed-tui-conversation-shell)及[Subagent 指南](docs/guides/subagent-testing.md)。
 
@@ -169,17 +169,17 @@ codebase-agent --repo D:\path\to\repository --profile strata
 
 | 任务 | 操作 |
 | --- | --- |
-| 提问或补充当前执行 | Enter；运行中为 Steer，F7 排到下一轮，Ctrl+J / Shift+Enter 换行 |
+| 提问或补充当前执行 | Enter；运行中为 Steer，Tab 排到下一轮，Ctrl+J / Shift+Enter 换行 |
 | 取消与取回未发送输入 | Esc 请求取消并等待收尾；空闲时 Ctrl+U 取回保留项。Queue 与未确认 Steer 的取消处理不同，见[输入交付规则](docs/capabilities/tui-conversation.md#cv-011-queuesteer-client-projection-and-serial-delivery) |
 | 阅读对话与工作过程 | PageUp / PageDown，Ctrl+Home / Ctrl+End；鼠标点击工作组或工具摘要展开/收起，工具详情独立展开 |
 | 管理会话 | `/sessions` 搜索与选择，Enter 打开，Ctrl+R 改名，连续两次 Ctrl+D 确认删除；`/new` 进入空白会话 |
-| 查看身份与诊断 | F3 查看完整模型身份、容量来源及详细提示；日志入口见[日志指南](docs/guides/LOGGING.md) |
+| 查看运行与诊断 | 主对话查看工作过程与工具详情，主界面保留模型和容量；日志入口见[日志指南](docs/guides/LOGGING.md) |
 | 选择与剪贴板 | 鼠标拖选、双击词、三击逻辑行；有选区时 Ctrl+C / Ctrl+Insert / 右键复制纯文本（Windows）；无选区时右键粘贴到当前可编辑的对话输入框，不自动发送，见[选择规则](docs/capabilities/tui-conversation.md#选择与纯文本复制) |
 | 退出 | 空闲时 Ctrl+Q；无选区时 Ctrl+C 退出，未完成 Turn 下次按中断恢复 |
 
 新会话首个成功回合后，后台使用当前模型尝试生成一次会话标题，最多增加一次请求；失败保留本地标题，不阻塞对话。手动改名优先，清空标题恢复本地默认且不再自动生成。已完成回合的旧会话不批量补生成。
 
-工作过程展示模型实际给出的过程回复和工具活动，最终回答独立显示。顶部显示容量，当前模型与思考策略位于输入框上方右侧。恢复会话可阅读旧消息和按需展开的历史工具详情，但可阅读的内容不等于当前模型上下文；checkpoint 摘要正文不在对话中展示。完整呈现与恢复边界见[对话能力](docs/capabilities/tui-conversation.md)。
+工作过程展示模型实际给出的过程回复和工具活动，最终回答独立显示。正文不设常驻顶栏；输入框上方左侧显示项目短名，右侧集中模型、思考策略与已测量的上下文容量。终端标签页显示项目短名与会话名，未命名时使用CodebaseAgent。恢复会话可阅读旧消息和按需展开的历史工具详情，但可阅读的内容不等于当前模型上下文；checkpoint 摘要正文不在对话中展示。完整呈现与恢复边界见[对话能力](docs/capabilities/tui-conversation.md)。
 
 从源码直接运行可使用 `cargo cba <repository-path>`，等价于 `cargo run -- --repo <repository-path>`，不安装程序。快速验收自动压缩时加 `--debug-compact`，只向下收紧本进程预算；参数规则见[托管运行能力](docs/capabilities/tui-conversation.md#cv-010-managed-conversations-remain-outside-the-workspace)。
 

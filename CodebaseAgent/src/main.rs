@@ -412,7 +412,6 @@ async fn run(
             thread_id,
             session_id,
             repository_root,
-            model_identity: selected_model.identity(),
             model_presentation: Some(selected_model.presentation()),
             model_profiles: Vec::new(),
             restored_session,
@@ -468,7 +467,6 @@ async fn run_managed_tui(
     let mut terminal = tui::TerminalHost::new(language.clone())?;
     let result = async {
         loop {
-            let locale = language.lock().unwrap().selection.locale.clone();
             collaboration
                 .retain_parent(runtime.thread_id.as_deref())
                 .await;
@@ -478,13 +476,6 @@ async fn run_managed_tui(
                 runtime.error.as_ref(),
             );
             let model_profiles = managed_model_items(&management.lock().unwrap());
-            let model_identity = management
-                .lock()
-                .unwrap()
-                .view()
-                .current_identity
-                .map(|identity| locale.text(&identity))
-                .unwrap_or_else(|| locale.format(&messages::cli_no_model()));
             let context = tui::ManagedTuiContext {
                 catalog: catalog.clone(),
                 current_path: runtime.thread_path.clone(),
@@ -546,7 +537,6 @@ async fn run_managed_tui(
                             thread_id: prepared.thread_id,
                             session_id: prepared.session_id,
                             repository_root: repository_root.clone(),
-                            model_identity,
                             model_presentation: runtime.current().map(|model| model.presentation()),
                             model_profiles,
                             restored_session,
@@ -574,7 +564,6 @@ async fn run_managed_tui(
                             }),
                             session_id: "not-started".to_owned(),
                             repository_root: repository_root.clone(),
-                            model_identity,
                             model_presentation: runtime.current().map(|model| model.presentation()),
                             model_profiles,
                             restored_session: None,
@@ -665,7 +654,7 @@ fn create_managed_conversation(
     model: Option<&app_config::ResolvedModel>,
 ) -> Result<JsonlThreadStore, String> {
     model
-        .ok_or_else(|| "未选择模型；F4添加或选择模型".to_owned())?
+        .ok_or_else(|| "未选择模型；使用 /models 选择模型，或用 /configure 配置连接".to_owned())?
         .model_config()?;
     catalog
         .create(&new_runtime_id("thread"))

@@ -74,6 +74,43 @@ impl LocalOperations {
 }
 
 impl TuiState {
+    pub(super) fn report_input_feedback(&mut self, feedback: ComposerFeedback) {
+        let text: Text = match &feedback {
+            ComposerFeedback::Submission(error) => messages::ui_submission(error.clone()).into(),
+            ComposerFeedback::UnknownCommand(command) => {
+                messages::ui_unknown_command(command.clone()).into()
+            }
+            ComposerFeedback::CommandWhileRunning(command) => {
+                messages::ui_command_running(command.clone()).into()
+            }
+            ComposerFeedback::ExitWhileRunning => messages::ui_exit_running().into(),
+        };
+        let presentation = if matches!(feedback, ComposerFeedback::ExitWhileRunning) {
+            MessagePresentation::LocalNotice
+        } else {
+            MessagePresentation::LocalError
+        };
+        // A rejected local operation needs immediate feedback, even during a Turn.
+        self.conversation.push_product(presentation, text);
+    }
+
+    #[cfg(test)]
+    pub(super) fn public_feedback(&self) -> String {
+        self.conversation
+            .messages
+            .iter()
+            .filter(|message| {
+                matches!(
+                    message.presentation,
+                    MessagePresentation::LocalError | MessagePresentation::LocalNotice
+                )
+            })
+            .filter_map(|message| message.product.as_ref())
+            .map(|text| self.locale.text(text))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub(super) fn notify_local(&mut self, notice: LocalNotice) {
         match notice {
             LocalNotice::Notice(text) if self.running => {
@@ -275,6 +312,23 @@ mod tests {
     }
 
     #[test]
+    fn rejected_input_is_a_public_message_and_preserves_the_draft() {
+        let mut state = state();
+        state.managed_commands = true;
+        state.input.insert("/not-a-command");
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(state.input.text, "/not-a-command");
+        let displayed = products(&state);
+        assert_eq!(displayed.len(), 1);
+        assert!(displayed[0].contains("/not-a-command"));
+        assert!(matches!(
+            state.conversation.messages[0].presentation,
+            MessagePresentation::LocalError
+        ));
+        assert!(state.pending_notices.is_empty());
+    }
+
+    #[test]
     fn operations_reject_handles_from_other_views_even_with_same_entry_id() {
         let mut old = state();
         let handle = old.start_local_operation("old");
@@ -424,14 +478,11 @@ mod tests {
     fn local_notice_is_immediate_when_idle_and_never_changes_the_composer() {
         let mut state = state();
         state.input.insert("unfinished draft");
-        state.input_feedback = Some(ComposerFeedback::UnknownCommand("/missing".into()));
+        state.report_input_feedback(ComposerFeedback::UnknownCommand("/missing".into()));
         state.notify_local(LocalNotice::Notice("saved".into()));
         assert_eq!(state.input.text, "unfinished draft");
-        assert!(matches!(
-            state.input_feedback,
-            Some(ComposerFeedback::UnknownCommand(_))
-        ));
-        assert_eq!(products(&state), ["saved"]);
+        assert!(state.public_feedback().contains("/missing"));
+        assert_eq!(products(&state).last().unwrap(), "saved");
         assert!(state.pending_notices.is_empty());
     }
 

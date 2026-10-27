@@ -93,7 +93,6 @@ fn large_history_tui_benchmark() {
         let started = Instant::now();
         let mut state = TuiState::new(metadata);
         report(turns, "restored_view_projection", vec![elapsed_ms(started)]);
-        state.observation_mode = ObservationMode::Hidden;
         let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
         let started = Instant::now();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -146,7 +145,6 @@ fn large_history_tui_benchmark() {
 fn selection_large_history_benchmark() {
     for count in [500, 5_000] {
         let mut state = TuiState::new(super::tests::metadata());
-        state.observation_mode = ObservationMode::Hidden;
         for n in 0..count {
             state.conversation.push_message(
                 MessagePresentation::Agent,
@@ -198,7 +196,6 @@ fn text_animation_tui_benchmark() {
     for history in [0, 500, 5_000] {
         for repeat in [1, 4] {
             let mut state = TuiState::new(super::tests::metadata());
-            state.observation_mode = ObservationMode::Hidden;
             for index in 0..history {
                 state.conversation.push_message(
                     MessagePresentation::Agent,

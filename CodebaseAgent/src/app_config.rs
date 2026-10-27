@@ -302,26 +302,6 @@ impl ResolvedModel {
             && self.request_deadline_seconds == other.request_deadline_seconds
     }
 
-    pub fn identity_with_display_name(&self, display_name: Option<&str>) -> String {
-        let mut model = self.clone();
-        if let Some(display_name) = display_name {
-            model.display_name = display_name.to_owned();
-        }
-        model.identity()
-    }
-
-    pub(crate) fn identity(&self) -> String {
-        let protocol = match self.protocol {
-            codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
-            codebase_agent::ModelProtocol::Responses => "responses",
-        };
-        format!(
-            "{} · {} · {protocol} [{}]",
-            self.display_name,
-            self.model,
-            self.service.backend.label()
-        )
-    }
     #[cfg(test)]
     pub(crate) fn validate_auth(&self) -> Result<(), String> {
         self.resolve_auth(&crate::credentials::SystemCredentials)
@@ -941,7 +921,7 @@ mod tests {
             .resolve_model(Some("deepseek"))
             .unwrap();
         assert_eq!(model.endpoint(), "https://api.openai.com/v1/");
-        assert!(model.identity().contains("responses"));
+        assert!(model.protocol == codebase_agent::ModelProtocol::Responses);
         assert_eq!(model.reasoning_options().dialect, None);
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
         assert!(AppConfig::parse(&document.to_string()).is_err());
@@ -962,7 +942,9 @@ mod tests {
                 .unwrap()
                 .resolve_model(Some("strata"))
                 .unwrap()
-                .identity()
+                .service
+                .backend
+                .label()
                 .contains("custom")
         );
         document["models"]["services"]["deepseek"]["backend"] = json!("deepseek_sdk");
@@ -971,7 +953,9 @@ mod tests {
                 .unwrap()
                 .resolve_model(Some("deepseek"))
                 .unwrap()
-                .identity()
+                .service
+                .backend
+                .label()
                 .contains("DeepSeek SDK")
         );
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
@@ -1016,7 +1000,7 @@ mod tests {
             .unwrap()
             .resolve_model(Some("deepseek"))
             .unwrap();
-        assert!(plan.identity().contains("MiMo Token Plan SDK"));
+        assert!(plan.service.backend.label().contains("MiMo Token Plan SDK"));
         assert_eq!(
             plan.endpoint(),
             codebase_agent::SdkProvider::MimoTokenPlan.endpoint()
@@ -1083,22 +1067,16 @@ mod tests {
             .resolve_model(Some("strata"))
             .unwrap();
         assert!(local.validate_auth().is_ok());
-        assert_eq!(
-            local.identity(),
-            "strata · qwen3.8-flash-next-iq2_xs · chat_completions [custom]"
-        );
+        assert_eq!(local.model, "qwen3.8-flash-next-iq2_xs");
     }
 
     #[test]
-    fn protocol_selection_reaches_identity_and_both_model_instances() {
+    fn protocol_selection_reaches_both_model_instances() {
         let example = include_str!("../config.example.json");
         let config =
             AppConfig::parse(&example.replace("\"chat_completions\"", "\"responses\"")).unwrap();
         let selected = config.resolve_model(Some("strata")).unwrap();
-        assert_eq!(
-            selected.identity(),
-            "strata · qwen3.8-flash-next-iq2_xs · responses [custom]"
-        );
+        assert_eq!(selected.protocol, codebase_agent::ModelProtocol::Responses);
         let main = selected.model_config().unwrap();
         let compact = selected.model_config().unwrap();
         assert_eq!(main.protocol(), codebase_agent::ModelProtocol::Responses);

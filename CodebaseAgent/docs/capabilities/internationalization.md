@@ -4,7 +4,7 @@
 
 ## 使用
 
-支持 `en`、`zh-Hans`、`zh-Hant`；`auto` 跟随系统。进入 `/settings` → Language，或直接输入 `/language`。F8 在空闲和运行中均可打开设置；方向键选择、Enter 保存，Esc 返回上一级。设置页中的 Esc 不取消后台任务，也不清空问题草稿。Ctrl+R 重新加载偏好，长错误可用 PgUp/PgDn 阅读。
+支持 `en`、`zh-Hans`、`zh-Hant`；`auto` 跟随系统。进入 `/settings` → Language，或直接输入 `/language`。`/settings` 在空闲和运行中均可打开设置；方向键选择、Enter 保存，Esc 返回上一级。设置页中的 Esc 不取消后台任务，也不清空问题草稿。Ctrl+R 重新加载偏好，长错误可用 PgUp/PgDn 阅读。
 
 一次启动的选择顺序为全局前缀 `--lang` → `CODEBASE_AGENT_LANG` → 用户 `settings.json` → 系统首选语言列表 → 英文。显式 `auto` 直接使用系统，不继续采用低优先级的已保存语言。例如 `codebase-agent --lang zh-Hant tui --repo <path>`。界面选择保存后立即应用；下一次启动仍遵循上述顺序。
 

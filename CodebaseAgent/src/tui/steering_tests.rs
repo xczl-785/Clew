@@ -6,6 +6,81 @@ fn state() -> TuiState {
     state
 }
 
+#[test]
+fn tab_only_queues_running_drafts_and_f7_is_retired() {
+    let mut ui = state();
+    ui.input = "draft".to_owned().into();
+    for code in [KeyCode::Tab, KeyCode::F(7)] {
+        assert!(matches!(
+            ui.handle_key(KeyEvent::new(code, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(ui.input.text, "draft");
+        assert!(ui.delivery.pending_inputs.queued().is_empty());
+    }
+    ui.running = true;
+    ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE));
+    assert_eq!(ui.input.text, "draft");
+    ui.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+    assert_eq!(ui.delivery.pending_inputs.queued()[0].content(), "draft");
+    assert!(ui.input.text.is_empty());
+}
+
+#[test]
+fn busy_local_commands_never_become_steer_or_queue() {
+    for code in [KeyCode::Enter, KeyCode::Tab] {
+        for command in [
+            "/models",
+            "/model",
+            "/configure",
+            "/sessions",
+            "/list",
+            "/new",
+            "/clear",
+            "/unknown",
+        ] {
+            let mut ui = state();
+            ui.managed_commands = true;
+            ui.running = true;
+            ui.input = command.to_owned().into();
+            assert!(matches!(
+                ui.handle_key(KeyEvent::new(code, KeyModifiers::NONE)),
+                UiAction::Continue
+            ));
+            assert_eq!(ui.input.text, command);
+            assert!(ui.delivery.pending_inputs.queued().is_empty());
+            assert!(!ui.public_feedback().is_empty());
+        }
+    }
+}
+
+#[test]
+fn busy_literal_inputs_still_submit_and_safe_commands_stay_local() {
+    for text in [" /models", "/tmp/code", "/models\nexplain this"] {
+        let mut ui = state();
+        ui.managed_commands = true;
+        ui.running = true;
+        ui.input = text.to_owned().into();
+        assert!(
+            matches!(ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::Submit(value) if value == text)
+        );
+    }
+    for text in ["/settings", "/language", "/skills"] {
+        let mut ui = state();
+        ui.managed_commands = true;
+        ui.running = true;
+        ui.input = text.to_owned().into();
+        let action = ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        if text == "/skills" {
+            assert!(matches!(action, UiAction::Skills(_)));
+        } else {
+            assert!(ui.app_settings.is_some());
+        }
+        assert!(ui.input.text.is_empty());
+        assert!(ui.delivery.pending_inputs.queued().is_empty());
+    }
+}
+
 fn selected_skill(path: &str) -> codebase_agent::skills::SkillSelection {
     codebase_agent::skills::SkillSelection {
         id: std::path::PathBuf::from(path),
@@ -149,7 +224,7 @@ fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
     let first = ui.delivery.pending_inputs.create("first".into()).unwrap();
     ui.begin_input_turn(&first);
     assert!(ui.pending_lines(100).is_empty());
-    for (text, code) in [("second", KeyCode::Enter), ("third", KeyCode::F(7))] {
+    for (text, code) in [("second", KeyCode::Enter), ("third", KeyCode::Tab)] {
         ui.input = text.to_owned().into();
         assert!(matches!(
             ui.handle_key(KeyEvent::new(code, KeyModifiers::NONE)),
@@ -171,12 +246,13 @@ fn starting_inputs_queue_and_failure_keeps_one_recoverable_user_message() {
 }
 
 #[test]
-fn idle_queue_and_managed_handoff_use_the_same_start_identity() {
+fn idle_submit_and_managed_handoff_use_the_same_start_identity() {
     let mut ui = state();
     ui.input = "first".to_owned().into();
-    let UiAction::Submit(content) = ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE))
+    let UiAction::Submit(content) =
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
     else {
-        panic!("idle Queue starts immediately");
+        panic!("idle Enter starts immediately");
     };
     let input = ui.delivery.pending_inputs.create(content).unwrap();
     ui.begin_input_turn(&input);
@@ -218,7 +294,7 @@ fn running_composer_keeps_steer_queue_and_draft_separate() {
     );
     ui.handle_event(Event::Paste("next".into()));
     assert!(matches!(
-        ui.handle_key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)),
+        ui.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
         UiAction::Continue
     ));
     assert_eq!(ui.delivery.pending_inputs.queued()[0].content(), "next");
@@ -411,13 +487,7 @@ fn queue_growth_keeps_model_anchored_to_composer_in_wide_and_narrow_layouts() {
                     .iter()
                     .position(|line| line.contains("queued-1"))
                     .unwrap();
-                assert!(queue_row <= model_row);
-                if width == 40 {
-                    assert!(queue_row < model_row);
-                }
-                if width == 100 && count == 1 {
-                    assert_eq!(queue_row, model_row);
-                }
+                assert!(queue_row < model_row);
             }
         }
     }

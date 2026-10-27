@@ -758,13 +758,9 @@ pub(super) enum RunPhase {
     Processing(Message),
     Request {
         compaction: bool,
-        attempt: u8,
-        waiting: bool,
     },
     Retry {
         compaction: bool,
-        attempt: u8,
-        delay_millis: u64,
     },
     Tools,
     Completed,
@@ -859,48 +855,20 @@ impl RunActivity {
                 self.phase = RunPhase::Processing(messages::activity_running())
             }
             TraceEvent::ModelRequested { .. } => {
-                self.phase = RunPhase::Request {
-                    compaction: false,
-                    attempt: 1,
-                    waiting: false,
-                }
+                self.phase = RunPhase::Request { compaction: false }
             }
             TraceEvent::CompactionStarted { .. } => {
-                self.phase = RunPhase::Request {
-                    compaction: true,
-                    attempt: 1,
-                    waiting: false,
-                }
+                self.phase = RunPhase::Request { compaction: true }
             }
-            TraceEvent::ModelWaitThresholdReached { .. }
-            | TraceEvent::CompactionWaitThresholdReached { .. } => {
-                // A wait notice may arrive during backoff; it must not erase the retry fact.
-                if let RunPhase::Request { waiting, .. } = &mut self.phase {
-                    *waiting = true;
-                }
-            }
-            TraceEvent::ModelRetryScheduled {
-                failed_attempt,
-                delay_millis,
-                ..
-            }
-            | TraceEvent::CompactionRetryScheduled {
-                failed_attempt,
-                delay_millis,
-                ..
-            } => {
+            TraceEvent::ModelRetryScheduled { .. }
+            | TraceEvent::CompactionRetryScheduled { .. } => {
                 self.phase = RunPhase::Retry {
                     compaction: matches!(event, TraceEvent::CompactionRetryScheduled { .. }),
-                    attempt: failed_attempt.saturating_add(1),
-                    delay_millis: *delay_millis,
                 };
             }
-            TraceEvent::ModelRetryStarted { attempt }
-            | TraceEvent::CompactionRetryStarted { attempt } => {
+            TraceEvent::ModelRetryStarted { .. } | TraceEvent::CompactionRetryStarted { .. } => {
                 self.phase = RunPhase::Request {
                     compaction: matches!(event, TraceEvent::CompactionRetryStarted { .. }),
-                    attempt: *attempt,
-                    waiting: false,
                 };
             }
             TraceEvent::ModelReturnedToolCalls { .. } => self.phase = RunPhase::Tools,
@@ -930,48 +898,6 @@ impl RunActivity {
             TraceEvent::TurnCancelled => self.finish(RunPhase::Cancelled),
             TraceEvent::TurnFailed { .. } => self.finish(RunPhase::Failed),
             _ => {}
-        }
-    }
-
-    pub(super) fn label(&self, locale: &LocaleSnapshot) -> String {
-        if self.cancellation_requested && !self.terminal() {
-            return locale.format(&messages::activity_cancelling_detail());
-        }
-        match &self.phase {
-            RunPhase::Idle => locale.format(&messages::activity_ready()),
-            RunPhase::Processing(text) => locale.format(text),
-            RunPhase::Request {
-                compaction,
-                attempt,
-                waiting,
-            } => locale.format(&messages::activity_request_detail(
-                *attempt as u64,
-                match (*compaction, *waiting) {
-                    (true, true) => locale.format(&messages::activity_compact_wait()),
-                    (true, false) => locale.format(&messages::activity_compact_active()),
-                    (false, true) => locale.format(&messages::activity_model_wait()),
-                    (false, false) => locale.format(&messages::activity_model_request()),
-                },
-            )),
-            RunPhase::Retry {
-                compaction,
-                attempt,
-                delay_millis,
-            } => locale.format(&messages::activity_retry_detail(
-                *attempt as u64,
-                *delay_millis,
-                if *compaction {
-                    locale.format(&messages::activity_compact_retry_wait())
-                } else {
-                    locale.format(&messages::activity_retry_wait())
-                },
-            )),
-            RunPhase::Tools => {
-                locale.format(&messages::activity_tools_detail(self.executing.len() as u64))
-            }
-            RunPhase::Completed => locale.format(&messages::activity_completed()),
-            RunPhase::Cancelled => locale.format(&messages::activity_cancelled()),
-            RunPhase::Failed => locale.format(&messages::activity_failed()),
         }
     }
 }
@@ -1130,11 +1056,7 @@ mod tests {
         };
         let tools = BTreeMap::from([(("s".into(), 1), detail)]);
         let activity = RunActivity {
-            phase: RunPhase::Request {
-                compaction: false,
-                attempt: 1,
-                waiting: false,
-            },
+            phase: RunPhase::Request { compaction: false },
             ..RunActivity::default()
         };
         let lines = group.lines(1, 80, &tools, Some(&activity), false);

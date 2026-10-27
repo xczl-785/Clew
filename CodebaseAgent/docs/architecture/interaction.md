@@ -6,11 +6,11 @@
 
 `tui/steering.rs::InputDelivery` 收拢输入交付身份、当前 Turn 回执去重、待启动顺序和队列准入；其 `begin_turn`、`accepts_receipt`、`next_start` 管理局部转换，外层仍决定运行状态与模态界面是否允许启动。`tui/pending_inputs.rs` 拥有客户端输入身份、待确认/拒绝副本、有限重试预算与普通 Queue；这些副本不等于持久对话。`tui/steering.rs` 将准入拒绝映射为保留或后续提交，并按记录回执更新展示；助手提交与预览槽分离。`tui.rs::run_loop` 继续拥有唯一 Agent future，仅在旧 future 返回并处理已到回执后串行启动下一项，运行中通过独立输入句柄提交。客户端不直接改 History，也不复制模型循环。正常托管入口已接入该协调；当前活动工作仍以 STATUS 为准。
 
-`tui/session_picker.rs::SessionPopup` 拥有会话列表的过滤、候选、查询/改名草稿、删除确认、鼠标命中和弹窗绘制；通过 `SessionAction` 把关闭意图或应用操作交回 TuiState，不保存或删除文件。`tui/observation_navigation.rs::ObservationNavigation` 收拢时间线记录、候选、列表视口、详情滚动、跟随与未读状态；导航方法统一变更相关字段，不拥有工具事实。`tui/rendering.rs` 负责终端布局、显示行缓存和绘制；它消费现有状态和投影，不执行输入提交或决定 Turn 生命周期。TuiState 保持跨领域协调与焦点路由，不将这些显示状态复制到另一个事实源。
+`tui/session_picker.rs::SessionPopup` 拥有会话列表的过滤、候选、查询/改名草稿、删除确认、鼠标命中和弹窗绘制；通过 `SessionAction` 把关闭意图或应用操作交回 TuiState，不保存或删除文件。`tui/rendering.rs` 负责终端布局、显示行缓存和绘制；它消费现有状态和投影，不执行输入提交或决定 Turn 生命周期。TuiState 保持跨领域协调与前台事件路由，不将这些显示状态复制到另一个事实源。
 
-界面反馈按操作所有者组织：会话弹窗持有会话操作失败与确认提示，模型/配置管理页面投影配置问题，输入区域持有发送与命令错误；应用组合根跨界面重建传递的结果也按这些归属处理。运行事实仍只有 RunActivity 投影，不借通用 status 字符串或文案前缀控制显隐、颜色。左下角通用状态文本保持移除，成功操作可以由实际界面状态表达；需要操作回执时使用公共本地通知入口，不以日志作为界面反馈的来源。
+界面反馈按操作所有者组织：会话弹窗持有会话操作失败与确认提示，模型/配置管理页面投影配置问题，输入模块判断发送与命令错误，并将完整结果发布到公共消息区；应用组合根跨界面重建传递的结果也按这些归属处理。运行事实仍只有 RunActivity 投影，不借通用 status 字符串或文案前缀控制显隐、颜色。左下角通用状态文本保持移除，成功操作可以由实际界面状态表达；需要操作回执时使用公共本地通知入口，不以日志作为界面反馈的来源。
 
-公共本地通知由当前 TUI 视图拥有，业务调用方只提供内容与语义级别。普通通知在输出安全边界排队显示，需要立即处理的本地错误直接显示；展示适配将通知转为 Conversation 的显示条目，渲染层负责紧凑样式、布局和重绘。该队列不跨视图、不进入 Agent／Thread store，也不是全局事件总线。实际设置由原配置所有者保存；普通回执不持久化，重新恢复 Thread 不恢复回执。持续操作的身份更新与终态、以及 Agent 驱动的持续状态载体统一纳入[公共消息生命周期](shared-message-lifecycle.md)。输入校验和模态局部反馈保持既有所有者，持久恢复事实也不改写为本地通知。
+公共本地通知由当前 TUI 视图拥有，业务调用方只提供内容与语义级别。普通通知在输出安全边界排队显示，需要立即处理的本地错误直接显示；展示适配将通知转为 Conversation 的显示条目，渲染层负责紧凑样式、布局和重绘。该队列不跨视图、不进入 Agent／Thread store，也不是全局事件总线。实际设置由原配置所有者保存；普通回执不持久化，重新恢复 Thread 不恢复回执。持续操作的身份更新与终态、以及 Agent 驱动的持续状态载体统一纳入[公共消息生命周期](shared-message-lifecycle.md)。输入校验仍由原所有者决定，实际失败经 `report_input_feedback` 即时追加公共本地消息；draw与轮询不重复发布。模态局部反馈留在对应页面。Thread恢复事实仍由持久投影提供，本次恢复修复动作另以公共本地提示显示。
 
 `ConversationCatalog`拥有会话列表的手动与生成标题，单独保存在应用数据目录的`<thread-id>.title.json`中，不写入Thread事件或Provider消息。TUI只管理编辑草稿与候选路径；保存成功后重新投影列表，沿用原JSONL修改时间排序。标题写入采用同目录临时文件、sync和原子替换；独立的元数据锁串行化改名与删除，不占用当前对话的Thread锁。删除先确认事实文件删除成功，再清理标题，清理失败单独回报，不能将已经删除的会话当作仍存在。锁文件保留供后续进程协调，不作为会话条目。标题sidecar兼容旧字符串，新格式保存可选标题及生成请求身份；空手动标题作为覆盖决定保留，生成尝试先占位再调用模型。完成时在同一元数据锁下复验请求身份和事实文件，避免手动编辑、删除与迟到结果竞争。
 
@@ -18,7 +18,7 @@
 
 ## Terminal, delivery and conversation projection
 
-主布局由`rendering::MainLayout`返回具名区域，拥有屏幕预算与兄弟区域间隔。输入期望高度由`input_requested_height`测量，最终`InputGeometry`拥有正文、提示符、反馈、底行提示和光标几何；两阶段共用`input_content_width`。键盘从最近绘制的输入外框经同一宽度规则取得编辑列数，不缓存第二份宽度；输入外框仍用于点击聚焦。`TuiRegions::conversation_content`唯一派生对话内容矩形，供换行缓存、视口、绘制、动画可见范围及内容行命中使用；外框继续拥有滚动条和区域焦点。输入编辑器、阅读锚点和事件顺序的所有权不变。
+主布局由`rendering::MainLayout`返回具名区域，拥有屏幕预算与兄弟区域间隔。输入期望高度由`input_requested_height`测量，最终`InputGeometry`拥有正文、提示符、底行提示和光标几何；两阶段共用`input_content_width`。键盘从最近绘制的输入外框经同一宽度规则取得编辑列数，不缓存第二份宽度；输入外框仍用于点击聚焦。`TuiRegions::conversation_content`唯一派生对话内容矩形，供换行缓存、视口、绘制、动画可见范围及内容行命中使用；外框继续拥有滚动条命中区域。输入编辑器、阅读锚点和事件顺序的所有权不变。
 
 `main` 拥有 composition root 和 CLI 参数、命令投影，`tui` 拥有终端交互，`conversation_catalog` 拥有托管会话目录服务。它们不复制 Agent 的循环、工具执行或历史恢复规则。托管应用在外层循环持有唯一`tui::TerminalHost`，空白页和Agent页借用同一终端及差分缓冲；首条提交、模型/会话切换不退出备用屏幕。Agent/store仍按会话操作释放，不与终端寿命绑定。正常退出和错误返回统一恢复终端，Drop为未正常收尾提供兜底。
 
@@ -28,13 +28,13 @@
 
 客户端输入交付由 TUI 协调：按输入意图、启动承诺和真实执行状态选择 start、Steer 或 Queue；`TurnInputHandle` 仍只负责严格准入。输入副本和显示身份用于关联记录回执，初始消息可在对话区提前显示为未确认，只有 Agent 的记录回执才能确认交付。启动期后续输入排队，不能用句柄暂时无活动 Turn 推断应再启动一轮。取消收尾先消费最终回执，`PendingInputs` 将剩余多个普通 Steer 合成一个带新身份及本地来源身份关联的提交，单条保留身份；`steering` 负责旧执行结束后串行启动该提交。来源关联随待确认副本完成或恢复而清理，不扩充核心输入或持久格式，Queue 仍独立。此协调不建立第二份 History，也不让界面接管运行时调度。
 
-`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态，以及唯一的逻辑 ActivityGroup 存储；对话活动条目只引用组的显示段，用户补充和已提交回答形成分段边界。同组各段共享折叠和终态，组变更使相关段的布局缓存失效。节点持有稳定身份和段归属，删除重试预览不移动其他节点的身份，迟到工具结果仍更新原节点。Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点和诊断侧栏均读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供活动渲染与F3共用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui` 拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。主对话鼠标按可见节点身份改变折叠状态，观察区继续拥有自己的键盘导航。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
+`tui/conversation.rs`拥有仅供显示的消息身份、角色/内容类型、原文、内容版本、交付状态，以及唯一的逻辑 ActivityGroup 存储；对话活动条目只引用组的显示段，用户补充和已提交回答形成分段边界。同组各段共享折叠和终态，组变更使相关段的布局缓存失效。节点持有稳定身份和段归属，删除重试预览不移动其他节点的身份，迟到工具结果仍更新原节点。Conversation中的tools是按Session/Call定位的唯一详情存储，活动节点读取它。`tui/activity.rs`拥有组/节点显示状态、固定描述、独立折叠、终态收拢规则及RunActivity阶段映射；TuiState持有唯一当前运行状态并供主对话活动渲染使用。这些对象不是领域History或持久Thread。`tui/markdown.rs`使用pulldown-cmark从原文快照生成带样式和原文位置的终端行；它不接收Provider/SSE事件，不访问文件或改变执行事实。`tui` 拥有视口、按条目版本与宽度缓存的布局、条目/节点/字段/原文偏移阅读锚点，以及当前回答位置的显示投影。主对话鼠标按可见节点身份改变折叠状态，正文始终占用完整body，不保留诊断侧栏导航。ThreadDisplayEntry与RestoredConversationEntry保留持久Turn开始/完成边界，恢复组不依赖猜测消息相邻关系；JSONL格式不变。ToolInvocation表示已接受调用详情，调度前发布一次，实际开始仍由ToolStarted判定。显示层预览只在内存更新，最终内容仍来自Agent返回的已接受回答。Model::sample_observed 默认兼容完整返回，Custom Chat/Responses、SIWC与固定SDK接入显式提供正文快照；固定接入的完整返回也委托同一流实现。Agent 为每个实际采样尝试绑定 ContentScope，tui/content_channel.rs 分离有序生命周期通道与有界最新快照邮箱，terminal 冲刷最后候选后关闭作用域；TuiState 再校验轮次与尝试，避免迟到更新复活。公共 responses_protocol::Session 从自身有序 partial items 派生 ContentPreview；ContentPublisher 去重并在工具出现后永久撤回本响应候选，不建立第二套解析、重试、取消或提交控制器。
 
 ## Selection and clipboard ownership
 
 `tui/input_editor.rs` 拥有原始草稿、字素光标、视觉行与编辑选区；主绘制器给出实际输入几何并按同一范围高亮。`ConversationLine::copy` 由正文投影生成可复制语义文本和单元格映射，独立于阅读锚点和视觉装饰。`tui/selection.rs` 的 `SelectionState`、`CopyDocument` 协调选择、工具点击释放、快照重排和只读详情区域；显示快照不成为第二份运行事实，实时 Conversation 继续更新。
 
-`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步读写及结果，不持有草稿/选区。Windows 通过 arboard 读写原生纯文本，后台线程按需启动并复用；读写共用一个在途槽位，退出不等待阻塞 OS 调用。TuiState 以请求身份、选区或输入文本/光标及操作代数接收结果，旧完成不能操作新选择或新草稿；粘贴结果经 `Event::Paste` 复用输入清理，不触发提交。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 的 Esc 取消路径仍独立。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
+`tui/clipboard.rs::ClipboardWorker` 只拥有有界异步读写及结果，不持有草稿/选区。Windows 通过 arboard 读写原生纯文本，后台线程按需启动并复用；读写共用一个在途槽位，退出不等待阻塞 OS 调用。TuiState 以请求身份、选区或输入文本/光标及操作代数接收结果，旧完成不能操作新选择或新草稿；粘贴结果经 `Event::Paste` 复用输入清理，不触发提交。空闲、运行和收尾事件路径均先处理有效选区复制，再判断 Ctrl+C 退出；EventReader 在每个事件被UI处理后接收 `escape_cancels_turn` 判定；存在弹窗或候选时Esc只由前台消费，无前台层时才请求Turn取消。候选状态在确认下一事件前同步，快速连续按键无需等待绘制。当前交互规则见[选择能力](../capabilities/tui-conversation.md#选择与纯文本复制)，取舍和后续验证边界见[复制方案](mouse-selection-copy-plan.md)。
 
 ## Process messages and elapsed time
 
@@ -49,3 +49,9 @@
 过程流式复用 Responses Session 的解析状态和独立 ModelContentObserver，明确 commentary 与最终正文候选分别投影；适配器提供消息身份，Agent 加执行尝试作用域，TUI 更新预览并消费提交回执原位确认。快照可合并，生命周期事实保持有序；工具到达不能撤回已明确的 commentary。单条供应商消息完成不能代替整次响应接受与持久提交，预览/Audit 不是 Thread 事实。Chat 无明确 phase 时保持完整响应后的既有过程投影。
 
 执行耗时由 Agent 的 Turn 生命周期计量，成功终态持有可选时长并经实时/恢复投影交给 TUI；显示层只负责将时长附到本 Turn 最后一条最终回答及中文格式化。它不进入模型正文或 History，也不由终端刷新频率、文件修改时间或单个模型请求的耗时推算。
+
+## 终端标题与输入区状态
+
+`TerminalHost`持有`window_title::WindowTitle`，在会话或模型运行循环之间保留所有权，退出时恢复原标题。标题采用“项目短名 · 会话名”，无会话名时回退CodebaseAgent；只在内容变化时写终端，过滤控制字符并限制宽度，不新增标题生成请求。Windows保存并恢复原控制台标题，其他平台使用终端标题栈，后者取决于终端支持。
+
+`TuiState`缓存会话显示名；进入会话、后台标题完成、手动改名后通过目录的轻量title读取刷新，不在绘制时扫描历史。正文无固定header；项目、模型与容量由现有composer状态行呈现，Queue单独位于其上方。终端标题设置被宿主禁用时仍能从输入区确认项目。

@@ -281,7 +281,6 @@ impl TuiState {
         !self.selection_modal()
             && self.models.is_none()
             && (!self.running || self.delivery.steering_enabled)
-            && self.focus == Focus::Input
     }
 
     fn queue_paste(&mut self) {
@@ -486,9 +485,7 @@ impl TuiState {
             if self.has_copy_selection() {
                 self.queue_copy();
             } else {
-                if self.models.is_none() && contains(self.input_region, mouse.column, mouse.row) {
-                    self.focus = Focus::Input;
-                }
+                if self.models.is_none() && contains(self.input_region, mouse.column, mouse.row) {}
                 self.queue_paste();
             }
             return true;
@@ -542,7 +539,6 @@ impl TuiState {
                     && (!self.running || self.delivery.steering_enabled)
                 {
                     self.release_reading_selection();
-                    self.focus = Focus::Input;
                     let byte = self.input.hit_test(
                         body.width as usize,
                         self.input.viewport_row + usize::from(mouse.row - body.y),
@@ -617,14 +613,6 @@ impl TuiState {
                             };
                             surface.offset = next;
                             match *id {
-                                "detail" => {
-                                    self.navigation.detail_scroll.offset = next;
-                                    self.navigation.detail_scroll.follow_tail = false;
-                                }
-                                "metadata" => {
-                                    self.metadata_scroll.offset = next;
-                                    self.metadata_scroll.follow_tail = false;
-                                }
                                 "model-details" => {
                                     if let Some(popup) = &mut self.models {
                                         popup.detail_scroll = next.min(u16::MAX as usize) as u16;

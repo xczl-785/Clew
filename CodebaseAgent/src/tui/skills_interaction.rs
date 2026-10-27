@@ -100,7 +100,7 @@ impl TuiState {
                 _ => Some(UiAction::Continue),
             };
         }
-        if self.focus != Focus::Input || (self.running && !self.delivery.steering_enabled) {
+        if self.running && !self.delivery.steering_enabled && key.code != KeyCode::Esc {
             return None;
         }
         self.sync_skill_popup();
@@ -122,7 +122,6 @@ impl TuiState {
                 if let Some((range, selection)) = self.skill_popup.selected() {
                     self.input.insert_skill(range, selection);
                     self.input.insert(" ");
-                    self.input_feedback = None;
                     self.sync_skill_popup();
                 }
             }
@@ -170,7 +169,7 @@ impl TuiState {
                 if self.input.text.is_empty() {
                     self.input = command.to_owned().into();
                 }
-                self.input_feedback = Some(ComposerFeedback::Submission(error));
+                self.report_input_feedback(ComposerFeedback::Submission(error));
             }
         }
     }
@@ -298,13 +297,89 @@ mod tests {
         (state, root)
     }
 
+    #[tokio::test]
+    async fn rapid_completion_escape_waits_for_foreground_ownership() {
+        use futures::{StreamExt, channel::mpsc::unbounded};
+        let (mut state, root) = composer_fixture();
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        let cancellation = TurnCancellation::new();
+        let (sender, source) = unbounded();
+        let mut reader =
+            EventReader::from_stream(source, Arc::new(Mutex::new(Some(cancellation.clone()))));
+        for code in [KeyCode::Char('$'), KeyCode::Esc, KeyCode::Esc] {
+            sender
+                .unbounded_send(Ok(Event::Key(KeyEvent::new(code, KeyModifiers::NONE))))
+                .unwrap();
+        }
+        let event = reader.events.next().await.unwrap().unwrap();
+        state.handle_event(event);
+        reader.acknowledge(state.escape_cancels_turn());
+        let event = reader.events.next().await.unwrap().unwrap();
+        assert!(!cancellation.is_cancelled());
+        state.handle_event(event);
+        reader.acknowledge(state.escape_cancels_turn());
+        let _ = reader.events.next().await.unwrap().unwrap();
+        assert!(cancellation.is_cancelled());
+        assert_eq!(state.input.text, "$");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn skills_escape_closes_foreground_before_cancelling_turn() {
+        use futures::{StreamExt, channel::mpsc::unbounded};
+        for management in [false, true] {
+            let (mut state, root) = composer_fixture();
+            state.running = true;
+            state.delivery.steering_enabled = true;
+            state.input.insert("$method");
+            state.sync_skill_popup();
+            if management {
+                state.skills_command("/skills manage", None);
+            }
+            let cancellation = TurnCancellation::new();
+            let active = Arc::new(Mutex::new(Some(cancellation.clone())));
+            let (sender, source) = unbounded();
+            let mut reader = EventReader::from_stream(source, active);
+            reader.acknowledge(state.escape_cancels_turn());
+            sender
+                .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                    KeyCode::Esc,
+                    KeyModifiers::NONE,
+                ))))
+                .unwrap();
+            let event = reader.events.next().await.unwrap().unwrap();
+            assert!(
+                !cancellation.is_cancelled(),
+                "closing the foreground must not cancel"
+            );
+            state.handle_event(event);
+            assert_eq!(state.input.text, "$method");
+            // Management can return to the still-open completion beneath it.
+            if management {
+                state.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            }
+            assert!(!state.skill_management_open);
+            assert!(!state.skill_popup.is_open());
+            reader.acknowledge(state.escape_cancels_turn());
+            sender
+                .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                    KeyCode::Esc,
+                    KeyModifiers::NONE,
+                ))))
+                .unwrap();
+            let _ = reader.events.next().await.unwrap().unwrap();
+            assert!(cancellation.is_cancelled());
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
     #[test]
     fn local_notice_skills_success_and_operation_failure_leave_input_validation_separate() {
         let (mut state, root) = composer_fixture();
         state.skills_command("/skills", None);
         state.input.clear();
         state.skills_command("/skills clear", None);
-        assert!(state.input_feedback.is_none());
         assert!(matches!(
             state.conversation.messages.last().unwrap().presentation,
             MessagePresentation::LocalNotice
@@ -312,22 +387,19 @@ mod tests {
         state.input.insert("keep draft");
         state.skills_command("/skills disable 1", None);
         assert_eq!(state.input.text, "keep draft");
-        assert!(state.input_feedback.is_none());
         assert!(matches!(
             state.conversation.messages.last().unwrap().presentation,
             MessagePresentation::LocalError
         ));
         state.skills_command("/skills choose 999", None);
         assert!(matches!(
-            state.input_feedback,
-            Some(ComposerFeedback::Submission(_))
+            state.conversation.messages.last().unwrap().presentation,
+            MessagePresentation::LocalError
         ));
-        state.input_feedback = None;
         state.skills_command("/skills manage", None);
         let before = state.conversation.messages.len();
         state.skills_command("/skills disable 1", None);
         assert!(state.skill_management_feedback.is_some());
-        assert!(state.input_feedback.is_none());
         assert_eq!(state.conversation.messages.len(), before);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -376,6 +448,19 @@ mod tests {
         assert!(state.skill_popup.is_open());
         state.skills_command("/skills manage", None);
         assert!(state.skill_management_open);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn running_tab_accepts_skill_completion_without_queueing() {
+        let (mut state, root) = composer_fixture();
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        state.input.insert("$met");
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.input.text, "$method ");
+        assert_eq!(state.input.skill_selections().len(), 1);
+        assert!(state.delivery.pending_inputs.queued().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -445,7 +530,6 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(text.contains("method"));
-        state.focus = Focus::Timeline;
         let before = state.input.text.clone();
         state.handle_event(Event::Paste("must not enter covered draft".into()));
         assert_eq!(state.input.text, before);
@@ -458,7 +542,7 @@ mod tests {
         let mut state = TuiState::new(super::super::tests::metadata());
         state.skills_command("/skills choose 1", None);
         assert_eq!(state.input.text, "/skills choose 1");
-        assert!(state.input_feedback.is_some());
+        assert!(!state.public_feedback().is_empty());
     }
     #[test]
     fn refresh_is_local_even_while_running() {
@@ -560,7 +644,7 @@ mod tests {
         session.install_catalog(session.discover(&TurnCancellation::new()).unwrap());
         state.skills_command("/skills choose 1", None);
         assert!(state.submitted_skill_choices.is_empty());
-        assert!(state.input_feedback.is_some());
+        assert!(!state.public_feedback().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

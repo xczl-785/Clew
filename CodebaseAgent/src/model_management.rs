@@ -210,7 +210,6 @@ pub(crate) struct View {
     pub rows: Vec<ModelRow>,
     pub file_error: Option<Text>,
     pub write_error: Option<Text>,
-    pub current_identity: Option<Text>,
     pub current_presentation: Option<crate::app_config::ModelPresentation>,
     pub current_invalid: bool,
     pub session_error: Option<Text>,
@@ -771,7 +770,6 @@ impl ModelManagement {
                 .ensure_writable()
                 .err()
                 .map(|error| error.message().into()),
-            current_identity: self.current_identity(),
             current_presentation: self.current_model.as_ref().map(|model| {
                 let mut presentation = model.presentation();
                 if let Some(display) = self
@@ -790,22 +788,6 @@ impl ModelManagement {
                 (config.parallel_tools(), config.execution_capacity()) != self.startup_tool_settings
             }),
         }
-    }
-
-    fn current_identity(&self) -> Option<Text> {
-        self.current_model.as_ref().map(|active| {
-            let display = self
-                .accepted
-                .as_ref()
-                .and_then(|document| document.models.profiles.get(&active.profile_name))
-                .and_then(|profile| profile.display_name.as_deref());
-            let identity = active.identity_with_display_name(display);
-            if self.current_ready {
-                identity.into()
-            } else {
-                messages::management_instance_pending(identity).into()
-            }
-        })
     }
 
     pub fn execute(&mut self, command: Command) -> Result<Effect, ManagementError> {
@@ -4863,7 +4845,6 @@ mod tests {
             .replace("qwen3.8-flash-next-iq2_xs", "saved-new-model");
         fs::write(&fixture.path, external).unwrap();
         assert!(manager.poll());
-        let view = manager.view();
         assert!(
             !manager
                 .current_model
@@ -4872,9 +4853,11 @@ mod tests {
                 .same_runtime_settings(&manager.resolve_working("strata").unwrap())
         );
         assert!(
-            view.current_identity
-                .map(test_text)
+            manager
+                .current_model
+                .as_ref()
                 .unwrap()
+                .model
                 .contains("qwen3.8-flash-next-iq2_xs")
         );
         assert_eq!(manager.resolve("strata").unwrap().model, "saved-new-model");
@@ -4914,9 +4897,9 @@ mod tests {
                 .same_runtime_settings(&manager.resolve_working("strata").unwrap())
         );
         assert!(
-            view.current_identity
-                .map(test_text)
+            view.current_presentation
                 .unwrap()
+                .name
                 .starts_with("new display name")
         );
     }
@@ -4943,6 +4926,13 @@ mod tests {
         );
         assert!(manager.can_submit().is_err());
         assert!(manager.view().current_invalid);
-        assert!(test_text(manager.current_identity().unwrap()).contains("qwen3.8"));
+        assert!(
+            manager
+                .current_model
+                .as_ref()
+                .unwrap()
+                .model
+                .contains("qwen3.8")
+        );
     }
 }

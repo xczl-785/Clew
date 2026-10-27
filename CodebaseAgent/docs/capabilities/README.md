@@ -5,13 +5,13 @@
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
 | `skills-local-packages` | 有界发现与读取、选择权限、使用事实持久化及跨协议/祖先背景投影 | `SkillCatalog`、`SkillsSession`、History/Thread store | 复用受监督执行、请求容量与恢复边界；能力正文路由到具名测试及交付证据 | [本地 Skills 包](skills-local-packages.md) |
-| `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language`、F8 | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
+| `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language`、`/settings` | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
 | `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭及显式恢复 | 普通受管会话七个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
-| `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | F4、`/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |
+| `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | `/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |
 | `model-protocols` | 完整响应、工具身份、思考状态与跨协议历史投影 | `ProductionModel`、Responses `Session` | `agent-runtime`调度，`durable-thread-recovery`保存事实，`tui-conversation`展示 | [model-protocols.md](model-protocols.md) |
 | `agent-runtime` | 确定性执行 Model—Tool 循环与批次内有界工具并行，组装并约束供应商无关 ModelRequest，并维护 Call/Output 因果、上下文容量边界、生命周期 Trace 和进程内实时观察投影 | `Agent::run_turn`、`Model::sample`、`Agent::with_run_observer` | 使用 `bounded-repository-access` 执行获准工具；将提交事实交给 `durable-thread-recovery`；由 `cli-views` / `tui-conversation` 展示结果 | [agent-runtime.md](agent-runtime.md) |
 | `bounded-repository-access` | 将所有文件操作约束在绑定仓库内，提供四个有界只读工具及文件发现分页 | `RepositoryBinding::new`、`ToolRegistry::execute` | 由 `agent-runtime` 调度；`durable-thread-recovery` 复用绑定并在恢复时复验 | [bounded-repository-access.md](bounded-repository-access.md) |
 | `durable-thread-recovery` | 追加消息与 Turn 终态等持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |
 | `cli-views` | 开发构建安装、普通受管入口与 Thread 创建、查看、显式压缩和文件恢复 | `scripts/dev-install.ps1` / `.sh`、`tui`、`thread`、`config`、`logs` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
-| `tui-conversation` | 实时/恢复对话、工作过程、Queue/Steer 与会话管理 | 托管启动、`tui`、Enter/F7/Esc、会话命令 | 消费 `agent-runtime` 与 `durable-thread-recovery`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |
+| `tui-conversation` | 实时/恢复对话、工作过程、Queue/Steer 与会话管理 | 托管启动、`tui`、Enter/Tab/Esc、会话命令 | 消费 `agent-runtime` 与 `durable-thread-recovery`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |

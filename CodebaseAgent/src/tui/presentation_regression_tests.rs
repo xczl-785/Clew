@@ -5,7 +5,6 @@ use ratatui::backend::TestBackend;
 #[test]
 fn elapsed_followed_by_another_turn_keeps_ordered_positions_and_reading_anchor() {
     let mut state = TuiState::new(tests::metadata());
-    state.observation_mode = ObservationMode::Hidden;
     let answer = state.conversation.push_message(
         MessagePresentation::Agent,
         "Agent",
@@ -97,7 +96,7 @@ fn configuration_poll_requests_redraw_only_on_a_change() {
     assert!(!refresh_configuration(&mut state, Some(&managed), true));
     // Submission admission can consume the poll result before the timed path.
     // Its explicit refresh must still publish the new configuration to the UI.
-    let healthy = state.configuration_details.clone();
+    open_configuration(&mut state, Some(&managed));
     std::fs::write(&path, "invalid configuration").unwrap();
     assert!(
         managed
@@ -109,7 +108,7 @@ fn configuration_poll_requests_redraw_only_on_a_change() {
             .poll()
     );
     assert!(refresh_configuration(&mut state, Some(&managed), false));
-    assert_ne!(state.configuration_details, healthy);
+    assert!(state.management.as_ref().unwrap().view.file_error.is_some());
     assert!(!refresh_configuration(&mut state, Some(&managed), true));
     assert!(!refresh_configuration(&mut state, None, true));
     drop(managed);
@@ -154,7 +153,6 @@ async fn completed_empty_group_does_not_add_message_spacing() {
         ("begin_finish", &mut real),
         ("direct_messages", &mut direct),
     ] {
-        state.observation_mode = ObservationMode::Hidden;
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| draw(frame, state)).unwrap();
         let lines = &state.conversation_layout.lines;
@@ -196,7 +194,6 @@ fn invisible_entries_do_not_create_leading_trailing_or_duplicate_separators() {
         DeliveryState::Delivered,
     );
     empty(&mut state);
-    state.observation_mode = ObservationMode::Hidden;
     // Include a cache hit and a reflow; invisible entries still retain cache slots.
     for width in [80, 80, 36] {
         let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();

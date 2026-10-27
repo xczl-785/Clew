@@ -3,9 +3,7 @@ use ratatui::backend::TestBackend;
 use std::sync::mpsc;
 
 fn state() -> TuiState {
-    let mut state = TuiState::new(super::super::tests::metadata());
-    state.observation_mode = ObservationMode::Hidden;
-    state
+    TuiState::new(super::super::tests::metadata())
 }
 fn render(state: &mut TuiState, width: u16) -> ratatui::buffer::Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, 40)).unwrap();
@@ -400,7 +398,6 @@ fn accepted_input_paste_releases_read_selection_but_rejected_paste_does_not() {
     assert!(state.selection_snapshot.is_some());
     assert!(state.input.text.is_empty());
     state.running = false;
-    state.focus = Focus::Input;
     let generation = state.selection.generation;
     state.handle_event(Event::Paste("draft".into()));
     assert_eq!(state.input.text, "draft");
@@ -562,7 +559,7 @@ fn right_click_pastes_at_existing_cursor_using_normal_paste_without_submit() {
     );
     assert!(!state.running);
     assert!(state.conversation.messages.is_empty());
-    assert!(composer_feedback_lines(&state, 80).is_empty());
+    assert!(state.public_feedback().is_empty());
 }
 
 #[test]
@@ -579,7 +576,7 @@ fn right_click_read_failure_or_empty_clipboard_preserves_draft() {
             clipboard::ClipboardWorker::with_operations_backend(move |_| result.clone());
         drain_copy(&mut state, &mut worker);
         assert_eq!(state.input.text, "draft");
-        assert!(composer_feedback_lines(&state, 80).is_empty());
+        assert!(state.public_feedback().is_empty());
     }
 }
 

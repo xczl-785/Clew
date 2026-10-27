@@ -235,6 +235,8 @@ fn custom_titles_are_independent_of_history_and_survive_reopening() {
         Some("中文 新标题")
     );
     catalog.rename(&path, "第二个标题").unwrap();
+    assert_eq!(catalog.title(&path).unwrap().as_deref(), Some("第二个标题"));
+    assert!(catalog.title(&case.root.join("outside.jsonl")).is_err());
     assert_eq!(
         catalog.list().unwrap()[0].custom_title(),
         Some("第二个标题")
@@ -254,6 +256,7 @@ fn custom_titles_are_independent_of_history_and_survive_reopening() {
     );
     drop(metadata_lock);
     catalog.rename(&path, "   ").unwrap();
+    assert_eq!(catalog.title(&path).unwrap(), None);
     assert_eq!(catalog.list().unwrap()[0].custom_title(), None);
     // A manual reset must also supersede background title generation.
     assert!(path.with_extension("title.json").exists());

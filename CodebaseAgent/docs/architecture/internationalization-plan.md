@@ -1,5 +1,7 @@
 # 国际化系统方案
 
+> 后续更新（2026-10-27）：本文保留当时盘点与阶段范围；当前已移除F4/F8，使用模型/设置命令；F7改为运行中Tab排队，本地命令先于Steer/Queue识别。现行行为以[界面契约](../contracts/INTERFACE_CONTRACT.md)为准。
+
 本文保留用户已通过的国际化设计基线；下文“当前”描述设计时的问题与实施切片。已落地入口与验证见[国际化能力](../capabilities/internationalization.md)，现行行为见[界面契约](../contracts/INTERFACE_CONTRACT.md#界面语言)，模块责任见[架构](ARCHITECTURE.md)。当前工作只看[STATUS](../STATUS.md)，语言质量见[本地化文案规范](../guides/LOCALIZATION_STANDARD.md)。
 
 ## 目标与已确认范围

@@ -38,7 +38,7 @@ unic-langid = "0.9"
 [target.'cfg(windows)'.dependencies]
 arboard = { version = "3.7", default-features = false }
 windows-registry = "0.6.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_Globalization"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization"] }
 
 [build-dependencies]
 fluent-syntax = "0.12"

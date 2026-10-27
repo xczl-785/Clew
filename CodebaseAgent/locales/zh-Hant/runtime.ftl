@@ -1,4 +1,4 @@
-runtime-select-first = 尚未選擇模型；按 F4 選擇模型，或用 /configure 設定連線
+runtime-select-first = 尚未選擇模型；使用 /models  選擇模型，或用 /configure 設定連線
 runtime-tools-running = 此對話的工具尚未結束，請稍後再刪除
 runtime-other-window = 此對話正由其他視窗使用，請關閉後再刪除
 runtime-delete-failed = 刪除失敗：{ $error }

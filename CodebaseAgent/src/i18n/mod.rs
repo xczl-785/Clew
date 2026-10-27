@@ -277,10 +277,10 @@ mod tests {
     fn independent_snapshots_format_plural_and_do_not_translate_arguments() {
         let en = LocaleSnapshot::new("en").unwrap();
         let zh = LocaleSnapshot::new("zh-Hans").unwrap();
-        let count = |n| Message::new("activity-tool-count", vec![("count", Argument::Number(n))]);
-        assert_eq!(en.format(&count(1)), "1 tool call");
-        assert_eq!(en.format(&count(2)), "2 tool calls");
-        assert_eq!(zh.format(&count(2)), "2 次工具调用");
+        let count = |n| messages::render_conversation_unread(n);
+        assert_eq!(en.format(&count(1)), "[1 new message · Ctrl+End Latest]");
+        assert_eq!(en.format(&count(2)), "[2 new messages · Ctrl+End Latest]");
+        assert_eq!(zh.format(&count(2)), "[2 条新消息 · Ctrl+End 最新]");
         let text = Message::new(
             "settings-save-failed",
             vec![("reason", Argument::Text("{ $count } 原始错误".into()))],

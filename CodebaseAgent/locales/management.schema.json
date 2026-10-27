@@ -250,13 +250,6 @@
     "context": "Model readiness, credential and metadata presentation",
     "max_columns": null
   },
-  "management-instance-pending": {
-    "args": {
-      "identity": "text"
-    },
-    "context": "Model readiness, credential and metadata presentation",
-    "max_columns": null
-  },
   "management-thinking-unknown": {
     "args": {},
     "context": "Model readiness, credential and metadata presentation",

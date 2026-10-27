@@ -224,7 +224,7 @@ impl TuiState {
             Ok(selections) => selections,
             Err(error) => {
                 self.restore_submitted_draft(content);
-                self.input_feedback = Some(ComposerFeedback::Submission(error));
+                self.report_input_feedback(ComposerFeedback::Submission(error));
                 return;
             }
         };

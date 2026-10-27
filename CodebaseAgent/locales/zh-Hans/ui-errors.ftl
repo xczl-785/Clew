@@ -8,7 +8,6 @@ ui-persistence = 对话记录保存失败
 ui-persistence-session = 记录保存失败后会话不可继续，请重新打开或新建
 ui-selection-history-invalid = 当前历史无法安全构造目标请求，请检查历史完整性；原始记录未改写，也可新建对话继续
 ui-selection-history-replay = 当前历史未通过所选接入的回放校验；请选择兼容模型，或新建对话
-ui-no-model = 未选择模型
 ui-sessions-unmanaged = 会话列表仅在托管 TUI 中可用；Esc 返回
 ui-untitled = 未命名对话
 ui-unrecoverable = 不可恢复的对话
@@ -22,3 +21,5 @@ ui-session-not-ready = 会话未就绪：{ $error }；用 /sessions 重新打开
 ui-rename-failed = 标题保存失败：{ $error }；Enter 重试，Esc 取消
 ui-sessions-failed = 会话列表读取失败：{ $error }；Ctrl+L 重试，Esc 返回
 ui-model-unavailable = 模型不可用：{ $reason }
+
+ui-command-running = 请先结束或取消当前任务，再使用 { $command }；输入已保留。

@@ -499,7 +499,7 @@ impl Selector {
                 _ => {}
             },
             Page::Models => match key.code {
-                KeyCode::Esc | KeyCode::F(4) => {
+                KeyCode::Esc => {
                     if self.query.text.is_empty() {
                         return Action::Close;
                     }
@@ -1533,6 +1533,13 @@ mod tests {
             super::super::truncate_columns(&detail, 21)
         );
     }
+    #[test]
+    fn retired_f4_does_not_close_model_selector() {
+        let mut selector = Selector::new(view());
+        assert!(!matches!(selector.key(key(KeyCode::F(4))), Action::Close));
+        assert!(matches!(selector.key(key(KeyCode::Esc)), Action::Close));
+    }
+
     #[test]
     fn sdk_without_profiles_offers_explicit_retry_and_reports_failure() {
         let mut view = view();

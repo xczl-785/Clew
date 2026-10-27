@@ -18,7 +18,7 @@
 
 历史准入由model产生`ModelErrorReason`，装配层以`SessionPreparationError`保留安全原因码，不把原始模型诊断交给界面。`ModelSelectionError`表达候选拒绝、恢复成功或双重失败，经过组合入口与TUI选择反馈保持类型，显示时才转换为文案；错误类型不另建模型切换状态机。
 
-`app_config::ModelPresentation`以独立名称与typed思考策略表达界面投影；root/manager发布真实当前实例投影，TUI不拆身份字符串。顶部容量继续来自现有ContextGauge，短身份放状态条右侧，诊断身份保留在F3，观察控件使用同一绘制坐标处理点击。
+`app_config::ModelPresentation`以独立名称与typed思考策略表达界面投影；root/manager发布真实当前实例投影，TUI不拆身份字符串。顶部容量继续来自现有ContextGauge，名称与思考策略放状态条右侧。F3诊断身份及观察控件已退役，不新增替代入口。
 
 `model_probe`提供正式生产模型的固定问题探针；当前配置入口仅使用Custom草稿测试，不绑定仓库或持久化研究Thread，取消与Turn结束复用Agent。`model_management`持有草稿验证任务及进程内结果，`ProbeProvider`携带草稿revision，核对文件版本与认证快照；新key只在内存中准备模型，不提前写凭据。界面修改或取消使草稿结果失效，不将测试状态写入配置或改变当前模型。旧已保存profile的测试任务、结果投影和高级能力刷新入口退役，思考选项仍依据有效配置与SDK目录元数据派生。
 

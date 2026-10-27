@@ -903,8 +903,8 @@ mod tests {
             config
                 .resolve_model(None)
                 .unwrap()
-                .identity()
-                .starts_with("Local renamed ·")
+                .display_name
+                .starts_with("Local renamed")
         );
         assert_eq!(
             saved.document.unwrap().models.profiles["strata"].service,

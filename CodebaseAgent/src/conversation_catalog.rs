@@ -195,6 +195,12 @@ impl ConversationCatalog {
         Ok(conversations)
     }
 
+    /// Read only the display title, without loading conversation history.
+    pub fn title(&self, path: &Path) -> Result<Option<String>, ConversationCatalogError> {
+        self.validate_path(path)?;
+        Ok(read_title(path))
+    }
+
     /// Display metadata never changes conversation facts or their activity timestamp.
     pub fn rename(
         &self,

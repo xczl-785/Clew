@@ -8,7 +8,6 @@ ui-persistence = Conversation persistence failed
 ui-persistence-session = Session unavailable after a persistence failure; reopen or start a new one
 ui-selection-history-invalid = Cannot safely build this request from the current history. Check history integrity or start a new conversation; original records are unchanged.
 ui-selection-history-replay = History failed replay validation for this connection; choose a compatible model or start a new conversation
-ui-no-model = No model selected
 ui-sessions-unmanaged = Conversation list requires managed TUI; Esc to return
 ui-untitled = Untitled conversation
 ui-unrecoverable = Unrecoverable conversation
@@ -22,3 +21,5 @@ ui-session-not-ready = Session not ready: { $error }; reopen with /sessions or s
 ui-rename-failed = Title save failed: { $error }; Enter to retry, Esc to cancel
 ui-sessions-failed = Could not read conversations: { $error }; Ctrl+L to retry, Esc to return
 ui-model-unavailable = Model unavailable: { $reason }
+
+ui-command-running = Finish or cancel the current task before using { $command }; your draft is preserved.

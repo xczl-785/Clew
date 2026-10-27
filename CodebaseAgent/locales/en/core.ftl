@@ -34,7 +34,7 @@ language-source-system = System
 
 language-source-selection = Your selection
 
-language-command-help = Open application settings (F8)
+language-command-help = Open application settings
 
 language-direct-help = Choose the interface language
 
@@ -53,12 +53,6 @@ role-agent = Agent
 role-system = System
 
 role-error = Error
-
-activity-tool-count =
-    { $count ->
-        [one] { $count } tool call
-       *[other] { $count } tool calls
-    }
 
 language-prefix-value-required = { $flag } requires a value.
 
