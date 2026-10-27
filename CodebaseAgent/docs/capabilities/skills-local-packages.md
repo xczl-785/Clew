@@ -24,6 +24,8 @@
 
 ## 验证与限制
 
+`agents/openai.yaml` 的 `interface.display_name` / `interface.short_description` 提供可选候选和管理展示，支持按中文显示名或真实名称搜索；插入仍使用真实 `$name`。作者创建/编辑文件后显式刷新，缺失/空字段回退到 SKILL.md，类型/长度/控制字符错误进入发现诊断。展示变更不改变既有结构化选择或模型方法描述。其余元数据保持 [S24-D](../SKILLS_DEFERRED.md) 延期边界。
+
 本机已执行 `cargo test --lib skills:: --offline`，32 项通过，覆盖发现/选择、权限、资源复验、使用清单边界与安全序列化。Windows junction 包入口与包内逃逸有实际测试；Unix 文件符号链接只在对应平台执行，本机未验证。
 
 已执行 `cargo test --lib thread_store --offline`，15 项通过，包括显式/工具正文恢复、压缩后只留线索、checkpoint 失败保留内存、协作输入与清单同条提交、祖先来源、旧日志与故障回归。稳定证据位于 `src/thread_store/skills_tests.rs` 的 `explicit_context_and_tool_receipt_survive_recovery_and_checkpoint`、`skill_checkpoint_commits_pending_collaboration_in_same_record`、`fork_inherits_successful_skill_output_and_compacted_clues_without_child_reads`。

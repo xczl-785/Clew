@@ -60,14 +60,16 @@ pub(crate) fn read_package(path: &Path, limits: &SkillLimits) -> Result<SkillDoc
     }
     let content = read_text(&identity, limits.max_package_bytes)?;
     let (name, description) = parse_metadata(&content)?;
-    let allow_implicit_invocation = read_policy(&root, limits)?;
+    let metadata = read_host_metadata(&root, limits)?;
     Ok(SkillDocument {
         package: SkillPackage {
             id: SkillId(identity),
             root,
             name,
             description,
-            allow_implicit_invocation,
+            allow_implicit_invocation: metadata.allow_implicit_invocation,
+            display_name: metadata.display_name,
+            short_description: metadata.short_description,
         },
         content,
     })
@@ -173,7 +175,23 @@ fn read_text(path: &Path, limit: u64) -> Result<String, SkillError> {
     String::from_utf8(bytes).map_err(|_| SkillError::InvalidUtf8)
 }
 
-fn read_policy(root: &Path, limits: &SkillLimits) -> Result<bool, SkillError> {
+struct HostMetadata {
+    allow_implicit_invocation: bool,
+    display_name: Option<String>,
+    short_description: Option<String>,
+}
+
+impl Default for HostMetadata {
+    fn default() -> Self {
+        Self {
+            allow_implicit_invocation: true,
+            display_name: None,
+            short_description: None,
+        }
+    }
+}
+
+fn read_host_metadata(root: &Path, limits: &SkillLimits) -> Result<HostMetadata, SkillError> {
     let agents = root.join("agents");
     match fs::symlink_metadata(&agents) {
         Ok(_) => {
@@ -181,13 +199,13 @@ fn read_policy(root: &Path, limits: &SkillLimits) -> Result<bool, SkillError> {
                 return Err(SkillError::PathEscapesPackage);
             }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HostMetadata::default()),
         Err(error) => return Err(io_error(error)),
     }
     let policy_path = agents.join("openai.yaml");
     match fs::symlink_metadata(&policy_path) {
         Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HostMetadata::default()),
         Err(error) => return Err(io_error(error)),
     }
     let policy_path = policy_path.canonicalize().map_err(io_error)?;
@@ -198,16 +216,37 @@ fn read_policy(root: &Path, limits: &SkillLimits) -> Result<bool, SkillError> {
     let document: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|_| SkillError::InvalidPolicy)?;
     let document = document.as_mapping().ok_or(SkillError::InvalidPolicy)?;
-    let Some(policy) = document.get(serde_yaml_ng::Value::String("policy".into())) else {
-        return Ok(true);
-    };
-    let policy = policy.as_mapping().ok_or(SkillError::InvalidPolicy)?;
-    match policy.get(serde_yaml_ng::Value::String(
-        "allow_implicit_invocation".into(),
-    )) {
-        None => Ok(true),
-        Some(value) => value.as_bool().ok_or(SkillError::InvalidPolicy),
+    let mut metadata = HostMetadata::default();
+    if let Some(policy) = document.get(serde_yaml_ng::Value::String("policy".into())) {
+        let policy = policy.as_mapping().ok_or(SkillError::InvalidPolicy)?;
+        if let Some(value) = policy.get(serde_yaml_ng::Value::String(
+            "allow_implicit_invocation".into(),
+        )) {
+            metadata.allow_implicit_invocation =
+                value.as_bool().ok_or(SkillError::InvalidPolicy)?;
+        }
     }
+    if let Some(interface) = document.get(serde_yaml_ng::Value::String("interface".into())) {
+        let interface = interface.as_mapping().ok_or(SkillError::InvalidInterface)?;
+        metadata.display_name = interface_text(interface, "display_name", 128)?;
+        metadata.short_description = interface_text(interface, "short_description", 512)?;
+    }
+    Ok(metadata)
+}
+
+fn interface_text(
+    mapping: &serde_yaml_ng::Mapping,
+    key: &str,
+    max_chars: usize,
+) -> Result<Option<String>, SkillError> {
+    let Some(value) = mapping.get(serde_yaml_ng::Value::String(key.into())) else {
+        return Ok(None);
+    };
+    let text = value.as_str().ok_or(SkillError::InvalidInterface)?.trim();
+    if text.chars().count() > max_chars || text.chars().any(char::is_control) {
+        return Err(SkillError::InvalidInterface);
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
 #[cfg(test)]
@@ -279,6 +318,53 @@ mod tests {
         ] {
             assert!(parse_metadata(text).is_err(), "accepted {text:?}");
         }
+    }
+
+    #[test]
+    fn interface_fields_fallback_validate_and_reload_without_changing_identity() {
+        let case = Case::new();
+        let path = case.skill();
+        let limits = SkillLimits::default();
+        let original = read_package(&path, &limits).unwrap();
+        assert_eq!(original.package.display_name(), "method");
+        assert_eq!(original.package.short_description(), "inspect code");
+        fs::create_dir(case.0.join("agents")).unwrap();
+        let config = case.0.join("agents/openai.yaml");
+        fs::write(&config, "interface:\n  display_name: 架构分析\n  short_description: 检查职责边界\n  icon_small: ignored.png\ndependencies: {tools: []}\npolicy:\n  allow_implicit_invocation: false\n").unwrap();
+        let updated = read_package(&path, &limits).unwrap();
+        assert_eq!(updated.package.display_name(), "架构分析");
+        assert_eq!(updated.package.short_description(), "检查职责边界");
+        assert_eq!(updated.package.id(), original.package.id());
+        assert_eq!(updated.package.name(), "method");
+        assert_eq!(updated.package.description(), "inspect code");
+        assert!(!updated.package.allows_implicit_invocation());
+        fs::write(
+            &config,
+            "interface: {display_name: ' ', short_description: ''}",
+        )
+        .unwrap();
+        let fallback = read_package(&path, &limits).unwrap();
+        assert_eq!(fallback.package.display_name(), "method");
+        assert_eq!(fallback.package.short_description(), "inspect code");
+        for invalid in [
+            "interface: []".to_owned(),
+            "interface: {display_name: 42}".to_owned(),
+            "interface: {short_description: null}".to_owned(),
+            "interface: {display_name: \"a\\nb\"}".to_owned(),
+            format!("interface: {{display_name: '{}' }}", "x".repeat(129)),
+            format!("interface: {{short_description: '{}' }}", "x".repeat(513)),
+        ] {
+            fs::write(&config, invalid).unwrap();
+            assert!(matches!(
+                read_package(&path, &limits),
+                Err(SkillError::InvalidInterface)
+            ));
+        }
+        fs::remove_file(config).unwrap();
+        assert_eq!(
+            read_package(&path, &limits).unwrap().package.display_name(),
+            "method"
+        );
     }
 
     #[test]

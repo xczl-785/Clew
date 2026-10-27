@@ -6,13 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills composer: user testing passed; deferred reviewed` |
-| Active | 2026-10-27 用户确认测试通过；技术验证与本轮体验均已确认，七项 Deferred 复核后保留 |
-| Recommended action | 本轮不再等待重复体验验收；后续按真实场景选择专题，不自动启动延期项，关键机制理解不由测试通过代为认定 |
+| State | `Skills display metadata: verified and installed` |
+| Active | display_name / short_description 最小闭环已实现，971 项通过、16 项忽略，日常版本已安装；其余 S24-D 保留 |
+| Recommended action | 作者按 README 示例添加或更新字段，重启程序并刷新候选试用；不自动启动剩余元数据功能 |
 | Truth sources | [已确认范围](architecture/skills-scope-comparison.md)、[Skills 契约](contracts/SKILLS_CONTRACT.md)、[行为方案](architecture/skills-behavior-plan.md)、[Skills 延期](SKILLS_DEFERRED.md) |
 | Open decision | 无待决行为或外发授权；本次两组真实对照已完成，Deferred 保持原启动条件 |
 
 ## Active
+
+2026-10-27 按用户要求完成 S24-D 的最小展示子集：两个可选字段解析、校验、回退，中文显示名/真实名称搜索，以及刷新后保持选择身份。完整串行隔离回归 971 通过、16 忽略；格式和静态差异检查通过，Clippy 维持既有告警。标准安装脚本成功更新日常 debug 程序，不更改 PATH/配置。创建/更新由作者编辑 YAML，程序只读；剩余图标、品牌色、默认提示、依赖和产品限制继续延期。见[交付记录](archive/2026-10-27-skills-display-metadata.md)。本次新增显示字段体验待用户试用，不撤回此前输入交互的测试通过结论。
 
 2026-10-27 用户明确反馈“测试通过了”，本轮输入交互体验验收关闭。相关七项延期已经回顾，均未达到可关闭条件，也无必须立即补做项，见 [Skills 延期回顾](SKILLS_DEFERRED.md#2026-10-27-验收后回顾)。此前 `be1b367` 已按用户要求推送；当前日常生产实现为 `00940c5`。以下保留先前实施过程，其中“待体验”是当时状态，以本段及 Current 表为准。用户测试通过不扩大为所有真实模型场景或学习理解已验证。
 

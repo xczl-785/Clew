@@ -75,6 +75,16 @@ CodebaseAgent/
 
 默认发现用户 `~/.agents/skills`、LocalDataRoot 下的 `skills/`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。Windows 应用根默认为 `%LOCALAPPDATA%/CodebaseAgent`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
 
+可在 Skill 包内手工创建或更新 `agents/openai.yaml`，为候选提供友好名称和短描述，然后执行 `/skills refresh`：
+
+```yaml
+interface:
+  display_name: "架构分析"
+  short_description: "检查职责边界和依赖方向"
+```
+
+两个字段缺失或为空时回退到 `SKILL.md` 的名称和描述；分别最多 128/512 个字符，类型错误等问题进入发现诊断。候选支持搜索显示名和真实名称，插入的仍是真实 `$name`。图标、默认提示、工具依赖等字段尚未接入，程序不会自动安装依赖或回写文件。
+
 ### 构建并安装（日常开发主入口）
 
 首次安装和每次修改后的日常开发构建，统一运行以下脚本。**脚本编译成功后自动更新本机安装程序，不需要再手工复制。** 这是开发期快速安装/更新工具，正式分发的安装体系以后另定。机器需要 Rust/Cargo 及宿主构建工具（Windows MSVC 工具链需要对应 C++ Build Tools）。

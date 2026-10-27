@@ -537,6 +537,60 @@ mod tests {
         }
     }
     #[test]
+    fn display_refresh_preserves_selection_and_invalid_interface_recovers() {
+        let f = Fixture::new();
+        let id = f.skill("first", "review", false);
+        let session = f.session();
+        let choice = SkillSelection::from_entry(&session.catalog().unwrap().entries()[0]);
+        let config = id.parent().unwrap().join("agents/openai.yaml");
+        fs::write(&config, "interface:\n  display_name: 架构检查\n  short_description: 检查依赖\npolicy:\n  allow_implicit_invocation: false\n").unwrap();
+        let cancellation = TurnCancellation::new();
+        session.install_catalog(session.discover(&cancellation).unwrap());
+        assert_eq!(
+            session.catalog().unwrap().entries()[0]
+                .package
+                .display_name(),
+            "架构检查"
+        );
+        assert_eq!(
+            session
+                .select_input("$review", std::slice::from_ref(&choice))
+                .unwrap(),
+            [choice.clone()]
+        );
+        assert!(
+            session
+                .prepare_explicit(std::slice::from_ref(&choice), &cancellation)
+                .is_ok()
+        );
+        fs::write(&config, "interface: {display_name: []}").unwrap();
+        session.install_catalog(session.discover(&cancellation).unwrap());
+        assert!(session.catalog().unwrap().entries().is_empty());
+        assert!(
+            session
+                .catalog()
+                .unwrap()
+                .diagnostics()
+                .iter()
+                .any(|d| d.error == SkillError::InvalidInterface)
+        );
+        assert!(
+            session
+                .select_input("$review", std::slice::from_ref(&choice))
+                .is_err()
+        );
+        fs::write(&config, "policy: {allow_implicit_invocation: false}").unwrap();
+        session.install_catalog(session.discover(&cancellation).unwrap());
+        assert_eq!(
+            session.catalog().unwrap().entries()[0]
+                .package
+                .display_name(),
+            "review"
+        );
+        assert!(session.select_input("$review", &[choice]).is_ok());
+    }
+
+    #[test]
     fn structured_selection_resolves_same_name_by_identity_and_deduplicates() {
         let f = Fixture::new();
         let first = f.skill("first", "review", false);

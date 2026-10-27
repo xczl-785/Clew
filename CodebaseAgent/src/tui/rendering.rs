@@ -289,7 +289,15 @@ fn draw_skill_management(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
         let label = state
             .skill_list
             .get(state.skill_management_selection)
-            .map(|entry| format!("{} · Esc", entry.package.name()))
+            .map(|entry| {
+                format!(
+                    "{} · Esc",
+                    super::skill_popup::display_label(
+                        entry.package.name(),
+                        entry.package.display_name()
+                    )
+                )
+            })
             .unwrap_or_else(|| "Skills · Esc".into());
         frame.render_widget(Paragraph::new(label), screen);
         return;
@@ -319,8 +327,8 @@ fn draw_skill_management(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
             "{} {} {} — {}",
             if selected { "›" } else { " " },
             if entry.enabled { "[✓]" } else { "[ ]" },
-            entry.package.name(),
-            entry.package.description()
+            super::skill_popup::display_label(entry.package.name(), entry.package.display_name()),
+            entry.package.short_description()
         );
         lines.push(Line::styled(
             text,

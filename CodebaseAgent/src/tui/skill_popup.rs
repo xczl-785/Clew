@@ -31,31 +31,34 @@ pub(super) fn completion_token(
     if !text.is_char_boundary(cursor) {
         return None;
     }
-    let name_char = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    // Friendly UI labels may use Unicode; accepted references still insert the canonical name.
+    let name_char = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-');
     let bytes = text.as_bytes();
     let mut start = cursor;
-    while start > 0 && name_char(bytes[start - 1]) {
-        start -= 1;
+    for ch in text[..cursor].chars().rev().take_while(|ch| name_char(*ch)) {
+        start -= ch.len_utf8();
     }
     if start == 0 || bytes[start - 1] != b'$' {
         return None;
     }
     start -= 1;
-    if start > 0
-        && (bytes[start - 1].is_ascii_alphanumeric()
-            || matches!(bytes[start - 1], b'_' | b'$' | b'\\'))
+    if text[..start]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '$' | '\\'))
     {
         return None;
     }
     let mut end = cursor;
-    while end < bytes.len() && name_char(bytes[end]) {
-        end += 1;
+    for ch in text[cursor..].chars().take_while(|ch| name_char(*ch)) {
+        end += ch.len_utf8();
     }
     let name = &text[start + 1..end];
     // Shell positional/special parameters and uppercase environment variables are inert.
     if !name.is_empty()
-        && (!name.as_bytes()[0].is_ascii_alphabetic()
-            || (name.chars().any(|ch| ch.is_ascii_uppercase())
+        && (!name.chars().next().is_some_and(char::is_alphabetic)
+            || (name.is_ascii()
+                && name.chars().any(|ch| ch.is_ascii_uppercase())
                 && !name.chars().any(|ch| ch.is_ascii_lowercase())))
     {
         return None;
@@ -157,6 +160,8 @@ fn is_prose(text: &str, position: usize) -> bool {
 struct Candidate {
     selection: SkillSelection,
     source: SkillSource,
+    display_name: String,
+    short_description: String,
 }
 
 #[derive(Default)]
@@ -183,6 +188,8 @@ impl SkillPopup {
                 .map(|entry| Candidate {
                     selection: SkillSelection::from_entry(&entry),
                     source: entry.source,
+                    display_name: entry.package.display_name().to_owned(),
+                    short_description: entry.package.short_description().to_owned(),
                 })
                 .collect(),
         );
@@ -207,7 +214,11 @@ impl SkillPopup {
             .into_iter()
             .enumerate()
             .filter_map(|(order, row)| {
-                fuzzy_score(&row.selection.name, &token.query).map(|score| (score, order, row))
+                fuzzy_score(&row.selection.name, &token.query)
+                    .into_iter()
+                    .chain(fuzzy_score(&row.display_name, &token.query))
+                    .min()
+                    .map(|score| (score, order, row))
             })
             .collect();
         ranked.sort_by_key(|(score, order, _)| (*score, *order));
@@ -325,9 +336,9 @@ impl SkillPopup {
             let label_width = inner.width.saturating_sub(3).min(inner.width / 2 + 8);
             let label = truncate_columns(
                 &format!(
-                    "{}${}",
+                    "{}{}",
                     if selected { "› " } else { "  " },
-                    row.selection.name
+                    display_label(&row.selection.name, &row.display_name)
                 ),
                 label_width,
             );
@@ -352,7 +363,7 @@ impl SkillPopup {
             if row_height == 2 {
                 lines.push(Line::styled(
                     truncate_columns(
-                        &format!("  {}", single_line(&row.selection.description)),
+                        &format!("  {}", single_line(&row.short_description)),
                         inner.width,
                     ),
                     style.fg(theme::MUTED),
@@ -370,6 +381,14 @@ impl SkillPopup {
                 Rect::new(inner.x, inner.bottom() - 1, inner.width, 1),
             );
         }
+    }
+}
+
+pub(super) fn display_label(name: &str, display_name: &str) -> String {
+    if display_name == name {
+        format!("${name}")
+    } else {
+        format!("${name} · {}", single_line(display_name))
     }
 }
 
@@ -436,6 +455,8 @@ mod tests {
                 allow_implicit_invocation: false,
             },
             source: SkillSource::Project,
+            display_name: name.into(),
+            short_description: "Inspect state and ownership".into(),
         }
     }
     fn token(query: &str) -> Option<SkillToken> {
@@ -454,6 +475,71 @@ mod tests {
         assert!(completion_token(text, 1, &[]).is_none());
         assert!(completion_token(text, start + 4, &[found.range]).is_none());
         assert_eq!(completion_token("$", 1, &[]).unwrap().query, "");
+    }
+    #[test]
+    fn friendly_unicode_search_retains_canonical_selection() {
+        let text = "请用 $代码审查 然后继续";
+        let start = text.find('$').unwrap();
+        let cursor = start + "$代码".len();
+        let found = completion_token(text, cursor, &[]).unwrap();
+        assert_eq!(found.range, start..start + "$代码审查".len());
+        assert_eq!(found.query, "代码");
+        assert_eq!(
+            completion_token("请用$代码API", "请用$代码API".len(), &[])
+                .unwrap()
+                .query,
+            "代码API"
+        );
+        let mut row = candidate("/a/SKILL.md", "review-code");
+        row.display_name = "代码审查".into();
+        row.short_description = "检查代码质量".into();
+        let mut popup = SkillPopup::default();
+        popup.update_candidates(Some(found), vec![row.clone()]);
+        let (range, selection) = popup.selected().unwrap();
+        assert_eq!(range, start..start + "$代码审查".len());
+        assert_eq!(selection.name, "review-code");
+        assert_eq!(selection.description, "Inspect state and ownership");
+        assert_eq!(selection.id, std::path::PathBuf::from("/a/SKILL.md"));
+        popup.update_candidates(token("rc"), vec![row]);
+        assert_eq!(popup.selected().unwrap().1.name, "review-code");
+    }
+    #[test]
+    fn friendly_metadata_is_displayed_with_canonical_name() {
+        let mut row = candidate("/a/SKILL.md", "review-code");
+        assert_eq!(
+            display_label(&row.selection.name, &row.display_name),
+            "$review-code"
+        );
+        row.display_name = "代码审查".into();
+        row.short_description = "检查代码质量".into();
+        let mut popup = SkillPopup::default();
+        popup.update_candidates(token(""), vec![row]);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 7)).unwrap();
+        terminal
+            .draw(|frame| {
+                popup.draw(
+                    frame,
+                    frame.area(),
+                    &LocaleSnapshot::new("en").unwrap(),
+                    "Skills",
+                    "Tab",
+                    "No matches",
+                )
+            })
+            .unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("$review-code"));
+        let compact = text.replace(' ', "");
+        assert!(compact.contains("代码审查"));
+        assert!(compact.contains("检查代码质量"));
+        assert!(!text.contains("Inspect state"));
     }
     #[test]
     fn shell_parameters_and_example_contexts_are_inert() {

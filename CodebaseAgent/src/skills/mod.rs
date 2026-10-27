@@ -31,6 +31,8 @@ pub struct SkillPackage {
     pub(crate) root: PathBuf,
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) display_name: Option<String>,
+    pub(crate) short_description: Option<String>,
     pub(crate) allow_implicit_invocation: bool,
 }
 
@@ -46,6 +48,14 @@ impl SkillPackage {
     }
     pub fn description(&self) -> &str {
         &self.description
+    }
+    pub fn display_name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.name)
+    }
+    pub fn short_description(&self) -> &str {
+        self.short_description
+            .as_deref()
+            .unwrap_or(&self.description)
     }
     pub fn allows_implicit_invocation(&self) -> bool {
         self.allow_implicit_invocation
@@ -102,6 +112,7 @@ pub enum SkillError {
     NotAFile,
     InvalidPackage,
     InvalidPolicy,
+    InvalidInterface,
     InvalidUtf8,
     FileTooLarge,
     AbsolutePath,

@@ -28,6 +28,8 @@ SkillCatalog 不拥有 History、Turn 生命周期或工具调度；取消检查
 
 TUI 的 `InputEditor` 持有文字、光标、选择区及按字节范围绑定的 Skill 引用；候选框只持查询和当前候选，不拥有下一次输入的独立选择。提交先保存编辑器快照，再向 `TurnInput` 投影结构化身份；快照只服务提交失败及待发输入恢复，不是 History 或持久事实。`skill_popup` 拥有 token 识别、过滤及紧凑渲染，`skills_interaction` 协调入口与管理。领域层不依赖 TUI，已绑定名称不再次按名称解析。
 
+`SkillPackage` 持有可选 display_name/short_description，沿既有 openai.yaml 有界读取与刷新取得；访问器提供基础字段回退。TUI 候选单独持有展示字段并支持按显示名或真实名搜索；`SkillSelection`、模型目录和历史事实继续使用基础名称/描述，展示更新不构成身份变更。宿主只读取配置，不拥有作者文件的生成或同步生命周期。
+
 三类路径中仓库工具继续只读 RepositoryBinding；Skill 包读取单独校验包边界，不伪装成第二个代码仓库。当前安全假设沿用普通本地文件系统非对抗性并发变化；规范化与打开之间的恶意 TOCTOU 替换防护并未因此得到增强。
 
 ### Subagent 运行时与应用适配
