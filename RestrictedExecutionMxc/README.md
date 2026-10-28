@@ -2,10 +2,11 @@
 
 独立提取 Codex Windows 原生 MXC 执行链的 Rust 模块及自有 helper。固定后端提交 `6cd3d58f05d3447e67109cfb75e042803b843ca4`，不依赖 Codex 安装、源码路径或 workspace。CodebaseAgent 通过应用侧薄适配消费本模块；当前交付进度只看 [STATUS](docs/STATUS.md)。
 
-文件策略沿用 Codex/MXC 对显式策略条目的别名冲突收紧规则，不承诺发现并拒绝同一文件的所有名字。此前额外验收门槛已撤回；历史实测见[调查](docs/hardlink-investigation.md)。当前仍在策略验证与交付收尾阶段。
+文件策略沿用 Codex/MXC 对显式策略条目的别名冲突收紧规则，不承诺发现并拒绝同一文件的所有名字。此前额外验收门槛已撤回；历史实测见[调查](docs/hardlink-investigation.md)。
 
 - [Agent 入口](AGENTS.md)
 - [当前状态](docs/STATUS.md)
+- [交付清单与接手入口](docs/DELIVERY.md)
 - [零阶段评估](docs/phase-zero-assessment.md)
 - [范围与验收任务书](docs/codex-mxc-extraction-task.md)
 - [后端职责边界](docs/restricted-execution-boundary.md)
