@@ -32,3 +32,14 @@ spawn失败不能一概称未启动：固定MXC在创建后仍可返回启动错
 ## 尚未验收
 
 路径别名/硬链接、授权范围外兄弟目录、IPv6与非loopback受控网络、创建后恢复前父死故障注入、真实MXC父宿主硬退出以及独立staging运行需补充。glob/符号路径/卷根授权及隐式平台授权当前明确不支持；不是完整Codex策略语言迁移。当前还没有CodebaseAgent接入。
+
+## 后续边界失败与交付检查（覆盖上节对应状态）
+
+- 新增 `native_outside_grant_and_denied_hardlink`：第一段越界兄弟目录写入被拒绝、原文件内容保留；第二段预建硬链接在允许目录中，原文件列入deny后仍通过别名读到 `original`，实际RootExited(0)，预期RootExited(18)/PermissionDenied，测试失败。资源确认回收。停止扩大真实验证，未修改断言使其通过。
+- IPv6扩展测试已编写编译，但因前一个门槛失败，条件命令没有执行它，不能沿用先前IPv4结果称IPv6通过。非loopback、DNS和代理端口隔离均未验收。
+- 静态链路分析见[硬链接调查](hardlink-investigation.md)，不能仅凭这一次结果断言所有版本/策略或内核实现缺陷。
+- 修正非法控制事件的停止原因投影，fixture保留故意不等待后代的场景并明确clippy例外；`cargo clippy --locked --offline --all-targets -- -D warnings`、fmt及11项普通测试通过。普通测试有7项显式进程测试被ignored，包括已知失败项；不是整体全绿。
+- `scripts/stage.ps1 -Destination local/stage-p5` 成功；从stage/source独立manifest执行离线all-targets check成功，无Codex源码路径依赖。stage/bin/helper无参数启动按协议返回2，未启动业务。全部stage文件SHA256核对通过。
+- 94个Windows依赖的许可库存与Cargo.lock哈希吻合，149份唯一许可/NOTICE文本（148份registry原文加共享MXC文本）哈希核对通过。原件使用Git属性保留字节，不因CRLF重写上游文本。
+
+`local/stage-p5` 是此前源码快照，不作为最终可用包或安全验收产物；新增失败不会被旧快照的构建成功覆盖。

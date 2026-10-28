@@ -42,6 +42,9 @@ fn main() {
             std::process::exit(code);
         }
         Some("tree") => {
+            // This fixture deliberately exits before its bounded child: the
+            // tested job owner, rather than this root, must reclaim it.
+            #[allow(clippy::zombie_processes)]
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .arg("hold")
                 .spawn()
@@ -91,11 +94,11 @@ fn mock_helper(args: &[String]) {
     // Consume only the fixture request so the parent's input writer finishes.
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
     write_event(&mut control, Event::Started).unwrap();
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("hold")
         .spawn()
         .unwrap();
     println!("descendant={}", child.id());
     write_event(&mut control, Event::Exited(1)).unwrap();
-    std::thread::sleep(Duration::from_secs(20));
+    let _ = child.wait();
 }

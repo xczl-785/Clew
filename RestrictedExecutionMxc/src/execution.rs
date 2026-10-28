@@ -177,6 +177,12 @@ impl Execution {
                         .as_mut()
                         .is_some_and(|o| o.accept(event).is_ok());
                     if !valid {
+                        if !matches!(
+                            self.stop_reason,
+                            Some(StopReason::Cancelled | StopReason::TimedOut)
+                        ) {
+                            self.stop_reason = Some(StopReason::HelperLost);
+                        }
                         self.stop(StopReason::HelperLost)?;
                     } else if matches!(
                         event,
@@ -221,10 +227,10 @@ impl Execution {
             {
                 self.drain_control()?;
                 for worker in self.workers.drain(..) {
-                    if worker.join().is_err() {
-                        if let Some(observer) = self.observer.as_mut() {
-                            observer.invalidate();
-                        }
+                    if worker.join().is_err()
+                        && let Some(observer) = self.observer.as_mut()
+                    {
+                        observer.invalidate();
                     }
                 }
                 if let Some(observer) = self.observer.take() {

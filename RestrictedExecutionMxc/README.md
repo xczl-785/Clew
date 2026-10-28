@@ -2,6 +2,8 @@
 
 独立提取 Codex Windows 原生 MXC 执行链的 Rust 模块及自有 helper。固定后端提交 `6cd3d58f05d3447e67109cfb75e042803b843ca4`，不依赖 Codex 安装、源码路径或 workspace。CodebaseAgent 暂不接入；当前进度及未通过门槛只看 [STATUS](docs/STATUS.md)。
 
+**当前存在已复现的验收阻塞：** deny文件的既有硬链接位于允许目录时仍可读取。显式进程套件保留失败断言，不能将普通测试通过或staging成功理解为完整隔离验收。见[调查](docs/hardlink-investigation.md)。
+
 - [Agent 入口](AGENTS.md)
 - [当前状态](docs/STATUS.md)
 - [零阶段评估](docs/phase-zero-assessment.md)

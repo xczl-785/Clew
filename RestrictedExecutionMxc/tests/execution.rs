@@ -227,20 +227,69 @@ fn native_file_restrictions_preserve_prior_side_effects() {
 #[test]
 #[ignore = "explicit native PSEC network test against controlled loopback only"]
 fn native_loopback_network_modes() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    for mode in [
-        NetworkMode::HostLoopback,
-        NetworkMode::Allow,
-        NetworkMode::Deny,
-    ] {
-        let mut request = request(&["connect", &address]);
-        request.network = mode;
-        let result = native(&request, 4096);
-        assert_eq!(
-            result.fact,
-            ExecutionFact::RootExited(if mode == NetworkMode::Deny { 19 } else { 0 }),
-            "{mode:?}: {result:?}"
-        );
+    for bind in ["127.0.0.1:0", "[::1]:0"] {
+        let listener = std::net::TcpListener::bind(bind).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        for mode in [
+            NetworkMode::HostLoopback,
+            NetworkMode::Allow,
+            NetworkMode::Deny,
+        ] {
+            let mut request = request(&["connect", &address]);
+            request.network = mode;
+            let result = native(&request, 4096);
+            assert_eq!(
+                result.fact,
+                ExecutionFact::RootExited(if mode == NetworkMode::Deny { 19 } else { 0 }),
+                "{mode:?}: {result:?}"
+            );
+        }
     }
+}
+
+#[test]
+#[ignore = "explicit native PSEC outside-grant and hardlink fixture"]
+fn native_outside_grant_and_denied_hardlink() {
+    let base = std::env::current_dir()
+        .unwrap()
+        .join("local/test-fixtures")
+        .join(format!(
+            "aliases-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    let allowed = base.join("allowed");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let secret = outside.join("existing.txt");
+    std::fs::write(&secret, b"original").unwrap();
+    let mut request = request(&["write", secret.to_str().unwrap()]);
+    request.cwd = allowed.to_str().unwrap().into();
+    request
+        .filesystem
+        .readwrite
+        .push(allowed.to_str().unwrap().into());
+    let result = native(&request, 4096);
+    assert_eq!(result.fact, ExecutionFact::RootExited(17), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("PermissionDenied"));
+    assert_eq!(std::fs::read(&secret).unwrap(), b"original");
+
+    // An explicit object deny must also protect another name for that object.
+    let alias = allowed.join("alias.txt");
+    std::fs::hard_link(&secret, &alias).unwrap();
+    request
+        .filesystem
+        .denied
+        .push(secret.to_str().unwrap().into());
+    request.argv = vec![
+        env!("CARGO_BIN_EXE_mxc-fixture").into(),
+        "read".into(),
+        alias.to_str().unwrap().into(),
+    ];
+    let result = native(&request, 4096);
+    assert_eq!(result.fact, ExecutionFact::RootExited(18), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("PermissionDenied"));
 }
