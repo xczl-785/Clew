@@ -10,6 +10,8 @@ Windows 原生 runner 固定版本，禁止 DACL mutation，不使用普通执�
 
 ## 切片与门槛
 
+文件别名按 Codex/MXC 的显式策略条目冲突规则收紧；不将“禁止文件经任意硬链接名字访问”作为验收要求。
+
 | 阶段 | 交付 | 验证与继续条件 |
 | --- | --- | --- |
 | P1 固定依赖与构建 | 独立 Cargo 工程、固定 MXC rev/lock、来源与许可、最小 helper 入口 | 独立 cargo check/test；无 Codex path/workspace 依赖；完整固定源码可取。此阶段不启动受限 workload |

@@ -43,3 +43,11 @@ spawn失败不能一概称未启动：固定MXC在创建后仍可返回启动错
 - 94个Windows依赖的许可库存与Cargo.lock哈希吻合，149份唯一许可/NOTICE文本（148份registry原文加共享MXC文本）哈希核对通过。原件使用Git属性保留字节，不因CRLF重写上游文本。
 
 `local/stage-p5` 是此前源码快照，不作为最终可用包或安全验收产物；新增失败不会被旧快照的构建成功覆盖。
+
+## 验收标准纠正后的复验
+
+用户明确移除“所有硬链接名字必须拒绝”的额外标准，撤销此前由该标准造成的阻塞；上节失败为历史记录，不是当前验收要求。生产实现未变。
+
+- `scripts/verify.ps1 -Offline` 通过：fmt、all-targets check、11 项普通测试；7 项显式进程测试仍默认 ignored。
+- 经授权宿主运行 `cargo test --locked --offline --test execution native_outside_grant_and_explicit_alias_conflict -- --ignored --nocapture --test-threads=1`：1 项通过。保留越界写入拒绝，并验证明确列出的 RW alias 与 deny 原文件冲突被收紧。旧的未列出 alias 场景观察仍保留在调查报告，不再要求其必须被拒绝。
+- 本轮未重跑全部原生测试，IPv6、真实 MXC 父宿主硬退出、独立交付实际 workload 等缺口仍按 STATUS 跟进。

@@ -248,8 +248,8 @@ fn native_loopback_network_modes() {
 }
 
 #[test]
-#[ignore = "explicit native PSEC outside-grant and hardlink fixture"]
-fn native_outside_grant_and_denied_hardlink() {
+#[ignore = "explicit native PSEC outside-grant and explicit alias conflict fixture"]
+fn native_outside_grant_and_explicit_alias_conflict() {
     let base = std::env::current_dir()
         .unwrap()
         .join("local/test-fixtures")
@@ -277,9 +277,13 @@ fn native_outside_grant_and_denied_hardlink() {
     assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("PermissionDenied"));
     assert_eq!(std::fs::read(&secret).unwrap(), b"original");
 
-    // An explicit object deny must also protect another name for that object.
+    // Explicit policy entries for the same object must use the strictest intent.
     let alias = allowed.join("alias.txt");
     std::fs::hard_link(&secret, &alias).unwrap();
+    request
+        .filesystem
+        .readwrite
+        .push(alias.to_str().unwrap().into());
     request
         .filesystem
         .denied
