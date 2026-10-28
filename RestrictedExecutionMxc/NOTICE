@@ -1,0 +1,18 @@
+RestrictedExecutionMxc
+
+This independent project uses and adapts implementation material from OpenAI Codex:
+OpenAI Codex
+Copyright 2025 OpenAI
+Source revision: 59cd242d5ea7464c8450b9f50a802ffdba0a7407
+The Apache License, Version 2.0 is included in LICENSE.
+The unmodified upstream NOTICE is retained in licenses/Codex-NOTICE.original.
+The precise source and modification inventory is maintained in docs/SOURCES.md.
+
+This project depends on Microsoft MXC at revision
+6cd3d58f05d3447e67109cfb75e042803b843ca4.
+Copyright (c) Microsoft Corporation.
+The MIT license is included in licenses/MXC-MIT.txt.
+
+This project is not an official OpenAI or Microsoft product. Attribution does
+not imply endorsement or support. Other dependency notices are inventoried in
+THIRD_PARTY_NOTICES.md.

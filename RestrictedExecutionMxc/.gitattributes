@@ -1,0 +1,4 @@
+# Preserve upstream license bytes and the recorded lockfile hash on checkout.
+/LICENSE -text -whitespace
+/licenses/** -text -whitespace
+/Cargo.lock -text

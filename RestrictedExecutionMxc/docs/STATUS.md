@@ -8,4 +8,4 @@
 
 报告分工：`source-dependencies.md`、`environment-validation.md`、`application-lifecycle.md`；汇总由主方维护。
 
-2026-10-28 用户授权制定渐进式方案后连续实施，并允许必要提交推送。当前进入 [P1 固定依赖与独立构建](IMPLEMENTATION_PLAN.md)，随后按门槛推进最小生命周期切片；不进行 CodebaseAgent 接入。分析完成不表示真实隔离或清理已验收。
+2026-10-28 用户授权制定渐进式方案后连续实施，并允许必要提交推送。P1独立构建、P2最小闭环已具备运行证据；P3主要生命周期和P4显式策略夹具已通过首轮，继续补充边界及P5独立部署验证。实际命令、结果及缺口见[验证记录](validation-2026-10-28.md)。不进行CodebaseAgent接入，不宣称完整上游策略语言或全部平台验收。
