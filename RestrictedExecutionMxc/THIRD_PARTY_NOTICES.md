@@ -24,3 +24,11 @@ FlatBuffers and the two TraceLogging crates omit license files from their publis
 The inventory is a source/notice collection for the resolved Windows build, not a claim that every Cargo.lock package is linked into a binary. Non-Windows package trees, unselected features and future dependencies are outside this checkpoint. Recheck the inventory when Cargo.lock or enabled features change, and include these materials with any distribution containing the corresponding dependencies.
 
 References: [Codex fixed source](https://github.com/openai/codex/tree/59cd242d5ea7464c8450b9f50a802ffdba0a7407), [MXC fixed license](https://raw.githubusercontent.com/microsoft/mxc/6cd3d58f05d3447e67109cfb75e042803b843ca4/LICENSE.md).
+
+## CodebaseAgent consumer inventory
+
+The Windows consumer resolves its own Cargo.lock. Its MXC dependency closure is separately recorded in [consumer-DEPENDENCIES.md](licenses/consumer-DEPENDENCIES.md) and [consumer-inventory.json](licenses/consumer-inventory.json): 101 packages including this adapter (100 dependencies), with 26 dependency package/version pairs differing from the standalone inventory above. This is the closure rooted at `restricted-execution-mxc`, including consumer-unified features and build dependencies, not an inventory of all CodebaseAgent dependencies or a binary link map.
+
+Consumer-selected license/notice originals are preserved under `licenses/consumer-dependencies/`, with 170 file entries and SHA-256 hashes. Every package has preserved text; no missing license file was filled by guessing. Registry package originals were read from the consumer's local source cache. The fixed MXC MIT bytes match the already preserved source. FlatBuffers and the two TraceLogging packages reuse the previously collected official texts only after matching the consumer crate's `.cargo_vcs_info.json` commit to the recorded original URL. Compound license expressions remain unchanged; the consumer closure additionally includes Zlib-declared code.
+
+The consumer inventory records its Cargo.lock and metadata hashes independently. Preserve both inventories when deploying the standalone helper with the consuming application, and refresh the corresponding inventory whenever either lock or its resolved feature set changes. No new online legal interpretation was performed for this local source/notice collection.

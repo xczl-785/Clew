@@ -51,3 +51,36 @@ spawn失败不能一概称未启动：固定MXC在创建后仍可返回启动错
 - `scripts/verify.ps1 -Offline` 通过：fmt、all-targets check、11 项普通测试；7 项显式进程测试仍默认 ignored。
 - 经授权宿主运行 `cargo test --locked --offline --test execution native_outside_grant_and_explicit_alias_conflict -- --ignored --nocapture --test-threads=1`：1 项通过。保留越界写入拒绝，并验证明确列出的 RW alias 与 deny 原文件冲突被收紧。旧的未列出 alias 场景观察仍保留在调查报告，不再要求其必须被拒绝。
 - 本轮未重跑全部原生测试，IPv6、真实 MXC 父宿主硬退出、独立交付实际 workload 等缺口仍按 STATUS 跟进。
+
+## 最终独立验证与 CodebaseAgent 接入（覆盖前述对应缺口）
+
+用户授权完成剥离接入后，模块保持独立维护，新增应用薄适配与内部工具夹具，默认模型工具没有增加 Shell 或写入。Windows 宿主环境仍需实际支持 PSEC；真实运行均使用本工程自有进程/目录与本机监听器，经工具授权执行，未更改系统设施或权限。
+
+### 独立模块
+
+- `scripts/verify.ps1 -Offline`：fmt、all-targets check、11 项普通测试通过；显式原生测试默认 ignored。
+- `cargo clippy --locked --offline --all-targets -- -D warnings` 通过。
+- 使用测试变量 `MXC_TEST_NONLOOPBACK_ADDRESS` 指定本机已有 IPv4 地址，运行 `cargo test --locked --offline --test execution --test parent_death -- --ignored --test-threads=1`：8 项执行测试及 2 项父死测试全部通过。
+- 新增证据：IPv6 loopback 三模式、普通/大小写/扩展只读文件路径、显式别名冲突、真实 MXC 父宿主硬退出后根进程及后代的精确句柄均结束。原生父死测试未单独握住 helper 句柄，mock 父死测试有 helper/后代证据；不据此宣称精确创建/恢复间竞态已覆盖。
+- 本机网卡地址监听器下 Allow/HostLoopback 可达、Deny 连接失败。首次错误地将 HostLoopback 预期为仅 127/8 或 ::1 被本次实测纠正，生产映射未改。固定 MXC `docs/sandbox-policy/0.8.0/networking/networking.md:106` 定义 container↔host 能力覆盖 default；`docs/process-container/networking.md:109` 及 `base_container_helpers.rs` 映射独立 networkLoopback capability/MXC-Loopback peer。该本机测试不能证明外部目的地通信被允许或拒绝。
+
+### 应用生命周期与真实调用
+
+- CodebaseAgent 加入 Windows-only 独立 path 依赖；各自 workspace/lock 保持独立，没有 Codex 源码或安装依赖。
+- `cargo test --locked --offline --lib`：238 项通过；随后新增 helper 缺失及拒绝分类两项测试，`cargo test --locked --offline --lib restricted_execution` 5 项全部通过。`--lib managed_tests` 3 项通过，覆盖提前结果仍占位、shutdown、complete 后 panic 和显式 quarantine。
+- `cargo test --locked --offline --test tool_execution_lifecycle --test turn_cancellation --test parallel_tool_scheduling --test coordination_tools`：23 项通过，保留普通 Worker 及旧取消/并发行为。
+- `cargo test --locked --offline --bin codebase-agent`：521 项通过，15 项原有显式测试 ignored。
+- 应用 `cargo fmt --all --check` 通过；`cargo clippy --locked --offline --all-targets` 成功但有原有警告。严格 `-D warnings` 未通过，涉及原有嵌套 if、返回语句、类型复杂度、锁跨 await、参数数量等；本轮未清扫无关代码。新增 test-module 位置警告已修正，最终适配无新增 Clippy 诊断。
+- 设置测试专用 `MXC_TEST_HELPER`、`MXC_TEST_FIXTURE` 绝对路径，执行 `cargo test --locked --offline --test restricted_execution_mxc -- --ignored --nocapture --test-threads=1`：1 项真实 Agent 集成通过，覆盖 echo 参数/环境、业务 exit 1、hold 超时，资源确认后 runtime 归零，每次仅一份 Call/Output。
+- 确定性替身验证未确认超时/查询失败提前反馈但不释放容量、Exclusive 拒绝、取消及时结束 Turn 且迟到清理不改 History。启动不确定与 managed panic 保守 quarantine，不把终止请求当作回收确认。
+
+### 部署、来源与许可
+
+- `scripts/dev-install.ps1 -InstallRoot ../RestrictedExecutionMxc/local/cba-install-final -NoPathUpdate` 实际构建并安装成功；应用和 helper 各用自己的锁文件。PATH 未修改，原全局安装仍优先是预期的隔离验证结果。
+- 安装器脚本测试通过，包括 helper 构建失败、缺失产物/NOTICE、替换失败回滚、Release/SkipBuild、许可树与 PATH/cwd 隔离。
+- 将编译出的集成测试 exe 放入隔离安装的 bin，设置 `MXC_TEST_USE_INSTALLED=1`，从 AgentLab 顶层运行具名真实测试：1 项通过。证明 `current_exe` 相对 helper 解析，不依赖 cwd/源码位置或 PATH。
+- 模块重新构建 helper/capabilities，`stage.ps1 -Destination local/stage-integration-verified` 成功。`verify-deployment.ps1 -StageRoot local/stage-integration-verified -Offline` 核对 696 个文件哈希，并使用包内 helper 通过参数、exit 1、双路 256KiB 输出截断和资源回收测试。
+- 从该包的 `source` 目录，指定独立 target 缓存运行 `cargo check --locked --offline --all-targets` 成功，无 Codex 路径依赖。最终文档包 `local/stage-final` 使用相同构建产物，文档更新不改变上述运行代码。
+- 独立 94 项依赖库存保留；另新增 CodebaseAgent 解析的 MXC 闭包：含 adapter 共 101 节点，26 项版本/新增差异，170 份许可原文哈希，缺失 0。消费者 Cargo.lock 字节由 `.gitattributes` 保留，避免检出换行改变记录哈希。
+
+明确未承诺/未覆盖：完整 Codex 权限语言、PTY/后台服务、非 Windows 运行、外部网络与所有 DNS/入站组合、UNC/junction、精确创建/恢复间父死竞态。没有将这些项目的未覆盖冒充通过；本轮选定的显式策略独立执行与内部应用接入已有技术证据。完整 0009 产品及学习理解验收另行开展。

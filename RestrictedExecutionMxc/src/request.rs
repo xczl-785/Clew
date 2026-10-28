@@ -40,7 +40,8 @@ pub struct FileSystemPolicy {
 pub enum NetworkMode {
     Deny,
     Allow,
-    /// All IPv4/IPv6 host-loopback clients and servers, not proxy-port-only access.
+    /// MXC host communication capability, including host interface addresses;
+    /// not an address-only 127/8 or ::1 rule, and not proxy-port-only access.
     HostLoopback,
 }
 

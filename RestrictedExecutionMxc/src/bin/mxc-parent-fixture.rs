@@ -1,4 +1,4 @@
-//! Finite fixture roles for the host-owned Job boundary, not an MXC workload.
+//! Finite fixture roles for mock and native MXC host-death verification.
 
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
@@ -52,16 +52,43 @@ fn main() -> std::io::Result<()> {
             // If the parent-death assertion fails, both fixture roles still end.
             let _ = descendant.wait()?;
         }
-        Some("host") if args.len() == 2 => {
+        Some("native-tree") => {
+            let mut descendant = Command::new(std::env::current_exe()?)
+                .arg("hold")
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            println!("owned={},{}", std::process::id(), descendant.id());
+            std::io::stdout().flush()?;
+            let _ = descendant.wait()?;
+        }
+        Some("host" | "host-native") => {
             let executable = std::env::current_exe()?;
+            let native = args[1] == "host-native";
+            let helper = if native {
+                executable.with_file_name("mxc-helper.exe")
+            } else {
+                executable.clone()
+            };
             let request = ExecutionRequest {
-                argv: vec![executable.to_string_lossy().into_owned(), "hold".into()],
+                argv: vec![
+                    executable.to_string_lossy().into_owned(),
+                    if native { "native-tree" } else { "hold" }.into(),
+                ],
                 cwd: std::env::current_dir()?.to_string_lossy().into_owned(),
                 environment: Environment::ProfileDefault,
-                filesystem: FileSystemPolicy::default(),
+                filesystem: FileSystemPolicy {
+                    readonly: vec![
+                        executable.parent().unwrap().to_string_lossy().into_owned(),
+                        std::env::var("SystemRoot").map_err(std::io::Error::other)?,
+                    ],
+                    ..Default::default()
+                },
                 network: NetworkMode::Deny,
             };
-            let mut execution = Execution::start(&executable, &request, 4096)?;
+            let mut execution = Execution::start(&helper, &request, 4096)?;
             let started = Instant::now();
             let mut announced = false;
             while started.elapsed() < Duration::from_secs(20) {
@@ -76,9 +103,9 @@ fn main() -> std::io::Result<()> {
                     announced = true;
                 }
                 if snapshot.resources_reclaimed {
-                    return Err(std::io::Error::other(
-                        "fixture execution ended before host death",
-                    ));
+                    return Err(std::io::Error::other(format!(
+                        "fixture execution ended before host death: {snapshot:?}"
+                    )));
                 }
             }
             execution.cancel()?;

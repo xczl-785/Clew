@@ -12,6 +12,8 @@ pub mod local_data_root;
 pub mod logging;
 mod model;
 mod repository;
+#[cfg(windows)]
+pub mod restricted_execution;
 pub mod siwc_auth;
 pub mod skills;
 mod state_files;
@@ -60,7 +62,7 @@ pub use thread_store::{
     ThreadStoreError, ThreadToolCall,
 };
 pub use tools::{
-    NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionKind,
+    ManagedToolJob, NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionKind,
     ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor, ToolFuture, ToolInvocation, ToolJob,
-    ToolRegistry, ToolResult, ToolSpec,
+    ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
 };

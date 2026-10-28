@@ -248,6 +248,41 @@ fn native_loopback_network_modes() {
 }
 
 #[test]
+#[ignore = "explicit local nonloopback fixture; set MXC_TEST_NONLOOPBACK_ADDRESS to an existing host IPv4 address"]
+fn native_host_interface_network_modes() {
+    // This endpoint is on the same host even though its address is not 127/8.
+    // MXC hostLoopback grants host connectivity; this is not external egress.
+    // Missing host configuration is a failed invocation, never a passing skip.
+    // Binding proves this is a local endpoint, not an arbitrary external target.
+    let ip: std::net::Ipv4Addr = std::env::var("MXC_TEST_NONLOOPBACK_ADDRESS")
+        .expect("supply an existing local nonloopback IPv4 address")
+        .parse()
+        .expect("fixture requires an IPv4 address");
+    assert!(!ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast());
+    let listener = std::net::TcpListener::bind((ip, 0)).expect("address must belong to this host");
+    let address = listener.local_addr().unwrap();
+    // Establish endpoint availability before interpreting a restricted failure.
+    let baseline = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(2)).unwrap();
+    drop(baseline);
+    for mode in [
+        NetworkMode::Allow,
+        NetworkMode::Deny,
+        NetworkMode::HostLoopback,
+    ] {
+        let mut request = request(&["connect", &address.to_string()]);
+        request.network = mode;
+        let result = native(&request, 4096);
+        // RootExited proves that the bounded fixture ran and returned its socket
+        // outcome. A backend launch refusal must not count as a blocked socket.
+        assert_eq!(
+            result.fact,
+            ExecutionFact::RootExited(if mode == NetworkMode::Deny { 19 } else { 0 }),
+            "{mode:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "explicit native PSEC outside-grant and explicit alias conflict fixture"]
 fn native_outside_grant_and_explicit_alias_conflict() {
     let base = std::env::current_dir()
@@ -296,4 +331,41 @@ fn native_outside_grant_and_explicit_alias_conflict() {
     let result = native(&request, 4096);
     assert_eq!(result.fact, ExecutionFact::RootExited(18), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("PermissionDenied"));
+}
+
+#[test]
+#[ignore = "explicit native PSEC case and extended-path fixture"]
+fn native_readonly_file_path_spellings() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join("local/test-fixtures")
+        .join(format!(
+            "spellings-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("MixedCase.txt");
+    std::fs::write(&file, b"original").unwrap();
+    let ordinary = file.to_str().unwrap().to_owned();
+    let extended = std::fs::canonicalize(&file)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    for spelling in [ordinary.clone(), ordinary.to_uppercase(), extended] {
+        let mut policy = request(&["read", &spelling]);
+        policy.cwd = root.to_str().unwrap().into();
+        policy.filesystem.readonly.push(spelling.clone());
+        let result = native(&policy, 4096);
+        assert_eq!(result.fact, ExecutionFact::RootExited(0), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("read:original"));
+        policy.argv[1] = "write".into();
+        let result = native(&policy, 4096);
+        assert_eq!(result.fact, ExecutionFact::RootExited(17), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout.bytes).contains("PermissionDenied"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"original");
+    }
 }

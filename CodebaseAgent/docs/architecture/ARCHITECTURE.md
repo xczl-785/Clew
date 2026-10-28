@@ -96,6 +96,8 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 
 ### `src/tools/`
 
+Windows 的 `src/restricted_execution.rs` 是外置 RestrictedExecutionMxc 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。默认工具注册不增加执行工具。模块维护与详细接入说明见[外置模块](../../../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+
 本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程/共享容量执行；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
 
 拥有：

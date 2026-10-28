@@ -1,0 +1,2 @@
+# Preserve bytes used by the external MXC consumer dependency inventory.
+/Cargo.lock -text

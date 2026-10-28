@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Build and install the local development executable (Windows PowerShell 5.1+).
+Build and install the local development executable and MXC helper (Windows PowerShell 5.1+).
 .DESCRIPTION
 Use -SkipBuild to install the last artifact without compiling; -Release selects
 the release profile. -InstallRoot defaults to CARGO_HOME or ~/.cargo.
@@ -34,6 +34,24 @@ $InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 $binDir = Join-Path $InstallRoot 'bin'
 $destination = Join-Path $binDir 'codebase-agent.exe'
 $profile = if ($Release) { 'release' } else { 'debug' }
+$mxcRoot = Join-Path (Split-Path -Parent $sourceRoot) 'RestrictedExecutionMxc'
+$mxcManifest = Join-Path $mxcRoot 'Cargo.toml'
+# Must match the application's installed helper resolver and protocol generation.
+$mxcVersion = '0.1.0'
+$mxcParent = Join-Path $binDir 'mxc'
+$mxcDestination = Join-Path $mxcParent $mxcVersion
+$mxcNotices = @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'licenses', 'docs/SOURCES.md')
+
+function Remove-InstallerDirectory([string]$Path) {
+    # Only delete this installer's generated staging/backup directories.
+    $resolved = [IO.Path]::GetFullPath($Path)
+    $allowedParent = [IO.Path]::GetFullPath($mxcParent).TrimEnd('\') + '\'
+    if (-not $resolved.StartsWith($allowedParent, [StringComparison]::OrdinalIgnoreCase) -or
+        [IO.Path]::GetFileName($resolved) -notmatch '^\.mxc-(stage|backup)-[0-9a-f]{32}$') {
+        throw 'Invalid installer temporary directory.'
+    }
+    if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+}
 
 # Run inside the source tree so rustup and Cargo use its toolchain/config.
 Push-Location $sourceRoot
@@ -45,29 +63,71 @@ try {
     $nativeTarget = $hostLine.Substring(6).Trim()
     $targetDir = Join-Path $sourceRoot 'target/dev-install'
     $artifact = Join-Path $targetDir "$nativeTarget/$profile/codebase-agent.exe"
+    $mxcTargetDir = Join-Path $targetDir 'mxc'
+    $mxcArtifact = Join-Path $mxcTargetDir "$nativeTarget/$profile/mxc-helper.exe"
+    foreach ($required in @($mxcManifest) + @($mxcNotices | ForEach-Object { Join-Path $mxcRoot $_ })) {
+        if (-not (Test-Path -LiteralPath $required)) {
+            throw (Text 'artifact' @{ profile = $profile; path = $required; skip = '-SkipBuild' })
+        }
+    }
     if (-not $SkipBuild) {
         $cargoArgs = @('build', '--locked', '--bin', 'codebase-agent', '--target', $nativeTarget, '--target-dir', $targetDir)
         if ($Release) { $cargoArgs += '--release' }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
+        $mxcCargoArgs = @('build', '--locked', '--manifest-path', $mxcManifest, '--bin', 'mxc-helper', '--target', $nativeTarget, '--target-dir', $mxcTargetDir)
+        if ($Release) { $mxcCargoArgs += '--release' }
+        & cargo @mxcCargoArgs
+        if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
     }
-    if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
-        throw (Text 'artifact' @{ profile = $profile; path = $artifact; skip = '-SkipBuild' })
+    foreach ($required in @($artifact, $mxcArtifact)) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+            throw (Text 'artifact' @{ profile = $profile; path = $required; skip = '-SkipBuild' })
+        }
     }
     [IO.Directory]::CreateDirectory($binDir) | Out-Null
+    [IO.Directory]::CreateDirectory($mxcParent) | Out-Null
     $staged = Join-Path $binDir ('.codebase-agent-' + [guid]::NewGuid().ToString('N') + '.exe')
+    $mxcStaged = Join-Path $mxcParent ('.mxc-stage-' + [guid]::NewGuid().ToString('N'))
+    $mxcBackup = Join-Path $mxcParent ('.mxc-backup-' + [guid]::NewGuid().ToString('N'))
+    $mxcReplaced = $false
+    $mxcBackedUp = $false
+    $installed = $false
     try {
         [IO.File]::Copy($artifact, $staged, $false)
+        [IO.Directory]::CreateDirectory($mxcStaged) | Out-Null
+        [IO.File]::Copy($mxcArtifact, (Join-Path $mxcStaged 'mxc-helper.exe'), $false)
+        foreach ($notice in $mxcNotices) {
+            $noticeDestination = Join-Path $mxcStaged $notice
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $noticeDestination)) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $mxcRoot $notice) -Destination $noticeDestination -Recurse
+        }
+        if ([IO.Directory]::Exists($mxcDestination)) {
+            [IO.Directory]::Move($mxcDestination, $mxcBackup)
+            $mxcBackedUp = $true
+        }
+        [IO.Directory]::Move($mxcStaged, $mxcDestination)
+        $mxcReplaced = $true
         if ([IO.File]::Exists($destination)) {
             [IO.File]::Replace($staged, $destination, [NullString]::Value)
         } else {
             [IO.File]::Move($staged, $destination)
         }
+        $installed = $true
     } catch {
+        $installError = $_.Exception.Message
+        # Keep the previous helper when application replacement fails.
+        if ($mxcReplaced) {
+            [IO.Directory]::Move($mxcDestination, $mxcStaged)
+        }
+        if ($mxcBackedUp) { [IO.Directory]::Move($mxcBackup, $mxcDestination) }
         $retry = if ($Release) { '-SkipBuild -Release' } else { '-SkipBuild' }
-        throw ((Text 'replace-windows' @{ retry = $retry }) + ' ' + $_.Exception.Message)
+        throw ((Text 'replace-windows' @{ retry = $retry }) + ' ' + $installError)
     } finally {
         if ([IO.File]::Exists($staged)) { [IO.File]::Delete($staged) }
+        Remove-InstallerDirectory $mxcStaged
+        # A failed rollback leaves its backup intact for recovery.
+        if ($installed) { Remove-InstallerDirectory $mxcBackup }
     }
 } finally {
     Pop-Location

@@ -454,7 +454,7 @@ async fn run_managed_tui(
     let factory = model_runtime::SessionFactory::new(
         repository,
         startup_settings.clone(),
-        tool_runtime,
+        tool_runtime.clone(),
         arguments.debug_compact,
     )
     .with_skill_environment(skill_environment);
@@ -644,6 +644,7 @@ async fn run_managed_tui(
         }
     }
     .await;
+    tool_runtime.request_shutdown();
     collaboration.shutdown().await;
     terminal.finish(result)
 }

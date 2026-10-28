@@ -6,14 +6,14 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: execution module in external development` |
-| Active | MXC 模块在独立工程 RestrictedExecutionMxc 外置开发中；本工程尚未接入 |
-| Recommended action | 本工程保持现有只读行为；模块工作见[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md) |
-| Open decision | 模块验证后再安排实际接入；不据外置开发状态开放 Shell、写入或完整权限功能 |
+| State | `0009: external MXC technical integration delivered` |
+| Active | 外置 RestrictedExecutionMxc 已通过内部真实工具夹具接入 Worker 与 History；技术验证完成 |
+| Recommended action | 集中复核执行结果与资源回收的区别；交付证据见[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md) |
+| Open decision | 不开放模型 Shell、目标仓库写入或完整权限产品功能 |
 
 ## Active
 
-2026-10-28 用户要求模块暂时独立开发，任务书、后端评估与调查记录迁入 [RestrictedExecutionMxc](../../RestrictedExecutionMxc/README.md)。本工程不维护模块内部进度，不修改现有行为契约或声明新增能力。
+2026-10-28 完成独立模块的应用薄适配、资源拥有型 Worker、Windows helper 部署及真实集成测试。模块代码、任务书、后端评估与详细验证记录仍由 [RestrictedExecutionMxc](../../RestrictedExecutionMxc/README.md) 维护。默认模型工具仍只读；技术接入不等于完整 0009 权限审批产品或学习验收完成。
 
 ## Deferred
 

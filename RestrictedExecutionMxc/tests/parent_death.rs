@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Tests the launcher/Execution Job boundary, not native MXC isolation.
+//! Tests host-owned Job teardown with both mock and native MXC workloads.
 //! Pre-resume parent death remains a separate gate: the public Execution API
 //! intentionally does not expose a launch-pause hook merely for this test.
 
@@ -53,9 +53,19 @@ impl Drop for ObservedProcess {
 #[test]
 #[ignore = "explicit finite host/helper/descendant fixture; no native MXC isolation claim"]
 fn killing_host_reaps_helper_and_descendant_without_cooperative_cleanup() {
+    killing_host("host");
+}
+
+#[test]
+#[ignore = "explicit native MXC host/root/descendant hard-exit fixture"]
+fn killing_native_host_reaps_workload_and_descendant() {
+    killing_host("host-native");
+}
+
+fn killing_host(role: &str) {
     let mut host = Host(
         Command::new(env!("CARGO_BIN_EXE_mxc-parent-fixture"))
-            .arg("host")
+            .arg(role)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -71,8 +81,8 @@ fn killing_host_reaps_helper_and_descendant_without_cooperative_cleanup() {
         let _ = sender.send(result);
     });
     let line = receiver
-        .recv_timeout(Duration::from_secs(5))
-        .expect("host must publish live helper and descendant within five seconds")
+        .recv_timeout(Duration::from_secs(10))
+        .expect("host must publish live helper and descendant within ten seconds")
         .unwrap();
     reader.join().unwrap();
     let identities = line

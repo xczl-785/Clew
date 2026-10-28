@@ -6,12 +6,14 @@ $source = Join-Path $testRoot 'source with spaces'
 $scriptDir = Join-Path $source 'scripts'
 $installRoot = Join-Path $testRoot 'installation with spaces'
 $destination = Join-Path $installRoot 'bin/codebase-agent.exe'
+$moduleRoot = Join-Path $testRoot 'RestrictedExecutionMxc'
+$helperDestination = Join-Path $installRoot 'bin/mxc/0.1.0/mxc-helper.exe'
 $originalPath = $env:Path
 $persistentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $originalTarget = $env:CARGO_BUILD_TARGET
 $originalLanguage = $env:CODEBASE_AGENT_LANG
 $env:CODEBASE_AGENT_LANG = 'en'
-$testState = @{ Calls = 0; FailBuild = $false; Payload = 'first version' }
+$testState = @{ Calls = 0; FailBuild = $false; FailHelperBuild = $false; Payload = 'first version' }
 function Assert-True($condition, $message) { if (-not $condition) { throw $message } }
 function Expect-Failure([scriptblock]$action, [string]$messagePattern) {
     $failure = $null
@@ -30,11 +32,18 @@ function cargo {
     $nativeTarget = $args[[array]::IndexOf($args, '--target') + 1]
     Assert-True ($nativeTarget -eq 'x86_64-pc-windows-msvc') 'Must override inherited cross target.'
     $targetDir = $args[[array]::IndexOf($args, '--target-dir') + 1]
-    if ($testState.FailBuild) { $global:LASTEXITCODE = 1; return }
+    $binary = $args[[array]::IndexOf($args, '--bin') + 1]
+    Assert-True ($binary -in @('codebase-agent', 'mxc-helper')) 'Unexpected build binary.'
+    if ($binary -eq 'mxc-helper') {
+        $manifest = $args[[array]::IndexOf($args, '--manifest-path') + 1]
+        Assert-True ($manifest -eq (Join-Path $moduleRoot 'Cargo.toml')) 'Helper must use independent manifest.'
+        Assert-True ($targetDir -eq (Join-Path $source 'target/dev-install/mxc')) 'Helper target directory must be isolated.'
+    }
+    if ($testState.FailBuild -or ($binary -eq 'mxc-helper' -and $testState.FailHelperBuild)) { $global:LASTEXITCODE = 1; return }
     $profile = if ($args -contains '--release') { 'release' } else { 'debug' }
     $artifactDir = Join-Path $targetDir "$nativeTarget/$profile"
     [IO.Directory]::CreateDirectory($artifactDir) | Out-Null
-    [IO.File]::WriteAllText((Join-Path $artifactDir 'codebase-agent.exe'), $testState.Payload)
+    [IO.File]::WriteAllText((Join-Path $artifactDir "$binary.exe"), $testState.Payload)
     $global:LASTEXITCODE = 0
 }
 try {
@@ -42,36 +51,66 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../dev-install.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../installer-language.ps1') -Destination $scriptDir
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../generated') -Destination $scriptDir -Recurse
+    [IO.Directory]::CreateDirectory((Join-Path $moduleRoot 'licenses/dependencies')) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $moduleRoot 'docs')) | Out-Null
+    foreach ($notice in @('Cargo.toml', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'licenses/dependencies/test-license.txt', 'docs/SOURCES.md')) {
+        [IO.File]::WriteAllText((Join-Path $moduleRoot $notice), "fixture $notice")
+    }
     $installer = Join-Path $scriptDir 'dev-install.ps1'
     $env:CARGO_BUILD_TARGET = 'wasm32-unknown-unknown'
     Push-Location $testRoot
     try {
         & $installer -InstallRoot $installRoot -NoPathUpdate
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'first version') 'First installation failed.'
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'first version') 'Helper installation failed.'
+        Assert-True ([IO.File]::ReadAllText((Join-Path (Split-Path $helperDestination) 'licenses/dependencies/test-license.txt')) -eq 'fixture licenses/dependencies/test-license.txt') 'Nested license tree was not installed.'
+        Assert-True (Test-Path -LiteralPath (Join-Path (Split-Path $helperDestination) 'docs/SOURCES.md')) 'Source inventory was not installed.'
         Assert-True ((Get-Location).Path -eq $testRoot) 'Installer changed caller working directory.'
         $testState.Payload = 'second version'
         & $installer -InstallRoot $installRoot -NoPathUpdate
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Replacement failed.'
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'second version') 'Helper replacement failed.'
         $callsBefore = $testState.Calls
         & $installer -SkipBuild -InstallRoot $installRoot -NoPathUpdate
         Assert-True ($testState.Calls -eq $callsBefore) '-SkipBuild compiled unexpectedly.'
+        $helperArtifact = Join-Path $source 'target/dev-install/mxc/x86_64-pc-windows-msvc/debug/mxc-helper.exe'
+        [IO.File]::Move($helperArtifact, "$helperArtifact.saved")
+        try { Expect-Failure { & $installer -SkipBuild -InstallRoot $installRoot -NoPathUpdate } 'mxc-helper.exe' } finally { [IO.File]::Move("$helperArtifact.saved", $helperArtifact) }
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'second version') 'Missing helper artifact changed installed helper.'
+        $sourceNotice = Join-Path $moduleRoot 'NOTICE'
+        [IO.File]::Move($sourceNotice, "$sourceNotice.saved")
+        $callsBefore = $testState.Calls
+        try { Expect-Failure { & $installer -InstallRoot $installRoot -NoPathUpdate } 'NOTICE' } finally { [IO.File]::Move("$sourceNotice.saved", $sourceNotice) }
+        Assert-True ($testState.Calls -eq $callsBefore) 'Missing notices should fail before builds.'
+        Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Missing notices changed installed application.'
         Expect-Failure { & $installer -Release -SkipBuild -InstallRoot $installRoot -NoPathUpdate } 'No release artifact'
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Missing artifact changed installed file.'
         $testState.FailBuild = $true
         Expect-Failure { & $installer -InstallRoot $installRoot -NoPathUpdate } 'Build failed'
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Failed build installed a stale artifact.'
         $testState.FailBuild = $false
+        $testState.Payload = 'not installed'
+        $testState.FailHelperBuild = $true
+        Expect-Failure { & $installer -InstallRoot $installRoot -NoPathUpdate } 'Build failed'
+        Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Helper build failure replaced the application.'
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'second version') 'Helper build failure replaced the helper.'
+        $testState.FailHelperBuild = $false
+        # A distinct candidate proves rollback, rather than reinstallation of identical bytes.
+        [IO.File]::WriteAllText($helperArtifact, 'rollback candidate')
         $lock = [IO.File]::Open($destination, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         try { Expect-Failure { & $installer -SkipBuild -InstallRoot $installRoot -NoPathUpdate } 'Install failed' } finally { $lock.Dispose() }
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Locked target lost old file.'
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'second version') 'Locked application did not restore the previous helper.'
         Assert-True (@(Get-ChildItem -LiteralPath (Split-Path $destination) -Filter '.codebase-agent-*' -Force).Count -eq 0) 'Failed replacement left staging files.'
+        Assert-True (@(Get-ChildItem -LiteralPath (Split-Path (Split-Path $helperDestination)) -Filter '.mxc-*' -Force).Count -eq 0) 'Failed replacement left helper staging or backup files.'
         $testState.Payload = 'release version'
         & $installer -Release -InstallRoot $installRoot -NoPathUpdate
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'release version') 'Release installation failed.'
+        Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'release version') 'Release helper installation failed.'
         Assert-True ($env:Path -eq $originalPath) '-NoPathUpdate changed process PATH.'
         Assert-True ([Environment]::GetEnvironmentVariable('Path', 'User') -eq $persistentPath) '-NoPathUpdate changed persistent PATH.'
     } finally { Pop-Location }
-    Write-Host 'PASS: first/repeat/skip/release, failed build, missing artifact, locked target, staging cleanup, native target, cwd and PATH isolation.'
+    Write-Host 'PASS: application/helper first/repeat/skip/release, build failures, missing helper, license tree, rollback, staging cleanup, native target, cwd and PATH isolation.'
 } finally {
     $env:CARGO_BUILD_TARGET = $originalTarget
     $env:CODEBASE_AGENT_LANG = $originalLanguage

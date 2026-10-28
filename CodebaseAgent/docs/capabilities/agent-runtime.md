@@ -170,7 +170,13 @@ Agent 先把 TraceRecord 写入当前 Turn 的内存 Trace，再把同一记录�
 - tests: `tests/parallel_tool_scheduling.rs` — `cancellation_after_b_completion_preserves_b_and_does_not_start_c`, `cancellation_after_refill_closes_c_as_started_not_skipped`; `src/tools/mod.rs` — `dropping_a_receiver_does_not_release_worker_exclusivity`, `exclusive_cannot_bypass_unfinished_shared_work`
 - tests: `tests/turn_cancellation.rs` — `cancellation_does_not_wait_for_a_running_tool_or_accept_its_late_result`, `orphaned_workers_use_finite_capacity_and_a_new_call_fails_explicitly`, `cancelled_batch_recovers_without_replaying_or_marking_calls_unknown`, `committed_success_or_failure_survives_repeated_cancellation_and_observer_failure`, `cancellation_after_batch_commit_skips_every_tool_before_start`; `src/agent/mod.rs` — `cancellation_terminal_write_failure_stops_the_session_and_recovers_as_interrupted`
 
+Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 `ManagedToolJob` 复用执行域。正常结果在资源确认、线程退出和容量释放后交付；未确认结果可以提前交付一次，但不释放占位。managed panic 或显式 quarantine 保守保留占位；旧普通 Worker 的 panic 回收行为不变。应用退出调用 `request_shutdown` 关闭新准入并请求清理。默认 ToolRegistry 不注册模型执行工具。
+
+- implementation: `src/restricted_execution.rs` — `MxcExecutionAdapter`, `run_owned`; `src/tools/execution.rs` — `ToolResultPublisher`, `request_shutdown`
+- tests: `src/restricted_execution.rs` — `timeout_and_query_error_report_before_cleanup_without_releasing_capacity`; `src/tools/execution.rs` — `early_result_does_not_release_capacity_or_conflict_and_shutdown_reaches_owner`, `managed_panic_keeps_capacity_quarantined`, `explicit_quarantine_survives_normal_worker_return`
+- native integration: `tests/restricted_execution_mxc.rs` — `real_mxc_runs_through_agent_worker_and_commits_output`，真实 Agent/Worker 调用、exit 1、超时回收与唯一 Output。维护、部署及验证边界见[外置模块接入说明](../../../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
 ### AR-015: Model retry stays within one Step and one deadline
+
 
 显式配置 `ModelRetryPolicy` 时，Agent 对同一 `ModelRequest` 的可重试故障最多尝试指定次数，退避逐次加倍；策略必须与 `ModelRequestTiming` 同时存在。生产入口配置最多 3 次尝试和 1 秒起始退避。`RateLimited` 可重试；`Unavailable` 和 `DeadlineExceeded` 仅在 adapter 明确标记为临时故障时可重试；认证、请求拒绝及无效响应永不重试。一次 Step 只记录一次 `ModelRequested`，重试计划和开始仅产生包含尝试序号、稳定错误类别与等待时长的 Trace。总期限及等待阈值不随尝试重置；取消阻断退避和后续尝试。完整响应交给 Agent 后的提交失败不重发；工具 Call 和崩溃恢复不复用本策略。压缩请求使用同一配置值，但在独立请求边界内执行，见 `AR-013`。
 

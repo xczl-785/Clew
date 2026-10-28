@@ -10,7 +10,9 @@ use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
 mod execution;
 mod find_files;
-pub use execution::{ToolExecutionRuntime, ToolExecutionSnapshot};
+pub use execution::{
+    ManagedToolJob, ToolExecutionRuntime, ToolExecutionSnapshot, ToolResultPublisher,
+};
 
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
 const MAXIMUM_READ_LINES: usize = 200;
@@ -145,6 +147,17 @@ pub struct ToolCallContext<'a> {
 }
 
 pub trait ToolExecutor {
+    /// Optional resource-owning job. Publishing a result does not release the
+    /// runtime permit; return only after external resources are reclaimed.
+    fn prepare_managed(
+        &mut self,
+        _tool_name: &str,
+        _arguments: &str,
+        _context: Option<&ToolCallContext<'_>>,
+    ) -> Option<ManagedToolJob> {
+        None
+    }
+
     fn skills_session(&self) -> Option<crate::skills::SkillsSession> {
         None
     }

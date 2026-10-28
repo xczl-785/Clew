@@ -28,7 +28,7 @@ After the complete MXC checkout became available, its Git HEAD was verified and 
 
 ## Implementation inventory
 
-Implementation is in progress. This checkpoint does not claim that the complete `mxc-sandbox` execution chain, its policy tests, permission algorithms, glob resolver, or process utilities have been migrated.
+This inventory describes the delivered explicit-policy Windows slice. It does not claim that the complete `mxc-sandbox` execution chain, its policy tests, permission algorithms, glob resolver, or process utilities have been migrated.
 
 | Local file | Upstream material | Local changes |
 | --- | --- | --- |
@@ -42,6 +42,9 @@ Implementation is in progress. This checkpoint does not claim that the complete 
 | `src/bin/mxc-capabilities.rs` | New local diagnostic entry using the same fixed PSEC APIs referenced by Codex `mxc-sandbox/src/lib.rs` and `src/native.rs` | Explicit capability-only operation; can create/close an empty security environment; starts no workload and is not evidence of full policy enforcement |
 | `src/bin/mxc-fixture.rs`, `tests/execution.rs` | New local bounded fixture and integration tests | Controlled echo/write/exit/output/descendant and mock-helper roles; distinguish ordinary Job-wrapper observations from real native execution; test results belong in validation records, not this source inventory |
 | `src/lib.rs` | New local composition | Exports independent module APIs and Windows-specific execution components |
+| `src/bin/mxc-parent-fixture.rs`, `tests/parent_death.rs` | New local controlled lifecycle fixtures | Exact process-handle observations after mock/native host hard exit; no added production capability |
+| `tests/deployment.rs`, `scripts/verify-deployment.ps1` | New local deployment verification | Explicit test-only staged helper path, complete payload hash check and real workload smoke |
+| CodebaseAgent `src/restricted_execution.rs`, `src/tools/execution.rs` managed extension | New application-owned integration | Host-approved immutable request, one result independent of resource ownership, quarantine on unconfirmed startup/panic; ordinary model registry remains read-only |
 
 The helper and lifecycle code are intentionally adapted/new behavior, not a claim to have transplanted the complete Codex execution stack. In particular, the selected implementation does not copy Codex's generic process fallback, preserve-descendants behavior, or entire `utils/pty` crate. No Ratatui/WezTerm utility implementation is listed as copied source in this checkpoint.
 
@@ -63,6 +66,12 @@ Intentionally not migrated: symbolic paths (`:root`, temporary/project roots), d
 
 P4 fixture evidence for explicit paths must distinguish readonly read-success/write-denial, deny read/write failures, out-of-grant access, child-process inheritance, nested overrides and partial side effects. Basic write tests alone do not validate junctions/hardlinks, alternate path spellings, UNC shares, newly created path aliasing or protected metadata. Loopback observations do not prove non-loopback egress/ingress, DNS blocking or proxy-port isolation. These are coverage boundaries, not claims that those behaviors have failed.
 
-Every modified upstream-derived file must carry a prominent comment identifying the source path, revision, and local changes. The final delivery table will list each actual derived file and its changes. Newly written lifecycle or protocol code must be distinguished from mechanically migrated code; additional behavior must not be called byte-for-byte or behaviorally identical to upstream.
+Upstream-derived files carry prominent comments identifying the source path, revision, and local changes. The table above lists actual derived files and their changes. Newly written lifecycle or protocol code is distinguished from mechanically migrated code; additional behavior is not called byte-for-byte or behaviorally identical to upstream.
 
 The current dependency inventory is tied to this module's Cargo.lock SHA-256 and Windows-filtered resolved metadata in [licenses/dependency-inventory.json](../licenses/dependency-inventory.json), not to the full Codex workspace lock. It includes 94 dependency nodes and preserved license texts. Build artifacts and cached dependency trees are not automatically source vendoring or a redistributable package.
+
+## Consumer-resolved dependency source checkpoint
+
+CodebaseAgent integration has a separate lock and feature unification. Its Windows-filtered metadata closure rooted at this adapter contains 101 nodes including the adapter (100 dependencies), with 26 dependency package/version pairs differing from the standalone helper closure. The exact versions, resolved features, dependency edges, lock/metadata hashes and 170 preserved text hashes are recorded in [consumer-inventory.json](../licenses/consumer-inventory.json); the readable list is [consumer-DEPENDENCIES.md](../licenses/consumer-DEPENDENCIES.md). This does not replace the independent helper's 94-dependency inventory or claim to cover the entire application.
+
+Consumer originals were copied byte-for-byte from its selected local crate sources, including the adapter's Apache LICENSE and assembled NOTICE. MXC's fixed root MIT text was checked against the preserved source. For the same FlatBuffers and TraceLogging versions lacking packaged texts, existing official originals were reused after checking the consumer crate VCS commits; their earlier source URLs remain in the inventory. No text was synthesized and no new network lookup was needed. The copied material lives only in `licenses/consumer-dependencies/`; it is notice preservation, not source-code vendoring.

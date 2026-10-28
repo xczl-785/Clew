@@ -5,6 +5,46 @@ use crate::TurnCancellation;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
+/// A result may be published before cleanup, but returning certifies resource release.
+pub type ManagedToolJob = Box<dyn FnOnce(TurnCancellation, ToolResultPublisher) + Send + 'static>;
+
+pub struct ToolResultPublisher {
+    id: u64,
+    supervisor: std::sync::mpsc::Sender<WorkerEvent>,
+    published: bool,
+}
+
+impl ToolResultPublisher {
+    /// Publish only after the worker has returned and its permit is released.
+    pub fn complete(&mut self, result: ToolResult) -> bool {
+        if self.published {
+            return false;
+        }
+        self.published = true;
+        self.supervisor
+            .send(WorkerEvent::FinalResult(self.id, result))
+            .is_ok()
+    }
+
+    /// Preserve admission when ownership could not be recovered after startup.
+    pub fn quarantine(&mut self) -> bool {
+        self.supervisor
+            .send(WorkerEvent::Quarantine(self.id))
+            .is_ok()
+    }
+
+    /// At most one result enters the existing Call/Output path.
+    pub fn publish(&mut self, result: ToolResult) -> bool {
+        if self.published {
+            return false;
+        }
+        self.published = true;
+        self.supervisor
+            .send(WorkerEvent::Result(self.id, result))
+            .is_ok()
+    }
+}
+
 #[derive(Clone)]
 pub struct ToolExecutionRuntime {
     state: Arc<Mutex<ExecutionState>>,
@@ -75,6 +115,8 @@ struct ExecutionState {
     completed: u64,
     detached_results: u64,
     panicked: u64,
+    quarantined: usize,
+    shutting_down: bool,
 }
 
 /// Execution-domain diagnostics, independent of durable Turn outcomes.
@@ -86,6 +128,8 @@ pub struct ToolExecutionSnapshot {
     pub completed: u64,
     pub detached_results: u64,
     pub panicked: u64,
+    /// Managed workers that panicked without certifying resource reclamation.
+    pub quarantined: usize,
 }
 
 struct ExecutionPermit {
@@ -109,7 +153,10 @@ impl Drop for ExecutionPermit {
 struct SupervisedWorker {
     handle: std::thread::JoinHandle<ToolResult>,
     permit: ExecutionPermit,
-    output: oneshot::Sender<ToolResult>,
+    output: Option<oneshot::Sender<ToolResult>>,
+    managed: bool,
+    quarantine: bool,
+    final_result: Option<ToolResult>,
     dispatch: tracing::Dispatch,
     span: tracing::Span,
     started: std::time::Instant,
@@ -117,6 +164,9 @@ struct SupervisedWorker {
 
 enum WorkerEvent {
     Register(u64, SupervisedWorker),
+    Result(u64, ToolResult),
+    FinalResult(u64, ToolResult),
+    Quarantine(u64),
     Exited(u64),
 }
 
@@ -133,23 +183,62 @@ impl Drop for ExitNotification {
 
 fn supervise_workers(events: std::sync::mpsc::Receiver<WorkerEvent>) {
     let mut workers = std::collections::BTreeMap::new();
+    // Panic does not prove that external resources have stopped. Keep admission
+    // occupied for this execution domain; process shutdown remains the OS fallback.
+    let mut quarantined = Vec::new();
     while let Ok(event) = events.recv() {
         match event {
             WorkerEvent::Register(id, worker) => {
                 workers.insert(id, worker);
             }
+            WorkerEvent::Quarantine(id) => {
+                if let Some(worker) = workers.get_mut(&id) {
+                    worker.quarantine = true;
+                }
+            }
+            WorkerEvent::FinalResult(id, result) => {
+                if let Some(worker) = workers.get_mut(&id) {
+                    worker.final_result = Some(result);
+                }
+            }
+            WorkerEvent::Result(id, result) => {
+                if let Some(worker) = workers.get_mut(&id)
+                    && let Some(output) = worker.output.take()
+                    && output.send(result).is_err()
+                {
+                    worker
+                        .permit
+                        .state
+                        .lock()
+                        .expect("execution state lock poisoned")
+                        .detached_results += 1;
+                }
+            }
             WorkerEvent::Exited(id) => {
-                let worker = workers
+                let mut worker = workers
                     .remove(&id)
                     .expect("worker registered before execution");
                 let joined = worker.handle.join();
                 let panicked = joined.is_err();
-                let result = joined
-                    .unwrap_or_else(|_| failure("ToolWorkerPanicked", "tool worker panicked"));
+                let result = match joined {
+                    Ok(fallback) => worker.final_result.take().unwrap_or(fallback),
+                    Err(_) => failure("ToolWorkerPanicked", "tool worker panicked"),
+                };
                 let state = worker.permit.state.clone();
                 // Actual exit is confirmed before capacity or result delivery.
-                drop(worker.permit);
-                let detached = worker.output.send(result).is_err();
+                if worker.quarantine || (panicked && worker.managed) {
+                    state
+                        .lock()
+                        .expect("execution state lock poisoned")
+                        .quarantined += 1;
+                    quarantined.push(worker.permit);
+                } else {
+                    drop(worker.permit);
+                }
+                let detached = worker
+                    .output
+                    .take()
+                    .is_some_and(|output| output.send(result).is_err());
                 tracing::dispatcher::with_default(&worker.dispatch, || {
                     worker.span.in_scope(|| {
                         tracing::info!(
@@ -206,6 +295,20 @@ impl ToolExecutionRuntime {
             completed: state.completed,
             detached_results: state.detached_results,
             panicked: state.panicked,
+            quarantined: state.quarantined,
+        }
+    }
+
+    /// Request cleanup for the execution domain without inventing Turn history.
+    /// The caller may stop waiting; worker permits remain until actual exit.
+    pub fn request_shutdown(&self) {
+        let tokens: Vec<_> = {
+            let mut state = self.state.lock().expect("execution state lock poisoned");
+            state.shutting_down = true;
+            state.cancellations.values().cloned().collect()
+        };
+        for token in tokens {
+            token.cancel();
         }
     }
 
@@ -252,6 +355,12 @@ impl ToolExecutionRuntime {
     ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
         let id = {
             let mut state = self.state.lock().expect("execution state lock poisoned");
+            if state.shutting_down {
+                return Err(failure(
+                    "ToolExecutionShuttingDown",
+                    "execution domain is shutting down",
+                ));
+            }
             if state.running >= self.capacity {
                 let running = state.running;
                 drop(state);
@@ -293,9 +402,27 @@ impl ToolExecutionRuntime {
             concurrency,
             id,
         };
-        let job = match context {
-            Some(context) => executor.prepare_in_context(tool_name, arguments, context),
-            None => executor.prepare(tool_name, arguments),
+        let managed_job = executor.prepare_managed(tool_name, arguments, context.as_ref());
+        let managed = managed_job.is_some();
+        let job = match managed_job {
+            Some(job) => {
+                let publisher = ToolResultPublisher {
+                    id,
+                    supervisor: self.supervisor.clone(),
+                    published: false,
+                };
+                Box::new(move |token| {
+                    job(token, publisher);
+                    failure(
+                        "ManagedToolResultMissing",
+                        "managed worker returned without a result",
+                    )
+                }) as super::ToolJob
+            }
+            None => match context {
+                Some(context) => executor.prepare_in_context(tool_name, arguments, context),
+                None => executor.prepare(tool_name, arguments),
+            },
         };
         let (sender, receiver) = oneshot::channel();
         let (begin, ready) = std::sync::mpsc::channel();
@@ -332,7 +459,10 @@ impl ToolExecutionRuntime {
                 SupervisedWorker {
                     handle,
                     permit,
-                    output: sender,
+                    output: Some(sender),
+                    managed,
+                    quarantine: false,
+                    final_result: None,
                     dispatch,
                     span,
                     started,
@@ -343,5 +473,157 @@ impl ToolExecutionRuntime {
             .send(())
             .expect("registered worker waits for admission");
         Ok(receiver)
+    }
+}
+
+#[cfg(test)]
+mod managed_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    struct Managed(Option<ManagedToolJob>);
+    impl ToolExecutor for Managed {
+        fn prepare(&mut self, _: &str, _: &str) -> super::super::ToolJob {
+            panic!("managed job must use its resource-owning entry")
+        }
+        fn prepare_managed(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: Option<&super::super::ToolCallContext<'_>>,
+        ) -> Option<ManagedToolJob> {
+            self.0.take()
+        }
+    }
+
+    fn until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "supervisor deadline");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn early_result_does_not_release_capacity_or_conflict_and_shutdown_reaches_owner() {
+        let runtime = ToolExecutionRuntime::new(2);
+        let (release, wait) = std::sync::mpsc::channel();
+        let (cancelled, cancellation_seen) = std::sync::mpsc::channel();
+        let mut executor = Managed(Some(Box::new(move |token, mut output| {
+            assert!(output.publish(ToolResult::failure("TimedOutUnconfirmed")));
+            assert!(!output.publish(ToolResult::success("must not replace")));
+            while !token.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            cancelled.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        })));
+        let mut result = runtime
+            .start(
+                &mut executor,
+                "old",
+                "managed",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        let mut received = None;
+        until(|| {
+            received = result.try_recv().ok();
+            received.is_some()
+        });
+        assert_eq!(received.unwrap().content(), "TimedOutUnconfirmed");
+        assert_eq!(runtime.snapshot().running, 1);
+        assert!(runtime.has_running_thread("old"));
+        let mut other = Managed(None);
+        assert!(
+            runtime
+                .start(
+                    &mut other,
+                    "new",
+                    "next",
+                    "{}",
+                    ToolConcurrency::Shared,
+                    TurnCancellation::new()
+                )
+                .unwrap_err()
+                .content()
+                .contains("ToolExecutionConflict")
+        );
+        runtime.request_shutdown();
+        cancellation_seen
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(runtime.snapshot().running, 1);
+        release.send(()).unwrap();
+        until(|| runtime.snapshot().completed == 1);
+        assert_eq!(runtime.snapshot().running, 0);
+        assert_eq!(runtime.snapshot().quarantined, 0);
+        assert!(
+            runtime
+                .start(
+                    &mut other,
+                    "new",
+                    "next",
+                    "{}",
+                    ToolConcurrency::Shared,
+                    TurnCancellation::new()
+                )
+                .unwrap_err()
+                .content()
+                .contains("ToolExecutionShuttingDown")
+        );
+    }
+
+    #[test]
+    fn managed_panic_keeps_capacity_quarantined() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut executor = Managed(Some(Box::new(|_, mut result| {
+            result.complete(ToolResult::success("must not survive panic"));
+            panic!("fixture panic");
+        })));
+        let mut result = runtime
+            .start(
+                &mut executor,
+                "owner",
+                "managed",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        until(|| runtime.snapshot().quarantined == 1);
+        let mut received = None;
+        until(|| {
+            received = result.try_recv().ok();
+            received.is_some()
+        });
+        assert!(received.unwrap().content().contains("ToolWorkerPanicked"));
+        assert_eq!(runtime.snapshot().running, 1);
+        assert!(runtime.has_running_thread("owner"));
+    }
+
+    #[test]
+    fn explicit_quarantine_survives_normal_worker_return() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut executor = Managed(Some(Box::new(|_, mut result| {
+            result.quarantine();
+            result.publish(ToolResult::failure("startup resources unconfirmed"));
+        })));
+        let _result = runtime
+            .start(
+                &mut executor,
+                "owner",
+                "managed",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        until(|| runtime.snapshot().completed == 1);
+        assert_eq!(runtime.snapshot().running, 1);
+        assert_eq!(runtime.snapshot().quarantined, 1);
+        assert_eq!(runtime.snapshot().panicked, 0);
     }
 }

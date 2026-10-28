@@ -1,0 +1,574 @@
+//! Host-approved MXC execution through the existing managed Worker boundary.
+//! This adapter does not register a model tool or derive authorization from text.
+
+use crate::{ManagedToolJob, ToolResult, ToolResultPublisher, TurnCancellation};
+use restricted_execution_mxc::execution::{Execution, Snapshot, StopReason};
+use restricted_execution_mxc::protocol::{ExecutionFact, Rejection};
+pub use restricted_execution_mxc::request::{
+    Environment, ExecutionRequest, FileSystemPolicy, NetworkMode,
+};
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+// Even JSON escaping both streams remains below the existing 32 KiB tool bound.
+const STREAM_BYTES: usize = 2048;
+const POLL: Duration = Duration::from_millis(25);
+
+#[derive(Clone, Copy)]
+pub struct ExecutionOptions {
+    pub execution_timeout: Duration,
+    pub cleanup_grace: Duration,
+}
+
+impl Default for ExecutionOptions {
+    fn default() -> Self {
+        Self {
+            execution_timeout: Duration::from_secs(30),
+            cleanup_grace: Duration::from_secs(2),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct MxcExecutionAdapter {
+    helper: PathBuf,
+}
+
+impl MxcExecutionAdapter {
+    pub fn installed() -> io::Result<Self> {
+        let executable = std::env::current_exe()?;
+        let directory = executable
+            .parent()
+            .ok_or_else(|| io::Error::other("application directory unavailable"))?;
+        Self::from_helper(directory.join("mxc/0.1.0/mxc-helper.exe"))
+    }
+
+    /// Explicit host-owned helper path, including isolated integration fixtures.
+    /// Never searches PATH or the working directory for a replacement helper.
+    pub fn from_helper(helper: PathBuf) -> io::Result<Self> {
+        if !helper.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "helper path must be absolute",
+            ));
+        }
+        Ok(Self { helper })
+    }
+
+    /// The caller owns the authorization decision and immutable request snapshot.
+    /// Only a supervised Worker may invoke this job; ordinary ToolRegistry does
+    /// not expose it to the model.
+    pub fn job(&self, request: ExecutionRequest, options: ExecutionOptions) -> ManagedToolJob {
+        let helper = self.helper.clone();
+        Box::new(move |cancellation, mut publisher| {
+            if cancellation.is_cancelled() {
+                publisher.complete(failure("RestrictedExecutionSkipped", true));
+                return;
+            }
+            if options.execution_timeout.is_zero() || request.validate().is_err() {
+                publisher.complete(failure("RestrictedExecutionInvalidRequest", true));
+                return;
+            }
+            if serde_json::to_vec(&request).map_or(true, |bytes| {
+                bytes.len() > restricted_execution_mxc::execution::MAX_REQUEST_BYTES
+            }) {
+                publisher.complete(failure("RestrictedExecutionInvalidRequest", true));
+                return;
+            }
+            if !helper.is_file() {
+                publisher.complete(failure("RestrictedExecutionHelperUnavailable", true));
+                return;
+            }
+            let started = Instant::now();
+            match Execution::start(&helper, &request, STREAM_BYTES) {
+                Ok(mut execution) => run_owned(
+                    &mut execution,
+                    &cancellation,
+                    &mut publisher,
+                    options,
+                    started,
+                ),
+                Err(_) => {
+                    // Do not expose request/environment contents in OS errors.
+                    publish_start_unconfirmed(&mut publisher);
+                }
+            }
+        })
+    }
+}
+
+trait OwnedProcess {
+    fn observe(&mut self, budget: Duration) -> io::Result<Snapshot>;
+    fn stop(&mut self, timed_out: bool) -> io::Result<()>;
+}
+
+impl OwnedProcess for Execution {
+    fn observe(&mut self, budget: Duration) -> io::Result<Snapshot> {
+        Execution::observe(self, budget)
+    }
+    fn stop(&mut self, timed_out: bool) -> io::Result<()> {
+        if timed_out {
+            self.timeout()
+        } else {
+            self.cancel()
+        }
+    }
+}
+
+fn publish_start_unconfirmed(publisher: &mut ToolResultPublisher) {
+    publisher.publish(failure("RestrictedExecutionStartFailedUnconfirmed", false));
+    publisher.quarantine();
+}
+
+fn failure(code: &str, reclaimed: bool) -> ToolResult {
+    ToolResult::failure(
+        serde_json::json!({
+            "error": { "code": code }, "resources_reclaimed": reclaimed
+        })
+        .to_string(),
+    )
+}
+
+fn outcome(snapshot: &Snapshot) -> ToolResult {
+    let (fact, exit_code, started_observed) = match snapshot.fact {
+        ExecutionFact::RootExited(code) => ("root_exited", Some(code), true),
+        ExecutionFact::NotStarted(_) => ("not_started", None, false),
+        ExecutionFact::LaunchFailedUnconfirmed => ("launch_failed_unconfirmed", None, false),
+        ExecutionFact::Unknown { started_observed } => ("unknown", None, started_observed),
+    };
+    let rejection = match snapshot.fact {
+        ExecutionFact::NotStarted(Rejection::InvalidRequest) => Some("invalid_request"),
+        ExecutionFact::NotStarted(Rejection::BackendUnavailable) => Some("backend_unavailable"),
+        ExecutionFact::NotStarted(Rejection::UnsupportedPolicy) => Some("unsupported_policy"),
+        _ => None,
+    };
+    let reason = match snapshot.stop_reason {
+        Some(StopReason::Cancelled) => "cancelled",
+        Some(StopReason::TimedOut) => "timed_out",
+        Some(StopReason::Completed) => "completed",
+        Some(StopReason::HelperLost) => "helper_lost",
+        None => "none",
+    };
+    let content = serde_json::json!({
+        "fact": fact, "rejection": rejection, "exit_code": exit_code, "started_observed": started_observed,
+        "stop_reason": reason, "resources_reclaimed": snapshot.resources_reclaimed,
+        "stdout": String::from_utf8_lossy(&snapshot.stdout.bytes),
+        "stderr": String::from_utf8_lossy(&snapshot.stderr.bytes),
+        "stdout_truncated": snapshot.stdout.truncated,
+        "stderr_truncated": snapshot.stderr.truncated,
+        "stdout_read_failed": snapshot.stdout.read_failed,
+        "stderr_read_failed": snapshot.stderr.read_failed,
+    })
+    .to_string();
+    if snapshot.fact == ExecutionFact::RootExited(0)
+        && snapshot.stop_reason == Some(StopReason::Completed)
+        && snapshot.resources_reclaimed
+        && !snapshot.stdout.read_failed
+        && !snapshot.stderr.read_failed
+    {
+        ToolResult::success(content)
+    } else {
+        ToolResult::failure(content)
+    }
+}
+
+fn run_owned(
+    process: &mut impl OwnedProcess,
+    cancellation: &TurnCancellation,
+    publisher: &mut ToolResultPublisher,
+    options: ExecutionOptions,
+    started: Instant,
+) {
+    let mut stopping: Option<(Instant, bool)> = None;
+    let mut stop_delivered = false;
+    let mut reported = false;
+    loop {
+        if stopping.is_none() {
+            if cancellation.is_cancelled() {
+                stopping = Some((Instant::now(), false));
+            } else if started.elapsed() >= options.execution_timeout {
+                stopping = Some((Instant::now(), true));
+            }
+        }
+        if let Some((_, timed_out)) = stopping
+            && !stop_delivered
+        {
+            stop_delivered = process.stop(timed_out).is_ok();
+        }
+        match process.observe(POLL) {
+            Ok(snapshot) => {
+                if snapshot.resources_reclaimed {
+                    if !reported {
+                        publisher.complete(outcome(&snapshot));
+                    }
+                    return;
+                }
+                if stopping.is_none() && snapshot.stop_reason.is_some() {
+                    // The backend is already stopping after completion/loss.
+                    stopping = Some((Instant::now(), false));
+                }
+                if !reported
+                    && stopping.is_some_and(|(at, _)| at.elapsed() >= options.cleanup_grace)
+                {
+                    publisher.publish(outcome(&snapshot));
+                    reported = true;
+                }
+            }
+            Err(_) => {
+                if !reported {
+                    publisher.publish(failure("RestrictedExecutionObservationUnconfirmed", false));
+                    reported = true;
+                }
+                stopping.get_or_insert((Instant::now(), false));
+                stop_delivered = false;
+                // Retain the owner and its execution permit; an observation
+                // error must not unwind and falsely release actual capacity.
+                std::thread::sleep(POLL);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
+        SessionIdentity, ToolCallContext, ToolCallIntent, ToolConcurrency, ToolExecutionRuntime,
+        ToolExecutor, ToolJob,
+    };
+    use restricted_execution_mxc::execution::CapturedOutput;
+    use std::collections::VecDeque;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct ModelFixture(VecDeque<ModelResponse>);
+    impl Model for ModelFixture {
+        async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Ok(self.0.pop_front().unwrap())
+        }
+    }
+    fn model() -> ModelFixture {
+        ModelFixture(VecDeque::from([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("native"),
+                "fixture",
+                "{}",
+            )),
+            ModelResponse::final_text("done"),
+        ]))
+    }
+    struct Executor(Option<ManagedToolJob>);
+    impl ToolExecutor for Executor {
+        fn concurrency(&self, _: &str) -> ToolConcurrency {
+            ToolConcurrency::Exclusive
+        }
+        fn prepare_managed(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: Option<&ToolCallContext<'_>>,
+        ) -> Option<ManagedToolJob> {
+            self.0.take()
+        }
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            panic!("managed path required")
+        }
+    }
+    struct FakeProcess {
+        release: Arc<AtomicBool>,
+        observed: Arc<AtomicBool>,
+        error_once: bool,
+        stop: Option<StopReason>,
+    }
+    impl OwnedProcess for FakeProcess {
+        fn stop(&mut self, timed_out: bool) -> io::Result<()> {
+            self.stop = Some(if timed_out {
+                StopReason::TimedOut
+            } else {
+                StopReason::Cancelled
+            });
+            Ok(())
+        }
+        fn observe(&mut self, budget: Duration) -> io::Result<Snapshot> {
+            self.observed.store(true, Ordering::SeqCst);
+            if std::mem::take(&mut self.error_once) {
+                return Err(io::Error::other("injected query failure"));
+            }
+            std::thread::sleep(budget);
+            Ok(Snapshot {
+                fact: ExecutionFact::Unknown {
+                    started_observed: true,
+                },
+                stop_reason: self.stop,
+                resources_reclaimed: self.release.load(Ordering::SeqCst),
+                stdout: CapturedOutput::default(),
+                stderr: CapturedOutput::default(),
+            })
+        }
+    }
+    struct ReleaseOnDrop(Arc<AtomicBool>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn capability_rejection_preserves_reason_without_business_exit() {
+        for (reason, expected) in [
+            (Rejection::BackendUnavailable, "backend_unavailable"),
+            (Rejection::UnsupportedPolicy, "unsupported_policy"),
+        ] {
+            let result = outcome(&Snapshot {
+                fact: ExecutionFact::NotStarted(reason),
+                stop_reason: Some(StopReason::Completed),
+                resources_reclaimed: true,
+                stdout: CapturedOutput::default(),
+                stderr: CapturedOutput::default(),
+            });
+            assert!(result.is_error());
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(value["fact"], "not_started");
+            assert_eq!(value["rejection"], expected);
+            assert_eq!(value["started_observed"], false);
+            assert!(value["exit_code"].is_null());
+            assert_eq!(value["resources_reclaimed"], true);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn missing_helper_is_confirmed_not_started_without_quarantine() {
+        let executable = std::env::current_exe().unwrap();
+        // A child path under an existing file cannot name a helper. No process
+        // or fixture file is created, even if another test runs concurrently.
+        let helper = executable.join("missing-mxc-helper.exe");
+        assert!(!helper.is_file());
+        let request = ExecutionRequest {
+            argv: vec![executable.to_str().unwrap().to_owned()],
+            cwd: executable.parent().unwrap().to_str().unwrap().to_owned(),
+            environment: Environment::ProfileDefault,
+            filesystem: FileSystemPolicy::default(),
+            network: NetworkMode::Deny,
+        };
+        request.validate().unwrap();
+        let job = MxcExecutionAdapter::from_helper(helper)
+            .unwrap()
+            .job(request, ExecutionOptions::default());
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut agent = Agent::with_tool_executor(
+            model(),
+            Executor(Some(job)),
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("missing", "helper").unwrap(),
+        )
+        .with_tool_execution_runtime(runtime.clone());
+        tokio::time::timeout(Duration::from_secs(2), agent.run_turn("fixture"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(runtime.snapshot().running, 0);
+        assert_eq!(runtime.snapshot().quarantined, 0);
+        let (_, _, history) = agent.into_parts();
+        let outputs: Vec<_> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                crate::HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].is_error());
+        let value: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+        assert_eq!(
+            value["error"]["code"],
+            "RestrictedExecutionHelperUnavailable"
+        );
+        assert_eq!(value["resources_reclaimed"], true);
+        assert!(value.get("exit_code").is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn uncertain_start_reports_once_and_quarantines_admission() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let job: ManagedToolJob =
+            Box::new(|_, mut publisher| publish_start_unconfirmed(&mut publisher));
+        let mut agent = Agent::with_tool_executor(
+            model(),
+            Executor(Some(job)),
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("start", "uncertain").unwrap(),
+        )
+        .with_tool_execution_runtime(runtime.clone());
+        tokio::time::timeout(Duration::from_secs(2), agent.run_turn("fixture"))
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while runtime.snapshot().quarantined != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(runtime.snapshot().running, 1);
+        let (_, _, history) = agent.into_parts();
+        let outputs: Vec<_> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                crate::HistoryEntry::FunctionCallOutput(output) => Some(output.content()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].contains("StartFailedUnconfirmed"));
+        assert!(outputs[0].contains("\"resources_reclaimed\":false"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn timeout_and_query_error_report_before_cleanup_without_releasing_capacity() {
+        for error_once in [false, true] {
+            let release = Arc::new(AtomicBool::new(false));
+            let guard = ReleaseOnDrop(release.clone());
+            let observed = Arc::new(AtomicBool::new(false));
+            let mut process = FakeProcess {
+                release,
+                observed,
+                error_once,
+                stop: None,
+            };
+            let job: ManagedToolJob = Box::new(move |token, mut publisher| {
+                run_owned(
+                    &mut process,
+                    &token,
+                    &mut publisher,
+                    ExecutionOptions {
+                        execution_timeout: Duration::from_millis(10),
+                        cleanup_grace: Duration::ZERO,
+                    },
+                    Instant::now(),
+                );
+            });
+            let runtime = ToolExecutionRuntime::new(2);
+            let mut agent = Agent::with_tool_executor(
+                model(),
+                Executor(Some(job)),
+                AgentLimits::new(1, 1_000_000).unwrap(),
+                SessionIdentity::new("held", "held").unwrap(),
+            )
+            .with_tool_execution_runtime(runtime.clone());
+            tokio::time::timeout(Duration::from_secs(2), agent.run_turn("fixture"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                runtime.snapshot().running,
+                1,
+                "early result must retain execution permit"
+            );
+            let (_, _, history) = agent.into_parts();
+            let output = history
+                .entries()
+                .iter()
+                .find_map(|entry| match entry {
+                    crate::HistoryEntry::FunctionCallOutput(output) => Some(output.content()),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(output.contains("\"resources_reclaimed\":false"));
+            if error_once {
+                assert!(output.contains("ObservationUnconfirmed"));
+            } else {
+                assert!(output.contains("timed_out"));
+            }
+
+            let mut conflicting = Agent::with_tool_executor(
+                model(),
+                Executor(None),
+                AgentLimits::new(1, 1_000_000).unwrap(),
+                SessionIdentity::new("next", "next").unwrap(),
+            )
+            .with_tool_execution_runtime(runtime.clone());
+            conflicting.run_turn("conflict").await.unwrap();
+            let (_, _, history) = conflicting.into_parts();
+            assert!(history.entries().iter().any(|entry| matches!(entry,
+                crate::HistoryEntry::FunctionCallOutput(output) if output.content().contains("ToolExecutionConflict"))));
+            drop(guard);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while runtime.snapshot().running != 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_turn_preserves_unconfirmed_history_while_owned_process_cleans_up() {
+        let release = Arc::new(AtomicBool::new(false));
+        let guard = ReleaseOnDrop(release.clone());
+        let observed = Arc::new(AtomicBool::new(false));
+        let mut process = FakeProcess {
+            release,
+            observed: observed.clone(),
+            error_once: false,
+            stop: None,
+        };
+        let job: ManagedToolJob = Box::new(move |token, mut publisher| {
+            run_owned(
+                &mut process,
+                &token,
+                &mut publisher,
+                ExecutionOptions::default(),
+                Instant::now(),
+            );
+        });
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut agent = Agent::with_tool_executor(
+            model(),
+            Executor(Some(job)),
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("cancel", "cancel").unwrap(),
+        )
+        .with_tool_execution_runtime(runtime.clone());
+        let token = TurnCancellation::new();
+        let signal = token.clone();
+        let task = tokio::spawn(async move {
+            let result = agent.run_turn_with_cancellation("fixture", &signal).await;
+            (result, agent)
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !observed.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        token.cancel();
+        let (result, agent) = tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, Err(crate::TurnError::Cancelled));
+        assert_eq!(runtime.snapshot().running, 1);
+        let (_, _, history) = agent.into_parts();
+        let before = format!("{:?}", history.entries());
+        assert!(before.contains("CallAbortedResultUnconfirmed"));
+        drop(guard);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while runtime.snapshot().running != 0 || runtime.snapshot().detached_results != 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(format!("{:?}", history.entries()), before);
+        assert_eq!(runtime.snapshot().detached_results, 1);
+    }
+}

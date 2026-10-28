@@ -1,6 +1,6 @@
 # RestrictedExecutionMxc
 
-独立提取 Codex Windows 原生 MXC 执行链的 Rust 模块及自有 helper。固定后端提交 `6cd3d58f05d3447e67109cfb75e042803b843ca4`，不依赖 Codex 安装、源码路径或 workspace。CodebaseAgent 暂不接入；当前进度及未通过门槛只看 [STATUS](docs/STATUS.md)。
+独立提取 Codex Windows 原生 MXC 执行链的 Rust 模块及自有 helper。固定后端提交 `6cd3d58f05d3447e67109cfb75e042803b843ca4`，不依赖 Codex 安装、源码路径或 workspace。CodebaseAgent 通过应用侧薄适配消费本模块；当前交付进度只看 [STATUS](docs/STATUS.md)。
 
 文件策略沿用 Codex/MXC 对显式策略条目的别名冲突收紧规则，不承诺发现并拒绝同一文件的所有名字。此前额外验收门槛已撤回；历史实测见[调查](docs/hardlink-investigation.md)。当前仍在策略验证与交付收尾阶段。
 
@@ -16,7 +16,7 @@
 
 调用方提供明确策略，`Execution` 持有 helper、外层 Job 和输出管道；helper 持有受限业务进程。业务退出与资源回收是不同事实，取消请求不等于终止确认。不自动重试、不退回普通执行、不允许宿主 ACL 修改回退。
 
-当前输入使用明确的绝对路径列表，以及 `Deny`、`Allow`、`HostLoopback` 网络模式。`HostLoopback` 表示完整 IPv4/IPv6 宿主 loopback 客户端和服务端能力，并非只允许某个代理端口。暂不支持 glob、卷根授权、符号路径或自动添加平台目录。`ProfileDefault` 使用后端用户 profile 环境；空的 `Explicit` 环境明确拒绝，`SystemDrive` 与 `LOCALAPPDATA` 保留宿主值。
+当前输入使用明确的绝对路径列表，以及 `Deny`、`Allow`、`HostLoopback` 网络模式。`HostLoopback` 是 MXC 的宿主通信能力，实测包括 IPv4/IPv6 loopback 与本机网卡地址；并非只允许 127/8、::1 或某个代理端口。普通出入站策略与宿主通信由后端分别处理，外部网络与入站全场景未逐项验证。暂不支持 glob、卷根授权、符号路径或自动添加平台目录。`ProfileDefault` 使用后端用户 profile 环境；空的 `Explicit` 环境明确拒绝，`SystemDrive` 与 `LOCALAPPDATA` 保留宿主值。
 
 API 存在某项策略或生命周期方法，不代表其真实限制已经验收。PTY、后台服务保活、其他平台和完整权限产品未承诺。固定 MXC 来源仍含 preview 与安全边界限制说明，参见 [来源调查](docs/source-dependencies.md)；不得把有限夹具结果扩大为通用安全保证。
 
@@ -46,6 +46,8 @@ API 存在某项策略或生命周期方法，不代表其真实限制已经验�
 ```
 
 这会额外串行运行 `tests/execution.rs` 和 `tests/parent_death.rs` 的 `--ignored` 夹具，其中既有外层 Job 的可控进程验证，也有真实 PSEC workload。后端不可用是门槛失败，不是测试通过或自动 skip。测试只允许操作本工程定义的临时夹具和受控端点。
+
+宿主网卡地址场景须先将 `MXC_TEST_NONLOOPBACK_ADDRESS` 设置为本机已有的非 loopback IPv4 地址；夹具只在该地址创建临时监听器，不连接外部站点。缺少地址会明确失败，不记为覆盖通过；测试后恢复该环境变量。
 
 `mxc-capabilities.exe` 会加载系统 API，并尝试创建/关闭空 PSEC；它不是纯版本查询，也不代表完整策略有效。已有调查观察到工具沙箱内 `psec_create_close=false`、经授权宿主环境为 `true`，因此应记录实际执行上下文。不能仅依据 Windows build 判断可用，或把一个上下文的结果推广到另一个上下文。
 
@@ -82,5 +84,7 @@ SHA256SUMS.txt        已复制文件的 SHA-256 清单
 Rust 消费方从源码 crate 构建，显式向 `Execution::start` 提供 helper 绝对路径；无需部署不稳定的 `.rlib` 编译产物。`mxc-fixture` 是测试程序，不进入 `bin/` 交付目录。staging 不证明二进制与当前源码一致，交付前须先构建并验证相同版本；它也不代表 P3/P4 或整体实践验收通过。release 构建可配合 `stage.ps1 -Profile release`。
 
 源码包独立构建仍需 Cargo 依赖缓存或网络，它不是全依赖离线 vendor 包。开发文档的工作区链接用于追溯，不构成运行依赖。
+
+交付包运行验证使用 `.\scripts\verify-deployment.ps1 -StageRoot local/stage-final -Offline`：先核对完整 SHA256 清单，再明确启动包内 helper，验证参数、非零退出、双路输出与资源回收。测试专用 helper 路径覆盖不会进入生产运行逻辑。
 
 更多证据：[渐进式计划](docs/IMPLEMENTATION_PLAN.md)、[helper 所有权设计](docs/helper-ownership-design.md)、[来源与修改记录](docs/SOURCES.md)、[第三方许可](THIRD_PARTY_NOTICES.md)。

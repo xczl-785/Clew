@@ -23,6 +23,8 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
+Windows 构建安装同时部署外置 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；需要工作区兄弟目录 `RestrictedExecutionMxc`。当前通过内部工具夹具验证执行接入，默认模型工具仍只读。维护与复验入口见[模块接入说明](../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+
 ## 目录职责
 
 ```text
