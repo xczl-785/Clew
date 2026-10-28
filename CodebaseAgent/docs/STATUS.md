@@ -6,19 +6,14 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `TUI cleanup: accepted` |
-| Active | 顶部行移除、项目/模型/容量集中到输入区，终端标题跟随项目和会话；实现与安装完成 |
-| Recommended action | 用户已认可本轮结果并要求提交推送；等待下一项明确安排，不自动扩展 |
-| Truth sources | [退役方案](architecture/observation-retirement.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)、[交互架构](architecture/interaction.md) |
-| Open decision | 当前目标与顺序已对齐，无需重谈信息归宿；本轮另已确认Tab替代F7排队及本地命令分发；不启动其他延期项 |
+| State | `0009: execution module in external development` |
+| Active | MXC 模块在独立工程 RestrictedExecutionMxc 外置开发中；本工程尚未接入 |
+| Recommended action | 本工程保持现有只读行为；模块工作见[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md) |
+| Open decision | 模块验证后再安排实际接入；不据外置开发状态开放 Shell、写入或完整权限功能 |
 
 ## Active
 
-2026-10-27用户认可最终界面并明确要求提交推送。本轮包含公共输入反馈收敛、F2/F3整链退役、前景Esc关闭、F4/F8/F7清理、Tab运行中排队、本地命令优先分发，以及顶部行移除、输入区状态集中和终端会话标题。PgUp/PgDn与Ctrl+Home/End保留；没有启动其他延期项。
-
-最终串行离线回归982通过、0失败、17项既有忽略，格式与差异检查通过，宽窄布局图已核对，开发构建和默认安装完成。实现和验证细节见[反馈与观察退役交付](archive/2026-10-27-tui-cleanup-delivery.md)、[快捷键与命令交付](archive/2026-10-27-shortcuts-commands-delivery.md)、[输入区状态与终端标题交付](archive/2026-10-27-composer-status-title.md)。历史记录中的待体验/未提交状态描述各自交付时点，当前接受状态以本文为准。
-
-此前Skills实践关闭、实现推送与验收边界仍见[收口记录](archive/2026-10-27-skills-practice-closure.md)。等待用户下一项安排。
+2026-10-28 用户要求模块暂时独立开发，任务书、后端评估与调查记录迁入 [RestrictedExecutionMxc](../../RestrictedExecutionMxc/README.md)。本工程不维护模块内部进度，不修改现有行为契约或声明新增能力。
 
 ## Deferred
 
@@ -167,6 +162,16 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### 2026-10-27 TUI 收口
+
+2026-10-27用户认可最终界面并明确要求提交推送。本轮包含公共输入反馈收敛、F2/F3整链退役、前景Esc关闭、F4/F8/F7清理、Tab运行中排队、本地命令优先分发，以及顶部行移除、输入区状态集中和终端会话标题。PgUp/PgDn与Ctrl+Home/End保留；没有启动其他延期项。
+
+最终串行离线回归982通过、0失败、17项既有忽略，格式与差异检查通过，宽窄布局图已核对，开发构建和默认安装完成。实现和验证细节见[反馈与观察退役交付](archive/2026-10-27-tui-cleanup-delivery.md)、[快捷键与命令交付](archive/2026-10-27-shortcuts-commands-delivery.md)、[输入区状态与终端标题交付](archive/2026-10-27-composer-status-title.md)。历史记录中的待体验/未提交状态描述各自交付时点，当前接受状态以本文为准。
+
+此前Skills实践关闭、实现推送与验收边界仍见[收口记录](archive/2026-10-27-skills-practice-closure.md)。
+
+### 已结束专题
 
 | 范围 | 结论与来源 |
 | --- | --- |
