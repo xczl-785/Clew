@@ -1,0 +1,387 @@
+#![cfg(windows)]
+
+use codebase_agent::permissions::PermissionSettings;
+use codebase_agent::restricted_execution::MxcExecutionAdapter;
+use codebase_agent::{
+    Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, RepositoryBinding,
+    SessionIdentity, ToolCallIntent, ToolConcurrency, ToolExecutor, ToolRegistry,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+mod support;
+use support::ScriptedModel;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "cba-command-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(std::fs::canonicalize(path).unwrap())
+    }
+
+    fn registry(&self) -> ToolRegistry {
+        let permissions = PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&self.0, &[])
+        .unwrap();
+        ToolRegistry::new(RepositoryBinding::new(&self.0).unwrap())
+            .with_command_execution(
+                permissions,
+                MxcExecutionAdapter::from_helper(self.0.join("missing-helper.exe")).unwrap(),
+            )
+            .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn command_requires_host_injection_and_managed_runtime() {
+    let fixture = Fixture::new();
+    let mut readonly = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap());
+    assert!(
+        !readonly
+            .specifications()
+            .iter()
+            .any(|spec| spec.name() == "run_command")
+    );
+    assert!(
+        readonly
+            .prepare_managed("run_command", r#"{"command":"exit 0"}"#, None)
+            .is_none()
+    );
+    let mut commands = fixture.registry();
+    let spec = commands
+        .specifications()
+        .into_iter()
+        .find(|spec| spec.name() == "run_command")
+        .unwrap();
+    assert_eq!(spec.concurrency(), ToolConcurrency::Exclusive);
+    assert_eq!(spec.parameters()["additionalProperties"], false);
+    assert_eq!(
+        spec.parameters()["properties"].as_object().unwrap().len(),
+        3
+    );
+    let result = commands.execute("run_command", r#"{"command":"exit 0"}"#);
+    assert!(result.is_error());
+    assert!(result.content().contains("ManagedExecutionRequired"));
+}
+
+#[tokio::test]
+async fn invalid_parameters_and_missing_helper_return_one_output_without_fallback() {
+    let fixture = Fixture::new();
+    let marker = fixture.0.join("must-not-be-created.txt");
+    let command = format!(
+        "Set-Content -LiteralPath '{}' -Value forbidden",
+        marker.display()
+    );
+    let cases = [
+        (
+            serde_json::json!({"command":command,"timeout":121}),
+            "InvalidArguments",
+        ),
+        (
+            serde_json::json!({"command":command,"sandbox":false}),
+            "InvalidArguments",
+        ),
+        (
+            serde_json::json!({"command":command,"cwd":"missing"}),
+            "InvalidCommandCwd",
+        ),
+        (
+            serde_json::json!({"command":command}),
+            "RestrictedExecutionHelperUnavailable",
+        ),
+    ];
+    for (arguments, error) in cases {
+        let model = ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("command-call"),
+                "run_command",
+                arguments.to_string(),
+            )),
+            ModelResponse::final_text("failure observed"),
+        ]);
+        let mut agent = Agent::with_tool_executor(
+            model,
+            fixture.registry(),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("command-thread", "command-session").unwrap(),
+        );
+        agent.run_turn("run the command").await.unwrap();
+        let (model, _, history) = agent.into_parts();
+        let outputs = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(outputs.len(), 1);
+        assert!(outputs[0].is_error());
+        assert!(
+            outputs[0].content().contains(error),
+            "{}",
+            outputs[0].content()
+        );
+        assert_eq!(model.received_requests().len(), 2);
+        assert!(
+            model.received_requests()[0]
+                .instructions()
+                .contains("host-owned permission snapshot")
+        );
+        assert!(
+            !model.received_requests()[0]
+                .instructions()
+                .contains("只读代码库理解")
+        );
+        assert!(!marker.exists());
+    }
+}
+
+fn ps_literal(path: &std::path::Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "''"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
+async fn native_cancel_keeps_one_history_result_and_reclaims_execution() {
+    use codebase_agent::{ToolExecutionRuntime, TurnCancellation, TurnError};
+    use std::time::Duration;
+    let fixture = Fixture::new();
+    let marker = fixture.0.join("started.txt");
+    let permissions = PermissionSettings {
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&fixture.0, &[])
+    .unwrap();
+    let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+    let tools = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap())
+        .with_command_execution(
+            permissions,
+            MxcExecutionAdapter::from_helper(helper).unwrap(),
+        )
+        .unwrap();
+    let script = format!(
+        "[IO.File]::WriteAllText({}, 'started'); Start-Sleep -Seconds 20",
+        ps_literal(&marker)
+    );
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("cancel"),
+            "run_command",
+            serde_json::json!({"command":script}).to_string(),
+        )),
+        ModelResponse::final_text("must not sample after cancellation"),
+    ]);
+    let runtime = ToolExecutionRuntime::new(1);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("cancel", "cancel-session").unwrap(),
+    )
+    .with_tool_execution_runtime(runtime.clone());
+    let cancellation = TurnCancellation::new();
+    let signal = cancellation.clone();
+    let task = tokio::spawn(async move {
+        let result = agent
+            .run_turn_with_cancellation("cancel command", &signal)
+            .await;
+        (result, agent)
+    });
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("native command must start");
+    cancellation.cancel();
+    let (result, agent) = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, Err(TurnError::Cancelled));
+    let (model, _, history) = agent.into_parts();
+    assert_eq!(model.received_requests().len(), 1);
+    let outputs = history
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some(output),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outputs.len(), 1);
+    assert!(
+        outputs[0]
+            .content()
+            .contains("CallAbortedResultUnconfirmed")
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while runtime.snapshot().running != 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("native execution must be reclaimed");
+    assert_eq!(runtime.snapshot().quarantined, 0);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "started");
+}
+
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
+async fn native_command_loop_enforces_paths_and_preserves_partial_effects() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("workspace");
+    let external = fixture.0.join("external");
+    let protected = workspace.join("protected");
+    let denied = workspace.join("blocked.txt");
+    for directory in [&workspace, &external, &protected, &workspace.join(".git")] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    std::fs::write(external.join("readme.txt"), "outside-readable").unwrap();
+    std::fs::write(&denied, "must-not-read").unwrap();
+    let permissions = PermissionSettings {
+        include_temp: false,
+        denied: vec![denied.clone()],
+        readonly: vec![protected.clone()],
+        ..Default::default()
+    }
+    .resolve(&workspace, &[])
+    .unwrap();
+    let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+    let tools = ToolRegistry::new(RepositoryBinding::new(&workspace).unwrap())
+        .with_command_execution(
+            permissions,
+            MxcExecutionAdapter::from_helper(helper).unwrap(),
+        )
+        .unwrap();
+    let script = format!(
+        "$ErrorActionPreference='Stop'; [IO.File]::WriteAllText('report.txt', 'hello 中文'); Write-Output ([IO.File]::ReadAllText({read})); \
+         try {{ [IO.File]::WriteAllText({outside}, 'bad'); exit 81 }} catch {{ Write-Output 'outside-write-denied' }}; \
+         try {{ [IO.File]::ReadAllText({denied}); exit 82 }} catch {{ Write-Output 'read-denied' }}; \
+         try {{ [IO.File]::WriteAllText({protected}, 'bad'); exit 83 }} catch {{ Write-Output 'protected-write-denied' }}; \
+         try {{ [IO.File]::WriteAllText({git}, 'bad'); exit 84 }} catch {{ Write-Output 'git-write-denied' }}; exit 7",
+        read = ps_literal(&external.join("readme.txt")),
+        outside = ps_literal(&external.join("bad.txt")),
+        denied = ps_literal(&denied),
+        protected = ps_literal(&protected.join("bad.txt")),
+        git = ps_literal(&workspace.join(".git/bad.txt")),
+    );
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("native"),
+            "run_command",
+            serde_json::json!({"command":script}).to_string(),
+        )),
+        ModelResponse::final_text("observed partial completion"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("native", "native-session").unwrap(),
+    );
+    agent.run_turn("exercise permissions").await.unwrap();
+    let (model, _, history) = agent.into_parts();
+    let outputs = history
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some(output),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outputs.len(), 1);
+    let output: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+    assert_eq!(output["exit_code"], 7, "{output}");
+    assert_eq!(output["resources_reclaimed"], true, "{output}");
+    assert!(outputs[0].is_error());
+    assert!(
+        output["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("outside-readable"),
+        "{output}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("report.txt")).unwrap(),
+        "hello 中文"
+    );
+    assert!(!external.join("bad.txt").exists());
+    assert!(!protected.join("bad.txt").exists());
+    assert!(!workspace.join(".git/bad.txt").exists());
+    assert_eq!(model.received_requests().len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
+async fn native_output_truncation_and_timeout_are_returned_as_facts() {
+    let fixture = Fixture::new();
+    for (script, timeout, expected) in [
+        ("Write-Output ('x' * 10000); exit 0", 30, "stdout_truncated"),
+        ("Start-Sleep -Seconds 20", 1, "timed_out"),
+    ] {
+        let permissions = PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&fixture.0, &[])
+        .unwrap();
+        let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+        let tools = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap())
+            .with_command_execution(
+                permissions,
+                MxcExecutionAdapter::from_helper(helper).unwrap(),
+            )
+            .unwrap();
+        let model = ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("native"),
+                "run_command",
+                serde_json::json!({"command":script,"timeout":timeout}).to_string(),
+            )),
+            ModelResponse::final_text("result observed"),
+        ]);
+        let mut agent = Agent::with_tool_executor(
+            model,
+            tools,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("native", "native-session").unwrap(),
+        );
+        agent.run_turn("run bounded command").await.unwrap();
+        let (_, _, history) = agent.into_parts();
+        let outputs = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(outputs.len(), 1);
+        let output: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+        if expected == "stdout_truncated" {
+            assert_eq!(output["stdout_truncated"], true, "{output}");
+            assert_eq!(output["exit_code"], 0, "{output}");
+        } else {
+            assert_eq!(output["stop_reason"], "timed_out", "{output}");
+        }
+    }
+}

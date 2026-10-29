@@ -18,7 +18,7 @@
 
 ## Constraints
 
-- 第一版是只读 Agent，不执行 Shell，不修改目标仓库。
+- 第一版的仓库工具保持只读；后续 0009 实践通过[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)扩展宿主权限内的受限命令与工作区写入，不允许裸跑。
 - 关键控制面手写，基础设施库可以复用。
 - 确定性 Model 测试替身和 fixture 测试先于真实模型；测试替身不进入产品库 API 或 CLI Provider 能力。
 - 默认使用 Rust，但目标代码库和工具契约保持语言无关。

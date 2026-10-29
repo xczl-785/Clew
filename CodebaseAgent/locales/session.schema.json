@@ -1,4 +1,9 @@
 {
+  "session-command-permissions": {
+    "args": { "write": "number", "readonly": "number", "deny": "number", "network": "text" },
+    "context": "Host command permission snapshot, shown locally when opening a session; not conversation history",
+    "max_columns": null
+  },
   "session-delete-running": {
     "args": {},
     "context": "Conversation picker: delete-running",

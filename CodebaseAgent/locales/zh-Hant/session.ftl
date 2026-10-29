@@ -1,3 +1,4 @@
+session-command-permissions = 受限命令：工作區可寫；{ $write } 個可寫根、{ $readonly } 個唯讀例外、{ $deny } 個禁止路徑；網路：{ $network }。儲存庫檔案工具仍維持原有範圍和過濾規則。本階段不提供審批或提權。
 session-delete-running = 此對話仍在執行，結束後才能刪除
 
 session-unrecoverable = 此對話無法還原，仍可刪除

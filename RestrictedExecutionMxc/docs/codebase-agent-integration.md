@@ -1,6 +1,6 @@
 # CodebaseAgent 消费接入
 
-本文件拥有本轮接入方案及验证入口；模块底层来源和策略见 SOURCES/README，应用自身行为仍由 CodebaseAgent 契约维护。范围是内部受控工具夹具，不开放模型 Shell、仓库写工具、审批界面或完整 0009 产品能力。
+本文件拥有最初内部受控工具夹具的接入方案及验证入口；模块底层来源和策略见 SOURCES/README。后续 0009 已在 CBA 扩展正常模型 `run_command` 入口，当前产品行为归 [CBA 权限执行契约](../../CodebaseAgent/docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不据本页的初始夹具范围判断产品现状。审批界面和完整 0009 后续能力仍未开放。
 
 ## 调用与资源所有权
 

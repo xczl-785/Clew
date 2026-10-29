@@ -6,7 +6,7 @@
 
 | 工程 | 用途 | 工作入口 |
 | --- | --- | --- |
-| [CodebaseAgent](CodebaseAgent/README.md) | 学习和验证 Agent Harness 核心机制，实现可绑定本地代码库的只读代码理解 Agent | [Agent 规则](CodebaseAgent/AGENTS.md) |
+| [CodebaseAgent](CodebaseAgent/README.md) | 学习和验证 Agent Harness 核心机制，包含本地代码库理解、权限与受限命令执行 | [Agent 规则](CodebaseAgent/AGENTS.md) |
 | [PermissionSandboxLab](PermissionSandboxLab/README.md) | 通过确定性模拟和受控真实观察，学习权限、审批、沙箱与失败恢复 | [Agent 规则](PermissionSandboxLab/AGENTS.md) |
 | [RestrictedExecutionMxc](RestrictedExecutionMxc/README.md) | 独立剥离 Windows MXC 受限执行链，为 CodebaseAgent 提供执行适配模块 | [Agent 规则](RestrictedExecutionMxc/AGENTS.md) |
 

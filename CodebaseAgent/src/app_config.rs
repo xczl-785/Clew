@@ -21,6 +21,7 @@ pub(crate) struct AppConfig {
     max_subagents: usize,
     models: ModelSettings,
     skills: SkillSettings,
+    permissions: codebase_agent::permissions::PermissionSettings,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -30,6 +31,7 @@ pub(crate) struct ConfigFile {
     pub subagents: SubagentSettings,
     pub models: ModelSettings,
     pub skills: SkillSettings,
+    pub permissions: codebase_agent::permissions::PermissionSettings,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -483,6 +485,9 @@ impl AppConfig {
     pub(crate) fn parse_text(contents: &str) -> Result<Self, Text> {
         let file: ConfigFile = serde_json::from_str(contents)
             .map_err(|error| Text::from(messages::config_json_invalid(error.to_string())))?;
+        file.permissions
+            .validate()
+            .map_err(|error| Text::from(error.to_string()))?;
         if file
             .skills
             .extra_roots
@@ -696,11 +701,16 @@ impl AppConfig {
             max_subagents: file.subagents.max_agents,
             models: file.models,
             skills: file.skills,
+            permissions: file.permissions,
         })
     }
 
     pub(crate) fn skills(&self) -> &SkillSettings {
         &self.skills
+    }
+
+    pub(crate) fn permissions(&self) -> &codebase_agent::permissions::PermissionSettings {
+        &self.permissions
     }
 
     /// Revalidate an effective policy against the current service without changing disk config.
@@ -791,6 +801,17 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn permission_config_is_preserved_and_invalid_or_escalation_fields_are_rejected() {
+        let json = r#"{"permissions":{"profile":"workspace_write","include_temp":false,"network":"deny","readonly":[],"readwrite":[],"denied":[]}}"#;
+        let document: super::ConfigFile = serde_json::from_str(json).unwrap();
+        let roundtrip = serde_json::to_string(&document).unwrap();
+        let settings = super::AppConfig::parse(&roundtrip).unwrap();
+        assert!(!settings.permissions().include_temp);
+        assert!(super::AppConfig::parse(r#"{"permissions":{"readwrite":["relative"]}}"#).is_err());
+        assert!(super::AppConfig::parse(r#"{"permissions":{"sandbox":false}}"#).is_err());
+        assert!(super::AppConfig::parse(r#"{"permissions":{"profile":"full_access"}}"#).is_err());
+    }
     #[test]
     fn skills_paths_are_absolute_and_defaults_remain_compatible() {
         super::AppConfig::assert_skill_configuration_contract();

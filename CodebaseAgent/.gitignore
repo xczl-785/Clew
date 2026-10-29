@@ -1,4 +1,5 @@
 /target/
+/local/
 /.scratch/
 /.codegraph/
 /.idea/

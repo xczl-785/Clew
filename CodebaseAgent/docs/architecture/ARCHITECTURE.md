@@ -4,7 +4,7 @@
 
 结构首先保护三类行为：
 
-1. 仓库访问始终受 Repository Binding 限制；
+1. 仓库读取工具受 Repository Binding 限制；受限命令受宿主有效权限和原生沙箱限制；
 2. 模型—工具循环的状态、因果关系和结束条件可测试；
 3. CLI、模型供应商、存储和仓库增强能力可以替换，而不重写核心语义。
 
@@ -96,7 +96,9 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 
 ### `src/tools/`
 
-Windows 的 `src/restricted_execution.rs` 是外置 RestrictedExecutionMxc 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。默认工具注册不增加执行工具。模块维护与详细接入说明见[外置模块](../../../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+Windows 的 `src/restricted_execution.rs` 是外置 RestrictedExecutionMxc 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[外置模块](../../../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+
+`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限；`tools/run_command.rs` 将权限和固定解释器/环境变为 MXC 请求。Windows 卷发现和原生对象归一化由独立模块实现。`SessionFactory` 在会话创建/恢复时读取宿主配置并加入应用文件写保护，子方 factory 继承父快照；父会话权限变化时先关闭旧协作组。History 不保存可重放授权。TUI 权限提示是本地展示，不进入模型历史；模型通过工具上下文获知限制。详细行为见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程/共享容量执行；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
 

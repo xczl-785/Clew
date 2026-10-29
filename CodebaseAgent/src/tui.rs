@@ -544,6 +544,20 @@ where
         .map_err(|error| format!("{error:?}"))?;
     state.skills = agent.skills_session();
     initialize_language(&mut state, language.as_ref());
+    if let Some(permissions) = agent.effective_permissions() {
+        state.notify_local(LocalNotice::Notice(
+            messages::session_command_permissions(
+                permissions.denied().len() as u64,
+                match permissions.network() {
+                    codebase_agent::permissions::NetworkPermission::Deny => "deny",
+                    codebase_agent::permissions::NetworkPermission::Allow => "allow",
+                },
+                permissions.readonly().len() as u64,
+                permissions.readwrite().len() as u64,
+            )
+            .into(),
+        ));
+    }
     state.delivery.steering_enabled = true;
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());

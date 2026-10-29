@@ -379,12 +379,32 @@ async fn run(
     let model = ProductionModel::new(model_config.clone());
     let compactor = ModelCompactor::new(ProductionModel::new(model_config));
     let environment = skill_environment(data_root, config_store.path())?;
-    let tools = ToolRegistry::new(repository).with_skills(
+    let tools = ToolRegistry::new(repository.clone()).with_skills(
         environment
             .session(&store, &app_config)
             .map_err(|error| locale.text(&error))?,
     );
     let limits = execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
+    #[cfg(windows)]
+    let tools = {
+        let factory = model_runtime::SessionFactory::new(
+            repository,
+            app_config.clone(),
+            app_config.execution_runtime(),
+            arguments.debug_compact,
+        )
+        .with_skill_environment(environment);
+        let permissions = factory
+            .command_permissions(store.path())
+            .map_err(|error| locale.text(&error.message()))?;
+        tools
+            .with_command_execution(
+                permissions,
+                codebase_agent::restricted_execution::MxcExecutionAdapter::installed()
+                    .map_err(|error| error.to_string())?,
+            )
+            .map_err(|error| error.to_string())?
+    };
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -493,7 +513,13 @@ async fn run_managed_tui(
                 }
             }
             let outcome = if let Some(prepared) = runtime.take_prepared() {
-                let session = collaboration.attach(&prepared.thread_id, &factory, &catalog);
+                collaboration
+                    .retain_permissions(prepared.permissions.as_ref())
+                    .await;
+                let child_factory = factory
+                    .clone()
+                    .with_parent_permissions(prepared.permissions.clone());
+                let session = collaboration.attach(&prepared.thread_id, &child_factory, &catalog);
                 let inbox = session.inbox();
                 let (settings, accounts_root) = {
                     let management = management.lock().unwrap();

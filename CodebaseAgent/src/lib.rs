@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod local_data_root;
 pub mod logging;
 mod model;
+pub mod permissions;
 mod repository;
 #[cfg(windows)]
 pub mod restricted_execution;

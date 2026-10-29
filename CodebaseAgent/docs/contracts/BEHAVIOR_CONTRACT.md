@@ -9,6 +9,7 @@
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
+| 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
 | Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
 | 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
 | Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |
@@ -88,7 +89,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 
 - 托管应用切换会话或替换 Agent 时必须保留同一执行域；仍运行的旧工作继续参与容量和互斥判断。取消请求、结束等待和实际退出是不同事实。执行层持续持有工作并确认退出后回收资源；同步阻塞操作没有立即终止保证。执行层的清理诊断不成为新的模型工具结果，也不改变已提交 Output。
 
-- 显式宿主批准的受限进程可由资源拥有型 Worker 执行：超时或清理未确认可以先反馈一次结果，但实际容量与互斥占位保留到资源确认；若启动错误或 Worker panic 无法取得确认，保守保留域内占位。应用关闭先拒绝新准入并请求清理，不伪造持久 Turn 取消。此内部接入口不授予模型 Shell 或目标仓库写入能力。
+- 宿主权限内的受限进程由资源拥有型 Worker 执行：超时或清理未确认可以先反馈一次结果，但实际容量与互斥占位保留到资源确认；若启动错误或 Worker panic 无法取得确认，保守保留域内占位。应用关闭先拒绝新准入并请求清理，不伪造持久 Turn 取消。模型 `run_command` 的准入及写入范围由[权限执行契约](PERMISSION_EXECUTION_CONTRACT.md)规定，内部适配器本身不生成授权。
 
 取消结果分类见 [Turn 控制契约](TURN_CONTROL_CONTRACT.md#parallel-batch-cancellation--practice-0005)；内存结果与持久事实的边界见 [持久恢复契约](PERSISTENCE_CONTRACT.md#parallel-result-durability--practice-0005)。
 

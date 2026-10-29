@@ -374,6 +374,27 @@ impl ConfigStore {
         PathBuf::from(path)
     }
 
+    /// All application-owned files that restricted commands must not modify.
+    #[cfg(windows)]
+    pub(crate) fn command_protected_paths(&self) -> Vec<PathBuf> {
+        std::iter::once(self.path.clone())
+            .chain(
+                [
+                    ".lock",
+                    ".tmp",
+                    ".bak",
+                    ".bak.tmp",
+                    ".rejected",
+                    ".rejected.tmp",
+                    ".model-memory.json",
+                    ".model-memory.tmp",
+                ]
+                .into_iter()
+                .map(|suffix| self.auxiliary(suffix)),
+            )
+            .collect()
+    }
+
     fn check_write_boundary(&self) -> Result<(), ConfigStoreError> {
         for path in [
             self.path.clone(),

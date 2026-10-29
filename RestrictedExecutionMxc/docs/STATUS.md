@@ -1,6 +1,6 @@
 # 当前状态
 
-2026-10-29 P0 只读卷快照已实现并完成本机原生验证，等待主方统一交付。[接口与证据](readonly-volume-snapshot.md)记录显式 opt-in、兼容与错误语义。旧显式请求默认不变；实测纠正“新根直属目录必定拒读”的推断，当前宿主可读而不可写。UNC/断开盘仍未验证。CBA P1–P3 由主方负责。
+2026-10-29 P0 只读卷快照已实现并完成本机原生验证，提交 `16971b4`；新包 `local/stage-volume-p0`，已随 CBA 日常入口安装并通过安装后命令复验。[接口与证据](readonly-volume-snapshot.md)记录显式 opt-in、兼容与错误语义。旧显式请求默认不变；实测纠正“新根直属目录必定拒读”的推断，当前宿主可读而不可写。UNC/断开盘仍未验证。CBA P1–P3 交付见[应用记录](../../CodebaseAgent/docs/archive/2026-10-29-permission-execution-delivery.md)。
 
 交付基线：`1e36c48`，已推送；交付内容、产物位置及接手入口见[交付清单](DELIVERY.md)。
 

@@ -1,3 +1,4 @@
+session-command-permissions = Restricted commands: workspace-write; { $write } writable roots, { $readonly } read-only exceptions, { $deny } denied paths; network: { $network }. Repository file tools retain their existing scope and filters. No approval or escalation.
 session-delete-running = This conversation is running; delete it after it stops.
 
 session-unrecoverable = This conversation cannot be restored; it can still be deleted.

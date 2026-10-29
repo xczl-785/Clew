@@ -1,3 +1,4 @@
+session-command-permissions = 受限命令：工作区可写；{ $write } 个可写根、{ $readonly } 个只读例外、{ $deny } 个禁止路径；网络：{ $network }。仓库文件工具仍保持原有范围和过滤规则。本阶段不提供审批或提权。
 session-delete-running = 此会话仍在运行，结束后才能删除
 
 session-unrecoverable = 此会话无法恢复，仍可删除

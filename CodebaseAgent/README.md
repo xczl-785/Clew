@@ -1,6 +1,6 @@
 # CodebaseAgent
 
-CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent 实践工程。
+CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程，以代码理解为基础，逐步验证权限与受限执行等机制。
 
 它接收一个代码库根目录和一个源码问题，通过有界、可审计的工具调用收集证据，最终输出带相对路径和行号的解释。Codex 是后续的重要对照样本，但不是本项目的运行依赖或硬编码服务对象。
 
@@ -23,7 +23,7 @@ CodebaseAgent 是一个面向任意本地代码库的只读代码理解 Agent �
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
-Windows 构建安装同时部署外置 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；需要工作区兄弟目录 `RestrictedExecutionMxc`。当前通过内部工具夹具验证执行接入，默认模型工具仍只读。维护与复验入口见[模块接入说明](../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+Windows 构建安装同时部署外置 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；需要工作区兄弟目录 `RestrictedExecutionMxc`。应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
 
 ## 目录职责
 

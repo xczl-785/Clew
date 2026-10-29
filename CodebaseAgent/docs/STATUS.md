@@ -6,16 +6,28 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: external MXC technical integration delivered` |
-| Active | 外置 RestrictedExecutionMxc 已通过内部真实工具夹具接入 Worker 与 History；技术验证完成 |
-| Recommended action | 集中复核执行结果与资源回收的区别；交付证据见[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md) |
-| Open decision | 不开放模型 Shell、目标仓库写入或完整权限产品功能 |
+| State | `0009: P0–P3 technically delivered; user review pending` |
+| Active | 基础权限命令闭环已实现并安装；整体/定向回归、原生限制和安装后复验通过，证据见[交付记录](archive/2026-10-29-permission-execution-delivery.md) |
+| Recommended action | 用户体验 run_command 并复核权限→沙箱→结果的机制；不自动启动审批或旧工具迁移，不提前关闭整个 0009 |
+| Open decision | 无新增产品选择；本地已提交安装，推送 origin/master 被自动审批审查拒绝，需用户明确该远端分支授权。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
 
 ## Active
 
-2026-10-28 完成独立模块的应用薄适配、资源拥有型 Worker、Windows helper 部署及真实集成测试。模块代码、任务书、后端评估与详细验证记录仍由 [RestrictedExecutionMxc](../../RestrictedExecutionMxc/README.md) 维护。默认模型工具仍只读；技术接入不等于完整 0009 权限审批产品或学习验收完成。
+2026-10-29 用户确认本实践参考 Codex 已有权限与沙箱设计，在 CBA 中适配、实现和验证；不另起炉灶，也不机械照搬。默认围绕工作区、其他目录按权限配置；先贯通基础执行，审批及产品模式后置。出发点和核对证据见[实践提案](architecture/permission-execution-proposal.md)。用户随后批准按工作节奏实施完整 P0–P3；正常命令入口上线前同步修订只读使命和契约。实现中不将计划或静态走查当作运行验收。
+
+独立后端原交付已获用户接受，本轮按新需求补 P0 卷读取转换；后端证据归[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md)。正常模型工具权限流程现已贯通，但基础闭环技术交付不代表整个 0009 已关闭。主线依赖顺序仍为 0009 完整验收 → 0008 编码能力。
 
 ## Deferred
+
+### 仓库工具硬编码敏感文件排除迁移（Deferred）
+
+2026-10-29 用户明确要求后续修改，当前延期。目标：参考 Codex 的权限模型和执行边界，解决 CBA 仓库工具依赖硬编码秘密文件名单的问题，使访问决定与有效权限、工具职责一致；不是简单删除名单或一律开放文件。
+
+现状及来源：[差异证据](architecture/permission-execution-proposal.md#既有工具排除规则的差异证据)与 `src/repository/mod.rs::is_sensitive/resolve/is_excluded`。当前对路径分量固定排除 `.git/.svn/.hg`、`.env`、`.env.` 前缀和 `.pem/.key` 后缀；它是宿主工具的过滤，不是进程沙箱。现行[仓库契约](contracts/REPOSITORY_CONTRACT.md)在修改接受前继续有效。
+
+后续范围：对照 Codex 同类访问路径与权限上下文，明确哪些限制迁为权限规则、哪些保留为工具行为；一致处理读取、列举、查找、搜索及符号链接解析，区分秘密拒读与元数据写保护。不得把“参考 Codex”解释为未经核对复制其全部默认值或移除必要路径检查。
+
+启动条件：用户明确安排本专题，或在主线权限模型可用后明确将它纳入某个切片；此次登记不自动启动。完成标准：新旧可观察差异经确认，访问由约定的权限机制决定，直接读取/枚举搜索/别名路径等相关回归通过，契约与能力文档同步。若新命令接入暴露入口差异，先说明并安排，不静默修改或宣称权限已完全统一。
 
 ### 多窗口与切换对话时的 Subagent 生命周期调研（Deferred）
 

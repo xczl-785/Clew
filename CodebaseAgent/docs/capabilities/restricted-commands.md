@@ -1,0 +1,45 @@
+# 受限命令与权限
+
+Windows 应用会话提供模型工具 `run_command`。权限由宿主应用配置和绑定工作区决定，经独立 MXC helper 执行；库调用者使用普通 `ToolRegistry::new` 时仍只有原有读取工具，须显式注入命令能力。
+
+## 使用与配置
+
+在工作区启动正常 CBA 会话后，可要求 Agent 生成工作区报告、运行检查或读取外部资料。工具参数为 `command`、可选 `cwd`、可选 `timeout`（秒，默认 30，上限 120）。解释器是系统 Windows PowerShell，非交互模式；没有审批、提权或裸跑回退。界面打开会话时显示权限摘要，工具详情展示实际输出与失败事实。
+
+宿主 `config.json` 的示例（完整示例见项目 config.example.json）：
+
+```json
+{
+  "permissions": {
+    "profile": "workspace_write",
+    "include_temp": true,
+    "network": "deny",
+    "readonly": [],
+    "readwrite": [],
+    "denied": []
+  }
+}
+```
+
+路径列表只接受绝对字面路径，不支持 glob。默认广泛读取、工作区和系统临时目录可写；默认元数据和应用自身文件受写保护。额外 write/read/deny 按约定优先级计算，不能保真表达的嵌套规则会拒绝。`network` 可由宿主设为 `deny` 或 `allow`，模型不能改动；此配置不是全权限模式。
+
+配置须位于目标工作区之外。新建/重新打开会话读取当前配置；当前会话和其子 Agent 保持冻结权限。删除配置后新会话使用默认权限，不复用旧授权。父会话重建后权限不同，会先关闭旧协作组。模型服务切换不会将 History 变成权限来源。
+
+Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动快照”指生成授权集合的时点，不构成新目录拒读承诺。只读、deny 与写范围分别由后端限制。只读目录不是保密目录；需要拒读时使用显式 deny。
+
+## 边界与兼容
+
+- 旧仓库工具继续只读且仍使用原秘密文件过滤，命令入口不沿用该名单。新命令权限不宣称覆盖尚未迁移的宿主读取工具。
+- stdout/stderr 每流保留最多 2048 字节并继续排空，结果携带截断、真实退出/停止原因和资源回收事实。结果不是“全部副作用已回滚”的保证。
+- 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
+- 仅 Windows 实现；无 PTY、交互输入、后台会话、授权复用、自动审批和编辑工具。
+- 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
+- UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
+
+## 责任与验证入口
+
+`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射；`restricted_execution.rs` 复用 Worker；独立 `RestrictedExecutionMxc` 拥有 Windows/MXC 转换和进程。
+
+确定性测试：`permissions::tests`、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::command_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_command_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的三个 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。
+
+现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，来源与差异见[设计提案](../architecture/permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../../RestrictedExecutionMxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

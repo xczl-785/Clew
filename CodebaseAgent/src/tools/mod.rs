@@ -10,6 +10,8 @@ use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
 mod execution;
 mod find_files;
+#[cfg(windows)]
+mod run_command;
 pub use execution::{
     ManagedToolJob, ToolExecutionRuntime, ToolExecutionSnapshot, ToolResultPublisher,
 };
@@ -147,6 +149,13 @@ pub struct ToolCallContext<'a> {
 }
 
 pub trait ToolExecutor {
+    fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
+        None
+    }
+    /// Host-owned resource context for model instructions; never model authority.
+    fn permission_context(&self) -> Option<String> {
+        None
+    }
     /// Optional resource-owning job. Publishing a result does not release the
     /// runtime permit; return only after external resources are reclaimed.
     fn prepare_managed(
@@ -224,6 +233,8 @@ pub trait ToolExecutor {
 pub struct ToolRegistry {
     repository: RepositoryBinding,
     skills: Option<crate::skills::SkillsSession>,
+    #[cfg(windows)]
+    command_execution: Option<run_command::CommandExecution>,
 }
 
 impl ToolRegistry {
@@ -231,12 +242,30 @@ impl ToolRegistry {
         Self {
             repository,
             skills: None,
+            #[cfg(windows)]
+            command_execution: None,
         }
     }
 
     pub fn with_skills(mut self, skills: crate::skills::SkillsSession) -> Self {
         self.skills = Some(skills);
         self
+    }
+
+    #[cfg(windows)]
+    pub fn with_command_execution(
+        mut self,
+        permissions: crate::permissions::EffectivePermissions,
+        adapter: crate::restricted_execution::MxcExecutionAdapter,
+    ) -> std::io::Result<Self> {
+        if permissions.workspace() != self.repository.root() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "command workspace differs from repository binding",
+            ));
+        }
+        self.command_execution = Some(run_command::CommandExecution::new(permissions, adapter)?);
+        Ok(self)
     }
 
     fn read_file(&self, arguments: &str, cancellation: &TurnCancellation) -> ToolResult {
@@ -482,6 +511,38 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
+        #[cfg(windows)]
+        if let Some(command) = &self.command_execution {
+            return Some(command.permissions());
+        }
+        None
+    }
+    fn permission_context(&self) -> Option<String> {
+        #[cfg(windows)]
+        if let Some(command) = &self.command_execution {
+            return Some(command.permission_context());
+        }
+        Some("Repository tools are read-only and restricted to the bound repository. No command execution is available.".to_owned())
+    }
+
+    fn prepare_managed(
+        &mut self,
+        tool_name: &str,
+        arguments: &str,
+        _context: Option<&ToolCallContext<'_>>,
+    ) -> Option<ManagedToolJob> {
+        #[cfg(windows)]
+        if tool_name == "run_command" {
+            return self
+                .command_execution
+                .as_ref()
+                .map(|command| command.prepare(arguments));
+        }
+        let _ = (tool_name, arguments);
+        None
+    }
+
     fn skills_session(&self) -> Option<crate::skills::SkillsSession> {
         self.skills.clone()
     }
@@ -490,6 +551,10 @@ impl ToolExecutor for ToolRegistry {
         let mut specs = repository_tool_specs();
         if self.skills.is_some() {
             specs.extend(crate::skills::skill_tool_specs());
+        }
+        #[cfg(windows)]
+        if self.command_execution.is_some() {
+            specs.push(run_command::specification());
         }
         specs
     }
@@ -504,6 +569,11 @@ impl ToolExecutor for ToolRegistry {
         let name = tool_name.to_owned();
         let arguments = arguments.to_owned();
         Box::new(move |cancellation| match name.as_str() {
+            #[cfg(windows)]
+            "run_command" if registry.command_execution.is_some() => failure(
+                "ManagedExecutionRequired",
+                "run_command requires the supervised execution runtime",
+            ),
             "read_file" => registry.read_file(&arguments, &cancellation),
             "search_text" => registry.search_text(&arguments, &cancellation),
             "list_files" => registry.list_files(&arguments, &cancellation),

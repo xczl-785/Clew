@@ -1,4 +1,12 @@
 {
+  "permissions": {
+    "profile": "workspace_write",
+    "include_temp": true,
+    "network": "deny",
+    "readonly": [],
+    "readwrite": [],
+    "denied": []
+  },
   "skills": {
     "extra_roots": [],
     "disabled": []

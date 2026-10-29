@@ -118,6 +118,88 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(windows)]
+    #[test]
+    fn command_permissions_reload_for_new_session_but_children_inherit_parent() {
+        let fixture = Fixture::new();
+        let app = fixture.root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        let config_path = app.join("config.json");
+        fs::write(&config_path, r#"{"permissions":{"include_temp":false}}"#).unwrap();
+        let factory = fixture
+            .factory
+            .clone()
+            .with_skill_environment(SkillEnvironment {
+                application: codebase_agent::local_data_root::LocalDataRoot::new(&app),
+                home: fixture.root.join("home"),
+                discovery_directory: fixture.factory.repository.root().to_path_buf(),
+                config_path: config_path.clone(),
+            });
+        let history = app.join("threads/parent.jsonl");
+        let parent = factory.command_permissions(&history).unwrap();
+        let child_factory = factory
+            .clone()
+            .with_parent_permissions(Some(parent.clone()));
+        fs::write(
+            &config_path,
+            r#"{"permissions":{"include_temp":false,"network":"allow"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parent.network(),
+            codebase_agent::permissions::NetworkPermission::Deny
+        );
+        assert_eq!(child_factory.command_permissions(&history).unwrap(), parent);
+        assert_eq!(
+            factory.command_permissions(&history).unwrap().network(),
+            codebase_agent::permissions::NetworkPermission::Allow
+        );
+        assert!(
+            parent
+                .readonly()
+                .iter()
+                .any(|path| path == &fs::canonicalize(&app).unwrap())
+        );
+        assert!(
+            parent
+                .readonly()
+                .iter()
+                .any(|path| path.ends_with("config.json.bak"))
+        );
+        fs::remove_file(&config_path).unwrap();
+        assert_eq!(
+            factory.command_permissions(&history).unwrap().network(),
+            codebase_agent::permissions::NetworkPermission::Deny
+        );
+        fs::write(&config_path, "malformed").unwrap();
+        assert!(factory.command_permissions(&history).is_err());
+        assert_eq!(child_factory.command_permissions(&history).unwrap(), parent);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repository_configuration_cannot_grant_command_permissions() {
+        let fixture = Fixture::new();
+        let config_path = fixture.factory.repository.root().join("config.json");
+        fs::write(&config_path, r#"{"permissions":{"network":"allow"}}"#).unwrap();
+        let factory = fixture
+            .factory
+            .clone()
+            .with_skill_environment(SkillEnvironment {
+                application: codebase_agent::local_data_root::LocalDataRoot::new(
+                    fixture.root.join("app"),
+                ),
+                home: fixture.root.join("home"),
+                discovery_directory: fixture.factory.repository.root().to_path_buf(),
+                config_path,
+            });
+        assert!(
+            factory
+                .command_permissions(&fixture.root.join("app/thread.jsonl"))
+                .is_err()
+        );
+    }
+
     #[test]
     fn skills_new_thread_saves_discovery_directory_and_reopen_ignores_new_cwd() {
         let mut fixture = Fixture::new();
@@ -1221,6 +1303,7 @@ pub(crate) struct PreparedSession {
     pub thread_id: String,
     pub session_id: String,
     pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
+    pub permissions: Option<codebase_agent::permissions::EffectivePermissions>,
 }
 
 #[derive(Clone)]
@@ -1230,6 +1313,7 @@ pub(crate) struct SessionFactory {
     tool_runtime: ToolExecutionRuntime,
     debug_compact: bool,
     skill_environment: Option<SkillEnvironment>,
+    inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
 }
@@ -1302,6 +1386,7 @@ impl SessionFactory {
             tool_runtime,
             debug_compact,
             skill_environment: None,
+            inherited_permissions: None,
             #[cfg(test)]
             faults: Default::default(),
         }
@@ -1310,6 +1395,65 @@ impl SessionFactory {
     pub fn with_skill_environment(mut self, environment: SkillEnvironment) -> Self {
         self.skill_environment = Some(environment);
         self
+    }
+
+    pub fn with_parent_permissions(
+        mut self,
+        permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+    ) -> Self {
+        self.inherited_permissions = permissions;
+        self
+    }
+
+    pub fn parent_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
+        self.inherited_permissions.as_ref()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn command_permissions(
+        &self,
+        history_path: &Path,
+    ) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
+        if let Some(permissions) = &self.inherited_permissions {
+            return Ok(permissions.clone());
+        }
+        let mut protected = Vec::new();
+        let settings = if let Some(environment) = &self.skill_environment {
+            let config_store = crate::config_store::ConfigStore::new(
+                &environment.config_path,
+                Some(self.repository.root()),
+            )
+            .map_err(SessionPreparationError::from)?;
+            config_store
+                .ensure_writable()
+                .map_err(|_| "permission configuration must be outside the workspace".to_owned())?;
+            protected.push(environment.application.path().to_path_buf());
+            protected.extend(config_store.command_protected_paths());
+            protected.push(crate::siwc_management::accounts_root(
+                &environment.config_path,
+            ));
+            match std::fs::read_to_string(&environment.config_path) {
+                Ok(text) => AppConfig::parse_text(&text)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    AppConfig::parse_text("{}")?
+                }
+                Err(_) => return Err("permission configuration unavailable".to_owned().into()),
+            }
+        } else {
+            self.startup_settings.clone()
+        };
+        if let Some(directory) = history_path.parent() {
+            protected.push(directory.to_path_buf());
+        }
+        let executable =
+            std::env::current_exe().map_err(|_| "application location unavailable".to_owned())?;
+        if let Some(directory) = executable.parent() {
+            protected.push(directory.to_path_buf());
+        }
+        settings
+            .permissions()
+            .resolve(self.repository.root(), &protected)
+            .map_err(|error| error.to_string().into())
     }
 
     pub fn workspace_skills(&self) -> Result<Option<codebase_agent::skills::SkillsSession>, Text> {
@@ -1533,6 +1677,18 @@ impl SessionFactory {
         } else {
             ToolRegistry::new(self.repository.clone())
         };
+        #[cfg(windows)]
+        let permissions = Some(self.command_permissions(store.path())?);
+        #[cfg(not(windows))]
+        let permissions = None;
+        #[cfg(windows)]
+        let tools = tools
+            .with_command_execution(
+                permissions.clone().expect("Windows command permissions"),
+                codebase_agent::restricted_execution::MxcExecutionAdapter::installed()
+                    .map_err(|_| "MXC helper location unavailable".to_owned())?,
+            )
+            .map_err(|_| "command execution environment unavailable".to_owned())?;
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)
@@ -1553,6 +1709,7 @@ impl SessionFactory {
             thread_id,
             session_id,
             recovery_events,
+            permissions,
         })
     }
 }
