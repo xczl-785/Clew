@@ -33,6 +33,8 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 mod clipboard;
 mod copy_text;
 mod input_editor;
+mod paste_burst;
+use paste_burst::{CharDecision, FlushResult, PasteBurst};
 mod selection;
 use input_editor::{InputEditor, InputRow};
 mod cursor_backend;
@@ -149,9 +151,13 @@ impl EventReader {
         }
     }
     fn acknowledge(&self, cancel_on_escape: bool) {
+        self.update_cancel_route(cancel_on_escape);
+        self.accepted.notify_one();
+    }
+
+    fn update_cancel_route(&self, cancel_on_escape: bool) {
         self.cancel_on_escape
             .store(cancel_on_escape, std::sync::atomic::Ordering::Release);
-        self.accepted.notify_one();
     }
 }
 
@@ -573,7 +579,7 @@ where
         refresh_sessions(&mut state, managed);
     }
 
-    let mut interaction_tick = tokio::time::interval(Duration::from_millis(80));
+    let mut interaction_tick = tokio::time::interval(PasteBurst::recommended_flush_delay());
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
@@ -605,7 +611,7 @@ where
                     input.acknowledge(state.escape_cancels_turn());
                     action
                 }
-                _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); UiAction::Continue }
+                _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
                 _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
@@ -768,7 +774,7 @@ where
                         redraw = false;
                     }
                     tokio::select! {
-                        _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); }
+                        _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
                         _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
@@ -1015,7 +1021,7 @@ async fn run_blank_loop(
     if state.sessions.is_some() {
         refresh_sessions(&mut state, Some(managed));
     }
-    let mut interaction_tick = tokio::time::interval(Duration::from_millis(80));
+    let mut interaction_tick = tokio::time::interval(PasteBurst::recommended_flush_delay());
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1036,7 +1042,7 @@ async fn run_blank_loop(
         }
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
-            _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() => { redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
+            _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
             _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
@@ -1650,6 +1656,7 @@ struct TuiState {
     management: Option<model_management::ManagementState>,
     management_available: bool,
     input: InputEditor,
+    paste_burst: PasteBurst,
     pending_notices: Vec<display_messages::PendingMessage>,
     local_operations: display_messages::LocalOperations,
     skills: Option<codebase_agent::skills::SkillsSession>,
@@ -1699,6 +1706,7 @@ impl TuiState {
     fn escape_cancels_turn(&mut self) -> bool {
         self.sync_skill_popup();
         self.app_settings.is_none()
+            && !self.paste_burst.is_active()
             && self.management.is_none()
             && self.models.is_none()
             && self.sessions.is_none()
@@ -2077,6 +2085,7 @@ impl TuiState {
             management: None,
             management_available: false,
             input: InputEditor::default(),
+            paste_burst: PasteBurst::default(),
             pending_notices: Vec::new(),
             local_operations: display_messages::LocalOperations::default(),
             skills: None,
@@ -2209,9 +2218,124 @@ impl TuiState {
         Some(action)
     }
 
+    fn apply_composer_paste(&mut self, text: &str) {
+        self.release_reading_selection();
+        self.input.insert(text);
+        self.reset_slash_completion();
+    }
+
+    fn flush_paste_burst_if_due(&mut self, now: Instant) -> bool {
+        match self.paste_burst.flush_if_due(now) {
+            FlushResult::Paste(text) => self.apply_composer_paste(&text),
+            FlushResult::Typed(ch) => {
+                self.input.insert(&ch.to_string());
+                self.reset_slash_completion();
+            }
+            FlushResult::None => return false,
+        }
+        true
+    }
+
+    fn finish_paste_burst(&mut self) {
+        if let Some(text) = self.paste_burst.flush_before_modified_input() {
+            self.apply_composer_paste(&text);
+        }
+        self.paste_burst.clear_window_after_non_char();
+    }
+
+    // Adapted from Codex ChatComposer's input handling around PasteBurst (59cd242d).
+    // Classify before local commands, skill completion, submit, and steering shortcuts.
+    fn handle_paste_burst_key(&mut self, key: KeyEvent, now: Instant) -> bool {
+        let non_text = key
+            .modifiers
+            .intersects(KeyModifiers::SUPER | KeyModifiers::HYPER | KeyModifiers::META)
+            || (key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && !(cfg!(windows)
+                    && key
+                        .modifiers
+                        .contains(KeyModifiers::CONTROL | KeyModifiers::ALT)));
+        if !non_text && matches!(key.code, KeyCode::Enter | KeyCode::Tab) {
+            let ch = if key.code == KeyCode::Enter {
+                '\n'
+            } else {
+                '\t'
+            };
+            if self.paste_burst.append_control_char_if_active(ch, now) {
+                return true;
+            }
+            if self
+                .paste_burst
+                .newline_should_insert_instead_of_submit(now)
+            {
+                self.apply_composer_paste(&ch.to_string());
+                self.paste_burst.extend_window(now);
+                return true;
+            }
+        }
+        if !non_text && let KeyCode::Char(ch) = key.code {
+            let decision = if ch.is_ascii() {
+                Some(self.paste_burst.on_plain_char(ch, now))
+            } else {
+                // Non-ASCII/IME commits are visible immediately unless a burst is active.
+                if self.paste_burst.try_append_char_if_active(ch, now) {
+                    self.paste_burst.on_plain_char_no_hold(now);
+                    return true;
+                }
+                if let Some(text) = self.paste_burst.flush_before_modified_input() {
+                    // Preserve a pending ASCII prefix before the IME text.
+                    self.apply_composer_paste(&text);
+                }
+                self.paste_burst.on_plain_char_no_hold(now)
+            };
+            match decision {
+                Some(CharDecision::RetainFirstChar) => return true,
+                Some(CharDecision::BufferAppend | CharDecision::BeginBufferFromPending) => {
+                    self.paste_burst.append_char_to_buffer(ch, now);
+                    return true;
+                }
+                Some(CharDecision::BeginBuffer { retro_chars }) => {
+                    let cursor = self.input.cursor_byte;
+                    if let Some(grab) = self.paste_burst.decide_begin_buffer(
+                        now,
+                        &self.input.text[..cursor],
+                        retro_chars as usize,
+                    ) {
+                        if grab.grabbed.is_empty()
+                            || self.input.retract_paste_burst(grab.start_byte)
+                        {
+                            self.paste_burst.append_char_to_buffer(ch, now);
+                            return true;
+                        }
+                        self.paste_burst.clear_after_explicit_paste();
+                    }
+                }
+                None => {}
+            }
+            self.input.insert(&ch.to_string());
+            self.reset_slash_completion();
+            return true;
+        }
+        self.finish_paste_burst();
+        false
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> UiAction {
+        self.handle_key_at(key, Instant::now())
+    }
+
+    fn handle_key_at(&mut self, key: KeyEvent, now: Instant) -> UiAction {
         if key.kind != KeyEventKind::Press {
             return UiAction::Continue;
+        }
+        if self.composer_accepts_paste() {
+            self.flush_paste_burst_if_due(now);
+            if self.handle_paste_burst_key(key, now) {
+                return UiAction::Continue;
+            }
+        } else {
+            self.finish_paste_burst();
         }
         self.scroll_drag = None;
         if self.skill_management_open && !is_exit_key(key) {
@@ -2431,6 +2555,13 @@ impl TuiState {
     }
 
     fn handle_event(&mut self, event: Event) -> UiAction {
+        // Commit buffered text to its current editor before selection, cursor, or view changes.
+        if !matches!(event, Event::Key(_))
+            || matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press
+                && !matches!(key.code, KeyCode::Char(_) | KeyCode::Enter | KeyCode::Tab))
+        {
+            self.finish_paste_burst();
+        }
         if self.skill_management_open && matches!(event, Event::Mouse(_) | Event::Paste(_)) {
             return UiAction::Continue;
         }
@@ -2451,9 +2582,7 @@ impl TuiState {
                 UiAction::Continue
             }
             Event::Paste(text) if self.composer_accepts_paste() => {
-                self.release_reading_selection();
-                self.input.insert(&text);
-                self.reset_slash_completion();
+                self.apply_composer_paste(&text);
                 UiAction::Continue
             }
             Event::Key(key) => self.handle_key(key),
@@ -2614,6 +2743,7 @@ impl TuiState {
     }
 
     fn open_model_popup(&mut self, error: Option<Text>) {
+        self.finish_paste_burst();
         self.sessions = None;
         self.models = Some(ModelPopup {
             selected: self
@@ -2628,6 +2758,7 @@ impl TuiState {
     }
 
     fn open_models(&mut self) -> UiAction {
+        self.finish_paste_burst();
         if self.running {
             self.model_access_notice = Some(ModelAccessNotice::SwitchWhileRunning);
         } else if !self.managed_commands {
@@ -2684,6 +2815,7 @@ impl TuiState {
     }
 
     fn open_sessions(&mut self, items: Vec<SessionListItem>) {
+        self.finish_paste_burst();
         self.scroll_drag = None;
         self.sessions = Some(SessionPopup::new(items));
     }
@@ -2742,6 +2874,7 @@ impl TuiState {
     }
 
     fn begin_turn(&mut self, question: String) {
+        self.finish_paste_burst();
         self.model_access_notice = None;
         self.has_conversation_history = true;
         self.active_answer = None;
@@ -3812,6 +3945,189 @@ mod tests {
         state.open_sessions(Vec::new());
         state.handle_event(Event::Paste("forbidden".to_owned()));
         assert_eq!(state.input.text, "a\n\n");
+    }
+
+    #[test]
+    fn paste_burst_multiline_keys_do_not_submit_existing_draft() {
+        let mut state = state();
+        state.input = "existing draft: ".to_owned().into();
+        let now = std::time::Instant::now();
+        for (index, code) in [
+            KeyCode::Char('a'),
+            KeyCode::Char('b'),
+            KeyCode::Enter,
+            KeyCode::Enter,
+            KeyCode::Char('中'),
+            KeyCode::Tab,
+            KeyCode::Char('尾'),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                matches!(
+                    state.handle_key_at(
+                        KeyEvent::new(code, KeyModifiers::NONE),
+                        now + Duration::from_millis(index as u64)
+                    ),
+                    UiAction::Continue
+                ),
+                "paste event {index} must not submit"
+            );
+        }
+        assert!(state.flush_paste_burst_if_due(now + Duration::from_millis(200)));
+        assert_eq!(state.input.text, "existing draft: ab\n\n中    尾");
+        assert!(
+            matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            now + Duration::from_millis(250)), UiAction::Submit(text) if text == "existing draft: ab\n\n中    尾")
+        );
+    }
+
+    #[test]
+    fn paste_burst_tick_flushes_single_char_and_keeps_slow_enter_normal() {
+        let mut state = state();
+        let now = std::time::Instant::now();
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE), now);
+        assert!(state.input.text.is_empty());
+        assert!(state.flush_paste_burst_if_due(now + super::PasteBurst::recommended_flush_delay()));
+        assert_eq!(state.input.text, "x");
+        assert!(
+            matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            now + Duration::from_millis(200)), UiAction::Submit(text) if text == "x")
+        );
+    }
+
+    #[test]
+    fn paste_burst_ime_and_ascii_transition_preserve_all_characters() {
+        let mut state = state();
+        let now = std::time::Instant::now();
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('中'), KeyModifiers::NONE), now);
+        assert_eq!(state.input.text, "中");
+        for (index, ch) in "文a汉字尾".chars().enumerate() {
+            state.handle_key_at(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                now + Duration::from_millis(index as u64 + 1),
+            );
+        }
+        state.flush_paste_burst_if_due(now + Duration::from_millis(200));
+        assert_eq!(state.input.text, "中文a汉字尾");
+    }
+
+    #[test]
+    fn paste_burst_explicit_paste_cursor_and_view_changes_keep_draft_order() {
+        let mut state = state();
+        let now = std::time::Instant::now();
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), now);
+        state.handle_event(Event::Paste("中\r\n尾".into()));
+        assert_eq!(state.input.text, "a中\n尾");
+        assert!(!state.paste_burst.is_active());
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE), now);
+        state.handle_key_at(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE), now);
+        assert_eq!(state.input.text, "a中\n尾b");
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE), now);
+        state.open_sessions(Vec::new());
+        assert_eq!(state.input.text, "a中\n尾cb");
+        assert!(!state.paste_burst.is_active());
+        assert!(!state.flush_paste_burst_if_due(now + Duration::from_millis(200)));
+        state.sessions = None;
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE), now);
+        state.handle_key_at(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), now);
+        assert!(state.input.text.is_empty());
+        assert!(!state.flush_paste_burst_if_due(now + Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn paste_burst_running_tab_is_text_but_deliberate_tab_still_queues() {
+        let mut state = state();
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        let now = std::time::Instant::now();
+        for (index, code) in [
+            KeyCode::Char('a'),
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Char('b'),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(matches!(
+                state.handle_key_at(
+                    KeyEvent::new(code, KeyModifiers::NONE),
+                    now + Duration::from_millis(index as u64)
+                ),
+                UiAction::Continue
+            ));
+        }
+        state.flush_paste_burst_if_due(now + Duration::from_millis(200));
+        assert_eq!(state.input.text, "a    \nb");
+        assert!(state.delivery.pending_inputs.queued().is_empty());
+        state.handle_key_at(
+            KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+            now + Duration::from_millis(250),
+        );
+        assert_eq!(state.delivery.pending_inputs.queued().len(), 1);
+    }
+
+    #[test]
+    fn paste_burst_leading_enter_without_context_is_still_submit() {
+        // No terminal marker or preceding text: this is indistinguishable from a deliberate Enter.
+        let mut state = state();
+        state.input = "existing draft".to_owned().into();
+        assert!(
+            matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            std::time::Instant::now()), UiAction::Submit(text) if text == "existing draft")
+        );
+    }
+
+    #[tokio::test]
+    async fn paste_burst_tick_updates_escape_without_acknowledging_another_event() {
+        use futures::{StreamExt, channel::mpsc::unbounded};
+        let mut state = state();
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        let cancellation = codebase_agent::TurnCancellation::new();
+        let (sender, source) = unbounded();
+        let mut reader = super::EventReader::from_stream(
+            source,
+            std::sync::Arc::new(std::sync::Mutex::new(Some(cancellation.clone()))),
+        );
+        sender
+            .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyModifiers::NONE,
+            ))))
+            .unwrap();
+        let now = std::time::Instant::now();
+        let Event::Key(key) = reader.events.next().await.unwrap().unwrap() else {
+            panic!("key");
+        };
+        state.handle_key_at(key, now);
+        reader.acknowledge(state.escape_cancels_turn());
+        assert!(!state.escape_cancels_turn());
+        state.flush_paste_burst_if_due(now + Duration::from_millis(200));
+        reader.update_cancel_route(state.escape_cancels_turn());
+        assert_eq!(state.input.text, "x");
+        for _ in 0..2 {
+            sender
+                .unbounded_send(Ok(Event::Key(KeyEvent::new(
+                    KeyCode::Esc,
+                    KeyModifiers::NONE,
+                ))))
+                .unwrap();
+        }
+        let event = reader.events.next().await.unwrap().unwrap();
+        assert!(cancellation.is_cancelled());
+        reader.update_cancel_route(true);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), reader.events.next())
+                .await
+                .is_err(),
+            "tick route updates must not acknowledge a waiting event"
+        );
+        state.handle_event(event);
+        reader.acknowledge(state.escape_cancels_turn());
+        assert!(reader.events.next().await.is_some());
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 ## Client inputs and application ownership
 
+`tui/paste_burst.rs` 复用固定版本 Codex 的纯输入识别状态机，仅判断时间窗口、字符缓冲和释放，不认识 Agent、权限或消息提交。`TuiState` 拥有当前编辑上下文的识别状态，在快捷键分发前处理、事件循环 tick 时释放；`InputEditor` 负责字素边界和引用安全的文本操作。显式 Paste 与识别出的粘贴共用编辑入口，视图/光标切换前释放旧缓冲，避免跨编辑目标误投。来源与许可见根目录第三方声明。
+
 `tui/steering.rs::InputDelivery` 收拢输入交付身份、当前 Turn 回执去重、待启动顺序和队列准入；其 `begin_turn`、`accepts_receipt`、`next_start` 管理局部转换，外层仍决定运行状态与模态界面是否允许启动。`tui/pending_inputs.rs` 拥有客户端输入身份、待确认/拒绝副本、有限重试预算与普通 Queue；这些副本不等于持久对话。`tui/steering.rs` 将准入拒绝映射为保留或后续提交，并按记录回执更新展示；助手提交与预览槽分离。`tui.rs::run_loop` 继续拥有唯一 Agent future，仅在旧 future 返回并处理已到回执后串行启动下一项，运行中通过独立输入句柄提交。客户端不直接改 History，也不复制模型循环。正常托管入口已接入该协调；当前活动工作仍以 STATUS 为准。
 
 `tui/session_picker.rs::SessionPopup` 拥有会话列表的过滤、候选、查询/改名草稿、删除确认、鼠标命中和弹窗绘制；通过 `SessionAction` 把关闭意图或应用操作交回 TuiState，不保存或删除文件。`tui/rendering.rs` 负责终端布局、显示行缓存和绘制；它消费现有状态和投影，不执行输入提交或决定 Turn 生命周期。TuiState 保持跨领域协调与前台事件路由，不将这些显示状态复制到另一个事实源。

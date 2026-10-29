@@ -2,6 +2,8 @@
 
 ## Quick Read
 
+终端粘贴支持显式 Paste 和 Codex PasteBurst 按键流回退；识别出的多行内容留在草稿，普通提交仍由后续 Enter 触发。识别边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，本轮验证见[交付记录](../archive/2026-10-29-paste-burst.md)。
+
 - **id**: `tui-conversation`
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，协调 Queue/Steer 和 workspace 会话切换。

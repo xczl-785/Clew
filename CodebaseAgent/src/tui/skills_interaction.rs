@@ -147,6 +147,7 @@ impl TuiState {
     }
 
     pub(super) fn skills_command(&mut self, command: &str, managed: Option<&ManagedTuiContext>) {
+        self.finish_paste_burst();
         self.skill_management_feedback = None;
         let result = self.apply_skills_command(command, managed);
         match result {
@@ -444,6 +445,9 @@ mod tests {
         assert!(!state.skill_popup.is_open());
         assert_eq!(state.input.text, "$");
         state.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        state.flush_paste_burst_if_due(
+            std::time::Instant::now() + super::super::PasteBurst::recommended_flush_delay(),
+        );
         state.sync_skill_popup();
         assert!(state.skill_popup.is_open());
         state.skills_command("/skills manage", None);

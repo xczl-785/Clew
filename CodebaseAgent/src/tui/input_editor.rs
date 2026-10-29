@@ -217,6 +217,21 @@ impl InputEditor {
         self.preferred_column = None;
     }
 
+    pub(super) fn retract_paste_burst(&mut self, start: usize) -> bool {
+        let range = start..self.cursor_byte;
+        if start > self.cursor_byte
+            || !self.text.is_char_boundary(start)
+            || self.is_skill_range(&range)
+        {
+            return false;
+        }
+        self.replace(range, "");
+        self.cursor_byte = start;
+        self.clear_selection();
+        self.preferred_column = None;
+        true
+    }
+
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }

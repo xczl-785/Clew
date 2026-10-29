@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: permission alignment and repository-tool migration delivered; awaiting user verification` |
-| Active | 权限层及四工具迁移已实现并完成常规回归；当前 Codex 实测确认缺失 readonly 可首次创建，用户明确沿用该行为。未采用额外 readonly→deny 映射，原生边界回归已按已接受行为通过 |
-| Recommended action | 开发安装已完成；按更新清单复测同一路径的命令与四工具权限、缺失/已有路径区别。技术交付不代替用户体验与理解复核，不关闭 0009 |
+| State | `0009: reported permission cases verified; paste fix installed, awaiting terminal verification` |
+| Active | 权限迁移试用报告及宿主文件核验通过，测试环境已恢复；权限变更/重开生命周期尚未实机试用。Codex PasteBurst 修复已完成，359 项 TUI 回归通过并安装，详见[交付记录](archive/2026-10-29-paste-burst.md) |
+| Recommended action | 用户重启 CBA 后复测 Ctrl+V：已有草稿、中文与多行换行是否保留且不自动提交；随后再安排权限生命周期验收，不关闭 0009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master。UNC/断开盘/新挂载卷仍未完整验证；审批后置，旧工具排除迁移已启动 |
 
 ## Active
@@ -25,7 +25,7 @@
 
 首轮盘点及五个实施切片见 [推进计划](PRACTICE_PLAN.md#首轮盘点与实施切片2026-10-29)。A 权限规则及 C/D 工具迁移已落地：RepositoryAccess 消费同一有效权限，权限独立于命令；常规 all-targets 回归 1028 通过、25 忽略，后续新增用例另有定向证据。B 原生边界 6 项通过（含 21 个存在性场景）；用户依据当前 Codex 直接实测接受缺失 readonly 首次创建，不新增后端转换。过程与决定见[本轮调查记录](archive/2026-10-29-permission-migration-native-gap.md)。
 
-最终原生命令回归 7 项通过，格式与差异检查通过；`dev-install.ps1 -NoPathUpdate` 构建并更新默认应用和 helper。本轮未更改 MXC 实现、依赖或锁文件。用户复测尚未进行。
+最终原生命令回归 7 项通过，格式与差异检查通过；`dev-install.ps1 -NoPathUpdate` 构建并更新默认应用和 helper。本轮未更改 MXC 实现、依赖或锁文件。用户已完成报告列出的权限实机用例，宿主内容核验通过且测试环境已恢复；权限变更、新建/重开及恢复生命周期仍未完成本轮实机验收。
 
 ### 路径权限规则与 Codex 语义对齐
 

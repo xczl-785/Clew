@@ -206,6 +206,7 @@ fn copy_key(key: KeyEvent) -> bool {
 
 impl TuiState {
     pub(super) fn reset_selection_for_view(&mut self) {
+        self.finish_paste_burst();
         self.release_reading_selection();
         self.selection = SelectionState::default();
         self.input.clear_selection();

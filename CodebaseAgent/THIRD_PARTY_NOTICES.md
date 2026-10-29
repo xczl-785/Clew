@@ -1,5 +1,18 @@
 # Protocol and behavior references
 
+## OpenAI Codex paste-burst detection
+
+`src/tui/paste_burst.rs` is adapted from OpenAI Codex,
+`codex-rs/tui/src/bottom_pane/paste_burst.rs` at commit
+`59cd242d5ea7464c8450b9f50a802ffdba0a7407`.
+Copyright 2025 OpenAI. Licensed under Apache-2.0.
+The original [license](licenses/codex/LICENSE) and [notice](licenses/codex/NOTICE)
+are retained. Local changes and integration ownership are described in the source
+header and the paste-burst delivery record. This reuse does not add a Codex
+workspace or runtime dependency.
+
+## Protocol references
+
 The SIWC investigation and independent equivalence experiment reference
 `badlogic/pi-mono` at commit `7d75a0e3eb273dff753d49c066ea29fbe7b3b6f6`,
 especially `packages/ai/src/api/openai-responses.ts` and
