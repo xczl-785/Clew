@@ -2,6 +2,9 @@
 //!
 //! This is a lifecycle boundary, not a replacement for MXC access restrictions.
 //! See docs/helper-ownership-design.md for the source comparison and invariants.
+//! The 2026-10-29 reuse review retains this thin wrapper: transplanting upstream
+//! creation/termination adds handle/preservation adapters without removing any
+//! mechanism. Active-process accounting is the separate local evidence layer.
 
 use std::io;
 use std::mem::size_of;

@@ -13,3 +13,9 @@ pub mod request;
 mod job;
 #[cfg(windows)]
 mod launcher;
+
+#[cfg(windows)]
+mod proc_thread_attr;
+
+#[cfg(all(windows, test))]
+mod proc_thread_attr_tests;

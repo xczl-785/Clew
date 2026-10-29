@@ -36,7 +36,9 @@ This inventory describes the delivered explicit-policy Windows slice. It does no
 | `src/request.rs` | Codex `codex-rs/mxc-sandbox/src/policy.rs` and `src/transport.rs` at the fixed Codex revision | Independent serializable request; explicit path lists only; no symbol/glob/volume expansion or implicit grants; rejects roots, dot traversal, duplicate lexical paths and device namespaces; explicit network modes; rejects empty explicit environment and non-ASCII environment keys (values remain Unicode); retains fixed renderer, host startup-variable ownership, strict fallback, native UI settings and object-conflict normalization |
 | `src/bin/mxc-helper.rs` | Execution sequence informed by Codex `codex-rs/mxc-sandbox/src/native.rs`, `src/windows.rs`, and `src/lib.rs` at the fixed revision | New standalone entry and bounded stdin JSON; private structured control handle, made non-inheritable before workload creation; PSEC/deny gates and fixed native runner; raw spawn failure remains execution-unconfirmed, not an invented not-started fact; no Codex CLI or launcher environment-chunk dependency |
 | `src/job.rs` | New local Win32 implementation, behavior compared with Codex `codex-rs/utils/pty/src/win/job.rs` | Anonymous non-inheritable kill-on-close Job; no breakaway or descendant preservation; explicit active-process accounting and bounded reclamation observation |
-| `src/launcher.rs` | New local Win32 implementation; same Codex Job code is a comparison reference, not a copied utility crate | Atomic JOB_LIST assignment at creation plus HANDLE_LIST; suspended start; fail-closed creation/resume; no uncontained retry and no runtime dependency on Codex |
+| `src/launcher.rs` | Local helper glue using the extracted attribute component below | Atomic JOB_LIST assignment at creation plus HANDLE_LIST; suspended start; fail-closed creation/resume; no uncontained retry and no runtime dependency on Codex |
+| `src/proc_thread_attr.rs` | Extracted Codex `codex-rs/windows-sandbox-rs/src/proc_thread_attr.rs` at the fixed revision | Removes unused pseudoconsole and desktop-policy imports/constants/field/initialization/methods; adds provenance header; retained method bodies unchanged. Owns attribute backing storage and its release |
+| `src/proc_thread_attr_tests.rs` | New local regression tests | Attribute update capacity failure/drop and wrong-object-type Job creation rejection; kept separate from the extracted source |
 | `src/execution.rs` | New local execution owner | Owns Job/helper/readers, bounds retained output while draining, observes structured facts independently of reclamation, and retains ownership when observation times out |
 | `src/protocol.rs` | New local private control protocol | Fixed frames, order validation, unknown/incomplete results; business stdout/stderr and helper exit code cannot establish a business result |
 | `src/bin/mxc-capabilities.rs` | New local diagnostic entry using the same fixed PSEC APIs referenced by Codex `mxc-sandbox/src/lib.rs` and `src/native.rs` | Explicit capability-only operation; can create/close an empty security environment; starts no workload and is not evidence of full policy enforcement |
@@ -57,6 +59,13 @@ The following fixed Codex source hashes are over `git show` blob bytes (LF), so 
 | `codex-rs/mxc-sandbox/src/transport.rs` | `d062884a92b9778caa20529730f3bd9a192b7346851ba28bd4be3af79b91eb20` |
 | `codex-rs/mxc-sandbox/src/lib.rs` | `c8f87cb81ce930b2101ec0535bdb8198a3e0ae21b807f92b4266d54260351f4a` |
 | `codex-rs/utils/pty/src/win/job.rs` | `df54d9d966509871403c5237412a3c7ff17cbdb9766b9690438f27c3b683bdcf` |
+| `codex-rs/windows-sandbox-rs/src/proc_thread_attr.rs` | `183264387d511e1bcd1f0f72cfdf2fc25b33a7326b867ab44a2b7b925ccfbfac` |
+
+### Attribute component update procedure
+
+Read the original blob at the fixed revision and verify the hash above before comparing a new upstream revision. Compare the retained constructor, pointer accessor, handle/job setters, update and Drop bodies; reapply only the listed PTY/desktop removal and provenance header. Retain upstream buffer representation and backing-vector ownership rather than mixing in an untracked local implementation. Record any future behavioral patch explicitly. Run local failure tests plus helper launch, cancellation/output, parent-death and deployment regressions before changing the baseline. The existing Apache LICENSE and preserved Codex NOTICE cover this extraction; no dependency or feature change was made.
+
+The 2026-10-29 review retained the local Job wrapper and fixed control framing: extracting a few equivalent Win32 calls would require adapting upstream ownership/preservation dependencies, while JSON framing would need EOF/limit/error patches and wire/deployment migration without replacing Observer. Their local ownership remains explicit. See [fidelity review](extraction-fidelity-review.md) for scope and revisit conditions.
 
 ## Scope of behavioral comparison
 

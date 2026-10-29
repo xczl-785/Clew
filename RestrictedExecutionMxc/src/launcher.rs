@@ -1,22 +1,21 @@
-//! Private Windows helper creation. New local implementation using Win32 APIs.
-//! Compared with Codex 59cd242d5ea7464c8450b9f50a802ffdba0a7407
-//! utils/pty/src/win/job.rs: atomically assigns JOB_LIST during creation and
-//! rejects every containment failure; never retries outside the job.
+//! Private helper launch glue using Codex-derived process attributes.
+//! The attribute list binds the Job atomically; no uncontained retry.
 
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
-use std::mem::{size_of, size_of_val, zeroed};
+use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::*;
 
 use crate::job::ExecutionJob as Job;
+use crate::proc_thread_attr::ProcThreadAttributeList;
 
 pub(crate) struct Helper {
     pub job: Job,
@@ -69,36 +68,6 @@ fn pipe(parent_reads: bool) -> io::Result<(File, OwnedHandle)> {
     Ok((File::from(parent), child))
 }
 
-struct Attributes(Vec<usize>);
-
-impl Attributes {
-    fn new() -> io::Result<Self> {
-        let mut bytes = 0;
-        unsafe { InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes) };
-        if bytes == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut storage = vec![0; bytes.div_ceil(size_of::<usize>())];
-        if unsafe {
-            InitializeProcThreadAttributeList(storage.as_mut_ptr().cast(), 2, 0, &mut bytes)
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self(storage))
-    }
-
-    fn pointer(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        self.0.as_mut_ptr().cast()
-    }
-}
-
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        unsafe { DeleteProcThreadAttributeList(self.pointer()) };
-    }
-}
-
 pub(crate) fn spawn(helper_path: &Path) -> io::Result<Helper> {
     if !helper_path.is_absolute() {
         return Err(io::Error::new(
@@ -112,41 +81,14 @@ pub(crate) fn spawn(helper_path: &Path) -> io::Result<Helper> {
     let (stdout, child_stdout) = pipe(true)?;
     let (stderr, child_stderr) = pipe(true)?;
     let (control, child_control) = pipe(true)?;
-    let mut handles: [HANDLE; 4] = [
+    let mut attributes = ProcThreadAttributeList::new(2)?;
+    attributes.set_handle_list(vec![
         child_input.as_raw_handle(),
         child_stdout.as_raw_handle(),
         child_stderr.as_raw_handle(),
         child_control.as_raw_handle(),
-    ];
-    let mut jobs = [job.raw_handle()];
-    let mut attributes = Attributes::new()?;
-    for (attribute, data, bytes) in [
-        (
-            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-            handles.as_mut_ptr().cast(),
-            size_of_val(&handles),
-        ),
-        (
-            PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-            jobs.as_mut_ptr().cast(),
-            size_of_val(&jobs),
-        ),
-    ] {
-        if unsafe {
-            UpdateProcThreadAttribute(
-                attributes.pointer(),
-                0,
-                attribute,
-                data,
-                bytes,
-                null_mut(),
-                null(),
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-    }
+    ])?;
+    attributes.set_job(job.raw_handle())?;
     let command = format!(
         "mxc-helper --control {}",
         child_control.as_raw_handle() as usize
@@ -173,7 +115,7 @@ pub(crate) fn spawn(helper_path: &Path) -> io::Result<Helper> {
     startup.StartupInfo.hStdInput = child_input.as_raw_handle();
     startup.StartupInfo.hStdOutput = child_stdout.as_raw_handle();
     startup.StartupInfo.hStdError = child_stderr.as_raw_handle();
-    startup.lpAttributeList = attributes.pointer();
+    startup.lpAttributeList = attributes.as_mut_ptr();
     let mut info: PROCESS_INFORMATION = unsafe { zeroed() };
     let created = unsafe {
         CreateProcessW(

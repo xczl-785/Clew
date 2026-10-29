@@ -1,5 +1,7 @@
 # 自有 helper 的 Windows 所有权与父死清理设计
 
+2026-10-29 来源修正：本文是早期设计记录，当时漏查了 Codex `windows-sandbox-rs/src/proc_thread_attr.rs` 已有的原子 JOB_LIST/HANDLE_LIST 封装。当前 launcher 已迁移该组件；原子纳管不是必须自写底层的理由。保留此处生命周期分析，完整取舍见[剥离忠实度复核](extraction-fidelity-review.md)，实际来源以 [SOURCES](SOURCES.md) 为准。
+
 2026-10-28，只读核查与实施建议；未运行探针、未修改源码或 CodebaseAgent。范围是普通管道 helper，不设计 PTY 或后台保活。依据 Codex 固定提交 `59cd242d5ea7464c8450b9f50a802ffdba0a7407`；下述三个参考文件工作树无差异。
 
 ## 推荐实现
