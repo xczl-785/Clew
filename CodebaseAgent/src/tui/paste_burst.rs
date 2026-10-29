@@ -1,7 +1,7 @@
 // Derived from OpenAI Codex 59cd242d5ea7464c8450b9f50a802ffdba0a7407.
 // Copyright 2025 OpenAI. Licensed under Apache-2.0.
 // Source: codex-rs/tui/src/bottom_pane/paste_burst.rs
-// CBA adaptation: omit unused direct-insert helpers; use standard test assertions.
+// CBA adaptation: use standard test assertions.
 //! Paste-burst detection for terminals without bracketed paste.
 //!
 //! On some platforms (notably Windows), pastes often arrive as a rapid stream of
@@ -348,6 +348,14 @@ impl PasteBurst {
     pub fn newline_should_insert_instead_of_submit(&self, now: Instant) -> bool {
         let in_burst_window = self.burst_window_until.is_some_and(|until| now <= until);
         self.is_active() || in_burst_window
+    }
+
+    /// Decide if Enter should insert a newline for callers that insert chars immediately.
+    pub fn direct_insert_newline_should_insert(&self, now: Instant) -> bool {
+        self.newline_should_insert_instead_of_submit(now)
+            || self
+                .last_plain_char_time
+                .is_some_and(|t| now.duration_since(t) <= PASTE_BURST_CHAR_INTERVAL)
     }
 
     /// Keep the burst window alive.

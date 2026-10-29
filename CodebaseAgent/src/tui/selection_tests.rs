@@ -63,6 +63,71 @@ fn request_text(state: &TuiState) -> &str {
 }
 
 #[test]
+fn ctrl_v_queues_one_atomic_clipboard_paste_with_leading_newline() {
+    let mut state = state();
+    state.input = "draft:".to_owned().into();
+    render(&mut state, 70);
+    for _ in 0..2 {
+        assert!(matches!(
+            key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL),
+            UiAction::Continue
+        ));
+    }
+    assert!(matches!(
+        state.selection.request.as_ref().map(|request| &request.0),
+        Some(clipboard::Operation::Read)
+    ));
+    let mut worker = clipboard::ClipboardWorker::with_operations_backend(|operation| {
+        assert!(matches!(operation, clipboard::Operation::Read));
+        Ok(Some("\r\n两部分都处理好了：\r\n第二行\n第三行".to_owned()))
+    });
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(
+        state.input.text,
+        "draft:\n两部分都处理好了：\n第二行\n第三行"
+    );
+    assert!(state.submitted_draft.is_none());
+}
+
+#[test]
+fn ctrl_v_replaces_selected_input_and_explicit_paste_invalidates_old_read() {
+    let mut state = state();
+    state.input = "replace me".to_owned().into();
+    render(&mut state, 70);
+    drag_input(&mut state);
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    let mut worker =
+        clipboard::ClipboardWorker::with_operations_backend(|_| Ok(Some("新\n内容".into())));
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(state.input.text, "新\n内容");
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    state.handle_event(Event::Paste("\n整段".into()));
+    drain_copy(&mut state, &mut worker);
+    assert_eq!(
+        state.input.text, "新\n内容\n整段",
+        "late clipboard must not duplicate a newer explicit paste"
+    );
+}
+
+#[test]
+fn ctrl_v_only_reads_for_real_shortcut_and_respects_modal_and_running_boundaries() {
+    let mut state = state();
+    render(&mut state, 70);
+    state.handle_event(Event::Paste("v\n中文".into()));
+    assert!(state.selection.request.is_none());
+    state.running = true;
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert!(state.selection.request.is_none());
+    state.delivery.steering_enabled = true;
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert!(state.selection.request.is_some());
+    state.selection.request = None;
+    state.open_sessions(Vec::new());
+    key(&mut state, KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert!(state.selection.request.is_none());
+}
+
+#[test]
 fn input_mouse_selection_uses_drawn_geometry_and_copies_plain_multiline_text() {
     let mut state = state();
     let text = "\u{4e2d}\u{6587} alpha\nsecond \u{1f469}\u{200d}\u{1f4bb}";

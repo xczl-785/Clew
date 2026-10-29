@@ -2,7 +2,7 @@
 
 ## Quick Read
 
-终端粘贴支持显式 Paste 和 Codex PasteBurst 按键流回退；识别出的多行内容留在草稿，普通提交仍由后续 Enter 触发。识别边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，本轮验证见[交付记录](../archive/2026-10-29-paste-burst.md)。
+终端粘贴支持 Windows VT 整段 Paste、实际 Ctrl+V 快捷键的异步剪贴板读取，以及 Codex PasteBurst 按键流回退；多行内容留在草稿，普通提交仍由后续 Enter 触发。识别边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，真实 ConPTY 与应用回归证据见[交付记录](../archive/2026-10-29-paste-burst.md)。
 
 - **id**: `tui-conversation`
 - **name**: TUI 对话、输入交付与会话管理

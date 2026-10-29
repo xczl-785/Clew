@@ -9,6 +9,11 @@ members = ["crates/responses-protocol", "crates/restricted-execution-mxc"]
 default-members = ["."]
 resolver = "3"
 
+# Windows bracketed paste transport (upstream PR #1030); pin until released upstream.
+# Keep ratatui and this application on the same crossterm event/backend types.
+[patch.crates-io]
+crossterm = { git = "https://github.com/eitsupi/crossterm", rev = "94ed7154e35d24a2f643c61760e1eb05b8ca9e63" }
+
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }

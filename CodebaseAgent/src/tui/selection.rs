@@ -32,6 +32,7 @@ enum ClipboardOwner {
     Paste {
         text: String,
         cursor: usize,
+        selection: Option<Range<usize>>,
         generation: u64,
     },
 }
@@ -298,6 +299,7 @@ impl TuiState {
             ClipboardOwner::Paste {
                 text: self.input.text.clone(),
                 cursor: self.input.cursor_byte,
+                selection: self.input.selection_range(),
                 generation: self.selection.generation,
             },
         ));
@@ -327,13 +329,14 @@ impl TuiState {
                     ClipboardOwner::Paste {
                         text,
                         cursor,
+                        selection,
                         generation,
                     } => {
                         *generation == self.selection.generation
                             && *text == self.input.text
                             && *cursor == self.input.cursor_byte
+                            && *selection == self.input.selection_range()
                             && self.composer_accepts_paste()
-                            && !self.has_copy_selection()
                     }
                 };
                 if !owner_current {
@@ -444,6 +447,19 @@ impl TuiState {
         if let Event::Key(key) = event {
             if key.kind == KeyEventKind::Release {
                 return false;
+            }
+            // Only an explicit shortcut reads the clipboard. Terminal-produced text
+            // and bracketed Paste events already carry their own payload.
+            if matches!(key.code, KeyCode::Char('v' | 'V'))
+                && (key.modifiers == KeyModifiers::CONTROL
+                    || key.modifiers == KeyModifiers::CONTROL | KeyModifiers::SHIFT)
+                && self.composer_accepts_paste()
+            {
+                if key.kind == KeyEventKind::Press {
+                    self.finish_paste_burst();
+                    self.queue_paste();
+                }
+                return true;
             }
             if self.selection_copy_key(*key) {
                 return true;

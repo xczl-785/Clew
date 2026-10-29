@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: reported permission cases verified; paste fix installed, awaiting terminal verification` |
-| Active | 权限迁移试用报告及宿主文件核验通过，测试环境已恢复；权限变更/重开生命周期尚未实机试用。Codex PasteBurst 修复已完成，359 项 TUI 回归通过并安装，详见[交付记录](archive/2026-10-29-paste-burst.md) |
-| Recommended action | 用户重启 CBA 后复测 Ctrl+V：已有草稿、中文与多行换行是否保留且不自动提交；随后再安排权限生命周期验收，不关闭 0009 |
+| State | `0009: permission report verified; explicit Windows paste transport installed, awaiting user acceptance` |
+| Active | 权限报告与清理状态已独立复核，无残留；生命周期仍未实机验收。明确粘贴入口已落地：固定 crossterm VT 补丁、快捷键剪贴板和短中文回退；1046 项整体回归通过、25 忽略，真实 ConPTY 验证通过，默认程序与 helper 已安装。证据与上游限制见[交付记录](archive/2026-10-29-paste-burst.md) |
+| Recommended action | 用户重启验证 Ctrl+V（短中文、多行、首换行）、右键及常用编辑/鼠标操作；不以协议探针替代用户终端验收，不关闭 0009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master。UNC/断开盘/新挂载卷仍未完整验证；审批后置，旧工具排除迁移已启动 |
 
 ## Active

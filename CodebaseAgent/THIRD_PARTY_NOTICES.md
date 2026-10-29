@@ -11,6 +11,15 @@ are retained. Local changes and integration ownership are described in the sourc
 header and the paste-burst delivery record. This reuse does not add a Codex
 workspace or runtime dependency.
 
+## Crossterm Windows paste transport
+
+The Cargo dependency patch for `crossterm` uses the MIT-licensed upstream Windows
+VT input work in [PR #1030](https://github.com/crossterm-rs/crossterm/pull/1030),
+pinned to `eitsupi/crossterm` commit `94ed7154e35d24a2f643c61760e1eb05b8ca9e63`.
+The dependency retains its own LICENSE. No parser implementation is copied into
+CBA. Replace the patch with an upstream release after equivalent Windows paste,
+keyboard, mouse, and console-mode restoration checks pass.
+
 ## Protocol references
 
 The SIWC investigation and independent equivalence experiment reference

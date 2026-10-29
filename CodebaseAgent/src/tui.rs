@@ -940,8 +940,16 @@ fn initialize_terminal(locale: &LocaleSnapshot) -> Result<TuiTerminal, String> {
         let _ = disable_raw_mode();
         return Err(locale.format(&messages::terminal_enter(error.to_string())));
     }
-    // Some Windows backends explicitly return Unsupported. Paste support is optional.
-    let _ = execute!(stdout, EnableBracketedPaste);
+    // Legacy consoles may lack explicit paste transport. Other failures can happen
+    // after the input mode changed: attempt paired cleanup and do not run half-set up.
+    if let Err(error) = execute!(stdout, EnableBracketedPaste) {
+        let _ = execute!(stdout, DisableBracketedPaste);
+        if error.kind() != io::ErrorKind::Unsupported {
+            let _ = execute!(stdout, DisableMouseCapture, LeaveAlternateScreen);
+            let _ = disable_raw_mode();
+            return Err(locale.format(&messages::terminal_init(error.to_string())));
+        }
+    }
     Terminal::new(CursorBackend::new(CrosstermBackend::new(stdout))).map_err(|error| {
         let mut stdout = io::stdout();
         let _ = execute!(stdout, DisableBracketedPaste);
@@ -964,11 +972,8 @@ fn restore_terminal<T>(
         terminal.backend_mut(),
         crossterm::terminal::EndSynchronizedUpdate
     );
-    let _ = execute!(
-        terminal.backend_mut(),
-        DisableBracketedPaste,
-        SetCursorStyle::DefaultUserShape
-    );
+    let paste_result = execute!(terminal.backend_mut(), DisableBracketedPaste);
+    let _ = execute!(terminal.backend_mut(), SetCursorStyle::DefaultUserShape);
     let screen_result = execute!(
         terminal.backend_mut(),
         DisableMouseCapture,
@@ -977,6 +982,11 @@ fn restore_terminal<T>(
     let raw_mode_result = disable_raw_mode();
     let cursor_result = terminal.show_cursor();
     result.and_then(|outcome| {
+        if let Err(error) = paste_result
+            && error.kind() != io::ErrorKind::Unsupported
+        {
+            return Err(locale.format(&messages::terminal_restore(error.to_string())));
+        }
         screen_result
             .map_err(|error| locale.format(&messages::terminal_leave(error.to_string())))?;
         raw_mode_result
@@ -2265,10 +2275,7 @@ impl TuiState {
             if self.paste_burst.append_control_char_if_active(ch, now) {
                 return true;
             }
-            if self
-                .paste_burst
-                .newline_should_insert_instead_of_submit(now)
-            {
+            if self.paste_burst.direct_insert_newline_should_insert(now) {
                 self.apply_composer_paste(&ch.to_string());
                 self.paste_burst.extend_window(now);
                 return true;
@@ -3981,6 +3988,60 @@ mod tests {
             matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             now + Duration::from_millis(250)), UiAction::Submit(text) if text == "existing draft: ab\n\n中    尾")
         );
+    }
+
+    #[test]
+    fn paste_burst_short_chinese_first_line_does_not_submit() {
+        let mut state = state();
+        let now = std::time::Instant::now();
+        let first_line = "两部分都处理好了：";
+        for (index, ch) in first_line.chars().enumerate() {
+            assert!(matches!(
+                state.handle_key_at(
+                    KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE),
+                    now + Duration::from_millis(index as u64)
+                ),
+                UiAction::Continue
+            ));
+        }
+        assert!(
+            matches!(
+                state.handle_key_at(
+                    KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                    now + Duration::from_millis(first_line.chars().count() as u64)
+                ),
+                UiAction::Continue
+            ),
+            "short Chinese paste line must not submit"
+        );
+        assert_eq!(state.input.text, "两部分都处理好了：\n");
+    }
+
+    #[test]
+    fn paste_burst_short_ime_keeps_slow_enter_and_captures_fast_tab() {
+        let mut state = state();
+        let now = std::time::Instant::now();
+        state.handle_key_at(KeyEvent::new(KeyCode::Char('中'), KeyModifiers::NONE), now);
+        assert_eq!(state.input.text, "中");
+        assert!(
+            matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+            now + Duration::from_millis(20)), UiAction::Submit(text) if text == "中")
+        );
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        state.handle_key_at(
+            KeyEvent::new(KeyCode::Char('文'), KeyModifiers::NONE),
+            now + Duration::from_millis(30),
+        );
+        assert!(matches!(
+            state.handle_key_at(
+                KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
+                now + Duration::from_millis(31)
+            ),
+            UiAction::Continue
+        ));
+        assert_eq!(state.input.text, "文    ");
+        assert!(state.delivery.pending_inputs.queued().is_empty());
     }
 
     #[test]
