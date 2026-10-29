@@ -159,7 +159,16 @@ fn find_files_preserves_repository_safety_and_skips_links() {
     fs::write(repository.root.join("src/visible.rs"), "").unwrap();
     fs::write(repository.root.join(".env"), "secret").unwrap();
     create_directory_link(&repository.root.join("src"), &repository.root.join("alias"));
-    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        denied: vec![repository.root.join(".env")],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_permissions(permissions)
+        .unwrap();
     let (error, result) = execute(&mut registry, "find_files", "{}");
     assert!(!error);
     assert_eq!(result["files"], serde_json::json!(["src/visible.rs"]));
@@ -249,7 +258,7 @@ impl Drop for TempRepository {
 }
 
 #[test]
-fn bulk_tools_skip_sensitive_files_and_bound_search_matches() {
+fn bulk_tools_skip_denied_files_and_bound_search_matches() {
     let repository = TempRepository::new();
     fs::write(repository.root.join(".env"), "needle=secret\n").unwrap();
     fs::write(repository.root.join("CERT.PEM"), "needle=secret\n").unwrap();
@@ -260,7 +269,19 @@ fn bulk_tools_skip_sensitive_files_and_bound_search_matches() {
         )
         .unwrap();
     }
-    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        denied: vec![
+            repository.root.join(".env"),
+            repository.root.join("CERT.PEM"),
+        ],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_permissions(permissions)
+        .unwrap();
 
     let (is_error, list) = execute(&mut registry, "list_files", r#"{}"#);
     assert!(!is_error);
@@ -277,7 +298,7 @@ fn bulk_tools_skip_sensitive_files_and_bound_search_matches() {
 }
 
 #[test]
-fn tools_reject_aliases_to_sensitive_targets_after_canonicalization() {
+fn tools_reject_aliases_to_denied_targets_after_canonicalization() {
     let repository = TempRepository::new();
     let metadata = repository.root.join(".GiT");
     fs::create_dir(&metadata).unwrap();
@@ -291,7 +312,16 @@ fn tools_reject_aliases_to_sensitive_targets_after_canonicalization() {
     let config_alias = repository.root.join("safe-config");
     create_directory_link(&config_directory, &config_alias);
 
-    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        denied: vec![metadata.clone(), config_directory.join(".ENV.local")],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_permissions(permissions)
+        .unwrap();
     let cases = [
         ("list_files", r#"{"path":"safe-metadata"}"#),
         (
@@ -309,6 +339,193 @@ fn tools_reject_aliases_to_sensitive_targets_after_canonicalization() {
         assert!(is_error);
         assert_eq!(value["error"]["code"], "AccessDenied");
     }
+}
+
+#[test]
+fn default_repository_tools_read_previously_named_sensitive_files() {
+    let repository = TempRepository::new();
+    fs::create_dir(repository.root.join(".git")).unwrap();
+    for name in [".env", "cert.pem", ".git/config"] {
+        fs::write(repository.root.join(name), "fixture-only\n").unwrap();
+    }
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    for name in [".env", "cert.pem", ".git/config"] {
+        let (error, output) = execute(
+            &mut registry,
+            "read_file",
+            &serde_json::json!({
+                "path": name, "start_line": 1, "end_line": 1
+            })
+            .to_string(),
+        );
+        assert!(!error, "{name}: {output}");
+    }
+    let (error, output) = execute(&mut registry, "find_files", "{}");
+    assert!(!error);
+    assert_eq!(output["returned"], 3);
+}
+
+#[test]
+fn read_permissions_apply_without_commands_and_filter_before_pagination() {
+    let repository = TempRepository::new();
+    fs::create_dir(repository.root.join("private")).unwrap();
+    fs::write(
+        repository.root.join("private/hidden.txt"),
+        "needle-secret\n",
+    )
+    .unwrap();
+    fs::write(repository.root.join("a-denied.txt"), "needle-secret\n").unwrap();
+    for name in ["b-visible.txt", "c-visible.txt"] {
+        fs::write(repository.root.join(name), "needle-public\n").unwrap();
+    }
+    create_directory_link(
+        &repository.root.join("private"),
+        &repository.root.join("alias"),
+    );
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        denied: vec![
+            repository.root.join("private"),
+            repository.root.join("a-denied.txt"),
+        ],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_permissions(permissions.clone())
+        .unwrap();
+    assert_eq!(registry.effective_permissions(), Some(&permissions));
+    assert!(
+        !registry
+            .specifications()
+            .iter()
+            .any(|spec| spec.name() == "run_command")
+    );
+    for tool in ["list_files", "find_files"] {
+        let (error, first) = execute(&mut registry, tool, r#"{"limit":1}"#);
+        assert!(!error, "{first}");
+        assert_eq!(first["next_offset"], 1);
+        assert!(!first.to_string().contains("a-denied"));
+        assert!(!first.to_string().contains("private"));
+        assert!(!first.to_string().contains("alias"));
+        let (error, last) = execute(&mut registry, tool, r#"{"limit":1,"offset":1}"#);
+        assert!(!error);
+        assert!(last.to_string().contains("c-visible.txt"));
+        assert_eq!(last["truncated"], false);
+    }
+    let (error, search) = execute(&mut registry, "search_text", r#"{"query":"needle"}"#);
+    assert!(!error);
+    assert_eq!(search["returned"], 2);
+    assert!(!search.to_string().contains("secret"));
+    for (tool, arguments) in [
+        (
+            "read_file",
+            r#"{"path":"alias/hidden.txt","start_line":1,"end_line":1}"#,
+        ),
+        ("list_files", r#"{"path":"private"}"#),
+        ("find_files", r#"{"path":"alias"}"#),
+        ("search_text", r#"{"path":"alias","query":"needle"}"#),
+    ] {
+        let (error, result) = execute(&mut registry, tool, arguments);
+        assert!(error);
+        assert_eq!(result["error"]["code"], "AccessDenied");
+    }
+}
+
+#[test]
+fn external_read_grants_do_not_expand_repository_tools() {
+    let repository = TempRepository::new();
+    let outside = TempRepository::new();
+    fs::write(outside.root.join("outside.txt"), "outside\n").unwrap();
+    create_directory_link(&outside.root, &repository.root.join("outside-link"));
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        readonly: vec![outside.root.clone()],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    let mut registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_permissions(permissions)
+        .unwrap();
+    let (error, listing) = execute(&mut registry, "list_files", "{}");
+    assert!(!error);
+    assert_eq!(listing["entries"][0]["path"], "outside-link");
+    let (error, found) = execute(&mut registry, "find_files", "{}");
+    assert!(!error);
+    assert_eq!(found["returned"], 0);
+    for path in [
+        "outside-link/outside.txt".to_owned(),
+        outside
+            .root
+            .join("outside.txt")
+            .to_string_lossy()
+            .into_owned(),
+        "../outside.txt".to_owned(),
+    ] {
+        let (error, result) = execute(
+            &mut registry,
+            "read_file",
+            &serde_json::json!({
+                "path": path, "start_line": 1, "end_line": 1
+            })
+            .to_string(),
+        );
+        assert!(error);
+        assert_eq!(result["error"]["code"], "PathEscapesRepository");
+    }
+}
+
+#[test]
+fn default_read_view_has_a_snapshot_and_rejects_another_workspace() {
+    let repository = TempRepository::new();
+    let outside = TempRepository::new();
+    let registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap());
+    let permissions = registry.effective_permissions().unwrap();
+    assert!(permissions.readwrite().is_empty());
+    assert_eq!(
+        permissions.readonly(),
+        &[fs::canonicalize(&repository.root).unwrap()]
+    );
+    let other = codebase_agent::permissions::PermissionSettings {
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&outside.root, &[])
+    .unwrap();
+    assert!(registry.with_permissions(other).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn installed_commands_cannot_drift_from_repository_permissions() {
+    let repository = TempRepository::new();
+    let settings = codebase_agent::permissions::PermissionSettings {
+        include_temp: false,
+        ..Default::default()
+    };
+    let permissions = settings.resolve(&repository.root, &[]).unwrap();
+    let registry = ToolRegistry::new(RepositoryBinding::new(&repository.root).unwrap())
+        .with_command_execution(
+            permissions.clone(),
+            codebase_agent::restricted_execution::MxcExecutionAdapter::from_helper(
+                fs::canonicalize(&repository.root)
+                    .unwrap()
+                    .join("missing-helper.exe"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(registry.effective_permissions(), Some(&permissions));
+    let changed = codebase_agent::permissions::PermissionSettings {
+        denied: vec![repository.root.join("future-secret")],
+        ..settings
+    }
+    .resolve(&repository.root, &[])
+    .unwrap();
+    assert!(registry.clone().with_permissions(changed).is_err());
+    assert!(registry.with_permissions(permissions).is_ok());
 }
 
 #[test]

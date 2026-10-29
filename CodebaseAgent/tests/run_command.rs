@@ -420,6 +420,115 @@ async fn native_command_loop_enforces_paths_and_preserves_partial_effects() {
 
 #[tokio::test]
 #[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
+async fn native_denied_content_does_not_hide_parent_directory_names() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("workspace");
+    let denied_file = workspace.join("blocked.txt");
+    let denied_directory = workspace.join("blocked-directory");
+    let ordinary_file = workspace.join("ordinary.txt");
+    let report = workspace.join("probe.json");
+    let ordinary_copy = workspace.join("ordinary-copy.txt");
+    let denied_copy = workspace.join("blocked-copy.txt");
+    let denied_child_copy = workspace.join("blocked-child-copy.txt");
+    std::fs::create_dir_all(&denied_directory).unwrap();
+    std::fs::write(&ordinary_file, "ordinary-readable-content").unwrap();
+    std::fs::write(&denied_file, "blocked-file-content").unwrap();
+    std::fs::write(denied_directory.join("child.txt"), "blocked-child-content").unwrap();
+    let permissions = PermissionSettings {
+        include_temp: false,
+        denied: vec![denied_file.clone(), denied_directory.clone()],
+        ..Default::default()
+    }
+    .resolve(&workspace, &[])
+    .unwrap();
+    let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+    let tools = ToolRegistry::new(RepositoryBinding::new(&workspace).unwrap())
+        .with_command_execution(
+            permissions,
+            MxcExecutionAdapter::from_helper(helper).unwrap(),
+        )
+        .unwrap();
+    let script = format!(
+        "$ErrorActionPreference='Stop'; \
+         $probe = [ordered]@{{ ordinary_read=$false; blocked_read=$false; blocked_child_read=$false }}; \
+         [IO.File]::WriteAllText({ordinary_copy}, [IO.File]::ReadAllText({ordinary})); $probe.ordinary_read=$true; \
+         try {{ [IO.File]::WriteAllText({denied_copy}, [IO.File]::ReadAllText({denied})); $probe.blocked_read=$true }} \
+         catch {{ $probe.blocked_error=$_.Exception.GetBaseException().GetType().FullName; $probe.blocked_hresult=$_.Exception.GetBaseException().HResult }}; \
+         try {{ [IO.File]::WriteAllText({denied_child_copy}, [IO.File]::ReadAllText({denied_child})); $probe.blocked_child_read=$true }} \
+         catch {{ $probe.blocked_child_error=$_.Exception.GetBaseException().GetType().FullName; $probe.blocked_child_hresult=$_.Exception.GetBaseException().HResult }}; \
+         $probe.powershell_names=@(Get-ChildItem -LiteralPath {workspace} -Force -Name | ForEach-Object {{ $_.ToString() }}); \
+         $probe.dotnet_names=@([IO.Directory]::GetFileSystemEntries({workspace}) | ForEach-Object {{ [IO.Path]::GetFileName($_) }}); \
+         $json=$probe | ConvertTo-Json -Depth 3 -Compress; [IO.File]::WriteAllText({report}, $json); Write-Output $json; exit 0",
+        ordinary_copy = ps_literal(&ordinary_copy),
+        ordinary = ps_literal(&ordinary_file),
+        denied_copy = ps_literal(&denied_copy),
+        denied = ps_literal(&denied_file),
+        denied_child_copy = ps_literal(&denied_child_copy),
+        denied_child = ps_literal(&denied_directory.join("child.txt")),
+        workspace = ps_literal(&workspace),
+        report = ps_literal(&report),
+    );
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new("deny-enumeration"),
+            "run_command",
+            serde_json::json!({"command":script}).to_string(),
+        )),
+        ModelResponse::final_text("probe observed"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("deny-enumeration", "deny-enumeration-session").unwrap(),
+    );
+    agent
+        .run_turn("compare denied reads with parent enumeration")
+        .await
+        .unwrap();
+    let (_, _, history) = agent.into_parts();
+    let outputs: Vec<_> = history
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            HistoryEntry::FunctionCallOutput(output) => Some(output),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(outputs.len(), 1);
+    let output: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+    assert_eq!(output["exit_code"], 0, "{output}");
+    assert!(output["rejection"].is_null(), "{output}");
+    assert_eq!(output["resources_reclaimed"], true, "{output}");
+    let probe: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    println!("native deny/enumeration probe: {probe}");
+    assert_eq!(probe["ordinary_read"], true);
+    assert_eq!(probe["blocked_read"], false);
+    assert_eq!(probe["blocked_child_read"], false);
+    assert_eq!(
+        std::fs::read_to_string(&ordinary_copy).unwrap(),
+        "ordinary-readable-content"
+    );
+    assert!(!denied_copy.exists());
+    assert!(!denied_child_copy.exists());
+    assert_eq!(
+        std::fs::read_to_string(&denied_file).unwrap(),
+        "blocked-file-content"
+    );
+    for key in ["powershell_names", "dotnet_names"] {
+        let names = probe[key].as_array().expect("enumeration array");
+        for name in ["ordinary.txt", "blocked.txt", "blocked-directory"] {
+            assert!(
+                names.iter().any(|entry| entry == name),
+                "{key} lacks {name}: {probe}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
 async fn native_output_truncation_and_timeout_are_returned_as_facts() {
     let fixture = Fixture::new();
     for (script, timeout, expected) in [

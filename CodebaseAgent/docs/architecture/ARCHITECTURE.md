@@ -92,7 +92,9 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - 文件元信息、编码和大小限制；
 - 工具可复用的底层只读操作。
 
-这是路径安全的唯一事实来源。各个工具不得自行实现不同的根目录判断。
+RepositoryBinding 保存可持久化的仓库身份和根内路径边界；RepositoryAccess 组合绑定与当前会话的 EffectivePermissions，集中执行读取、枚举和别名目标的权限检查。权限规则及 read 判定归 `permissions`，访问层不得复制规则优先级；各工具不得自行实现根目录判断或独立名称黑名单。访问层在条目返回前过滤拒绝目标，工具负责查询、分页、文件格式和输出上限。
+
+ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。权限不写入 RepositoryBinding 或 History；恢复重新计算、子方继承，命令与仓库访问消费同一会话快照。
 
 ### `src/tools/`
 

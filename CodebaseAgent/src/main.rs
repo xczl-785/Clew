@@ -385,18 +385,21 @@ async fn run(
             .map_err(|error| locale.text(&error))?,
     );
     let limits = execution_limits_for_model(&app_config, arguments.debug_compact, &selected_model);
+    let factory = model_runtime::SessionFactory::new(
+        repository,
+        app_config.clone(),
+        app_config.execution_runtime(),
+        arguments.debug_compact,
+    )
+    .with_skill_environment(environment);
+    let permissions = factory
+        .session_permissions(store.path())
+        .map_err(|error| locale.text(&error.message()))?;
+    let tools = tools
+        .with_permissions(permissions.clone())
+        .map_err(|error| format!("repository permissions unavailable: {error:?}"))?;
     #[cfg(windows)]
     let tools = {
-        let factory = model_runtime::SessionFactory::new(
-            repository,
-            app_config.clone(),
-            app_config.execution_runtime(),
-            arguments.debug_compact,
-        )
-        .with_skill_environment(environment);
-        let permissions = factory
-            .command_permissions(store.path())
-            .map_err(|error| locale.text(&error.message()))?;
         tools
             .with_command_execution(
                 permissions,

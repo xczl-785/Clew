@@ -46,7 +46,7 @@ impl CommandExecution {
 
     pub(super) fn permission_context(&self) -> String {
         format!(
-            "{}\nrun_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. No approval, escalation, unsandboxed fallback, automatic retry, rollback, PTY or background session is available. Completed writes may remain after a later failure. Legacy repository tools remain read-only with their existing file exclusions; their filtering differs from command access. These command permissions do not claim to govern those legacy tools.",
+            "{}\nrun_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. No approval, escalation, unsandboxed fallback, automatic retry, rollback, PTY or background session is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.",
             self.permissions.summary()
         )
     }
@@ -140,7 +140,7 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "run_command",
-        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. The host prepares a compatible cwd and initializes PowerShell UTF-8 output. cwd defaults to the workspace and never grants access. No escalation or automatic retry. Output is bounded; inspect diagnostic, truncation and resource facts. A nonzero exit is not proof of sandbox denial; null rejection is not proof that no operation was blocked. A failure does not undo completed writes. Legacy repository-tool file exclusions do not apply to command access.",
+        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. The host prepares a compatible cwd and initializes PowerShell UTF-8 output. cwd defaults to the workspace and never grants access. No escalation or automatic retry. Output is bounded; inspect diagnostic, truncation and resource facts. A nonzero exit is not proof of sandbox denial; null rejection is not proof that no operation was blocked. A failure does not undo completed writes. Repository read tools share effective read/deny rules but remain read-only and repository-scoped.",
         json!({
             "type": "object",
             "properties": {

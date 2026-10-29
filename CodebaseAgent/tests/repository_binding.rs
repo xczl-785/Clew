@@ -130,7 +130,7 @@ fn allows_internal_symlinks_and_rejects_external_symlinks() {
 }
 
 #[test]
-fn allows_ordinary_directory_aliases_but_rejects_sensitive_targets() {
+fn binding_resolves_internal_aliases_without_deciding_authorization() {
     let repository = TempRepository::new();
     let source = repository.root.join("source");
     fs::create_dir(&source).unwrap();
@@ -151,12 +151,11 @@ fn allows_ordinary_directory_aliases_but_rejects_sensitive_targets() {
         fs::canonicalize(source.join("lib.rs")).unwrap()
     );
     assert_eq!(
-        binding.resolve("safe-metadata"),
-        Err(RepositoryError::AccessDenied)
-    );
-    assert_eq!(
-        binding.resolve("safe-metadata/config"),
-        Err(RepositoryError::AccessDenied)
+        binding
+            .resolve("safe-metadata/config")
+            .unwrap()
+            .canonical_path(),
+        fs::canonicalize(metadata.join("config")).unwrap()
     );
 }
 

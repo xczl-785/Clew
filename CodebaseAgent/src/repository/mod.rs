@@ -33,6 +33,7 @@ impl RepositoryPath {
     }
 }
 
+/// Stable repository identity and path boundary, independent of session authorization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepositoryBinding {
     root: PathBuf,
@@ -94,35 +95,81 @@ impl RepositoryBinding {
         &self.root
     }
 
+    /// Resolve a repository-relative path; use RepositoryAccess for authorized I/O.
     pub fn resolve(
         &self,
         relative_path: impl AsRef<Path>,
     ) -> Result<RepositoryPath, RepositoryError> {
         let relative_path = normalize_relative_path(relative_path.as_ref())?;
-        if is_sensitive(&relative_path) {
-            return Err(RepositoryError::AccessDenied);
-        }
         let candidate = self.root.join(&relative_path);
         let canonical_path = fs::canonicalize(candidate).map_err(map_target_error)?;
 
         if !canonical_path.starts_with(&self.root) {
             return Err(RepositoryError::PathEscapesRepository);
         }
-        let canonical_relative_path = canonical_path
-            .strip_prefix(&self.root)
-            .expect("a path inside the repository must have the repository root as its prefix");
-        if is_sensitive(canonical_relative_path) {
-            return Err(RepositoryError::AccessDenied);
-        }
-
         Ok(RepositoryPath {
             relative_path,
             canonical_path,
         })
     }
+}
 
-    pub fn is_excluded(&self, relative_path: impl AsRef<Path>) -> bool {
-        is_sensitive(relative_path.as_ref())
+/// A session-scoped read view. Binding owns identity; permissions own authorization.
+#[derive(Debug, Clone)]
+pub struct RepositoryAccess {
+    binding: RepositoryBinding,
+    permissions: crate::permissions::EffectivePermissions,
+}
+
+pub struct RepositoryListing {
+    pub entries: Vec<RepositoryEntry>,
+    pub skipped_entries: usize,
+}
+
+impl RepositoryAccess {
+    pub(crate) fn read_only(binding: RepositoryBinding) -> Self {
+        let permissions = crate::permissions::EffectivePermissions::repository_read_only(
+            binding.root().to_path_buf(),
+        );
+        Self {
+            binding,
+            permissions,
+        }
+    }
+
+    pub fn new(
+        binding: RepositoryBinding,
+        permissions: crate::permissions::EffectivePermissions,
+    ) -> Result<Self, RepositoryError> {
+        if binding.root() != permissions.workspace() {
+            return Err(RepositoryError::PathEscapesRepository);
+        }
+        Ok(Self {
+            binding,
+            permissions,
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        self.binding.root()
+    }
+    pub fn permissions(&self) -> &crate::permissions::EffectivePermissions {
+        &self.permissions
+    }
+    pub fn binding(&self) -> &RepositoryBinding {
+        &self.binding
+    }
+
+    fn resolve(&self, relative: impl AsRef<Path>) -> Result<RepositoryPath, RepositoryError> {
+        let relative = normalize_relative_path(relative.as_ref())?;
+        if !self.permissions.can_read(&self.root().join(&relative)) {
+            return Err(RepositoryError::AccessDenied);
+        }
+        let path = self.binding.resolve(relative)?;
+        if !self.permissions.can_read(path.canonical_path()) {
+            return Err(RepositoryError::AccessDenied);
+        }
+        Ok(path)
     }
 
     pub fn read_text(
@@ -156,7 +203,7 @@ impl RepositoryBinding {
     pub fn list_directory(
         &self,
         relative_path: impl AsRef<Path>,
-    ) -> Result<Vec<RepositoryEntry>, RepositoryError> {
+    ) -> Result<RepositoryListing, RepositoryError> {
         let path = self.resolve(relative_path)?;
         let metadata = fs::metadata(path.canonical_path()).map_err(map_target_error)?;
         if !metadata.is_dir() {
@@ -164,9 +211,27 @@ impl RepositoryBinding {
         }
 
         let mut entries = Vec::new();
+        let mut skipped_entries = 0;
         let directory = fs::read_dir(path.canonical_path()).map_err(map_target_error)?;
         for entry in directory {
             let entry = entry.map_err(map_target_error)?;
+            let relative = path.relative_path.join(entry.file_name());
+            // Check the logical name before resolving the target, then check aliases.
+            // No denied names leave this view, including through directory listings.
+            if !self.permissions.can_read(&self.root().join(&relative)) {
+                skipped_entries += 1;
+                continue;
+            }
+            match fs::canonicalize(entry.path()) {
+                Ok(target) if !self.permissions.can_read(&target) => {
+                    skipped_entries += 1;
+                    continue;
+                }
+                Ok(_) => {}
+                // A dangling link may still be listed; recursive tools skip links.
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(map_target_error(error)),
+            }
             let file_type = entry.file_type().map_err(map_target_error)?;
             let kind = if file_type.is_symlink() {
                 RepositoryEntryKind::Symlink
@@ -183,22 +248,11 @@ impl RepositoryBinding {
             });
         }
         entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        Ok(entries)
+        Ok(RepositoryListing {
+            entries,
+            skipped_entries,
+        })
     }
-}
-
-fn is_sensitive(path: &Path) -> bool {
-    path.components().any(|component| {
-        let Component::Normal(value) = component else {
-            return false;
-        };
-        let name = value.to_string_lossy().to_ascii_lowercase();
-        matches!(name.as_str(), ".git" | ".svn" | ".hg")
-            || name == ".env"
-            || name.starts_with(".env.")
-            || name.ends_with(".pem")
-            || name.ends_with(".key")
-    })
 }
 
 fn normalize_relative_path(path: &Path) -> Result<PathBuf, RepositoryError> {

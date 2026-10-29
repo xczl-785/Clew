@@ -375,7 +375,6 @@ impl ConfigStore {
     }
 
     /// All application-owned files that restricted commands must not modify.
-    #[cfg(windows)]
     pub(crate) fn command_protected_paths(&self) -> Vec<PathBuf> {
         std::iter::once(self.path.clone())
             .chain(

@@ -231,7 +231,7 @@ pub trait ToolExecutor {
 
 #[derive(Clone)]
 pub struct ToolRegistry {
-    repository: RepositoryBinding,
+    repository: crate::repository::RepositoryAccess,
     skills: Option<crate::skills::SkillsSession>,
     #[cfg(windows)]
     command_execution: Option<run_command::CommandExecution>,
@@ -240,11 +240,31 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new(repository: RepositoryBinding) -> Self {
         Self {
-            repository,
+            repository: crate::repository::RepositoryAccess::read_only(repository),
             skills: None,
             #[cfg(windows)]
             command_execution: None,
         }
+    }
+
+    /// Install the session snapshot independently of command availability.
+    pub fn with_permissions(
+        mut self,
+        permissions: crate::permissions::EffectivePermissions,
+    ) -> Result<Self, RepositoryError> {
+        #[cfg(windows)]
+        if self
+            .command_execution
+            .as_ref()
+            .is_some_and(|command| command.permissions() != &permissions)
+        {
+            return Err(RepositoryError::AccessDenied);
+        }
+        self.repository = crate::repository::RepositoryAccess::new(
+            self.repository.binding().clone(),
+            permissions,
+        )?;
+        Ok(self)
     }
 
     pub fn with_skills(mut self, skills: crate::skills::SkillsSession) -> Self {
@@ -264,6 +284,12 @@ impl ToolRegistry {
                 "command workspace differs from repository binding",
             ));
         }
+        self = self.with_permissions(permissions.clone()).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "command permissions differ from repository access",
+            )
+        })?;
         self.command_execution = Some(run_command::CommandExecution::new(permissions, adapter)?);
         Ok(self)
     }
@@ -284,9 +310,6 @@ impl ToolRegistry {
                 "InvalidArguments",
                 "line range must be a valid 1-based interval",
             );
-        }
-        if self.repository.is_excluded(Path::new(&arguments.path)) {
-            return failure("AccessDenied", "path is excluded from repository tools");
         }
 
         let file = match self
@@ -355,9 +378,6 @@ impl ToolRegistry {
             return failure("InvalidArguments", "query must not be empty");
         }
         let scope = PathBuf::from(&arguments.path);
-        if self.repository.is_excluded(&scope) {
-            return failure("AccessDenied", "path is excluded from repository tools");
-        }
 
         let mut pending = vec![scope];
         let mut candidate_files = Vec::new();
@@ -370,15 +390,12 @@ impl ToolRegistry {
                 Ok(entries) => entries,
                 Err(error) => return repository_failure(error),
             };
-            for entry in entries {
+            skipped_files += entries.skipped_entries;
+            for entry in entries.entries {
                 if cancellation.is_cancelled() {
                     return cancelled();
                 }
                 let path = entry.relative_path();
-                if self.repository.is_excluded(path) {
-                    skipped_files += 1;
-                    continue;
-                }
                 match entry.kind() {
                     RepositoryEntryKind::Directory => pending.push(path.to_owned()),
                     RepositoryEntryKind::File if extension_matches(path, &arguments.extensions) => {
@@ -455,9 +472,6 @@ impl ToolRegistry {
             return failure("InvalidArguments", "limit must be between 1 and 500");
         }
         let path = Path::new(&arguments.path);
-        if self.repository.is_excluded(path) {
-            return failure("AccessDenied", "path is excluded from repository tools");
-        }
         let repository_entries = match self.repository.list_directory(path) {
             Ok(entries) => entries,
             Err(error) => return repository_failure(error),
@@ -465,14 +479,8 @@ impl ToolRegistry {
         if cancellation.is_cancelled() {
             return cancelled();
         }
-        let skipped_entries = repository_entries
-            .iter()
-            .filter(|entry| self.repository.is_excluded(entry.relative_path()))
-            .count();
-        let eligible: Vec<_> = repository_entries
-            .into_iter()
-            .filter(|entry| !self.repository.is_excluded(entry.relative_path()))
-            .collect();
+        let skipped_entries = repository_entries.skipped_entries;
+        let eligible = repository_entries.entries;
         let mut response = ListFilesResponse {
             path: display_scope(&arguments.path),
             returned: eligible
@@ -512,18 +520,17 @@ impl ToolRegistry {
 
 impl ToolExecutor for ToolRegistry {
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
-        #[cfg(windows)]
-        if let Some(command) = &self.command_execution {
-            return Some(command.permissions());
-        }
-        None
+        Some(self.repository.permissions())
     }
     fn permission_context(&self) -> Option<String> {
         #[cfg(windows)]
         if let Some(command) = &self.command_execution {
             return Some(command.permission_context());
         }
-        Some("Repository tools are read-only and restricted to the bound repository. No command execution is available.".to_owned())
+        Some(format!(
+            "Repository tools are read-only and restricted to the bound repository; effective read/deny rules apply to direct reads and discovery. {} denied paths. No command execution is available.",
+            self.repository.permissions().denied().len()
+        ))
     }
 
     fn prepare_managed(
@@ -583,7 +590,7 @@ impl ToolExecutor for ToolRegistry {
     }
 
     fn repository_binding(&self) -> Option<&RepositoryBinding> {
-        Some(&self.repository)
+        Some(self.repository.binding())
     }
 }
 

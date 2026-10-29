@@ -198,6 +198,42 @@ impl PermissionSettings {
 }
 
 impl EffectivePermissions {
+    /// Read-only library-tool defaults. The caller must pass the canonical root
+    /// already validated by RepositoryBinding. No filesystem scan or backend
+    /// is needed; repository scope remains the responsibility of that binding.
+    pub(crate) fn repository_read_only(workspace: PathBuf) -> Self {
+        Self {
+            readonly: vec![workspace.clone()],
+            workspace,
+            readwrite: Vec::new(),
+            denied: Vec::new(),
+            network: NetworkPermission::Deny,
+        }
+    }
+
+    /// Evaluate read access for a resolved absolute path against this snapshot.
+    /// This performs no filesystem resolution. Callers must check both the
+    /// normalized logical path and the canonical target before accessing it,
+    /// and separately enforce their own scope and handle/race guarantees.
+    /// Configuration aliases are bound to their targets when the snapshot is
+    /// created; this does not continuously track later alias retargeting.
+    pub fn can_read(&self, path: &Path) -> bool {
+        if validate_literal(path).is_err()
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return false;
+        }
+        #[cfg(windows)]
+        let path = dunce::simplified(path);
+        !self.denied.iter().any(|denied| {
+            #[cfg(windows)]
+            let denied = dunce::simplified(denied);
+            is_within(path, denied)
+        })
+    }
+
     pub fn workspace(&self) -> &Path {
         &self.workspace
     }
@@ -231,7 +267,7 @@ impl EffectivePermissions {
     }
     pub fn summary(&self) -> String {
         format!(
-            "Restricted commands: workspace-write at {}; broad reading uses a fresh Windows volume snapshot per command; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools retain their existing scope and filters. No approval, elevation or unsandboxed fallback.",
+            "Restricted commands: workspace-write at {}; broad reading uses a fresh Windows volume snapshot per command; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. No approval, elevation or unsandboxed fallback.",
             self.workspace.display(),
             self.readwrite.len(),
             self.readonly.len(),
@@ -380,7 +416,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf, PermissionError> {
 
 fn metadata_paths(
     root: &Path,
-    protect_missing_codex: bool,
+    protect_missing_metadata: bool,
 ) -> Result<Vec<PathBuf>, PermissionError> {
     let mut paths = Vec::new();
     let git = root.join(".git");
@@ -407,12 +443,12 @@ fn metadata_paths(
         }
         paths.push(resolve_path(&target)?);
         paths.push(resolve_path(&git)?);
-    } else if git.is_dir() {
+    } else if git.is_dir() || protect_missing_metadata {
         paths.push(resolve_path(&git)?);
     }
     for name in [".agents", ".codex", ".aws"] {
         let path = root.join(name);
-        if path.is_dir() || (name == ".codex" && protect_missing_codex) {
+        if path.is_dir() || protect_missing_metadata {
             paths.push(resolve_path(&path)?);
         }
     }
@@ -474,6 +510,79 @@ mod tests {
             fixture.0.join("external")
         );
         assert_eq!(permissions.readwrite(), [fixture.workspace()]);
+    }
+
+    #[test]
+    fn read_access_uses_deny_not_metadata_write_protection() {
+        let fixture = Fixture::new();
+        let mut settings = fixture.settings();
+        settings.denied.push(fixture.workspace().join("hidden"));
+        let permissions = settings.resolve(&fixture.workspace(), &[]).unwrap();
+        assert!(!permissions.can_read(&fixture.workspace().join("hidden/secret")));
+        assert!(permissions.can_read(&fixture.workspace().join("hidden-neighbor")));
+        assert!(permissions.can_read(&fixture.workspace().join(".git/config")));
+        assert!(permissions.can_read(&fixture.0.join("outside/.env")));
+        assert!(!permissions.can_read(Path::new("relative")));
+        let unnormalized = format!(
+            "{}{}hidden{}..{}visible",
+            fixture.workspace().display(),
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR,
+        );
+        assert!(!permissions.can_read(Path::new(&unnormalized)));
+    }
+
+    #[test]
+    fn standalone_readonly_snapshot_needs_no_backend_and_grants_no_write() {
+        let fixture = Fixture::new();
+        let permissions = EffectivePermissions::repository_read_only(fixture.workspace());
+        assert_eq!(permissions.workspace(), fixture.workspace());
+        assert!(permissions.readwrite().is_empty());
+        assert!(permissions.can_read(&fixture.workspace().join(".env")));
+        assert_eq!(permissions.network(), NetworkPermission::Deny);
+    }
+
+    #[test]
+    fn missing_workspace_metadata_is_protected_without_recursive_defaults() {
+        let fixture = Fixture::new();
+        let extra = fixture.0.join("extra");
+        std::fs::create_dir(&extra).unwrap();
+        std::fs::create_dir_all(fixture.workspace().join("nested/.agents")).unwrap();
+        let mut settings = fixture.settings();
+        settings.readwrite.push(extra.clone());
+        let permissions = settings.resolve(&fixture.workspace(), &[]).unwrap();
+        for name in [".git", ".agents", ".codex", ".aws"] {
+            assert!(
+                permissions
+                    .readonly()
+                    .contains(&fixture.workspace().join(name)),
+                "{name}"
+            );
+            assert!(!permissions.readonly().contains(&extra.join(name)));
+        }
+        assert!(
+            !permissions
+                .readonly()
+                .contains(&fixture.workspace().join("nested/.agents"))
+        );
+    }
+
+    #[test]
+    fn workspace_metadata_regular_files_are_readonly() {
+        let fixture = Fixture::new();
+        for name in [".agents", ".codex", ".aws"] {
+            std::fs::write(fixture.workspace().join(name), "metadata").unwrap();
+        }
+        let permissions = fixture
+            .settings()
+            .resolve(&fixture.workspace(), &[])
+            .unwrap();
+        for name in [".agents", ".codex", ".aws"] {
+            let path = fixture.workspace().join(name);
+            assert!(permissions.readonly().contains(&path));
+            assert!(permissions.can_read(&path));
+        }
     }
 
     #[test]

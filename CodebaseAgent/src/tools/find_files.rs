@@ -42,17 +42,14 @@ impl ToolRegistry {
         if arguments.limit == 0 || arguments.limit > MAXIMUM_LIST_ENTRIES {
             return failure("InvalidArguments", "limit must be between 1 and 500");
         }
-        if self.repository.is_excluded(&arguments.path) {
-            return failure("AccessDenied", "path is excluded from repository tools");
-        }
         let entries = match self.repository.list_directory(&arguments.path) {
             Ok(entries) => entries,
             Err(error) => return repository_failure(error),
         };
         // A stack of sorted directory iterators gives deterministic depth-first
         // traversal without collecting all matching paths in the repository.
-        // RepositoryBinding remains the only filesystem and path-safety owner.
-        let mut pending = vec![entries.into_iter()];
+        // RepositoryAccess enforces permissions and the binding owns path safety.
+        let mut pending = vec![entries.entries.into_iter()];
         let mut remaining_offset = arguments.offset;
         let mut response = FindFilesResponse {
             path: display_scope(&arguments.path),
@@ -60,7 +57,7 @@ impl ToolRegistry {
             returned: 0,
             next_offset: None,
             truncated: false,
-            skipped_entries: 0,
+            skipped_entries: entries.skipped_entries,
             files: Vec::new(),
         };
         while let Some(directory) = pending.last_mut() {
@@ -72,17 +69,14 @@ impl ToolRegistry {
                 continue;
             };
             let path = entry.relative_path();
-            if self.repository.is_excluded(path) {
-                response.skipped_entries += 1;
-                continue;
-            }
             match entry.kind() {
                 RepositoryEntryKind::Directory => {
                     let children = match self.repository.list_directory(path) {
                         Ok(entries) => entries,
                         Err(error) => return repository_failure(error),
                     };
-                    pending.push(children.into_iter());
+                    response.skipped_entries += children.skipped_entries;
+                    pending.push(children.entries.into_iter());
                 }
                 RepositoryEntryKind::File => {
                     let path_text = slash_path(path);
@@ -126,7 +120,7 @@ impl ToolRegistry {
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "find_files",
-        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the repository-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional case-sensitive suffix filter (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited excluded/link/other entries, not the whole repository. Output is limited to 32 KiB.",
+        "Recursively find regular files within a repository directory, without reading contents or following discovered symlinks. Prefer this to walking directories one call at a time when locating files. query is a case-sensitive literal substring of the repository-relative slash-separated path (not a glob); empty matches all paths. extensions is an optional case-sensitive suffix filter (rs or .rs). Results use depth-first traversal with each directory sorted by path. If truncated, narrow the query or repeat with next_offset and identical filters. Offsets assume unchanged repository contents; skipped_entries counts only visited denied/link/other entries, not the whole repository. Output is limited to 32 KiB.",
         json!({
             "type": "object",
             "properties": {

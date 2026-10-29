@@ -5,10 +5,10 @@
 - **id**: `bounded-repository-access`
 - **name**: 有界只读仓库访问
 - **summary**: 将代码证据获取限制在一个规范化仓库根目录内，并控制每次工具输出规模。
-- **scope**: 包含 Repository Binding、路径复验、敏感路径拒绝以及 list/find/search/read；不包含写入、Shell、Git、LSP、AST 或对抗性 TOCTOU 防护。
+- **scope**: 包含 Repository Binding、路径复验、有效权限拒读以及 list/find/search/read；不包含写入、Shell、Git、LSP、AST 或对抗性 TOCTOU 防护。
 - **entry_points**:
   - `RepositoryBinding::new`
-  - `RepositoryBinding::resolve`
+  - `RepositoryAccess::resolve`
   - `ToolRegistry::execute`
 - **shared_with**:
   - `agent-runtime`
@@ -17,14 +17,14 @@
   - `RR-001`、`RR-002`、`RR-003`：仓库绑定、canonicalization 或 escaping 判定变化。
   - `RR-004`、`RR-005`：工具输入、输出限制或失败分类变化。
   - `RR-006`：只读边界或安全契约变化。
-- **last_verified**: 2026-09-24
+- **last_verified**: 2026-10-29
 
 ## Entries
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
 | `RepositoryBinding::new` | Session 绑定用户指定仓库根目录 | `src/repository/mod.rs` — `RepositoryBinding::new` | 要求根存在且为目录，并保存规范化根 |
-| `RepositoryBinding::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryBinding::resolve` | 解析符号链接后重新验证根内边界和真实目标的敏感路径规则 |
+| `RepositoryAccess::resolve` | 工具解析相对目标路径 | `src/repository/mod.rs` — `RepositoryAccess::resolve` | 解析符号链接后重新验证根内边界和真实目标的有效权限 |
 | `ToolRegistry::prepare` | Agent 执行模型提出的工具名称与参数 | `src/tools/mod.rs` — `ToolExecutor for ToolRegistry::prepare` | 四个已注册只读工具声明 Shared，并准备独立任务；调度规则见 agent-runtime 的 AR-009；直接调用 execute 仍可同步运行 |
 
 ## Current Rules
@@ -42,22 +42,22 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 绝对路径和包含 `..` 的路径被拒绝；已有符号链接解析后必须仍位于规范化根内。根内链接允许，根外链接拒绝。
 
 **Evidence**:
-- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `normalize_relative_path`
+- implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`, `normalize_relative_path`
 - tests: `tests/repository_binding.rs` — `rejects_absolute_paths_and_parent_traversal_before_resolution`, `allows_internal_symlinks_and_rejects_external_symlinks`
 
-### RR-003: Sensitive and unsuitable files are bounded
+### RR-003: Effective permissions and file limits govern reads
 
-版本控制元数据、环境文件和 key/pem 文件不得被工具读取；敏感规则由 Repository Binding 在词法路径和规范化后的真实路径上共同执行，仓库内别名不能绕过。二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
+文件名不构成独立黑名单；权限层决定 read/deny，RepositoryAccess 对逻辑路径和真实目标执行检查。直接读取被拒绝的目标同样不会进入列举、查找和搜索结果；聚合跳过数量保留。无 deny 时元数据、环境文件和 key/pem 文件可读。二进制和超过 1 MiB 的文件被拒绝或在批量工具中跳过。
 
 **Evidence**:
-- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::is_excluded`; `src/tools/mod.rs` — `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
-- tests: `tests/repository_binding.rs` — `allows_ordinary_directory_aliases_but_rejects_sensitive_targets`; `tests/repository_tools.rs` — `bulk_tools_skip_sensitive_files_and_bound_search_matches`, `tools_reject_aliases_to_sensitive_targets_after_canonicalization`
+- implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`; `src/permissions.rs` — `EffectivePermissions::can_read`; `src/tools/mod.rs` — `ToolRegistry::read_file`, `ToolRegistry::search_text`, `ToolRegistry::list_files`
+- tests: `tests/repository_tools.rs` — `read_permissions_apply_without_commands_and_filter_before_pagination`, `bulk_tools_skip_denied_files_and_bound_search_matches`, `tools_reject_aliases_to_denied_targets_after_canonicalization`
 
 ### RR-004: Tool outputs are deterministic and limited
 
 列表按路径排序且单层返回，搜索按路径和行号排序，读取保留原始行号；列表数量、搜索匹配、读取行数和包含元数据在内的最终序列化输出均有硬上限。
 
-`find_files` 按路径字面子串及扩展名递归过滤，目录内排序、深度优先，不读取文件内容；跳过发现的符号链接、特殊条目和敏感路径。列表与发现通过 `offset` / `next_offset` 分页，偏移依据实际返回条目数，含字节截断。分页依赖仓库不变且过滤条件相同，不建立快照。发现工具在取得一页加一个匹配后停止，不保证全仓库扫描时间上限。
+`find_files` 按路径字面子串及扩展名递归过滤，目录内排序、深度优先，不读取文件内容；跳过发现的符号链接、特殊条目和被拒绝路径。列表与发现通过 `offset` / `next_offset` 分页，偏移依据实际返回条目数，含字节截断。分页依赖仓库不变且过滤条件相同，不建立快照。发现工具在取得一页加一个匹配后停止，不保证全仓库扫描时间上限。
 
 **Evidence**:
 - implementation: `src/tools/mod.rs` — `ToolRegistry::list_files`, `ToolRegistry::search_text`, `ToolRegistry::read_file`, `serialize_bounded`
@@ -76,7 +76,7 @@ RepositoryRoot 在绑定时必须存在且为目录，并被规范化；后续�
 当前实现先规范化并复验路径，再通过普通文件系统 API 打开目标；它不保证抵抗另一个进程在复验与打开之间恶意替换路径组件。该限制不能被解释为目标仓库可主动配合攻击时仍然安全。
 
 **Evidence**:
-- implementation: `src/repository/mod.rs` — `RepositoryBinding::resolve`, `RepositoryBinding::read_text`
+- implementation: `src/repository/mod.rs` — `RepositoryAccess::resolve`, `RepositoryAccess::read_text`
 - contract: `docs/contracts/REPOSITORY_CONTRACT.md` — `Repository safety rules`
 
 ## Impact Surface

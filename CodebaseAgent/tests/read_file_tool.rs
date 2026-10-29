@@ -47,10 +47,10 @@ fn rejects_invalid_arguments_and_a_range_starting_after_eof() {
 }
 
 #[test]
-fn rejects_sensitive_and_parent_traversal_paths_with_stable_errors() {
+fn missing_files_and_parent_traversal_have_stable_errors() {
     let (is_error, sensitive) = execute(r#"{"path":".env","start_line":1,"end_line":1}"#);
     assert!(is_error);
-    assert_eq!(sensitive["error"]["code"], "AccessDenied");
+    assert_eq!(sensitive["error"]["code"], "NotFound");
 
     let (is_error, traversal) = execute(r#"{"path":"../secret.txt","start_line":1,"end_line":1}"#);
     assert!(is_error);

@@ -118,9 +118,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[cfg(windows)]
     #[test]
-    fn command_permissions_reload_for_new_session_but_children_inherit_parent() {
+    fn session_permissions_reload_for_new_session_but_children_inherit_parent() {
         let fixture = Fixture::new();
         let app = fixture.root.join("app");
         fs::create_dir_all(&app).unwrap();
@@ -136,7 +135,7 @@ mod tests {
                 config_path: config_path.clone(),
             });
         let history = app.join("threads/parent.jsonl");
-        let parent = factory.command_permissions(&history).unwrap();
+        let parent = factory.session_permissions(&history).unwrap();
         let child_factory = factory
             .clone()
             .with_parent_permissions(Some(parent.clone()));
@@ -149,9 +148,9 @@ mod tests {
             parent.network(),
             codebase_agent::permissions::NetworkPermission::Deny
         );
-        assert_eq!(child_factory.command_permissions(&history).unwrap(), parent);
+        assert_eq!(child_factory.session_permissions(&history).unwrap(), parent);
         assert_eq!(
-            factory.command_permissions(&history).unwrap().network(),
+            factory.session_permissions(&history).unwrap().network(),
             codebase_agent::permissions::NetworkPermission::Allow
         );
         assert!(
@@ -168,17 +167,16 @@ mod tests {
         );
         fs::remove_file(&config_path).unwrap();
         assert_eq!(
-            factory.command_permissions(&history).unwrap().network(),
+            factory.session_permissions(&history).unwrap().network(),
             codebase_agent::permissions::NetworkPermission::Deny
         );
         fs::write(&config_path, "malformed").unwrap();
-        assert!(factory.command_permissions(&history).is_err());
-        assert_eq!(child_factory.command_permissions(&history).unwrap(), parent);
+        assert!(factory.session_permissions(&history).is_err());
+        assert_eq!(child_factory.session_permissions(&history).unwrap(), parent);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn repository_configuration_cannot_grant_command_permissions() {
+    fn repository_configuration_cannot_grant_session_permissions() {
         let fixture = Fixture::new();
         let config_path = fixture.factory.repository.root().join("config.json");
         fs::write(&config_path, r#"{"permissions":{"network":"allow"}}"#).unwrap();
@@ -195,7 +193,7 @@ mod tests {
             });
         assert!(
             factory
-                .command_permissions(&fixture.root.join("app/thread.jsonl"))
+                .session_permissions(&fixture.root.join("app/thread.jsonl"))
                 .is_err()
         );
     }
@@ -1409,8 +1407,7 @@ impl SessionFactory {
         self.inherited_permissions.as_ref()
     }
 
-    #[cfg(windows)]
-    pub(crate) fn command_permissions(
+    pub(crate) fn session_permissions(
         &self,
         history_path: &Path,
     ) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
@@ -1677,14 +1674,14 @@ impl SessionFactory {
         } else {
             ToolRegistry::new(self.repository.clone())
         };
-        #[cfg(windows)]
-        let permissions = Some(self.command_permissions(store.path())?);
-        #[cfg(not(windows))]
-        let permissions = None;
+        let permissions = self.session_permissions(store.path())?;
+        let tools = tools
+            .with_permissions(permissions.clone())
+            .map_err(|_| "repository permissions unavailable".to_owned())?;
         #[cfg(windows)]
         let tools = tools
             .with_command_execution(
-                permissions.clone().expect("Windows command permissions"),
+                permissions.clone(),
                 codebase_agent::restricted_execution::MxcExecutionAdapter::installed()
                     .map_err(|_| "MXC helper location unavailable".to_owned())?,
             )
@@ -1709,7 +1706,7 @@ impl SessionFactory {
             thread_id,
             session_id,
             recovery_events,
-            permissions,
+            permissions: Some(permissions),
         })
     }
 }
