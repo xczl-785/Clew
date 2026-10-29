@@ -75,7 +75,7 @@ try {
         if ($Release) { $cargoArgs += '--release' }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
-        $mxcCargoArgs = @('build', '--locked', '--manifest-path', $mxcManifest, '--bin', 'mxc-helper', '--target', $nativeTarget, '--target-dir', $mxcTargetDir)
+        $mxcCargoArgs = @('build', '--locked', '--manifest-path', $mxcManifest, '--features', 'helper-backend', '--bin', 'mxc-helper', '--target', $nativeTarget, '--target-dir', $mxcTargetDir)
         if ($Release) { $mxcCargoArgs += '--release' }
         & cargo @mxcCargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }

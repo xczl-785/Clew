@@ -23,6 +23,10 @@ API 存在某项策略或生命周期方法，不代表其真实限制已经验�
 
 ## 构建与普通验证
 
+默认构建只包含宿主请求、执行监督和控制事实；MXC SDK 与原生转换仅在显式 `helper-backend` 构建启用。应用依赖声明 `default-features = false`，helper 单独使用模块锁文件构建。
+
+`Execution::start` 返回 `StartError`：`InvalidRequest`、`HelperUnavailable`、`NotStarted` 均确认未创建 helper；`Unconfirmed` 表示创建后执行/回收无法确认。应用无需重复 JSON 编码、长度或 helper 文件检查；未确认仍保留执行域占位。
+
 在本目录使用 Rust/Cargo 与 Windows MSVC 工具链。已锁定依赖；第一次获取需要网络，脚本将依赖缓存放在忽略的 `local/cargo-home`，不修改全局配置。
 
 ```powershell
@@ -40,7 +44,7 @@ API 存在某项策略或生命周期方法，不代表其真实限制已经验�
 
 ## 显式原生验证
 
-普通 `cargo test` 将原生夹具保留为 ignored。只有明确准备进行受控 Windows 验证时才运行：
+默认 `cargo test` 仅验证宿主部分；启用 `--features helper-backend` 后才构建后端和原生测试目标，其原生夹具仍为 ignored。只有明确准备进行受控 Windows 验证时才运行：
 
 ```powershell
 .\scripts\verify.ps1 -Offline -NativeFixtures
@@ -60,7 +64,7 @@ API 存在某项策略或生命周期方法，不代表其真实限制已经验�
 $previousCargoHome = $env:CARGO_HOME
 try {
     $env:CARGO_HOME = Join-Path (Get-Location) 'local/cargo-home'
-    cargo build --locked --offline --bin mxc-helper --bin mxc-capabilities
+    cargo build --locked --offline --features helper-backend --bin mxc-helper --bin mxc-capabilities
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 } finally {
     $env:CARGO_HOME = $previousCargoHome

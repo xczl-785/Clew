@@ -1,6 +1,6 @@
 {
   "target": "x86_64-pc-windows-msvc",
-  "scope": "Resolved Cargo metadata nodes, including build dependencies; not a binary link map",
+  "scope": "Resolved Windows Cargo metadata nodes with helper-backend explicitly enabled, including build dependencies; not a binary link map",
   "cargo_lock_sha256": "f8cadeaf4108e65a19748b779c56d08913bee51bbdaff24f5dfc1c7fa3c78c02",
   "packages": [
     {
@@ -1258,5 +1258,8 @@
         "licenses/dependencies/zmij-1.0.23/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
       }
     }
+  ],
+  "features": [
+    "helper-backend"
   ]
 }

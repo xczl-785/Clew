@@ -1,5 +1,7 @@
 # Resolved dependency licenses
 
+This inventory applies to the independently built helper with `helper-backend` explicitly enabled. Default host builds use the separate consumer inventory.
+
 Generated from locked, offline Cargo metadata filtered for `x86_64-pc-windows-msvc`. Includes runtime and build dependency nodes; this is not a final binary link map. Other-platform lock entries are excluded. Regenerate after Cargo.lock or feature changes.
 
 Cargo.lock SHA-256: `f8cadeaf4108e65a19748b779c56d08913bee51bbdaff24f5dfc1c7fa3c78c02`.

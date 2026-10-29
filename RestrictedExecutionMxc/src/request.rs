@@ -1,9 +1,7 @@
 //! Explicit, immutable inputs for the initial Windows execution slice.
 //!
-//! Policy mapping is derived from OpenAI Codex (Apache-2.0),
-//! codex-rs/mxc-sandbox/src/policy.rs and transport.rs at
-//! 59cd242d5ea7464c8450b9f50a802ffdba0a7407.
-//! Local changes: independent DTOs; explicit path lists only; no symbolic paths,
+//! Backend policy conversion lives in helper_backend; this host interface has no SDK types.
+//! Local validation: independent DTOs; explicit path lists only; no symbolic paths,
 //! globs, implicit platform grants, volume expansion or managed proxy product.
 //! Empty explicit environments are rejected rather than becoming profile defaults.
 
@@ -123,106 +121,9 @@ impl ExecutionRequest {
         }
         Ok(())
     }
-
-    /// Validate and normalize immediately before native launch. This performs
-    /// filesystem identity reads, but creates no container or business process.
-    #[cfg(windows)]
-    pub fn to_native(&self) -> Result<wxc_common::models::ExecutionRequest, RequestError> {
-        use wxc_common::cmdline::{CommandLineContext, cmdline_from_argv_for_context};
-        use wxc_common::filesystem_object::normalize_object_conflicts;
-        use wxc_common::logger::{Logger, Mode};
-        use wxc_common::models::*;
-
-        self.validate()?;
-        let mut egress = NetworkEgressPolicy {
-            default: if self.network == NetworkMode::Allow {
-                NetworkAction::Allow
-            } else {
-                NetworkAction::Deny
-            },
-            ..Default::default()
-        };
-        if self.network == NetworkMode::HostLoopback {
-            egress.allow.push(NetworkRule {
-                to: vec![
-                    NetworkPeer {
-                        cidr: NetworkCidr {
-                            address: std::net::Ipv4Addr::new(127, 0, 0, 0).into(),
-                            prefix_length: 8,
-                        },
-                        except: Vec::new(),
-                    },
-                    NetworkPeer {
-                        cidr: NetworkCidr {
-                            address: std::net::Ipv6Addr::LOCALHOST.into(),
-                            prefix_length: 128,
-                        },
-                        except: Vec::new(),
-                    },
-                ],
-                ports: Vec::new(),
-            });
-        }
-        let mut policy = ContainerPolicy {
-            capabilities: vec!["registryRead".into()],
-            readwrite_paths: self.filesystem.readwrite.clone(),
-            readonly_paths: self.filesystem.readonly.clone(),
-            denied_paths: self.filesystem.denied.clone(),
-            fallback: FallbackPolicy {
-                allow_dacl_mutation: false,
-            },
-            default_network_policy: if self.network == NetworkMode::Allow {
-                NetworkPolicy::Allow
-            } else {
-                NetworkPolicy::Block
-            },
-            allow_local_network: self.network == NetworkMode::Allow,
-            network_egress: Some(egress),
-            network_ingress: Some(NetworkIngressPolicy {
-                default: if self.network == NetworkMode::Allow {
-                    NetworkAction::Allow
-                } else {
-                    NetworkAction::Deny
-                },
-                host_loopback: if self.network == NetworkMode::Deny {
-                    NetworkAction::Deny
-                } else {
-                    NetworkAction::Allow
-                },
-            }),
-            network_specified: true,
-            network_mode_specified: true,
-            ui: UiPolicy {
-                disable: false,
-                ..Default::default()
-            },
-            base_process_ui: BaseProcessUiConfig {
-                isolation: "desktop".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut logger = Logger::new(Mode::Buffer);
-        if let Some(normalized) = normalize_object_conflicts(&policy, &mut logger)
-            .map_err(|_| RequestError::PolicyNormalization)?
-        {
-            policy = normalized;
-        }
-        Ok(wxc_common::models::ExecutionRequest {
-            script_code: cmdline_from_argv_for_context(
-                &self.argv,
-                CommandLineContext::WindowsCreateProcess,
-            )
-            .map_err(|_| RequestError::CommandLine)?,
-            working_directory: self.cwd.clone(),
-            env: native_environment(&self.environment, |key| std::env::var(key).ok())?,
-            policy,
-            ..Default::default()
-        })
-    }
 }
 
-fn validate_environment(environment: &Environment) -> Result<(), RequestError> {
+pub(crate) fn validate_environment(environment: &Environment) -> Result<(), RequestError> {
     if let Environment::Explicit(entries) = environment {
         if entries.is_empty() {
             return Err(RequestError::EmptyExplicitEnvironment);
@@ -293,32 +194,6 @@ fn validate_path(_value: &str, _grant: bool) -> Result<(), RequestError> {
     Err(RequestError::UnsupportedPlatform)
 }
 
-#[cfg(any(windows, test))]
-fn native_environment(
-    environment: &Environment,
-    mut host: impl FnMut(&str) -> Option<String>,
-) -> Result<Vec<String>, RequestError> {
-    validate_environment(environment)?;
-    let Environment::Explicit(entries) = environment else {
-        return Ok(Vec::new());
-    };
-    let mut entries = entries.clone();
-    for reserved in ["SystemDrive", "LOCALAPPDATA"] {
-        let value = host(reserved)
-            .filter(|value| !value.is_empty() && !value.contains('\0'))
-            .ok_or(RequestError::MissingHostEnvironment)?;
-        entries.retain(|entry| {
-            !entry
-                .split_once('=')
-                .unwrap()
-                .0
-                .eq_ignore_ascii_case(reserved)
-        });
-        entries.push(format!("{reserved}={value}"));
-    }
-    Ok(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,36 +220,6 @@ mod tests {
                 "EQUAL=a=b".into()
             ]))
             .is_ok()
-        );
-        assert_eq!(
-            native_environment(&Environment::ProfileDefault, |_| None).unwrap(),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn startup_variables_are_host_owned_and_missing_host_is_rejected() {
-        let env = Environment::Explicit(vec![
-            "systemdrive=X:".into(),
-            "LocalAppData=bad".into(),
-            "MARKER=ok".into(),
-        ]);
-        let actual = native_environment(&env, |key| Some(format!("host-{key}"))).unwrap();
-        assert_eq!(
-            actual,
-            vec![
-                "MARKER=ok",
-                "SystemDrive=host-SystemDrive",
-                "LOCALAPPDATA=host-LOCALAPPDATA"
-            ]
-        );
-        assert_eq!(
-            native_environment(&env, |_| None),
-            Err(RequestError::MissingHostEnvironment)
-        );
-        assert_eq!(
-            native_environment(&env, |_| Some(String::new())),
-            Err(RequestError::MissingHostEnvironment)
         );
     }
 
@@ -433,58 +278,5 @@ mod tests {
             .denied
             .push(r"\\?\C:\MXC-FIXTURE-NOT-CREATED\child".into());
         assert_eq!(request.validate(), Err(RequestError::DuplicatePath));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn native_mapping_keeps_strict_fallback_and_network_boundaries() {
-        use wxc_common::models::NetworkAction;
-        for mode in [
-            NetworkMode::Deny,
-            NetworkMode::Allow,
-            NetworkMode::HostLoopback,
-        ] {
-            let mut request = valid_request();
-            request.network = mode;
-            let native = request.to_native().unwrap();
-            assert!(!native.policy.fallback.allow_dacl_mutation);
-            assert_eq!(native.policy.capabilities, vec!["registryRead"]);
-            assert_eq!(native.working_directory, request.cwd);
-            assert_eq!(
-                native.script_code,
-                wxc_common::cmdline::cmdline_from_argv_for_context(
-                    &request.argv,
-                    wxc_common::cmdline::CommandLineContext::WindowsCreateProcess
-                )
-                .unwrap()
-            );
-            let ingress = native.policy.network_ingress.unwrap();
-            let egress = native.policy.network_egress.unwrap();
-            assert_eq!(
-                egress.default,
-                if mode == NetworkMode::Allow {
-                    NetworkAction::Allow
-                } else {
-                    NetworkAction::Deny
-                }
-            );
-            assert_eq!(ingress.default, egress.default);
-            assert_eq!(
-                ingress.host_loopback,
-                if mode == NetworkMode::Deny {
-                    NetworkAction::Deny
-                } else {
-                    NetworkAction::Allow
-                }
-            );
-            if mode == NetworkMode::HostLoopback {
-                assert_eq!(egress.allow.len(), 1);
-                assert!(egress.allow[0].ports.is_empty());
-                assert_eq!(egress.allow[0].to[0].cidr.prefix_length, 8);
-                assert_eq!(egress.allow[0].to[1].cidr.prefix_length, 128);
-            } else {
-                assert!(egress.allow.is_empty());
-            }
-        }
     }
 }

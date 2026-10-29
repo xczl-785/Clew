@@ -21,11 +21,13 @@ try {
     $offlineArguments = @()
     if ($Offline) { $offlineArguments = @('--offline') }
     Invoke-CargoChecked -CargoArguments @('fmt', '--check')
-    Invoke-CargoChecked -CargoArguments (@('check', '--locked', '--all-targets') + $offlineArguments)
-    Invoke-CargoChecked -CargoArguments (@('test', '--locked', '--all-targets') + $offlineArguments)
+    Invoke-CargoChecked -CargoArguments (@('check', '--locked', '--no-default-features', '--all-targets') + $offlineArguments)
+    Invoke-CargoChecked -CargoArguments (@('test', '--locked', '--no-default-features', '--all-targets') + $offlineArguments)
+    Invoke-CargoChecked -CargoArguments (@('check', '--locked', '--features', 'helper-backend', '--all-targets') + $offlineArguments)
+    Invoke-CargoChecked -CargoArguments (@('test', '--locked', '--features', 'helper-backend', '--all-targets') + $offlineArguments)
     if ($NativeFixtures) {
         Write-Output 'Explicit native fixtures: capability denial is a failed gate, not a skip.'
-        Invoke-CargoChecked -CargoArguments (@('test', '--locked', '--test', 'execution', '--test', 'parent_death') + $offlineArguments + @('--', '--ignored', '--test-threads=1'))
+        Invoke-CargoChecked -CargoArguments (@('test', '--locked', '--features', 'helper-backend', '--test', 'execution', '--test', 'parent_death') + $offlineArguments + @('--', '--ignored', '--test-threads=1'))
     }
 }
 finally {

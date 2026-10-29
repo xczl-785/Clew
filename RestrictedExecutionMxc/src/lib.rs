@@ -19,3 +19,6 @@ mod proc_thread_attr;
 
 #[cfg(all(windows, test))]
 mod proc_thread_attr_tests;
+
+#[cfg(all(windows, feature = "helper-backend"))]
+pub mod helper_backend;

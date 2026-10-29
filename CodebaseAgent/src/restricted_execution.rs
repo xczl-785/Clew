@@ -2,7 +2,7 @@
 //! This adapter does not register a model tool or derive authorization from text.
 
 use crate::{ManagedToolJob, ToolResult, ToolResultPublisher, TurnCancellation};
-use restricted_execution_mxc::execution::{Execution, Snapshot, StopReason};
+use restricted_execution_mxc::execution::{Execution, Snapshot, StartError, StopReason};
 use restricted_execution_mxc::protocol::{ExecutionFact, Rejection};
 pub use restricted_execution_mxc::request::{
     Environment, ExecutionRequest, FileSystemPolicy, NetworkMode,
@@ -66,18 +66,8 @@ impl MxcExecutionAdapter {
                 publisher.complete(failure("RestrictedExecutionSkipped", true));
                 return;
             }
-            if options.execution_timeout.is_zero() || request.validate().is_err() {
+            if options.execution_timeout.is_zero() {
                 publisher.complete(failure("RestrictedExecutionInvalidRequest", true));
-                return;
-            }
-            if serde_json::to_vec(&request).map_or(true, |bytes| {
-                bytes.len() > restricted_execution_mxc::execution::MAX_REQUEST_BYTES
-            }) {
-                publisher.complete(failure("RestrictedExecutionInvalidRequest", true));
-                return;
-            }
-            if !helper.is_file() {
-                publisher.complete(failure("RestrictedExecutionHelperUnavailable", true));
                 return;
             }
             let started = Instant::now();
@@ -89,10 +79,7 @@ impl MxcExecutionAdapter {
                     options,
                     started,
                 ),
-                Err(_) => {
-                    // Do not expose request/environment contents in OS errors.
-                    publish_start_unconfirmed(&mut publisher);
-                }
+                Err(error) => publish_start_error(error, &mut publisher),
             }
         })
     }
@@ -114,6 +101,19 @@ impl OwnedProcess for Execution {
             self.cancel()
         }
     }
+}
+
+fn publish_start_error(error: StartError, publisher: &mut ToolResultPublisher) {
+    let code = match error {
+        StartError::InvalidRequest => "RestrictedExecutionInvalidRequest",
+        StartError::HelperUnavailable => "RestrictedExecutionHelperUnavailable",
+        StartError::NotStarted => "RestrictedExecutionStartFailed",
+        StartError::Unconfirmed => {
+            publish_start_unconfirmed(publisher);
+            return;
+        }
+    };
+    publisher.complete(failure(code, true));
 }
 
 fn publish_start_unconfirmed(publisher: &mut ToolResultPublisher) {
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn missing_helper_is_confirmed_not_started_without_quarantine() {
+    async fn prelaunch_failures_report_once_without_quarantine() {
         let executable = std::env::current_exe().unwrap();
         // A child path under an existing file cannot name a helper. No process
         // or fixture file is created, even if another test runs concurrently.
@@ -355,48 +355,65 @@ mod tests {
             network: NetworkMode::Deny,
         };
         request.validate().unwrap();
-        let job = MxcExecutionAdapter::from_helper(helper)
-            .unwrap()
-            .job(request, ExecutionOptions::default());
-        let runtime = ToolExecutionRuntime::new(1);
-        let mut agent = Agent::with_tool_executor(
-            model(),
-            Executor(Some(job)),
-            AgentLimits::new(1, 1_000_000).unwrap(),
-            SessionIdentity::new("missing", "helper").unwrap(),
-        )
-        .with_tool_execution_runtime(runtime.clone());
-        tokio::time::timeout(Duration::from_secs(2), agent.run_turn("fixture"))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(runtime.snapshot().running, 0);
-        assert_eq!(runtime.snapshot().quarantined, 0);
-        let (_, _, history) = agent.into_parts();
-        let outputs: Vec<_> = history
-            .entries()
-            .iter()
-            .filter_map(|entry| match entry {
-                crate::HistoryEntry::FunctionCallOutput(output) => Some(output),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(outputs.len(), 1);
-        assert!(outputs[0].is_error());
-        let value: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
-        assert_eq!(
-            value["error"]["code"],
-            "RestrictedExecutionHelperUnavailable"
-        );
-        assert_eq!(value["resources_reclaimed"], true);
-        assert!(value.get("exit_code").is_none());
+        let mut invalid = request.clone();
+        invalid.argv.clear();
+        let mut oversized = request.clone();
+        oversized.argv.push("x".repeat(2 * 1024 * 1024));
+        for (helper, request, expected) in [
+            (
+                helper.clone(),
+                request.clone(),
+                "RestrictedExecutionHelperUnavailable",
+            ),
+            (helper.clone(), invalid, "RestrictedExecutionInvalidRequest"),
+            (helper, oversized, "RestrictedExecutionInvalidRequest"),
+            (
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+                request,
+                "RestrictedExecutionStartFailed",
+            ),
+        ] {
+            let job = MxcExecutionAdapter::from_helper(helper)
+                .unwrap()
+                .job(request, ExecutionOptions::default());
+            let runtime = ToolExecutionRuntime::new(1);
+            let mut agent = Agent::with_tool_executor(
+                model(),
+                Executor(Some(job)),
+                AgentLimits::new(1, 1_000_000).unwrap(),
+                SessionIdentity::new("missing", "helper").unwrap(),
+            )
+            .with_tool_execution_runtime(runtime.clone());
+            tokio::time::timeout(Duration::from_secs(2), agent.run_turn("fixture"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(runtime.snapshot().running, 0);
+            assert_eq!(runtime.snapshot().quarantined, 0);
+            let (_, _, history) = agent.into_parts();
+            let outputs: Vec<_> = history
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    crate::HistoryEntry::FunctionCallOutput(output) => Some(output),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(outputs.len(), 1);
+            assert!(outputs[0].is_error());
+            let value: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+            assert_eq!(value["error"]["code"], expected);
+            assert_eq!(value["resources_reclaimed"], true);
+            assert!(value.get("exit_code").is_none());
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn uncertain_start_reports_once_and_quarantines_admission() {
         let runtime = ToolExecutionRuntime::new(1);
-        let job: ManagedToolJob =
-            Box::new(|_, mut publisher| publish_start_unconfirmed(&mut publisher));
+        let job: ManagedToolJob = Box::new(|_, mut publisher| {
+            publish_start_error(StartError::Unconfirmed, &mut publisher)
+        });
         let mut agent = Agent::with_tool_executor(
             model(),
             Executor(Some(job)),

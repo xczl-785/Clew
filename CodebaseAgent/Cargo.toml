@@ -36,7 +36,7 @@ fluent-bundle = "0.16"
 unic-langid = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-restricted-execution-mxc = { path = "../RestrictedExecutionMxc" }
+restricted-execution-mxc = { path = "../RestrictedExecutionMxc", default-features = false }
 arboard = { version = "3.7", default-features = false }
 windows-registry = "0.6.1"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Console", "Win32_Globalization"] }

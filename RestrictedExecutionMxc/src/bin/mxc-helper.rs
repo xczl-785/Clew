@@ -56,7 +56,7 @@ fn main() {
         reject(Rejection::InvalidRequest);
         return;
     };
-    let Ok(native) = request.to_native() else {
+    let Ok(native) = restricted_execution_mxc::helper_backend::to_native(&request) else {
         reject(Rejection::UnsupportedPolicy);
         return;
     };

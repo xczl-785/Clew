@@ -88,7 +88,8 @@ fn main() -> std::io::Result<()> {
                 },
                 network: NetworkMode::Deny,
             };
-            let mut execution = Execution::start(&helper, &request, 4096)?;
+            let mut execution =
+                Execution::start(&helper, &request, 4096).map_err(std::io::Error::other)?;
             let started = Instant::now();
             let mut announced = false;
             while started.elapsed() < Duration::from_secs(20) {

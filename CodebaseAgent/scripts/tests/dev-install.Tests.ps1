@@ -35,9 +35,13 @@ function cargo {
     $binary = $args[[array]::IndexOf($args, '--bin') + 1]
     Assert-True ($binary -in @('codebase-agent', 'mxc-helper')) 'Unexpected build binary.'
     if ($binary -eq 'mxc-helper') {
+        Assert-True ($args -contains '--features') 'Helper must explicitly enable its backend.'
+        Assert-True ($args[[array]::IndexOf($args, '--features') + 1] -eq 'helper-backend') 'Unexpected helper backend feature.'
         $manifest = $args[[array]::IndexOf($args, '--manifest-path') + 1]
         Assert-True ($manifest -eq (Join-Path $moduleRoot 'Cargo.toml')) 'Helper must use independent manifest.'
         Assert-True ($targetDir -eq (Join-Path $source 'target/dev-install/mxc')) 'Helper target directory must be isolated.'
+    } else {
+        Assert-True ($args -notcontains '--features') 'Application must not enable helper backend features.'
     }
     if ($testState.FailBuild -or ($binary -eq 'mxc-helper' -and $testState.FailHelperBuild)) { $global:LASTEXITCODE = 1; return }
     $profile = if ($args -contains '--release') { 'release' } else { 'debug' }

@@ -4,6 +4,8 @@
 
 2026-10-29 已完成用户授权的[剥离忠实度修正](extraction-fidelity-review.md)。R1 将 launcher 属性管理替换为 Codex 来源组件；R2/R3 经独立复核保留 Job 薄包装和固定控制编码，迁移没有净维护收益；R4 部署与应用定向回归通过，见[本轮验证记录](validation-2026-10-29.md)。未改变接口、协议版本或依赖，未扩展功能。当前无自动继续的重构队列；本地监督差异和重新评估条件已记录。
 
+同日第二次独立复核发现的两个黑盒边界残留已按用户授权修正：默认宿主构建不含 MXC SDK，helper 显式启用 `helper-backend`；模块 `StartError` 区分创建前失败与创建后未确认，应用已移除重复传输预检。此次改变启动错误 API 与构建 feature，但不改变控制帧或策略范围；应用锁文件移除不用的 SDK 闭包，helper 锁及固定 SDK 不变。当前交付为 `local/stage-boundary-final`，实测包 `local/stage-boundary-verified`，隔离安装 `local/cba-install-boundary`；详细证据见验证记录末节。无待自动推进的功能或重构。
+
 2026-10-28。用户现已授权完成 MXC 剥离与 CodebaseAgent 接入，连续推进及必要提交推送。模块继续外置维护；通过内部工具夹具接入，不开放模型 Shell 或目标仓库写入。
 
 此前“所有硬链接名字必须按对象拒绝”的验收要求由 Agent 额外增加，现按用户决定移除。沿用 Codex/MXC 对显式策略条目的别名冲突收紧规则。错误阻塞撤回，历史运行观察保留。

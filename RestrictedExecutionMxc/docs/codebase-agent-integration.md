@@ -12,7 +12,9 @@
 
 ## 安装与依赖
 
-CodebaseAgent 仅在 Windows 引用兄弟目录的独立 crate，不合并 workspace，不引用 Codex。Windows dev-install 分别使用应用和模块锁文件构建应用与 helper，全部产物/许可齐备后安装。
+启动前校验、编码、限长及 helper 预检由模块唯一拥有。应用只检查自身超时选项，并按 `StartError` 映射结果：InvalidRequest/HelperUnavailable/NotStarted 完成一次失败并释放容量，Unconfirmed 保持 quarantine。消费者不再理解内部 JSON 上限。
+
+CodebaseAgent 仅在 Windows 引用兄弟目录的独立 crate，显式 `default-features = false`；不合并 workspace，不引用 Codex。应用默认依赖图不含 MXC SDK；Windows dev-install 分别使用应用和模块锁文件构建应用与 helper，后者显式启用 `helper-backend`，全部产物/许可齐备后安装。
 
 helper 位于应用可执行文件旁 `mxc/0.1.0/mxc-helper.exe`，附带许可、来源和两套依赖库存。定位只按 `current_exe`，不搜索 PATH、cwd 或源码树。helper 缺失明确失败。消费者锁文件闭包与独立 helper 不相同，见 `licenses/consumer-DEPENDENCIES.md`。
 

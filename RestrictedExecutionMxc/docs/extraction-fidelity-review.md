@@ -82,3 +82,14 @@ R1/R2 后做一次轻量集中复核；R3 若不执行，直接进入 R4。每�
 - R4：验证与交付证据见[本轮验证记录](validation-2026-10-29.md)。来源、裁剪和升级对照方式已补入 SOURCES，早期 helper 设计补注遗漏的上游候选。
 
 实际收益是消除一份自行设计的属性列表底层实现，建立可直接对照上游的小组件；不是总行数必然减少，也不是整个执行监督层已经变成上游维护。自有维护责任仍包括 helper 接线、Job 计数、控制事实状态机及应用适配。
+
+## 第二次独立复核与黑盒边界修正
+
+用户要求重新按最初目标检查，而非沿用上次保留结论。subagent 未找到新的、类似属性列表的高收益低依赖复用遗漏，但确认两个边界残留：宿主仍构建 SDK 并公开原生转换类型；应用为弥补启动错误信息不足而重复 JSON 编码、限长和 helper 预检。用户已授权修正，现已完成：
+
+- SDK 三个直接依赖及 TraceLogging 由 `helper-backend` 可选 feature 控制，默认关闭；helper/capabilities 二进制显式要求该 feature。原生映射移至 feature 限定的 `helper_backend`，宿主请求接口不再含 SDK 类型。应用明确 `default-features = false`，安装器分别构建两条路径。
+- `StartError` 向消费者区分 InvalidRequest、HelperUnavailable、NotStarted、Unconfirmed。前三者确认未创建 helper；创建成功后的恢复异常保守报告 Unconfirmed。应用只处理公开错误分类和自己的超时选项，不再复制内部传输规则。现存线程创建 panic 的 managed Worker quarantine 行为不变。
+- 实际 Windows 依赖图中，应用侧适配器闭包为 21 节点（含自身），无 MXC/TraceLogging；独立 helper 仍为 95 节点（含自身）。不是二进制链接分析，也不将节点减少等同具体耗时收益。两套库存已按实际构建路径更新。
+- 准备失败分类回归先在旧实现上复现容量占位残留，再在新实现上通过；另测恢复失败保持未确认。正常原生执行、取消、父死、应用回归及真实安装路径均通过，见验证记录。
+
+没有拆新 crate、增加另一套执行机制或搬入更多 Codex 依赖。当前依然是有限黑盒，内部监督差异保持明确维护责任，不宣称零维护。

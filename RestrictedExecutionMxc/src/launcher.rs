@@ -68,7 +68,32 @@ fn pipe(parent_reads: bool) -> io::Result<(File, OwnedHandle)> {
     Ok((File::from(parent), child))
 }
 
-pub(crate) fn spawn(helper_path: &Path) -> io::Result<Helper> {
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum SpawnError {
+    #[error("helper was not created")]
+    NotCreated(#[source] io::Error),
+    #[error("helper creation succeeded but execution and cleanup are unconfirmed")]
+    Unconfirmed(#[source] io::Error),
+}
+
+pub(crate) fn spawn(helper_path: &Path) -> Result<Helper, SpawnError> {
+    let (helper, thread) = create_suspended(helper_path).map_err(SpawnError::NotCreated)?;
+    resume(helper, thread)
+}
+
+fn resume(helper: Helper, thread: OwnedHandle) -> Result<Helper, SpawnError> {
+    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+        let error = io::Error::last_os_error();
+        let _ = helper.job.terminate(u32::MAX);
+        // Closing the Job requests cleanup; it is not observed reclamation.
+        return Err(SpawnError::Unconfirmed(error));
+    }
+    Ok(helper)
+}
+
+// Every error here precedes successful CreateProcess; no fallible operations
+// follow ownership of the returned process/thread handles.
+fn create_suspended(helper_path: &Path) -> io::Result<(Helper, OwnedHandle)> {
     if !helper_path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -140,17 +165,40 @@ pub(crate) fn spawn(helper_path: &Path) -> io::Result<Helper> {
     // Both handles are owned immediately; job close covers every subsequent error.
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
-    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
-        let error = io::Error::last_os_error();
-        let _ = job.terminate(u32::MAX);
-        return Err(error);
+    Ok((
+        Helper {
+            job,
+            process,
+            input,
+            stdout,
+            stderr,
+            control,
+        },
+        thread,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_resume_is_unconfirmed_even_when_job_drop_later_cleans_up() {
+        // The test harness is created suspended; no child test code executes.
+        let (helper, thread) = create_suspended(&std::env::current_exe().unwrap()).unwrap();
+        let process = helper.process.try_clone().unwrap();
+        let raw = unsafe { CreateEventW(null(), 0, 0, null()) };
+        assert!(!raw.is_null());
+        let wrong_thread = unsafe { OwnedHandle::from_raw_handle(raw) };
+        drop(thread);
+        assert!(matches!(
+            resume(helper, wrong_thread),
+            Err(SpawnError::Unconfirmed(_))
+        ));
+        // This later test observation is not available to the failed start call.
+        assert_eq!(
+            unsafe { WaitForSingleObject(process.as_raw_handle(), 2000) },
+            windows_sys::Win32::Foundation::WAIT_OBJECT_0
+        );
     }
-    Ok(Helper {
-        job,
-        process,
-        input,
-        stdout,
-        stderr,
-        control,
-    })
 }

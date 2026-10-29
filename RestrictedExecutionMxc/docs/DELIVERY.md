@@ -31,6 +31,8 @@
 
 本轮产物位于 `local/stage-reuse-verified`（实际 smoke 和独立源码 check）、`local/stage-reuse-final`（最终文档快照）及 `local/cba-install-reuse`（隔离安装），取代上文旧包作为本轮复用修正交付。未修改 PATH 或覆盖全局安装。
 
+同日后续黑盒边界修正已完成，现行产物为 `local/stage-boundary-verified`、`local/stage-boundary-final` 和 `local/cba-install-boundary`。宿主与 helper 分别构建，前者不再依赖 SDK；启动准备失败由模块统一分类，应用不再复制编码/限长规则。公共启动错误类型已调整为 `StartError`，控制帧与 helper 安装版本保持不变。复验和依赖图证据见[验证记录末节](validation-2026-10-29.md#后续黑盒边界修正)。
+
 本次完成 Windows 原生、显式策略的独立执行模块，以及内部受控工具夹具的应用接入。默认模型工具仍只读，未开放任意 Shell、目标仓库写工具、审批 UI 或完整 0009 产品能力。
 
 已验证范围及明确未覆盖场景详见[验证记录的最终交付部分](validation-2026-10-28.md#最终独立验证与-codebaseagent-接入覆盖前述对应缺口)。特别是外部网络/DNS/所有入站组合、UNC/junction、精确创建与恢复间父死竞态及非 Windows 执行，没有被算作验证通过；完整 Codex 权限语言、PTY 和后台服务也不属于当前承诺。

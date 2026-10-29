@@ -20,3 +20,18 @@
 ## 覆盖边界
 
 本轮未做属性初始化内存失败注入、额外可继承 sentinel 句柄排除的独立动态测试、精确创建/恢复间父死竞态注入。白名单设置及失败传播已静态复核；不能据此宣称所有竞争窗口已经穷尽。协议和 Job 保留决定来自源码与维护成本对照，不伪称已经验证过被否决的替代实现。策略/网络完整矩阵沿用此前记录，本轮只重跑受影响路径。
+
+## 后续黑盒边界修正
+
+用户在二次复核后授权修正宿主构建依赖泄漏与重复启动预检。此前段落为属性组件迁移基线，本节为后续最终实现证据。
+
+- 增加应用回归：无效请求、编码超限、helper 缺失、存在但不可执行的 helper，均只输出一次且不留运行/quarantine 占位。旧实现先实测失败（最后一种情况 running=1，预期0）；新实现通过。应用 `restricted_execution` 5 项通过，其中不确定启动仍输出一次并 quarantine。
+- 模块新增恢复失败测试：创建挂起的受控测试进程，以有效但错误类型句柄触发 ResumeThread 失败；返回 Unconfirmed，随后测试单独观察 Job 关闭后的退出。后来的观察不被冒充为失败返回当时已有的回收证据。
+- 最终 `scripts/verify.ps1 -Offline` 通过：host-only 与 helper-backend 两种配置分别 all-targets check/test；宿主12项、后端14项单测（重叠测试不相加计算）；显式原生夹具仍 ignored。两种配置的 strict Clippy 均通过。
+- 运行 `cargo metadata --locked --offline --filter-platform x86_64-pc-windows-msvc --format-version 1`，分别从应用 manifest 默认配置、模块 manifest `--features helper-backend` 获取图。应用适配器闭包21节点，无 MXC/TraceLogging；helper95节点，去掉自身的94个 package/version 与原库存一致。应用锁只移除不再需要的节点与对应引用，没有升级依赖；模块锁字节不变。库存保留依赖边、实际 features 和 notice hashes，所有当前消费者 notice hash 复核通过。
+- 构建边界不以全 features 一次编译代替；optional 包即使留在模块锁中也不意味着宿主实际编译。未测量最终 exe 链接集合或构建耗时收益。
+- helper-backend 宿主原生验证：arguments/business exit、output/cancel/timeout 两项通过；parent_death 两项通过。策略映射搬移后相关单测通过，未重跑无关完整网络/路径矩阵。
+- 应用 managed Worker 3项、生命周期/取消/并发/协调23项回归通过。安装脚本测试全套通过，并增加 helper 显式启用 feature、应用不启用该 feature 的断言。
+- dev-install 在 `local/cba-install-boundary` 成功分别构建和安装 host-only 应用与带后端 helper，使用各自锁文件；未改 PATH/全局安装。真实 Agent 集成使用安装 helper 通过；将新集成测试 exe 放入安装 bin，开启 `MXC_TEST_USE_INSTALLED=1`，从工作区顶层实际运行同一测试也通过。
+- `local/stage-boundary-verified` 的702文件哈希和实际 helper smoke 通过；部署测试使用 host-only 库。其源码目录分别以默认配置和 `helper-backend` 离线 all-targets check 通过。最终文档快照为 `local/stage-boundary-final`，二进制与实测包一致。
+- subagent 对 feature、安装脚本及启动错误分界做只读复核，未发现阻塞。剩余精确父死竞态、额外句柄排除等覆盖边界沿用上节，未把它们写成已通过。

@@ -19,6 +19,21 @@ use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 
+/// Launch failure facts, independent of OS error text or transport details.
+/// Only Unconfirmed permits a helper to have been created; callers must retain
+/// their execution-domain quarantine in that case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum StartError {
+    #[error("invalid or oversized execution request")]
+    InvalidRequest,
+    #[error("helper is unavailable")]
+    HelperUnavailable,
+    #[error("helper was not started")]
+    NotStarted,
+    #[error("helper execution and cleanup are unconfirmed")]
+    Unconfirmed,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CapturedOutput {
     pub bytes: Vec<u8>,
@@ -88,16 +103,19 @@ impl Execution {
         helper: &Path,
         request: &ExecutionRequest,
         output_limit: usize,
-    ) -> io::Result<Self> {
-        request.validate().map_err(io::Error::other)?;
-        let bytes = serde_json::to_vec(request).map_err(io::Error::other)?;
+    ) -> Result<Self, StartError> {
+        request.validate().map_err(|_| StartError::InvalidRequest)?;
+        let bytes = serde_json::to_vec(request).map_err(|_| StartError::InvalidRequest)?;
         if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "request exceeds transport limit",
-            ));
+            return Err(StartError::InvalidRequest);
         }
-        let helper = launcher::spawn(helper)?;
+        if !helper.is_file() {
+            return Err(StartError::HelperUnavailable);
+        }
+        let helper = launcher::spawn(helper).map_err(|error| match error {
+            launcher::SpawnError::NotCreated(_) => StartError::NotStarted,
+            launcher::SpawnError::Unconfirmed(_) => StartError::Unconfirmed,
+        })?;
         let stdout = Arc::new(Mutex::new(CapturedOutput::default()));
         let stderr = Arc::new(Mutex::new(CapturedOutput::default()));
         let (tx, control) = mpsc::channel();
