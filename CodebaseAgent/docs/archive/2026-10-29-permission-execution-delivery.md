@@ -41,7 +41,7 @@
 
 独立模块新 staging 为 `RestrictedExecutionMxc/local/stage-volume-p0`，由 stage 脚本复制源码、现有产物和许可并生成清单；旧 stage-boundary 包不含本轮能力。staging 复制不冒充运行验证，实际运行证据见上文。
 
-Git 交付已完成本地 P0 与 CBA 两个增量提交；自动审批审查拒绝推送 `origin/master`，理由是该远端共享分支未获明确授权。未绕过或重试推送，远端发布待用户确认，不影响本机安装和运行。
+Git 交付：P0 `16971b4`、CBA `0a03dff`。首次推送因目标分支未明确授权被自动审批审查拒绝；用户随后明确批准，两个提交已推送至 `origin/master`。本机安装与远端提交分别验证，不将推送当作用户体验验收。
 
 ## 验收边界与下一步
 

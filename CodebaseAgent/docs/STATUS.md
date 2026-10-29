@@ -9,7 +9,7 @@
 | State | `0009: P0–P3 technically delivered; user review pending` |
 | Active | 基础权限命令闭环已实现并安装；整体/定向回归、原生限制和安装后复验通过，证据见[交付记录](archive/2026-10-29-permission-execution-delivery.md) |
 | Recommended action | 用户体验 run_command 并复核权限→沙箱→结果的机制；不自动启动审批或旧工具迁移，不提前关闭整个 0009 |
-| Open decision | 无新增产品选择；本地已提交安装，推送 origin/master 被自动审批审查拒绝，需用户明确该远端分支授权。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
+| Open decision | 无新增产品选择；用户已明确批准推送 origin/master，P0 与 CBA 提交已推送。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
 
 ## Active
 
