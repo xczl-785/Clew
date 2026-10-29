@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: P0–P3 technically delivered; user review pending` |
-| Active | 基础权限命令闭环及 MXC 内置 crate 迁移均已技术交付并安装；共享锁、脚本和真实命令回归见[迁移交付](archive/2026-10-29-mxc-workspace-integration.md)，原闭环证据见[交付记录](archive/2026-10-29-permission-execution-delivery.md) |
-| Recommended action | 用户体验 run_command 并复核权限→沙箱→结果；不自动启动审批或旧工具迁移，不提前关闭整个 0009 |
+| State | `0009: command compatibility fix delivered; user retest pending` |
+| Active | cwd/中文编码及结果说明已分层修复并安装；260 项库测试、6 项命令测试和 3 项权限边界测试通过。shell 准备归 windows_powershell，事实诊断归结果适配，权限规则与 MXC 限制不变 |
+| Recommended action | 用户重启 CBA 后让 Agent 按[试用清单](guides/permission-command-checklist.md)优先复测原三个反馈；交付见[兼容修复记录](archive/2026-10-29-command-compatibility-fix.md)，历史定位见[反馈分析](archive/2026-10-29-command-feedback-diagnosis.md)。不启动审批或旧工具迁移，不关闭 0009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master，P0 与 CBA 提交已推送。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
 
 ## Active

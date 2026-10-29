@@ -2,7 +2,7 @@
 
 Shared CodebaseAgent workspace locked Windows metadata dependency closure rooted at restricted-execution-mxc; helper-backend disabled; includes build dependencies and adapter, not whole application or binary link map.
 
-Shared Cargo.lock SHA-256: `0bbbc070c8bdf07dfa0ff68cebbc225f942672e9ab5e24dbd6ba0d460bc1e541`.
+Shared Cargo.lock SHA-256: `ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc`.
 
 Generated offline from existing cache; no dependency update/download. Historical license texts remain preserved; only the inventory defines the current closure.
 

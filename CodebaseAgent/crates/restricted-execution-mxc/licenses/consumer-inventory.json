@@ -2,8 +2,8 @@
   "target": "x86_64-pc-windows-msvc",
   "scope": "Shared CodebaseAgent workspace locked Windows metadata dependency closure rooted at restricted-execution-mxc; helper-backend disabled; includes build dependencies and adapter, not whole application or binary link map",
   "lock_file": "CodebaseAgent/Cargo.lock",
-  "cargo_lock_sha256": "0bbbc070c8bdf07dfa0ff68cebbc225f942672e9ab5e24dbd6ba0d460bc1e541",
-  "metadata_sha256": "d39ddf0b0649b75b68a2516748d282b43314c5288ddf88b15e405c56bc94ae48",
+  "cargo_lock_sha256": "ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc",
+  "metadata_sha256": "93ceec3c2fe5cb8d52f8c2110b3de4c840681802f8f94e06eda092d97418f6c8",
   "package_count": 21,
   "packages": [
     {
@@ -479,6 +479,6 @@
     }
   ],
   "consumer_lock": "CodebaseAgent/Cargo.lock",
-  "consumer_lock_sha256": "0bbbc070c8bdf07dfa0ff68cebbc225f942672e9ab5e24dbd6ba0d460bc1e541",
+  "consumer_lock_sha256": "ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc",
   "adapter_included": true
 }

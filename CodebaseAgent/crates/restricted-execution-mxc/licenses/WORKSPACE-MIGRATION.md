@@ -39,3 +39,7 @@ The helper dependency versions are not identical to the former standalone build.
 Source boundaries remain unchanged: fixed MXC git revision 6cd3d58f05d3447e67109cfb75e042803b843ca4; optional helper backend; default-features=false for the application path dependency. Building all workspace members with helper-backend enabled can unify that feature for the same package in that Cargo invocation; a host-only build must not enable it.
 
 No lock, source, build script, dependency version constraint, historical copyright text, or third-party license text was changed by this audit. New exact-version license copies come only from already cached sources. The inventory lock hash must be regenerated if the shared lock changes again.
+
+## Subsequent inventory refresh
+
+The migration audit above retains its original lock snapshot. After the application added a direct Windows dependency on the already-locked dunce 1.0.5 package, the shared lock hash changed without adding or changing package versions. The current inventories and dependency lists now reference lock SHA-256 `ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc`. Offline Windows metadata confirms that both module package/version/source closures remain unchanged: host 21 packages, helper 101 packages. Current inventory hashes must not be confused with the historical migration snapshot above.

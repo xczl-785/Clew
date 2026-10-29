@@ -6,6 +6,7 @@ use crate::restricted_execution::{
     Environment, ExecutionOptions, ExecutionRequest, FileSystemPolicy, MxcExecutionAdapter,
     NetworkMode,
 };
+use crate::windows_powershell::WindowsPowerShell;
 use restricted_execution_mxc::request::ReadOnlyVolumeSnapshot;
 use serde::Deserialize;
 use serde_json::json;
@@ -17,8 +18,7 @@ use std::time::Duration;
 pub(super) struct CommandExecution {
     permissions: EffectivePermissions,
     adapter: MxcExecutionAdapter,
-    shell: PathBuf,
-    environment: Environment,
+    shell: WindowsPowerShell,
 }
 
 #[derive(Deserialize)]
@@ -37,20 +37,10 @@ impl CommandExecution {
         permissions: EffectivePermissions,
         adapter: MxcExecutionAdapter,
     ) -> io::Result<Self> {
-        let windows = windows_directory()?;
-        let shell = windows.join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        if !shell.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Windows PowerShell unavailable",
-            ));
-        }
-        let environment = environment(&windows);
         Ok(Self {
             permissions,
             adapter,
-            shell,
-            environment,
+            shell: WindowsPowerShell::new()?,
         })
     }
 
@@ -65,7 +55,21 @@ impl CommandExecution {
         match self.request(arguments) {
             Ok((request, options)) => self.adapter.job(request, options),
             Err(code) => Box::new(move |_, mut publisher| {
-                publisher.complete(failure(code, "command request rejected before execution"));
+                let message = match code {
+                    "InvalidArguments" => {
+                        "Command was not started: supply a nonempty command, optional cwd, and timeout from 1 to 120 seconds; other fields are not supported."
+                    }
+                    "InvalidCommandCwd" => {
+                        "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
+                    }
+                    "UnsupportedPathEncoding" => {
+                        "Command was not started: a required path cannot be represented as Unicode."
+                    }
+                    _ => {
+                        "Command was not started: the execution request cannot be represented by the backend."
+                    }
+                };
+                publisher.complete(failure(code, message));
             }),
         }
     }
@@ -99,17 +103,11 @@ impl CommandExecution {
                 None
             },
         };
+        let command = self.shell.prepare(&args.command, &cwd)?;
         let request = ExecutionRequest {
-            argv: vec![
-                path_text(&self.shell)?,
-                "-NoLogo".into(),
-                "-NoProfile".into(),
-                "-NonInteractive".into(),
-                "-Command".into(),
-                args.command,
-            ],
-            cwd: path_text(&cwd)?,
-            environment: self.environment.clone(),
+            argv: command.argv,
+            cwd: command.cwd,
+            environment: Environment::Explicit(command.environment),
             filesystem,
             network: match self.permissions.network() {
                 NetworkPermission::Deny => NetworkMode::Deny,
@@ -139,56 +137,10 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
     paths.iter().map(|path| path_text(path)).collect()
 }
 
-fn windows_directory() -> io::Result<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    let mut buffer = vec![0u16; 32768];
-    // The OS supplies the interpreter root; never search repository cwd or PATH.
-    let length = unsafe {
-        windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW(
-            buffer.as_mut_ptr(),
-            buffer.len() as u32,
-        )
-    };
-    if length == 0 || length as usize >= buffer.len() {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(PathBuf::from(std::ffi::OsString::from_wide(
-        &buffer[..length as usize],
-    )))
-}
-
-fn environment(windows: &Path) -> Environment {
-    // Explicit allowlist: never copy the application's full environment or credentials.
-    let mut entries = vec![
-        format!("SystemRoot={}", windows.display()),
-        format!("windir={}", windows.display()),
-    ];
-    for key in [
-        "SystemDrive",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "USERPROFILE",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "TEMP",
-        "TMP",
-        "PATH",
-        "PATHEXT",
-        "ProgramData",
-        "ProgramFiles",
-        "ProgramFiles(x86)",
-    ] {
-        if let Ok(value) = std::env::var(key) {
-            entries.push(format!("{key}={value}"));
-        }
-    }
-    Environment::Explicit(entries)
-}
-
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "run_command",
-        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. cwd defaults to the workspace and never grants access. No escalation or automatic retry. Output is bounded; inspect truncation and resource facts. A failure does not undo completed writes. Legacy repository-tool file exclusions do not apply to command access.",
+        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. The host prepares a compatible cwd and initializes PowerShell UTF-8 output. cwd defaults to the workspace and never grants access. No escalation or automatic retry. Output is bounded; inspect diagnostic, truncation and resource facts. A nonzero exit is not proof of sandbox denial; null rejection is not proof that no operation was blocked. A failure does not undo completed writes. Legacy repository-tool file exclusions do not apply to command access.",
         json!({
             "type": "object",
             "properties": {
@@ -225,7 +177,23 @@ mod tests {
             .request(&json!({"command":script}).to_string())
             .unwrap();
         assert_eq!(request.argv.len(), 6);
-        assert_eq!(request.argv[5], script);
+        assert!(request.argv[5].ends_with(script));
+        assert!(request.argv[5].contains("[Console]::OutputEncoding="));
+        assert_eq!(std::fs::canonicalize(&request.cwd).unwrap(), workspace);
+        assert!(!request.cwd.starts_with(r"\\?\"));
+        assert_eq!(
+            request.filesystem.readwrite,
+            paths(command.permissions.readwrite()).unwrap()
+        );
+        assert_eq!(
+            request
+                .filesystem
+                .readonly_volume_snapshot
+                .as_ref()
+                .unwrap()
+                .policy_cwd,
+            path_text(&workspace).unwrap()
+        );
         assert_eq!(
             &request.argv[1..5],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]

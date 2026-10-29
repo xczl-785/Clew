@@ -23,6 +23,8 @@ pub mod subagent_context;
 pub mod subagents;
 mod thread_store;
 mod tools;
+#[cfg(windows)]
+mod windows_powershell;
 pub use http_client::http_client_builder;
 
 pub use agent::{

@@ -122,12 +122,79 @@ fn publish_start_unconfirmed(publisher: &mut ToolResultPublisher) {
 }
 
 fn failure(code: &str, reclaimed: bool) -> ToolResult {
+    let message = match code {
+        "RestrictedExecutionSkipped" => "Execution was cancelled before launch.",
+        "RestrictedExecutionInvalidRequest" => {
+            "The execution request is invalid; execution was not started."
+        }
+        "RestrictedExecutionHelperUnavailable" => {
+            "The restricted execution helper is unavailable; execution was not started."
+        }
+        "RestrictedExecutionStartFailed" => "The restricted execution helper could not be started.",
+        "RestrictedExecutionStartFailedUnconfirmed" => {
+            "Launch failed and process cleanup is unconfirmed; execution capacity remains quarantined."
+        }
+        "RestrictedExecutionObservationUnconfirmed" => {
+            "The execution state could not be observed; the command result and resource reclamation are unconfirmed."
+        }
+        _ => "Restricted execution failed; inspect the error code and resource reclamation status.",
+    };
     ToolResult::failure(
         serde_json::json!({
-            "error": { "code": code }, "resources_reclaimed": reclaimed
+            "error": { "code": code, "message": message }, "resources_reclaimed": reclaimed
         })
         .to_string(),
     )
+}
+
+// Explain backend facts at the host boundary. Output text and exit codes are
+// evidence for the caller, not a reliable classifier of sandbox enforcement.
+fn outcome_diagnostic(snapshot: &Snapshot) -> String {
+    let mut message = match snapshot.fact {
+        ExecutionFact::RootExited(code) => {
+            format!("The root process exited with exit code {code}.")
+        }
+        ExecutionFact::NotStarted(Rejection::InvalidRequest) => {
+            "Execution was not started: the request is invalid.".to_owned()
+        }
+        ExecutionFact::NotStarted(Rejection::BackendUnavailable) => {
+            "Execution was not started: the restricted execution backend is unavailable.".to_owned()
+        }
+        ExecutionFact::NotStarted(Rejection::UnsupportedPolicy) => {
+            "Execution was not started: the backend cannot enforce the requested policy.".to_owned()
+        }
+        ExecutionFact::LaunchFailedUnconfirmed => {
+            "Launch failed; whether a process started is unconfirmed.".to_owned()
+        }
+        ExecutionFact::Unknown {
+            started_observed: true,
+        } => "Process startup was observed, but its exit result is unknown.".to_owned(),
+        ExecutionFact::Unknown {
+            started_observed: false,
+        } => "Process startup was not observed; its execution result is unknown.".to_owned(),
+    };
+    message.push_str(match snapshot.stop_reason {
+        Some(StopReason::Cancelled) => " Cancellation was requested.",
+        Some(StopReason::TimedOut) => " The execution time limit was reached.",
+        Some(StopReason::Completed) => " The backend reported completion.",
+        Some(StopReason::HelperLost) => " The helper connection was lost.",
+        None => " No stop reason has been reported.",
+    });
+    message.push_str(if snapshot.resources_reclaimed {
+        " Resources have been reclaimed."
+    } else {
+        " Resource reclamation is unconfirmed."
+    });
+    if snapshot.stdout.read_failed || snapshot.stderr.read_failed {
+        message.push_str(" Capturing command output failed; output may be incomplete.");
+    }
+    if snapshot.stdout.truncated || snapshot.stderr.truncated {
+        message.push_str(" Captured output was truncated.");
+    }
+    if !matches!(snapshot.fact, ExecutionFact::NotStarted(_)) {
+        message.push_str(" No structured launch rejection was reported; this does not establish whether sandbox restrictions blocked an operation.");
+    }
+    message
 }
 
 fn outcome(snapshot: &Snapshot) -> ToolResult {
@@ -151,6 +218,7 @@ fn outcome(snapshot: &Snapshot) -> ToolResult {
         None => "none",
     };
     let content = serde_json::json!({
+        "diagnostic": outcome_diagnostic(snapshot),
         "fact": fact, "rejection": rejection, "exit_code": exit_code, "started_observed": started_observed,
         "stop_reason": reason, "resources_reclaimed": snapshot.resources_reclaimed,
         "stdout": String::from_utf8_lossy(&snapshot.stdout.bytes),
@@ -314,6 +382,68 @@ mod tests {
     impl Drop for ReleaseOnDrop {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn outcome_diagnostic_explains_facts_without_guessing_sandbox_denial() {
+        let mut snapshot = Snapshot {
+            fact: ExecutionFact::RootExited(1),
+            stop_reason: Some(StopReason::Completed),
+            resources_reclaimed: true,
+            stdout: CapturedOutput::default(),
+            stderr: CapturedOutput::default(),
+        };
+        snapshot.stderr.bytes = b"Access denied".to_vec();
+        let result = outcome(&snapshot);
+        assert!(result.is_error());
+        let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+        assert_eq!(value["exit_code"], 1);
+        assert!(value["rejection"].is_null());
+        let diagnostic = value["diagnostic"].as_str().unwrap();
+        assert!(diagnostic.contains("exit code 1"));
+        assert!(
+            diagnostic
+                .contains("does not establish whether sandbox restrictions blocked an operation")
+        );
+
+        for reason in [
+            StopReason::Cancelled,
+            StopReason::TimedOut,
+            StopReason::HelperLost,
+        ] {
+            snapshot.fact = ExecutionFact::RootExited(0);
+            snapshot.stop_reason = Some(reason);
+            snapshot.resources_reclaimed = false;
+            let result = outcome(&snapshot);
+            assert!(result.is_error());
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            let diagnostic = value["diagnostic"].as_str().unwrap();
+            assert!(diagnostic.contains("Resource reclamation is unconfirmed"));
+            assert!(!diagnostic.contains("Command succeeded"));
+        }
+    }
+
+    #[test]
+    fn failure_messages_distinguish_prelaunch_and_uncertain_cleanup() {
+        for (code, expected) in [
+            (
+                "RestrictedExecutionHelperUnavailable",
+                "helper is unavailable",
+            ),
+            ("RestrictedExecutionInvalidRequest", "invalid"),
+            ("RestrictedExecutionStartFailedUnconfirmed", "unconfirmed"),
+            ("RestrictedExecutionObservationUnconfirmed", "unconfirmed"),
+        ] {
+            let result = failure(code, false);
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(value["error"]["code"], code);
+            assert!(
+                value["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected)
+            );
         }
     }
 

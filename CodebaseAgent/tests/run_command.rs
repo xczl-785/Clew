@@ -156,6 +156,84 @@ fn ps_literal(path: &std::path::Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', "''"))
 }
 
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER on a supported Windows host"]
+async fn native_shell_cwd_and_chinese_errors_are_usable_without_model_workarounds() {
+    let fixture = Fixture::new();
+    let workspace = fixture.0.join("space 中文 ' workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    for (script, expected_exit, stdout, stderr) in [
+        (
+            "$ErrorActionPreference='Stop'; $p=Join-Path (Get-Location).Path '结果.txt'; [IO.File]::WriteAllText($p,'中文内容'); Write-Output ([IO.File]::ReadAllText($p)); Remove-Item -LiteralPath $p",
+            0,
+            "中文内容",
+            "",
+        ),
+        (
+            "Write-Output '中文输出'; [Console]::Error.WriteLine('中文错误'); throw '中文异常'",
+            1,
+            "中文输出",
+            "中文异常",
+        ),
+    ] {
+        let permissions = PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&workspace, &[])
+        .unwrap();
+        let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+        let tools = ToolRegistry::new(RepositoryBinding::new(&workspace).unwrap())
+            .with_command_execution(
+                permissions,
+                MxcExecutionAdapter::from_helper(helper).unwrap(),
+            )
+            .unwrap();
+        let model = ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("compat"),
+                "run_command",
+                serde_json::json!({"command":script}).to_string(),
+            )),
+            ModelResponse::final_text("observed"),
+        ]);
+        let mut agent = Agent::with_tool_executor(
+            model,
+            tools,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("compat", "compat-session").unwrap(),
+        );
+        agent.run_turn("check shell compatibility").await.unwrap();
+        let (_, _, history) = agent.into_parts();
+        let outputs: Vec<_> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 1);
+        let output: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
+        assert_eq!(output["exit_code"], expected_exit, "{output}");
+        assert_eq!(output["resources_reclaimed"], true, "{output}");
+        assert!(output["rejection"].is_null(), "{output}");
+        assert!(
+            output["stdout"].as_str().unwrap().contains(stdout),
+            "{output}"
+        );
+        assert!(
+            output["stderr"].as_str().unwrap().contains(stderr),
+            "{output}"
+        );
+        assert!(
+            !output["stderr"].as_str().unwrap().contains('\u{fffd}'),
+            "{output}"
+        );
+        assert!(!workspace.join("结果.txt").exists());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires MXC_TEST_HELPER pointing to the freshly built helper on a supported Windows host"]
 async fn native_cancel_keeps_one_history_result_and_reclaims_execution() {

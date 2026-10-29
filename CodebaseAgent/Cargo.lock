@@ -292,6 +292,7 @@ dependencies = [
  "base64",
  "chrono",
  "crossterm",
+ "dunce",
  "fluent-bundle",
  "fluent-syntax",
  "futures",

@@ -38,8 +38,12 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 
 ## 责任与验证入口
 
-`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射；`restricted_execution.rs` 复用 Worker；内置 `crates/restricted-execution-mxc` 拥有 Windows/MXC 转换和进程。模块与应用共用 workspace 和锁文件，构建仍分应用、helper 两次调用，以保持宿主不依赖 SDK。
+人工/Agent 试用按[0009 命令测试清单](../guides/permission-command-checklist.md)记录。cwd 表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，后续修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)，当前进度只看 STATUS；前次基本闭环通过不能代替此次修复验收。
 
-确定性测试：`permissions::tests`、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::command_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_command_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的三个 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。
+`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射。`windows_powershell.rs` 负责解释器、环境白名单、UTF-8 初始化和已授权 cwd 的 shell 兼容表示，不改变权限路径。`restricted_execution.rs` 复用 Worker，并依据结构化结果补充诊断说明；内置 `crates/restricted-execution-mxc` 拥有 Windows/MXC 转换和进程。模块与应用共用 workspace 和锁文件，构建仍分应用、helper 两次调用，以保持宿主不依赖 SDK。
+
+工具结果的 `diagnostic` 与启动错误 `error.message` 用于解释已有事实，原始 fact/rejection/exit 与清理字段继续保留。命令非零退出、stderr 文本和沙箱启动拒绝分别看待；不按关键词自动归类。PowerShell 默认 UTF-8 初始化也不代表所有外部程序编码和脚本覆盖场景都已解决。
+
+确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::command_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_command_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
 
 现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，来源与差异见[设计提案](../architecture/permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

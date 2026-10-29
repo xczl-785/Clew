@@ -98,7 +98,9 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
-`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限；`tools/run_command.rs` 将权限和固定解释器/环境变为 MXC 请求。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。`SessionFactory` 在会话创建/恢复时读取宿主配置并加入应用文件写保护，子方 factory 继承父快照；父会话权限变化时先关闭旧协作组。History 不保存可重放授权。TUI 权限提示是本地展示，不进入模型历史；模型通过工具上下文获知限制。详细行为见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
+`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限。`tools/run_command.rs` 解析工具参数、取得已授权 cwd，并组合 shell 准备结果与权限形成 MXC 请求。`src/windows_powershell.rs` 单独拥有系统绝对解释器、环境白名单、非交互 argv、UTF-8 初始化及 shell 工作目录表示：只对已授权 cwd 使用 `dunce::simplified`，不改权限规范路径，不解析模型命令中的 flags 来判断是否初始化。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。
+
+`src/restricted_execution.rs` 在应用结果边界依据结构化后端事实生成 `diagnostic` 与启动错误的 `error.message`，不改变 `fact`、`rejection`、退出码或资源回收事实，不根据 stderr 关键词猜测沙箱拒绝。shell 兼容准备不进入权限或 MXC 模块，结果说明也不进入 shell 准备层。`SessionFactory` 在会话创建/恢复时读取宿主配置并加入应用文件写保护，子方 factory 继承父快照；父会话权限变化时先关闭旧协作组。History 不保存可重放授权。TUI 权限提示是本地展示，不进入模型历史；模型通过工具上下文获知限制。详细行为见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，本次修正的验证事实见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
 
 本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程/共享容量执行；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
 

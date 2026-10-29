@@ -36,6 +36,7 @@ fluent-bundle = "0.16"
 unic-langid = "0.9"
 
 [target.'cfg(windows)'.dependencies]
+dunce = "1.0.5"
 restricted-execution-mxc = { path = "crates/restricted-execution-mxc", default-features = false }
 arboard = { version = "3.7", default-features = false }
 windows-registry = "0.6.1"
