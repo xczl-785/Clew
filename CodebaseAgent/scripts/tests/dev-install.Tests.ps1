@@ -6,7 +6,7 @@ $source = Join-Path $testRoot 'source with spaces'
 $scriptDir = Join-Path $source 'scripts'
 $installRoot = Join-Path $testRoot 'installation with spaces'
 $destination = Join-Path $installRoot 'bin/codebase-agent.exe'
-$moduleRoot = Join-Path $testRoot 'RestrictedExecutionMxc'
+$moduleRoot = Join-Path $source 'crates/restricted-execution-mxc'
 $helperDestination = Join-Path $installRoot 'bin/mxc/0.1.0/mxc-helper.exe'
 $originalPath = $env:Path
 $persistentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -34,15 +34,20 @@ function cargo {
     $targetDir = $args[[array]::IndexOf($args, '--target-dir') + 1]
     $binary = $args[[array]::IndexOf($args, '--bin') + 1]
     Assert-True ($binary -in @('codebase-agent', 'mxc-helper')) 'Unexpected build binary.'
+    Assert-True ($args -contains '--package') 'Build must select one workspace package.'
+    $package = $args[[array]::IndexOf($args, '--package') + 1]
     if ($binary -eq 'mxc-helper') {
         Assert-True ($args -contains '--features') 'Helper must explicitly enable its backend.'
         Assert-True ($args[[array]::IndexOf($args, '--features') + 1] -eq 'helper-backend') 'Unexpected helper backend feature.'
-        $manifest = $args[[array]::IndexOf($args, '--manifest-path') + 1]
-        Assert-True ($manifest -eq (Join-Path $moduleRoot 'Cargo.toml')) 'Helper must use independent manifest.'
+        Assert-True ($package -eq 'restricted-execution-mxc') 'Helper must select the workspace module.'
+        Assert-True ($args -notcontains '--manifest-path') 'Helper must use the application workspace root and shared lock.'
+        Assert-True ($args -contains '--no-default-features') 'Helper feature set must be explicit.'
         Assert-True ($targetDir -eq (Join-Path $source 'target/dev-install/mxc')) 'Helper target directory must be isolated.'
     } else {
+        Assert-True ($package -eq 'codebase-agent') 'Application must select its own package.'
         Assert-True ($args -notcontains '--features') 'Application must not enable helper backend features.'
     }
+    Assert-True ((Get-Location).Path -eq $source) 'Both builds must run at the workspace root.'
     if ($testState.FailBuild -or ($binary -eq 'mxc-helper' -and $testState.FailHelperBuild)) { $global:LASTEXITCODE = 1; return }
     $profile = if ($args -contains '--release') { 'release' } else { 'debug' }
     $artifactDir = Join-Path $targetDir "$nativeTarget/$profile"

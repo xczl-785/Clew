@@ -23,7 +23,7 @@ CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
-Windows 构建安装同时部署外置 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；需要工作区兄弟目录 `RestrictedExecutionMxc`。应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+Windows 构建安装同时部署 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；源码位于本工程 [crates/restricted-execution-mxc](crates/restricted-execution-mxc/README.md)，不再需要兄弟工程目录。应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
 ## 目录职责
 
@@ -46,6 +46,7 @@ CodebaseAgent/
 │  ├─ assets/               # 辅助图片及用途说明
 │  └─ CODEX_RELATIONSHIP.md
 ├─ crates/responses-protocol/ # 独立 Responses 流校验库
+├─ crates/restricted-execution-mxc/ # MXC 请求、受管执行与 helper；内置 workspace 成员
 ├─ src/
 │  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
@@ -69,7 +70,7 @@ CodebaseAgent/
 
 ## 当前使用方式
 
-下方相对脚本路径以`CodebaseAgent/`工程目录为基准；从AgentLab顶层先运行`cd .\CodebaseAgent`。脚本也可以通过完整路径从任何目录调用。安装后的程序可在目标目录直接启动；`--repo`指定只读目标代码库，不改变用户级应用配置位置。
+下方相对脚本路径以`CodebaseAgent/`工程目录为基准；从AgentLab顶层先运行`cd .\CodebaseAgent`。脚本也可以通过完整路径从任何目录调用。安装后的程序可在目标目录直接启动；`--repo`指定工作区，不改变用户级应用配置位置。
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
@@ -96,6 +97,8 @@ Windows PowerShell：
 ```powershell
 .\scripts\dev-install.ps1
 ```
+
+MXC crate 与应用共享本工程 `Cargo.lock`，但应用和 helper 必须通过两次 Cargo 调用构建：应用不启用 `helper-backend`，helper 单独启用。不能用一次 `--workspace --all-features` 构建代替，否则 Cargo feature 统一会把 SDK 带入应用构建。安装脚本负责这个顺序；无需再维护第二套源码或模块锁文件。
 
 macOS/Linux（需要 Bash）：
 
@@ -187,4 +190,4 @@ codebase-agent --repo D:\path\to\repository --profile strata
 
 ## 边界与进一步阅读
 
-Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。列表与文件发现支持有界分页。工具始终限于绑定仓库，不修改目标仓库、不执行 Shell 或编译测试。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；直接子方协作、结果回流和显式恢复已提供，操作与边界见 [Subagent 指南](docs/guides/subagent-testing.md)；专用协作界面等延期内容见 [STATUS](docs/STATUS.md)。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/contracts/BEHAVIOR_CONTRACT.md)。
+Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。这些仓库工具保持只读、根目录限制与有界分页；Windows 的 `run_command` 则按宿主权限在 MXC 中执行，不能把旧仓库工具边界套用到命令入口。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；直接子方协作、结果回流和显式恢复已提供，操作与边界见 [Subagent 指南](docs/guides/subagent-testing.md)；专用协作界面等延期内容见 [STATUS](docs/STATUS.md)。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/contracts/BEHAVIOR_CONTRACT.md)。

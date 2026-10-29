@@ -2,6 +2,8 @@
 
 2026-10-29。本文拥有实践 0009 的设计出发点、已确认方向与 Codex 对照依据；实施授权和进度归 [STATUS](../STATUS.md)，具体阶段归 PRACTICE_PLAN，行为归权限执行契约。方案和源码调查不是运行验收证据。
 
+结构更新：MXC 源码已迁入 CBA 的 `crates/restricted-execution-mxc`，共用 workspace 和根锁文件；下文“独立模块”表示黑盒接口与职责隔离，不再表示外置并列工程。产品权限仍归 CBA，Windows 转换仍归该 crate；应用和 helper 分两次构建，只有 helper 启用 SDK feature。迁移与复验事实见[内置 crate 交付记录](../archive/2026-10-29-mxc-workspace-integration.md)。
+
 ## 实践出发点
 
 本次实践是在 CodebaseAgent 中实现与 Codex 类似的权限和沙箱机制，学习、适配并验证已有设计；不是抛开已有良好设计，从空白发明一套新权限系统。优先从 Codex 的职责划分、规则语义、默认权限基准和执行链出发，找出本工程需要实现和适配的部分。
@@ -40,7 +42,7 @@
 | glob 保证边界 | [MXC README](../../../../codex/codex-rs/mxc-sandbox/README.md) 62 行：启动前快照展开，不是后端持续按 glob 匹配，不能据此保证运行中新建匹配文件也被拒绝 |
 | 后端能力 | [native.rs](../../../../codex/codex-rs/mxc-sandbox/src/native.rs) 30/37 行：存在 deny 时检查系统能力，不支持则失败；由 BaseContainerRunner 执行限制 |
 
-结论：后端需要兑现只读/可写/拒绝约束，不需要自己识别哪个文件在业务上“敏感”。策略选择与展开主要归上层及适配。当前本地 [helper_backend.rs](../../../RestrictedExecutionMxc/src/helper_backend.rs) 已有三类路径映射，不能称其没有路径保护。尚未迁入完整 Codex 规则生成不意味着必须先重做后端。
+结论：后端需要兑现只读/可写/拒绝约束，不需要自己识别哪个文件在业务上“敏感”。策略选择与展开主要归上层及适配。当前本地 [helper_backend.rs](../../crates/restricted-execution-mxc/src/helper_backend.rs) 已有三类路径映射，不能称其没有路径保护。尚未迁入完整 Codex 规则生成不意味着必须先重做后端。
 
 下一步核对参考 Profile 能否准确映射，按缺口补适配与测试，不把通用秘密识别当作开工前置条件。CBA 旧文件排除的迁移独立延期；在迁移前如与新入口出现可观察差异，应明确说明，不伪称所有入口已统一，也不未经讨论自动启动迁移。
 
@@ -119,7 +121,7 @@
 
 ### 映射缺口及处理方式
 
-现有 [request.rs](../../../RestrictedExecutionMxc/src/request.rs) 只接受显式路径，不提供符号根、glob 或卷根展开；它拒绝卷根授权和重复路径。因而不能直接把 Codex 的 Root Read 传入，也不能把三张路径列表简单拼起来就称为等价。
+现有 [request.rs](../../crates/restricted-execution-mxc/src/request.rs) 只接受显式路径，不提供符号根、glob 或卷根展开；它拒绝卷根授权和重复路径。因而不能直接把 Codex 的 Root Read 传入，也不能把三张路径列表简单拼起来就称为等价。
 
 前置探索已确认：要对齐参考版本的 Windows Root Read，需补独立模块的卷根只读快照转换能力，详见下方证据。CBA 仍拥有产品规则，后端特有的卷发现、展开和对象归一化进入 P0；P1 再验证整个 Profile 的组合。**映射无法保真时停止该配置的启动，不能自动缩小权限后声称预设相同，也不能扩大权限或裸跑。** 该项是新集成需求，不推翻已经接受的显式路径后端交付。
 
@@ -168,7 +170,7 @@
 | 卷发现与隐式读取根 | [windows.rs](../../../../codex/codex-rs/mxc-sandbox/src/windows.rs):72/97：GetLogicalDrives，加策略 cwd/命令 cwd 所在根（含 UNC）；筛选无法探测的隐式网络根，保留 cwd 所在卷 |
 | 策略与保护例外 | [policy.rs](../../../../codex/codex-rs/mxc-sandbox/src/policy.rs):146–223/352：Root 具体化、读写根/deny/只读例外计算、展开前原生对象归一化、展开后去除冲突与重新归一化 |
 | 卷根快照 | 同文件 :391–433：原生卷根授权不递归；保留根并把当前直属文件和目录加入授权。目录子项授权递归；跳过无法确认对象身份的生成项，部分不可访问卷错误可省略，其他枚举错误返回失败 |
-| 本地差距 | [request.rs](../../../RestrictedExecutionMxc/src/request.rs) 的 validate_path 拒绝卷根授权；[helper_backend.rs](../../../RestrictedExecutionMxc/src/helper_backend.rs) 直接复制显式列表并归一化，没有卷发现/展开 |
+| 本地差距 | [request.rs](../../crates/restricted-execution-mxc/src/request.rs) 的 validate_path 拒绝卷根授权；[helper_backend.rs](../../crates/restricted-execution-mxc/src/helper_backend.rs) 直接复制显式列表并归一化，没有卷发现/展开 |
 
 **静态调查与原生证据的区别**：Codex 这条 Windows MXC 链在启动时物化授权集合，但不能据此宣称新目录必定拒读。源码注释声称策略构造后新建卷根直属目录不会自动获权；P0 的原生探针已推翻把该注释当作隔离保证的理解：同版本 MXC 的 root-only 请求也能读取后来新建的直属目录。保留启动物化机制，实际读取可达性以原生行为为准；外部写、只读和 deny 仍须独立验证。新挂载卷不在生成集合中，但其实际可达性也不能仅据枚举推断。产品配置在会话冻结，卷/目录物化集合每次启动重新生成，两者不是同一快照。
 
@@ -176,11 +178,11 @@
 
 错误路径需保留来源信息并逐项验证：参考源码对隐式网络根、生成项目、不可访问卷和显式条目的处理并不相同，不能概括为“所有枚举失败都忽略”，也不能假定所有显式卷错误必然报错。P0 应明确实际契约及与参考的差异，禁止声明成功却漏掉必需限制。
 
-有限移植沿用独立模块 [SOURCES](../../../RestrictedExecutionMxc/docs/SOURCES.md) 的 Apache-2.0 来源记录与 MXC 自身许可区分，补固定版本、来源哈希、版权/NOTICE 和修改说明。详细落地次序、分工、原生验收及退出条件统一由 [P0 计划](../PRACTICE_PLAN.md#p0补齐独立模块能力)拥有。
+有限移植沿用独立模块 [SOURCES](../../crates/restricted-execution-mxc/docs/SOURCES.md) 的 Apache-2.0 来源记录与 MXC 自身许可区分，补固定版本、来源哈希、版权/NOTICE 和修改说明。详细落地次序、分工、原生验收及退出条件统一由 [P0 计划](../PRACTICE_PLAN.md#p0补齐独立模块能力)拥有。
 
 ## 进度与下一轮讨论入口
 
-- 已有基础：工具循环、History、取消与执行监管；独立 MXC 后端和内部真实接线已交付并获接受，详细证据由[独立工程](../../../RestrictedExecutionMxc/docs/STATUS.md)维护。
+- 已有基础：工具循环、History、取消与执行监管；独立 MXC 后端和内部真实接线已交付并获接受，详细证据由[独立工程](../../crates/restricted-execution-mxc/docs/STATUS.md)维护。
 - 尚未完成：正常模型入口上的统一权限配置、策略生成、受限命令主链及其产品验收。后端准备完成不等于完整 0009 完成。
 - 下一轮：用户已批准 PRACTICE_PLAN 的 P0–P3 完整计划，按 STATUS 推进实施。主线开放命令前同步修订行为契约。
 - 后续顺序：0009 完整范围及验收 → 0008 编码能力；审批层的具体启动时点以后安排，不在当前基础闭环中提前实现。

@@ -174,7 +174,7 @@ Windows 内部受限进程接入通过 `MxcExecutionAdapter` 和资源拥有型 
 
 - implementation: `src/restricted_execution.rs` — `MxcExecutionAdapter`, `run_owned`; `src/tools/execution.rs` — `ToolResultPublisher`, `request_shutdown`
 - tests: `src/restricted_execution.rs` — `timeout_and_query_error_report_before_cleanup_without_releasing_capacity`; `src/tools/execution.rs` — `early_result_does_not_release_capacity_or_conflict_and_shutdown_reaches_owner`, `managed_panic_keeps_capacity_quarantined`, `explicit_quarantine_survives_normal_worker_return`
-- native integration: `tests/restricted_execution_mxc.rs` — `real_mxc_runs_through_agent_worker_and_commits_output`，真实 Agent/Worker 调用、exit 1、超时回收与唯一 Output。维护、部署及验证边界见[外置模块接入说明](../../../RestrictedExecutionMxc/docs/codebase-agent-integration.md)。
+- native integration: `tests/restricted_execution_mxc.rs` — `real_mxc_runs_through_agent_worker_and_commits_output`，真实 Agent/Worker 调用、exit 1、超时回收与唯一 Output。维护、部署及验证边界见[内置 MXC crate 接入说明](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 ### AR-015: Model retry stays within one Step and one deadline
 
 

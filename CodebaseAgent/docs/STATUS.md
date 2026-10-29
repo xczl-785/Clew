@@ -7,15 +7,15 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `0009: P0–P3 technically delivered; user review pending` |
-| Active | 基础权限命令闭环已实现并安装；整体/定向回归、原生限制和安装后复验通过，证据见[交付记录](archive/2026-10-29-permission-execution-delivery.md) |
-| Recommended action | 用户体验 run_command 并复核权限→沙箱→结果的机制；不自动启动审批或旧工具迁移，不提前关闭整个 0009 |
+| Active | 基础权限命令闭环及 MXC 内置 crate 迁移均已技术交付并安装；共享锁、脚本和真实命令回归见[迁移交付](archive/2026-10-29-mxc-workspace-integration.md)，原闭环证据见[交付记录](archive/2026-10-29-permission-execution-delivery.md) |
+| Recommended action | 用户体验 run_command 并复核权限→沙箱→结果；不自动启动审批或旧工具迁移，不提前关闭整个 0009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master，P0 与 CBA 提交已推送。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
 
 ## Active
 
 2026-10-29 用户确认本实践参考 Codex 已有权限与沙箱设计，在 CBA 中适配、实现和验证；不另起炉灶，也不机械照搬。默认围绕工作区、其他目录按权限配置；先贯通基础执行，审批及产品模式后置。出发点和核对证据见[实践提案](architecture/permission-execution-proposal.md)。用户随后批准按工作节奏实施完整 P0–P3；正常命令入口上线前同步修订只读使命和契约。实现中不将计划或静态走查当作运行验收。
 
-独立后端原交付已获用户接受，本轮按新需求补 P0 卷读取转换；后端证据归[独立工程状态](../../RestrictedExecutionMxc/docs/STATUS.md)。正常模型工具权限流程现已贯通，但基础闭环技术交付不代表整个 0009 已关闭。主线依赖顺序仍为 0009 完整验收 → 0008 编码能力。
+独立后端原交付及 P0 卷读取转换已获用户接受。用户随后批准将源码迁入 `crates/restricted-execution-mxc`，加入 CBA workspace、共用根 Cargo.lock，保留模块接口及独立 helper 进程；宿主与 helper 分两次 Cargo 调用构建。模块当前进度由本文统一维护，提取阶段证据保留于[模块文档](../crates/restricted-execution-mxc/README.md)。正常模型工具权限流程现已贯通，但基础闭环技术交付不代表整个 0009 已关闭。主线依赖顺序仍为 0009 完整验收 → 0008 编码能力。
 
 ## Deferred
 

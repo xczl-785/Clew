@@ -38,8 +38,8 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 
 ## 责任与验证入口
 
-`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射；`restricted_execution.rs` 复用 Worker；独立 `RestrictedExecutionMxc` 拥有 Windows/MXC 转换和进程。
+`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射；`restricted_execution.rs` 复用 Worker；内置 `crates/restricted-execution-mxc` 拥有 Windows/MXC 转换和进程。模块与应用共用 workspace 和锁文件，构建仍分应用、helper 两次调用，以保持宿主不依赖 SDK。
 
 确定性测试：`permissions::tests`、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::command_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_command_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的三个 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。
 
-现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，来源与差异见[设计提案](../architecture/permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../../RestrictedExecutionMxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。
+现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，来源与差异见[设计提案](../architecture/permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

@@ -2,6 +2,8 @@
 
 2026-10-29。用户在方案与渐进计划后批准按工作节奏连续实施。本文保存本次截止点的实现与验证；当前动作归 STATUS，不表示完整 0009 或 0008 已完成。
 
+随后模块迁入 `crates/restricted-execution-mxc`；本文的独立工程路径、staging 和哈希仍是原交付时的事实，不改写为迁移后的验证。当前结构与后续复验见[内置 crate 记录](2026-10-29-mxc-workspace-integration.md)。
+
 ## 结果与责任
 
 | 阶段 | 交付 |
@@ -21,7 +23,7 @@
 - 安装后令 `MXC_TEST_HELPER=C:/Users/Admin/.cargo/bin/mxc/0.1.0/mxc-helper.exe` 再跑 `cargo test --locked --offline --test run_command -- --include-ignored --test-threads=1`：5 通过，2.46 秒。原生运行经工具自动审查在宿主执行；嵌套沙箱曾明确返回 backend_unavailable，没有修改或回退权限策略。
 - `model_runtime` 与配置回归包括新会话重新读取、删除配置回默认、无效配置失败、子方继承冻结权限、仓库配置拒绝及宿主辅助文件保护。最初并行 model_runtime 日志捕获用例有一次失败，完整串行回归通过；不掩盖原先并行日志测试的不稳定性。
 - `cargo fmt --all -- --check`、文档链接与 diff 检查通过。`cargo clippy --locked --offline --all-targets` 退出 0；已有生命周期/类型复杂度/旧 UI 等告警仍存在，严格 `-D warnings` 不是通过状态。本轮新权限测试的一处 clone 告警已修正，不借此清理无关代码。
-- P0 独立模块：14 宿主测试、18 helper 测试，两种构建严格 Clippy 通过；9 项原生 execution + 2 项父死回收与 junction 拒读通过。详见[模块证据](../../../RestrictedExecutionMxc/docs/readonly-volume-snapshot.md)，数字存在覆盖关系，不相加宣传。
+- P0 独立模块：14 宿主测试、18 helper 测试，两种构建严格 Clippy 通过；9 项原生 execution + 2 项父死回收与 junction 拒读通过。详见[模块证据](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)，数字存在覆盖关系，不相加宣传。
 
 ## 轻量复核中的实际修正
 

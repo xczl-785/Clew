@@ -34,7 +34,7 @@ $InstallRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 $binDir = Join-Path $InstallRoot 'bin'
 $destination = Join-Path $binDir 'codebase-agent.exe'
 $profile = if ($Release) { 'release' } else { 'debug' }
-$mxcRoot = Join-Path (Split-Path -Parent $sourceRoot) 'RestrictedExecutionMxc'
+$mxcRoot = Join-Path $sourceRoot 'crates/restricted-execution-mxc'
 $mxcManifest = Join-Path $mxcRoot 'Cargo.toml'
 # Must match the application's installed helper resolver and protocol generation.
 $mxcVersion = '0.1.0'
@@ -71,11 +71,11 @@ try {
         }
     }
     if (-not $SkipBuild) {
-        $cargoArgs = @('build', '--locked', '--bin', 'codebase-agent', '--target', $nativeTarget, '--target-dir', $targetDir)
+        $cargoArgs = @('build', '--locked', '--package', 'codebase-agent', '--bin', 'codebase-agent', '--target', $nativeTarget, '--target-dir', $targetDir)
         if ($Release) { $cargoArgs += '--release' }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
-        $mxcCargoArgs = @('build', '--locked', '--manifest-path', $mxcManifest, '--features', 'helper-backend', '--bin', 'mxc-helper', '--target', $nativeTarget, '--target-dir', $mxcTargetDir)
+        $mxcCargoArgs = @('build', '--locked', '--package', 'restricted-execution-mxc', '--no-default-features', '--features', 'helper-backend', '--bin', 'mxc-helper', '--target', $nativeTarget, '--target-dir', $mxcTargetDir)
         if ($Release) { $mxcCargoArgs += '--release' }
         & cargo @mxcCargoArgs
         if ($LASTEXITCODE -ne 0) { throw (Text 'build') }
