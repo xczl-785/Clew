@@ -22,3 +22,6 @@ mod proc_thread_attr_tests;
 
 #[cfg(all(windows, feature = "helper-backend"))]
 pub mod helper_backend;
+
+#[cfg(all(windows, feature = "helper-backend"))]
+mod volume_snapshot;

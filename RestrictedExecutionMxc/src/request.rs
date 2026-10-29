@@ -1,8 +1,8 @@
 //! Explicit, immutable inputs for the initial Windows execution slice.
 //!
 //! Backend policy conversion lives in helper_backend; this host interface has no SDK types.
-//! Local validation: independent DTOs; explicit path lists only; no symbolic paths,
-//! globs, implicit platform grants, volume expansion or managed proxy product.
+//! Local validation: independent DTOs; explicit paths and opt-in read-only volume
+//! snapshots; no glob, platform-default grants or managed proxy product.
 //! Empty explicit environments are rejected rather than becoming profile defaults.
 
 use serde::{Deserialize, Serialize};
@@ -29,9 +29,19 @@ pub enum Environment {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FileSystemPolicy {
+    /// Opt in to a launch-time snapshot of readable Windows volumes. No write grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readonly_volume_snapshot: Option<ReadOnlyVolumeSnapshot>,
     pub readwrite: Vec<String>,
     pub readonly: Vec<String>,
     pub denied: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadOnlyVolumeSnapshot {
+    /// Used only to discover the policy's volume (including an explicit UNC cwd).
+    pub policy_cwd: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +67,8 @@ pub enum RequestError {
     MissingHostEnvironment,
     CommandLine,
     PolicyNormalization,
+    VolumeDiscovery,
+    VolumeEnumeration,
 }
 
 impl std::fmt::Display for RequestError {
@@ -67,7 +79,9 @@ impl std::fmt::Display for RequestError {
             Self::EmptyCommand => "program must not be empty",
             Self::EmbeddedNul => "request contains NUL",
             Self::InvalidPath => "path must be absolute without parent traversal",
-            Self::UnsupportedPath => "only explicit non-root filesystem paths are supported",
+            Self::UnsupportedPath => {
+                "unsupported filesystem path (only read-only volume roots are allowed)"
+            }
             Self::DuplicatePath => "duplicate filesystem paths require one explicit access mode",
             Self::EmptyExplicitEnvironment => "explicit environment must not be empty",
             Self::InvalidEnvironment => {
@@ -77,6 +91,8 @@ impl std::fmt::Display for RequestError {
             Self::MissingHostEnvironment => "required host startup environment is unavailable",
             Self::CommandLine => "command cannot be represented by Windows CreateProcess",
             Self::PolicyNormalization => "filesystem policy normalization failed",
+            Self::VolumeDiscovery => "cannot discover Windows volumes",
+            Self::VolumeEnumeration => "cannot enumerate a filesystem volume",
         })
     }
 }
@@ -93,6 +109,9 @@ impl ExecutionRequest {
         }
         validate_environment(&self.environment)?;
         validate_path(&self.cwd, false)?;
+        if let Some(snapshot) = &self.filesystem.readonly_volume_snapshot {
+            validate_path(&snapshot.policy_cwd, false)?;
+        }
         let mut paths = std::collections::HashSet::new();
         for path in self
             .filesystem
@@ -101,7 +120,9 @@ impl ExecutionRequest {
             .chain(&self.filesystem.readonly)
             .chain(&self.filesystem.denied)
         {
-            validate_path(path, true)?;
+            // Only explicit read-only volume roots are supported; root writes/denies
+            // have different native semantics and are outside this interface.
+            validate_path(path, !self.filesystem.readonly.contains(path))?;
             // Reject ambiguous repeated declarations, including absent paths
             // that the object-identity normalizer cannot group yet. Case-folding
             // may conservatively reject distinct names; it never grants access.
@@ -199,6 +220,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn volume_snapshot_is_explicit_and_old_requests_stay_explicit() {
+        let old: FileSystemPolicy =
+            serde_json::from_str(r#"{"readwrite":[],"readonly":[],"denied":[]}"#).unwrap();
+        assert!(
+            !serde_json::to_string(&old)
+                .unwrap()
+                .contains("readonly_volume_snapshot")
+        );
+        let new = serde_json::from_str::<FileSystemPolicy>(
+            r#"{"readwrite":[],"readonly":[],"denied":[],"readonly_volume_snapshot":{"policy_cwd":"C:\\work"}}"#,
+        );
+        assert!(new.is_ok(), "explicit volume snapshot must be understood");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_readonly_volume_roots_are_allowed() {
+        for root in [r"C:\", r"\\server\share\"] {
+            let mut request = valid_request();
+            request.filesystem.readonly.push(root.into());
+            assert!(request.validate().is_ok());
+            request.filesystem.readonly.clear();
+            request.filesystem.readwrite.push(root.into());
+            assert_eq!(request.validate(), Err(RequestError::UnsupportedPath));
+            request.filesystem.readwrite.clear();
+            request.filesystem.denied.push(root.into());
+            assert_eq!(request.validate(), Err(RequestError::UnsupportedPath));
+        }
+    }
+
+    #[test]
     fn explicit_environment_never_silently_becomes_profile_defaults() {
         assert_eq!(
             validate_environment(&Environment::Explicit(vec![])),
@@ -247,10 +299,8 @@ mod tests {
             r"relative",
             r"C:relative",
             r"\root-relative",
-            r"C:\",
             r"C:\path\..\other",
             r"C:\path\*.txt",
-            r"\\server\share\",
             r"\\.\pipe\name",
         ] {
             let mut request = valid_request();

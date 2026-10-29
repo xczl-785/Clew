@@ -59,6 +59,7 @@ The following fixed Codex source hashes are over `git show` blob bytes (LF), so 
 | `codex-rs/mxc-sandbox/src/policy.rs` | `e684d1e2eb076f814414ce5151158f3db141df674741d098012e4f1121b72010` |
 | `codex-rs/mxc-sandbox/src/transport.rs` | `d062884a92b9778caa20529730f3bd9a192b7346851ba28bd4be3af79b91eb20` |
 | `codex-rs/mxc-sandbox/src/lib.rs` | `c8f87cb81ce930b2101ec0535bdb8198a3e0ae21b807f92b4266d54260351f4a` |
+| `codex-rs/mxc-sandbox/src/windows.rs` | `6fa89bf1639fd36e00dc32108092e528130e36117118e3c80ae192f247cbd93f` |
 | `codex-rs/utils/pty/src/win/job.rs` | `df54d9d966509871403c5237412a3c7ff17cbdb9766b9690438f27c3b683bdcf` |
 | `codex-rs/windows-sandbox-rs/src/proc_thread_attr.rs` | `183264387d511e1bcd1f0f72cfdf2fc25b33a7326b867ab44a2b7b925ccfbfac` |
 
@@ -69,6 +70,8 @@ Read the original blob at the fixed revision and verify the hash above before co
 The 2026-10-29 review retained the local Job wrapper and fixed control framing: extracting a few equivalent Win32 calls would require adapting upstream ownership/preservation dependencies, while JSON framing would need EOF/limit/error patches and wire/deployment migration without replacing Observer. Their local ownership remains explicit. See [fidelity review](extraction-fidelity-review.md) for scope and revisit conditions.
 
 ## Scope of behavioral comparison
+
+P0 update (2026-10-29): `src/volume_snapshot.rs` is a limited Apache-2.0 adaptation of the fixed Codex `policy.rs` and `windows.rs` above. It adds opt-in read-only volume discovery and immediate-child expansion, pre/post object normalization, explicit-vs-generated failure handling, and prevents generated reads from downgrading explicit writes. Unlike upstream's generic profile, the caller supplies all writable/read-only/deny exceptions. Explicit root enumeration failures are fatal; only generated unavailable roots may be omitted. `request.rs` now accepts explicit read-only roots and optional `ReadOnlyVolumeSnapshot`; old JSON remains accepted and old helpers reject the new field. The extraction inventory below describes the pre-P0 scope. Current behavior and the measured correction to upstream's dynamic-root comment are recorded in [readonly-volume-snapshot.md](readonly-volume-snapshot.md). No dependencies, backend pin, license texts, or host feature closure changed.
 
 The implemented request slice accepts explicit absolute non-root filesystem paths. It preserves the native request's strict fallback bit, fixed argv renderer, object-conflict normalization, startup-variable ownership, registry-read capability and desktop compatibility settings. The module's tests may establish these mappings and observed fixture enforcement, but do not establish equivalence to all Codex PermissionProfile behavior.
 

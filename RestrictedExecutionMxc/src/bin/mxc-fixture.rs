@@ -24,6 +24,26 @@ fn main() {
             }
         }
         Some("hold") => std::thread::sleep(Duration::from_secs(20)),
+        Some("snapshot-read") => {
+            // Output is just a handshake; only the private channel establishes start.
+            println!("snapshot-ready");
+            std::io::stdout().flush().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !std::path::Path::new(&args[2]).exists() {
+                if std::time::Instant::now() > deadline {
+                    std::process::exit(24);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            println!("root-list={}", std::fs::read_dir(&args[3]).is_ok());
+            for (index, path) in args[4..].iter().enumerate() {
+                println!("read-{index}={}", std::fs::read(path).is_ok());
+            }
+            println!(
+                "write-last={}",
+                std::fs::write(args.last().unwrap(), b"unexpected write").is_ok()
+            );
+        }
         Some("read") => match std::fs::read(&args[2]) {
             Ok(bytes) => println!("read:{}", String::from_utf8_lossy(&bytes)),
             Err(error) => {

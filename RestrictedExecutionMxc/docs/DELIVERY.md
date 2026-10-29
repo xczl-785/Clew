@@ -1,5 +1,7 @@
 # MXC 剥离接入交付清单
 
+2026-10-29 P0 增量：新增 `src/volume_snapshot.rs` 和 SDK 无关的 opt-in DTO；本机验证完成，源码/接口/限制见[只读卷快照](readonly-volume-snapshot.md)。主方统一构建部署及提交前，旧 staging 包不能当作含此能力的新交付。宿主与 helper 必须一起更新；旧 helper 明确拒绝新字段。
+
 2026-10-28。技术交付基线为 AgentLab 提交 `1e36c48`，已推送到 `origin/master`。本文提供接手入口；当前状态由 [STATUS](STATUS.md) 维护，具体测试结果由[验证记录](validation-2026-10-28.md)维护。
 
 ## 已交付内容

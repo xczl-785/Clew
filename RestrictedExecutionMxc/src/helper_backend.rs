@@ -1,7 +1,7 @@
 //! Helper-only native policy conversion derived from OpenAI Codex (Apache-2.0).
 //! codex-rs/mxc-sandbox/src/{policy,transport}.rs at
 //! 59cd242d5ea7464c8450b9f50a802ffdba0a7407.
-//! Local changes: neutral explicit-policy DTOs; no symbolic/glob/implicit grants.
+//! Local changes: neutral DTOs; optional read-only volume snapshot; no glob grants.
 //! Conversion moved here unchanged when separating host and backend builds.
 
 use crate::request::{
@@ -14,8 +14,6 @@ pub fn to_native(
     request: &ExecutionRequest,
 ) -> Result<wxc_common::models::ExecutionRequest, RequestError> {
     use wxc_common::cmdline::{CommandLineContext, cmdline_from_argv_for_context};
-    use wxc_common::filesystem_object::normalize_object_conflicts;
-    use wxc_common::logger::{Logger, Mode};
     use wxc_common::models::*;
 
     request.validate()?;
@@ -87,12 +85,7 @@ pub fn to_native(
         },
         ..Default::default()
     };
-    let mut logger = Logger::new(Mode::Buffer);
-    if let Some(normalized) = normalize_object_conflicts(&policy, &mut logger)
-        .map_err(|_| RequestError::PolicyNormalization)?
-    {
-        policy = normalized;
-    }
+    crate::volume_snapshot::prepare(request, &mut policy)?;
     Ok(wxc_common::models::ExecutionRequest {
         script_code: cmdline_from_argv_for_context(
             &request.argv,

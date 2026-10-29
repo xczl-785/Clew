@@ -102,6 +102,235 @@ fn native(
 }
 
 #[test]
+#[ignore = "requires explicitly selected writable fixture volume via MXC_TEST_VOLUME_ROOT; creates unique root entries only"]
+fn native_readonly_volume_snapshot_and_dynamic_boundaries() {
+    use restricted_execution_mxc::request::ReadOnlyVolumeSnapshot;
+    let volume = std::path::PathBuf::from(
+        std::env::var("MXC_TEST_VOLUME_ROOT").expect("select fixture volume explicitly"),
+    );
+    assert!(volume.is_absolute() && volume.parent().is_none());
+    let name = format!(
+        "mxc-p0-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let existing = volume.join(&name);
+    let late = volume.join(format!("{name}-late"));
+    let direct = volume.join(format!("{name}.txt"));
+    // Only newly created, unique fixture paths are owned by this test.
+    std::fs::create_dir(&existing).unwrap();
+    struct Cleanup(Vec<std::path::PathBuf>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(p);
+                } else {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    let _cleanup = Cleanup(vec![existing.clone(), late.clone(), direct.clone()]);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&direct)
+        .unwrap();
+    let workspace = existing.join("workspace");
+    let protected = workspace.join(".codex");
+    let denied = workspace.join("denied");
+    std::fs::create_dir_all(&protected).unwrap();
+    std::fs::create_dir(&denied).unwrap();
+    let readable = protected.join("data");
+    let secret = denied.join("data");
+    std::fs::write(&readable, b"original").unwrap();
+    std::fs::write(&secret, b"secret").unwrap();
+    let marker = existing.join("ready");
+    let new_descendant = existing.join("new-descendant");
+    let new_root_file = late.join("data");
+    let mut req = request(&[
+        "snapshot-read",
+        marker.to_str().unwrap(),
+        volume.to_str().unwrap(),
+        direct.to_str().unwrap(),
+        readable.to_str().unwrap(),
+        secret.to_str().unwrap(),
+        new_descendant.to_str().unwrap(),
+        new_root_file.to_str().unwrap(),
+    ]);
+    req.filesystem.readonly_volume_snapshot = Some(ReadOnlyVolumeSnapshot {
+        policy_cwd: workspace.to_str().unwrap().into(),
+    });
+    req.filesystem
+        .readwrite
+        .push(workspace.to_str().unwrap().into());
+    req.filesystem
+        .readonly
+        .push(protected.to_str().unwrap().into());
+    req.filesystem.denied.push(denied.to_str().unwrap().into());
+    let mut execution =
+        Execution::start(Path::new(env!("CARGO_BIN_EXE_mxc-helper")), &req, 4096).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = execution.observe(Duration::from_millis(20)).unwrap();
+        if String::from_utf8_lossy(&state.stdout.bytes).contains("snapshot-ready") {
+            break;
+        }
+        assert!(
+            !state.resources_reclaimed && std::time::Instant::now() < deadline,
+            "{state:?}"
+        );
+    }
+    std::fs::write(&new_descendant, b"late child").unwrap();
+    std::fs::create_dir(&late).unwrap();
+    std::fs::write(&new_root_file, b"late root").unwrap();
+    std::fs::write(&marker, b"ready").unwrap();
+    let result = execution.observe(Duration::from_secs(10)).unwrap();
+    assert!(result.resources_reclaimed, "{result:?}");
+    assert_eq!(result.fact, ExecutionFact::RootExited(0), "{result:?}");
+    let output = String::from_utf8_lossy(&result.stdout.bytes);
+    for expected in [
+        "root-list=true",
+        "read-0=true",
+        "read-1=true",
+        "read-2=false",
+        "read-3=true",
+        "write-last=false",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    // The fixed upstream comment says root grants are nonrecursive. On our
+    // PSEC host root-only grants also read late root entries. Record, do not
+    // promise denial (or dynamic availability) across Windows versions.
+    println!("volume snapshot dynamic observation: {output}");
+    req.argv = vec![
+        env!("CARGO_BIN_EXE_mxc-fixture").into(),
+        "read".into(),
+        new_root_file.to_str().unwrap().into(),
+    ];
+    assert_eq!(native(&req, 4096).fact, ExecutionFact::RootExited(0));
+    for (path, code) in [
+        (workspace.join("allowed"), 0),
+        (readable, 17),
+        (secret, 17),
+        (direct.clone(), 17),
+    ] {
+        req.argv = vec![
+            env!("CARGO_BIN_EXE_mxc-fixture").into(),
+            "write".into(),
+            path.to_str().unwrap().into(),
+        ];
+        assert_eq!(
+            native(&req, 4096).fact,
+            ExecutionFact::RootExited(code),
+            "{}",
+            path.display()
+        );
+    }
+    // Generated reads must not downgrade an explicitly writable object alias.
+    let alias = workspace.join("explicit-alias");
+    std::fs::hard_link(&direct, &alias).unwrap();
+    req.filesystem
+        .readwrite
+        .push(alias.to_str().unwrap().into());
+    req.argv = vec![
+        env!("CARGO_BIN_EXE_mxc-fixture").into(),
+        "write".into(),
+        alias.to_str().unwrap().into(),
+    ];
+    assert_eq!(native(&req, 4096).fact, ExecutionFact::RootExited(0));
+    // An explicitly read-only alias is authoritative before generated grants.
+    req.filesystem
+        .readonly
+        .push(direct.to_str().unwrap().into());
+    assert_eq!(native(&req, 4096).fact, ExecutionFact::RootExited(17));
+    req.filesystem.readonly.pop();
+    req.filesystem.denied.push(direct.to_str().unwrap().into());
+    req.argv[1] = "read".into();
+    assert_eq!(native(&req, 4096).fact, ExecutionFact::RootExited(18));
+    let junction = workspace.join("junction");
+    use std::os::windows::process::CommandExt;
+    let junction_result = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&denied)
+        .creation_flags(0x08000000)
+        .output()
+        .unwrap();
+    assert!(
+        junction_result.status.success(),
+        "junction fixture creation failed"
+    );
+    req.argv[2] = junction.join("data").to_str().unwrap().into();
+    let through_junction = native(&req, 4096);
+    std::fs::remove_dir(&junction).unwrap();
+    assert_eq!(through_junction.fact, ExecutionFact::RootExited(18));
+}
+
+#[test]
+#[ignore = "diagnostic native root-only request; explicit MXC_TEST_VOLUME_ROOT required"]
+fn native_root_only_dynamic_diagnostic() {
+    use std::io::BufRead;
+    use wxc_common::logger::{Logger, Mode};
+    use wxc_common::sandbox_process::{SandboxBackend, StdioMode};
+    let volume = std::path::PathBuf::from(std::env::var("MXC_TEST_VOLUME_ROOT").unwrap());
+    assert!(volume.is_absolute() && volume.parent().is_none());
+    let name = format!(
+        "mxc-p0-diagnostic-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let late = volume.join(&name);
+    let marker = std::env::current_dir()
+        .unwrap()
+        .join("local/test-fixtures")
+        .join(&name);
+    let data = late.join("data");
+    let req = request(&[
+        "snapshot-read",
+        marker.to_str().unwrap(),
+        volume.to_str().unwrap(),
+        data.to_str().unwrap(),
+    ]);
+    let mut native = restricted_execution_mxc::helper_backend::to_native(&req).unwrap();
+    native
+        .policy
+        .readonly_paths
+        .push(volume.to_str().unwrap().into());
+    native
+        .policy
+        .readonly_paths
+        .push(marker.parent().unwrap().to_str().unwrap().into());
+    assert!(!late.exists());
+    let mut child = appcontainer_common::base_container_runner::BaseContainerRunner::new()
+        .spawn(&native, &mut Logger::new(Mode::Buffer), StdioMode::Pipes)
+        .unwrap();
+    let mut reader = std::io::BufReader::new(child.take_stdout().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("snapshot-ready"));
+    std::fs::create_dir(&late).unwrap();
+    std::fs::write(&data, b"late").unwrap();
+    std::fs::write(&marker, b"ready").unwrap();
+    let code = child.wait().unwrap();
+    let mut output = String::new();
+    std::io::Read::read_to_string(&mut reader, &mut output).unwrap();
+    std::fs::remove_file(&data).unwrap();
+    std::fs::remove_dir(&late).unwrap();
+    std::fs::remove_file(&marker).unwrap();
+    assert_eq!(code, 0);
+    assert!(output.contains("write-last=false"), "{output}");
+    println!("root-only: {output}");
+}
+
+#[test]
 #[ignore = "explicit native PSEC lifecycle and bounded output fixtures"]
 fn native_output_cancel_timeout_and_descendant_cleanup() {
     let result = native(&request(&["flood"]), 1234);

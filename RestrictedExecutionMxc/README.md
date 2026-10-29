@@ -4,6 +4,8 @@
 
 文件策略沿用 Codex/MXC 对显式策略条目的别名冲突收紧规则，不承诺发现并拒绝同一文件的所有名字。此前额外验收门槛已撤回；历史实测见[调查](docs/hardlink-investigation.md)。
 
+现支持显式启用[只读卷快照](docs/readonly-volume-snapshot.md)，旧显式路径请求默认不变。广泛读取保留显式 write/readonly/deny 边界；运行中新目录的读能力不能仅凭上游注释推断。原生卷根夹具要求明确设置 `MXC_TEST_VOLUME_ROOT` 为安全可写测试卷，否则不运行该项。
+
 - [Agent 入口](AGENTS.md)
 - [当前状态](docs/STATUS.md)
 - [交付清单与接手入口](docs/DELIVERY.md)
