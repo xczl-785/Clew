@@ -197,6 +197,26 @@ fn outcome_diagnostic(snapshot: &Snapshot) -> String {
     message
 }
 
+fn output_text(bytes: &[u8], truncated: bool) -> std::borrow::Cow<'_, str> {
+    let mut end = bytes.len();
+    if truncated {
+        let mut offset = 0;
+        while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+            offset += error.valid_up_to();
+            match error.error_len() {
+                // Retain actual invalid bytes for lossy conversion; only an
+                // incomplete trailing character may come from the byte cap.
+                Some(length) => offset += length,
+                None => {
+                    end = offset;
+                    break;
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end])
+}
+
 fn outcome(snapshot: &Snapshot) -> ToolResult {
     let (fact, exit_code, started_observed) = match snapshot.fact {
         ExecutionFact::RootExited(code) => ("root_exited", Some(code), true),
@@ -221,8 +241,8 @@ fn outcome(snapshot: &Snapshot) -> ToolResult {
         "diagnostic": outcome_diagnostic(snapshot),
         "fact": fact, "rejection": rejection, "exit_code": exit_code, "started_observed": started_observed,
         "stop_reason": reason, "resources_reclaimed": snapshot.resources_reclaimed,
-        "stdout": String::from_utf8_lossy(&snapshot.stdout.bytes),
-        "stderr": String::from_utf8_lossy(&snapshot.stderr.bytes),
+        "stdout": output_text(&snapshot.stdout.bytes, snapshot.stdout.truncated),
+        "stderr": output_text(&snapshot.stderr.bytes, snapshot.stderr.truncated),
         "stdout_truncated": snapshot.stdout.truncated,
         "stderr_truncated": snapshot.stderr.truncated,
         "stdout_read_failed": snapshot.stdout.read_failed,
@@ -382,6 +402,52 @@ mod tests {
     impl Drop for ReleaseOnDrop {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn truncated_output_omits_only_incomplete_utf8_suffix() {
+        let mut cases = vec![
+            ("é中😀".as_bytes().to_vec(), true, "é中😀".to_owned()),
+            (vec![b'a', 0xff, b'b', 0xe4, 0xb8], true, "a�b".to_owned()),
+            (vec![b'a', 0xff], true, "a�".to_owned()),
+            (vec![b'a', 0xe4, 0xb8], false, "a�".to_owned()),
+            (Vec::new(), true, String::new()),
+        ];
+        for character in ["é", "中", "😀"] {
+            for retained in 1..character.len() {
+                let mut bytes = b"prefix".to_vec();
+                bytes.extend_from_slice(&character.as_bytes()[..retained]);
+                cases.push((bytes, true, "prefix".to_owned()));
+            }
+        }
+        for (bytes, truncated, expected) in cases {
+            let snapshot = Snapshot {
+                fact: ExecutionFact::RootExited(0),
+                stop_reason: Some(StopReason::Completed),
+                resources_reclaimed: true,
+                stdout: CapturedOutput {
+                    bytes: bytes.clone(),
+                    truncated,
+                    read_failed: false,
+                },
+                stderr: CapturedOutput {
+                    bytes: bytes.clone(),
+                    truncated,
+                    read_failed: false,
+                },
+            };
+            let result = outcome(&snapshot);
+            let value: serde_json::Value = serde_json::from_str(result.content()).unwrap();
+            assert_eq!(
+                value["stdout"], expected,
+                "bytes={bytes:?}, truncated={truncated}"
+            );
+            assert_eq!(value["stderr"], expected);
+            assert_eq!(value["stdout_truncated"], truncated);
+            assert_eq!(value["stderr_truncated"], truncated);
+            assert_eq!(snapshot.stdout.bytes, bytes);
+            assert!(!result.is_error());
         }
     }
 

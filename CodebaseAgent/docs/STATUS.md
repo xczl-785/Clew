@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: command compatibility fix delivered; user retest pending` |
-| Active | cwd/中文编码及结果说明已分层修复并安装；260 项库测试、6 项命令测试和 3 项权限边界测试通过。shell 准备归 windows_powershell，事实诊断归结果适配，权限规则与 MXC 限制不变 |
-| Recommended action | 用户重启 CBA 后让 Agent 按[试用清单](guides/permission-command-checklist.md)优先复测原三个反馈；交付见[兼容修复记录](archive/2026-10-29-command-compatibility-fix.md)，历史定位见[反馈分析](archive/2026-10-29-command-feedback-diagnosis.md)。不启动审批或旧工具迁移，不关闭 0009 |
+| State | `0009: parser encoding and output truncation fix delivered; user retest pending` |
+| Active | PowerShell parser 错误编码与输出截断已修复并安装；261 项库测试和包含扩展原生场景的 6 项命令测试通过。嵌套同名目录保护单独登记 Deferred，试用矩阵已按当前保护范围修正 |
+| Recommended action | 用户重启 CBA，按[试用清单](guides/permission-command-checklist.md)复测中文 ParserError、双流中文截断及准确准备的元数据保护夹具；本轮证据见[解析与截断修复](archive/2026-10-29-parser-output-fix.md)。不启动审批或旧工具迁移，不关闭 0009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master，P0 与 CBA 提交已推送。UNC/断开盘/新挂载卷仍未完整验证；审批及旧工具排除迁移后置 |
 
 ## Active
@@ -18,6 +18,14 @@
 独立后端原交付及 P0 卷读取转换已获用户接受。用户随后批准将源码迁入 `crates/restricted-execution-mxc`，加入 CBA workspace、共用根 Cargo.lock，保留模块接口及独立 helper 进程；宿主与 helper 分两次 Cargo 调用构建。模块当前进度由本文统一维护，提取阶段证据保留于[模块文档](../crates/restricted-execution-mxc/README.md)。正常模型工具权限流程现已贯通，但基础闭环技术交付不代表整个 0009 已关闭。主线依赖顺序仍为 0009 完整验收 → 0008 编码能力。
 
 ## Deferred
+
+### 任意嵌套同名目录的默认写保护（Deferred）
+
+2026-10-29 用户明确要求稍后讨论，本轮不实现递归保护工作区任意层级的 `.git/.agents/.codex/.aws` 同名目录。当前默认元数据规则以 `src/permissions.rs::metadata_paths` 为准：解析会话权限时检查各可写根直属的既有元数据，工作区根直属缺失 `.codex` 另有保护规则；不会递归按目录名称扫描，也不会因会话中新建目录自动更新有效权限。
+
+这只延期任意嵌套同名目录的扩展语义，不延期现有根直属元数据、实际 gitdir、缺失工作区 `.codex` 或宿主路径的保护与验证。[试用矩阵](guides/permission-command-checklist.md#默认元数据保护矩阵)区分这些场景，不能把普通嵌套夹具未受保护直接判为现有默认规则失效。
+
+启动条件：用户明确安排此专题；届时再确认递归范围、会话后新增目录、额外可写根与显式规则之间的关系，并评估后端能否准确表达，不能只按同名目录推断安全保证。
 
 ### 仓库工具硬编码敏感文件排除迁移（Deferred）
 

@@ -175,6 +175,16 @@ async fn native_shell_cwd_and_chinese_errors_are_usable_without_model_workaround
             "中文输出",
             "中文异常",
         ),
+        ("if ('中文解析错误'", 1, "", "ParserError"),
+        ("& cmd.exe /c exit 7", 1, "", ""),
+        ("Write-Error '中文非终止错误'", 1, "", "中文非终止错误"),
+        (
+            "Write-Error '中文非终止错误'; Write-Output '继续执行'",
+            0,
+            "继续执行",
+            "中文非终止错误",
+        ),
+        ("exit 7", 7, "", ""),
     ] {
         let permissions = PermissionSettings {
             include_temp: false,
@@ -414,6 +424,11 @@ async fn native_output_truncation_and_timeout_are_returned_as_facts() {
     let fixture = Fixture::new();
     for (script, timeout, expected) in [
         ("Write-Output ('x' * 10000); exit 0", 30, "stdout_truncated"),
+        (
+            "[Console]::Out.Write('中' * 1500); [Console]::Error.Write('文' * 1500); exit 7",
+            30,
+            "unicode_truncated",
+        ),
         ("Start-Sleep -Seconds 20", 1, "timed_out"),
     ] {
         let permissions = PermissionSettings {
@@ -455,7 +470,19 @@ async fn native_output_truncation_and_timeout_are_returned_as_facts() {
             .collect::<Vec<_>>();
         assert_eq!(outputs.len(), 1);
         let output: serde_json::Value = serde_json::from_str(outputs[0].content()).unwrap();
-        if expected == "stdout_truncated" {
+        if expected == "unicode_truncated" {
+            assert_eq!(output["exit_code"], 7, "{output}");
+            assert_eq!(output["resources_reclaimed"], true, "{output}");
+            for (stream, marker, character) in [
+                ("stdout", "stdout_truncated", '中'),
+                ("stderr", "stderr_truncated", '文'),
+            ] {
+                assert_eq!(output[marker], true, "{output}");
+                let text = output[stream].as_str().unwrap();
+                assert_eq!(text.len(), 2046, "{output}");
+                assert!(text.chars().all(|c| c == character), "{output}");
+            }
+        } else if expected == "stdout_truncated" {
             assert_eq!(output["stdout_truncated"], true, "{output}");
             assert_eq!(output["exit_code"], 0, "{output}");
         } else {

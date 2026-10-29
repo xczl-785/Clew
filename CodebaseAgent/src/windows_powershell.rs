@@ -1,4 +1,5 @@
 //! Windows shell compatibility only; no permissions, MXC policy, or result classification.
+use base64::Engine;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -44,10 +45,15 @@ impl WindowsPowerShell {
             .to_str()
             .ok_or("UnsupportedPathEncoding")?
             .to_owned();
-        // Own argv construction instead of parsing flags: -NonInteractive must
-        // not accidentally disable initialization. Keep user text as one argument.
+        // Parse user text only after UTF-8 initialization has executed. Encoding
+        // it as data avoids quoting/injection issues in the bootstrap itself.
+        // Invoke-Expression otherwise masks the final statement's failure status;
+        // preserve -Command's 0/1 convention inside the evaluated script. Explicit
+        // exit and terminating errors leave before this epilogue. Two newlines
+        // keep an end-of-input comment or continuation away from the epilogue.
+        let payload = base64::engine::general_purpose::STANDARD.encode(script);
         let script = format!(
-            "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n{script}"
+            "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\nInvoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) + \"`n`nexit ([int](-not `$?))\")"
         );
         Ok(PreparedCommand {
             argv: vec![
@@ -141,7 +147,18 @@ mod tests {
             &prepared.argv[1..5],
             ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
         );
-        let (_, original) = prepared.argv[5].split_once('\n').unwrap();
-        assert_eq!(original, script);
+        let encoded = prepared.argv[5]
+            .split("FromBase64String('")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .unwrap(),
+            script.as_bytes()
+        );
     }
 }

@@ -177,7 +177,7 @@ mod tests {
             .request(&json!({"command":script}).to_string())
             .unwrap();
         assert_eq!(request.argv.len(), 6);
-        assert!(request.argv[5].ends_with(script));
+        assert!(request.argv[5].contains("Invoke-Expression"));
         assert!(request.argv[5].contains("[Console]::OutputEncoding="));
         assert_eq!(std::fs::canonicalize(&request.cwd).unwrap(), workspace);
         assert!(!request.cwd.starts_with(r"\\?\"));
