@@ -6,12 +6,14 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0008 M1–M3 technical delivery; M4 experience and understanding pending` |
+| State | `Runtime stack fix delivered and verified; 0008 M4 remains open` |
 | Active | 已交付现成apply_patch复用、Add/Update多文件、受控写入、单次/Turn差异和界面；1083项整体回归、33项组件测试及原生Patch→命令检查链路通过，日常开发版本已安装。见[技术交付与验证边界](archive/2026-11-02-coding-integration-delivery.md) |
-| Recommended action | 按[体验指南](guides/coding-edits-testing.md)在已准备的local/coding-008-sample验证真实模型/终端体验并复核机制理解；基于实际反馈修正后再关闭008，关闭时主动拉回四项Deferred讨论 |
-| Open decision | 无新增产品选择；已确认范围不重新征询。真实模型任务、终端体验及学习者理解尚未验收，不能将技术交付等同008关闭；审批继续后置 |
+| Recommended action | 栈故障已完成局部入口剥离、预算配置、日常debug安装及GPT/SIWC、DeepSeek/SDK真实普通对话验证，见[修复证据](archive/2026-11-02-runtime-stack-fix.md)。用户可在原Windows Terminal体验后回原thread继续008；本thread不推进008 |
+| Open decision | 栈修复技术验证通过，用户原Windows Terminal人工体验尚未确认。008真实编码任务、终端体验及学习者理解仍未验收；普通问候成功不构成008关闭，审批继续后置 |
 
 ## Active
+
+运行时栈故障已修复并完成技术验证：入口分发Future从33776降至2632字节，OS入口与异步应用入口分离；Windows EXE预留8 MiB，异步入口与Tokio线程预算16 MiB。145项相关回归通过；已安装debug版本在原启动目录、既有代理环境和原生ConPTY中完成GPT/SIWC及DeepSeek/SDK各一次真实普通对话，均无重试、正常退出和清理终端。用户允许最多4次模型请求，两次普通对话及各一次自动标题均在范围内。实现、测量和覆盖限制见[修复记录](archive/2026-11-02-runtime-stack-fix.md)，原始诊断保留在[修复前交接](runtime-stack-handoff.md)。用户原Windows Terminal人工体验另行确认；008保留原有未验收项，本次未推进或收口。
 
 M1–M3技术实现和验证已交付，M2后轻量复核发现的执行期容量与外部前像连续性问题均已修正。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，入口与回归影响面见[编辑能力](capabilities/coding-edits.md)，阶段组织归[008计划](coding-integration-plan.md)。
 

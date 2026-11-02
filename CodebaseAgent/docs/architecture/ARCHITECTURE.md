@@ -201,6 +201,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 ### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 
+`src/runtime_entry.rs` 只拥有应用异步入口的线程与Tokio装配：在显式16 MiB线程内构造顶层Future、创建runtime并装箱后`block_on`，Tokio工作/阻塞线程沿同一预算；同步OS入口等待join并原样返回退出码或继续传播panic。Windows EXE的8 MiB预留由`.cargo/config.toml`按MSVC/GNU目标设置，非Windows不接收这些链接参数。`main.rs`分别装配普通受管启动和文件恢复路径，在分发边界装箱以限制外层Future及debug构造/传递开销；两种路径仍直接await，不另建会话任务或改变取消归属。
+
 拥有：
 
 - CLI 参数和标准输入输出；

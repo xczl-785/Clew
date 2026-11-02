@@ -33,6 +33,7 @@ mod model_memory;
 mod model_metadata;
 mod model_probe;
 mod model_runtime;
+mod runtime_entry;
 mod siwc_management;
 mod subagent_tools;
 mod tui;
@@ -113,8 +114,11 @@ fn resolve_model_selection(
     config.resolve_model(arguments.profile_name.as_deref())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    runtime_entry::run(application_main)
+}
+
+async fn application_main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
     let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
     let environment_language = env::var("CODEBASE_AGENT_LANG").ok();
@@ -204,9 +208,12 @@ async fn main() -> ExitCode {
         || tracing::info!(target: "codebase_agent::application", event = "application_started"),
     );
     let started = std::time::Instant::now();
-    let result = run(raw_arguments, data_root.as_ref().ok(), language.clone())
-        .instrument(operation.clone())
-        .await;
+    // Keep the dispatch future out of the outer application's state and its
+    // debug-build construction/move temporaries.
+    let result = Box::pin(
+        run(raw_arguments, data_root.as_ref().ok(), language.clone()).instrument(operation.clone()),
+    )
+    .await;
     if result.is_ok() {
         operation.in_scope(|| tracing::info!(target: "codebase_agent::application", event = "application_finished", result = "completed", elapsed_ms = started.elapsed().as_millis() as u64));
     } else {
@@ -325,8 +332,31 @@ async fn run(
             .selection(arguments.profile_name.as_deref())
             .map_err(|error| locale.text(&error))?
             .map(|model| apply_debug_model(model, arguments.debug_compact));
-        return run_managed_tui(arguments, management, selected, data_root, language).await;
+        return Box::pin(run_managed_tui(
+            arguments, management, selected, data_root, language,
+        ))
+        .await;
     }
+    Box::pin(run_resumed_tui(
+        arguments,
+        config_store,
+        snapshot,
+        data_root,
+        language,
+    ))
+    .await
+}
+
+// File recovery owns a different session assembly path from managed startup.
+// Boxing at dispatch keeps either path's async state out of the other one.
+async fn run_resumed_tui(
+    arguments: CliArguments,
+    config_store: config_store::ConfigStore,
+    snapshot: config_store::ConfigSnapshot,
+    data_root: Option<&LocalDataRoot>,
+    language: codebase_agent::application_settings::SharedLanguage,
+) -> Result<(), String> {
+    let locale = language.lock().unwrap().selection.locale.clone();
     let document = snapshot.document.map_err(|error| {
         locale.format(&messages::cli_config_invalid(
             error,
