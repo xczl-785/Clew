@@ -6,10 +6,10 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Runtime stack fix delivered and verified; 0008 M4 remains open` |
+| State | `0008 M4 real coding feedback received; final diff experience and understanding pending` |
 | Active | 已交付现成apply_patch复用、Add/Update多文件、受控写入、单次/Turn差异和界面；1083项整体回归、33项组件测试及原生Patch→命令检查链路通过，日常开发版本已安装。见[技术交付与验证边界](archive/2026-11-02-coding-integration-delivery.md) |
-| Recommended action | 栈故障已完成局部入口剥离、预算配置、日常debug安装及GPT/SIWC、DeepSeek/SDK真实普通对话验证，见[修复证据](archive/2026-11-02-runtime-stack-fix.md)。用户可在原Windows Terminal体验后回原thread继续008；本thread不推进008 |
-| Open decision | 栈修复技术验证通过，用户原Windows Terminal人工体验尚未确认。008真实编码任务、终端体验及学习者理解仍未验收；普通问候成功不构成008关闭，审批继续后置 |
+| Recommended action | 三项反馈的定向核对已完成，见[实测结果](archive/2026-11-02-coding-experience-feedback.md#三项反馈的定向验证)。按[最小补验](guides/coding-edits-testing.md#2026-11-02试用后的最小补验)完成同Turn连续编辑与新Turn清空两条短体验，观察实际终端详情并集中复核机制理解；不扩展页面浏览器建设 |
+| Open decision | 用户已提供真实编码反馈，见[反馈及验收边界](archive/2026-11-02-coding-experience-feedback.md)。累计差异人工体验与学习者理解待确认，008尚未关闭；搜索目录参数说明已补清，发布状态见该记录。关闭008时仍须主动拉回四项Deferred讨论 |
 
 ## Active
 
@@ -19,7 +19,7 @@ M1–M3技术实现和验证已交付，M2后轻量复核发现的执行期容�
 
 公共写权限物化与RepositoryEditAccess已补齐，四个读取工具仍保持原职责。子方已有可写run_command，单Agent验收不等于子方只读；Exclusive仅约束共享同一Runtime的执行域。宿主编辑拒绝链接/多硬链接写入，仍不承诺对抗性TOCTOU、事务或全仓变化审计。
 
-M4已通过真实MXC进程的受控检查链路，尚未调用真实模型完成样本，也未取得用户终端体验/机制理解确认。已安装版本及本机独立样本可供体验；技术交付记录保留环境失败与严格Clippy既有警告的限制，008仍保持活动状态。
+M4已收到真实编码任务反馈：apply_patch新增/更新和多文件、回读、Node检查、24项测试及独立审查修正均有用户转交的执行报告。报告未覆盖get_turn_diff，浏览器与HTTP访问也没有完成闭环；不把替身测试等同浏览器验收。反馈详情及剩余小范围验收见[记录](archive/2026-11-02-coding-experience-feedback.md)。技术交付记录保留环境失败与严格Clippy既有警告的限制，008仍保持活动状态。
 
 ## Deferred
 

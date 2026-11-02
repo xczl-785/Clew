@@ -109,6 +109,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn truncated_success_keeps_both_diff_sections_and_warning_in_all_locales() {
+        for (language, warning) in [
+            ("zh-Hans", "显示内容已截断"),
+            ("zh-Hant", "顯示內容已截斷"),
+            ("en", "Displayed content was truncated"),
+        ] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let detail = ToolDetail {
+                tool_name: "apply_patch".into(),
+                output: Some(
+                    serde_json::json!({"operation":"apply_patch", "exact":true,
+                    "diff":"+本次片段", "turn_diff":"+累计片段", "turn_diff_exact":true,
+                    "truncated":true, "error":null})
+                    .to_string(),
+                ),
+                ..ToolDetail::default()
+            };
+            let content = formatted(&detail, &locale).unwrap();
+            assert!(content.contains("+本次片段"));
+            assert!(content.contains("+累计片段"));
+            assert!(content.contains(warning), "{language}: {content}");
+        }
+    }
+
+    #[test]
     fn turn_diff_unavailability_and_empty_diff_are_distinct_in_all_locales() {
         for (language, unavailable, empty) in [
             ("zh-Hans", "累计差异不可用", "没有净文本差异"),

@@ -425,6 +425,50 @@ fn multi_file_patch_preserves_user_changes_and_exposes_actual_diff() {
 }
 
 #[test]
+fn large_patch_truncates_only_display_while_preserving_files_and_turn_precision() {
+    let f = Fixture::new();
+    let mut registry = f.registry();
+    let body = (0..2500)
+        .map(|i| format!("line-{i:04}: 中文 payload for bounded output\n"))
+        .collect::<String>();
+    let additions = body
+        .lines()
+        .map(|line| format!("+{line}\n"))
+        .collect::<String>();
+    let patch = format!(
+        "*** Begin Patch\n*** Add File: large.txt\n{additions}*** Add File: tail.txt\n+last-file-complete\n*** End Patch"
+    );
+    let result = registry.execute("apply_patch", &json!({"patch":patch}).to_string());
+    assert!(!result.is_error(), "{}", result.content());
+    assert!(result.content().len() <= 32 * 1024);
+    let output: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["status"], "applied");
+    assert_eq!(output["changed_count"], 2);
+    assert_eq!(output["exact"], true);
+    assert_eq!(output["turn_diff_exact"], true);
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("large.txt")).unwrap(),
+        body
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("tail.txt")).unwrap(),
+        "last-file-complete\n"
+    );
+    let result = registry.execute("get_turn_diff", "{}");
+    let output: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(output["truncated"], true);
+    assert_eq!(output["exact"], true);
+    assert!(result.content().len() <= 32 * 1024);
+    f.apply(&mut registry, "*** Begin Patch\n*** Update File: large.txt\n@@\n-line-2499: 中文 payload for bounded output\n+changed-final-line\n*** End Patch");
+    assert!(
+        std::fs::read_to_string(f.0.join("large.txt"))
+            .unwrap()
+            .ends_with("changed-final-line\n")
+    );
+}
+
+#[test]
 fn unsupported_operation_and_outside_target_reject_the_whole_patch_before_writing() {
     let f = Fixture::new();
     std::fs::write(f.0.join("keep.txt"), "keep\n").unwrap();

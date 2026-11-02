@@ -657,12 +657,12 @@ fn repository_tool_specs() -> Vec<ToolSpec> {
         find_files::specification(),
         ToolSpec::new(
             "search_text",
-            "Search for case-sensitive literal text within the bound repository.",
+            "Recursively search a repository directory for case-sensitive literal text. path must be a relative directory, not a file; file paths return NotADirectory. To inspect one file, use read_file; narrow directory searches with extensions.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "minLength": 1 },
-                    "path": { "type": "string", "default": "." },
+                    "path": { "type": "string", "default": ".", "description": "Relative directory to search recursively; file paths are not supported." },
                     "extensions": {
                         "type": "array",
                         "items": { "type": "string" },

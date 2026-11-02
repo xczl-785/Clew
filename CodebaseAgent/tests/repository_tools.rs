@@ -51,6 +51,31 @@ fn search_is_case_sensitive_and_rejects_empty_queries() {
 }
 
 #[test]
+fn search_requires_a_directory_and_read_file_handles_the_single_file() {
+    let mut registry = fixture_registry();
+    let (is_error, output) = execute(
+        &mut registry,
+        "search_text",
+        r#"{"query":"fn main","path":"src/main.rs"}"#,
+    );
+    assert!(is_error);
+    assert_eq!(output["error"]["code"], "NotADirectory");
+    let (is_error, output) = execute(
+        &mut registry,
+        "search_text",
+        r#"{"query":"fn main","path":"src","extensions":["rs"]}"#,
+    );
+    assert!(!is_error);
+    assert_eq!(output["matches"][0]["path"], "src/main.rs");
+    let (is_error, output) = execute(
+        &mut registry,
+        "read_file",
+        r#"{"path":"src/main.rs","start_line":5,"end_line":5}"#,
+    );
+    assert!(!is_error, "{output}");
+}
+
+#[test]
 fn search_output_limit_includes_ascii_utf8_and_json_escaped_queries() {
     let queries = ["Z".repeat(40_000), "界".repeat(20_000), "\\".repeat(40_000)];
 

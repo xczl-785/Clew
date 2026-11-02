@@ -14,6 +14,131 @@ use support::ScriptedModel;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER and MXC_TEST_PYTHON on a native Windows host"]
+async fn native_loopback_http_reports_network_policy_and_reclaims_server() {
+    use codebase_agent::permissions::NetworkPermission;
+    let fixture = Fixture::new();
+    let python = PathBuf::from(std::env::var_os("MXC_TEST_PYTHON").expect("MXC_TEST_PYTHON"));
+    let helper = PathBuf::from(std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"));
+    // No external destinations; the child binds an OS-assigned loopback port.
+    std::fs::write(fixture.0.join("index.html"), "http-fixture-ok").unwrap();
+    std::fs::write(fixture.0.join("http_probe.py"), r#"
+import http.server, json, pathlib, subprocess, sys, time, urllib.request
+if len(sys.argv) > 1:
+    try:
+        server = http.server.HTTPServer(('127.0.0.1', 0), http.server.SimpleHTTPRequestHandler)
+        pathlib.Path('ready.json').write_text(json.dumps({'port': server.server_port}))
+        server.serve_forever()
+    except OSError as error:
+        print('bind_error=' + repr(error), flush=True)
+        raise
+else:
+    child = subprocess.Popen([sys.executable, '-u', __file__, 'server'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for _ in range(50):
+            if child.poll() is not None:
+                raise RuntimeError('server exited before readiness')
+            if pathlib.Path('ready.json').exists():
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError('server readiness timed out')
+        port = json.loads(pathlib.Path('ready.json').read_text())['port']
+        print('stage=bound', flush=True)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open('http://127.0.0.1:%s/index.html' % port, timeout=2) as response:
+                assert response.status == 200 and response.read() == b'http-fixture-ok'
+                print('http_status=200', flush=True)
+        except OSError as error:
+            reason = getattr(error, 'reason', error)
+            print('connect_winerror=' + str(getattr(reason, 'winerror', None)), flush=True)
+            print('connect_error=' + repr(error), flush=True)
+            sys.exit(1)
+    finally:
+        child.terminate()
+        out, err = child.communicate(timeout=5)
+        print('child_stdout=' + out.decode(errors='replace'), flush=True)
+        print('child_stderr=' + err.decode(errors='replace'), flush=True)
+        print('server_reclaimed=true', flush=True)
+"#).unwrap();
+    for network in [NetworkPermission::Deny, NetworkPermission::Allow] {
+        let ready = fixture.0.join("ready.json");
+        if ready.exists() {
+            std::fs::remove_file(&ready).unwrap();
+        }
+        let permissions = PermissionSettings {
+            include_temp: false,
+            network,
+            ..Default::default()
+        }
+        .resolve(&fixture.0, &[])
+        .unwrap();
+        let tools = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap())
+            .with_command_execution(
+                permissions,
+                MxcExecutionAdapter::from_helper(helper.clone()).unwrap(),
+            )
+            .unwrap();
+        let command = format!(
+            "& '{}' http_probe.py",
+            python.display().to_string().replace('\'', "''")
+        );
+        let model = ScriptedModel::from_responses([
+            ModelResponse::tool_call(ToolCallIntent::new(
+                ProviderCallId::new("http-probe"),
+                "run_command",
+                serde_json::json!({"command":command,"timeout":20}).to_string(),
+            )),
+            ModelResponse::final_text("probe complete"),
+        ]);
+        let mut agent = Agent::with_tool_executor(
+            model,
+            tools,
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("http-probe", "native-session").unwrap(),
+        );
+        agent
+            .run_turn("run loopback-only HTTP fixture")
+            .await
+            .unwrap();
+        let (_, _, history) = agent.into_parts();
+        let result = history
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => Some(output.content()),
+                _ => None,
+            })
+            .unwrap();
+        println!("network={network:?}: {result}");
+        let output: serde_json::Value = serde_json::from_str(result).unwrap();
+        assert_eq!(output["resources_reclaimed"], true, "{output}");
+        assert!(
+            output["stdout"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("server_reclaimed=true"),
+            "{output}"
+        );
+        if network == NetworkPermission::Allow {
+            assert_eq!(output["exit_code"], 0, "{output}");
+            assert!(
+                output["stdout"]
+                    .as_str()
+                    .unwrap()
+                    .contains("http_status=200")
+            );
+        } else {
+            assert_eq!(output["exit_code"], 1, "{output}");
+            let stdout = output["stdout"].as_str().unwrap();
+            assert!(stdout.contains("stage=bound"), "{output}");
+            assert!(stdout.contains("connect_winerror=10013"), "{output}");
+        }
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
