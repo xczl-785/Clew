@@ -47,6 +47,6 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 
 工具结果的 `diagnostic` 与启动错误 `error.message` 用于解释已有事实，原始 fact/rejection/exit 与清理字段继续保留。命令非零退出、stderr 文本和沙箱启动拒绝分别看待；不按关键词自动归类。PowerShell 默认 UTF-8 初始化也不代表所有外部程序编码和脚本覆盖场景都已解决。
 
-确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::command_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_command_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
+确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
 
-现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，来源与差异见[设计提案](../architecture/permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。
+现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，固定版本来源与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

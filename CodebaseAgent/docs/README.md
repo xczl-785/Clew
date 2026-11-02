@@ -15,6 +15,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [TURN_CONTROL_CONTRACT.md](contracts/TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
 | [PERSISTENCE_CONTRACT.md](contracts/PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
 | [SUBAGENT_CONTRACT.md](contracts/SUBAGENT_CONTRACT.md) | 子方创建、背景、容量、通信与生命周期目标 | 规划或实现协作阶段时 | 已确认协作行为改变时 |
+| [PERMISSION_EXECUTION_CONTRACT.md](contracts/PERMISSION_EXECUTION_CONTRACT.md) | 会话有效权限、命令沙盒及执行事实边界 | 修改权限、受限命令或权限生命周期时 | 已确认行为改变时 |
 | [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
 | [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |
@@ -26,7 +27,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
 | [LOGGING.md](guides/LOGGING.md) | 日志定位、过滤和退出健康查询方法 | 本地排障时 | 诊断操作入口变化时 |
 | [PRACTICE_PLAN.md](PRACTICE_PLAN.md) | 实验来源、学习顺序和实践组织 | 确认任务来源或安排实施顺序时 | 来源映射或计划调整时 |
-| [0009 实践基线与提案](architecture/permission-execution-proposal.md) | 参考 Codex 的设计出发点、已确认方向、实现方案与差异证据；阶段验收路由到 PRACTICE_PLAN | 讨论权限主线和实施切片时 | 行为方案与参考差异改变时；进度和 Deferred 仍归 STATUS |
+| [009 收口与历史材料](archive/2026-11-02-permission-practice-closure.md) | 已结束实践的完整链路回顾、验收证据及原提案/计划入口 | 追溯009范围和008可复用基础时 | 仅纠正历史事实；现行权限行为归权限契约 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |
 | [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |

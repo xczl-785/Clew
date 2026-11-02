@@ -32,4 +32,4 @@
 - 部分成功后的越界失败或取消不回滚已完成写入；恢复不自动重放旧命令，也不从历史恢复权限。
 - 无 PTY、持久后台会话、追加输入、人工/自动审批、授权复用和全权限产品选项；这些不是本次基础闭环的隐式扩展。
 
-依据与差异说明见[实践方案](../architecture/permission-execution-proposal.md)，验收按 [P0–P3 计划](../PRACTICE_PLAN.md)。
+固定版本依据与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，复测方法见[操作清单](../guides/permission-command-checklist.md)，已结束实践的证据与边界见[收口回顾](../archive/2026-11-02-permission-practice-closure.md)。

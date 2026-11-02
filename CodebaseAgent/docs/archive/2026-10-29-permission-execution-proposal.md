@@ -1,8 +1,8 @@
 # 0009 权限与沙箱接入提案
 
-2026-10-29。本文拥有实践 0009 的设计出发点、已确认方向与 Codex 对照依据；实施授权和进度归 [STATUS](../STATUS.md)，具体阶段归 PRACTICE_PLAN，行为归权限执行契约。方案和源码调查不是运行验收证据。
+历史材料：保留2026-10-29提案、调查与当时的阶段边界，文中“当前”“后续”和Deferred均指原时点，不作为开工指令。现行行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，完成证据见[收口回顾](2026-11-02-permission-practice-closure.md)，下一步只看[STATUS](../STATUS.md)。
 
-结构更新：MXC 源码已迁入 CBA 的 `crates/restricted-execution-mxc`，共用 workspace 和根锁文件；下文“独立模块”表示黑盒接口与职责隔离，不再表示外置并列工程。产品权限仍归 CBA，Windows 转换仍归该 crate；应用和 helper 分两次构建，只有 helper 启用 SDK feature。迁移与复验事实见[内置 crate 交付记录](../archive/2026-10-29-mxc-workspace-integration.md)。
+结构更新：MXC 源码已迁入 CBA 的 `crates/restricted-execution-mxc`，共用 workspace 和根锁文件；下文“独立模块”表示黑盒接口与职责隔离，不再表示外置并列工程。产品权限仍归 CBA，Windows 转换仍归该 crate；应用和 helper 分两次构建，只有 helper 启用 SDK feature。迁移与复验事实见[内置 crate 交付记录](2026-10-29-mxc-workspace-integration.md)。
 
 ## 实践出发点
 
@@ -16,7 +16,7 @@
 
 用户明确：Agent 默认操作范围以工作区为中心，其他目录按权限配置；测试目录只是验证手段，不能成为产品权限模型。后端准备已经接受；人工审批、自动审查及全权限产品选项后置，当前先贯通权限与沙箱基础机制。
 
-采用 Codex 的路径规则和权限分层作为行为基线。后续工作是映射和逐项验证本工程能力；不得把当前模块缺少某项高层表达直接变成新的产品规则。既有只读工具的敏感文件排除迁移现已技术交付，当前范围见 [STATUS](../STATUS.md#仓库工具接入有效权限迁移旧排除规则)，证据见[权限迁移记录](../archive/2026-10-29-permission-migration-native-gap.md)。下文基础闭环中“Deferred／本轮不改”及旧名单实现描述保留原阶段的范围和调查事实；当前行为以修订后的契约为准。
+采用 Codex 的路径规则和权限分层作为行为基线。后续工作是映射和逐项验证本工程能力；不得把当前模块缺少某项高层表达直接变成新的产品规则。既有只读工具的敏感文件排除迁移现已技术交付，当前范围见 [STATUS](../STATUS.md)，证据见[权限迁移记录](2026-10-29-permission-migration-native-gap.md)。下文基础闭环中“Deferred／本轮不改”及旧名单实现描述保留原阶段的范围和调查事实；当前行为以修订后的契约为准。
 
 主链为：工作区绑定与权限配置 → 本次有效权限 → 正常工具调用与必要校验 → 后端策略与受限执行 → 实际结果/取消/资源事实 → 原有 History 与模型循环。
 
@@ -68,7 +68,7 @@
 
 ## 渐进方向
 
-具体切片、依赖与验收由 [PRACTICE_PLAN 的 0009 章节](../PRACTICE_PLAN.md#权限与受限执行0009)维护。实施按 STATUS 的已授权范围推进，旧工具过滤迁移仍后置。
+具体切片、依赖与验收由 [PRACTICE_PLAN 的 0009 章节](2026-10-29-permission-implementation-plan.md#权限与受限执行0009)维护。实施按 STATUS 的已授权范围推进，旧工具过滤迁移仍后置。
 
 1. **权限模型与映射**：工作区、外部读写目录、保护例外、网络和基础运行权限；明确优先级和能力缺口。
 2. **正常工具主链**：命令使用宿主权限快照，工作区内操作与外部按配置访问，实际结果回到原 Call。模型不能选择 helper 或关闭限制。
@@ -178,7 +178,7 @@
 
 错误路径需保留来源信息并逐项验证：参考源码对隐式网络根、生成项目、不可访问卷和显式条目的处理并不相同，不能概括为“所有枚举失败都忽略”，也不能假定所有显式卷错误必然报错。P0 应明确实际契约及与参考的差异，禁止声明成功却漏掉必需限制。
 
-有限移植沿用独立模块 [SOURCES](../../crates/restricted-execution-mxc/docs/SOURCES.md) 的 Apache-2.0 来源记录与 MXC 自身许可区分，补固定版本、来源哈希、版权/NOTICE 和修改说明。详细落地次序、分工、原生验收及退出条件统一由 [P0 计划](../PRACTICE_PLAN.md#p0补齐独立模块能力)拥有。
+有限移植沿用独立模块 [SOURCES](../../crates/restricted-execution-mxc/docs/SOURCES.md) 的 Apache-2.0 来源记录与 MXC 自身许可区分，补固定版本、来源哈希、版权/NOTICE 和修改说明。详细落地次序、分工、原生验收及退出条件统一由 [P0 计划](2026-10-29-permission-implementation-plan.md#p0补齐独立模块能力)拥有。
 
 ## 进度与下一轮讨论入口
 
