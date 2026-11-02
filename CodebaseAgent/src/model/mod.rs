@@ -585,6 +585,9 @@ impl ModelError {
                 event = "model_transport_failure",
                 reason = "usage_unavailable"
             ),
+            Some(ModelFailureFacts::SiwcServiceError) => {
+                tracing::warn!(event = "model_transport_failure", reason = "service_error")
+            }
             None => {}
         }
     }

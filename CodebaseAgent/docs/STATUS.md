@@ -66,7 +66,11 @@ Skills 的 [S23](SKILLS_DEFERRED.md) 两个子项均绑定本专题：① Additi
 
 ### GPT账号偶发Responses未知事件拒绝
 
-2026-10-22先出现切回GPT账号后第二条消息失败，后又在spawn成功后的父方请求复现；最新证据定位到未知Responses事件拒绝，但旧诊断没有保存事件名。现已补充受限事件类型与结构诊断并安装，等待下一次复现。现场Agent按新证据调查，不主动调用真实模型探测或猜测放宽协议；测试结束不关闭此问题。
+2026-10-22先出现切回GPT账号后第二条消息失败，后又在spawn成功后的父方请求复现；当时证据定位到未知Responses事件拒绝，但旧诊断没有保存事件名。补充受限事件类型与结构诊断后，2026-11-02再次复现，最新分支为服务端error事件，详见下段，不能将两次认定为同因。现场Agent按新证据调查，不主动调用真实模型探测或猜测放宽协议；测试结束不关闭此问题。
+
+2026-11-02 17:32:58.895新证据：用户在008累计差异补验中遇到同一界面错误。日志`cba-log-31384-1793611824737186500-0000020759-00000000000000000000.jsonl`记录Session `session-31384-1793611827630283800-0` / Turn 1 / Step 6 / Attempt 1在第4个流事件失败，`stage=stream_event`、`kind=error`、`reason=model service returned error`；固定结构摘要为error对象、sequence_number数字，其他已观察字段缺失。此前五个Call及Output完整：list_files、三次apply_patch和一次get_turn_diff，补丁均applied且精确，第三次补丁后再次请求模型才失败，Thread最终保存turn_failed；不重放已完成补丁。原Thread为`thread-41300-1793609250380836500-3`。
+
+此次不是未知事件类型：原`siwc::structured_failure`未将该错误识别为已有专用分类，随后协议Session把error事件包装为Invalid，桥接层映射成invalid_response/provider_response_parse，故界面提示协议不符合。旧埋点没有保存error.code/type，无法追溯服务端具体原因，不能断言限流、配额、上下文超限或历史回放问题。用户已批准修正分类、补充安全诊断并安装推送，见[交付记录](archive/2026-11-02-siwc-service-error-diagnostics.md)。未分类错误现有独立服务错误事实及三语提示，不自动重试；新增temporary_siwc_service_failure保留有界code/type，等待用户后续复现取得服务端错误码。未知事件专题与服务端根因均未关闭，不把忽略error、放宽整个协议当作修复。活跃日志整段文件锁曾阻止只读访问，用户正常退出后成功读取，未强杀或覆盖材料。
 
 已知证据：15:57:38.452至15:57:50.628，主方Turn 2 / Step 1 / Attempt 1失败，耗时12176ms，`invalid_response / provider_response_parse`；输入为“那你直接查一下当前的subagent是否就可以了呢？”。本轮无工具Call/Output，上一Turn正常；同会话证据指向SIWC / Responses / gpt-6.1-sol。旧日志只记录统一原因，无法确定具体事件或字段；切回操作与第二条消息仅为复现场景，因果关系未确认。
 

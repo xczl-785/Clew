@@ -23,9 +23,32 @@ impl Stream {
                 event["type"].as_str(),
                 Some("response.failed" | "response.incomplete" | "error")
             )
-            && let Some(error) = super::structured_failure(&event)
         {
-            return Err(error);
+            let structured = super::structured_failure(&event);
+            let service_error = event
+                .get("error")
+                .filter(|error| error.is_object())
+                .or_else(|| {
+                    event
+                        .get("response")
+                        .and_then(|response| response.get("error"))
+                        .filter(|error| error.is_object())
+                });
+            if let Some(error) = service_error {
+                super::diagnostics::service_failure(&event, error, self.sequence);
+            }
+            if let Some(error) = structured {
+                return Err(error);
+            }
+            if matches!(event["type"].as_str(), Some("error" | "response.failed"))
+                && service_error.is_some()
+            {
+                return Err(ModelError::new(
+                    ModelErrorKind::Unavailable,
+                    "SIWC model service returned an unclassified error",
+                )
+                .with_facts(super::super::ModelFailureFacts::SiwcServiceError));
+            }
         }
         let Some(response) = self.session.push(data).map_err(|error| {
             let error = protocol_error(error);
@@ -87,6 +110,69 @@ fn protocol_error(error: responses_protocol::Error) -> ModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unclassified_service_error_is_not_a_protocol_failure_or_automatic_retry() {
+        for event in [
+            serde_json::json!({"type":"error","error":{"code":"server_error","type":"server_error","message":"PRIVATE"},"sequence_number":4}),
+            serde_json::json!({"type":"response.failed","response":{"error":{"code":"new_error","message":"PRIVATE"}}}),
+            serde_json::json!({"type":"error","error":{}}),
+        ] {
+            let mut stream = Stream::new(ResponsesReplayScope {
+                connection: "fixture".into(),
+                endpoint: "https://fixture.invalid".into(),
+                model: "m".into(),
+            });
+            let error = stream.push(&event.to_string()).unwrap_err();
+            assert_eq!(error.kind(), ModelErrorKind::Unavailable);
+            assert_eq!(error.reason(), None);
+            assert_eq!(
+                error.facts(),
+                Some(super::super::super::ModelFailureFacts::SiwcServiceError)
+            );
+            assert!(!error.is_retryable());
+            assert!(!format!("{error:?}").contains("PRIVATE"));
+        }
+    }
+
+    #[test]
+    fn classified_service_errors_keep_their_existing_behavior() {
+        for (code, kind, retryable) in [
+            ("rate_limit_exceeded", ModelErrorKind::RateLimited, true),
+            ("usage_unavailable", ModelErrorKind::Unavailable, true),
+            (
+                "subscription_sharing_usage_limit_exceeded",
+                ModelErrorKind::RequestRejected,
+                false,
+            ),
+        ] {
+            let mut stream = Stream::new(ResponsesReplayScope {
+                connection: "fixture".into(),
+                endpoint: "https://fixture.invalid".into(),
+                model: "m".into(),
+            });
+            let error = stream
+                .push(&serde_json::json!({"type":"error","error":{"code":code}}).to_string())
+                .unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.is_retryable(), retryable);
+        }
+    }
+
+    #[test]
+    fn malformed_error_and_unknown_event_remain_protocol_failures() {
+        for event in [
+            serde_json::json!({"type":"error","error":"bad"}),
+            serde_json::json!({"type":"response.unknown"}),
+        ] {
+            let mut stream = Stream::new(ResponsesReplayScope {
+                connection: "fixture".into(),
+                endpoint: "https://fixture.invalid".into(),
+                model: "m".into(),
+            });
+            let error = stream.push(&event.to_string()).unwrap_err();
+            assert_eq!(error.kind(), ModelErrorKind::InvalidResponse);
+        }
+    }
     #[test]
     fn metadata_after_text_preview_allows_final_delivery() {
         use serde_json::json;

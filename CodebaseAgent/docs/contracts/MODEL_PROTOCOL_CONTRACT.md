@@ -58,4 +58,6 @@
 
 ## SIWC 原生协议
 
+- 流中`error`或`response.failed`携带对象形式的error时，先沿已有服务错误分类处理；未识别的错误保留为独立服务错误事实，不伪装成协议解析失败，不自动重试，也不接受为成功回复。错误对象缺失/结构不合法及未知事件仍按协议失败处理。诊断仅保留error.code/type的有界标识符，不记录message、param或错误对象原文；缺失/非法字段如实标记，不能据此猜测根因。
+
 - 模型固定公开Responses端点，发送`store=false`、`stream=true`及完整本地有序输入；函数工具在`functions`命名空间，由原Agent执行和持久化。保留必要思考密文、item ID与phase，界面不展示思考正文。独立模块收集原生done项，终态与流中间状态必须一致；completed.output为空时，仅能按连续output_index使用真实、全部完成的done项，缺项/未done/矛盾均拒绝，不从delta补造完成结果。Native模式接收`response.metadata`附加元数据，但不将它作为输出项、History内容或完成信号；可选response_id须合法且一致，其他未知事件仍拒绝。非空终态output须与流事实一致；只有成功完成回复可接受。不发送SIWC不支持的输出token上限或采样参数，输出预算只作为本地预留。

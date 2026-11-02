@@ -1,4 +1,5 @@
 diagnostics-operation-generation = 模型請求
+diagnostics-service-error = 模型服務回傳錯誤，具體原因尚未識別；請查看診斷日誌中的錯誤碼
 diagnostics-operation-probe = 連線測試
 diagnostics-operation-catalog = 模型目錄取得
 diagnostics-failed = { $operation }失敗：{ $reason }

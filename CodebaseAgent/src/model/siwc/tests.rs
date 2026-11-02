@@ -385,6 +385,34 @@ async fn actual_http_shared_usage_errors_are_safe_and_classified_without_hidden_
 }
 
 #[tokio::test]
+async fn actual_http_unclassified_service_error_keeps_safe_failure_facts() {
+    let case = Case::new();
+    let (url, worker) = super::super::configured::wire_tests::mock(
+        sse(
+            json!({"type":"error","error":{"code":"new_service_error","message":"private-error-body"},"sequence_number":4}),
+        ),
+        200,
+    );
+    let error = model(case.config(), url)
+        .sample(ModelRequest::new(
+            "instructions".into(),
+            vec![HistoryEntry::UserMessage("question".into())],
+            vec![],
+        ))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.facts(),
+        Some(super::super::ModelFailureFacts::SiwcServiceError)
+    );
+    assert_eq!(error.kind(), ModelErrorKind::Unavailable);
+    assert_eq!(error.reason(), None);
+    assert!(!error.is_retryable());
+    assert!(!format!("{error:?}").contains("private-error-body"));
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn actual_http_summary_starts_new_context_then_continues_original_turn() {
     let case = Case::new();
     let config = case.config();

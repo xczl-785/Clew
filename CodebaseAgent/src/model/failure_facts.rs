@@ -4,6 +4,7 @@ pub enum ModelFailureFacts {
     SiwcAuthorizationHttpStatus(u16),
     SiwcUsageLimitExceeded,
     SiwcUsageUnavailable,
+    SiwcServiceError,
     HttpStatus(u16),
     Transport(ModelTransportKind),
 }

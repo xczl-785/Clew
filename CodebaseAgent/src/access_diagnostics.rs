@@ -76,6 +76,7 @@ pub(crate) fn failure_message(
         }
         Some(ModelFailureFacts::SiwcUsageLimitExceeded) => messages::diagnostics_usage_limit(),
         Some(ModelFailureFacts::SiwcUsageUnavailable) => messages::diagnostics_usage_unavailable(),
+        Some(ModelFailureFacts::SiwcServiceError) => messages::diagnostics_service_error(),
         Some(ModelFailureFacts::HttpStatus(status)) => {
             let reason = match (context, status) {
                 (AccessContext::Siwc, 401) => messages::diagnostics_siwc_auth(),
@@ -141,6 +142,26 @@ pub(crate) fn format_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_error_is_presented_without_protocol_or_network_blame() {
+        let message = failure_message(
+            ModelErrorKind::Unavailable,
+            Some(ModelFailureFacts::SiwcServiceError),
+            AccessContext::Siwc,
+            Operation::Generation,
+        );
+        for (language, text) in [
+            ("zh-Hans", "模型服务返回错误"),
+            ("zh-Hant", "模型服務回傳錯誤"),
+            ("en", "model service returned an unclassified error"),
+        ] {
+            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+                .unwrap()
+                .format(&message);
+            assert!(rendered.contains(text), "{rendered}");
+            assert!(!rendered.contains("响应不符合当前协议"));
+        }
+    }
     #[test]
     fn one_bounded_failure_can_be_presented_again_after_language_switch() {
         let failure = failure_message(

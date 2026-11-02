@@ -1,4 +1,5 @@
 diagnostics-operation-generation = Model request
+diagnostics-service-error = The model service returned an unclassified error; check diagnostic logs for the error code
 diagnostics-operation-probe = Connection test
 diagnostics-operation-catalog = Model catalog request
 diagnostics-failed = { $operation } failed: { $reason }

@@ -6,6 +6,7 @@ diagnostics-http = HTTP { $status }；{ $reason }
 diagnostics-authorization-http = ChatGPT授权服务请求返回HTTP { $status }；请检查网络代理和访问限制，必要时在 /configure 重新登录
 diagnostics-usage-limit = ChatGPT共享额度已达上限；Manage usage：https://chatgpt.com/settings/usage
 diagnostics-usage-unavailable = ChatGPT共享额度服务暂时不可用；稍后重试或查看 Manage usage：https://chatgpt.com/settings/usage
+diagnostics-service-error = 模型服务返回错误，具体原因尚未识别；请查看诊断日志中的错误码
 diagnostics-siwc-auth = ChatGPT账号授权已失效；请在 /configure 重新登录
 diagnostics-siwc-permission = ChatGPT账号或共享额度权限不足；在 /configure 管理账号和 Manage usage
 diagnostics-siwc-rate = ChatGPT请求频率或共享额度受限；查看 Manage usage：https://chatgpt.com/settings/usage

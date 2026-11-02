@@ -1,4 +1,9 @@
 {
+  "diagnostics-service-error": {
+    "args": {},
+    "context": "Unclassified SIWC stream service error; detailed error codes may be absent or redacted in safe diagnostic logs",
+    "max_columns": null
+  },
   "settings-title": {
     "args": {},
     "context": "settings presentation",

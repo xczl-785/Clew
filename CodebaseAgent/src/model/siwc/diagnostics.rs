@@ -267,6 +267,41 @@ pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>,
     );
 }
 
+fn error_identifier(value: Option<&Value>) -> &str {
+    match value {
+        None | Some(Value::Null) => "absent",
+        Some(Value::String(text))
+            if !text.is_empty()
+                && text.len() <= 64
+                && text.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')
+                }) =>
+        {
+            text
+        }
+        _ => "invalid_or_oversized",
+    }
+}
+
+fn service_error_shape(error: &Value) -> String {
+    format!(
+        "code={} type={}",
+        error_identifier(error.get("code")),
+        error_identifier(error.get("type"))
+    )
+}
+
+pub(super) fn service_failure(event: &Value, error: &Value, sequence: u64) {
+    tracing::warn!(
+        event = "temporary_siwc_service_failure",
+        stage = "stream_event",
+        reason = "model_service_error",
+        kind = event_kind(event["type"].as_str().unwrap_or_default()),
+        result = service_error_shape(error).as_str(),
+        sequence
+    );
+}
+
 pub(super) fn request(body: &Value) {
     let mut counts = [0usize; 9];
     for item in body["input"].as_array().into_iter().flatten() {
@@ -311,6 +346,28 @@ pub(super) fn request(body: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_error_codes_are_bounded_and_never_include_error_messages() {
+        let summary = service_error_shape(
+            &serde_json::json!({"code":"server_error", "type":"internal_error", "message":"PRIVATE", "param":"PRIVATE", "unknown":"PRIVATE"}),
+        );
+        assert_eq!(summary, "code=server_error type=internal_error");
+        for value in [
+            serde_json::json!("private\nmessage"),
+            serde_json::json!("https://private"),
+            serde_json::json!("x".repeat(65)),
+            serde_json::json!({"secret":"PRIVATE"}),
+            serde_json::json!(123),
+        ] {
+            assert_eq!(error_identifier(Some(&value)), "invalid_or_oversized");
+        }
+        assert_eq!(
+            service_error_shape(&serde_json::json!({})),
+            "code=absent type=absent"
+        );
+        let limit = serde_json::json!("x".repeat(64));
+        assert!(service_error_shape(&serde_json::json!({"code":limit, "type":limit})).len() < 160);
+    }
     #[test]
     fn diagnostics_only_accept_exact_static_labels() {
         assert_eq!(
