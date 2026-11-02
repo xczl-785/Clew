@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
+mod editing;
 mod execution;
 mod find_files;
 #[cfg(windows)]
@@ -233,6 +234,7 @@ pub trait ToolExecutor {
 pub struct ToolRegistry {
     repository: crate::repository::RepositoryAccess,
     skills: Option<crate::skills::SkillsSession>,
+    editing: Option<editing::EditingTools>,
     #[cfg(windows)]
     command_execution: Option<run_command::CommandExecution>,
 }
@@ -242,6 +244,7 @@ impl ToolRegistry {
         Self {
             repository: crate::repository::RepositoryAccess::read_only(repository),
             skills: None,
+            editing: None,
             #[cfg(windows)]
             command_execution: None,
         }
@@ -264,11 +267,20 @@ impl ToolRegistry {
             self.repository.binding().clone(),
             permissions,
         )?;
+        if self.editing.is_some() {
+            self.editing = Some(editing::EditingTools::new(self.repository.clone()));
+        }
         Ok(self)
     }
 
     pub fn with_skills(mut self, skills: crate::skills::SkillsSession) -> Self {
         self.skills = Some(skills);
+        self
+    }
+
+    /// Explicitly opt in to file editing using the installed host permissions.
+    pub fn with_file_editing(mut self) -> Self {
+        self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         self
     }
 
@@ -523,6 +535,12 @@ impl ToolExecutor for ToolRegistry {
         Some(self.repository.permissions())
     }
     fn permission_context(&self) -> Option<String> {
+        if self.editing.is_some() {
+            return Some(format!(
+                "Repository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update and multiple files; Delete/Move are not enabled. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. {}",
+                self.repository.permissions().summary()
+            ));
+        }
         #[cfg(windows)]
         if let Some(command) = &self.command_execution {
             return Some(command.permission_context());
@@ -556,6 +574,9 @@ impl ToolExecutor for ToolRegistry {
 
     fn specifications(&self) -> Vec<ToolSpec> {
         let mut specs = repository_tool_specs();
+        if self.editing.is_some() {
+            specs.extend(editing::specifications());
+        }
         if self.skills.is_some() {
             specs.extend(crate::skills::skill_tool_specs());
         }
@@ -567,6 +588,11 @@ impl ToolExecutor for ToolRegistry {
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
+        if let Some(editing) = &self.editing
+            && let Some(job) = editing.prepare(tool_name, arguments, None)
+        {
+            return job;
+        }
         if let Some(skills) = &self.skills
             && let Some(job) = crate::skills::prepare_skill_tool(skills, tool_name, arguments)
         {
@@ -587,6 +613,20 @@ impl ToolExecutor for ToolRegistry {
             "find_files" => registry.find_files(&arguments, &cancellation),
             _ => failure("UnknownTool", "tool is not registered"),
         })
+    }
+
+    fn prepare_in_context(
+        &mut self,
+        tool_name: &str,
+        arguments: &str,
+        context: ToolCallContext<'_>,
+    ) -> ToolJob {
+        if let Some(editing) = &self.editing
+            && let Some(job) = editing.prepare(tool_name, arguments, Some(&context))
+        {
+            return job;
+        }
+        self.prepare(tool_name, arguments)
     }
 
     fn repository_binding(&self) -> Option<&RepositoryBinding> {

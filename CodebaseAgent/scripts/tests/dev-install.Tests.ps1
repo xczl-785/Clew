@@ -7,6 +7,8 @@ $scriptDir = Join-Path $source 'scripts'
 $installRoot = Join-Path $testRoot 'installation with spaces'
 $destination = Join-Path $installRoot 'bin/codebase-agent.exe'
 $moduleRoot = Join-Path $source 'crates/restricted-execution-mxc'
+$patchRoot = Join-Path $source 'crates/coding-patch'
+$patchNotices = Join-Path $installRoot 'bin/licenses/coding-patch'
 $helperDestination = Join-Path $installRoot 'bin/mxc/0.1.0/mxc-helper.exe'
 $originalPath = $env:Path
 $persistentPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -65,6 +67,10 @@ try {
     foreach ($notice in @('Cargo.toml', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'licenses/dependencies/test-license.txt', 'docs/SOURCES.md')) {
         [IO.File]::WriteAllText((Join-Path $moduleRoot $notice), "fixture $notice")
     }
+    [IO.Directory]::CreateDirectory($patchRoot) | Out-Null
+    foreach ($notice in @('LICENSE', 'NOTICE', 'UPSTREAM.md')) {
+        [IO.File]::WriteAllText((Join-Path $patchRoot $notice), "coding-patch $notice")
+    }
     $installer = Join-Path $scriptDir 'dev-install.ps1'
     $env:CARGO_BUILD_TARGET = 'wasm32-unknown-unknown'
     Push-Location $testRoot
@@ -74,6 +80,10 @@ try {
         Assert-True ([IO.File]::ReadAllText($helperDestination) -eq 'first version') 'Helper installation failed.'
         Assert-True ([IO.File]::ReadAllText((Join-Path (Split-Path $helperDestination) 'licenses/dependencies/test-license.txt')) -eq 'fixture licenses/dependencies/test-license.txt') 'Nested license tree was not installed.'
         Assert-True (Test-Path -LiteralPath (Join-Path (Split-Path $helperDestination) 'docs/SOURCES.md')) 'Source inventory was not installed.'
+        foreach ($notice in @('LICENSE', 'NOTICE', 'UPSTREAM.md')) {
+            Assert-True ([IO.File]::Exists((Join-Path $patchNotices $notice))) "Missing installed coding-patch $notice."
+            Assert-True ([IO.File]::ReadAllText((Join-Path $patchNotices $notice)) -eq "coding-patch $notice") "Incorrect installed coding-patch $notice."
+        }
         Assert-True ((Get-Location).Path -eq $testRoot) 'Installer changed caller working directory.'
         $testState.Payload = 'second version'
         & $installer -InstallRoot $installRoot -NoPathUpdate
@@ -92,6 +102,12 @@ try {
         try { Expect-Failure { & $installer -InstallRoot $installRoot -NoPathUpdate } 'NOTICE' } finally { [IO.File]::Move("$sourceNotice.saved", $sourceNotice) }
         Assert-True ($testState.Calls -eq $callsBefore) 'Missing notices should fail before builds.'
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Missing notices changed installed application.'
+        $patchSourceNotice = Join-Path $patchRoot 'UPSTREAM.md'
+        [IO.File]::Move($patchSourceNotice, "$patchSourceNotice.saved")
+        $callsBefore = $testState.Calls
+        try { Expect-Failure { & $installer -InstallRoot $installRoot -NoPathUpdate } 'UPSTREAM.md' } finally { [IO.File]::Move("$patchSourceNotice.saved", $patchSourceNotice) }
+        Assert-True ($testState.Calls -eq $callsBefore) 'Missing coding-patch notices should fail before builds.'
+        Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Missing coding-patch notice changed installed application.'
         Expect-Failure { & $installer -Release -SkipBuild -InstallRoot $installRoot -NoPathUpdate } 'No release artifact'
         Assert-True ([IO.File]::ReadAllText($destination) -eq 'second version') 'Missing artifact changed installed file.'
         $testState.FailBuild = $true

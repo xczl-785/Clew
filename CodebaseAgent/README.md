@@ -1,6 +1,6 @@
 # CodebaseAgent
 
-CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程，以代码理解为基础，逐步验证权限与受限执行等机制。
+CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程，以代码理解为基础，验证权限、受限执行和受控编码等机制。
 
 它接收一个代码库根目录和一个源码问题，通过有界、可审计的工具调用收集证据，最终输出带相对路径和行号的解释。Codex 是后续的重要对照样本，但不是本项目的运行依赖或硬编码服务对象。
 
@@ -15,6 +15,7 @@ CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程
 - 日常开发、安装更新与启动：使用下方[构建并安装](#构建并安装日常开发主入口)。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
+- 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。
@@ -46,13 +47,14 @@ CodebaseAgent/
 │  ├─ assets/               # 辅助图片及用途说明
 │  └─ CODEX_RELATIONSHIP.md
 ├─ crates/responses-protocol/ # 独立 Responses 流校验库
+├─ crates/coding-patch/      # 固定版本复用的补丁引擎与Turn差异算法
 ├─ crates/restricted-execution-mxc/ # MXC 请求、受管执行与 helper；内置 workspace 成员
 ├─ src/
 │  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
-│  ├─ repository/     Repository Binding、路径与只读访问
+│  ├─ repository/     Repository Binding、路径与受控读写访问
 │  ├─ model/          Model 契约与真实模型适配
-│  ├─ tools/          ToolSpec、Registry 和通用只读工具
+│  ├─ tools/          ToolSpec、Registry、读取/编辑及受限命令工具
 │  ├─ history/        Session 运行态对话事实与 Call/Output
 │  ├─ thread_store.rs 持久 Thread JSONL 与恢复投影
 │  ├─ conversation_catalog.rs 托管会话目录

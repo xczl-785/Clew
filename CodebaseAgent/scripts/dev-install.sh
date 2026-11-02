@@ -45,6 +45,14 @@ native_target=$(printf '%s\n' "$rust_version" | sed -n 's/^host: //p')
 if [[ -z "$native_target" ]]; then installer_text target >&2; printf '\n' >&2; exit 1; fi
 profile=debug
 $release && profile=release
+patch_root="$source_root/crates/coding-patch"
+patch_notices=(LICENSE NOTICE UPSTREAM.md)
+for notice in "${patch_notices[@]}"; do
+    if [[ ! -f "$patch_root/$notice" ]]; then
+        installer_text artifact "profile=$profile" "path=$patch_root/$notice" "skip=--skip-build" >&2; printf '\n' >&2
+        exit 1
+    fi
+done
 target_dir="$source_root/target/dev-install"
 artifact="$target_dir/$native_target/$profile/codebase-agent"
 if ! $skip_build; then
@@ -63,6 +71,12 @@ mkdir -p -- "$install_root/bin"
 bin_dir=$(cd -- "$install_root/bin" && pwd -P)
 destination="$bin_dir/codebase-agent"
 if [[ -d "$destination" ]]; then installer_text destination-directory "path=$destination" >&2; printf '\n' >&2; exit 1; fi
+# Ship bundled patch attribution before replacing the application binary.
+patch_notice_destination="$bin_dir/licenses/coding-patch"
+mkdir -p -- "$patch_notice_destination"
+for notice in "${patch_notices[@]}"; do
+    cp -- "$patch_root/$notice" "$patch_notice_destination/$notice"
+done
 staged=$(mktemp "$bin_dir/.codebase-agent.XXXXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 if ! cp -- "$artifact" "$staged" || ! chmod 755 "$staged" || ! mv -f -- "$staged" "$destination"; then

@@ -6,16 +6,33 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009 closed within agreed scope; 0008 reserved for next thread` |
-| Active | 009基础执行、MXC集成、权限迁移及用户生命周期验收已收口；粘贴支线已验收。测试配置已恢复、夹具已清理，原始证据已归档。见[回顾](archive/2026-11-02-permission-practice-closure.md) |
-| Recommended action | 本对话完成文档推送后结束。下一thread按AGENTS和[008入口](PRACTICE_PLAN.md#下一实践来源编码能力0008)读取来源、讨论范围与渐进计划；复用现有权限/命令基础，不自动启动审批或其他Deferred |
-| Open decision | 无新增产品选择；用户已明确批准推送 origin/master。UNC/断开盘/新挂载卷仍未完整验证；审批后置，旧工具排除迁移已落地 |
+| State | `0008 M1–M3 technical delivery; M4 experience and understanding pending` |
+| Active | 已交付现成apply_patch复用、Add/Update多文件、受控写入、单次/Turn差异和界面；1083项整体回归、33项组件测试及原生Patch→命令检查链路通过，日常开发版本已安装。见[技术交付与验证边界](archive/2026-11-02-coding-integration-delivery.md) |
+| Recommended action | 按[体验指南](guides/coding-edits-testing.md)在已准备的local/coding-008-sample验证真实模型/终端体验并复核机制理解；基于实际反馈修正后再关闭008，关闭时主动拉回四项Deferred讨论 |
+| Open decision | 无新增产品选择；已确认范围不重新征询。真实模型任务、终端体验及学习者理解尚未验收，不能将技术交付等同008关闭；审批继续后置 |
 
 ## Active
 
-本轮009回顾及文档收口完成；008由用户在下一thread推动，本对话不启动实现。
+M1–M3技术实现和验证已交付，M2后轻量复核发现的执行期容量与外部前像连续性问题均已修正。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，入口与回归影响面见[编辑能力](capabilities/coding-edits.md)，阶段组织归[008计划](coding-integration-plan.md)。
+
+公共写权限物化与RepositoryEditAccess已补齐，四个读取工具仍保持原职责。子方已有可写run_command，单Agent验收不等于子方只读；Exclusive仅约束共享同一Runtime的执行域。宿主编辑拒绝链接/多硬链接写入，仍不承诺对抗性TOCTOU、事务或全仓变化审计。
+
+M4已通过真实MXC进程的受控检查链路，尚未调用真实模型完成样本，也未取得用户终端体验/机制理解确认。已安装版本及本机独立样本可供体验；技术交付记录保留环境失败与严格Clippy既有警告的限制，008仍保持活动状态。
 
 ## Deferred
+
+### 008结束后的四项差距复议（Deferred）
+
+2026-11-02用户明确要求将[Codex能力对照](coding-codex-comparison.md)归纳的四项差距登记为Deferred，并在008结束后重新拉回讨论。**启动条件已约定为008闭环结束：收口时主Agent应主动列出这四项及实际剩余差距，与用户讨论范围和优先级，不等待用户再次记起；讨论不等于自动授权实现。**
+
+| 项目 | 008结束后讨论的剩余内容 | 已纳入008、不得重复延期的部分 |
+| --- | --- | --- |
+| 1. 编辑操作完整度 | apply_patch的Delete、Move/重命名，以及实践后发现的编辑操作限制；先核对现成引擎覆盖与所需权限/结果语义，避免再造工具 | apply_patch复用、Add/Update及单Call多文件 |
+| 2. 整体差异审阅体验 | 独立整体审阅、逐文件/片段反馈与接受/撤销等产品体验；核对实际需要，不预承诺全仓归属审计或自动回滚 | 单次实际差异、当前Turn累计净差异及其精度失效表达 |
+| 3. 长命令与交互执行 | 超过当前120秒上限的构建/测试、进程续接、持续输出、stdin及PTY的需求和边界 | 复用009现有非交互run_command及输出/取消/超时事实 |
+| 4. 多Agent编码与集成 | 共享工作区写入协调、变化归属、组合后验证；按真实冲突决定是否需要worktree/权限细分，不预设每次spawn都隔离 | 现有协作底座、共享执行域及单Agent编码验收 |
+
+前两项原先包含的单次多文件与累计差异已被用户移入008，本表只保留余项；第一项不等于允许本轮开放Delete/Move。届时如某项已由008实际交付消除，依据证据关闭相应差距，不为保留四个标题追加无需求工作。与既有后台控制、Subagent协作界面、生命周期调研等Deferred有关时沿其各自责任协调，不自动扩大它们的范围。审批的既有后置决定不因本表改为008必做。
 
 ### 多窗口与切换对话时的 Subagent 生命周期调研（Deferred）
 

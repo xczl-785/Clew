@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-02 008编码能力技术交付](2026-11-02-coding-integration-delivery.md) | 复用Patch、多文件、Turn差异、受控写入及回归/原生链路/安装证据；真实模型体验与理解复核未关闭 |
 | [2026-11-02 009回顾与收口](2026-11-02-permission-practice-closure.md) | 完整机制、验证边界、文档治理与下一thread的008入口 |
 | [2026-10-29 权限原提案](2026-10-29-permission-execution-proposal.md) | 固定版本Codex调查、原行为方案及范围取舍；不再作为开工指令 |
 | [2026-10-29 权限原实施计划](2026-10-29-permission-implementation-plan.md) | P0–P3、A–E及旧专题组织快照；现行能力与下一步另有所有者 |

@@ -397,7 +397,8 @@ async fn run(
         .map_err(|error| locale.text(&error.message()))?;
     let tools = tools
         .with_permissions(permissions.clone())
-        .map_err(|error| format!("repository permissions unavailable: {error:?}"))?;
+        .map_err(|error| format!("repository permissions unavailable: {error:?}"))?
+        .with_file_editing();
     #[cfg(windows)]
     let tools = {
         tools

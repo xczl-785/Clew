@@ -78,6 +78,45 @@ pub struct EffectivePermissions {
     network: NetworkPermission,
 }
 
+/// Per-operation materialization of read-only objects. Missing read-only paths
+/// retain the same first-creation boundary as the restricted command backend.
+#[derive(Clone, Debug)]
+pub struct WritePermissions {
+    permissions: EffectivePermissions,
+    readonly_existing: Vec<PathBuf>,
+}
+
+impl WritePermissions {
+    pub fn can_write(&self, path: &Path) -> bool {
+        if !self.permissions.can_read(path) {
+            return false;
+        }
+        #[cfg(windows)]
+        let path = dunce::simplified(path);
+        let depth = |root: &Path| {
+            #[cfg(windows)]
+            let root = dunce::simplified(root);
+            is_within(path, root).then(|| root.components().count())
+        };
+        let writable = self
+            .permissions
+            .readwrite
+            .iter()
+            .filter_map(|root| depth(root))
+            .max();
+        let readonly = self
+            .readonly_existing
+            .iter()
+            .filter_map(|root| depth(root))
+            .max();
+        match (writable, readonly) {
+            (Some(write), Some(read)) => write > read,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+}
+
 impl PermissionSettings {
     /// Validate the configuration without resolving a workspace or reading files.
     pub fn validate(&self) -> Result<(), PermissionError> {
@@ -198,6 +237,21 @@ impl PermissionSettings {
 }
 
 impl EffectivePermissions {
+    pub fn write_snapshot(&self) -> Result<WritePermissions, PermissionError> {
+        let mut readonly_existing = Vec::new();
+        for path in &self.readonly {
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => readonly_existing.push(path.clone()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(PermissionError::PathUnavailable),
+            }
+        }
+        Ok(WritePermissions {
+            permissions: self.clone(),
+            readonly_existing,
+        })
+    }
+
     /// Read-only library-tool defaults. The caller must pass the canonical root
     /// already validated by RepositoryBinding. No filesystem scan or backend
     /// is needed; repository scope remains the responsibility of that binding.

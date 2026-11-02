@@ -17,6 +17,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [SUBAGENT_CONTRACT.md](contracts/SUBAGENT_CONTRACT.md) | 子方创建、背景、容量、通信与生命周期目标 | 规划或实现协作阶段时 | 已确认协作行为改变时 |
 | [PERMISSION_EXECUTION_CONTRACT.md](contracts/PERMISSION_EXECUTION_CONTRACT.md) | 会话有效权限、命令沙盒及执行事实边界 | 修改权限、受限命令或权限生命周期时 | 已确认行为改变时 |
 | [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
+| [EDITING_CONTRACT.md](contracts/EDITING_CONTRACT.md) | apply_patch受控写入、多文件实际结果及Turn累计差异 | 修改编辑、差异或对应生命周期时 | 相应行为改变时；当前入口与回归见编辑能力 |
 | [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |
 | [MODEL_PROTOCOL_CONTRACT.md](contracts/MODEL_PROTOCOL_CONTRACT.md) | 完整响应接受、思考状态与跨协议历史投影 | 修改模型协议或续接时 | 已确认协议行为改变时 |

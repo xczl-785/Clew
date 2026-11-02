@@ -77,3 +77,23 @@ tool-find-files = Find files
 
 tool-repository-info = Repository info
 
+tool-apply-patch = Apply patch
+
+tool-get-turn-diff = View turn diff
+
+patch-current-diff = This edit
+
+patch-turn-diff = Turn net diff
+
+patch-diff-unavailable = Turn diff unavailable: some changes are unconfirmed.
+
+patch-current-diff-inexact = This edit may be incomplete; only confirmed differences are shown below.
+
+patch-diff-empty = No net text differences.
+
+patch-diff-truncated = Displayed content was truncated; this does not mean the edit is incomplete.
+
+patch-error = Error { $code }: { $reason }
+
+patch-scope-note = Diffs cover apply_patch only, excluding commands and external edits.
+

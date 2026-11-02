@@ -10,6 +10,10 @@ trap 'rm -rf -- "$test_root"' EXIT
 source_root="$test_root/source with spaces"
 install_root="$test_root/installation with spaces"
 mkdir -p "$source_root/scripts" "$test_root/tools"
+mkdir -p "$source_root/crates/coding-patch"
+for notice in LICENSE NOTICE UPSTREAM.md; do
+    printf 'coding-patch %s' "$notice" > "$source_root/crates/coding-patch/$notice"
+done
 cp "$installer" "$source_root/scripts/"
 cp "$(dirname -- "$installer")/installer-language.sh" "$source_root/scripts/"
 cp -R "$(dirname -- "$installer")/generated" "$source_root/scripts/"
@@ -47,9 +51,17 @@ destination="$install_root/bin/codebase-agent"
 cd "$test_root"
 bash "$installer" --install-root "$install_root"
 [[ $("$destination") == first && -x "$destination" ]]
+for notice in LICENSE NOTICE UPSTREAM.md; do
+    [[ $(cat "$install_root/bin/licenses/coding-patch/$notice") == "coding-patch $notice" ]]
+done
 export PAYLOAD=second
 bash "$installer" --install-root "$install_root"
 [[ $("$destination") == second ]]
+mv "$source_root/crates/coding-patch/UPSTREAM.md" "$source_root/crates/coding-patch/UPSTREAM.md.saved"
+calls_before=$(wc -l < "$CALL_LOG")
+if bash "$installer" --install-root "$install_root"; then exit 1; fi
+[[ $(wc -l < "$CALL_LOG") == "$calls_before" && $("$destination") == second ]]
+mv "$source_root/crates/coding-patch/UPSTREAM.md.saved" "$source_root/crates/coding-patch/UPSTREAM.md"
 calls_before=$(wc -l < "$CALL_LOG")
 bash "$installer" --skip-build --install-root "$install_root"
 [[ $(wc -l < "$CALL_LOG") == "$calls_before" ]]

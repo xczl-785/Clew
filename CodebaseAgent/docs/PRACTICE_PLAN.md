@@ -10,7 +10,7 @@
 
 来源为关联Codex的[0008任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)。任务是将读取理解能力扩展到局部修改代码、运行检查和解释结果；主线顺序为009验收后进入008，编号不表示执行顺序。
 
-下一thread先依据STATUS核对本地范围，再讨论行为与渐进计划。本轮不启动008实现。消费现有权限、run_command、Call/Output、取消及恢复机制；上游材料所述审批不改变本地后置决定，不将新增审批作为隐含前置。编辑工具设计、用户未提交修改的保护及失败/部分副作用的事实表达留待008集中对齐，不在此预定方案。
+用户已选择复用现成apply_patch，并纳入单Call多文件及Turn累计差异；行为与渐进范围见[008计划](coding-integration-plan.md)，当前是否进入实施只看[STATUS](STATUS.md)。消费现有权限、run_command、Call/Output、取消及恢复；不从零重写补丁引擎。四项差距的剩余部分在008结束后主动复议，具体范围由STATUS的Deferred拥有。审批继续后置，不作为隐含前置。
 
 ## 已结束的 Skills 实践（0007）
 

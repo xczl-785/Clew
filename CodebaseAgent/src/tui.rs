@@ -66,6 +66,7 @@ mod activity_tests;
 mod config_files;
 mod conversation;
 mod elapsed;
+mod patch_details;
 mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;

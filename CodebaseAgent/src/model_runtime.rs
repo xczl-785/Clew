@@ -1677,7 +1677,8 @@ impl SessionFactory {
         let permissions = self.session_permissions(store.path())?;
         let tools = tools
             .with_permissions(permissions.clone())
-            .map_err(|_| "repository permissions unavailable".to_owned())?;
+            .map_err(|_| "repository permissions unavailable".to_owned())?
+            .with_file_editing();
         #[cfg(windows)]
         let tools = tools
             .with_command_execution(

@@ -8,7 +8,7 @@
 2. 模型—工具循环的状态、因果关系和结束条件可测试；
 3. CLI、模型供应商、存储和仓库增强能力可以替换，而不重写核心语义。
 
-当前 workspace 包含主 package `codebase-agent`、`crates/responses-protocol` 和 `crates/restricted-execution-mxc`。前者库负责可复用的 Responses 协议流校验，后者库负责 MXC 请求、进程监督与 helper；其余目录表示主 package 内责任边界，不为形式统一继续拆 crate。MXC 源码与锁文件归 CBA 统一维护，不再依赖兄弟工程。应用与 helper 分两次 Cargo 调用构建，只有后者启用 `helper-backend`，避免 feature 统一把 SDK 引入应用依赖图。
+当前workspace包含主package `codebase-agent`、`crates/responses-protocol`、`crates/restricted-execution-mxc`及`crates/coding-patch`，分别承接协议校验、MXC执行后端和固定版本补丁/差异算法。其余目录表示主package内责任边界，不为形式统一继续拆crate。MXC源码与锁文件归CBA统一维护，不再依赖兄弟工程。应用与helper分两次Cargo调用构建，只有后者启用`helper-backend`，避免feature统一把SDK引入应用依赖图。
 
 详细设计按变化领域查阅：[模型接入](model-access.md)、[模型协议](model-protocols.md)、[交互展示](interaction.md)。总览保留系统责任与事实所有者。
 
@@ -42,7 +42,7 @@ M3运行时分别持有驱动关闭令牌和每Turn取消令牌。中断在状�
 
 `src/subagent_context.rs::SubagentOrigin` 定义过滤后的祖先背景快照；Thread store 拥有其持久表示与恢复投影。`ToolCallContext` 在工具实际准入时借用父方当前已提交 History，适配器只复制所需背景，不获得 History 写权。
 
-应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供七个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及只读工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
+应用层`CollaborationOwner`由受管入口跨Turn/模型重建持有，按实际父Thread管理`SubagentSession`。后者组合SessionFactory、目录、父邮箱与子运行时；`SubagentTools`提供七个父协作工具，`ChildTools`只持父/自身邮箱及精确身份，不持整个组的Arc，避免循环所有权和递归工具类型。SessionFactory冻结启动容量，按ModelSnapshot独立装配子模型、压缩器及按宿主权限启用的读取、编辑与命令工具，复验仓库绑定和受控子文件路径。显式模型覆盖复用同一配置与账号目录。关闭先永久禁止准入，再停止和回收子方；同父模型重建复用组，实际切父或退出才shutdown，候选失败保留原组。验证范围见[Subagent能力](../capabilities/subagents.md)。
 
 M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、保存的模型身份和永久关闭sidecar；只读inspect与有副作用的恢复open分开。Thread store仍独占对话事实与崩溃修复，元数据不争写JSONL。`SessionFactory::reopen_subagent`在Thread锁前后验证父关系、仓库、身份及关闭状态，以旧Thread、新Session装配历史；凭据从当前配置取得。`SubagentRuntime::restore_with_inbox`先准入容量再装配空闲驱动，不伪造初始输入。工具恢复适配器负责显式followup及新来源消息；普通消息不隐式恢复。永久close先保存标记再停止驱动，未加载close先取Thread锁；会话shutdown只卸载，不永久关闭身份。
 
@@ -96,6 +96,8 @@ RepositoryBinding 保存可持久化的仓库身份和根内路径边界；Repos
 
 ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。权限不写入 RepositoryBinding 或 History；恢复重新计算、子方继承，命令与仓库访问消费同一会话快照。
 
+`RepositoryEditAccess`是每次编辑Call的受控文件视图，不改变四个读取工具的职责。它复用绑定与有效权限，在实际文本读写、元信息查询及目录创建处检查路径和对象；`permissions::WritePermissions`拥有本Call的readonly存在性物化及写规则判定。补丁语法不进入repository，链接/硬链接及文本边界不分散到各个hunk处理器。当前访问仍有非对抗性TOCTOU假设，不因引入写接口宣称跨进程原子读改写。
+
 ### `src/tools/`
 
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
@@ -123,6 +125,16 @@ Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` c
 短时 Mutex 只保护计数、取消令牌和独占状态，不跨工具执行或 join/await 持有。遗留工作阻止独占准入时返回 ToolExecutionConflict，容量不足返回 ToolExecutionCapacityExceeded。取消是协作式的，同步阻塞 I/O 无法保证立即退出。完整契约见 BEHAVIOR_CONTRACT 的并行调度条款。
 
 递归查找、过滤、分页顺序与单次输出裁剪属于工具层；`src/tools/find_files.rs` 实现文件发现。Harness 通过 `ToolExecutor::specifications` 获取当次模型可见定义，通过 `execute(name, arguments)` 调用并原样记录 ToolResult；不识别具体工具名、分页字段或文件查询语义。工具使用建议保存在 ToolSpec 中，不写进通用循环。替换整套工具时，在组合入口注入新的 ToolExecutor，并保持仓库绑定及安全契约；无需修改 Turn/Step 与 Call/Output 流程。回归证据见 `tests/model_tool_specs.rs` 的替换工具测试。
+
+### Patch复用与Turn差异
+
+`crates/coding-patch`承接固定上游版本的补丁解析、匹配、应用delta和TurnDiffTracker算法，来源、许可证和必要适配由[UPSTREAM](../../crates/coding-patch/UPSTREAM.md)记录。组件仅接受注入的同步`PatchFileSystem`，没有默认宿主文件系统，不拥有CBA权限、工具注册、Agent循环或持久Thread；不依赖本机Codex源码路径或整个Codex执行服务。
+
+`src/tools/editing.rs::EditingTools`由`with_file_editing`显式装配，拥有工具准入、`ControlledFileSystem`适配、结果裁剪及当前作用域的累计投影。输入先完整解析并拒绝未开放操作/越界目标，实际I/O委托`RepositoryEditAccess`；同步文件操作沿既有Worker/Exclusive执行，具体编辑名不进入Agent通用控制流。纯库默认只读不变，应用组合入口选择是否启用。
+
+累计状态以Thread/Session/Turn身份归属，工作持有该作用域的独立引用；新Turn换投影，迟到旧工作不能改写新Turn。Tracker消费实际delta，预算、精度或前像连续性失效时释放精确内容并明确不可用，不停止合法编辑。它不观察所有Shell/外部写入，不成为文件备份或另一份持久事实。Call/Output仍保存本次编辑结果和有界累计快照，恢复不重放补丁或恢复内存执行现场。
+
+`src/tui/patch_details.rs`只将同一结果投影为编辑摘要、单次/累计差异、精度及裁剪说明；未知结果保留通用工具详情。模型通过Output或`get_turn_diff`读取有界结果，界面不调用文件系统来补造差异。稳定行为与容量见[编辑契约](../contracts/EDITING_CONTRACT.md)，回归定位见[编辑能力](../capabilities/coding-edits.md)。
 
 ### `src/model/`
 

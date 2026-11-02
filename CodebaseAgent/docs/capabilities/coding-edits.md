@@ -1,0 +1,49 @@
+# 受控文件编辑与Turn差异
+
+应用会话在宿主有效权限内提供`apply_patch`和`get_turn_diff`。当前实现入口及回归位置见本文；实施进度、真实任务体验和是否关闭008只看[STATUS](../STATUS.md)，本文不替代用户验收。稳定语义见[编辑契约](../contracts/EDITING_CONTRACT.md)。
+
+## 入口与使用
+
+应用组合入口和SessionFactory显式调用`ToolRegistry::with_file_editing`。纯库`ToolRegistry::new`默认仍为只读工具；库调用者须安装同仓库的宿主权限并显式启用编辑。启用工具不增加权限。
+
+`apply_patch`参数为一个`patch`字符串，例如：
+
+```json
+{"patch":"*** Begin Patch\n*** Add File: src/example.rs\n+pub fn example() {}\n*** End Patch"}
+```
+
+支持Add、Update及单Call多文件。完整请求包含Delete或Move、路径越界或目标权限不满足时，在任何文件应用前拒绝。Add沿引擎语义也可写已有目标；文件操作经CBA访问层控制，不直接使用上游无约束本地文件系统。
+
+`get_turn_diff`参数为`{}`。编辑结果包含单次实际差异及本Turn累计快照；查询工具可再次读取当前净差异。工具活动与展开详情展示实际路径、差异、精度、裁剪和错误，简繁英使用同一结果语义。空净差异不等同累计不可用，恢复后沿历史结果展示。
+
+工具输出限32 KiB；输入patch和单文件限1 MiB。引擎单Call源文本读取累计超过8 MiB时停止后续操作，保留实际前缀结果；Turn累计观察预算16 MiB，超预算只停用精确累计，不停用编辑。细节及失败边界以契约为准。
+
+## 实现责任与限制
+
+| 入口 | 责任 |
+| --- | --- |
+| [tools/editing.rs](../../src/tools/editing.rs) | 工具声明、完整请求准入、受控文件系统适配、结果及Turn作用域 |
+| [repository/edit.rs](../../src/repository/edit.rs) | 相对路径、权限、对象类型和有界文本I/O；拒绝reparse/硬链接写入 |
+| [permissions.rs](../../src/permissions.rs) | 公共规则与每Call的写权限物化快照 |
+| [coding-patch](../../crates/coding-patch/UPSTREAM.md) | 固定版本复用的解析、匹配、应用delta及累计算法；来源、许可证和适配范围 |
+| [TUI差异详情](../../src/tui/patch_details.rs) | 只读展示原工具结果，不生成执行事实 |
+
+沿现有Worker/Exclusive、Call/Output和恢复链路接入。多文件应用可部分失败；取消不回滚，缺失结果不重放。互斥范围只覆盖共享同一执行域的工作，不是外部编辑器或所有进程的锁。
+
+Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽或前像连续性断裂会使它不可用。Shell、格式化器及外部修改不自动纳入，不提供完整工作区变更归属。删除/移动、整体审阅、长命令和多Agent编码集成的剩余范围由STATUS的Deferred管理，不作为本文已交付能力。
+
+## 回归定位与影响面
+
+以下列出源码中的确定性证据入口，不表示每次阅读本文都重新运行测试；实际执行、安装与体验记录由STATUS及交付记录维护。
+
+| 变更主题 | 相关检查 |
+| --- | --- |
+| 工具注册、宿主显式启用及权限 | [coding_tools.rs](../../tests/coding_tools.rs)：`defaults_remain_readonly_and_editing_requires_explicit_host_opt_in`、`readonly_target_rejects_all_files_before_any_write_and_cancelled_job_does_not_start` |
+| 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`unsupported_operation_and_outside_target_reject_the_whole_patch_before_writing`、`later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes` |
+| Turn作用域、持久事实和未知恢复 | 同文件：`actual_agent_outputs_and_durable_history_keep_diff_scoped_to_the_current_turn`、`interrupted_patch_call_is_unknown_and_never_replayed_on_recovery` |
+| 真实I/O失败、外部变化及Call读取预算 | 同文件：`real_write_failure_preserves_previous_file_and_invalidates_cumulative_diff`、`intervening_external_content_invalidates_turn_diff_without_failing_the_next_patch`、`repeated_large_file_updates_stop_at_the_call_read_budget_with_actual_prefix_results` |
+| 路径、readonly、链接、硬链接及原文字节 | [repository/edit.rs](../../src/repository/edit.rs)中的`tests`：只读默认、更具体write、缺失readonly每Call物化、硬链接、Windows junction、UTF-8/BOM/CRLF及文件上限 |
+| 上游格式、匹配、delta和累计逻辑 | [组件测试](../../crates/coding-patch/src/tests.rs)及其parser/seek_sequence等模块内测试：多文件前缀、失败精度、外部前像连续性和不同环境身份 |
+| 差异摘要、精度不足和语言投影 | [patch_details.rs](../../src/tui/patch_details.rs)中的`tests`及[activity.rs](../../src/tui/activity.rs)的编辑活动检查 |
+
+修改新工具结果字段时需同时核对模型输出、TUI实时/恢复投影和裁剪；修改访问层或权限时需核对原四个只读工具及命令权限保持原职责。修改复用组件时保留来源说明与上游行为回归，不把整个Codex运行时带入CBA。

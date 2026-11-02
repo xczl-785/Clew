@@ -73,3 +73,23 @@ tool-find-files = 查找文件
 
 tool-repository-info = 仓库信息
 
+tool-apply-patch = 应用补丁
+
+tool-get-turn-diff = 查看本轮差异
+
+patch-current-diff = 本次修改
+
+patch-turn-diff = 本轮累计差异
+
+patch-diff-unavailable = 累计差异不可用：存在未确认的修改。
+
+patch-current-diff-inexact = 本次修改可能不完整，以下仅显示已确认的差异。
+
+patch-diff-empty = 没有净文本差异。
+
+patch-diff-truncated = 显示内容已截断；不代表修改未完成。
+
+patch-error = 错误 { $code }：{ $reason }
+
+patch-scope-note = 差异仅覆盖 apply_patch，不包含命令或外部修改。
+

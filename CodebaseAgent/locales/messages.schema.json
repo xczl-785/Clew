@@ -355,6 +355,56 @@
     "context": "Conversation activity; preserve lifecycle meaning and source content",
     "max_columns": null
   },
+  "tool-apply-patch": {
+    "args": {},
+    "context": "Patch tool activity summary; wraps with the target paths",
+    "max_columns": 14
+  },
+  "tool-get-turn-diff": {
+    "args": {},
+    "context": "Read the current turn patch-only net diff; tool activity summary",
+    "max_columns": 18
+  },
+  "patch-current-diff": {
+    "args": {},
+    "context": "Heading above the actual changes returned by one apply_patch call; details wrap",
+    "max_columns": null
+  },
+  "patch-turn-diff": {
+    "args": {},
+    "context": "Heading above the current turn net patch diff; details wrap",
+    "max_columns": null
+  },
+  "patch-diff-unavailable": {
+    "args": {},
+    "context": "Current turn patch diff is invalidated because changes are unconfirmed; not a no-change claim",
+    "max_columns": null
+  },
+  "patch-current-diff-inexact": {
+    "args": {},
+    "context": "A failed or interrupted edit may have additional unconfirmed changes beyond the displayed delta",
+    "max_columns": null
+  },
+  "patch-diff-empty": {
+    "args": {},
+    "context": "Exact patch delta has no net text differences; does not describe command side effects",
+    "max_columns": null
+  },
+  "patch-diff-truncated": {
+    "args": {},
+    "context": "Returned patch detail text was truncated; not a claim that execution stopped",
+    "max_columns": null
+  },
+  "patch-error": {
+    "args": { "code": "text", "reason": "text" },
+    "context": "Patch result error, shown alongside any changes already made; details wrap",
+    "max_columns": null
+  },
+  "patch-scope-note": {
+    "args": {},
+    "context": "Patch diff scope; excludes commands and external edits, details wrap",
+    "max_columns": null
+  },
   "tool-repository-info": {
     "args": {},
     "context": "Conversation activity; preserve lifecycle meaning and source content",

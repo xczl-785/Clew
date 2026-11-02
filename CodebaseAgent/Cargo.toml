@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = ["crates/responses-protocol", "crates/restricted-execution-mxc"]
+members = ["crates/responses-protocol", "crates/restricted-execution-mxc", "crates/coding-patch"]
 default-members = ["."]
 resolver = "3"
 
@@ -16,6 +16,7 @@ crossterm = { git = "https://github.com/eitsupi/crossterm", rev = "94ed7154e35d2
 
 [dependencies]
 base64 = "0.22"
+coding-patch = { path = "crates/coding-patch" }
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 futures = "0.3"

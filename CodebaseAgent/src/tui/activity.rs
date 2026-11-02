@@ -511,7 +511,7 @@ impl ActivityGroup {
                     if tool.expanded
                         && let Some(detail) = detail
                     {
-                        let content = locale.format(&messages::tool_details(
+                        let raw_content = locale.format(&messages::tool_details(
                             detail
                                 .arguments
                                 .clone()
@@ -521,6 +521,9 @@ impl ActivityGroup {
                                 .clone()
                                 .unwrap_or_else(|| locale.format(&messages::tool_no_result())),
                         ));
+                        let content = super::patch_details::formatted(detail, locale)
+                            .map(|formatted| format!("{formatted}\n\n{raw_content}"))
+                            .unwrap_or(raw_content);
                         lines.extend(indented_rows(
                             entry,
                             part,
@@ -560,6 +563,9 @@ impl ActivityGroup {
     }
 }
 fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<String>) {
+    if let Some(summary) = super::patch_details::summary(detail, locale) {
+        return summary;
+    }
     let name = match detail.tool_name.as_str() {
         "read_file" => locale.format(&messages::tool_read_file()),
         "search_text" => locale.format(&messages::tool_search_text()),
@@ -905,6 +911,98 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn patch_fixture(
+        output: serde_json::Value,
+    ) -> (ActivityGroup, BTreeMap<(String, u64), ToolDetail>) {
+        let mut group = ActivityGroup::new("patch-session".into(), Some(4));
+        let tool = group.add_tool(1);
+        tool.status = ToolStatus::Failure;
+        tool.expanded = true;
+        let tools = BTreeMap::from([(
+            ("patch-session".into(), 1),
+            ToolDetail {
+                tool_name: "apply_patch".into(),
+                arguments: Some(serde_json::json!({"patch": "*** Begin Patch\n*** Update File: 中文/main.rs\n@@\n-old\n+new\n*** End Patch"}).to_string()),
+                output: Some(output.to_string()),
+                is_error: true,
+            },
+        )]);
+        (group, tools)
+    }
+
+    fn copy_detail(lines: &[ConversationLine]) -> String {
+        let mut copied = String::new();
+        for line in lines
+            .iter()
+            .filter(|line| line.position.field == 1 && line.copy.present)
+        {
+            if !copied.is_empty() && !line.copy.joined {
+                copied.push('\n');
+            }
+            copied.push_str(&line.copy.text);
+        }
+        copied
+    }
+
+    #[test]
+    fn patch_activity_summary_uses_actual_paths_and_pending_patch_targets() {
+        let (_, tools) = patch_fixture(serde_json::json!({
+            "operation": "apply_patch", "paths": ["中文/实际.rs", "tests/check.rs"]
+        }));
+        for (language, label) in [
+            ("zh-Hans", "应用补丁"),
+            ("zh-Hant", "套用修補"),
+            ("en", "Apply patch"),
+        ] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let detail = tools.values().next().unwrap();
+            let (name, paths) = describe(detail, &locale);
+            assert_eq!(name, label);
+            assert_eq!(paths.as_deref(), Some("中文/实际.rs, tests/check.rs"));
+            let pending = ToolDetail {
+                output: None,
+                ..detail.clone()
+            };
+            assert_eq!(
+                describe(&pending, &locale).1.as_deref(),
+                Some("中文/main.rs")
+            );
+        }
+    }
+
+    #[test]
+    fn patch_activity_details_preserve_partial_diff_and_localized_scope_at_narrow_widths() {
+        let diff = "--- a/中文/main.rs\n+++ b/中文/main.rs\n@@ -1 +1 @@\n-old\n+new\n";
+        let output = serde_json::json!({
+            "operation": "apply_patch", "status": "failed", "paths": ["中文/main.rs"],
+            "exact": true, "diff": diff, "turn_diff": null, "turn_diff_exact": false,
+            "truncated": true, "error": {"code": "Io", "message": "second file write failed"},
+            "scope": {"session_id": "patch-session", "turn_id": 4}
+        });
+        let (group, tools) = patch_fixture(output.clone());
+        for (language, current, unavailable) in [
+            ("zh-Hans", "本次修改", "累计差异不可用"),
+            ("zh-Hant", "本次變更", "累計差異無法使用"),
+            ("en", "This edit", "Turn diff unavailable"),
+        ] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let wide = group.lines_localized(0, 240, &tools, None, false, &locale);
+            let expected = copy_detail(&wide);
+            assert!(expected.contains(current), "{expected}");
+            assert!(expected.contains(unavailable), "{expected}");
+            assert!(expected.contains(diff), "{expected}");
+            assert!(expected.contains("second file write failed"));
+            assert!(
+                expected.contains(&output.to_string()),
+                "raw result remains inspectable"
+            );
+            for width in [1, 4, 12, 36] {
+                let lines = group.lines_localized(0, width, &tools, None, false, &locale);
+                assert_eq!(copy_detail(&lines), expected, "{language}, width {width}");
+            }
+        }
+    }
 
     #[test]
     fn copy_tool_wrap_omits_disclosure_status_and_continuation_padding() {

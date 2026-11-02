@@ -41,6 +41,9 @@ $mxcVersion = '0.1.0'
 $mxcParent = Join-Path $binDir 'mxc'
 $mxcDestination = Join-Path $mxcParent $mxcVersion
 $mxcNotices = @('LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md', 'licenses', 'docs/SOURCES.md')
+$patchRoot = Join-Path $sourceRoot 'crates/coding-patch'
+$patchNotices = @('LICENSE', 'NOTICE', 'UPSTREAM.md')
+$patchNoticeDestination = Join-Path $binDir 'licenses/coding-patch'
 
 function Remove-InstallerDirectory([string]$Path) {
     # Only delete this installer's generated staging/backup directories.
@@ -65,7 +68,7 @@ try {
     $artifact = Join-Path $targetDir "$nativeTarget/$profile/codebase-agent.exe"
     $mxcTargetDir = Join-Path $targetDir 'mxc'
     $mxcArtifact = Join-Path $mxcTargetDir "$nativeTarget/$profile/mxc-helper.exe"
-    foreach ($required in @($mxcManifest) + @($mxcNotices | ForEach-Object { Join-Path $mxcRoot $_ })) {
+    foreach ($required in @($mxcManifest) + @($mxcNotices | ForEach-Object { Join-Path $mxcRoot $_ }) + @($patchNotices | ForEach-Object { Join-Path $patchRoot $_ })) {
         if (-not (Test-Path -LiteralPath $required)) {
             throw (Text 'artifact' @{ profile = $profile; path = $required; skip = '-SkipBuild' })
         }
@@ -94,6 +97,11 @@ try {
     $mxcBackedUp = $false
     $installed = $false
     try {
+        # Install the application's bundled patch attribution before replacing its binary.
+        [IO.Directory]::CreateDirectory($patchNoticeDestination) | Out-Null
+        foreach ($notice in $patchNotices) {
+            [IO.File]::Copy((Join-Path $patchRoot $notice), (Join-Path $patchNoticeDestination $notice), $true)
+        }
         [IO.File]::Copy($artifact, $staged, $false)
         [IO.Directory]::CreateDirectory($mxcStaged) | Out-Null
         [IO.File]::Copy($mxcArtifact, (Join-Path $mxcStaged 'mxc-helper.exe'), $false)

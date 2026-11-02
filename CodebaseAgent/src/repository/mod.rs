@@ -2,6 +2,9 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
+mod edit;
+pub use edit::RepositoryEditAccess;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryError {
     RootNotFound,
