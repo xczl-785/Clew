@@ -6,26 +6,22 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0008 M4 real coding feedback received; final diff experience and understanding pending` |
-| Active | 已交付现成apply_patch复用、Add/Update多文件、受控写入、单次/Turn差异和界面；1083项整体回归、33项组件测试及原生Patch→命令检查链路通过，日常开发版本已安装。见[技术交付与验证边界](archive/2026-11-02-coding-integration-delivery.md) |
-| Recommended action | 三项反馈的定向核对已完成，见[实测结果](archive/2026-11-02-coding-experience-feedback.md#三项反馈的定向验证)。按[最小补验](guides/coding-edits-testing.md#2026-11-02试用后的最小补验)完成同Turn连续编辑与新Turn清空两条短体验，观察实际终端详情并集中复核机制理解；不扩展页面浏览器建设 |
-| Open decision | 用户已提供真实编码反馈，见[反馈及验收边界](archive/2026-11-02-coding-experience-feedback.md)。累计差异人工体验与学习者理解待确认，008尚未关闭；搜索目录参数说明已补清，发布状态见该记录。关闭008时仍须主动拉回四项Deferred讨论 |
+| State | `0008 closed by user; deferred scope discussion next` |
+| Active | 无新增实现切片。用户已确认008体验结果与关键机制理解并明确要求收口，见[收口记录](archive/2026-11-02-coding-practice-closure.md)；当前能力归[编辑能力](capabilities/coding-edits.md) |
+| Recommended action | 用户要求今天快速收尾，四项Deferred留到明天讨论剩余范围和优先级：编辑操作完整度、整体差异审阅、长命令与交互执行、多Agent编码集成；讨论不自动启动实现 |
+| Open decision | 等待用户选择后续专题；不将008收口扩展为完整Codex能力验收。SIWC服务端根因与旧未知事件专题仍未关闭，诊断保留，按后续复现证据处理 |
 
 ## Active
 
-运行时栈故障已修复并完成技术验证：入口分发Future从33776降至2632字节，OS入口与异步应用入口分离；Windows EXE预留8 MiB，异步入口与Tokio线程预算16 MiB。145项相关回归通过；已安装debug版本在原启动目录、既有代理环境和原生ConPTY中完成GPT/SIWC及DeepSeek/SDK各一次真实普通对话，均无重试、正常退出和清理终端。用户允许最多4次模型请求，两次普通对话及各一次自动标题均在范围内。实现、测量和覆盖限制见[修复记录](archive/2026-11-02-runtime-stack-fix.md)，原始诊断保留在[修复前交接](runtime-stack-handoff.md)。用户原Windows Terminal人工体验另行确认；008保留原有未验收项，本次未推进或收口。
-
-M1–M3技术实现和验证已交付，M2后轻量复核发现的执行期容量与外部前像连续性问题均已修正。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，入口与回归影响面见[编辑能力](capabilities/coding-edits.md)，阶段组织归[008计划](coding-integration-plan.md)。
-
-公共写权限物化与RepositoryEditAccess已补齐，四个读取工具仍保持原职责。子方已有可写run_command，单Agent验收不等于子方只读；Exclusive仅约束共享同一Runtime的执行域。宿主编辑拒绝链接/多硬链接写入，仍不承诺对抗性TOCTOU、事务或全仓变化审计。
-
-M4已收到真实编码任务反馈：apply_patch新增/更新和多文件、回读、Node检查、24项测试及独立审查修正均有用户转交的执行报告。报告未覆盖get_turn_diff，浏览器与HTTP访问也没有完成闭环；不把替身测试等同浏览器验收。反馈详情及剩余小范围验收见[记录](archive/2026-11-02-coding-experience-feedback.md)。技术交付记录保留环境失败与严格Clippy既有警告的限制，008仍保持活动状态。
+当前无待推进的008实现或验收切片；已结束阶段的技术、体验、理解与保留限制统一见[收口记录](archive/2026-11-02-coding-practice-closure.md)。下方Deferred保留带条件候选及现场排障入口，不因本次收口自动开工。
 
 ## Deferred
 
 ### 008结束后的四项差距复议（Deferred）
 
 2026-11-02用户明确要求将[Codex能力对照](coding-codex-comparison.md)归纳的四项差距登记为Deferred，并在008结束后重新拉回讨论。**启动条件已约定为008闭环结束：收口时主Agent应主动列出这四项及实际剩余差距，与用户讨论范围和优先级，不等待用户再次记起；讨论不等于自动授权实现。**
+
+008已由用户确认关闭，本次收口将四项全部重新列出供讨论；尚未选择下一专题，以下剩余功能均未自动启动。
 
 | 项目 | 008结束后讨论的剩余内容 | 已纳入008、不得重复延期的部分 |
 | --- | --- | --- |
@@ -185,6 +181,10 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |
 
 ## Closed
+
+### 2026-11-02 编码能力（0008）
+
+用户确认累计范围、文件保留与验证事实边界的理解一致，并明确要求收口。现成apply_patch复用、Add/Update单次多文件、受控写入、单次/Turn净差异及既有命令检查闭环完成；真实编码与跨Turn体验通过。完整证据、提交链及未覆盖范围见[收口记录](archive/2026-11-02-coding-practice-closure.md)。第三次补丁后无独立查询、真实终端截断未触发等限制保留，不重做已成功编辑，不扩大为浏览器、多Agent集成或SIWC根因验收。
 
 ### 2026-11-02 权限与受限执行（0009）
 
