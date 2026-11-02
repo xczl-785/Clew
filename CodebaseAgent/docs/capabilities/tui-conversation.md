@@ -2,6 +2,8 @@
 
 ## Quick Read
 
+长粘贴（至少3个逻辑行或超过150个Unicode字符）默认折叠为行数/字符数标签；单击或光标定位后Alt+Enter展开编辑，拖选/删除按块，复制与提交还原全文。展开不自动折回；见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)。
+
 终端粘贴支持 Windows VT 整段 Paste、实际 Ctrl+V 快捷键的异步剪贴板读取，以及 Codex PasteBurst 按键流回退；多行内容留在草稿，普通提交仍由后续 Enter 触发。识别边界见[输入契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，真实 ConPTY 与应用回归证据见[交付记录](../archive/2026-10-29-paste-burst.md)。
 
 - **id**: `tui-conversation`

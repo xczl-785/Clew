@@ -12,12 +12,20 @@ pub(super) struct InputEditor {
     pub(super) viewport_row: usize,
     pub(super) selection: Option<Selection>,
     skill_mentions: Vec<SkillMention>,
+    pastes: Vec<PasteBlock>,
 }
 
 #[derive(Clone)]
 struct SkillMention {
     range: Range<usize>,
     selection: SkillSelection,
+}
+
+#[derive(Clone)]
+struct PasteBlock {
+    range: Range<usize>,
+    label: String,
+    body: String,
 }
 
 impl From<String> for InputEditor {
@@ -36,8 +44,104 @@ pub(super) struct InputRow {
 }
 
 impl InputEditor {
+    pub(super) fn insert_paste(&mut self, text: &str, label: impl FnOnce(usize, usize) -> String) {
+        let body = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .chars()
+            .filter(|ch| *ch == '\n' || *ch == '\t' || !ch.is_control())
+            .collect::<String>();
+        let lines = body.split('\n').count();
+        let chars = body.chars().count();
+        if lines < 3 && chars <= 150 {
+            self.insert_clean(&body);
+            return;
+        }
+        self.delete_selection();
+        self.cursor_byte = self.snap_atomic_boundary(self.cursor_byte);
+        let start = self.cursor_byte;
+        let label = label(lines, chars);
+        self.insert_clean(&label);
+        self.pastes.push(PasteBlock {
+            range: start..start + label.len(),
+            label,
+            body,
+        });
+        self.pastes.sort_by_key(|paste| paste.range.start);
+    }
+
+    pub(super) fn expanded_text(&self) -> String {
+        self.expanded_range(0..self.text.len())
+    }
+
+    pub(super) fn expanded_range(&self, range: Range<usize>) -> String {
+        let range = self.expand_atomic_range(range);
+        let mut result = String::new();
+        let mut offset = range.start;
+        for paste in self.pastes.iter().filter(|paste| {
+            self.valid_paste(paste)
+                && range.start <= paste.range.start
+                && paste.range.end <= range.end
+        }) {
+            result.push_str(&self.text[offset..paste.range.start]);
+            result.push_str(&paste.body);
+            offset = paste.range.end;
+        }
+        result.push_str(&self.text[offset..range.end]);
+        result
+    }
+
+    pub(super) fn paste_ranges(&self) -> Vec<Range<usize>> {
+        self.pastes
+            .iter()
+            .filter(|paste| self.valid_paste(paste))
+            .map(|paste| paste.range.clone())
+            .collect()
+    }
+
+    pub(super) fn has_pastes(&self) -> bool {
+        self.pastes.iter().any(|paste| self.valid_paste(paste))
+    }
+
+    pub(super) fn expand_paste_at(&mut self, byte: usize) -> bool {
+        let Some(paste) = self
+            .pastes
+            .iter()
+            .find(|paste| self.valid_paste(paste) && paste.range.contains(&byte))
+            .cloned()
+        else {
+            return false;
+        };
+        self.replace(paste.range.clone(), &paste.body);
+        self.cursor_byte = paste.range.start + paste.body.len();
+        self.clear_selection();
+        self.preferred_column = None;
+        self.normalize_cursor();
+        true
+    }
+
+    pub(super) fn expand_paste_at_cursor(&mut self) -> bool {
+        let byte = self
+            .paste_ranges()
+            .iter()
+            .find(|range| range.end == self.cursor_byte)
+            .map_or(self.cursor_byte, |range| range.start);
+        self.expand_paste_at(byte)
+    }
+
+    fn valid_paste(&self, paste: &PasteBlock) -> bool {
+        self.text.get(paste.range.clone()) == Some(paste.label.as_str())
+    }
+
+    fn atomic_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = self.mention_ranges();
+        ranges.extend(self.paste_ranges());
+        ranges.sort_by_key(|range| range.start);
+        ranges
+    }
+
     pub(super) fn insert_skill(&mut self, range: Range<usize>, selection: SkillSelection) {
-        let range = self.expand_skill_range(range);
+        let range = self.expand_atomic_range(range);
         let token = format!("${}", selection.name);
         let start = range.start;
         self.replace(range, &token);
@@ -123,6 +227,8 @@ impl InputEditor {
         }
         self.replace(0..0, &recovered.text);
         self.skill_mentions.extend(recovered.skill_mentions);
+        self.pastes.extend(recovered.pastes);
+        self.pastes.sort_by_key(|paste| paste.range.start);
         self.skill_mentions
             .sort_by_key(|mention| mention.range.start);
         self.cursor_byte = self.text.len();
@@ -151,8 +257,8 @@ impl InputEditor {
             .is_some_and(|text| text.strip_prefix('$') == Some(mention.selection.name.as_str()))
     }
 
-    fn snap_skill_boundary(&self, byte: usize) -> usize {
-        self.mention_ranges()
+    fn snap_atomic_boundary(&self, byte: usize) -> usize {
+        self.atomic_ranges()
             .into_iter()
             .find(|range| range.start < byte && byte < range.end)
             .map_or(byte, |range| {
@@ -164,13 +270,13 @@ impl InputEditor {
             })
     }
 
-    fn expand_skill_range(&self, range: Range<usize>) -> Range<usize> {
+    fn expand_atomic_range(&self, range: Range<usize>) -> Range<usize> {
         if range.is_empty() {
-            let byte = self.snap_skill_boundary(self.boundary(range.start));
+            let byte = self.snap_atomic_boundary(self.boundary(range.start));
             return byte..byte;
         }
         let mut expanded = self.boundary(range.start)..self.boundary(range.end);
-        for mention in self.mention_ranges() {
+        for mention in self.atomic_ranges() {
             if mention.start < expanded.end && expanded.start < mention.end {
                 expanded.start = expanded.start.min(mention.start);
                 expanded.end = expanded.end.max(mention.end);
@@ -196,6 +302,22 @@ impl InputEditor {
             }
             false
         });
+        let valid_pastes = self.paste_ranges();
+        self.pastes.retain_mut(|paste| {
+            if !valid_pastes.contains(&paste.range) {
+                return false;
+            }
+            if paste.range.end <= range.start {
+                return true;
+            }
+            if paste.range.start >= range.end {
+                let shift = text.len() as isize - range.len() as isize;
+                paste.range.start = paste.range.start.checked_add_signed(shift).unwrap();
+                paste.range.end = paste.range.end.checked_add_signed(shift).unwrap();
+                return true;
+            }
+            false
+        });
         self.text.replace_range(range, text);
     }
 
@@ -209,9 +331,13 @@ impl InputEditor {
             }
             output
         });
+        self.insert_clean(&clean);
+    }
+
+    fn insert_clean(&mut self, clean: &str) {
         self.delete_selection();
-        self.cursor_byte = self.snap_skill_boundary(self.cursor_byte);
-        self.replace(self.cursor_byte..self.cursor_byte, &clean);
+        self.cursor_byte = self.snap_atomic_boundary(self.cursor_byte);
+        self.replace(self.cursor_byte..self.cursor_byte, clean);
         self.cursor_byte += clean.len();
         self.normalize_cursor();
         self.preferred_column = None;
@@ -221,7 +347,10 @@ impl InputEditor {
         let range = start..self.cursor_byte;
         if start > self.cursor_byte
             || !self.text.is_char_boundary(start)
-            || self.is_skill_range(&range)
+            || self
+                .atomic_ranges()
+                .iter()
+                .any(|atom| atom.start < range.end && range.start < atom.end)
         {
             return false;
         }
@@ -238,7 +367,7 @@ impl InputEditor {
 
     pub(super) fn previous(&self) -> usize {
         if let Some(range) = self
-            .mention_ranges()
+            .atomic_ranges()
             .into_iter()
             .find(|range| range.start < self.cursor_byte && self.cursor_byte <= range.end)
         {
@@ -251,7 +380,7 @@ impl InputEditor {
             .take_while(|byte| *byte < self.cursor_byte)
             .last()
             .unwrap_or(0);
-        self.mention_ranges()
+        self.atomic_ranges()
             .into_iter()
             .find(|range| range.start < byte && byte < range.end)
             .map_or(byte, |range| range.start)
@@ -259,7 +388,7 @@ impl InputEditor {
 
     pub(super) fn next(&self) -> usize {
         if let Some(range) = self
-            .mention_ranges()
+            .atomic_ranges()
             .into_iter()
             .find(|range| range.start <= self.cursor_byte && self.cursor_byte < range.end)
         {
@@ -271,7 +400,7 @@ impl InputEditor {
             .map(|(byte, _)| byte)
             .find(|byte| *byte > self.cursor_byte)
             .unwrap_or(self.text.len());
-        self.mention_ranges()
+        self.atomic_ranges()
             .into_iter()
             .find(|range| range.start < byte && byte < range.end)
             .map_or(byte, |range| range.end)
@@ -288,7 +417,7 @@ impl InputEditor {
                 columns = 0;
                 continue;
             }
-            let size = ch.width();
+            let size = if ch == "\t" { 4 } else { ch.width() };
             if columns > 0 && columns + size > width {
                 rows.push(InputRow { start, end: byte });
                 start = byte;
@@ -314,7 +443,12 @@ impl InputEditor {
             .iter()
             .rposition(|row| row.start <= self.cursor_byte)
             .unwrap_or(0);
-        (row, self.text[rows[row].start..self.cursor_byte].width())
+        (
+            row,
+            self.text[rows[row].start..self.cursor_byte]
+                .replace('\t', "    ")
+                .width(),
+        )
     }
 
     pub(super) fn edit_key(&mut self, key: KeyCode, width: usize) {
@@ -381,12 +515,12 @@ impl InputEditor {
                     .unwrap_or(self.text.len() - self.cursor_byte)
             }
             KeyCode::Backspace => {
-                let range = self.expand_skill_range(self.previous()..self.cursor_byte);
+                let range = self.expand_atomic_range(self.previous()..self.cursor_byte);
                 self.cursor_byte = range.start;
                 self.replace(range, "");
             }
             KeyCode::Delete => {
-                let range = self.expand_skill_range(self.cursor_byte..self.next());
+                let range = self.expand_atomic_range(self.cursor_byte..self.next());
                 self.cursor_byte = range.start;
                 self.replace(range, "");
             }
@@ -414,7 +548,7 @@ impl InputEditor {
     // Editing can join formerly separate graphemes across the edit boundary.
     fn normalize_cursor(&mut self) {
         if self
-            .mention_ranges()
+            .atomic_ranges()
             .iter()
             .any(|range| range.start == self.cursor_byte || range.end == self.cursor_byte)
         {
@@ -426,13 +560,13 @@ impl InputEditor {
             .map(|(byte, _)| byte)
             .find(|byte| *byte >= self.cursor_byte)
             .unwrap_or(self.text.len());
-        self.cursor_byte = self.snap_skill_boundary(self.cursor_byte);
+        self.cursor_byte = self.snap_atomic_boundary(self.cursor_byte);
     }
 
     fn boundary(&self, byte: usize) -> usize {
         let byte = byte.min(self.text.len());
         if self
-            .mention_ranges()
+            .atomic_ranges()
             .iter()
             .any(|range| range.start == byte || range.end == byte)
         {
@@ -459,7 +593,7 @@ impl InputEditor {
     #[cfg(test)]
     pub(super) fn selected_text(&self) -> Option<String> {
         self.selection_range()
-            .map(|range| self.text[range].to_owned())
+            .map(|range| self.expanded_range(range))
     }
 
     pub(super) fn clear_selection(&mut self) {
@@ -478,13 +612,13 @@ impl InputEditor {
     fn unit_range(&self, byte: usize, unit: SelectionUnit) -> Range<usize> {
         if matches!(unit, SelectionUnit::Word)
             && let Some(range) = self
-                .mention_ranges()
+                .atomic_ranges()
                 .into_iter()
                 .find(|range| range.contains(&byte))
         {
             return range;
         }
-        self.expand_skill_range(match unit {
+        self.expand_atomic_range(match unit {
             SelectionUnit::Grapheme => byte..byte,
             SelectionUnit::Word => self
                 .text
@@ -504,7 +638,7 @@ impl InputEditor {
 
     pub(super) fn begin_selection(&mut self, byte: usize, clicks: u8) {
         let byte = if clicks == 1 {
-            self.snap_skill_boundary(self.boundary(byte))
+            self.snap_atomic_boundary(self.boundary(byte))
         } else {
             self.boundary(byte)
         };
@@ -524,7 +658,7 @@ impl InputEditor {
     }
 
     pub(super) fn extend_selection(&mut self, byte: usize) {
-        let byte = self.snap_skill_boundary(self.boundary(byte));
+        let byte = self.snap_atomic_boundary(self.boundary(byte));
         let Some(selection) = self.selection.as_ref() else {
             return;
         };
@@ -548,7 +682,7 @@ impl InputEditor {
         let range = self.selection_range();
         self.clear_selection();
         if let Some(range) = range {
-            let range = self.expand_skill_range(range);
+            let range = self.expand_atomic_range(range);
             self.cursor_byte = range.start;
             self.replace(range, "");
             true
@@ -558,22 +692,140 @@ impl InputEditor {
     }
 
     pub(super) fn hit_test(&self, width: usize, visual_row: usize, column: usize) -> usize {
+        self.snap_atomic_boundary(self.hit_test_raw(width, visual_row, column))
+    }
+
+    pub(super) fn hit_test_raw(&self, width: usize, visual_row: usize, column: usize) -> usize {
         let rows = self.rows(width);
         let row = &rows[visual_row.min(rows.len() - 1)];
         let mut columns = 0;
         for (offset, grapheme) in self.text[row.start..row.end].grapheme_indices(true) {
-            let end_column = columns + grapheme.width();
+            let end_column = columns
+                + if grapheme == "\t" {
+                    4
+                } else {
+                    grapheme.width()
+                };
             if column < end_column {
-                return self.snap_skill_boundary(row.start + offset);
+                return row.start + offset;
             }
             columns = end_column;
         }
-        self.snap_skill_boundary(row.end)
+        row.end
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paste_label(lines: usize, chars: usize) -> String {
+        format!("[粘贴 {lines} 行 · {chars} 字符]")
+    }
+
+    #[test]
+    fn paste_fold_threshold_uses_logical_lines_and_unicode_characters() {
+        for (text, folded) in [
+            ("中".repeat(150), false),
+            ("中".repeat(151), true),
+            ("a\nb".into(), false),
+            ("a\nb\n".into(), true),
+        ] {
+            let mut editor = InputEditor::default();
+            editor.insert_paste(&text, paste_label);
+            assert_eq!(editor.expanded_text(), text);
+            assert_eq!(editor.text != text, folded);
+        }
+    }
+
+    #[test]
+    fn folded_pastes_move_select_copy_and_delete_atomically() {
+        let mut editor = InputEditor::from("前".to_owned());
+        let body = "一\n\t二\n三";
+        editor.insert_paste(body, paste_label);
+        let range = editor.paste_ranges()[0].clone();
+        editor.insert("后");
+        editor.cursor_byte = range.end;
+        editor.edit_key(KeyCode::Left, 80);
+        assert_eq!(editor.cursor_byte, range.start);
+        editor.edit_key(KeyCode::Right, 80);
+        assert_eq!(editor.cursor_byte, range.end);
+        editor.begin_selection(range.start + 1, 2);
+        assert_eq!(editor.selection_range(), Some(range.clone()));
+        assert_eq!(editor.selected_text().as_deref(), Some(body));
+        assert_eq!(editor.expanded_range(range.clone()), body);
+        assert!(!editor.retract_paste_burst(0));
+        editor.edit_key(KeyCode::Delete, 80);
+        assert_eq!(editor.text, "前后");
+        assert!(!editor.has_pastes());
+    }
+
+    #[test]
+    fn same_paste_twice_expands_independently_and_preserves_tabs() {
+        let mut editor = InputEditor::default();
+        let body = "\t一\n\t二\n\t三";
+        editor.insert_paste(body, paste_label);
+        editor.insert("+");
+        editor.insert_paste(body, paste_label);
+        let second = editor.paste_ranges()[1].clone();
+        assert!(editor.expand_paste_at(second.start + 1));
+        assert_eq!(editor.paste_ranges().len(), 1);
+        assert!(editor.text.ends_with(body));
+        assert_eq!(editor.expanded_text(), format!("{body}+{body}"));
+        editor.cursor_byte = editor.paste_ranges()[0].end;
+        assert!(editor.expand_paste_at_cursor());
+        assert!(!editor.has_pastes());
+        assert_eq!(editor.text, format!("{body}+{body}"));
+        editor.edit_key(KeyCode::Left, 80);
+        assert!(
+            !editor.has_pastes(),
+            "ordinary edits do not refold expanded text"
+        );
+        let tab = InputEditor::from("\t中".to_owned());
+        assert_eq!(tab.position(&tab.rows(80)), (0, 6));
+        assert_eq!(tab.hit_test_raw(80, 0, 3), 0);
+        assert_eq!(tab.hit_test_raw(80, 0, 4), 1);
+    }
+
+    #[test]
+    fn paste_clone_prepend_and_skill_edits_preserve_payloads_and_bindings() {
+        let mut first = InputEditor::default();
+        first.insert_skill(0..0, skill("audit", "a/SKILL.md"));
+        first.insert_paste("a\nb\nc", paste_label);
+        let mut editor = InputEditor::default();
+        editor.insert_paste("x\ny\nz", paste_label);
+        editor.prepend_editor(first.clone());
+        assert_eq!(editor.expanded_text(), "$audita\nb\nc\nx\ny\nz");
+        assert_eq!(editor.paste_ranges().len(), 2);
+        editor.clear_skill_mentions();
+        assert_eq!(editor.expanded_text(), "a\nb\nc\nx\ny\nz");
+        assert_eq!(first.expanded_text(), "$audita\nb\nc");
+        let start = editor.paste_ranges()[0].start;
+        editor.cursor_byte = start;
+        editor.insert("中");
+        assert_eq!(editor.expanded_text(), "中a\nb\nc\nx\ny\nz");
+        assert_eq!(editor.paste_ranges()[0].start, "中".len());
+        let range = editor.paste_ranges()[0].clone();
+        editor.begin_selection(range.start, 1);
+        editor.extend_selection(range.end);
+        editor.insert("replacement");
+        assert_eq!(editor.expanded_text(), "中replacement\nx\ny\nz");
+    }
+
+    #[test]
+    fn normal_insertion_never_folds_and_raw_hit_preserves_block_identity() {
+        let mut editor = InputEditor::default();
+        editor.insert("a\nb\nc");
+        assert!(!editor.has_pastes());
+        editor.clear();
+        editor.insert_paste("a\nb\nc", paste_label);
+        let range = editor.paste_ranges()[0].clone();
+        let width = editor.text.width();
+        let raw = editor.hit_test_raw(80, 0, width - 1);
+        assert!(range.contains(&raw));
+        assert_eq!(editor.hit_test(80, 0, width - 1), range.end);
+        assert!(editor.expand_paste_at(raw));
+        assert_eq!(editor.text, "a\nb\nc");
+    }
 
     fn skill(name: &str, path: &str) -> codebase_agent::skills::SkillSelection {
         codebase_agent::skills::SkillSelection {

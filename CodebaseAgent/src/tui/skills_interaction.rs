@@ -56,10 +56,12 @@ impl TuiState {
             .and_then(|session| session.catalog())
             .map(|catalog| catalog.entries().to_vec())
             .unwrap_or_default();
+        let mut protected_ranges = self.input.mention_ranges();
+        protected_ranges.extend(self.input.paste_ranges());
         self.skill_popup.update(
             &self.input.text,
             self.input.cursor_byte,
-            &self.input.mention_ranges(),
+            &protected_ranges,
             entries,
         );
     }
@@ -229,10 +231,12 @@ impl TuiState {
                     .map_err(|error| Text::from(messages::skills_error(error.to_string())))?;
                 let name = entry.package.name().to_owned();
                 let cursor = self.input.cursor_byte;
+                let mut protected_ranges = self.input.mention_ranges();
+                protected_ranges.extend(self.input.paste_ranges());
                 let range = super::skill_popup::completion_token(
                     &self.input.text,
                     cursor,
-                    &self.input.mention_ranges(),
+                    &protected_ranges,
                 )
                 .map(|token| token.range)
                 .unwrap_or(cursor..cursor);
@@ -567,6 +571,34 @@ mod tests {
         state.input = "explain $missing".to_owned().into();
         assert!(state.preflight_skills(&state.input.text, &[]).is_err());
         assert_eq!(state.input.text, "explain $missing");
+    }
+
+    #[test]
+    fn folded_paste_preflight_reads_body_and_ignores_label_tokens() {
+        let (mut state, root) = composer_fixture();
+        state.running = true;
+        state.delivery.steering_enabled = true;
+        state
+            .input
+            .insert_paste("first\nsecond\nuse $missing", |_, _| "summary".to_owned());
+        let before = state.input.text.clone();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.delivery.pending_inputs.queued().is_empty());
+        assert_eq!(state.input.text, before);
+        state.input.clear();
+        state
+            .input
+            .insert_paste("first\nsecond\nordinary text", |_, _| "$missing".to_owned());
+        state.sync_skill_popup();
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(
+            state.delivery.pending_inputs.queued()[0].content(),
+            "first\nsecond\nordinary text"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

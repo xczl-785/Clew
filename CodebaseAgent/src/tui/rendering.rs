@@ -1505,7 +1505,9 @@ fn draw_input(
         prompt,
     );
     let displayed_lines = if !empty && (!state.running || state.delivery.steering_enabled) {
-        let mentions = state.input.mention_ranges();
+        let mut mentions = state.input.mention_ranges();
+        mentions.extend(state.input.paste_ranges());
+        mentions.sort_by_key(|range| range.start);
         rows.iter()
             .skip(state.input.viewport_row)
             .take(usize::from(body.height))
@@ -1519,10 +1521,12 @@ fn draw_input(
                         continue;
                     }
                     if start < from {
-                        spans.push(Span::raw(state.input.text[start..from].to_owned()));
+                        spans.push(Span::raw(
+                            state.input.text[start..from].replace('\t', "    "),
+                        ));
                     }
                     spans.push(Span::styled(
-                        state.input.text[from..to].to_owned(),
+                        state.input.text[from..to].replace('\t', "    "),
                         Style::default()
                             .fg(theme::ACCENT)
                             .add_modifier(Modifier::BOLD),
@@ -1530,7 +1534,9 @@ fn draw_input(
                     start = to;
                 }
                 if start < row.end {
-                    spans.push(Span::raw(state.input.text[start..row.end].to_owned()));
+                    spans.push(Span::raw(
+                        state.input.text[start..row.end].replace('\t', "    "),
+                    ));
                 }
                 Line::from(spans)
             })
@@ -1558,12 +1564,15 @@ fn draw_input(
             .take(usize::from(body.height))
             .enumerate()
         {
-            let span = Span::raw(&state.input.text[row.start..row.end]);
             let mut byte = row.start;
             let mut x = 0u16;
-            for glyph in span.styled_graphemes(Style::default()) {
-                let end = byte + glyph.symbol.len();
-                let size = glyph.symbol.width() as u16;
+            for glyph in state.input.text[row.start..row.end].graphemes(true) {
+                let end = byte + glyph.len();
+                let size = if glyph == "\t" {
+                    4
+                } else {
+                    glyph.width() as u16
+                };
                 if byte < selected.end && end > selected.start {
                     for column in x..x.saturating_add(size).min(body.width) {
                         frame.buffer_mut()[(body.x + column, body.y + y as u16)]
@@ -1598,7 +1607,7 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
     } else {
         state.locale.format(&messages::render_help_input())
     };
-    let candidates = if state.running && state.delivery.steering_enabled {
+    let mut candidates = if state.running && state.delivery.steering_enabled {
         vec![
             state
                 .locale
@@ -1662,6 +1671,15 @@ pub(super) fn draw_help(frame: &mut ratatui::Frame<'_>, area: Rect, state: &TuiS
         candidates.extend([short.to_owned(), minimal.to_owned(), key.to_owned()]);
         candidates
     };
+    if state.input.has_pastes() && state.composer_accepts_paste() {
+        let hint = state.locale.format(&messages::render_help_paste());
+        let mut with_paste = candidates
+            .iter()
+            .map(|candidate| format!("{candidate} · {hint}"))
+            .collect::<Vec<_>>();
+        with_paste.append(&mut candidates);
+        candidates = with_paste;
+    }
     let text = candidates
         .into_iter()
         .find(|text| text.width() <= usize::from(area.width.saturating_sub(4)))

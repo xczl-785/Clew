@@ -37,7 +37,11 @@ enum ClipboardOwner {
     },
 }
 enum Drag {
-    Input,
+    Input {
+        down: (u16, u16),
+        moved: bool,
+        paste: Option<Range<usize>>,
+    },
     Surface(&'static str),
     Conversation {
         down: (u16, u16),
@@ -253,7 +257,7 @@ impl TuiState {
         }
         let request = if let Some(range) = self.input.selection_range() {
             Some((
-                self.input.text[range.clone()].to_owned(),
+                self.input.expanded_range(range.clone()),
                 ClipboardOwner::Input {
                     text: self.input.text.clone(),
                     range,
@@ -395,7 +399,7 @@ impl TuiState {
             return false;
         };
         let (area, offset, max_offset) = match &self.selection.drag {
-            Some(Drag::Input) => (
+            Some(Drag::Input { .. }) => (
                 self.input_body,
                 self.input.viewport_row,
                 self.input
@@ -561,8 +565,22 @@ impl TuiState {
                         self.input.viewport_row + usize::from(mouse.row - body.y),
                         usize::from(mouse.column - body.x),
                     );
+                    let raw_byte = self.input.hit_test_raw(
+                        body.width as usize,
+                        self.input.viewport_row + usize::from(mouse.row - body.y),
+                        usize::from(mouse.column - body.x),
+                    );
+                    let paste = self
+                        .input
+                        .paste_ranges()
+                        .into_iter()
+                        .find(|range| range.contains(&raw_byte));
                     self.input.begin_selection(byte, clicks);
-                    self.selection.drag = Some(Drag::Input);
+                    self.selection.drag = Some(Drag::Input {
+                        down: (mouse.column, mouse.row),
+                        moved: clicks > 1,
+                        paste,
+                    });
                     return true;
                 }
                 self.input.clear_selection();
@@ -660,7 +678,16 @@ impl TuiState {
                             }
                         }
                     }
-                    Drag::Input => {
+                    Drag::Input { down, moved, paste } => {
+                        *moved |= *down != (mouse.column, mouse.row);
+                        if released
+                            && !*moved
+                            && let Some(range) = paste
+                            && self.input.expand_paste_at(range.start)
+                        {
+                            self.reset_slash_completion();
+                            return true;
+                        }
                         let row = if mouse.row < body.y {
                             self.input.viewport_row.saturating_sub(1)
                         } else if mouse.row >= body.bottom() {

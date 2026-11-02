@@ -2169,10 +2169,11 @@ impl TuiState {
     }
 
     fn handle_local_command(&mut self) -> Option<UiAction> {
-        if self.input.text.starts_with(' ') || self.input.text.contains('\n') {
+        let body = self.input.expanded_text();
+        if body.starts_with(' ') || body.contains('\n') {
             return None;
         }
-        let question = self.input.text.trim().to_owned();
+        let question = body.trim().to_owned();
         let exact = SLASH_COMMANDS
             .iter()
             .find(|command| command.accepts(&question));
@@ -2230,7 +2231,10 @@ impl TuiState {
 
     fn apply_composer_paste(&mut self, text: &str) {
         self.release_reading_selection();
-        self.input.insert(text);
+        let locale = &self.locale;
+        self.input.insert_paste(text, |lines, chars| {
+            locale.format(&messages::tui_paste_summary(chars as u64, lines as u64))
+        });
         self.reset_slash_completion();
     }
 
@@ -2396,6 +2400,12 @@ impl TuiState {
         if let Some(action) = self.handle_skill_popup_key(key) {
             return action;
         }
+        if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {
+            if self.input.expand_paste_at_cursor() {
+                self.reset_slash_completion();
+            }
+            return UiAction::Continue;
+        }
         if (key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT)
             || key.code == KeyCode::Tab && key.modifiers.is_empty() && self.running)
             && let Some(action) = self.handle_local_command()
@@ -2464,10 +2474,10 @@ impl TuiState {
                         && self.delivery.steering_enabled
                         && key.modifiers.is_empty() =>
                 {
-                    if self.activity.cancellation_requested || self.input.text.trim().is_empty() {
+                    let content = self.input.expanded_text();
+                    if self.activity.cancellation_requested || content.trim().is_empty() {
                         return UiAction::Continue;
                     }
-                    let content = self.input.text.clone();
                     let selections = match self.preflight_skills(&content, &[]) {
                         Ok(selections) => selections,
                         Err(error) => {
@@ -2491,11 +2501,7 @@ impl TuiState {
                     }
                 }
                 KeyCode::Enter => {
-                    let question = if self.input.text.contains('\n') {
-                        self.input.text.clone()
-                    } else {
-                        self.input.text.trim().to_owned()
-                    };
+                    let question = self.input.expanded_text();
                     if question.trim().is_empty() {
                         UiAction::Continue
                     } else {
@@ -2728,19 +2734,20 @@ impl TuiState {
     }
 
     fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
+        let body = self.input.expanded_text();
         if !self.managed_commands
             || self.running
             || self.slash_completion_hidden
-            || !self.input.text.starts_with('/')
-            || self.input.text.contains(char::is_whitespace)
+            || !body.starts_with('/')
+            || body.contains(char::is_whitespace)
         {
             return Vec::new();
         }
         let mut suggestions = SLASH_COMMANDS
             .iter()
-            .filter(|command| command.matches_prefix(&self.input.text))
+            .filter(|command| command.matches_prefix(&body))
             .collect::<Vec<_>>();
-        suggestions.sort_by_key(|command| !command.accepts(&self.input.text));
+        suggestions.sort_by_key(|command| !command.accepts(&body));
         suggestions
     }
 
@@ -3928,6 +3935,100 @@ mod tests {
     }
 
     #[test]
+    fn folded_paste_submits_body_and_restores_original_draft() {
+        let mut state = state();
+        let body = "line one\nline two\nline three";
+        state.handle_event(Event::Paste(body.to_owned()));
+        assert_ne!(state.input.text, body);
+        let display = state.input.text.clone();
+        let UiAction::Submit(sent) =
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+        else {
+            panic!("paste should submit");
+        };
+        assert_eq!(sent, body);
+        state.restore_submitted_draft(sent);
+        assert_eq!(state.input.text, display);
+    }
+
+    #[test]
+    fn folded_paste_and_expanded_paste_preserve_single_line_whitespace_on_submit() {
+        for expand in [false, true] {
+            let mut state = state();
+            let body = format!("  {}\t ", "x".repeat(151));
+            state.handle_event(Event::Paste(body.clone()));
+            if expand {
+                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+            }
+            let UiAction::Submit(sent) =
+                state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            else {
+                panic!("submit body");
+            };
+            assert_eq!(sent, body);
+        }
+    }
+
+    #[test]
+    fn folded_paste_queue_and_steer_keep_body_and_recover_blocks() {
+        for key in [KeyCode::Tab, KeyCode::Enter] {
+            let mut state = state();
+            state.running = true;
+            state.delivery.steering_enabled = true;
+            let body = "/new\n\tsecond\nthird";
+            state.handle_event(Event::Paste(body.to_owned()));
+            let display = state.input.text.clone();
+            assert_ne!(display, body);
+            let action = state.handle_key(KeyEvent::new(key, KeyModifiers::NONE));
+            if key == KeyCode::Tab {
+                assert!(matches!(action, UiAction::Continue));
+                assert_eq!(state.delivery.pending_inputs.queued()[0].content(), body);
+                state.restore_queue_draft();
+            } else {
+                let UiAction::Submit(sent) = action else {
+                    panic!("expected steer body");
+                };
+                assert_eq!(sent, body);
+                let input = state.delivery.pending_inputs.create(sent).unwrap();
+                state.remember_submitted_input(&input);
+                state
+                    .delivery
+                    .pending_inputs
+                    .register_pending(input.clone(), 0);
+                state
+                    .delivery
+                    .pending_inputs
+                    .reject(input.id(), "fixture rejection");
+                state.recover_rejected_draft();
+            }
+            assert_eq!(state.input.expanded_text(), body);
+            assert_eq!(state.input.text, display);
+        }
+    }
+
+    #[test]
+    fn folded_paste_alt_enter_expands_but_modal_and_shift_enter_keep_their_roles() {
+        let mut state = state();
+        let body = "one\ntwo\nthree";
+        state.handle_event(Event::Paste(body.to_owned()));
+        let display = state.input.text.clone();
+        state.open_models();
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+        assert_eq!(state.input.text, display);
+        state.models = None;
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.input.text, body);
+        state.input.clear();
+        state.handle_event(Event::Paste(body.to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(state.input.expanded_text(), format!("{body}\n"));
+        assert!(!state.input.paste_ranges().is_empty());
+    }
+
+    #[test]
     fn multiline_paste_is_atomic_and_never_executes_local_commands() {
         let mut state = state();
         state.managed_commands = true;
@@ -3936,9 +4037,9 @@ mod tests {
             UiAction::Continue
         ));
         assert!(state.slash_suggestions().is_empty());
-        assert_eq!(state.input.text, "/new\n\n中文    尾");
+        assert_eq!(state.input.expanded_text(), "/new\n\n中文\t尾");
         assert!(
-            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::Submit(text) if text == "/new\n\n中文    尾")
+            matches!(state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), UiAction::Submit(text) if text == "/new\n\n中文\t尾")
         );
         state.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
         state.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
@@ -3983,10 +4084,11 @@ mod tests {
             );
         }
         assert!(state.flush_paste_burst_if_due(now + Duration::from_millis(200)));
-        assert_eq!(state.input.text, "existing draft: ab\n\n中    尾");
+        assert_eq!(state.input.expanded_text(), "existing draft: ab\n\n中\t尾");
+        assert!(!state.input.paste_ranges().is_empty());
         assert!(
             matches!(state.handle_key_at(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-            now + Duration::from_millis(250)), UiAction::Submit(text) if text == "existing draft: ab\n\n中    尾")
+            now + Duration::from_millis(250)), UiAction::Submit(text) if text == "existing draft: ab\n\n中\t尾")
         );
     }
 
@@ -4040,7 +4142,7 @@ mod tests {
             ),
             UiAction::Continue
         ));
-        assert_eq!(state.input.text, "文    ");
+        assert_eq!(state.input.text, "文\t");
         assert!(state.delivery.pending_inputs.queued().is_empty());
     }
 
@@ -4121,7 +4223,7 @@ mod tests {
             ));
         }
         state.flush_paste_burst_if_due(now + Duration::from_millis(200));
-        assert_eq!(state.input.text, "a    \nb");
+        assert_eq!(state.input.text, "a\t\nb");
         assert!(state.delivery.pending_inputs.queued().is_empty());
         state.handle_key_at(
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
@@ -4202,6 +4304,7 @@ mod tests {
         state.handle_event(Event::Paste(
             "中文行\n\n第三行\n第四行\n第五行\n第六行\n最后行".to_owned(),
         ));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
         for (width, height) in [(80, 30), (20, 18), (12, 9), (80, 30)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| draw(frame, &mut state)).unwrap();
@@ -4387,6 +4490,7 @@ mod tests {
         let mut state = state();
         let draft = "第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行";
         state.handle_event(Event::Paste(draft.to_owned()));
+        state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
         let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
         terminal.draw(|frame| draw(frame, &mut state)).unwrap();
         assert_eq!(state.input.text, draft);
@@ -7277,8 +7381,8 @@ mod tests {
             ),
             ("/docs/测试.md 请解释", "/docs/测试.md 请解释"),
             ("/models/example 请解释", "/models/example 请解释"),
-            (" /models", "/models"),
-            (" /not-a-command", "/not-a-command"),
+            (" /models", " /models"),
+            (" /not-a-command", " /not-a-command"),
             (
                 "/not-a-command\n这是普通多行内容",
                 "/not-a-command\n这是普通多行内容",

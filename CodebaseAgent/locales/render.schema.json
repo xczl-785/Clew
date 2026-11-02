@@ -1,4 +1,14 @@
 {
+  "tui-paste-summary": {
+    "args": { "chars": "number", "lines": "number" },
+    "context": "Folded paste label; the full text is retained separately",
+    "max_columns": null
+  },
+  "render-help-paste": {
+    "args": {},
+    "context": "Expand a folded paste in the composer",
+    "max_columns": null
+  },
   "render-delivery-submitting": {
     "args": {},
     "context": "Terminal display: role-submitting",

@@ -53,6 +53,9 @@ render-help-commands = Arrows Select · Enter Insert · Esc Close
 
 render-help-input = Enter Send · Ctrl+J Newline
 
+tui-paste-summary = [Pasted { $lines } lines · { $chars } chars]
+render-help-paste = Alt+Enter Expand paste
+
 render-help-steer-full = Enter Add · Tab Queue · Ctrl+J Newline · Esc Cancel
 
 render-help-steer-queue = Enter Add · Tab Queue · Esc Cancel

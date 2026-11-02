@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `0009: permission report verified; explicit Windows paste transport installed, awaiting user acceptance` |
-| Active | 权限报告与清理状态已独立复核，无残留；生命周期仍未实机验收。明确粘贴入口已落地：固定 crossterm VT 补丁、快捷键剪贴板和短中文回退；1046 项整体回归通过、25 忽略，真实 ConPTY 验证通过，默认程序与 helper 已安装。证据与上游限制见[交付记录](archive/2026-10-29-paste-burst.md) |
-| Recommended action | 用户重启验证 Ctrl+V（短中文、多行、首换行）、右键及常用编辑/鼠标操作；不以协议探针替代用户终端验收，不关闭 0009 |
+| State | `0009: paste folding installed; awaiting user verification before returning to mainline` |
+| Active | 粘贴折叠五点方案已实现并安装：>=3行或>150字符、行数/字符数标签、单击或Alt+Enter展开、原子删除、提交全文。TUI 375通过/9忽略，i18n 7通过，格式检查通过；不新增外部编辑器、配置或重复粘贴展开机制。见[交付记录](archive/2026-11-02-paste-folding.md) |
+| Recommended action | 用户重启验证折叠/展开编辑、复制删除和发送全文；通过后返回009主线的权限生命周期验收，不继续扩展粘贴支线，不关闭009 |
 | Open decision | 无新增产品选择；用户已明确批准推送 origin/master。UNC/断开盘/新挂载卷仍未完整验证；审批后置，旧工具排除迁移已启动 |
 
 ## Active

@@ -63,6 +63,68 @@ fn request_text(state: &TuiState) -> &str {
 }
 
 #[test]
+fn folded_paste_click_expands_but_drag_copies_complete_body() {
+    let text = "首行\n\t缩进\n末尾\n";
+    let mut state = state();
+    state.handle_event(Event::Paste(text.into()));
+    let buffer = render(&mut state, 90);
+    assert!(state.input.has_pastes());
+    assert_eq!(state.input.expanded_text(), text);
+    let display = buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(display.contains("Alt+Enter"));
+    let body = state.input_body;
+    // Click near the right half of the label (hit-testing must not snap past it).
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        body.x + 12,
+        body.y,
+    );
+    mouse(
+        &mut state,
+        MouseEventKind::Up(MouseButton::Left),
+        body.x + 12,
+        body.y,
+    );
+    assert!(!state.input.has_pastes());
+    assert_eq!(state.input.text, text);
+    let buffer = render(&mut state, 90);
+    let visible = buffer
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(visible.contains("    缩"), "{visible}");
+    state.input = "\t中".to_owned().into();
+    state.input.begin_selection(0, 1);
+    state.input.extend_selection("\t中".len());
+    let selected = render(&mut state, 90);
+    let body = state.input_body;
+    for x in 0..5 {
+        assert_eq!(
+            selected[(body.x + x, body.y)].bg,
+            theme::SELECTION,
+            "selected column {x}"
+        );
+    }
+
+    state.input.clear();
+    state.handle_event(Event::Paste(text.into()));
+    render(&mut state, 90);
+    drag_input(&mut state);
+    assert!(state.input.has_pastes(), "drag selects rather than expands");
+    key(&mut state, KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(request_text(&state), text);
+    key(&mut state, KeyCode::Delete, KeyModifiers::NONE);
+    assert!(state.input.text.is_empty());
+    assert_eq!(state.input.expanded_text(), "");
+}
+
+#[test]
 fn ctrl_v_queues_one_atomic_clipboard_paste_with_leading_newline() {
     let mut state = state();
     state.input = "draft:".to_owned().into();
@@ -83,7 +145,7 @@ fn ctrl_v_queues_one_atomic_clipboard_paste_with_leading_newline() {
     });
     drain_copy(&mut state, &mut worker);
     assert_eq!(
-        state.input.text,
+        state.input.expanded_text(),
         "draft:\n两部分都处理好了：\n第二行\n第三行"
     );
     assert!(state.submitted_draft.is_none());
@@ -620,7 +682,7 @@ fn right_click_pastes_at_existing_cursor_using_normal_paste_without_submit() {
     drain_copy(&mut state, &mut worker);
     assert_eq!(
         state.input.text,
-        "before \u{4e2d}\u{1f469}\u{200d}\u{1f4bb}\n    newafter"
+        "before \u{4e2d}\u{1f469}\u{200d}\u{1f4bb}\n\tnewafter"
     );
     assert!(!state.running);
     assert!(state.conversation.messages.is_empty());

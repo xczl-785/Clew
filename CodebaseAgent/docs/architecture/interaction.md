@@ -4,6 +4,8 @@
 
 ## Client inputs and application ownership
 
+`InputEditor` 拥有折叠粘贴块：显示UTF-8范围、标签和独立正文，复用已有技能引用的原子范围编辑。`text`/光标/选区仍使用显示坐标；`expanded_text`和`expanded_range`在提交、复制边界还原正文。渲染只投影标签和高亮，selection负责单击与拖选的区分，TuiState负责Alt+Enter及交付。展开将正文替换回普通文本并移除块元数据；clone/草稿恢复保留未展开的块。不改变终端传输或Agent消息类型。
+
 Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停与 VT 模式成对恢复，ANSI 解析在依赖内部，不进入编辑器或 Agent。初始化只对 Unsupported 保留兼容回退；其他启用失败清理后终止，退出仍尝试所有清理并报告粘贴模式恢复错误。实际 Ctrl+V 键由 selection/clipboard 的现有请求所有者处理，显式 Paste 与异步剪贴板结果共用编辑入口。依赖来源、升级退出条件及实机证据见[交付记录](../archive/2026-10-29-paste-burst.md)。
 
 `tui/paste_burst.rs` 复用固定版本 Codex 的纯输入识别状态机，仅判断时间窗口、字符缓冲和释放，不认识 Agent、权限或消息提交。`TuiState` 拥有当前编辑上下文的识别状态，在快捷键分发前处理、事件循环 tick 时释放；`InputEditor` 负责字素边界和引用安全的文本操作。显式 Paste 与识别出的粘贴共用编辑入口，视图/光标切换前释放旧缓冲，避免跨编辑目标误投。来源与许可见根目录第三方声明。

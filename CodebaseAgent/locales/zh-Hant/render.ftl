@@ -53,6 +53,9 @@ render-help-commands = 方向鍵選擇 · Enter 填入 · Esc 關閉
 
 render-help-input = Enter 送出 · Ctrl+J 換行
 
+tui-paste-summary = [貼上 { $lines } 行 · { $chars } 字元]
+render-help-paste = Alt+Enter 展開貼上內容
+
 render-help-steer-full = Enter 補充 · Tab 排隊 · Ctrl+J 換行 · Esc 取消
 
 render-help-steer-queue = Enter 補充 · Tab 排隊 · Esc 取消
