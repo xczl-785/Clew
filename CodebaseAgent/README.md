@@ -146,6 +146,8 @@ codebase-agent
 codebase-agent --repo ..\another-repository
 ```
 
+从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `codebase-agent --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录；Mac的数据默认位于 `~/Library/Application Support/CodebaseAgent`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法，不会迁移数据或绕过保护。
+
 未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。文件恢复 `tui --resume <file>` 仍采用文件保存的工作区。
 
 脚本提供 Windows 与 Unix 两套入口；非 Windows 的受保护凭据与账号登录仍有应用平台限制，不因提供安装脚本而承诺功能完全一致。

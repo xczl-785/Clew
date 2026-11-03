@@ -7,11 +7,18 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `macOS Seatbelt extracted, integrated and installed; user acceptance pending` |
-| Active | Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动 |
-| Recommended action | 在Mac安装版用已配置模型试验一个临时工作区的构建/测试任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配 |
+| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动 |
+| Recommended action | 从具体项目目录启动，或使用`codebase-agent --repo <项目目录>`；主目录包含应用数据，仍不能直接作为工作区。在Mac安装版用已配置模型试验临时工作区任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配 |
 | Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复 |
 
 ## Active
+
+### 主目录启动诊断
+
+用户截图显示从`~`直接运行触发`log_path_inside_repository`及`StateInsideRepository`。隔离HOME子进程已复现：默认工作区是cwd，Mac应用数据在HOME下，触发现有目录保护；没有更改沙箱权限、数据位置或默认工作区语义。修正为简繁英可操作提示，说明先进入项目或传`--repo`。构建器另排除本次外置卷自动生成的AppleDouble翻译附属文件，原件保留不清理。
+
+验证：CLI三语/指定项目2项、国际化7项、日志13项通过；安装版在隔离HOME从主目录拒绝并给指引，指定本工程后实际进入TUI并Ctrl+C正常退出。具体证据见[启动诊断记录](archive/2026-11-03-home-startup-diagnostic.md)。用户实际模型任务验收仍独立。
+
 
 ### macOS Seatbelt提取与应用接入
 

@@ -32,3 +32,5 @@ cli-binding-exclusive = --repo 與 --resume 無法同時使用
 cli-interactive-question = 請在互動介面輸入問題，移除命令末尾的問題文字
 cli-config-usage = 用法：codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]
 cli-config-restored = 應用程式設定已還原：{ $path }
+cli-logging-inside-workspace = 日誌目錄位於所選工作區內，已停用診斷日誌。
+cli-workspace-contains-data = 所選工作區包含 CodebaseAgent 的資料目錄。請先切換至實際專案資料夾再執行 codebase-agent，或使用 codebase-agent --repo "<專案目錄>"。

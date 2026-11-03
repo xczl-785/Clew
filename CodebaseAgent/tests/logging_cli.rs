@@ -92,9 +92,11 @@ fn repository_boundary_disables_logs_without_changing_config_command() {
     assert!(output.status.success());
     assert!(!root.join("CodebaseAgent").exists());
     assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("log_path_inside_repository")
+        String::from_utf8(output.stderr).unwrap().contains(
+            &codebase_agent::i18n::LocaleSnapshot::new("en")
+                .unwrap()
+                .format(&codebase_agent::i18n::messages::cli_logging_inside_workspace(),)
+        )
     );
     fs::remove_dir_all(root).unwrap();
 }

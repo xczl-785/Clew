@@ -196,5 +196,15 @@
     },
     "context": "Command-line product presentation; command/option tokens stay unchanged",
     "max_columns": null
+  },
+  "cli-logging-inside-workspace": {
+    "args": {},
+    "context": "Logging is disabled because the selected workspace contains the application log directory",
+    "max_columns": null
+  },
+  "cli-workspace-contains-data": {
+    "args": {},
+    "context": "Startup rejected because the selected workspace contains app data; explain how to choose a project directory",
+    "max_columns": null
   }
 }

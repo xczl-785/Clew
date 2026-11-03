@@ -192,10 +192,12 @@ async fn application_main() -> ExitCode {
         // An invalid command/binding has its own original CLI error. Skipping
         // logging before write authorization is known is not a storage fault.
         if !matches!(*reason, "log_scope_unavailable" | "repository_unavailable") {
-            eprintln!(
-                "{}",
-                locale.format(&messages::cli_logging_unavailable(*reason))
-            );
+            let message = if *reason == "log_path_inside_repository" {
+                messages::cli_logging_inside_workspace()
+            } else {
+                messages::cli_logging_unavailable(*reason)
+            };
+            eprintln!("{}", locale.format(&message));
         }
     }
     let command = match raw_arguments.first().map(String::as_str) {
@@ -517,7 +519,13 @@ async fn run_managed_tui(
     let application_root =
         data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
     let catalog = ConversationCatalog::with_data_root(application_root, repository.clone())
-        .map_err(|error| locale.format(&messages::cli_catalog_failed(format!("{error:?}"))))?;
+        .map_err(|error| {
+            if error == codebase_agent::ConversationCatalogError::StateInsideRepository {
+                locale.format(&messages::cli_workspace_contains_data())
+            } else {
+                locale.format(&messages::cli_catalog_failed(format!("{error:?}")))
+            }
+        })?;
     let tool_runtime = startup_settings.execution_runtime();
     let skill_environment = skill_environment(data_root, &management.view().path)?;
     let factory = model_runtime::SessionFactory::new(

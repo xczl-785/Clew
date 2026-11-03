@@ -102,10 +102,8 @@ fn main() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| {
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with(".schema.json")
+            let name = path.file_name().unwrap().to_string_lossy();
+            !name.starts_with("._") && name.ends_with(".schema.json")
         })
         .collect::<Vec<_>>();
     schema_paths.sort();
@@ -191,6 +189,13 @@ fn main() {
         let mut paths = fs::read_dir(&directory)
             .expect("locale directory")
             .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                !path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("._")
+            })
             .filter(|path| path.extension().is_some_and(|extension| extension == "ftl"))
             .collect::<Vec<_>>();
         paths.sort();

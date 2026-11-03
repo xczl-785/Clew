@@ -32,3 +32,5 @@ cli-binding-exclusive = --repo and --resume are mutually exclusive
 cli-interactive-question = TUI accepts questions interactively; remove the trailing question
 cli-config-usage = Usage: codebase-agent config <path|restore> [--config <file>] [--repo <read-only-root>]
 cli-config-restored = Application configuration restored: { $path }
+cli-logging-inside-workspace = Diagnostic logs are inside the selected workspace; logging is disabled.
+cli-workspace-contains-data = The selected workspace contains CodebaseAgent's data directory. Change to a project folder before running codebase-agent, or use codebase-agent --repo "<project-directory>".
