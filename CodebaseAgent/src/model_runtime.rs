@@ -119,6 +119,74 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn project_rules_are_loaded_for_new_reopened_and_child_sessions() {
+        use codebase_agent::ToolExecutor;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let rules = fixture.factory.repository.root().join("AGENTS.md");
+        fs::write(&rules, "RULES_V1").unwrap();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("rules-parent").unwrap();
+        let path = store.path().to_path_buf();
+        let parent = fixture.factory.assemble(store, &snapshot).unwrap();
+        let (_, parent_tools, _) = parent.agent.into_parts();
+        assert_eq!(parent_tools.project_instructions(), Some("RULES_V1"));
+
+        fs::write(&rules, "RULES_V2").unwrap();
+        assert_eq!(parent_tools.project_instructions(), Some("RULES_V1"));
+        let reopened = fixture.factory.open(&path, &snapshot).unwrap();
+        let (_, reopened_tools, _) = reopened.agent.into_parts();
+        assert_eq!(reopened_tools.project_instructions(), Some("RULES_V2"));
+
+        let origin =
+            SubagentOrigin::from_history("rules-parent", "rules-child", ForkHistory::None, &[])
+                .unwrap();
+        let child = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("rules-child", "first-child-session").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        let (_, child_tools, _) = child.agent.into_parts();
+        assert_eq!(child_tools.project_instructions(), Some("RULES_V2"));
+
+        fs::write(&rules, "RULES_V3").unwrap();
+        let child = fixture
+            .factory
+            .reopen_subagent(
+                &fixture.catalog,
+                "rules-parent",
+                SessionIdentity::new("rules-child", "reopened-child-session").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        let (_, child_tools, _) = child.agent.into_parts();
+        assert_eq!(child_tools.project_instructions(), Some("RULES_V3"));
+    }
+
+    #[test]
+    fn invalid_project_rules_stop_session_preparation_with_localized_error() {
+        let fixture = Fixture::new();
+        fs::create_dir(fixture.factory.repository.root().join("AGENTS.md")).unwrap();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("invalid-rules").unwrap();
+        let error = fixture
+            .factory
+            .assemble(store, &snapshot)
+            .err()
+            .expect("invalid project rules must stop preparation");
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            let message = locale.text(&error.message());
+            assert!(message.contains("AGENTS.md"), "{message}");
+            assert!(message.contains("NotAFile"), "{message}");
+        }
+    }
+
+    #[test]
     fn session_permissions_reload_for_new_session_but_children_inherit_parent() {
         let fixture = Fixture::new();
         let app = fixture.root.join("app");
@@ -1687,6 +1755,9 @@ impl SessionFactory {
                     .map_err(|_| "MXC helper location unavailable".to_owned())?,
             )
             .map_err(|_| "command execution environment unavailable".to_owned())?;
+        let tools = tools.with_project_instructions().map_err(|error| {
+            Text::from(messages::runtime_project_instructions(format!("{error:?}")))
+        })?;
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)

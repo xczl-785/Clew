@@ -439,6 +439,11 @@ async fn run_resumed_tui(
             )
             .map_err(|error| error.to_string())?
     };
+    let tools = tools.with_project_instructions().map_err(|error| {
+        locale.format(&messages::runtime_project_instructions(format!(
+            "{error:?}"
+        )))
+    })?;
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");

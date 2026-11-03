@@ -57,7 +57,7 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - Thread、Session、Turn 和 Step 的生命周期；
 - `run_turn` 主循环；
 - 每个 Step 的 ModelRequest 快照组装；
-- 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions` 追加当前工具装配提供的能力与宿主权限上下文，再与 History 投影和 ToolSpec 组装为 ModelRequest。普通请求、Skills 准备及压缩后的容量检查使用同一指令组装方法，不新增提示管理服务或独立模式状态；
+- 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions` 追加当前工具装配提供的能力、宿主权限上下文及项目规则快照，再与 History 投影和 ToolSpec 组装为 ModelRequest。普通请求、Skills 准备、压缩后的容量检查及恢复容量投影使用同一指令来源，不新增提示管理服务或独立模式状态；
 - 继续、完成、失败和取消的判断；
 - 实践 0004 的取消与尝试策略：界面只发出请求，Agent 决定模型、压缩、工具调用和持久事实的停止与提交边界；将调用中止、底层执行结果未确认、未启动跳过与崩溃恢复区分开，不复用非控制型 RunObserver 作为取消入口；
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
@@ -95,6 +95,8 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 RepositoryBinding 保存可持久化的仓库身份和根内路径边界；RepositoryAccess 组合绑定与当前会话的 EffectivePermissions，集中执行读取、枚举和别名目标的权限检查。权限规则及 read 判定归 `permissions`，访问层不得复制规则优先级；各工具不得自行实现根目录判断或独立名称黑名单。访问层在条目返回前过滤拒绝目标，工具负责查询、分页、文件格式和输出上限。
 
 ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。权限不写入 RepositoryBinding 或 History；恢复重新计算、子方继承，命令与仓库访问消费同一会话快照。
+
+项目规则由应用在有效权限安装完成后调用`ToolRegistry::with_project_instructions`装配：使用RepositoryAccess有界读取绑定根`AGENTS.md`，规则快照由ToolRegistry持有，通过独立的`ToolExecutor::project_instructions`访问器提供给Agent。`permission_context`只拥有宿主能力与权限事实，不承载项目文本；SubagentTools与ChildTools转发规则访问器。SessionFactory覆盖普通新建、恢复、模型重建与子方装配，旧文件级resume组合入口同步启用。读取发生在宿主Session配置阶段，不创建工具Call或Worker；同Session后续请求只读内存快照，不为规则刷新阻断长命令poll/stop。规则不进入History或Thread格式，不承诺与并发文件写入的原子版本一致性。稳定边界见[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
 
 `RepositoryEditAccess`是每次编辑Call的受控文件视图，不改变四个读取工具的职责。它复用绑定与有效权限，在实际文本读写、元信息查询及目录创建处检查路径和对象；`permissions::WritePermissions`拥有本Call的readonly存在性物化及写规则判定。补丁语法不进入repository，链接/硬链接及文本边界不分散到各个hunk处理器。当前访问仍有非对抗性TOCTOU假设，不因引入写接口宣称跨进程原子读改写。
 

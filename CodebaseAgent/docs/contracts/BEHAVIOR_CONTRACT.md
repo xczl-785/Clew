@@ -9,6 +9,7 @@
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
+| 项目根规则的读取、作用域与Session快照 | [项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md) |
 | 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
 | 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |
 | Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
@@ -44,7 +45,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
 - 按项目要求与改动性质选择必要检查，不固定要求每次修改编译或运行全量测试。可处理的失败继续定位；受限时如实说明阻碍，不通过换工具或命令包装绕过权限拒绝。
 - 交付说明分别陈述实际修改、验证结果和未完成事项；命令退出成功、Turn 完成及业务验收是不同事实，不相互替代。
 
-稳定指令正文位于 [`src/prompts/coding.md`](../../src/prompts/coding.md)，由 Agent 编译时嵌入；工具能力与权限上下文依据当前宿主装配追加。正文修改需重新构建安装后生效，不新增运行时提示文件配置或加载机制。
+稳定指令正文位于 [`src/prompts/coding.md`](../../src/prompts/coding.md)，由 Agent 编译时嵌入；工具能力、权限上下文及[项目规则快照](PROJECT_INSTRUCTIONS_CONTRACT.md)依据当前宿主装配追加。稳定正文修改需重新构建安装后生效，不新增该正文的运行时配置或加载机制。
 
 ## Normal turn loop
 

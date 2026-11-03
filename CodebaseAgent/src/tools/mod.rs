@@ -18,6 +18,7 @@ pub use execution::{
 };
 
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
+const MAXIMUM_PROJECT_INSTRUCTIONS_BYTES: u64 = 32 * 1024;
 const MAXIMUM_READ_LINES: usize = 200;
 const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
 const MAXIMUM_LIST_ENTRIES: usize = 500;
@@ -157,6 +158,10 @@ pub trait ToolExecutor {
     fn permission_context(&self) -> Option<String> {
         None
     }
+    /// Current project guidance, separate from host-owned permission facts.
+    fn project_instructions(&self) -> Option<&str> {
+        None
+    }
     /// Optional resource-owning job. Publishing a result does not release the
     /// runtime permit; return only after external resources are reclaimed.
     fn prepare_managed(
@@ -233,6 +238,7 @@ pub trait ToolExecutor {
 #[derive(Clone)]
 pub struct ToolRegistry {
     repository: crate::repository::RepositoryAccess,
+    project_instructions: Option<String>,
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
     #[cfg(windows)]
@@ -243,6 +249,7 @@ impl ToolRegistry {
     pub fn new(repository: RepositoryBinding) -> Self {
         Self {
             repository: crate::repository::RepositoryAccess::read_only(repository),
+            project_instructions: None,
             skills: None,
             editing: None,
             #[cfg(windows)]
@@ -267,6 +274,9 @@ impl ToolRegistry {
             self.repository.binding().clone(),
             permissions,
         )?;
+        if self.project_instructions.is_some() {
+            self = self.with_project_instructions()?;
+        }
         if self.editing.is_some() {
             self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         }
@@ -282,6 +292,19 @@ impl ToolRegistry {
     pub fn with_file_editing(mut self) -> Self {
         self.editing = Some(editing::EditingTools::new(self.repository.clone()));
         self
+    }
+
+    /// Load the bound root's AGENTS.md as a host-prepared Session snapshot.
+    pub fn with_project_instructions(mut self) -> Result<Self, RepositoryError> {
+        self.project_instructions = match self
+            .repository
+            .read_text("AGENTS.md", MAXIMUM_PROJECT_INSTRUCTIONS_BYTES)
+        {
+            Ok(file) => Some(file.text().to_owned()),
+            Err(RepositoryError::NotFound) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(self)
     }
 
     #[cfg(windows)]
@@ -531,6 +554,9 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn project_instructions(&self) -> Option<&str> {
+        self.project_instructions.as_deref()
+    }
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
         Some(self.repository.permissions())
     }

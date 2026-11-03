@@ -6,12 +6,24 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `coding-agent refinement 1 technically delivered; real-model experience pending` |
-| Active | 精修第1项技术实现、离线验证和本机安装完成；用户授权随本轮提交推送。新提示词的真实任务体验尚未验收 |
-| Recommended action | 使用已安装版本体验小bug、小功能和暂不修改场景；后续第2项先细化项目规则加载的行为边界，不以指令或确定性测试代替真实体验 |
-| Open decision | 本轮无阻塞决定。后续顺序为项目规则加载、文件与代码引用交互、最小 Git 感知；各项行为范围在启动时细化。既有Deferred条件保留，SIWC根因专题仍未关闭 |
+| State | `coding-agent refinement 2 root rules technically delivered; experience pending` |
+| Active | 第1项已提交推送8734a39并安装；第2项根AGENTS.md的Session快照加载已实现、验证并安装，按既有授权随本轮提交推送。两项真实体验可并行开展 |
+| Recommended action | 新开会话体验根规则约定，规则改动需重新装配Session生效；后续细化文件与代码引用交互。子目录自动加载另作切片，不将真实体验等待变成独立技术工作的门禁 |
+| Open decision | 本轮无阻塞决定。子目录自动规则及最小Git感知后续分别细化；既有Deferred条件保留，SIWC根因专题仍未关闭 |
 
 ## Active
+
+### 编码 Agent 精修第2项：根目录项目规则
+
+用户要求继续推进，并明确选择首片仅自动加载绑定根`AGENTS.md`。范围与失败语义见[项目规则契约](contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)：32KiB有界读取、缺失无规则、其余读取错误明确失败；Session固定快照，新建/恢复/模型重建/子方装配重新读取；不向根外查找、不放History、不热更新、不自动加载子目录规则。
+
+装配期规则读取是受当前仓库权限约束的宿主配置快照，不创建ToolCall/Worker；每Turn强制重读会阻断长命令期间的poll/stop，因此本片不引入该路径。根规则不授予额外权限，现有Worker独占边界保持。
+
+库层及应用接入均先取得行为红测，再实现并验证。新增7项库回归与3项应用回归全部通过，覆盖根内范围、无文件/库显式启用、读取错误、权限变更、容量准入、Session快照、恢复/子方读取新版及压缩保留。项目规则独立于权限说明和History，父子包装均转发，旧文件级resume同步接入；读取失败有简繁英提示。
+
+最终`cargo test --offline --no-fail-fast -- --test-threads=1`在独立临时`LOCALAPPDATA`下53组、1134通过、0失败、30项既有忽略；`cargo fmt`、差异和新增文档本地链接检查通过。集中轻量复核无实质阻塞；`scripts/dev-install.ps1 -NoPathUpdate`已完成debug应用及MXC helper构建安装，未修改PATH。
+
+真实模型是否遵守项目约定须单独体验，不以文本注入成功代替。可在目标工作区根规则写入明确约定，新开会话执行一个小任务，核对修改和交付是否遵守；修改规则后须重新装配Session，不把当前Session旧快照视为热更新失败。
 
 ### 编码 Agent 精修第1项：默认行为与系统提示词
 

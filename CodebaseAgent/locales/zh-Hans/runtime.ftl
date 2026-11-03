@@ -7,6 +7,7 @@ runtime-delete-recovery = 会话已删除，但当前会话恢复失败：{ $err
 runtime-operation-recovery = { $error }；当前会话恢复失败：{ $recovery }
 runtime-recovery-path = 对话恢复失败：{ $error }；原路径保留：{ $path }
 runtime-binding-changed = 对话的仓库绑定已改变
+runtime-project-instructions = 无法加载工作区根目录的 AGENTS.md：{ $error }
 runtime-switch-restored = 会话切换失败：{ $error }；原对话已重新打开
 runtime-switch-recovery = 会话切换失败：{ $error }；原对话恢复失败：{ $fallback }。原路径保留：{ $path }
 runtime-thread-create = 创建对话记录失败：{ $error }

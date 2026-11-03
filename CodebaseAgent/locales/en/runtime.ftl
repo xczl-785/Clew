@@ -7,6 +7,7 @@ runtime-delete-recovery = Conversation deleted, but restoring the current conver
 runtime-operation-recovery = { $error }; restoring the current conversation failed: { $recovery }
 runtime-recovery-path = Conversation recovery failed: { $error }; original path retained: { $path }
 runtime-binding-changed = Conversation repository binding changed
+runtime-project-instructions = Could not load AGENTS.md at the workspace root: { $error }
 runtime-switch-restored = Conversation switch failed: { $error }; the original conversation was reopened
 runtime-switch-recovery = Conversation switch failed: { $error }; restoring the original also failed: { $fallback }. Original path retained: { $path }
 runtime-thread-create = Could not create conversation records: { $error }

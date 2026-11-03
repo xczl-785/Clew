@@ -837,6 +837,13 @@
     "context": "runtime presentation",
     "max_columns": null
   },
+  "runtime-project-instructions": {
+    "args": {
+      "error": "text"
+    },
+    "context": "Session preparation failed to load the bound workspace root AGENTS.md; error is a repository error code, not rule content",
+    "max_columns": null
+  },
   "runtime-switch-restored": {
     "args": {
       "error": "text"

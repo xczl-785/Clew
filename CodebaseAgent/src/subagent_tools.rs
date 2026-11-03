@@ -264,6 +264,9 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
     }
+    fn project_instructions(&self) -> Option<&str> {
+        self.repository_tools.project_instructions()
+    }
     fn prepare_managed(
         &mut self,
         name: &str,
@@ -592,6 +595,9 @@ impl ToolExecutor for ChildTools {
     fn permission_context(&self) -> Option<String> {
         self.repository_tools.permission_context()
     }
+    fn project_instructions(&self) -> Option<&str> {
+        self.repository_tools.project_instructions()
+    }
     fn prepare_managed(
         &mut self,
         name: &str,
@@ -740,6 +746,46 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn project_rules_survive_parent_and_child_tool_wrappers() {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.0.join("repo/AGENTS.md"), "CURRENT_PROJECT_RULE").unwrap();
+        let (settings, snapshot, repository, _, session, _) =
+            fixture.setup("127.0.0.1:9".parse().unwrap(), 1);
+        let parent = SubagentTools::new(
+            ToolRegistry::new(repository.clone())
+                .with_project_instructions()
+                .unwrap(),
+            session,
+            snapshot,
+            settings,
+            fixture.0.join("accounts"),
+        );
+        let child = ChildTools {
+            repository_tools: ToolRegistry::new(repository)
+                .with_project_instructions()
+                .unwrap(),
+            identity: SessionIdentity::new("child", "child-session").unwrap(),
+            parent: "parent".to_owned(),
+            parent_inbox: CollaborationInbox::default(),
+            inbox: CollaborationInbox::default(),
+        };
+        assert_eq!(parent.project_instructions(), Some("CURRENT_PROJECT_RULE"));
+        assert_eq!(child.project_instructions(), Some("CURRENT_PROJECT_RULE"));
+        assert!(
+            !parent
+                .permission_context()
+                .unwrap()
+                .contains("CURRENT_PROJECT_RULE")
+        );
+        assert!(
+            !child
+                .permission_context()
+                .unwrap()
+                .contains("CURRENT_PROJECT_RULE")
+        );
     }
 
     fn incoming(id: &str) -> CollaborationMessage {
