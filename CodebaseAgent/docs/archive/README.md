@@ -4,7 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
-| [2026-11-03 多Agent订单工具体验](2026-11-03-multi-agent-coding-experience.md) | 用户确认安装版试用、真实两子分工、空价格失败followup修正及22项集成通过；源码只读核对，理解复核单独记录 |
+| [2026-11-03 多Agent订单工具体验与收口](2026-11-03-multi-agent-coding-experience.md) | 安装版两子分工、空价格失败followup修正及22项集成通过；用户确认关键理解并关闭第4项，剩余Deferred归STATUS |
 | [2026-11-03 多Agent编码集成验证](2026-11-03-multi-agent-coding-validation.md) | 真实父子编辑/来源、共享文件冲突、父MXC组合失败→修正→通过；ChildTools上下文修复，69项相关检查，真实模型体验待验 |
 | [2026-11-03 长命令续接技术交付](2026-11-03-command-continuation-delivery.md) | 保留Exclusive、短观察/增量/停止、同Session跨Turn、Skills协调修正与原生125秒证据；stdin/PTY未交付 |
 | [2026-11-03 Delete/Move技术交付](2026-11-03-delete-move-delivery.md) | 现成引擎接入、两端权限、同对象保护、真实删除锁部分结果、360项相关检查与安装；用户体验独立记录 |
