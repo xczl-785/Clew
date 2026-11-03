@@ -96,7 +96,7 @@ impl SubagentSession {
         entry: SubagentCatalogEntry,
         settings: &AppConfig,
         accounts_root: std::path::PathBuf,
-    ) -> Result<String, ToolResult> {
+    ) -> Result<(String, Option<serde_json::Value>), ToolResult> {
         ensure_restorable(&entry)?;
         let saved = entry
             .model
@@ -129,6 +129,7 @@ impl SubagentSession {
         let identity = SessionIdentity::new(&entry.thread_id, crate::new_runtime_id("session"))
             .map_err(|_| failed("InvalidSubagentHistory"))?;
         let parent_inbox = self.inbox();
+        let mut instruction_truncation = None;
         children
             .restore_with_inbox(entry.name, identity, |identity, inbox| {
                 let child_identity = identity.clone();
@@ -137,15 +138,17 @@ impl SubagentSession {
                     .unwrap()
                     .reopen_subagent(&self.catalog, &self.parent, identity, &model)
                     .map(|prepared| {
-                        prepared
-                            .agent
-                            .map_tool_executor(|repository_tools| ChildTools {
+                        prepared.agent.map_tool_executor(|repository_tools| {
+                            instruction_truncation =
+                                instruction_truncation_metadata(&repository_tools);
+                            ChildTools {
                                 repository_tools,
                                 identity: child_identity,
                                 parent: self.parent.clone(),
                                 parent_inbox,
                                 inbox,
-                            })
+                            }
+                        })
                     })
                     .map_err(|error| error.to_string())
             })
@@ -157,7 +160,7 @@ impl SubagentSession {
                     _ => "SubagentRestoreFailed",
                 })
             })?;
-        Ok(entry.thread_id)
+        Ok((entry.thread_id, instruction_truncation))
     }
 }
 

@@ -60,6 +60,42 @@ fn model(config: SiwcModelConfig, url: String) -> SiwcModel {
     model.endpoint = url;
     model
 }
+
+#[test]
+fn instruction_context_is_a_separate_user_message_for_native_responses() {
+    use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
+    let case = Case::new();
+    let base = ModelRequest::new(
+        "host system".to_owned(),
+        vec![HistoryEntry::UserMessage("actual task".to_owned())],
+        vec![],
+    );
+    let request = base
+        .clone()
+        .with_instruction_context(Some(InstructionSnapshot {
+            documents: vec![InstructionDocument {
+                source: "/fixture/AGENTS.md".into(),
+                scope: InstructionScope::Directory("/fixture".into()),
+                content: "NATIVE_PROJECT_RULE".to_owned(),
+                truncated: false,
+            }],
+        }));
+    let body = request_body(&case.config(), &request).unwrap();
+    assert_eq!(body["instructions"], "host system");
+    assert_eq!(body["input"][0]["role"], "user");
+    assert!(
+        body["input"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("NATIVE_PROJECT_RULE")
+    );
+    assert_eq!(body["input"][1]["content"], "actual task");
+    let model = SiwcModel::new(case.config());
+    assert!(
+        model.estimate_request_tokens(&request).unwrap()
+            > model.estimate_request_tokens(&base).unwrap()
+    );
+}
 fn sse(event: Value) -> String {
     format!("data: {event}\n\n")
 }

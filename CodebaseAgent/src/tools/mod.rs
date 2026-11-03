@@ -6,6 +6,9 @@ use crate::TurnCancellation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::project_instructions::{
+    GlobalInstructionSource, InstructionLoadError, InstructionSnapshot, load_global, load_project,
+};
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
 mod editing;
@@ -18,7 +21,6 @@ pub use execution::{
 };
 
 const MAXIMUM_FILE_BYTES: u64 = 1024 * 1024;
-const MAXIMUM_PROJECT_INSTRUCTIONS_BYTES: u64 = 32 * 1024;
 const MAXIMUM_READ_LINES: usize = 200;
 const MAXIMUM_OUTPUT_BYTES: usize = 32 * 1024;
 const MAXIMUM_LIST_ENTRIES: usize = 500;
@@ -159,7 +161,7 @@ pub trait ToolExecutor {
         None
     }
     /// Current project guidance, separate from host-owned permission facts.
-    fn project_instructions(&self) -> Option<&str> {
+    fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         None
     }
     /// Optional resource-owning job. Publishing a result does not release the
@@ -238,7 +240,8 @@ pub trait ToolExecutor {
 #[derive(Clone)]
 pub struct ToolRegistry {
     repository: crate::repository::RepositoryAccess,
-    project_instructions: Option<String>,
+    project_instructions: Option<InstructionSnapshot>,
+    global_instruction_source: GlobalInstructionSource,
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
     #[cfg(windows)]
@@ -250,6 +253,7 @@ impl ToolRegistry {
         Self {
             repository: crate::repository::RepositoryAccess::read_only(repository),
             project_instructions: None,
+            global_instruction_source: GlobalInstructionSource::Disabled,
             skills: None,
             editing: None,
             #[cfg(windows)]
@@ -275,7 +279,9 @@ impl ToolRegistry {
             permissions,
         )?;
         if self.project_instructions.is_some() {
-            self = self.with_project_instructions()?;
+            self = self
+                .with_project_instructions()
+                .map_err(|error| error.cause)?;
         }
         if self.editing.is_some() {
             self.editing = Some(editing::EditingTools::new(self.repository.clone()));
@@ -294,16 +300,36 @@ impl ToolRegistry {
         self
     }
 
-    /// Load the bound root's AGENTS.md as a host-prepared Session snapshot.
-    pub fn with_project_instructions(mut self) -> Result<Self, RepositoryError> {
-        self.project_instructions = match self
-            .repository
-            .read_text("AGENTS.md", MAXIMUM_PROJECT_INSTRUCTIONS_BYTES)
-        {
-            Ok(file) => Some(file.text().to_owned()),
-            Err(RepositoryError::NotFound) => None,
-            Err(error) => return Err(error),
+    /// Select global guidance and load the complete host-prepared Session snapshot.
+    pub fn with_global_instruction_source(
+        mut self,
+        source: GlobalInstructionSource,
+    ) -> Result<Self, InstructionLoadError> {
+        self.global_instruction_source = source;
+        self.with_project_instructions()
+    }
+
+    /// Discover project guidance without changing the bound workspace or its permissions.
+    pub fn with_project_instructions(mut self) -> Result<Self, InstructionLoadError> {
+        let permissions = self.repository.permissions();
+        let mut documents = match &self.global_instruction_source {
+            GlobalInstructionSource::Disabled => Vec::new(),
+            GlobalInstructionSource::Directory(root) => load_global(root, permissions)?,
+            GlobalInstructionSource::Inherited(documents) => {
+                for document in documents {
+                    if !permissions.can_read(&document.source) {
+                        return Err(InstructionLoadError {
+                            path: document.source.clone(),
+                            cause: RepositoryError::AccessDenied,
+                        });
+                    }
+                }
+                documents.clone()
+            }
         };
+        documents.extend(load_project(self.repository.root(), permissions)?);
+        self.project_instructions =
+            (!documents.is_empty()).then_some(InstructionSnapshot { documents });
         Ok(self)
     }
 
@@ -554,8 +580,8 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
-    fn project_instructions(&self) -> Option<&str> {
-        self.project_instructions.as_deref()
+    fn project_instructions(&self) -> Option<&InstructionSnapshot> {
+        self.project_instructions.as_ref()
     }
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
         Some(self.repository.permissions())

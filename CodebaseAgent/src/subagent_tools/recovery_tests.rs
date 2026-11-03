@@ -51,6 +51,116 @@ fn success(result: &ToolResult) -> Value {
     serde_json::from_str(result.content()).unwrap()
 }
 
+#[test]
+fn instruction_truncation_sources_are_bounded_and_preserve_order() {
+    use codebase_agent::project_instructions::{
+        InstructionDocument, InstructionScope, InstructionSnapshot,
+    };
+    struct SnapshotTools(InstructionSnapshot);
+    impl ToolExecutor for SnapshotTools {
+        fn project_instructions(&self) -> Option<&InstructionSnapshot> {
+            Some(&self.0)
+        }
+        fn prepare(&mut self, _: &str, _: &str) -> ToolJob {
+            panic!("metadata extraction must not execute a tool")
+        }
+    }
+    let mut tools = SnapshotTools(InstructionSnapshot {
+        documents: (0..64)
+            .map(|index| InstructionDocument {
+                source: format!("/fixture/{index}/{}AGENTS.md", "路径\\\"".repeat(400)).into(),
+                scope: InstructionScope::Directory("/fixture".into()),
+                content: String::new(),
+                truncated: true,
+            })
+            .collect(),
+    });
+    let notice = instruction_truncation_metadata(&tools).unwrap();
+    let sources = notice["sources"].as_array().unwrap();
+    let omitted = notice["omitted_sources"].as_u64().unwrap() as usize;
+    assert!(omitted > 0);
+    assert_eq!(sources.len() + omitted, 64);
+    assert!(serde_json::to_vec(sources).unwrap().len() <= 16 * 1024);
+    for (source, document) in sources.iter().zip(&tools.0.documents) {
+        assert_eq!(
+            source.as_str().unwrap(),
+            document.source.display().to_string()
+        );
+    }
+    let output = json!({"agent_id":"child", "task_name":"reader", "instruction_truncation":notice});
+    assert!(output.to_string().len() < 32 * 1024);
+    for document in &mut tools.0.documents {
+        document.truncated = false;
+    }
+    assert!(instruction_truncation_metadata(&tools).is_none());
+}
+
+#[tokio::test]
+async fn child_instruction_truncation_is_reported_on_spawn_and_unloaded_followup() {
+    let fixture = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let rules = fixture.0.join("repo/AGENTS.md");
+    std::fs::write(&rules, "SMALL_PARENT_RULE").unwrap();
+    let (settings, snapshot, repository, _, session, _) = fixture.setup(address, 1);
+    let parent_tools = ToolRegistry::new(repository)
+        .with_project_instructions()
+        .unwrap();
+    assert!(!parent_tools.project_instructions().unwrap().is_truncated());
+    let tools = SubagentTools::new(
+        parent_tools,
+        session.clone(),
+        snapshot,
+        settings,
+        fixture.0.join("accounts"),
+    );
+    // The child's fresh project snapshot differs from its parent's installed one.
+    std::fs::write(&rules, "r".repeat(32 * 1024 + 1)).unwrap();
+    let (_, spawned) = call(
+        tools,
+        "spawn_agent",
+        json!({"task_name":"truncated-reader", "message":"inspect project", "fork_turns":"none"}),
+    )
+    .await;
+    let spawned = success(&spawned);
+    let id = spawned["agent_id"].as_str().unwrap().to_owned();
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    http_request(&mut stream).await;
+    http_answer(stream, json!({"content":"first finding"}), "stop").await;
+    settle(&session, &id).await;
+    session.shutdown().await;
+
+    let (tools, restored, _) = tools_for(&fixture, address, 1);
+    let (_, followed) = call(
+        tools,
+        "followup_task",
+        json!({"target":id,"message":"continue saved work"}),
+    )
+    .await;
+    let followed = success(&followed);
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    http_request(&mut stream).await;
+    http_answer(stream, json!({"content":"second finding"}), "stop").await;
+    settle(&restored, &id).await;
+    restored.shutdown().await;
+
+    // Assert the new behavior only after both live drivers have been reclaimed.
+    for output in [spawned, followed] {
+        let notice = &output["instruction_truncation"];
+        assert_eq!(notice["project_budget_bytes"], 32 * 1024);
+        assert_eq!(notice["omitted_sources"], 0);
+        let sources = notice["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 1);
+        assert!(sources[0].as_str().unwrap().ends_with("AGENTS.md"));
+    }
+}
+
 #[tokio::test]
 async fn recovery_preserves_effective_reasoning_instead_of_profile_default() {
     let fixture = Fixture::new();

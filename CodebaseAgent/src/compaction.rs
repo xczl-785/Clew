@@ -73,7 +73,8 @@ where
             CODEX_COMPACTION_PROMPT.trim().to_owned(),
         ));
         let compaction_request =
-            ModelRequest::new(request.instructions().to_owned(), history, Vec::new());
+            ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
+                .with_instruction_context(request.instruction_context().cloned());
 
         match self
             .model
@@ -89,5 +90,43 @@ where
             )),
             Err(error) => Err(CompactionError::Model(error)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
+
+    struct CaptureModel(Option<ModelRequest>);
+    impl Model for CaptureModel {
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.0 = Some(request);
+            Ok(ModelResponse::final_text("summary"))
+        }
+    }
+
+    #[tokio::test]
+    async fn instruction_context_survives_tool_free_compactor_request() {
+        let snapshot = InstructionSnapshot {
+            documents: vec![InstructionDocument {
+                source: "/fixture/AGENTS.md".into(),
+                scope: InstructionScope::Directory("/fixture".into()),
+                content: "PRESERVED_PROJECT_RULE".to_owned(),
+                truncated: false,
+            }],
+        };
+        let request = ModelRequest::new(
+            "host system".to_owned(),
+            vec![HistoryEntry::UserMessage("task".to_owned())],
+            vec![],
+        )
+        .with_instruction_context(Some(snapshot.clone()));
+        let mut compactor = ModelCompactor::new(CaptureModel(None));
+        assert_eq!(compactor.compact(&request).await.unwrap(), "summary");
+        let sent = compactor.into_model().0.unwrap();
+        assert_eq!(sent.instruction_context(), Some(&snapshot));
+        assert_eq!(sent.history().len(), 2);
+        assert!(sent.tools().is_empty());
     }
 }

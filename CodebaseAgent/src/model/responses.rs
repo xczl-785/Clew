@@ -15,7 +15,7 @@ pub(super) fn request_body(
     max_output: u32,
     extra: &Value,
 ) -> Result<Value, ModelError> {
-    let input = super::history_projection::responses_input(request.history(), None)?;
+    let input = super::history_projection::responses_request_input(request, None)?;
     let mut body = json!({"model":model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"max_output_tokens":max_output,"reasoning":{"effort":"none"}});
     if !request.tools().is_empty() {
         body["tools"] = json!(request.tools().iter().map(|tool|json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters()})).collect::<Vec<_>>());

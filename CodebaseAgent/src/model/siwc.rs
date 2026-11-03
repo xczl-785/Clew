@@ -191,7 +191,7 @@ fn auth_failure(kind: AuthErrorKind) -> ModelError {
 }
 
 fn request_body(config: &SiwcModelConfig, request: &ModelRequest) -> Result<Value, ModelError> {
-    let input = super::replay_responses_history(&config.scope(), request.history())?;
+    let input = super::history_projection::responses_request_input(request, Some(&config.scope()))?;
     let mut body = json!({"model":config.model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"include":["reasoning.encrypted_content"]});
     if let Some(effort) = &config.reasoning_effort {
         body["reasoning"] = json!({"effort":effort});

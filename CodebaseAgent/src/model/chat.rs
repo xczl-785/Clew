@@ -35,6 +35,9 @@ pub(super) fn to_genai_request_with_reasoning(
 ) -> Result<ChatRequest, ModelError> {
     use super::history_projection::{Entry, Part, project, reasoning_text};
     let mut messages = Vec::new();
+    if let Some(context) = request.instruction_context() {
+        messages.push(ChatMessage::user(context.render()));
+    }
     let mut compaction_summary = None;
     // A declared wire dialect alone does not imply the model consumes historical
     // reasoning. Off and tool-free requests (including summaries) need readable

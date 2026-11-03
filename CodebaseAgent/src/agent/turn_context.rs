@@ -89,7 +89,8 @@ where
             request.instructions().to_owned(),
             summarized_history,
             self.tool_executor.specifications(),
-        );
+        )
+        .with_instruction_context(request.instruction_context().cloned());
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;
@@ -173,11 +174,7 @@ where
         );
         self.append_skill_catalog(&mut replacement)
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let compacted_request = ModelRequest::new(
-            self.model_instructions(),
-            replacement,
-            self.tool_executor.specifications(),
-        );
+        let compacted_request = self.model_request(replacement);
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
         if let (Some(before_tokens), Some(after_tokens)) =

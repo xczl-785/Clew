@@ -8,6 +8,36 @@ use std::{fs, path::PathBuf};
 mod support;
 use support::ScriptedModel;
 
+#[test]
+fn global_rules_precede_project_rules_and_children_inherit_the_applied_global_snapshot() {
+    use codebase_agent::project_instructions::{GlobalInstructionSource, InstructionScope};
+    let fixture = Fixture::new();
+    let application = fixture.0.join("application");
+    fs::create_dir(&application).unwrap();
+    fs::write(application.join("AGENTS.md"), "GLOBAL_V1").unwrap();
+    fixture.write("PROJECT_V1");
+    let parent = fixture
+        .registry()
+        .with_global_instruction_source(GlobalInstructionSource::Directory(application.clone()))
+        .unwrap();
+    let snapshot = parent.project_instructions().unwrap();
+    assert_eq!(snapshot.documents.len(), 2);
+    assert_eq!(snapshot.documents[0].scope, InstructionScope::Global);
+    assert_eq!(snapshot.documents[0].content, "GLOBAL_V1");
+    assert_eq!(snapshot.documents[1].content, "PROJECT_V1");
+    let applied_global = snapshot.global_documents();
+    fs::write(application.join("AGENTS.md"), "GLOBAL_V2").unwrap();
+    fixture.write("PROJECT_V2");
+    let child = fixture
+        .registry()
+        .with_global_instruction_source(GlobalInstructionSource::Inherited(applied_global))
+        .unwrap();
+    let child_snapshot = child.project_instructions().unwrap();
+    assert_eq!(child_snapshot.documents[0].content, "GLOBAL_V1");
+    assert_eq!(child_snapshot.documents[1].content, "PROJECT_V2");
+    assert_eq!(snapshot.documents[1].content, "PROJECT_V1");
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -47,7 +77,13 @@ async fn root_rules_reach_each_request_without_becoming_history_or_permission_fa
     fs::create_dir(fixture.0.join("repo/sub")).unwrap();
     fs::write(fixture.0.join("repo/sub/AGENTS.md"), "NESTED_RULE").unwrap();
     let tools = fixture.registry().with_project_instructions().unwrap();
-    assert!(tools.project_instructions().unwrap().contains("ROOT_RULE"));
+    assert!(
+        tools
+            .project_instructions()
+            .unwrap()
+            .render()
+            .contains("ROOT_RULE")
+    );
     assert!(!tools.permission_context().unwrap().contains("ROOT_RULE"));
     let mut agent = Agent::with_tool_executor(
         ScriptedModel::from_responses([
@@ -64,7 +100,8 @@ async fn root_rules_reach_each_request_without_becoming_history_or_permission_fa
     let (model, _, history) = agent.into_parts();
     assert_eq!(model.received_requests().len(), 2);
     for request in model.received_requests() {
-        let instructions = request.instructions();
+        assert!(!request.instructions().contains("ROOT_RULE"));
+        let instructions = request.instruction_context().unwrap().render();
         assert!(instructions.contains("ROOT_RULE"));
         assert!(!instructions.contains("UPDATED_RULE"));
         assert!(!instructions.contains("OUTSIDE_RULE"));
@@ -122,30 +159,54 @@ async fn restored_session_uses_current_rules_instead_of_persisting_the_old_snaps
     .unwrap();
     restored.run_turn("next task").await.unwrap();
     let model = restored.into_model();
-    let instructions = model.received_requests()[0].instructions();
+    assert!(
+        !model.received_requests()[0]
+            .instructions()
+            .contains("CURRENT_RULE")
+    );
+    let instructions = model.received_requests()[0]
+        .instruction_context()
+        .unwrap()
+        .render();
     assert!(instructions.contains("CURRENT_RULE"));
     assert!(!instructions.contains("OLD_RULE"));
 }
 
 #[test]
-fn unreadable_or_oversized_rules_are_errors_instead_of_partial_instructions() {
+fn invalid_text_is_rejected_and_project_budget_truncation_is_explicit() {
     let fixture = Fixture::new();
     for (bytes, expected) in [
-        (vec![b'x'; 32 * 1024 + 1], RepositoryError::FileTooLarge),
         (vec![b'x', 0], RepositoryError::BinaryFile),
         (vec![0xff], RepositoryError::BinaryFile),
     ] {
         fs::write(fixture.0.join("repo/AGENTS.md"), bytes).unwrap();
         assert_eq!(
-            fixture.registry().with_project_instructions().err(),
+            fixture
+                .registry()
+                .with_project_instructions()
+                .err()
+                .map(|error| error.cause),
             Some(expected)
         );
     }
+    fixture.write(&"x".repeat(32 * 1024 + 1));
+    let truncated = fixture.registry().with_project_instructions().unwrap();
+    assert!(truncated.project_instructions().unwrap().is_truncated());
+    assert_eq!(
+        truncated.project_instructions().unwrap().documents[0]
+            .content
+            .len(),
+        32 * 1024
+    );
     fs::remove_file(fixture.0.join("repo/AGENTS.md")).unwrap();
     fs::create_dir(fixture.0.join("repo/AGENTS.md")).unwrap();
-    assert_eq!(
-        fixture.registry().with_project_instructions().err(),
-        Some(RepositoryError::NotAFile)
+    assert!(
+        fixture
+            .registry()
+            .with_project_instructions()
+            .unwrap()
+            .project_instructions()
+            .is_none()
     );
 }
 
@@ -166,7 +227,8 @@ fn project_rules_obey_read_permissions_including_after_permissions_are_replaced(
             .with_permissions(permissions.clone())
             .unwrap()
             .with_project_instructions()
-            .err(),
+            .err()
+            .map(|error| error.cause),
         Some(RepositoryError::AccessDenied)
     );
     assert_eq!(
@@ -178,6 +240,46 @@ fn project_rules_obey_read_permissions_including_after_permissions_are_replaced(
             .err(),
         Some(RepositoryError::AccessDenied)
     );
+}
+
+#[test]
+fn inherited_global_rules_check_original_target_permissions_without_rereading_the_file() {
+    use codebase_agent::project_instructions::GlobalInstructionSource;
+    let fixture = Fixture::new();
+    let application = fixture.0.join("application");
+    fs::create_dir(&application).unwrap();
+    let path = application.join("AGENTS.md");
+    fs::write(&path, "APPLIED_GLOBAL_RULE").unwrap();
+    let tools = fixture
+        .registry()
+        .with_global_instruction_source(GlobalInstructionSource::Directory(application))
+        .unwrap();
+    let global = tools.project_instructions().unwrap().global_documents();
+    let original_target = global[0].source.clone();
+    fs::remove_file(&path).unwrap();
+    let child = fixture
+        .registry()
+        .with_global_instruction_source(GlobalInstructionSource::Inherited(global.clone()))
+        .unwrap();
+    assert_eq!(
+        child.project_instructions().unwrap().documents[0].content,
+        "APPLIED_GLOBAL_RULE"
+    );
+    let permissions = codebase_agent::permissions::PermissionSettings {
+        denied: vec![original_target],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&fixture.0.join("repo"), &[])
+    .unwrap();
+    let error = fixture
+        .registry()
+        .with_permissions(permissions)
+        .unwrap()
+        .with_global_instruction_source(GlobalInstructionSource::Inherited(global))
+        .err()
+        .unwrap();
+    assert_eq!(error.cause, RepositoryError::AccessDenied);
 }
 
 #[tokio::test]
@@ -200,7 +302,14 @@ async fn project_rules_count_toward_capacity_before_sampling() {
 struct Summary;
 impl Compactor for Summary {
     async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
-        assert!(request.instructions().contains("ROOT_RULE"));
+        assert!(!request.instructions().contains("ROOT_RULE"));
+        assert!(
+            request
+                .instruction_context()
+                .unwrap()
+                .render()
+                .contains("ROOT_RULE")
+        );
         Ok("Small task summary".to_owned())
     }
 }
@@ -235,7 +344,9 @@ async fn compaction_keeps_project_rules_outside_the_replaced_history() {
     assert_eq!(model.received_requests().len(), 2);
     assert!(
         model.received_requests()[1]
-            .instructions()
+            .instruction_context()
+            .unwrap()
+            .render()
             .contains("ROOT_RULE")
     );
     assert!(matches!(

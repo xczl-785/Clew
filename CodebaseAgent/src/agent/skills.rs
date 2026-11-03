@@ -94,11 +94,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         );
         self.append_skill_catalog(&mut history)
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = ModelRequest::new(
-            self.model_instructions(),
-            history,
-            self.tool_executor.specifications(),
-        );
+        let request = self.model_request(history);
         let candidate = PreparedModelRequest {
             encoded_bytes: request.encoded_size_bytes(),
             estimated_tokens: self

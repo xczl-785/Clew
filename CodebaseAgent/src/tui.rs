@@ -195,6 +195,7 @@ pub struct TuiMetadata {
     pub model_profiles: Vec<ModelListItem>,
     pub restored_session: Option<RestoredSessionView>,
     pub recovery_events: Vec<ThreadRecoveryEvent>,
+    pub instruction_notice: Option<Text>,
     pub initial_question: Option<String>,
 }
 
@@ -2137,6 +2138,11 @@ impl TuiState {
             readonly_surfaces: Vec::new(),
             delivery: steering::InputDelivery::default(),
         };
+        if let Some(notice) = metadata.instruction_notice {
+            state
+                .conversation
+                .push_product(MessagePresentation::LocalNotice, notice);
+        }
         for event in metadata.recovery_events {
             let message = match event {
                 ThreadRecoveryEvent::TailBytesDiscarded { bytes } => {
@@ -5517,8 +5523,25 @@ mod tests {
             model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
+            instruction_notice: None,
             initial_question: None,
         }
+    }
+
+    #[test]
+    fn instruction_sources_notice_is_visible_without_becoming_conversation_history() {
+        let mut metadata = metadata();
+        metadata.instruction_notice = Some(
+            codebase_agent::i18n::messages::runtime_project_instructions_truncated(
+                "src/AGENTS.override.md".to_owned(),
+            )
+            .into(),
+        );
+        let state = TuiState::new(metadata);
+        let text = rendered_conversation(&state);
+        assert!(text.contains("32"), "{text}");
+        assert!(text.contains("src/AGENTS.override.md"), "{text}");
+        assert!(!state.has_conversation_history);
     }
 
     #[test]
@@ -6299,6 +6322,7 @@ mod tests {
             model_profiles: Vec::new(),
             restored_session: None,
             recovery_events: Vec::new(),
+            instruction_notice: None,
             initial_question: None,
         };
         metadata.restored_session = Some(RestoredSessionView {

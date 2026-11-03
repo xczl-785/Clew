@@ -5,7 +5,7 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、批次内有界并行工具、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、跨 Turn/Agent 调度或 Subagent。
+- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、独立规则上下文、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、批次内有界并行工具、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、跨 Turn/Agent 调度或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
   - `Agent::run_turn_with_cancellation`
@@ -126,18 +126,23 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 
 ### AR-010: Model context is assembled separately from History
 
-Agent 通过 `model_instructions` 将编译时嵌入的 `src/prompts/coding.md` 与当前工具能力、宿主权限上下文及项目根规则快照组合，并与当时的 History 投影和 ToolSpec 共同组成 ModelRequest。普通请求、Skills 准备、压缩后容量检查及恢复容量投影复用相同指令来源。应用在Session装配时读取绑定根`AGENTS.md`；纯库调用者通过`ToolRegistry::with_project_instructions`显式启用。`ToolExecutor::project_instructions`独立于权限上下文，父子工具适配器转发同一接口。规则只在当前Session复用，重建时重新读取，具体范围和失败语义见[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
+Agent的`model_instructions`只组合编译时嵌入的`src/prompts/coding.md`与宿主能力/权限说明；当前`InstructionSnapshot`经独立`ModelRequest.instruction_context`携带。模型适配器将规则投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入基础system正文。普通采样、Skills准备、压缩候选、压缩器及恢复容量投影使用同一完整请求来源，计量不能省略规则。
 
-History 不保存 system instructions或根规则快照；显式 checkpoint 摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。默认编码行为以[行为契约](../contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；指令被正确组装不等于真实模型任务质量已验收。
+应用在Session装配时加载CBA全局规则与项目祖先链，ToolRegistry持有固定快照，`ToolExecutor::project_instructions`与权限上下文分离，父子工具包装转发同一接口。子方继承父方全局快照，项目部分按自己的环境重新读取；发现、候选、预算及生效时机只由[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)定义。主会话截断经本地Session元数据提供启动提示，该提示不写入History或Thread。子方创建或从Unloaded恢复时，成功工具结果的可选`instruction_truncation`携带有界来源诊断，沿现有Output和工具详情展示，不额外保证独立UI通知；无截断或已加载子方的普通followup结果保持原样。
+
+History不保存基础instructions、规则快照或渲染后的user规则消息；显式checkpoint摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。默认编码行为以[行为契约](../contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；投影及确定性测试不等于真实模型已经遵守项目规则或完成任务验收。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `Agent::run_turn`, `Agent::model_instructions`; `src/prompts/coding.md`; `src/agent/skills.rs`; `src/agent/turn_context.rs`
-- contract: `src/model/mod.rs` — `ModelRequest`
+- implementation: `src/agent/mod.rs` — `Agent::run_turn`, `Agent::model_instructions`; `src/prompts/coding.md`; `src/agent/skills.rs`; `src/agent/turn_context.rs`; `src/compaction.rs` — `ModelCompactor::compact`
+- implementation: `src/project_instructions.rs` — `InstructionSnapshot`, `load_global`, `load_project`, `GlobalInstructionSource`; `src/tools/mod.rs` — `ToolRegistry::with_global_instruction_source`, `ToolRegistry::with_project_instructions`
+- contract: `src/model/mod.rs` — `ModelRequest::with_instruction_context`, `ModelRequest::encoded_size_bytes`; `src/model/chat.rs`; `src/model/history_projection.rs` — `responses_request_input`
 - test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
 - tests: `tests/run_command.rs` — `editing_and_command_instructions_are_both_visible`; `tests/skills_runtime.rs` — `explicit_skill_capacity_check_includes_tool_instructions`; `tests/skills_compaction.rs` — `repeated_actual_compaction_preserves_clues_and_rereads_latest_body`（各次容量估算包含工具上下文）
-- tests: `tests/project_instructions.rs` — `root_rules_reach_each_request_without_becoming_history_or_permission_facts`、`missing_root_and_unconfigured_library_do_not_load_project_rules`、`restored_session_uses_current_rules_instead_of_persisting_the_old_snapshot`（根范围、固定快照与恢复更新）
-- tests: `tests/project_instructions.rs` — `unreadable_or_oversized_rules_are_errors_instead_of_partial_instructions`、`project_rules_obey_read_permissions_including_after_permissions_are_replaced`、`project_rules_count_toward_capacity_before_sampling`、`compaction_keeps_project_rules_outside_the_replaced_history`（完整读取、权限复验、容量和压缩）
-- tests: `src/model_runtime.rs` — `project_rules_are_loaded_for_new_reopened_and_child_sessions`、`invalid_project_rules_stop_session_preparation_with_localized_error`; `src/subagent_tools.rs` — `project_rules_survive_parent_and_child_tool_wrappers`（应用装配、错误展示与父子转发）
+- tests: `src/model/history_projection_tests.rs` — `instruction_context_is_a_user_message_before_history_in_custom_and_sdk_requests`, `instruction_context_precedes_native_history_without_rewriting_call_output_pairs`, `instruction_context_counts_toward_canonical_and_wire_capacity`; `src/model/siwc/tests.rs` — `instruction_context_is_a_separate_user_message_for_native_responses`; `src/compaction.rs` — `instruction_context_survives_tool_free_compactor_request`
+- tests: `tests/instruction_discovery.rs` — `project_chain_is_root_to_cwd_without_expanding_workspace_write_access`, `nearest_marker_stops_discovery_and_git_pointer_file_is_a_marker`, `no_project_marker_loads_only_cwd`, `project_override_wins_even_when_empty_and_directories_are_not_candidates`, `global_override_is_preferred_but_empty_override_falls_back`, `shared_project_budget_marks_truncated_and_unread_sources_without_invalid_utf8`, `read_denial_stops_loading_without_falling_back_or_changing_permissions`
+- tests: `tests/project_instructions.rs` — `root_rules_reach_each_request_without_becoming_history_or_permission_facts`, `restored_session_uses_current_rules_instead_of_persisting_the_old_snapshot`, `invalid_text_is_rejected_and_project_budget_truncation_is_explicit`, `project_rules_obey_read_permissions_including_after_permissions_are_replaced`, `global_rules_precede_project_rules_and_children_inherit_the_applied_global_snapshot`, `inherited_global_rules_check_original_target_permissions_without_rereading_the_file`, `project_rules_count_toward_capacity_before_sampling`, `compaction_keeps_project_rules_outside_the_replaced_history`
+- tests: `src/model_runtime.rs` — `instruction_sources_apply_to_parent_child_and_reopened_sessions`, `instruction_sources_truncation_has_a_localized_visible_notice`; `src/tui.rs` — `instruction_sources_notice_is_visible_without_becoming_conversation_history`; `src/subagent_tools.rs` — `project_rules_survive_parent_and_child_tool_wrappers`（应用装配、本地提示与父子转发）
+- test: `src/subagent_tools/recovery_tests.rs` — `child_instruction_truncation_is_reported_on_spawn_and_unloaded_followup`（子方新装配的截断状态经创建/恢复结果回流）
 
 ### AR-011: Context capacity is admitted before Model sampling
 

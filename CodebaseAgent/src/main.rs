@@ -6,9 +6,11 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::i18n::{LocaleSnapshot, messages};
+use codebase_agent::project_instructions::GlobalInstructionSource;
 use codebase_agent::{
     Agent, AgentLimits, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
-    ProductionModel, RepositoryBinding, SessionIdentity, TokenContextPolicy, ToolRegistry,
+    ProductionModel, RepositoryBinding, SessionIdentity, TokenContextPolicy, ToolExecutor,
+    ToolRegistry,
 };
 use codebase_agent::{local_data_root::LocalDataRoot, logging};
 #[cfg(test)]
@@ -409,6 +411,7 @@ async fn run_resumed_tui(
     let model = ProductionModel::new(model_config.clone());
     let compactor = ModelCompactor::new(ProductionModel::new(model_config));
     let environment = skill_environment(data_root, config_store.path())?;
+    let global_instruction_root = environment.application.path().to_owned();
     let tools = ToolRegistry::new(repository.clone()).with_skills(
         environment
             .session(&store, &app_config)
@@ -439,11 +442,12 @@ async fn run_resumed_tui(
             )
             .map_err(|error| error.to_string())?
     };
-    let tools = tools.with_project_instructions().map_err(|error| {
-        locale.format(&messages::runtime_project_instructions(format!(
-            "{error:?}"
-        )))
-    })?;
+    let tools = tools
+        .with_global_instruction_source(GlobalInstructionSource::Directory(global_instruction_root))
+        .map_err(|error| {
+            locale.format(&messages::runtime_project_instructions(error.to_string()))
+        })?;
+    let instruction_notice = model_runtime::instruction_notice(tools.project_instructions());
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
@@ -475,6 +479,7 @@ async fn run_resumed_tui(
             model_profiles: Vec::new(),
             restored_session,
             recovery_events,
+            instruction_notice,
             initial_question: None,
         },
         None,
@@ -503,11 +508,10 @@ async fn run_managed_tui(
     )
     .map_err(|error| locale.format(&messages::cli_repository_binding(format!("{error:?}"))))?;
     let repository_root = repository.root().display().to_string();
-    let catalog = ConversationCatalog::with_data_root(
-        data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?,
-        repository.clone(),
-    )
-    .map_err(|error| locale.format(&messages::cli_catalog_failed(format!("{error:?}"))))?;
+    let application_root =
+        data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
+    let catalog = ConversationCatalog::with_data_root(application_root, repository.clone())
+        .map_err(|error| locale.format(&messages::cli_catalog_failed(format!("{error:?}"))))?;
     let tool_runtime = startup_settings.execution_runtime();
     let skill_environment = skill_environment(data_root, &management.view().path)?;
     let factory = model_runtime::SessionFactory::new(
@@ -516,6 +520,9 @@ async fn run_managed_tui(
         tool_runtime.clone(),
         arguments.debug_compact,
     )
+    .with_global_instruction_source(GlobalInstructionSource::Directory(
+        application_root.path().to_owned(),
+    ))
     .with_skill_environment(skill_environment);
     let management = std::sync::Arc::new(std::sync::Mutex::new(management));
     let mut runtime = model_runtime::ModelRuntime::new(selected_model);
@@ -557,7 +564,10 @@ async fn run_managed_tui(
                     .await;
                 let child_factory = factory
                     .clone()
-                    .with_parent_permissions(prepared.permissions.clone());
+                    .with_parent_permissions(prepared.permissions.clone())
+                    .with_global_instruction_source(GlobalInstructionSource::Inherited(
+                        prepared.global_instructions.clone(),
+                    ));
                 let session = collaboration.attach(&prepared.thread_id, &child_factory, &catalog);
                 let inbox = session.inbox();
                 let (settings, accounts_root) = {
@@ -606,6 +616,7 @@ async fn run_managed_tui(
                             model_profiles,
                             restored_session,
                             recovery_events: prepared.recovery_events,
+                            instruction_notice: prepared.instruction_notice,
                             initial_question: initial_question.take(),
                         },
                         Some(context),
@@ -633,6 +644,7 @@ async fn run_managed_tui(
                             model_profiles,
                             restored_session: None,
                             recovery_events: Vec::new(),
+                            instruction_notice: None,
                             initial_question: None,
                         },
                         context,

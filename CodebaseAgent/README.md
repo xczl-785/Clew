@@ -17,7 +17,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
 - 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
 - 调整默认编码指引：[系统提示词](src/prompts/coding.md)；与压缩提示词一样编译时嵌入，修改后需重新构建安装。任务范围与交付要求见[默认编码行为契约](docs/contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)。
-- 使用项目根规则：在绑定工作区根放置`AGENTS.md`，应用装配Session时自动读取；来源、大小限制与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
+- 使用全局与项目规则：支持CBA用户目录规则、项目祖先目录链和`AGENTS.override.md`；来源、预算、作用域与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。
@@ -78,7 +78,9 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
-项目根`AGENTS.md`以当前Session快照进入指令，新建、重新打开、恢复或切换模型重建Session后读取磁盘上的新版本。已有Session不热更新；规则最多32 KiB，不可读取或超限会明确报错。此入口只自动加载绑定根规则，不向外查找父目录，也不自动加载子目录规则；修改子目录前仍需模型按路径查阅适用规则。
+规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。Windows全局目录默认为`%LOCALAPPDATA%/CodebaseAgent`；项目从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
+
+规则以Session快照作为独立user角色上下文发送，不混入基础系统提示或持久对话历史。已有Session不热更新；新建、重新打开、恢复或切换模型重建Session后读取新版，子Agent继承父方已应用的全局快照并重新加载项目规则。项目规则共享32 KiB读取预算，未完整加载的来源会在主会话启动提示、子方创建/恢复工具结果及模型上下文中标明；全局规则独立限32 KiB，超限或读取/文本错误明确报错。有效工作目录以下不全仓扫描，修改更深目录前仍需模型按路径查阅适用规则。
 
 在输入框输入 `$`（或 `/skills`）打开 Skill 候选，继续输入筛选，↑↓ 选择，Enter/Tab 插入；此时不会发送消息，继续写需求后再次 Enter 提交。选中引用整体编辑、删除，并携带具体包身份；Esc 关闭候选并保留文字。`/skills manage`（候选中 Ctrl+G）管理启用/禁用：空格切换、Enter 插入、R 刷新。`/skills refresh` 仍可显式刷新。选择不表示正文已读取；未知、歧义、失效或禁用的显式要求会保留草稿并提示修正，实际加载由运行时复验。
 

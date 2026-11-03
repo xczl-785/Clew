@@ -1,0 +1,256 @@
+use codebase_agent::RepositoryError;
+use codebase_agent::permissions::{EffectivePermissions, PermissionSettings};
+use codebase_agent::project_instructions::{InstructionScope, load_global, load_project};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const PROJECT_BUDGET: usize = 32 * 1024;
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "cba-instruction-discovery-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        fs::create_dir_all(path.join("repo/src/feature")).unwrap();
+        fs::create_dir_all(path.join("application")).unwrap();
+        Self(fs::canonicalize(path).unwrap())
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.path(path), text).unwrap();
+    }
+
+    fn permissions(&self, cwd: &Path) -> EffectivePermissions {
+        PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(cwd, &[])
+        .unwrap()
+    }
+
+    fn git(&self, path: &str) {
+        fs::create_dir(self.path(path).join(".git")).unwrap();
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn project_chain_is_root_to_cwd_without_expanding_workspace_write_access() {
+    let f = Fixture::new();
+    f.git("repo");
+    f.write("AGENTS.md", "OUTSIDE_PROJECT");
+    f.write("repo/AGENTS.md", "ROOT");
+    f.write("repo/src/AGENTS.md", "SOURCE");
+    f.write("repo/src/feature/AGENTS.md", "FEATURE");
+    fs::create_dir(f.path("repo/src/feature/deeper")).unwrap();
+    f.write("repo/src/feature/deeper/AGENTS.md", "NOT_DISCOVERED");
+    let cwd = f.path("repo/src/feature");
+    let permissions = f.permissions(&cwd);
+    let documents = load_project(&cwd, &permissions).unwrap();
+    assert_eq!(
+        documents
+            .iter()
+            .map(|doc| doc.content.as_str())
+            .collect::<Vec<_>>(),
+        ["ROOT", "SOURCE", "FEATURE"]
+    );
+    assert_eq!(documents[0].source, f.path("repo/AGENTS.md"));
+    assert_eq!(
+        documents[0].scope,
+        InstructionScope::Directory(f.path("repo"))
+    );
+    assert!(
+        !permissions
+            .write_snapshot()
+            .unwrap()
+            .can_write(&f.path("repo/AGENTS.md"))
+    );
+    assert!(
+        permissions
+            .write_snapshot()
+            .unwrap()
+            .can_write(&cwd.join("new.txt"))
+    );
+}
+
+#[test]
+fn nearest_marker_stops_discovery_and_git_pointer_file_is_a_marker() {
+    let f = Fixture::new();
+    f.git("repo");
+    f.write("repo/AGENTS.md", "OUTER_ROOT");
+    f.write("repo/src/.git", "gitdir: unused-in-this-discovery-test\n");
+    f.write("repo/src/AGENTS.md", "INNER_ROOT");
+    f.write("repo/src/feature/AGENTS.md", "CWD");
+    let cwd = f.path("repo/src/feature");
+    let documents = load_project(&cwd, &f.permissions(&cwd)).unwrap();
+    assert_eq!(
+        documents
+            .iter()
+            .map(|doc| doc.content.as_str())
+            .collect::<Vec<_>>(),
+        ["INNER_ROOT", "CWD"]
+    );
+}
+
+#[test]
+fn no_project_marker_loads_only_cwd() {
+    let f = Fixture::new();
+    f.write("repo/AGENTS.md", "ANCESTOR");
+    f.write("repo/src/feature/AGENTS.md", "CWD");
+    let cwd = f.path("repo/src/feature");
+    let documents = load_project(&cwd, &f.permissions(&cwd)).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].content, "CWD");
+}
+
+#[test]
+fn project_override_wins_even_when_empty_and_directories_are_not_candidates() {
+    let f = Fixture::new();
+    f.git("repo");
+    f.write("repo/AGENTS.override.md", "");
+    f.write("repo/AGENTS.md", "IGNORED_DEFAULT");
+    fs::create_dir(f.path("repo/src/AGENTS.override.md")).unwrap();
+    f.write("repo/src/AGENTS.md", "SOURCE_DEFAULT");
+    let cwd = f.path("repo/src");
+    let documents = load_project(&cwd, &f.permissions(&cwd)).unwrap();
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].source, f.path("repo/AGENTS.override.md"));
+    assert!(documents[0].content.is_empty());
+    assert_eq!(documents[1].content, "SOURCE_DEFAULT");
+}
+
+#[test]
+fn global_override_is_preferred_but_empty_override_falls_back() {
+    let f = Fixture::new();
+    let root = f.path("application");
+    let permissions = f.permissions(&f.path("repo"));
+    assert!(load_global(&root, &permissions).unwrap().is_empty());
+    f.write("application/AGENTS.md", "GLOBAL_DEFAULT");
+    f.write("application/AGENTS.override.md", "GLOBAL_OVERRIDE");
+    let documents = load_global(&root, &permissions).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].scope, InstructionScope::Global);
+    assert_eq!(documents[0].content, "GLOBAL_OVERRIDE");
+    f.write("application/AGENTS.override.md", " \r\n\t");
+    let documents = load_global(&root, &permissions).unwrap();
+    assert_eq!(documents[0].source, f.path("application/AGENTS.md"));
+    assert_eq!(documents[0].content, "GLOBAL_DEFAULT");
+}
+
+#[test]
+fn shared_project_budget_marks_truncated_and_unread_sources_without_invalid_utf8() {
+    let f = Fixture::new();
+    f.git("repo");
+    f.write("repo/AGENTS.md", &"r".repeat(PROJECT_BUDGET - 1));
+    f.write("repo/src/AGENTS.md", "你x");
+    f.write("repo/src/feature/AGENTS.md", "LATER");
+    let cwd = f.path("repo/src/feature");
+    let documents = load_project(&cwd, &f.permissions(&cwd)).unwrap();
+    assert_eq!(documents.len(), 3);
+    assert_eq!(documents[0].content.len(), PROJECT_BUDGET - 1);
+    assert!(!documents[0].truncated);
+    assert!(documents[1].content.is_empty());
+    assert!(documents[1].truncated);
+    assert!(documents[2].content.is_empty());
+    assert!(documents[2].truncated);
+}
+
+#[test]
+fn exact_project_budget_is_complete_while_global_oversize_is_an_error() {
+    let f = Fixture::new();
+    f.write("repo/AGENTS.md", &"p".repeat(PROJECT_BUDGET));
+    let cwd = f.path("repo");
+    let permissions = f.permissions(&cwd);
+    let project = load_project(&cwd, &permissions).unwrap();
+    assert_eq!(project[0].content.len(), PROJECT_BUDGET);
+    assert!(!project[0].truncated);
+    f.write("application/AGENTS.md", &"g".repeat(PROJECT_BUDGET + 1));
+    let error = load_global(&f.path("application"), &permissions).unwrap_err();
+    assert_eq!(error.path, f.path("application/AGENTS.md"));
+    assert_eq!(error.cause, RepositoryError::FileTooLarge);
+}
+
+#[test]
+fn read_denial_stops_loading_without_falling_back_or_changing_permissions() {
+    let f = Fixture::new();
+    f.write("repo/AGENTS.override.md", "OVERRIDE");
+    f.write("repo/AGENTS.md", "NOT_A_FALLBACK");
+    let cwd = f.path("repo");
+    let denied = f.path("repo/AGENTS.override.md");
+    let permissions = PermissionSettings {
+        denied: vec![denied.clone()],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&cwd, &[])
+    .unwrap();
+    let before = permissions.clone();
+    let error = load_project(&cwd, &permissions).unwrap_err();
+    assert_eq!(error.path, denied);
+    assert_eq!(error.cause, RepositoryError::AccessDenied);
+    assert_eq!(permissions, before);
+}
+
+#[test]
+fn invalid_text_is_not_silently_replaced_and_global_errors_do_not_fall_back() {
+    let f = Fixture::new();
+    let cwd = f.path("repo");
+    let permissions = f.permissions(&cwd);
+    for bytes in [vec![0xff], vec![b'a', 0]] {
+        fs::write(f.path("repo/AGENTS.md"), &bytes).unwrap();
+        assert_eq!(
+            load_project(&cwd, &permissions).unwrap_err().cause,
+            RepositoryError::BinaryFile
+        );
+        fs::write(f.path("application/AGENTS.override.md"), bytes).unwrap();
+        f.write("application/AGENTS.md", "NOT_A_FALLBACK");
+        assert_eq!(
+            load_global(&f.path("application"), &permissions)
+                .unwrap_err()
+                .cause,
+            RepositoryError::BinaryFile
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_sources_preserve_logical_scope_but_cannot_bypass_target_denial() {
+    let f = Fixture::new();
+    f.write("outside.md", "EXTERNAL_TARGET");
+    std::os::unix::fs::symlink(f.path("outside.md"), f.path("repo/AGENTS.md")).unwrap();
+    let cwd = f.path("repo");
+    let documents = load_project(&cwd, &f.permissions(&cwd)).unwrap();
+    assert_eq!(documents[0].source, f.path("repo/AGENTS.md"));
+    assert_eq!(documents[0].scope, InstructionScope::Directory(cwd.clone()));
+    let permissions = PermissionSettings {
+        denied: vec![f.path("outside.md")],
+        include_temp: false,
+        ..Default::default()
+    }
+    .resolve(&cwd, &[])
+    .unwrap();
+    assert_eq!(
+        load_project(&cwd, &permissions).unwrap_err().cause,
+        RepositoryError::AccessDenied
+    );
+}

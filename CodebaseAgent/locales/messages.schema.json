@@ -841,7 +841,14 @@
     "args": {
       "error": "text"
     },
-    "context": "Session preparation failed to load the bound workspace root AGENTS.md; error is a repository error code, not rule content",
+    "context": "Session preparation failed to load user or project instructions; error includes source path and repository error code, never rule content",
+    "max_columns": null
+  },
+  "runtime-project-instructions-truncated": {
+    "args": {
+      "paths": "text"
+    },
+    "context": "Local startup notice listing instruction files not fully loaded because of the shared 32 KiB project budget",
     "max_columns": null
   },
   "runtime-switch-restored": {

@@ -5,7 +5,7 @@ use crate::app_config::{AppConfig, ResolvedModel};
 use codebase_agent::{
     Agent, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
     ProductionModel, ProductionModelConfig, RepositoryBinding, SessionIdentity,
-    ToolExecutionRuntime, ToolRegistry,
+    ToolExecutionRuntime, ToolExecutor, ToolRegistry,
 };
 use std::path::{Path, PathBuf};
 
@@ -119,6 +119,98 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn instruction_sources_apply_to_parent_child_and_reopened_sessions() {
+        use codebase_agent::ToolExecutor;
+        use codebase_agent::project_instructions::{GlobalInstructionSource, InstructionScope};
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let application = fixture
+            .factory
+            .repository
+            .root()
+            .parent()
+            .unwrap()
+            .join("application-rules");
+        fs::create_dir_all(&application).unwrap();
+        fs::write(application.join("AGENTS.md"), "GLOBAL_V1").unwrap();
+        let rules = fixture.factory.repository.root().join("AGENTS.md");
+        fs::write(&rules, "PROJECT_V1").unwrap();
+        let factory = fixture.factory.clone().with_global_instruction_source(
+            GlobalInstructionSource::Directory(application.clone()),
+        );
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("global-parent").unwrap();
+        let path = store.path().to_owned();
+        let parent = factory.assemble(store, &snapshot).unwrap();
+        let permissions = parent.permissions.clone();
+        let (_, tools, _) = parent.agent.into_parts();
+        let documents = &tools.project_instructions().unwrap().documents;
+        assert_eq!(documents[0].scope, InstructionScope::Global);
+        assert_eq!(documents[0].content, "GLOBAL_V1");
+        assert_eq!(documents[1].content, "PROJECT_V1");
+        let child_factory = factory
+            .clone()
+            .with_parent_permissions(permissions)
+            .with_global_instruction_source(GlobalInstructionSource::Inherited(
+                tools.project_instructions().unwrap().global_documents(),
+            ));
+        fs::write(application.join("AGENTS.md"), "GLOBAL_V2").unwrap();
+        fs::write(&rules, "PROJECT_V2").unwrap();
+        let origin =
+            SubagentOrigin::from_history("global-parent", "global-child", ForkHistory::None, &[])
+                .unwrap();
+        let child = child_factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("global-child", "first").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        let (_, tools, _) = child.agent.into_parts();
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[0].content,
+            "GLOBAL_V1"
+        );
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[1].content,
+            "PROJECT_V2"
+        );
+        let reopened = factory.open(&path, &snapshot).unwrap();
+        let (_, tools, _) = reopened.agent.into_parts();
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[0].content,
+            "GLOBAL_V2"
+        );
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[1].content,
+            "PROJECT_V2"
+        );
+    }
+
+    #[test]
+    fn instruction_sources_truncation_has_a_localized_visible_notice() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.factory.repository.root().join("AGENTS.md"),
+            "x".repeat(32 * 1024 + 1),
+        )
+        .unwrap();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("truncated-rules").unwrap();
+        let prepared = fixture.factory.assemble(store, &snapshot).unwrap();
+        let notice = prepared
+            .instruction_notice
+            .expect("truncation must be visible");
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            let text = locale.text(&notice);
+            assert!(text.contains("AGENTS.md"), "{text}");
+            assert!(text.contains("32"), "{text}");
+        }
+    }
+
+    #[test]
     fn project_rules_are_loaded_for_new_reopened_and_child_sessions() {
         use codebase_agent::ToolExecutor;
         use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
@@ -130,13 +222,22 @@ mod tests {
         let path = store.path().to_path_buf();
         let parent = fixture.factory.assemble(store, &snapshot).unwrap();
         let (_, parent_tools, _) = parent.agent.into_parts();
-        assert_eq!(parent_tools.project_instructions(), Some("RULES_V1"));
+        assert_eq!(
+            parent_tools.project_instructions().unwrap().documents[0].content,
+            "RULES_V1"
+        );
 
         fs::write(&rules, "RULES_V2").unwrap();
-        assert_eq!(parent_tools.project_instructions(), Some("RULES_V1"));
+        assert_eq!(
+            parent_tools.project_instructions().unwrap().documents[0].content,
+            "RULES_V1"
+        );
         let reopened = fixture.factory.open(&path, &snapshot).unwrap();
         let (_, reopened_tools, _) = reopened.agent.into_parts();
-        assert_eq!(reopened_tools.project_instructions(), Some("RULES_V2"));
+        assert_eq!(
+            reopened_tools.project_instructions().unwrap().documents[0].content,
+            "RULES_V2"
+        );
 
         let origin =
             SubagentOrigin::from_history("rules-parent", "rules-child", ForkHistory::None, &[])
@@ -151,7 +252,10 @@ mod tests {
             )
             .unwrap();
         let (_, child_tools, _) = child.agent.into_parts();
-        assert_eq!(child_tools.project_instructions(), Some("RULES_V2"));
+        assert_eq!(
+            child_tools.project_instructions().unwrap().documents[0].content,
+            "RULES_V2"
+        );
 
         fs::write(&rules, "RULES_V3").unwrap();
         let child = fixture
@@ -164,13 +268,20 @@ mod tests {
             )
             .unwrap();
         let (_, child_tools, _) = child.agent.into_parts();
-        assert_eq!(child_tools.project_instructions(), Some("RULES_V3"));
+        assert_eq!(
+            child_tools.project_instructions().unwrap().documents[0].content,
+            "RULES_V3"
+        );
     }
 
     #[test]
     fn invalid_project_rules_stop_session_preparation_with_localized_error() {
         let fixture = Fixture::new();
-        fs::create_dir(fixture.factory.repository.root().join("AGENTS.md")).unwrap();
+        fs::write(
+            fixture.factory.repository.root().join("AGENTS.md"),
+            [b'x', 0],
+        )
+        .unwrap();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
         let store = fixture.catalog.create("invalid-rules").unwrap();
         let error = fixture
@@ -182,7 +293,7 @@ mod tests {
             let locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
             let message = locale.text(&error.message());
             assert!(message.contains("AGENTS.md"), "{message}");
-            assert!(message.contains("NotAFile"), "{message}");
+            assert!(message.contains("BinaryFile"), "{message}");
         }
     }
 
@@ -1370,6 +1481,21 @@ pub(crate) struct PreparedSession {
     pub session_id: String,
     pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
     pub permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+    pub instruction_notice: Option<Text>,
+    pub global_instructions: Vec<codebase_agent::project_instructions::InstructionDocument>,
+}
+
+pub(crate) fn instruction_notice(
+    snapshot: Option<&codebase_agent::project_instructions::InstructionSnapshot>,
+) -> Option<Text> {
+    let paths = snapshot?
+        .documents
+        .iter()
+        .filter(|document| document.truncated)
+        .map(|document| document.source.display().to_string())
+        .collect::<Vec<_>>();
+    (!paths.is_empty())
+        .then(|| messages::runtime_project_instructions_truncated(paths.join("\n")).into())
 }
 
 #[derive(Clone)]
@@ -1380,6 +1506,7 @@ pub(crate) struct SessionFactory {
     debug_compact: bool,
     skill_environment: Option<SkillEnvironment>,
     inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+    global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
 }
@@ -1453,6 +1580,7 @@ impl SessionFactory {
             debug_compact,
             skill_environment: None,
             inherited_permissions: None,
+            global_instruction_source: Default::default(),
             #[cfg(test)]
             faults: Default::default(),
         }
@@ -1460,6 +1588,14 @@ impl SessionFactory {
 
     pub fn with_skill_environment(mut self, environment: SkillEnvironment) -> Self {
         self.skill_environment = Some(environment);
+        self
+    }
+
+    pub fn with_global_instruction_source(
+        mut self,
+        source: codebase_agent::project_instructions::GlobalInstructionSource,
+    ) -> Self {
+        self.global_instruction_source = source;
         self
     }
 
@@ -1755,9 +1891,16 @@ impl SessionFactory {
                     .map_err(|_| "MXC helper location unavailable".to_owned())?,
             )
             .map_err(|_| "command execution environment unavailable".to_owned())?;
-        let tools = tools.with_project_instructions().map_err(|error| {
-            Text::from(messages::runtime_project_instructions(format!("{error:?}")))
-        })?;
+        let tools = tools
+            .with_global_instruction_source(self.global_instruction_source.clone())
+            .map_err(|error| {
+                Text::from(messages::runtime_project_instructions(error.to_string()))
+            })?;
+        let instruction_notice = instruction_notice(tools.project_instructions());
+        let global_instructions = tools
+            .project_instructions()
+            .map(|snapshot| snapshot.global_documents())
+            .unwrap_or_default();
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)
@@ -1779,6 +1922,8 @@ impl SessionFactory {
             session_id,
             recovery_events,
             permissions: Some(permissions),
+            instruction_notice,
+            global_instructions,
         })
     }
 }

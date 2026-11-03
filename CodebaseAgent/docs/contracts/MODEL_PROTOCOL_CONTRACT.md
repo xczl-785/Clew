@@ -2,6 +2,12 @@
 
 本文拥有生产请求编码、流式完整响应接受、思考策略与跨协议历史投影；服务配置、身份与目录资料见[模型服务管理契约](MODEL_SERVICE_CONTRACT.md)，事实提交与恢复见[持久恢复契约](PERSISTENCE_CONTRACT.md)，用户呈现见[界面契约](INTERFACE_CONTRACT.md)。发送侧兼容不放宽接收侧原子接受。
 
+## 独立规则上下文投影
+
+`ModelRequest.instructions`只承载基础编码指令和宿主能力/权限说明；全局与项目规则使用独立`instruction_context`快照。规则在Chat、Responses及SIWC目标中投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入system正文，不伪造成用户实际提交的消息，也不写回History或Thread。
+
+规则投影与真实历史转换共同参与目标请求构造、token估算和规范字节门禁。压缩器及生产模型内部重建请求时仍携带当前快照，不因清除工具或替换History而丢弃规则。没有规则上下文时保持原请求语义；工具Call/Output顺序、原生状态回放及接收侧验证不因加入规则消息而放宽。规则来源、预算及Session生命周期的唯一约定见[项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md)。
+
 ## OpenAI API 接入范围
 
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；原始SSE的完整成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。

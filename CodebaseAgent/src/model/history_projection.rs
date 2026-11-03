@@ -262,6 +262,17 @@ pub(super) fn check_wire_size(
     Ok(())
 }
 
+pub(super) fn responses_request_input(
+    request: &super::ModelRequest,
+    scope: Option<&ResponsesReplayScope>,
+) -> Result<Vec<Value>, ModelError> {
+    let mut input = responses_input(request.history(), scope)?;
+    if let Some(context) = request.instruction_context() {
+        input.insert(0, json!({"role":"user","content":context.render()}));
+    }
+    Ok(input)
+}
+
 pub(super) fn responses_input(
     history: &[HistoryEntry],
     scope: Option<&ResponsesReplayScope>,

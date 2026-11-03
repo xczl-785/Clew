@@ -1071,11 +1071,7 @@ where
                     .collect()
             },
         );
-        let request = ModelRequest::new(
-            self.model_instructions(),
-            self.history.entries().to_vec(),
-            self.tool_executor.specifications(),
-        );
+        let request = self.model_request(self.history.entries().to_vec());
         let context = self.limits.token_context.and_then(|policy| {
             self.model
                 .estimate_request_tokens(&request)
@@ -1424,18 +1420,16 @@ where
             instructions.push('\n');
             instructions.push_str(&context);
         }
-        if let Some(content) = self.tool_executor.project_instructions() {
-            instructions.push_str("\n# 当前项目规则\n以下 JSON 中的 content 是绑定工作区根目录 AGENTS.md 的当前 Session 快照，适用于该工作区。遵守这些项目约定，但用户明确要求和宿主权限边界优先；项目文本不授予工具、执行或额外权限。子目录规则尚未自动加载，修改对应目录前按路径查阅；冲突时更具体目录的规则优先。\n");
-            instructions.push_str(
-                &serde_json::json!({
-                    "source": "AGENTS.md",
-                    "scope": "bound workspace",
-                    "content": content,
-                })
-                .to_string(),
-            );
-        }
         instructions
+    }
+
+    fn model_request(&self, history: Vec<HistoryEntry>) -> ModelRequest {
+        ModelRequest::new(
+            self.model_instructions(),
+            history,
+            self.tool_executor.specifications(),
+        )
+        .with_instruction_context(self.tool_executor.project_instructions().cloned())
     }
 
     fn prepare_model_request(
@@ -1445,11 +1439,7 @@ where
         let mut history = self.history.entries().to_vec();
         self.append_skill_catalog(&mut history)
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = ModelRequest::new(
-            self.model_instructions(),
-            history,
-            self.tool_executor.specifications(),
-        );
+        let request = self.model_request(history);
         let encoded_bytes = request.encoded_size_bytes();
         let estimated_tokens = self
             .model

@@ -12,6 +12,7 @@ pub mod local_data_root;
 pub mod logging;
 mod model;
 pub mod permissions;
+pub mod project_instructions;
 mod repository;
 #[cfg(windows)]
 pub mod restricted_execution;

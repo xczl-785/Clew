@@ -213,6 +213,7 @@ impl ToolCallBatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     instructions: String,
+    instruction_context: Option<crate::project_instructions::InstructionSnapshot>,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
 }
@@ -221,6 +222,7 @@ impl ModelRequest {
     pub fn new(instructions: String, history: Vec<HistoryEntry>, tools: Vec<ToolSpec>) -> Self {
         Self {
             instructions,
+            instruction_context: None,
             history,
             tools,
         }
@@ -228,6 +230,18 @@ impl ModelRequest {
 
     pub fn instructions(&self) -> &str {
         &self.instructions
+    }
+
+    pub fn with_instruction_context(
+        mut self,
+        context: Option<crate::project_instructions::InstructionSnapshot>,
+    ) -> Self {
+        self.instruction_context = context;
+        self
+    }
+
+    pub fn instruction_context(&self) -> Option<&crate::project_instructions::InstructionSnapshot> {
+        self.instruction_context.as_ref()
     }
 
     pub fn history(&self) -> &[HistoryEntry] {
@@ -284,13 +298,17 @@ impl ModelRequest {
                 })
             })
             .collect::<Vec<_>>();
-        serde_json::to_vec(&json!({
+        let mut projection = json!({
             "instructions": self.instructions,
             "history": history,
             "tools": tools
-        }))
-        .expect("the provider-neutral ModelRequest projection must serialize")
-        .len()
+        });
+        if let Some(context) = &self.instruction_context {
+            projection["instruction_context"] = json!({"role":"user","content":context.render()});
+        }
+        serde_json::to_vec(&projection)
+            .expect("the provider-neutral ModelRequest projection must serialize")
+            .len()
     }
 }
 
