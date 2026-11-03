@@ -1,10 +1,13 @@
 //! Non-interactive command requests use the existing supervised MXC owner.
 
-use super::{ManagedToolJob, ToolSpec, failure};
+use super::{
+    ManagedToolJob, ToolCallContext, ToolConcurrency, ToolExecutionKind, ToolFuture, ToolSpec,
+    failure,
+};
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use crate::restricted_execution::{
-    Environment, ExecutionOptions, ExecutionRequest, FileSystemPolicy, MxcExecutionAdapter,
-    NetworkMode,
+    CommandSessions, Environment, ExecutionOptions, ExecutionRequest, FileSystemPolicy,
+    MxcExecutionAdapter, NetworkMode,
 };
 use crate::windows_powershell::WindowsPowerShell;
 use restricted_execution_mxc::request::ReadOnlyVolumeSnapshot;
@@ -19,6 +22,7 @@ pub(super) struct CommandExecution {
     permissions: EffectivePermissions,
     adapter: MxcExecutionAdapter,
     shell: WindowsPowerShell,
+    sessions: CommandSessions,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +31,27 @@ struct Arguments {
     command: String,
     cwd: Option<PathBuf>,
     timeout: Option<u64>,
+    yield_time_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ControlArguments {
+    process_id: String,
+    yield_time_ms: Option<u64>,
+}
+
+fn owner(context: Option<&ToolCallContext<'_>>) -> String {
+    context.map_or_else(
+        || "direct-library-command".to_owned(),
+        |context| {
+            format!(
+                "{}/{}",
+                context.identity.thread_id().as_str(),
+                context.identity.session_id().as_str()
+            )
+        },
+    )
 }
 
 impl CommandExecution {
@@ -41,23 +66,40 @@ impl CommandExecution {
             permissions,
             adapter,
             shell: WindowsPowerShell::new()?,
+            sessions: CommandSessions::default(),
         })
     }
 
     pub(super) fn permission_context(&self) -> String {
         format!(
-            "{}\nrun_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. No approval, escalation, unsandboxed fallback, automatic retry, rollback, PTY or background session is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.",
+            "{}\nrun_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.",
             self.permissions.summary()
         )
     }
 
-    pub(super) fn prepare(&self, arguments: &str) -> ManagedToolJob {
+    pub(super) fn prepare(
+        &self,
+        arguments: &str,
+        context: Option<&ToolCallContext<'_>>,
+    ) -> ManagedToolJob {
         match self.request(arguments) {
-            Ok((request, options)) => self.adapter.job(request, options),
+            Ok((request, options)) => {
+                let args: Arguments = serde_json::from_str(arguments).expect("request validated");
+                match args.yield_time_ms {
+                    Some(ms) => self.sessions.start_job(
+                        &self.adapter,
+                        request,
+                        options,
+                        Duration::from_millis(ms),
+                        owner(context),
+                    ),
+                    None => self.adapter.job(request, options),
+                }
+            }
             Err(code) => Box::new(move |_, mut publisher| {
                 let message = match code {
                     "InvalidArguments" => {
-                        "Command was not started: supply a nonempty command, optional cwd, and timeout from 1 to 120 seconds; other fields are not supported."
+                        "Command was not started: supply a nonempty command, optional cwd, timeout from 1 to 86400 seconds and optional yield_time_ms from 1 to 30000; other fields are not supported."
                     }
                     "InvalidCommandCwd" => {
                         "Command was not started: cwd must resolve to an existing directory outside denied paths. Changing cwd does not grant access."
@@ -74,6 +116,37 @@ impl CommandExecution {
         }
     }
 
+    pub(super) fn control(
+        &self,
+        name: &str,
+        arguments: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: crate::TurnCancellation,
+    ) -> ToolFuture {
+        let args = serde_json::from_str::<ControlArguments>(arguments);
+        match args {
+            Ok(args)
+                if !args.process_id.is_empty()
+                    && args.process_id.len() <= 128
+                    && (1..=30_000).contains(&args.yield_time_ms.unwrap_or(1000)) =>
+            {
+                Box::pin(self.sessions.control(
+                    &args.process_id,
+                    &owner(Some(context)),
+                    name == "stop_command",
+                    Duration::from_millis(args.yield_time_ms.unwrap_or(1000)),
+                    cancellation,
+                ))
+            }
+            _ => Box::pin(async {
+                failure(
+                    "InvalidArguments",
+                    "Supply process_id and optional yield_time_ms from 1 to 30000",
+                )
+            }),
+        }
+    }
+
     fn request(
         &self,
         arguments: &str,
@@ -83,7 +156,10 @@ impl CommandExecution {
         if args.command.trim().is_empty()
             || args.command.len() > 32_768
             || args.command.contains('\0')
-            || !(1..=120).contains(&seconds)
+            || !(1..=86_400).contains(&seconds)
+            || args
+                .yield_time_ms
+                .is_some_and(|ms| !(1..=30_000).contains(&ms))
         {
             return Err("InvalidArguments");
         }
@@ -140,13 +216,14 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
 pub(super) fn specification() -> ToolSpec {
     ToolSpec::new(
         "run_command",
-        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. The host prepares a compatible cwd and initializes PowerShell UTF-8 output. cwd defaults to the workspace and never grants access. No escalation or automatic retry. Output is bounded; inspect diagnostic, truncation and resource facts. A nonzero exit is not proof of sandbox denial; null rejection is not proof that no operation was blocked. A failure does not undo completed writes. Repository read tools share effective read/deny rules but remain read-only and repository-scoped.",
+        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion as before. timeout is the total execution limit, not the observation budget. Active commands retain exclusive repository execution until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and UTF-8 output; cwd never grants access. No escalation or automatic retry. Output is bounded; inspect byte offsets, gaps, diagnostic and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes.",
         json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string", "minLength": 1},
                 "cwd": {"type": "string"},
-                "timeout": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30}
+                "timeout": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 30},
+                "yield_time_ms": {"type": "integer", "minimum": 1, "maximum": 30000}
             },
             "required": ["command"],
             "additionalProperties": false
@@ -154,9 +231,44 @@ pub(super) fn specification() -> ToolSpec {
     )
 }
 
+pub(super) fn control_specifications() -> Vec<ToolSpec> {
+    [("poll_command", "Wait briefly for new output or final state from this Session's existing command. Does not restart it. Output is incremental with byte offsets and explicit gaps; retained output may remain after exit. Cancelling this observation does not stop the process."),
+     ("stop_command", "Request termination of this Session's existing command and briefly observe its output and cleanup. A stop request is not proof of exit or resource reclamation. Completed filesystem effects remain.")]
+    .into_iter().map(|(name, description)| ToolSpec::new(name, description,
+        json!({"type":"object","properties":{"process_id":{"type":"string","minLength":1,"maxLength":128},"yield_time_ms":{"type":"integer","minimum":1,"maximum":30000,"default":1000}},"required":["process_id"],"additionalProperties":false}))
+        .with_concurrency(ToolConcurrency::Shared).with_execution_kind(ToolExecutionKind::Coordination)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_execution_budget_and_short_observation_are_independent() {
+        let workspace = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let permissions = crate::permissions::PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&workspace, &[])
+        .unwrap();
+        let command = CommandExecution::new(
+            permissions,
+            MxcExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
+        )
+        .unwrap();
+        let (_, options) = command
+            .request(&json!({"command":"exit 0", "timeout":3600, "yield_time_ms":100}).to_string())
+            .unwrap();
+        assert_eq!(options.execution_timeout, Duration::from_secs(3600));
+        for yield_time in [0, 30_001] {
+            assert!(
+                command
+                    .request(&json!({"command":"exit 0", "yield_time_ms":yield_time}).to_string())
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn request_preserves_shell_text_as_one_argument_and_explicit_environment() {
@@ -228,7 +340,7 @@ mod tests {
             json!({"command":" "}),
             json!({"command":"x\u{0}"}),
             json!({"command":"exit 0", "timeout":0}),
-            json!({"command":"exit 0", "timeout":121}),
+            json!({"command":"exit 0", "timeout":86401}),
             json!({"command":"exit 0", "timeout":1.5}),
             json!({"command":"exit 0", "environment":{"PATH":"."}}),
             json!({"command":"exit 0", "helper":"evil.exe"}),

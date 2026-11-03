@@ -14,6 +14,221 @@ use support::ScriptedModel;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+struct CommandContinuationModel {
+    script: String,
+    stop: bool,
+    conflict_checked: bool,
+    steps: usize,
+    return_early: bool,
+}
+
+impl codebase_agent::Model for CommandContinuationModel {
+    async fn sample(
+        &mut self,
+        request: codebase_agent::ModelRequest,
+    ) -> Result<ModelResponse, codebase_agent::ModelError> {
+        use serde_json::{Value, json};
+        self.steps += 1;
+        assert!(self.steps < 160, "bounded native command observation");
+        let outputs: Vec<Value> = request
+            .history()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => {
+                    serde_json::from_str(output.content()).ok()
+                }
+                _ => None,
+            })
+            .collect();
+        let (name, arguments) = if outputs.is_empty() {
+            (
+                "run_command",
+                json!({"command":self.script,"timeout":150,"yield_time_ms":100}),
+            )
+        } else {
+            let last = outputs.last().unwrap();
+            if self.return_early && last["state"] == "running" {
+                self.return_early = false;
+                return Ok(ModelResponse::final_text(
+                    "command remains active for next Turn",
+                ));
+            }
+            if last["resources_reclaimed"] == true
+                && last["process_id"].is_string()
+                && last["output_pending"] == false
+            {
+                return Ok(ModelResponse::final_text("observed final command result"));
+            }
+            let id = outputs
+                .iter()
+                .rev()
+                .find_map(|output| output["process_id"].as_str())
+                .expect("running command has identity");
+            if !self.conflict_checked {
+                self.conflict_checked = true;
+                (
+                    "read_file",
+                    json!({"path":"marker.txt","start_line":1,"end_line":1}),
+                )
+            } else {
+                (
+                    if self.stop
+                        && outputs.iter().any(|output| {
+                            output["stdout"]
+                                .as_str()
+                                .is_some_and(|text| text.contains("cancel-chunk"))
+                        })
+                    {
+                        "stop_command"
+                    } else {
+                        "poll_command"
+                    },
+                    json!({"process_id":id,"yield_time_ms":2000}),
+                )
+            }
+        };
+        Ok(ModelResponse::tool_call(ToolCallIntent::new(
+            ProviderCallId::new(format!("continued-{}", self.steps)),
+            name,
+            arguments.to_string(),
+        )))
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires MXC_TEST_HELPER on a native Windows host; includes a 125-second command"]
+async fn native_long_command_continuation_stop_and_incremental_output() {
+    use serde_json::Value;
+    use std::time::{Duration, Instant};
+    for (script, stop, expected_exit) in [
+        (
+            "Write-Output 'first-chunk'; Start-Sleep -Seconds 125; Write-Output 'last-chunk'; exit 0",
+            false,
+            Some(0),
+        ),
+        (
+            "Write-Output 'cancel-chunk'; Start-Sleep -Seconds 60",
+            true,
+            None,
+        ),
+        (
+            "Write-Output 'failure-chunk'; Start-Sleep -Seconds 2; exit 7",
+            false,
+            Some(7),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.0.join("marker.txt"), "read after cleanup\n").unwrap();
+        let permissions = PermissionSettings {
+            include_temp: false,
+            ..Default::default()
+        }
+        .resolve(&fixture.0, &[])
+        .unwrap();
+        let registry = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap())
+            .with_command_execution(
+                permissions,
+                MxcExecutionAdapter::from_helper(PathBuf::from(
+                    std::env::var_os("MXC_TEST_HELPER").expect("MXC_TEST_HELPER"),
+                ))
+                .unwrap(),
+            )
+            .unwrap();
+        let runtime = codebase_agent::ToolExecutionRuntime::new(2);
+        let mut agent = Agent::with_tool_executor(
+            CommandContinuationModel {
+                script: script.into(),
+                stop,
+                conflict_checked: false,
+                steps: 0,
+                return_early: script.contains("125"),
+            },
+            registry,
+            AgentLimits::new(2, 2 * 1024 * 1024).unwrap(),
+            SessionIdentity::new("native-continued", "session").unwrap(),
+        )
+        .with_tool_execution_runtime(runtime.clone());
+        let started = Instant::now();
+        agent.run_turn("run and observe command").await.unwrap();
+        if script.contains("125") {
+            assert!(runtime.snapshot().running > 0);
+            agent
+                .run_turn("continue observing the same process")
+                .await
+                .unwrap();
+        }
+        if script.contains("125") {
+            assert!(started.elapsed() >= Duration::from_secs(125));
+        }
+        let (_, mut registry, history) = agent.into_parts();
+        let outputs: Vec<Value> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallOutput(output) => {
+                    Some(serde_json::from_str(output.content()).unwrap())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs[0]["state"], "running", "{}", outputs[0]);
+        assert!(
+            outputs
+                .iter()
+                .any(|v| v["error"]["code"] == "ToolExecutionConflict")
+        );
+        let command_outputs: Vec<_> = outputs
+            .iter()
+            .filter(|v| v["process_id"].is_string())
+            .collect();
+        let final_output = command_outputs.last().unwrap();
+        assert_eq!(final_output["resources_reclaimed"], true, "{final_output}");
+        if let Some(code) = expected_exit {
+            assert_eq!(final_output["exit_code"], code);
+        } else {
+            assert_eq!(final_output["stop_reason"], "cancelled");
+        }
+        let stdout = command_outputs
+            .iter()
+            .filter_map(|v| v["stdout"].as_str())
+            .collect::<String>();
+        let expected = if stop {
+            "cancel-chunk"
+        } else if expected_exit == Some(7) {
+            "failure-chunk"
+        } else {
+            "first-chunk"
+        };
+        assert!(
+            stdout.contains(expected),
+            "expected {expected:?} in {stdout:?}"
+        );
+        if script.contains("125") {
+            assert!(stdout.contains("last-chunk"));
+        }
+        let mut end = 0;
+        for output in command_outputs {
+            assert!(output.to_string().len() <= 32 * 1024);
+            assert_eq!(output["stdout_chunk"]["start_offset"], end, "{output}");
+            assert!(output["stdout_chunk"]["dropped"].is_null());
+            end = output["stdout_chunk"]["end_offset"].as_u64().unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while runtime.snapshot().running != 0 {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            !registry
+                .execute(
+                    "read_file",
+                    r#"{"path":"marker.txt","start_line":1,"end_line":1}"#
+                )
+                .is_error()
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires MXC_TEST_HELPER and MXC_TEST_PYTHON on a native Windows host"]
 async fn native_loopback_http_reports_network_policy_and_reclaims_server() {
@@ -197,7 +412,7 @@ fn command_requires_host_injection_and_managed_runtime() {
     assert_eq!(spec.parameters()["additionalProperties"], false);
     assert_eq!(
         spec.parameters()["properties"].as_object().unwrap().len(),
-        3
+        4
     );
     let result = commands.execute("run_command", r#"{"command":"exit 0"}"#);
     assert!(result.is_error());
@@ -214,7 +429,7 @@ async fn invalid_parameters_and_missing_helper_return_one_output_without_fallbac
     );
     let cases = [
         (
-            serde_json::json!({"command":command,"timeout":121}),
+            serde_json::json!({"command":command,"timeout":86401}),
             "InvalidArguments",
         ),
         (

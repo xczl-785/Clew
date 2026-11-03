@@ -1,10 +1,12 @@
 # 受限命令与权限
 
-Windows 应用会话提供模型工具 `run_command`。权限由宿主应用配置和绑定工作区决定，经独立 MXC helper 执行；库调用者使用普通 `ToolRegistry::new` 时仍只有原有读取工具，须显式注入命令能力。
+Windows应用会话提供`run_command`、`poll_command`、`stop_command`。权限由宿主配置和绑定工作区决定，经独立MXC helper执行；纯库默认仍只读，须显式注入命令能力。
 
 ## 使用与配置
 
-在工作区启动正常 CBA 会话后，可要求 Agent 生成工作区报告、运行检查或读取外部资料。工具参数为 `command`、可选 `cwd`、可选 `timeout`（秒，默认 30，上限 120）。解释器是系统 Windows PowerShell，非交互模式；没有审批、提权或裸跑回退。界面打开会话时显示权限摘要，工具详情展示实际输出与失败事实。
+`run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入后可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，也不在重启后恢复。Windows PowerShell仍为非交互模式，无审批、提权或裸跑回退。
+
+长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。活动命令保留执行域独占，仓库读写Worker在回收后执行；poll/stop不占第二个Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
 
 宿主 `config.json` 的示例（完整示例见项目 config.example.json）：
 
@@ -32,10 +34,10 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 ## 边界与兼容
 
 - 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由 MXC 限制进程，宿主读取由访问层落实权限，二者执行机制不同。
-- stdout/stderr 每流保留最多 2048 字节并继续排空，结果携带截断、真实退出/停止原因和资源回收事实。结果不是“全部副作用已回滚”的保证。
+- 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲64KiB，溢出明确报告gap。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。实现和证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
-- 命令后端仅Windows实现；无PTY、交互输入、后台会话、授权复用和自动审批。独立的宿主文件编辑入口见[文件编辑与差异](coding-edits.md)，不由命令沙箱自动覆盖。
+- 后端仅Windows实现；无PTY、交互输入、跨应用后台恢复、授权复用和自动审批。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
 
@@ -43,10 +45,12 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 
 人工/Agent 试用按[0009 命令测试清单](../guides/permission-command-checklist.md)记录。cwd 表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，后续修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)，当前进度只看 STATUS；前次基本闭环通过不能代替此次修复验收。
 
-`permissions.rs` 负责规则；`SessionFactory` 负责配置和继承；`tools/run_command.rs` 负责工具参数与请求映射。`windows_powershell.rs` 负责解释器、环境白名单、UTF-8 初始化和已授权 cwd 的 shell 兼容表示，不改变权限路径。`restricted_execution.rs` 复用 Worker，并依据结构化结果补充诊断说明；内置 `crates/restricted-execution-mxc` 拥有 Windows/MXC 转换和进程。模块与应用共用 workspace 和锁文件，构建仍分应用、helper 两次调用，以保持宿主不依赖 SDK。
+permissions负责规则，SessionFactory负责配置/继承，tools/run_command负责参数与请求，windows_powershell负责解释器/环境/UTF-8与cwd兼容。restricted_execution复用Worker；其command_sessions子模块拥有宿主身份、有界输出和续接通知，worker继续唯一持有底层Execution。内置MXC crate拥有进程及增量捕获，helper协议不变。共享执行域独占时，Skills已有目录的自动重新发现延至回收后，确保父子后续Turn协调入口可达；显式读包仍受Worker限制。
 
 工具结果的 `diagnostic` 与启动错误 `error.message` 用于解释已有事实，原始 fact/rejection/exit 与清理字段继续保留。命令非零退出、stderr 文本和沙箱启动拒绝分别看待；不按关键词自动归类。PowerShell 默认 UTF-8 初始化也不代表所有外部程序编码和脚本覆盖场景都已解决。
 
 确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
+
+长命令回归入口：`restricted_execution::command_sessions::tests`（身份、保留上限、增量/UTF-8、停止/取消/超时/宿主丢弃、观察异常与结果容量）、`tools::execution::managed_tests::shutdown_waits_for_the_real_worker_exit`、`tests/command_skill_continuation.rs`（跨Turn、另一registry共享独占、压缩及回收后重新发现）、TUI activity两项command测试。原生`native_long_command_continuation_stop_and_incremental_output`包括125秒跨Turn、两段输出、真实停止、非零退出、活动期间仓库拒绝及回收后读取。
 
 现行行为归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，固定版本来源与原方案差异见[历史提案](../archive/2026-10-29-permission-execution-proposal.md)，模块原生证据见[只读卷快照报告](../../crates/restricted-execution-mxc/docs/readonly-volume-snapshot.md)。当前交付进度和待用户复核项归 [STATUS](../STATUS.md)。

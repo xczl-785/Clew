@@ -555,17 +555,34 @@ impl ToolExecutor for ToolRegistry {
         &mut self,
         tool_name: &str,
         arguments: &str,
-        _context: Option<&ToolCallContext<'_>>,
+        context: Option<&ToolCallContext<'_>>,
     ) -> Option<ManagedToolJob> {
         #[cfg(windows)]
         if tool_name == "run_command" {
             return self
                 .command_execution
                 .as_ref()
-                .map(|command| command.prepare(arguments));
+                .map(|command| command.prepare(arguments, context));
         }
-        let _ = (tool_name, arguments);
+        let _ = (tool_name, arguments, context);
         None
+    }
+
+    fn prepare_coordination(
+        &mut self,
+        name: &str,
+        arguments: &str,
+        context: ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> ToolFuture {
+        #[cfg(windows)]
+        if matches!(name, "poll_command" | "stop_command")
+            && let Some(command) = &self.command_execution
+        {
+            return command.control(name, arguments, &context, cancellation);
+        }
+        let _ = (name, arguments, context, cancellation);
+        Box::pin(async { failure("UnknownTool", "unknown coordination tool") })
     }
 
     fn skills_session(&self) -> Option<crate::skills::SkillsSession> {
@@ -583,6 +600,7 @@ impl ToolExecutor for ToolRegistry {
         #[cfg(windows)]
         if self.command_execution.is_some() {
             specs.push(run_command::specification());
+            specs.extend(run_command::control_specifications());
         }
         specs
     }

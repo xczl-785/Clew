@@ -100,6 +100,8 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 ### `src/tools/`
 
+长命令沿同一ManagedWorker保留实际Execution与Exclusive，`restricted_execution/command_sessions.rs`只增加宿主身份、有界输出、停止请求及通知。初始Call可先发布running，poll/stop各自通过Coordination返回新Output。最后宿主丢弃请求停止，worker不持有宿主guard；真实回收后worker退出，supervisor才释放permit。主入口退出有界等待回收。共享域独占时已有Skills目录延迟自动发现，父子协调仍可达；不为续接引入另一份权限或History。
+
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
 `src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限。`tools/run_command.rs` 解析工具参数、取得已授权 cwd，并组合 shell 准备结果与权限形成 MXC 请求。`src/windows_powershell.rs` 单独拥有系统绝对解释器、环境白名单、非交互 argv、UTF-8 初始化及 shell 工作目录表示：只对已授权 cwd 使用 `dunce::simplified`，不改权限规范路径，不解析模型命令中的 flags 来判断是否初始化。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。

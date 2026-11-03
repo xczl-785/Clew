@@ -75,6 +75,18 @@ tool-repository-info = 儲存庫資訊
 
 tool-apply-patch = 套用修補
 
+tool-run-command = 執行命令
+
+tool-poll-command = 讀取命令輸出
+
+tool-stop-command = 停止命令
+
+command-process-running = 程序執行中
+
+command-process-stopping = 正在停止程序
+
+command-process-exited = 程序已結束
+
 tool-get-turn-diff = 查看本輪差異
 
 patch-current-diff = 本次變更

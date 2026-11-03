@@ -29,6 +29,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         let Some(session) = self.skills_session() else {
             return Ok(());
         };
+        if self.tool_runner.has_exclusive_work() && session.catalog().is_some() {
+            // A continuation Turn must reach poll/stop without starting another
+            // repository worker. Reuse the installed catalog until cleanup;
+            // explicit package reads remain subject to the normal execution gate.
+            session.request_refresh();
+            return Ok(());
+        }
         session.take_refresh_request();
         let worker_session = session.clone();
         let catalog = self
@@ -157,11 +164,11 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             return Ok(usage);
         };
         self.refresh_skills_in_turn(turn_id, cancellation).await?;
-        self.skill_job(cancellation, move |token| {
-            session.revalidate_manifest(&usage, token)
-        })
-        .await
-        .map_err(|error| self.fail_skills(turn_id, error))
+        // Revalidation only reads the installed catalog, like request projection
+        // below. It must not require a repository worker while a command owns it.
+        session
+            .revalidate_manifest(&usage, cancellation)
+            .map_err(|error| self.fail_skills(turn_id, error))
     }
 
     pub(super) fn append_skill_catalog(

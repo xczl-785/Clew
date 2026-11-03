@@ -706,6 +706,12 @@ async fn run_managed_tui(
     .await;
     tool_runtime.request_shutdown();
     collaboration.shutdown().await;
+    if !tool_runtime.shutdown_and_wait(Duration::from_secs(5)).await {
+        tracing::warn!(
+            event = "tool_shutdown_unconfirmed",
+            count = tool_runtime.snapshot().running
+        );
+    }
     terminal.finish(result)
 }
 

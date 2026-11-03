@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-03 长命令续接技术交付](2026-11-03-command-continuation-delivery.md) | 保留Exclusive、短观察/增量/停止、同Session跨Turn、Skills协调修正与原生125秒证据；stdin/PTY未交付 |
 | [2026-11-03 Delete/Move技术交付](2026-11-03-delete-move-delivery.md) | 现成引擎接入、两端权限、同对象保护、真实删除锁部分结果、360项相关检查与安装；用户体验独立记录 |
 | [2026-11-02 008回顾与收口](2026-11-02-coding-practice-closure.md) | 用户确认体验与机制理解，已完成范围、提交证据及未覆盖边界；四项Deferred重新拉回讨论，不自动实现 |
 | [2026-11-02 008真实编码反馈](2026-11-02-coding-experience-feedback.md) | 真实案例、三项反馈定向验证及同Turn/跨Turn累计差异结果；阶段性未关闭描述最终由008收口记录接续 |

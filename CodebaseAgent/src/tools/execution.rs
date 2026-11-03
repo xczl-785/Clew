@@ -299,6 +299,14 @@ impl ToolExecutionRuntime {
         }
     }
 
+    /// Includes exclusive work owned by any parent/child sharing this domain.
+    pub fn has_exclusive_work(&self) -> bool {
+        self.state
+            .lock()
+            .expect("execution state lock poisoned")
+            .exclusive
+    }
+
     /// Request cleanup for the execution domain without inventing Turn history.
     /// The caller may stop waiting; worker permits remain until actual exit.
     pub fn request_shutdown(&self) {
@@ -310,6 +318,20 @@ impl ToolExecutionRuntime {
         for token in tokens {
             token.cancel();
         }
+    }
+
+    /// Shutdown is a request; wait separately for the supervisor to confirm all
+    /// actual worker exits. A false result preserves unconfirmed ownership facts.
+    pub async fn shutdown_and_wait(&self, budget: std::time::Duration) -> bool {
+        self.request_shutdown();
+        let deadline = tokio::time::Instant::now() + budget;
+        while self.snapshot().running != 0 {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        true
     }
 
     /// Includes cancelled workers until the supervisor has confirmed actual exit.
@@ -502,6 +524,34 @@ mod managed_tests {
             assert!(Instant::now() < deadline, "supervisor deadline");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_the_real_worker_exit() {
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut executor = Managed(Some(Box::new(|token, mut output| {
+            output.publish(ToolResult::success("running"));
+            while !token.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        })));
+        runtime
+            .start(
+                &mut executor,
+                "owner",
+                "managed",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap()
+            .await
+            .unwrap();
+        let started = Instant::now();
+        assert!(runtime.shutdown_and_wait(Duration::from_secs(2)).await);
+        assert!(started.elapsed() >= Duration::from_millis(35));
+        assert_eq!(runtime.snapshot().running, 0);
     }
 
     #[test]

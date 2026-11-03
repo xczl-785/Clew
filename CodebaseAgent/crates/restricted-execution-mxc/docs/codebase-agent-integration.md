@@ -8,6 +8,8 @@
 
 `ToolExecutionRuntime` 先准入再启动 Worker；Worker 独占模块 `Execution`。`complete` 等线程退出和资源确认后交付结果，`publish` 可提前反馈超时/观察未确认而不释放容量。后续清理只影响运行诊断，不补写第二个 Output。取消由既有 Agent 逻辑及时收口，迟到结果被隔离。
 
+长命令也可先publish正在运行的身份，由应用command_sessions管理poll/stop的新Call/Output；原Worker仍唯一拥有Execution与permit。`Execution::take_output(maximum_bytes)`提供消费式增量捕获，每流64KiB缓冲，返回起止byte offset、available_end_offset及丢弃区间；不足上限的剩余输出保留，旧observe/Snapshot头部输出语义不变。模块不持有Agent身份或History，helper控制协议没有因此扩展。
+
 观察失败会继续持有 owner 并请求清理。managed Worker panic 或启动错误无法取得资源确认时，域保留 quarantine 容量和互斥占位，不能伪造清理成功；该保守占位仅随进程执行域结束解除。正常退出的旧同步只读 Worker 保持原行为。应用退出请求关闭运行域准入并发送取消，不补造 TurnCancelled；硬退出由模块 Job 机制兜底。
 
 ## 安装与依赖

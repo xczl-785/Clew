@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 const STREAM_BYTES: usize = 2048;
 const POLL: Duration = Duration::from_millis(25);
 
+mod command_sessions;
+pub(crate) use command_sessions::CommandSessions;
+
 #[derive(Clone, Copy)]
 pub struct ExecutionOptions {
     pub execution_timeout: Duration,

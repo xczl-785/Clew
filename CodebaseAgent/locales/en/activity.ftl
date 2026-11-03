@@ -79,6 +79,18 @@ tool-repository-info = Repository info
 
 tool-apply-patch = Apply patch
 
+tool-run-command = Run command
+
+tool-poll-command = Read command output
+
+tool-stop-command = Stop command
+
+command-process-running = Process running
+
+command-process-stopping = Process stopping
+
+command-process-exited = Process exited
+
 tool-get-turn-diff = View turn diff
 
 patch-current-diff = This edit

@@ -329,6 +329,14 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
         if self.session.closed.load(Ordering::SeqCst) {
             return ready(failed("SubagentSessionClosed"));
         }
+        if matches!(name, "poll_command" | "stop_command") {
+            return self.repository_tools.prepare_coordination(
+                name,
+                arguments,
+                context,
+                cancellation,
+            );
+        }
         if name == "wait_agent" {
             return wait(
                 self.session.inbox(),
@@ -616,6 +624,11 @@ impl ToolExecutor for ChildTools {
     ) -> ToolFuture {
         if context.identity != &self.identity {
             return ready(failed("ChildIdentityMismatch"));
+        }
+        if matches!(name, "poll_command" | "stop_command") {
+            return self
+                .repository_tools
+                .prepare_coordination(name, args, context, cancel);
         }
         if name == "wait_agent" {
             return wait(self.inbox.clone(), context.turn_input, args, cancel);

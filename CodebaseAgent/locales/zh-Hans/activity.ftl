@@ -75,6 +75,18 @@ tool-repository-info = 仓库信息
 
 tool-apply-patch = 应用补丁
 
+tool-run-command = 运行命令
+
+tool-poll-command = 读取命令输出
+
+tool-stop-command = 停止命令
+
+command-process-running = 进程运行中
+
+command-process-stopping = 正在停止进程
+
+command-process-exited = 进程已结束
+
 tool-get-turn-diff = 查看本轮差异
 
 patch-current-diff = 本次修改

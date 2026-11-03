@@ -572,8 +572,49 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
         "list_files" => locale.format(&messages::tool_list_files()),
         "find_files" => locale.format(&messages::tool_find_files()),
         "repository_info" => locale.format(&messages::tool_repository_info()),
+        "run_command" => locale.format(&messages::tool_run_command()),
+        "poll_command" => locale.format(&messages::tool_poll_command()),
+        "stop_command" => locale.format(&messages::tool_stop_command()),
         name => name.to_owned(),
     };
+    if matches!(
+        detail.tool_name.as_str(),
+        "run_command" | "poll_command" | "stop_command"
+    ) {
+        let output = detail
+            .output
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+        let arguments = detail
+            .arguments
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+        let process_id = output
+            .as_ref()
+            .and_then(|value| value.get("process_id"))
+            .and_then(|value| value.as_str())
+            .or_else(|| {
+                arguments
+                    .as_ref()
+                    .and_then(|value| value.get("process_id"))
+                    .and_then(|value| value.as_str())
+            });
+        let state = output
+            .as_ref()
+            .and_then(|value| value.get("state"))
+            .and_then(|value| value.as_str())
+            .and_then(|state| match state {
+                "running" => Some(messages::command_process_running()),
+                "stopping" => Some(messages::command_process_stopping()),
+                "exited" => Some(messages::command_process_exited()),
+                _ => None,
+            });
+        let argument = process_id.map(|id| match state {
+            Some(state) => format!("{id} · {}", locale.format(&state)),
+            None => id.to_owned(),
+        });
+        return (name, argument);
+    }
     let argument = detail
         .arguments
         .as_deref()
@@ -591,6 +632,68 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
                 .map(str::to_owned)
         });
     (name.to_owned(), argument)
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn command_activity_names_and_process_facts_are_localized() {
+        for (language, names, states) in [
+            (
+                "zh-Hans",
+                ["运行命令", "读取命令输出", "停止命令"],
+                ["进程运行中", "正在停止进程", "进程已结束"],
+            ),
+            (
+                "zh-Hant",
+                ["執行命令", "讀取命令輸出", "停止命令"],
+                ["程序執行中", "正在停止程序", "程序已結束"],
+            ),
+            (
+                "en",
+                ["Run command", "Read command output", "Stop command"],
+                ["Process running", "Process stopping", "Process exited"],
+            ),
+        ] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for (index, tool_name) in ["run_command", "poll_command", "stop_command"]
+                .into_iter()
+                .enumerate()
+            {
+                for (state, expected_state) in
+                    ["running", "stopping", "exited"].into_iter().zip(states)
+                {
+                    let detail = ToolDetail {
+                        tool_name: tool_name.into(),
+                        output: Some(serde_json::json!({"process_id":"command-17", "state":state, "stdout":"step output", "resources_reclaimed":state == "exited"}).to_string()),
+                        ..ToolDetail::default()
+                    };
+                    let (name, argument) = describe(&detail, &locale);
+                    assert_eq!(name, names[index]);
+                    assert_eq!(
+                        argument.as_deref(),
+                        Some(format!("command-17 · {expected_state}").as_str())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pending_or_rejected_command_lookup_keeps_requested_process_identity() {
+        let locale = LocaleSnapshot::new("en").unwrap();
+        for output in [None, Some(r#"{"error":{"code":"UnknownProcess"}}"#.into())] {
+            let detail = ToolDetail {
+                tool_name: "poll_command".into(),
+                arguments: Some(r#"{"process_id":"command-17","yield_time_ms":1000}"#.into()),
+                output,
+                ..ToolDetail::default()
+            };
+            assert_eq!(describe(&detail, &locale).1.as_deref(), Some("command-17"));
+        }
+    }
 }
 
 fn rows(
