@@ -7,13 +7,13 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `0008 closed; coding followups in progress` |
-| Active | 四项按1→3→2→4渐进推进。Delete/Move已交付推送`65acdca`；长命令第一批已实现并通过[原生125秒及相关回归](archive/2026-11-03-command-continuation-delivery.md)，日常debug构建安装完成，产物与安装hash一致；用户体验未代认 |
-| Recommended action | 整体审阅已提出具体首批范围并等待用户选择，答复前不启动其写入/撤销。已交付两批可体验，其余按[统一方案](coding-followups-plan.md)继续，不重复授权已确认工作 |
-| Open decision | 审阅第一批：推荐当前Turn集中审阅、文件/片段反馈、“接受=已查看”、按文件撤销且后续内容不匹配时报冲突；备选本批加入Git仓库差异及暂存。异步问题已提出，待答复。stdin/PTY及worktree尚未交付；SIWC根因专题不关闭 |
+| Active | 四项按1→3→2→4渐进推进。Delete/Move已推送`65acdca`；长命令第一批已推送`f48950e`并安装，见[验收证据](archive/2026-11-03-command-continuation-delivery.md)。用户已确认整体审阅收敛为集中查看、文件定位和反馈；本轮整理方案与状态，用户体验未代认 |
+| Recommended action | 按[已确认审阅范围](coding-followups-plan.md#2-整体差异审阅)推进后续设计与实现：展示Turn差异、定位文件和提供文件/片段反馈；不提供自建撤销或“接受=已查看”状态 |
+| Open decision | 审阅范围已确定，不再等待旧选择题。Git工作区差异、暂存及基于Git的撤销留待未来Git接入专题；stdin/PTY及worktree尚未交付，SIWC根因专题不关闭 |
 
 ## Active
 
-008后续四项已由用户启动，范围及验收设计见[后续方案](coding-followups-plan.md)。第一项[360项检查及安装](archive/2026-11-03-delete-move-delivery.md)已推送，长命令第一批[实现及验收](archive/2026-11-03-command-continuation-delivery.md)含原生跨Turn/取消/非零退出；两阶段轻量复核发现的共享域Skills刷新与压缩阻塞均已修正并回归。下一项的重要行为范围待用户集中选择，用户体验与最终理解复核不代认。
+008后续四项已由用户启动，范围及验收设计见[后续方案](coding-followups-plan.md)。第一项[360项检查及安装](archive/2026-11-03-delete-move-delivery.md)已推送，长命令第一批[实现及验收](archive/2026-11-03-command-continuation-delivery.md)含原生跨Turn/取消/非零退出；两阶段轻量复核发现的共享域Skills刷新与压缩阻塞均已修正并回归。用户了解Git与自建恢复机制的区别后，明确取消自建撤销及“接受=已查看”，确认只做集中查看、文件定位和反馈。以后Git接入再用Git支持工作区撤销，不作为本轮待补功能；用户体验与最终理解复核不代认。
 
 ### 008后续四项差距与范围
 
@@ -24,7 +24,7 @@
 | 项目 | 008结束后讨论的剩余内容 | 已纳入008、不得重复延期的部分 |
 | --- | --- | --- |
 | 1. 编辑操作完整度 | Delete/Move已技术交付；同对象与Windows仅大小写移动明确拒绝，不另造重命名引擎，后续按实际体验处理 | apply_patch复用、Add/Update及单Call多文件 |
-| 2. 整体差异审阅体验 | 独立整体审阅、逐文件/片段反馈与接受/撤销等产品体验；核对实际需要，不预承诺全仓归属审计或自动回滚 | 单次实际差异、当前Turn累计净差异及其精度失效表达 |
+| 2. 整体差异审阅体验 | 已确认集中查看Turn差异、定位文件及文件/片段反馈；取消自建撤销和“接受=已查看”，未来Git接入再安排工作区撤销 | 单次实际差异、当前Turn累计净差异及其精度失效表达 |
 | 3. 长命令与交互执行 | 长运行/短观察/续取输出/停止第一批已实现验证，保留Exclusive；stdin与PTY仍待后续 | 复用009现有非交互run_command及输出/取消/超时事实 |
 | 4. 多Agent编码与集成 | 共享工作区写入协调、变化归属、组合后验证；按真实冲突决定是否需要worktree/权限细分，不预设每次spawn都隔离 | 现有协作底座、共享执行域及单Agent编码验收 |
 
