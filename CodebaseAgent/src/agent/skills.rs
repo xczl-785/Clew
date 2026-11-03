@@ -95,7 +95,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         self.append_skill_catalog(&mut history)
             .map_err(|error| self.fail_skills(turn_id, error))?;
         let request = ModelRequest::new(
-            CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
+            self.model_instructions(),
             history,
             self.tool_executor.specifications(),
         );

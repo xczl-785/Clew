@@ -1,6 +1,6 @@
 use codebase_agent::{
-    Agent, AgentLimits, ModelResponse, ProviderCallId, ScriptedTool, SessionIdentity,
-    ToolCallIntent, ToolResult, TraceEvent, TurnError, TurnFailureKind,
+    Agent, AgentLimits, HistoryEntry, ModelRequest, ModelResponse, ProviderCallId, ScriptedTool,
+    SessionIdentity, ToolCallIntent, ToolResult, TraceEvent, TurnError, TurnFailureKind,
 };
 
 mod support;
@@ -54,15 +54,23 @@ async fn a_large_batch_is_not_rejected_by_the_former_tool_limit() {
 
 #[tokio::test]
 async fn growing_context_stops_before_resampling_and_preserves_the_completed_batch() {
+    // Admit the initial request regardless of prompt length, then overflow on tool output.
+    let limit_bytes = ModelRequest::new(
+        include_str!("../src/prompts/coding.md").to_owned(),
+        vec![HistoryEntry::UserMessage("inspect".to_owned())],
+        Vec::new(),
+    )
+    .encoded_size_bytes()
+        + 1024;
     let mut agent = Agent::with_tool_executor(
         ScriptedModel::from_responses([batch(0, 2), ModelResponse::final_text("must not sample")]),
         ScriptedTool::respond_with(ToolResult::success("x".repeat(2048))),
-        AgentLimits::new(1, 1024).unwrap(),
+        AgentLimits::new(1, limit_bytes).unwrap(),
         SessionIdentity::new("thread", "session").unwrap(),
     );
     assert!(matches!(
         agent.run_turn("inspect").await,
-        Err(TurnError::ContextLimitExceeded { limit_bytes: 1024, actual_bytes }) if actual_bytes > 1024
+        Err(TurnError::ContextLimitExceeded { limit_bytes: limit, actual_bytes }) if limit == limit_bytes && actual_bytes > limit
     ));
     assert!(matches!(
         agent.trace_records().last().unwrap().event(),

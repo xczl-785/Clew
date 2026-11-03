@@ -70,11 +70,8 @@ impl CommandExecution {
         })
     }
 
-    pub(super) fn permission_context(&self) -> String {
-        format!(
-            "{}\nrun_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.",
-            self.permissions.summary()
-        )
+    pub(super) fn instructions(&self) -> &'static str {
+        "run_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths."
     }
 
     pub(super) fn prepare(

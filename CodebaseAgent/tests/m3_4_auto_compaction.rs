@@ -628,6 +628,14 @@ async fn ineffective_replacement_is_rejected_without_repeated_compaction() {
 #[tokio::test]
 async fn smaller_replacement_that_still_exceeds_the_hard_limit_terminates_once() {
     let case = TemporaryCase::new("still-too-large");
+    // Leave room for the initial prompt but not the 2,000-byte replacement summary.
+    let limit_bytes = ModelRequest::new(
+        include_str!("../src/prompts/coding.md").to_owned(),
+        vec![HistoryEntry::UserMessage("question".to_owned())],
+        Vec::new(),
+    )
+    .encoded_size_bytes()
+        + 1024;
     let large_output = "o".repeat(20_000);
     let model = ScriptedModel::from_responses([tool_call(), ModelResponse::final_text("unused")]);
     let tool = ScriptedTool::respond_with(ToolResult::success(large_output));
@@ -635,7 +643,7 @@ async fn smaller_replacement_that_still_exceeds_the_hard_limit_terminates_once()
     let mut agent = Agent::with_tool_executor(
         model,
         tool,
-        AgentLimits::new(1, 1_024).unwrap(),
+        AgentLimits::new(1, limit_bytes).unwrap(),
         identity("session-one"),
     )
     .with_auto_compactor(compactor, 1)

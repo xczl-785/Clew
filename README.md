@@ -6,7 +6,7 @@
 
 | 工程 | 用途 | 工作入口 |
 | --- | --- | --- |
-| [CodebaseAgent](CodebaseAgent/README.md) | 学习和验证 Agent Harness 核心机制，包含本地代码库理解、权限与受限命令执行 | [Agent 规则](CodebaseAgent/AGENTS.md) |
+| [CodebaseAgent](CodebaseAgent/README.md) | 面向本地代码库的编码 Agent，实践和精修 Agent Harness 核心机制 | [Agent 规则](CodebaseAgent/AGENTS.md) |
 | [PermissionSandboxLab](PermissionSandboxLab/README.md) | 通过确定性模拟和受控真实观察，学习权限、审批、沙箱与失败恢复 | [Agent 规则](PermissionSandboxLab/AGENTS.md) |
 
 各工程的当前阶段和下一步由其工作入口指向的状态文档维护。

@@ -61,6 +61,39 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn explicit_skill_capacity_check_includes_tool_instructions() {
+    struct CheckingModel(ScriptedModel);
+    impl codebase_agent::Model for CheckingModel {
+        async fn sample(
+            &mut self,
+            request: codebase_agent::ModelRequest,
+        ) -> Result<ModelResponse, codebase_agent::ModelError> {
+            self.0.sample(request).await
+        }
+
+        fn estimate_request_tokens(&self, request: &codebase_agent::ModelRequest) -> Option<u64> {
+            assert!(
+                request
+                    .instructions()
+                    .contains("Repository tools are read-only"),
+                "explicit Skill admission must include the same tool context as sampling"
+            );
+            None
+        }
+    }
+    let fixture = Fixture::new();
+    let repo = RepositoryBinding::new(fixture.0.join("repo")).unwrap();
+    let mut agent = Agent::with_tool_executor(
+        CheckingModel(ScriptedModel::respond_with("done")),
+        ToolRegistry::new(repo).with_skills(fixture.session()),
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("instructions", "skills").unwrap(),
+    );
+    agent.run_turn("$review").await.unwrap();
+    assert_eq!(agent.into_model().0.received_requests().len(), 1);
+}
+
+#[tokio::test]
 async fn explicit_method_is_real_context_and_unknown_selection_never_samples() {
     let fixture = Fixture::new();
     let mut agent = fixture.agent(ScriptedModel::respond_with("done"));

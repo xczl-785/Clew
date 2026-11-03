@@ -1,8 +1,8 @@
 # CodebaseAgent
 
-CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程，以代码理解为基础，验证权限、受限执行和受控编码等机制。
+CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 实现，并持续通过实践验证 Agent Harness 核心机制。
 
-它接收一个代码库根目录和一个源码问题，通过有界、可审计的工具调用收集证据，最终输出带相对路径和行号的解释。Codex 是后续的重要对照样本，但不是本项目的运行依赖或硬编码服务对象。
+它在绑定工作区内理解代码、修改文件、执行适当检查并解释结果；分析或问答按用户要求完成，明确要求暂不修改时遵守该范围。工具调用受宿主权限约束，并保留可审计的执行事实。Codex 是架构对照样本，不是本项目的运行依赖或硬编码服务对象。
 
 ## 当前状态
 
@@ -16,6 +16,7 @@ CodebaseAgent 是一个面向任意本地代码库的 Agent Harness 实践工程
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
 - 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
+- 调整默认编码指引：[系统提示词](src/prompts/coding.md)；与压缩提示词一样编译时嵌入，修改后需重新构建安装。任务范围与交付要求见[默认编码行为契约](docs/contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)。
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。

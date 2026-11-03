@@ -57,7 +57,7 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - Thread、Session、Turn 和 Step 的生命周期；
 - `run_turn` 主循环；
 - 每个 Step 的 ModelRequest 快照组装；
-- 拥有稳定的代码理解 instructions，并在每个 Step 将 instructions、当前 History 投影和 ToolSpec 组装为 ModelRequest；
+- 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions` 追加当前工具装配提供的能力与宿主权限上下文，再与 History 投影和 ToolSpec 组装为 ModelRequest。普通请求、Skills 准备及压缩后的容量检查使用同一指令组装方法，不新增提示管理服务或独立模式状态；
 - 继续、完成、失败和取消的判断；
 - 实践 0004 的取消与尝试策略：界面只发出请求，Agent 决定模型、压缩、工具调用和持久事实的停止与提交边界；将调用中止、底层执行结果未确认、未启动跳过与崩溃恢复区分开，不复用非控制型 RunObserver 作为取消入口；
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；

@@ -25,7 +25,7 @@ mod turn_input;
 use context_limit::ContextLimit;
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 
-const CODE_UNDERSTANDING_INSTRUCTIONS: &str = "你是一个代码库理解 Agent。回答代码事实前，使用提供的工具获取仓库证据。不要把未验证的实现、调用关系或配置说成事实。只回答用户实际询问的范围。关键结论尽可能引用仓库相对文件路径和行号。如果当前仓库证据不足，明确说明哪些内容无法确认。仅使用当前工具与宿主权限允许的能力。";
+const CODING_INSTRUCTIONS: &str = include_str!("../prompts/coding.md");
 const CANCELLED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallSkippedDueToCancellation","message":"tool call was not started because the turn was cancelled"}}"#;
 const ABORTED_TOOL_OUTPUT: &str = r#"{"error":{"code":"CallAbortedResultUnconfirmed","message":"tool call was aborted; execution result is unconfirmed"}}"#;
 
@@ -1419,7 +1419,7 @@ where
     }
 
     fn model_instructions(&self) -> String {
-        let mut instructions = CODE_UNDERSTANDING_INSTRUCTIONS.to_owned();
+        let mut instructions = CODING_INSTRUCTIONS.to_owned();
         if let Some(context) = self.tool_executor.permission_context() {
             instructions.push('\n');
             instructions.push_str(&context);

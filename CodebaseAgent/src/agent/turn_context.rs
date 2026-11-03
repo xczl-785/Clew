@@ -174,7 +174,7 @@ where
         self.append_skill_catalog(&mut replacement)
             .map_err(|error| self.fail_skills(turn_id, error))?;
         let compacted_request = ModelRequest::new(
-            CODE_UNDERSTANDING_INSTRUCTIONS.to_owned(),
+            self.model_instructions(),
             replacement,
             self.tool_executor.specifications(),
         );

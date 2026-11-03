@@ -6,14 +6,26 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `multi-agent coding closed by user; no active implementation` |
-| Active | 无待推进切片。用户确认第4项关键机制理解并明确收口，见[体验与收口记录](archive/2026-11-03-multi-agent-coding-experience.md)；当前能力见[Subagent](capabilities/subagents.md) |
-| Recommended action | 本轮结束，不重复验证或自动启动延期工作；下一专题由用户安排。剩余范围及重启条件统一见Deferred |
-| Open decision | 当前无本轮阻塞决定；整体审阅、stdin/PTY、Git接入及多Agent隔离增强保留条件；SIWC根因专题仍未关闭 |
+| State | `coding-agent refinement 1 technically delivered; real-model experience pending` |
+| Active | 精修第1项技术实现、离线验证和本机安装完成；用户授权随本轮提交推送。新提示词的真实任务体验尚未验收 |
+| Recommended action | 使用已安装版本体验小bug、小功能和暂不修改场景；后续第2项先细化项目规则加载的行为边界，不以指令或确定性测试代替真实体验 |
+| Open decision | 本轮无阻塞决定。后续顺序为项目规则加载、文件与代码引用交互、最小 Git 感知；各项行为范围在启动时细化。既有Deferred条件保留，SIWC根因专题仍未关闭 |
 
 ## Active
 
-当前没有本轮Active任务。第4项技术、真实体验与理解复核已闭环；完整去向见Closed，原范围与对照见[后续方案](coding-followups-plan.md)。延期项不因本次收口自动开工，008原收口保持不变。
+### 编码 Agent 精修第1项：默认行为与系统提示词
+
+用户确认从只读理解实践转向通用编码 Agent，按四项顺序精修；本轮实施第1项。不提供旧只读定位与编码定位的双模式，不新增 Plan 状态机。读取工具职责、宿主只读/deny 规则及库默认只读构造保留，权限不因定位或提示词变化而扩大。
+
+`src/prompts/coding.md`与压缩提示词同目录，以`include_str!`编译时嵌入，修改后重新构建安装。普通请求、显式Skills准备和压缩后容量检查统一使用`model_instructions`；工具上下文累加编辑与命令说明，避免编辑分支遮蔽命令约束。
+
+三处回归均已先复现失败再修正：编辑与命令说明共存、显式Skill容量检查包含工具上下文、压缩候选容量检查包含工具上下文。两项写死旧提示长度的容量测试改为初始请求大小加固定余量，仍验证工具输出后超限与压缩后仍超限。
+
+最终`cargo test --offline --no-fail-fast -- --test-threads=1`：52组、1124通过、0失败、30项既有忽略；`cargo fmt`及差异检查通过。初次默认日志目录不可写使3项CLI断言失败；独立临时`LOCALAPPDATA`下13项CLI及最终全库回归通过，没有改动日志实现或放宽断言。临时环境仅用于测试进程，不改本机应用配置。
+
+`scripts/dev-install.ps1 -NoPathUpdate`已完成debug应用及MXC helper构建安装，未修改PATH。已完成集中轻量复核，无实质阻塞。尚未使用真实模型验收新提示下的小bug、小功能及暂不修改场景；不把模型指令、运行时Turn完成或脚本化测试视为业务验收。
+
+此前多Agent编码第4项技术、真实体验与理解复核已闭环，见Closed及[体验与收口](archive/2026-11-03-multi-agent-coding-experience.md)。本轮不重开原验收，也不自动启动其余延期工作。
 
 ## Deferred
 

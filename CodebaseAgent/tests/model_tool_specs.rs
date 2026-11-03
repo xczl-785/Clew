@@ -100,6 +100,7 @@ async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step()
     assert_eq!(requests[0].history().len(), 1);
 
     let instructions = requests[0].instructions();
+    assert!(instructions.starts_with(include_str!("../src/prompts/coding.md")));
     assert!(instructions.contains("仓库证据"));
     assert!(instructions.contains("未验证"));
     assert!(instructions.contains("相对文件路径和行号"));

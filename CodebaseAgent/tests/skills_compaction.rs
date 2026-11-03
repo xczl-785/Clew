@@ -108,6 +108,12 @@ impl Model for CapturingModel {
             .expect("unexpected extra sampling"))
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
+        assert!(
+            request
+                .instructions()
+                .contains("Repository tools are read-only"),
+            "every capacity estimate, including replacement validation, needs tool context"
+        );
         Some(
             if request.history().iter().any(|entry| {
                 matches!(

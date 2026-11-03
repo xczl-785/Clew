@@ -535,20 +535,20 @@ impl ToolExecutor for ToolRegistry {
         Some(self.repository.permissions())
     }
     fn permission_context(&self) -> Option<String> {
+        let mut context = self.repository.permissions().summary();
         if self.editing.is_some() {
-            return Some(format!(
-                "Repository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. {}",
-                self.repository.permissions().summary()
-            ));
+            context.push_str("\nRepository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance.");
+        } else {
+            context.push_str("\nRepository tools are read-only and restricted to the bound repository; effective read/deny rules apply to direct reads and discovery.");
         }
         #[cfg(windows)]
         if let Some(command) = &self.command_execution {
-            return Some(command.permission_context());
+            context.push('\n');
+            context.push_str(command.instructions());
+            return Some(context);
         }
-        Some(format!(
-            "Repository tools are read-only and restricted to the bound repository; effective read/deny rules apply to direct reads and discovery. {} denied paths. No command execution is available.",
-            self.repository.permissions().denied().len()
-        ))
+        context.push_str("\nNo command execution is available.");
+        Some(context)
     }
 
     fn prepare_managed(

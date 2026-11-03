@@ -34,7 +34,7 @@
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
-| `Agent::run_turn` | 接收一个自然语言问题 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
+| `Agent::run_turn` | 接收一个自然语言请求 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
 | `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品接入见 [model-services](model-services.md)，确定性替身用于测试 |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |
 | `Agent::with_run_observer` | Interface 需要在 Turn 返回前消费运行投影 | `src/agent/mod.rs` — `RunObserver`, `RunObservation`, `Agent::with_run_observer` | 观察者不控制 Turn；本地工具详情不进入核心 Trace |
@@ -126,12 +126,13 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 
 ### AR-010: Model context is assembled separately from History
 
-Agent 在每个 Step 提供同一份代码理解 instructions，并与当时的 History 投影和 ToolSpec 共同组成 ModelRequest。History 不保存 system instructions；显式 checkpoint 摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。
+Agent 通过 `model_instructions` 将编译时嵌入的 `src/prompts/coding.md` 与当前工具能力、宿主权限上下文组合，并与当时的 History 投影和 ToolSpec 共同组成 ModelRequest。普通请求、Skills 准备和压缩后容量检查复用相同指令来源。History 不保存 system instructions；显式 checkpoint 摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。默认编码行为以[行为契约](../contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；指令被正确组装不等于真实模型任务质量已验收。
 
 **Evidence**:
-- implementation: `src/agent/mod.rs` — `Agent::run_turn`, `CODE_UNDERSTANDING_INSTRUCTIONS`
+- implementation: `src/agent/mod.rs` — `Agent::run_turn`, `Agent::model_instructions`; `src/prompts/coding.md`; `src/agent/skills.rs`; `src/agent/turn_context.rs`
 - contract: `src/model/mod.rs` — `ModelRequest`
 - test: `tests/model_tool_specs.rs` — `agent_supplies_the_same_instructions_and_tool_view_to_each_model_step`
+- tests: `tests/run_command.rs` — `editing_and_command_instructions_are_both_visible`; `tests/skills_runtime.rs` — `explicit_skill_capacity_check_includes_tool_instructions`; `tests/skills_compaction.rs` — `repeated_actual_compaction_preserves_clues_and_rereads_latest_body`（各次容量估算包含工具上下文）
 
 ### AR-011: Context capacity is admitted before Model sampling
 

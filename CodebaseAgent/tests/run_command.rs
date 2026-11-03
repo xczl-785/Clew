@@ -388,6 +388,17 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn editing_and_command_instructions_are_both_visible() {
+    let fixture = Fixture::new();
+    let tools = fixture.registry().with_file_editing();
+    let context = tools.permission_context().unwrap();
+    assert!(context.contains("apply_patch supports Add/Update/Delete/Move"));
+    assert!(context.contains("run_command uses this host-owned permission snapshot"));
+    assert!(context.contains("poll_command/stop_command"));
+    assert!(context.contains("No approval, escalation, unsandboxed fallback"));
+}
+
+#[test]
 fn command_requires_host_injection_and_managed_runtime() {
     let fixture = Fixture::new();
     let mut readonly = ToolRegistry::new(RepositoryBinding::new(&fixture.0).unwrap());
@@ -486,7 +497,7 @@ async fn invalid_parameters_and_missing_helper_return_one_output_without_fallbac
         assert!(
             !model.received_requests()[0]
                 .instructions()
-                .contains("只读代码库理解")
+                .contains("你是一个代码库理解 Agent")
         );
         assert!(!marker.exists());
     }
