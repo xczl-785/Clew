@@ -1690,6 +1690,14 @@ impl SessionFactory {
         self.tool_runtime.clone()
     }
 
+    pub fn file_search_source(
+        &self,
+        permissions: codebase_agent::permissions::EffectivePermissions,
+    ) -> Result<codebase_agent::file_search::FileSearchSource, codebase_agent::RepositoryError>
+    {
+        codebase_agent::file_search::FileSearchSource::new(self.repository.clone(), permissions)
+    }
+
     pub fn open(
         &self,
         path: &Path,

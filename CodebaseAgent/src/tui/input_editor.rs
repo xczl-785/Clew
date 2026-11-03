@@ -156,6 +156,32 @@ impl InputEditor {
         self.preferred_column = None;
     }
 
+    pub(super) fn insert_file_path(&mut self, range: Range<usize>, path: &str) {
+        let start = range.start;
+        let mut inserted = String::new();
+        if self.text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| !ch.is_whitespace())
+        {
+            inserted.push(' ');
+        }
+        if path.chars().any(char::is_whitespace) && !path.contains('"') {
+            inserted.push('"');
+            inserted.push_str(path);
+            inserted.push('"');
+        } else {
+            inserted.push_str(path);
+        }
+        // Keep the original suffix separator after the cursor, so continued
+        // typing cannot join the selected path or the existing following word.
+        inserted.push(' ');
+        self.replace(range, &inserted);
+        self.cursor_byte = start + inserted.len();
+        self.clear_selection();
+        self.preferred_column = None;
+    }
+
     pub(super) fn skill_selections(&self) -> Vec<SkillSelection> {
         self.skill_mentions
             .iter()
@@ -717,6 +743,38 @@ impl InputEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_completion_quotes_spaces_and_preserves_following_text() {
+        let mut editor = InputEditor::from("请看 @sr next".to_owned());
+        let start = editor.text.find('@').unwrap();
+        editor.insert_file_path(start..start + 3, "src/中文 文件.rs");
+        assert_eq!(editor.text, "请看 \"src/中文 文件.rs\"  next");
+        editor.insert("more");
+        assert_eq!(editor.text, "请看 \"src/中文 文件.rs\" more next");
+        assert!(editor.skill_selections().is_empty());
+    }
+
+    #[test]
+    fn file_completion_keeps_paste_payload_and_separates_line_break() {
+        let mut editor = InputEditor::default();
+        editor.insert_paste("one\ntwo\nthree", paste_label);
+        editor.insert(" @sr\nnext");
+        let start = editor.text.find('@').unwrap();
+        editor.insert_file_path(start..start + 3, "src/main.rs");
+        assert_eq!(editor.expanded_text(), "one\ntwo\nthree src/main.rs \nnext");
+        assert_eq!(editor.paste_ranges().len(), 1);
+    }
+
+    #[test]
+    fn file_completion_preserves_an_existing_skill_identity() {
+        let choice = skill("review", "/packages/review/SKILL.md");
+        let mut editor = InputEditor::from("@sr ".to_owned());
+        editor.insert_skill(editor.text.len()..editor.text.len(), choice.clone());
+        editor.insert_file_path(0..3, "src/main.rs");
+        assert_eq!(editor.skill_selections(), vec![choice]);
+        assert_eq!(editor.expanded_text(), "src/main.rs  $review");
+    }
 
     fn paste_label(lines: usize, chars: usize) -> String {
         format!("[粘贴 {lines} 行 · {chars} 字符]")

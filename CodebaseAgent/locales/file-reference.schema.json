@@ -1,0 +1,57 @@
+{
+  "file-reference-title": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-hint": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-empty": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-searching": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-ready": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-limited": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-restricted": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-deferred": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-failed": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-file": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  },
+  "file-reference-directory": {
+    "args": {},
+    "context": "Workspace file path completion",
+    "max_columns": null
+  }
+}

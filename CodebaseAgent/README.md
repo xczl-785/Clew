@@ -18,6 +18,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 - 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
 - 调整默认编码指引：[系统提示词](src/prompts/coding.md)；与压缩提示词一样编译时嵌入，修改后需重新构建安装。任务范围与交付要求见[默认编码行为契约](docs/contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)。
 - 使用全局与项目规则：支持CBA用户目录规则、项目祖先目录链和`AGENTS.override.md`；来源、预算、作用域与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
+- 在输入中指定文件或目录：键入`@`及路径片段，上／下选择、Tab或Enter确认；选中后插入可编辑的相对路径文字，不自动附加文件正文。运行中可使用已取得候选缓存，新扫描在Turn空闲时执行；完整边界见[文件路径引用](docs/contracts/FILE_REFERENCES_CONTRACT.md)，实现与回归入口见[TUI能力](docs/capabilities/tui-conversation.md#文件路径引用)。
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。

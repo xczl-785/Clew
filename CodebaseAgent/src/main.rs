@@ -428,6 +428,11 @@ async fn run_resumed_tui(
     let permissions = factory
         .session_permissions(store.path())
         .map_err(|error| locale.text(&error.message()))?;
+    let mut preferences = tui::TuiPreferences::default();
+    preferences.set_file_search(
+        factory.file_search_source(permissions.clone()).ok(),
+        factory.tool_runtime(),
+    );
     let tools = tools
         .with_permissions(permissions.clone())
         .map_err(|error| format!("repository permissions unavailable: {error:?}"))?
@@ -452,7 +457,7 @@ async fn run_resumed_tui(
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
-        .with_tool_execution_runtime(app_config.execution_runtime())
+        .with_tool_execution_runtime(factory.tool_runtime())
         .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
         .expect("the fixed auto-compaction threshold must be valid")
         .with_model_request_timing(timing)
@@ -467,7 +472,7 @@ async fn run_resumed_tui(
     let restored_session = Some(agent.restored_session_view());
     let (observer, receiver) = tui::observation_channel();
     agent = agent.with_run_observer(observer);
-    tui::run(
+    tui::run_with_preferences(
         agent,
         receiver,
         tui::TuiMetadata {
@@ -483,6 +488,7 @@ async fn run_resumed_tui(
             initial_question: None,
         },
         None,
+        &mut preferences,
         language,
     )
     .await
@@ -559,6 +565,13 @@ async fn run_managed_tui(
                 }
             }
             let outcome = if let Some(prepared) = runtime.take_prepared() {
+                preferences.set_file_search(
+                    prepared
+                        .permissions
+                        .clone()
+                        .and_then(|permissions| factory.file_search_source(permissions).ok()),
+                    factory.tool_runtime(),
+                );
                 collaboration
                     .retain_permissions(prepared.permissions.as_ref())
                     .await;
@@ -624,6 +637,13 @@ async fn run_managed_tui(
                     )
                     .await?
             } else {
+                // Preview completion uses the same configuration and protected
+                // application-data roots as a newly assembled session.
+                let source = factory
+                    .session_permissions(&application_root.threads_dir().join("preview"))
+                    .ok()
+                    .and_then(|permissions| factory.file_search_source(permissions).ok());
+                preferences.set_file_search(source, factory.tool_runtime());
                 terminal
                     .run_blank(
                         tui::TuiMetadata {

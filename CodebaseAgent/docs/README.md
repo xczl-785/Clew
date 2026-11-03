@@ -20,6 +20,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [EDITING_CONTRACT.md](contracts/EDITING_CONTRACT.md) | apply_patch受控写入、多文件实际结果及Turn累计差异 | 修改编辑、差异或对应生命周期时 | 相应行为改变时；当前入口与回归见编辑能力 |
 | [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |
+| [FILE_REFERENCES_CONTRACT.md](contracts/FILE_REFERENCES_CONTRACT.md) | 输入框文件／目录补全、路径文字与搜索生命周期 | 修改文件引用、候选搜索或输入交付接入时 | 相应行为经确认后变化时 |
 | [MODEL_PROTOCOL_CONTRACT.md](contracts/MODEL_PROTOCOL_CONTRACT.md) | 完整响应接受、思考状态与跨协议历史投影 | 修改模型协议或续接时 | 已确认协议行为改变时 |
 | [OBSERVABILITY_CONTRACT.md](contracts/OBSERVABILITY_CONTRACT.md) | Trace 生产、作用域、顺序与安全诊断 | 修改运行观察时 | 事件语义经确认后变化时 |
 | [internationalization-plan.md](architecture/internationalization-plan.md) | 用户已通过的国际化设计基线；现行入口与验证见国际化能力文档 | 追溯国际化设计决定时 | 方案决定变化时；已落地规则应迁回对应契约/架构 |

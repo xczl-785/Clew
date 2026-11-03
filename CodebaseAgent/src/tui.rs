@@ -80,6 +80,8 @@ mod settings_panel;
 mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
 mod display_messages;
+mod file_popup;
+mod file_search_interaction;
 mod rendering;
 mod skill_popup;
 mod skills_interaction;
@@ -218,6 +220,10 @@ pub struct ManagedTuiContext {
 
 #[derive(Default)]
 pub struct TuiPreferences {
+    file_search: Option<(
+        codebase_agent::file_search::FileSearchSource,
+        codebase_agent::ToolExecutionRuntime,
+    )>,
     workspace_skills: Option<(
         codebase_agent::skills::SkillsSession,
         codebase_agent::ToolExecutionRuntime,
@@ -240,6 +246,13 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
+    pub fn set_file_search(
+        &mut self,
+        source: Option<codebase_agent::file_search::FileSearchSource>,
+        runtime: codebase_agent::ToolExecutionRuntime,
+    ) {
+        self.file_search = source.map(|source| (source, runtime));
+    }
     pub fn workspace_skills_failed(&mut self, error: Text) {
         self.submission_error = Some(error);
     }
@@ -392,29 +405,6 @@ fn slash_command_token(input: &str) -> Option<&str> {
         return None;
     }
     Some(&input[..end + 1])
-}
-
-pub async fn run<M, T, C>(
-    agent: Agent<M, T, C>,
-    observations: ObservationReceiver,
-    metadata: TuiMetadata,
-    managed: Option<ManagedTuiContext>,
-    language: SharedLanguage,
-) -> Result<TuiOutcome, String>
-where
-    M: Model + Send,
-    T: ToolExecutor,
-    C: Compactor,
-{
-    run_with_preferences(
-        agent,
-        observations,
-        metadata,
-        managed,
-        &mut TuiPreferences::default(),
-        language,
-    )
-    .await
 }
 
 pub async fn run_with_preferences<M, T, C>(
@@ -586,6 +576,7 @@ where
     let mut redraw = true;
     loop {
         redraw |= state.service_clipboard(clipboard);
+        redraw |= state.service_file_search();
         if titles.poll() {
             state.refresh_conversation_name(managed);
             if state.sessions.is_some() {
@@ -614,7 +605,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; UiAction::Continue }
+                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -633,17 +624,23 @@ where
                 redraw = true;
             }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
-            UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
+            UiAction::NewConversation => {
+                state.quiesce_file_search().await;
+                return Ok(TuiOutcome::NewConversation);
+            }
             UiAction::SwitchConversation(path) => {
+                state.quiesce_file_search().await;
                 preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
+                state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
 
             UiAction::SelectModel(choice) => {
+                state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
             }
@@ -655,6 +652,7 @@ where
                 rename_session(&mut state, managed, &path, &title)
             }
             UiAction::DeleteConversation(path) => {
+                state.quiesce_file_search().await;
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
@@ -740,6 +738,7 @@ where
                 } else {
                     None
                 };
+                state.quiesce_file_search().await;
                 if let Some(input) = &steering_input {
                     state.begin_input_turn(input);
                 } else {
@@ -765,6 +764,7 @@ where
                     redraw |= drain_ready_observations(&mut state, observations, 128) > 0;
                     redraw |= cancellation.is_cancelled() && !state.activity.cancellation_requested;
                     redraw |= state.service_clipboard(clipboard);
+                    redraw |= state.service_file_search();
                     state.observe_cancellation(&cancellation);
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
@@ -777,7 +777,7 @@ where
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; }
+                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -1040,6 +1040,7 @@ async fn run_blank_loop(
     let mut redraw = true;
     loop {
         redraw |= state.service_clipboard(clipboard);
+        redraw |= state.service_file_search();
         if titles.poll() {
             state.refresh_conversation_name(Some(managed));
             if state.sessions.is_some() {
@@ -1055,7 +1056,7 @@ async fn run_blank_loop(
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
-            _ = activity_tick.tick(), if state.activity_animation_visible() => { redraw = true; continue; }
+            _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1070,7 +1071,10 @@ async fn run_blank_loop(
                 state.skills_command(&command, Some(managed));
                 skills_interaction::refresh_workspace_skills(&mut state, preferences).await;
             }
-            UiAction::NewConversation => return Ok(TuiOutcome::NewConversation),
+            UiAction::NewConversation => {
+                state.quiesce_file_search().await;
+                return Ok(TuiOutcome::NewConversation);
+            }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::Submit(question) => {
                 let selections = match state.preflight_skills(&question, &[]) {
@@ -1103,19 +1107,23 @@ async fn run_blank_loop(
                 state.begin_input_turn(&input);
                 window_title.update(&state.repository_root, state.conversation_name.as_deref());
                 draw_terminal(terminal, &mut state)?;
+                state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::StartConversation(question));
             }
             UiAction::SwitchConversation(path) => {
+                state.quiesce_file_search().await;
                 preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
+                state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
 
             UiAction::SelectModel(choice) => {
+                state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
             }
@@ -1127,6 +1135,7 @@ async fn run_blank_loop(
                 rename_session(&mut state, Some(managed), &path, &title)
             }
             UiAction::DeleteConversation(path) => {
+                state.quiesce_file_search().await;
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
@@ -1676,6 +1685,8 @@ struct TuiState {
     submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
     submitted_draft: Option<InputEditor>,
     skill_popup: skill_popup::SkillPopup,
+    file_popup: file_popup::FilePopup,
+    file_search: file_search_interaction::FileSearchUi,
     skill_management_open: bool,
     skill_management_selection: usize,
     skill_management_feedback: Option<Text>,
@@ -1717,6 +1728,7 @@ impl TuiState {
     /// even when no frame has been drawn between the two input events.
     fn escape_cancels_turn(&mut self) -> bool {
         self.sync_skill_popup();
+        self.sync_file_popup();
         self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
@@ -1724,6 +1736,7 @@ impl TuiState {
             && self.sessions.is_none()
             && !self.skill_management_open
             && !self.skill_popup.is_open()
+            && !self.file_popup.is_open()
             && self.slash_suggestions().is_empty()
     }
 
@@ -1852,6 +1865,8 @@ impl TuiState {
             popup.feedback_scroll = 0;
         }
         state.reset_selection_for_view();
+        state.file_search =
+            file_search_interaction::FileSearchUi::new(preferences.file_search.clone());
         state
     }
 
@@ -2104,6 +2119,8 @@ impl TuiState {
             submitted_skill_choices: Vec::new(),
             submitted_draft: None,
             skill_popup: skill_popup::SkillPopup::default(),
+            file_popup: file_popup::FilePopup::default(),
+            file_search: file_search_interaction::FileSearchUi::default(),
             skill_management_open: false,
             skill_management_selection: 0,
             skill_management_feedback: None,
@@ -2405,6 +2422,9 @@ impl TuiState {
             return self.handle_session_key(key);
         }
         if let Some(action) = self.handle_skill_popup_key(key) {
+            return action;
+        }
+        if let Some(action) = self.handle_file_popup_key(key) {
             return action;
         }
         if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::ALT {

@@ -8,7 +8,7 @@
 
 - **id**: `tui-conversation`
 - **name**: TUI 对话、输入交付与会话管理
-- **summary**: 展示实时及恢复对话、工作过程与工具详情，协调 Queue/Steer 和 workspace 会话切换。
+- **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。
 - **scope**: 对话投影、输入状态和本地管理外壳；模型接入弹窗与选择能力归 [model-services](model-services.md)。不生成运行时或持久化事实。
 - **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
@@ -31,6 +31,12 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 界面语言、产品文案与语言设置归[国际化能力](internationalization.md)；本页示例中文不限定当前语言。
 
 ## Current Rules
+
+### 文件路径引用
+
+输入框支持`@路径片段`的文件／目录候选；选择后插入普通相对路径文字，继续沿现有提交、Queue／Steer、草稿及会话恢复链路，不自动读取文件正文。搜索通过当前绑定工作区的受权限访问视图执行，不授予额外读取能力。候选过滤、资源上限、空闲扫描和运行期缓存、键盘确认及错误反馈的唯一规则见[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)。本轮确定性回归不替代用户终端体验，实际交付与体验状态见STATUS。
+
+[证据：文件路径引用](evidence/tui-conversation.md#文件路径引用)。
 
 ### Scoped UI feedback
 

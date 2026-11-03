@@ -2,6 +2,16 @@
 
 本页按[能力正文](../tui-conversation.md)的稳定规则定位当前实现和具名回归；列出测试不表示已执行。执行批次、诊断演进和验收记录见[历史记录](../../archive/2026-10-23-tui-capability-evidence-history.md)。
 
+## 文件路径引用
+
+实现：`src/file_search.rs`的`FileSearchSource::new`／`scan`和`FileIndex::search`拥有受权限的扫描、根内忽略规则和模糊匹配；`src/tui/file_popup.rs::FilePopup`拥有查询范围、过期结果拒绝及候选绘制；`src/tui/file_search_interaction.rs::FileSearchUi`与`TuiState::handle_file_popup_key`负责Shared任务、缓存、空闲准入、取消收尾和键盘分发。`src/tui/input_editor.rs::insert_file_path`只插入普通路径文字；组合入口为`src/model_runtime.rs::SessionFactory::file_search_source`及`src/main.rs`注入。
+
+搜索回归：`discovers_files_directories_hidden_names_and_nested_ignore_rules`、`fuzzy_matches_case_and_unicode_with_byte_indices_and_stable_ranking`、`permissions_filter_names_and_denied_ignore_files_are_not_read`、`cancellation_and_root_failure_are_explicit`、`excessive_ignore_files_and_directory_depth_are_reported`、`directory_listing_caps_visited_entries_and_temporary_path_storage`。链接／控制字符路径另由平台适用的`skips_links_and_control_character_paths`定位，不将某一平台的执行结果推广为所有平台。
+
+弹窗回归：`token_uses_full_suffix_and_unicode_byte_range`、`changing_query_invalidates_rows_and_old_results`、`equal_query_at_another_occurrence_reuses_rows_with_current_range`、`dismissal_lasts_until_token_changes_or_cursor_leaves`、`candidate_count_navigation_and_narrow_rendering_are_bounded`、`restricted_and_limited_empty_results_remain_distinguishable`。
+
+编辑与交付回归：`file_completion_quotes_spaces_and_preserves_following_text`、`file_completion_keeps_paste_payload_and_separates_line_break`、`file_completion_preserves_an_existing_skill_identity`、`completion_confirms_before_submit_queue_or_steer_and_keeps_plain_text`、`escape_dismisses_before_turn_cancellation_and_no_match_enter_submits`、`supervised_scan_matches_latest_query_and_running_turn_uses_cache`、`running_turn_defers_new_scan_and_quiesce_waits_for_real_worker_exit`。执行批次与安装结果由[STATUS](../../STATUS.md)记录；本页只定位测试，不声称覆盖真实终端使用或全部恢复环境。
+
 ## 路径与命令分发
 
 持续生命周期新增回归：`operations_keep_identity_and_terminal_states_absorb_late_updates` 覆盖三种终态和同内容不增加 revision；`operations_reject_handles_from_other_views_even_with_same_entry_id` 验证视图身份隔离；`pending_operation_coalesces_and_preserves_notice_order` 验证首次显示前合并；`operation_product_updates_relocalize_and_copy_the_current_text` 验证语言和复制；`transient_status_replaces_withdraws_and_adapts_agent_facts`、`transient_group_slot_keeps_source_identity_as_nodes_grow` 验证公共状态适配和稳定槽位；`idle_operation_animation_is_visible_only_and_never_changes_content` 验证无 Agent 运行时的动效及内容稳定性。以上位于 `src/tui/display_messages.rs`，执行证据由阶段记录拥有。

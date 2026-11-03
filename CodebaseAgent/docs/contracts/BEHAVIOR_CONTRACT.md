@@ -14,6 +14,7 @@
 | 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |
 | Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
 | 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
+| 输入框文件／目录路径引用与搜索生命周期 | [文件路径引用契约](FILE_REFERENCES_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
 | Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |
 | 模型服务配置、选择、认证与目录 | [模型接入契约](MODEL_SERVICE_CONTRACT.md) |
 | 模型请求、完整响应与历史状态续接 | [模型协议契约](MODEL_PROTOCOL_CONTRACT.md) |

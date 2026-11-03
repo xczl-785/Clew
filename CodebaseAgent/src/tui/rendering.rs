@@ -227,7 +227,22 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
                 &state.locale.format(&messages::skills_popup_empty()),
             );
         } else {
-            draw_slash_suggestions(frame, sections.input, state);
+            state.sync_file_popup();
+            if state.file_popup.is_open() {
+                let height = state
+                    .file_popup
+                    .height()
+                    .min(sections.input.y.saturating_sub(frame.area().y));
+                let area = Rect::new(
+                    sections.input.x,
+                    sections.input.y.saturating_sub(height),
+                    sections.input.width,
+                    height,
+                );
+                state.file_popup.draw(frame, area, &state.locale);
+            } else {
+                draw_slash_suggestions(frame, sections.input, state);
+            }
         }
     }
     if state.app_settings.is_some() {

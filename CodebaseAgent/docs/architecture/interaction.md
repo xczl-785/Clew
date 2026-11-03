@@ -4,6 +4,14 @@
 
 ## Client inputs and application ownership
 
+文件路径补全按[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)划分责任：`file_search::FileSearchSource`由绑定仓库和有效权限构造，拥有通过`RepositoryAccess`执行的有界路径扫描及根内`.gitignore`过滤；`FileIndex`持有有界路径缓存并提供纯内存模糊匹配。应用组合根注入当前工作区的source和共享执行域；`tui/file_search_interaction.rs::FileSearchUi`拥有扫描与后台CPU匹配、结果接纳、取消和专属任务收尾，`tui/file_popup.rs`拥有当前查询片段、候选、选择与绘制。扫描只在Turn空闲且执行域当前无任务时通过`run_host_job` Shared启动，不直接从按键入口遍历文件系统，也不占用模型Call身份。
+
+Turn运行或Exclusive期间复用缓存或延后读盘，原命令观察／停止链路保持可达。新Turn、模型／会话切换和离开视图前，取消当前搜索并等待本UI专属owner的宿主任务真实退出，不等共享域中其他任务。目录／规则读取保留权限复验；纯CPU匹配不访问文件系统。切换工作区或权限视图不复用旧source／缓存，旧查询结果不能安装到新输入。
+
+托管会话与旧文件级resume入口均通过`SessionFactory::file_search_source`装配，并共享factory的`ToolExecutionRuntime`，避免恢复入口产生不可见的第二个执行域。
+
+选择仅修改`InputEditor`的普通路径文字，Skill身份和粘贴块仍由原所有者维护。TUI结果不成为另一份History或文件快照；Queue／Steer、容量及恢复继续消费既有文字提交链。资源限制、迟到结果与用户反馈归搜索生命周期，不转移到模型适配器或Thread store。
+
 `InputEditor` 拥有折叠粘贴块：显示UTF-8范围、标签和独立正文，复用已有技能引用的原子范围编辑。`text`/光标/选区仍使用显示坐标；`expanded_text`和`expanded_range`在提交、复制边界还原正文。渲染只投影标签和高亮，selection负责单击与拖选的区分，TuiState负责Alt+Enter及交付。展开将正文替换回普通文本并移除块元数据；clone/草稿恢复保留未展开的块。不改变终端传输或Agent消息类型。
 
 Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停与 VT 模式成对恢复，ANSI 解析在依赖内部，不进入编辑器或 Agent。初始化只对 Unsupported 保留兼容回退；其他启用失败清理后终止，退出仍尝试所有清理并报告粘贴模式恢复错误。实际 Ctrl+V 键由 selection/clipboard 的现有请求所有者处理，显式 Paste 与异步剪贴板结果共用编辑入口。依赖来源、升级退出条件及实机证据见[交付记录](../archive/2026-10-29-paste-burst.md)。

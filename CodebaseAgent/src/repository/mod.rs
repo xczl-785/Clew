@@ -207,6 +207,35 @@ impl RepositoryAccess {
         &self,
         relative_path: impl AsRef<Path>,
     ) -> Result<RepositoryListing, RepositoryError> {
+        self.list_directory_with_budget(relative_path.as_ref(), usize::MAX, usize::MAX, None)
+            .map(|(listing, _, _)| listing)
+    }
+
+    /// Composer discovery uses a bounded, cancellable listing without changing
+    /// the complete-list contract used by repository tools. The visited count
+    /// includes denied entries so filtering cannot evade the scan budget.
+    pub(crate) fn list_directory_bounded(
+        &self,
+        relative_path: &Path,
+        maximum_entries: usize,
+        maximum_path_bytes: usize,
+        cancellation: &crate::TurnCancellation,
+    ) -> Result<(RepositoryListing, bool, usize), RepositoryError> {
+        self.list_directory_with_budget(
+            relative_path,
+            maximum_entries,
+            maximum_path_bytes,
+            Some(cancellation),
+        )
+    }
+
+    fn list_directory_with_budget(
+        &self,
+        relative_path: &Path,
+        maximum_entries: usize,
+        maximum_path_bytes: usize,
+        cancellation: Option<&crate::TurnCancellation>,
+    ) -> Result<(RepositoryListing, bool, usize), RepositoryError> {
         let path = self.resolve(relative_path)?;
         let metadata = fs::metadata(path.canonical_path()).map_err(map_target_error)?;
         if !metadata.is_dir() {
@@ -215,10 +244,26 @@ impl RepositoryAccess {
 
         let mut entries = Vec::new();
         let mut skipped_entries = 0;
+        let mut visited_entries = 0;
+        let mut path_bytes = 0usize;
+        let mut truncated = false;
         let directory = fs::read_dir(path.canonical_path()).map_err(map_target_error)?;
         for entry in directory {
+            if cancellation.is_some_and(crate::TurnCancellation::is_cancelled)
+                || visited_entries == maximum_entries
+            {
+                truncated = true;
+                break;
+            }
+            visited_entries += 1;
             let entry = entry.map_err(map_target_error)?;
             let relative = path.relative_path.join(entry.file_name());
+            let bytes = relative.as_os_str().len();
+            if bytes > maximum_path_bytes.saturating_sub(path_bytes) {
+                truncated = true;
+                break;
+            }
+            path_bytes += bytes;
             // Check the logical name before resolving the target, then check aliases.
             // No denied names leave this view, including through directory listings.
             if !self.permissions.can_read(&self.root().join(&relative)) {
@@ -251,10 +296,14 @@ impl RepositoryAccess {
             });
         }
         entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-        Ok(RepositoryListing {
-            entries,
-            skipped_entries,
-        })
+        Ok((
+            RepositoryListing {
+                entries,
+                skipped_entries,
+            },
+            truncated,
+            visited_entries,
+        ))
     }
 }
 

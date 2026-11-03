@@ -5,6 +5,7 @@ pub mod application_settings;
 pub mod collaboration_input;
 mod compaction;
 mod conversation_catalog;
+pub mod file_search;
 mod history;
 mod http_client;
 pub mod i18n;
