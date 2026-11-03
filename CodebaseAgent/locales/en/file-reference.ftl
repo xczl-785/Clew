@@ -1,11 +1,11 @@
 file-reference-title = Files and directories
-file-reference-hint = ?? choose ? Tab/Enter insert ? Esc close
+file-reference-hint = ↑↓ choose · Tab/Enter insert · Esc close
 file-reference-empty = Type a path after @
-file-reference-searching = Searching?
+file-reference-searching = Searching…
 file-reference-ready = No matching paths
-file-reference-limited = Search limit reached; results may be incomplete
-file-reference-restricted = Some paths are unavailable under current permissions
-file-reference-deferred = Waiting for the active command to release file access
+file-reference-limited = Search limit reached or some paths unavailable; results may be incomplete
+file-reference-restricted = File search is unavailable or restricted by permissions
+file-reference-deferred = Waiting for an idle turn and available file access
 file-reference-failed = File search is unavailable
 file-reference-file = file
 file-reference-directory = directory

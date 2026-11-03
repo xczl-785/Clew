@@ -391,4 +391,59 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn localized_popup_preserves_translations_and_keyboard_symbols() {
+        for (id, title, empty) in [
+            ("en", "Files and directories", "Type a path after @"),
+            ("zh-Hans", "文件与目录", "在 @ 后输入路径片段"),
+            ("zh-Hant", "檔案與目錄", "在 @ 後輸入路徑片段"),
+        ] {
+            let locale = LocaleSnapshot::new(id).unwrap();
+            let mut popup = FilePopup::default();
+            popup.update("@", 1, &[]);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 5)).unwrap();
+            terminal
+                .draw(|frame| popup.draw(frame, frame.area(), &locale))
+                .unwrap();
+            // Read display cells as graphemes, skipping the continuation column
+            // of wide characters, as the existing TUI rendering checks do.
+            let buffer = terminal.backend().buffer();
+            let mut text = String::new();
+            for y in 0..5 {
+                let mut x = 0;
+                while x < 100 {
+                    let symbol = buffer[(x, y)].symbol();
+                    text.push_str(symbol);
+                    x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
+                }
+                text.push('\n');
+            }
+            assert!(text.contains(title), "{id}: {text}");
+            assert!(text.contains(empty), "{id}: {text}");
+            assert!(
+                text.contains("↑↓") && text.contains("Tab/Enter") && text.contains("Esc"),
+                "{id}: {text}"
+            );
+            // These labels are declarative; literal question marks indicate the
+            // lossy resource-writing regression, which Fluent syntax checks miss.
+            for message in [
+                messages::file_reference_title(),
+                messages::file_reference_hint(),
+                messages::file_reference_empty(),
+                messages::file_reference_searching(),
+                messages::file_reference_ready(),
+                messages::file_reference_limited(),
+                messages::file_reference_restricted(),
+                messages::file_reference_deferred(),
+                messages::file_reference_failed(),
+                messages::file_reference_file(),
+                messages::file_reference_directory(),
+            ] {
+                let value = locale.format(&message);
+                assert!(!value.contains(['?', '\u{fffd}']), "{id}: {value}");
+            }
+        }
+    }
 }
