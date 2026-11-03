@@ -20,16 +20,22 @@
 
 ## 责任和兼容
 
+子方可以使用应用装配的受控编辑及命令能力，仓库读取工具保持只读。`ChildTools::prepare_in_context`向底层传递真实调用上下文，单次及累计差异按子Thread/Session/Turn归属；父方get_turn_diff不汇总子方编辑，新Turn从空累计。共享工作区文件不因Turn结束而消失。
+
+多Agent编码复用现有委派、消息、补丁与命令入口：主方安排文件分工、回读实际结果并执行组合测试。模型任务并行不意味着写入同时获准；Exclusive只约束工具Call，补丁匹配也不是整文件版本锁。不提供自动合并、任务级文件锁或每次spawn自动worktree。试用见[编码集成指南](../guides/multi-agent-coding-testing.md)。
+
 M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或名称），父方共七个协作工具。中断回执含`previous_state`与`interrupt_requested`：状态在请求时取得，是否发出请求不代表取消已完成；空闲中断无副作用，保留身份、历史与驻留容量，后续followup串行继续。关闭先禁止输入，驱动退出后返回`closed: true`并释放驻留容量，保留历史；取消等待不撤销已接纳关闭。关闭中的子方显示Closing，已收口子方不再列出，后续创建会清理其登记；旧ID不能继续派工。遗留同步工具仍占共享执行域容量。
 
 - `src/subagents.rs`：容量、身份、独立执行、连续派工、来源结果和运行时收口。父Turn结束/取消不停止子方；应用关闭协作会话则禁止新创建并停止子方。
 - `src/collaboration_input.rs`：有界收件箱、去重和活动通知；公共Agent独占History提交，并在请求实际开始时反馈输入覆盖。协作记录恢复为明确来源，不显示为真人用户输入。
 - `src/subagent_context.rs`：背景过滤；`src/thread_store.rs`和`thread_store/projection.rs`：来源及背景持久化。普通日志schema 1保持，子日志schema 2由旧二进制明确拒绝。恢复重建历史投影，不恢复活动句柄或邮箱。
 - `src/subagent_catalog.rs`：受仓库及父身份约束的关系发现、模型身份与生命周期sidecar。发现只读；关闭未加载身份须取得Thread锁，永久关闭在停止运行体前持久化。`src/subagent_tools/recovery.rs`组合发现、模型身份校验和显式继续；运行时登记空闲恢复体后才接纳本次触发。
-- `src/model_runtime.rs`：生产模型配置、同仓库只读绑定、共享工具域及`workspace/subagents/`受控存储。普通会话目录不枚举子文件。
+- `src/model_runtime.rs`：生产模型配置、同仓库绑定与宿主权限、编辑/命令工具装配、共享工具域及`workspace/subagents/`受控存储。普通会话目录不枚举子文件。
 - `src/subagent_tools.rs`：七个父工具、两个子通信工具及应用协作组所有者。`src/main.rs`按实际父Thread切换收口；同Thread换模型保留组及邮箱，切换失败不关闭原组。正常/错误退出均收口；shutdown后拒绝迟到请求。实际模型HTTP、压缩及文件访问仍由原模块负责。
 
 ## 验证入口与影响面
+
+编码集成定向入口：`src/subagent_tools/coding_tests.rs`通过本地HTTP驱动真实父子应用，验证同时运行、编辑、来源回流、父子持久Call/Output、子差异scope及followup新Turn空累计；`tests/multi_agent_patch_conflicts.rs`在库层验证相同前像冲突/回读修正、非重叠上下文和同权限快照，不能替代生产spawn继承证据。Windows显式原生`native_coding_tests::native_parent_detects_child_schema_mismatch_then_delegates_repair_and_rechecks`串联子方编辑、父MXC检查exit7、followup修正和重新检查exit0。阶段结果见[交付记录](../archive/2026-11-03-multi-agent-coding-validation.md)，真实模型体验单独验收。
 
 `tests/subagent_creation.rs`以gate覆盖独立执行、父子取消、容量与失败清理；`src/subagents.rs`覆盖初始写入失败。`src/thread_store/subagent_tests.rs`覆盖背景过滤、恢复、checkpoint、schema兼容与非法来源。`tests/model_tool_specs.rs`覆盖实际准入时的父历史上下文及旧工具兼容。
 

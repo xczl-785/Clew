@@ -7,13 +7,13 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `0008 closed; coding followups in progress` |
-| Active | Delete/Move已推送`65acdca`；长命令第一批已推送`f48950e`并安装，见[验收证据](archive/2026-11-03-command-continuation-delivery.md)。用户明确延期第2项整体审阅，下一专题转第4项多Agent编码与集成实践；用户体验未代认 |
-| Recommended action | 按[多Agent编码与集成范围](coding-followups-plan.md#4-多agent编码与集成)先设计真实任务和验收场景，复用现有协作、编辑及命令工具验证分工修改、汇总与组合测试，发现具体缺口再补机制 |
-| Open decision | 第2项已延期，重新启动条件见Deferred，不再等待审阅旧选择题。第4项不预设新协作界面、任务级锁、自动worktree或自动合并。stdin/PTY及Git接入未交付，SIWC根因专题不关闭 |
+| Active | 第4项已完成技术验证，见[69项相关检查及上下文修复](archive/2026-11-03-multi-agent-coding-validation.md)。真实两子编辑、父结果回流、共享文件冲突、父MXC组合失败→修正→通过均验证；ChildTools调用上下文修复已构建安装，真实模型体验与理解复核待完成 |
+| Recommended action | 按[试用指南](guides/multi-agent-coding-testing.md)在空目录执行真实双子方编码任务，检查分工、磁盘结果及组合测试；依据反馈收口，不为补标题新增机制 |
+| Open decision | 当前证据未要求新增任务锁、自动worktree或自动合并。第2项仍延期；stdin/PTY、Git接入及SIWC根因专题不因本次验证关闭。技术交付不代认用户体验 |
 
 ## Active
 
-008后续范围及验收设计见[后续方案](coding-followups-plan.md)。第一项[360项检查及安装](archive/2026-11-03-delete-move-delivery.md)已推送，长命令第一批[实现及验收](archive/2026-11-03-command-continuation-delivery.md)含原生跨Turn/取消/非零退出；两阶段复核发现的共享域Skills刷新与压缩阻塞均已修正。进一步核对Codex TUI后，用户认为整体审阅在TUI中价值不明显，明确将第2项延期，优先第4项多Agent编码集成。第4项以实践验证为先，不将模型分工策略误当已具备的自动冲突/集成保证。用户体验与最终理解复核不代认。
+008后续范围及验收设计见[后续方案](coding-followups-plan.md)。Delete/Move与长命令第一批已交付推送`65acdca`、`f48950e`。用户延期第2项后启动第4项；本次真实应用测试发现ChildTools漏传ToolCallContext，子方差异落direct-library-call/Turn0且不能跨Turn重置，已最小修复并验证真实scope及followup新Turn空累计。技术证据、Codex对照与未覆盖范围统一见[交付记录](archive/2026-11-03-multi-agent-coding-validation.md)，现阶段等待真实模型试用及理解复核，不重新开启008收口。
 
 ### 008后续四项差距与范围
 
@@ -26,7 +26,7 @@
 | 1. 编辑操作完整度 | Delete/Move已技术交付；同对象与Windows仅大小写移动明确拒绝，不另造重命名引擎，后续按实际体验处理 | apply_patch复用、Add/Update及单Call多文件 |
 | 2. 整体差异审阅体验 | 已重新延期：集中查看、文件定位及专门反馈交互均不启动；自建撤销和“接受=已查看”已取消。启动条件见下方Deferred | 单次实际差异、当前Turn累计净差异及其精度失效表达 |
 | 3. 长命令与交互执行 | 长运行/短观察/续取输出/停止第一批已实现验证，保留Exclusive；stdin与PTY仍待后续 | 复用009现有非交互run_command及输出/取消/超时事实 |
-| 4. 多Agent编码与集成 | 下一专题：先用现有工具完成文件分工、并行修改、主方集成和组合验证；按真实冲突证据决定是否补协调/隔离机制 | 现有协作底座、共享执行域及单Agent编码验收 |
+| 4. 多Agent编码与集成 | 技术验证通过并修复真实上下文缺口；真实模型试用与理解复核待完成。没有据此新增任务锁、worktree或自动合并 | 现有协作底座、共享执行域及单Agent编码验收 |
 
 前两项原先包含的单次多文件与累计差异已交付，不重复延期。后续依据交付证据消除具体差距，不为保留四个标题追加工作。与既有后台控制、Subagent协作界面、生命周期调研等Deferred有关时沿各自责任协调。审批继续后置。
 

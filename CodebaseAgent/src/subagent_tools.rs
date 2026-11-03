@@ -615,6 +615,15 @@ impl ToolExecutor for ChildTools {
     fn prepare(&mut self, name: &str, args: &str) -> ToolJob {
         self.repository_tools.prepare(name, args)
     }
+    fn prepare_in_context(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: ToolCallContext<'_>,
+    ) -> ToolJob {
+        self.repository_tools
+            .prepare_in_context(name, args, context)
+    }
     fn prepare_coordination(
         &mut self,
         name: &str,
@@ -663,6 +672,12 @@ mod lifecycle_tests;
 
 #[cfg(test)]
 mod recovery_tests;
+
+#[cfg(all(test, windows))]
+mod native_coding_tests;
+
+#[cfg(test)]
+mod coding_tests;
 
 #[cfg(test)]
 mod tests {
