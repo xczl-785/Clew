@@ -118,6 +118,56 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_commands_are_injected_for_parent_child_and_reopened_sessions() {
+        use codebase_agent::ToolExecutor;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+
+        fn assert_commands(tools: &codebase_agent::ToolRegistry) {
+            let specs = tools.specifications();
+            for name in ["run_command", "poll_command", "stop_command"] {
+                assert!(specs.iter().any(|spec| spec.name() == name), "{name}");
+            }
+            let run = specs
+                .iter()
+                .find(|spec| spec.name() == "run_command")
+                .unwrap();
+            assert!(run.description().contains("macOS Seatbelt"));
+            assert!(!run.description().contains("PowerShell"));
+        }
+
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("mac-parent").unwrap();
+        let path = store.path().to_owned();
+        let parent = fixture.factory.assemble(store, &snapshot).unwrap();
+        let permissions = parent.permissions.clone();
+        let (_, tools, _) = parent.agent.into_parts();
+        assert_commands(&tools);
+
+        let origin =
+            SubagentOrigin::from_history("mac-parent", "mac-child", ForkHistory::None, &[])
+                .unwrap();
+        let child = fixture
+            .factory
+            .clone()
+            .with_parent_permissions(permissions)
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("mac-child", "first").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        let (_, tools, _) = child.agent.into_parts();
+        assert_commands(&tools);
+
+        let reopened = fixture.factory.open(&path, &snapshot).unwrap();
+        let (_, tools, _) = reopened.agent.into_parts();
+        assert_commands(&tools);
+    }
+
     #[test]
     fn instruction_sources_apply_to_parent_child_and_reopened_sessions() {
         use codebase_agent::ToolExecutor;
@@ -1891,12 +1941,12 @@ impl SessionFactory {
             .with_permissions(permissions.clone())
             .map_err(|_| "repository permissions unavailable".to_owned())?
             .with_file_editing();
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let tools = tools
             .with_command_execution(
                 permissions.clone(),
-                codebase_agent::restricted_execution::MxcExecutionAdapter::installed()
-                    .map_err(|_| "MXC helper location unavailable".to_owned())?,
+                codebase_agent::restricted_execution::ExecutionAdapter::installed()
+                    .map_err(|_| "restricted execution backend location unavailable".to_owned())?,
             )
             .map_err(|_| "command execution environment unavailable".to_owned())?;
         let tools = tools

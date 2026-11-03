@@ -53,6 +53,22 @@ for notice in "${patch_notices[@]}"; do
         exit 1
     fi
 done
+seatbelt_notices=(LICENSE NOTICE SOURCES.md)
+case "$native_target" in
+    *-apple-darwin)
+        for notice in "${seatbelt_notices[@]}"; do
+            notice_path="$source_root/crates/restricted-execution-seatbelt/$notice"
+            if [[ ! -f "$notice_path" ]]; then
+                installer_text artifact "profile=$profile" "path=$notice_path" "skip=--skip-build" >&2; printf '\n' >&2
+                exit 1
+            fi
+        done
+        if [[ ! -d "$source_root/crates/restricted-execution-seatbelt/licenses" ]]; then
+            installer_text artifact "profile=$profile" "path=$source_root/crates/restricted-execution-seatbelt/licenses" "skip=--skip-build" >&2; printf '\n' >&2
+            exit 1
+        fi
+        ;;
+esac
 target_dir="$source_root/target/dev-install"
 artifact="$target_dir/$native_target/$profile/codebase-agent"
 if ! $skip_build; then
@@ -77,6 +93,22 @@ mkdir -p -- "$patch_notice_destination"
 for notice in "${patch_notices[@]}"; do
     cp -- "$patch_root/$notice" "$patch_notice_destination/$notice"
 done
+case "$native_target" in
+    *-apple-darwin)
+        seatbelt_notice_destination="$bin_dir/licenses/restricted-execution-seatbelt"
+        mkdir -p -- "$seatbelt_notice_destination"
+        for notice in "${seatbelt_notices[@]}"; do
+            cp -- "$source_root/crates/restricted-execution-seatbelt/$notice" "$seatbelt_notice_destination/$notice"
+        done
+        license_root="$source_root/crates/restricted-execution-seatbelt/licenses"
+        while IFS= read -r -d '' license_path; do
+            license_relative=${license_path#"$license_root/"}
+            license_destination="$seatbelt_notice_destination/licenses/$license_relative"
+            mkdir -p -- "$(dirname -- "$license_destination")"
+            cp -- "$license_path" "$license_destination"
+        done < <(find "$license_root" -type f ! -name '._*' -print0)
+        ;;
+esac
 staged=$(mktemp "$bin_dir/.codebase-agent.XXXXXXXX")
 trap 'rm -f -- "$staged"' EXIT
 if ! cp -- "$artifact" "$staged" || ! chmod 755 "$staged" || ! mv -f -- "$staged" "$destination"; then

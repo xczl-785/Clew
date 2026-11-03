@@ -4,6 +4,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-03 Mac沙箱提取与接入](2026-11-03-macos-sandbox-extraction.md) | 固定Codex Seatbelt来源、独立模块/原生夹具/CBA接线、进程身份与别名修正、Mac安装及已复现基线失败；用户验收与Windows原生回归分开 |
 | [2026-11-03 多Agent订单工具体验与收口](2026-11-03-multi-agent-coding-experience.md) | 安装版两子分工、空价格失败followup修正及22项集成通过；用户确认关键理解并关闭第4项，剩余Deferred归STATUS |
 | [2026-11-03 多Agent编码集成验证](2026-11-03-multi-agent-coding-validation.md) | 真实父子编辑/来源、共享文件冲突、父MXC组合失败→修正→通过；ChildTools上下文修复，69项相关检查，真实模型体验待验 |
 | [2026-11-03 长命令续接技术交付](2026-11-03-command-continuation-delivery.md) | 保留Exclusive、短观察/增量/停止、同Session跨Turn、Skills协调修正与原生125秒证据；stdin/PTY未交付 |

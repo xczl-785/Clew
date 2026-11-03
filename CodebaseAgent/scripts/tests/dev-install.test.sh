@@ -20,7 +20,7 @@ cp -R "$(dirname -- "$installer")/generated" "$source_root/scripts/"
 export CODEBASE_AGENT_LANG=en
 cat > "$test_root/tools/rustc" <<'RUSTC'
 #!/usr/bin/env bash
-echo 'host: test-native-target'
+printf 'host: %s\n' "${TEST_NATIVE_TARGET:-test-native-target}"
 RUSTC
 cat > "$test_root/tools/cargo" <<'CARGO'
 #!/usr/bin/env bash
@@ -39,7 +39,7 @@ while (($#)); do
     esac
     shift
 done
-[[ "$native_target" == test-native-target && $locked == true ]] || exit 3
+[[ "$native_target" == "${TEST_NATIVE_TARGET:-test-native-target}" && $locked == true ]] || exit 3
 mkdir -p "$target_dir/$native_target/$profile"
 printf '#!/usr/bin/env bash\nprintf "%%s" "%s"\n' "$PAYLOAD" > "$target_dir/$native_target/$profile/codebase-agent"
 CARGO
@@ -75,4 +75,21 @@ bash "$installer" --release --install-root "$install_root"
 mkdir -p "$test_root/conflict/bin/codebase-agent"
 if bash "$installer" --skip-build --install-root "$test_root/conflict"; then exit 1; fi
 [[ -z $(find "$install_root/bin" -name '.codebase-agent.*' -print) ]]
-echo 'PASS: first/repeat/skip/release, failed build, missing artifact, directory conflict, native target and staging cleanup (simulated compiler).'
+mkdir -p "$source_root/crates/restricted-execution-seatbelt"
+mkdir -p "$source_root/crates/restricted-execution-seatbelt/licenses/dependencies/example"
+printf 'dependency license' > "$source_root/crates/restricted-execution-seatbelt/licenses/dependencies/example/LICENSE"
+for notice in LICENSE NOTICE SOURCES.md; do
+    printf 'seatbelt %s' "$notice" > "$source_root/crates/restricted-execution-seatbelt/$notice"
+done
+export TEST_NATIVE_TARGET=aarch64-apple-darwin PAYLOAD=mac
+bash "$installer" --install-root "$install_root"
+[[ $("$destination") == mac ]]
+[[ $(cat "$install_root/bin/licenses/restricted-execution-seatbelt/licenses/dependencies/example/LICENSE") == 'dependency license' ]]
+for notice in LICENSE NOTICE SOURCES.md; do
+    [[ $(cat "$install_root/bin/licenses/restricted-execution-seatbelt/$notice") == "seatbelt $notice" ]]
+done
+mv "$source_root/crates/restricted-execution-seatbelt/NOTICE" "$source_root/crates/restricted-execution-seatbelt/NOTICE.saved"
+calls_before=$(wc -l < "$CALL_LOG")
+if bash "$installer" --install-root "$install_root"; then exit 1; fi
+[[ $(wc -l < "$CALL_LOG") == "$calls_before" && $("$destination") == mac ]]
+echo 'PASS: install/repeat/skip/release, native target, replacement failures and required Mac provenance packaging (simulated compiler).'

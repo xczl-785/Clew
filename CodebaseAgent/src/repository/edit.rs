@@ -366,6 +366,7 @@ mod tests {
         assert!(!fixture.0.join("hidden").exists());
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn readonly_missing_path_is_materialized_once_per_edit_call() {
         let fixture = Fixture::new();
@@ -387,6 +388,50 @@ mod tests {
             fs::read(fixture.0.join("later/file.rs")).unwrap(),
             b"same-call"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn readonly_missing_path_cannot_be_created_by_macos_editing() {
+        let fixture = Fixture::new();
+        let edit = fixture.edit(PermissionSettings {
+            include_temp: false,
+            readonly: vec![fixture.0.join("later")],
+            ..Default::default()
+        });
+        assert_eq!(
+            edit.create_directory("later"),
+            Err(RepositoryError::AccessDenied)
+        );
+        assert_eq!(
+            edit.write("later", b"first"),
+            Err(RepositoryError::AccessDenied)
+        );
+        assert!(!fixture.0.join("later").exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn missing_readonly_case_and_unicode_aliases_do_not_grant_macos_writes() {
+        let fixture = Fixture::new();
+        let edit = fixture.edit(PermissionSettings {
+            include_temp: false,
+            readonly: vec![fixture.0.join("café")],
+            ..Default::default()
+        });
+        for name in [".GIT", ".Agents", "CAFÉ", "cafe\u{301}"] {
+            assert_eq!(
+                edit.create_directory(name),
+                Err(RepositoryError::AccessDenied),
+                "{name}"
+            );
+            assert_eq!(
+                edit.write(name, b"first"),
+                Err(RepositoryError::AccessDenied),
+                "{name}"
+            );
+            assert!(!fixture.0.join(name).exists());
+        }
     }
 
     #[test]

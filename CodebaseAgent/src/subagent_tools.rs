@@ -735,6 +735,9 @@ mod recovery_tests;
 #[cfg(all(test, windows))]
 mod native_coding_tests;
 
+#[cfg(all(test, target_os = "macos"))]
+mod macos_coding_tests;
+
 #[cfg(test)]
 mod coding_tests;
 

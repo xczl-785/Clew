@@ -1,0 +1,88 @@
+{
+  "target": "aarch64-apple-darwin",
+  "root_package": "unicode-normalization",
+  "scope": "Additional Mac host permission alias protection dependency closure rooted at unicode-normalization. These packages are not Seatbelt crate dependencies.",
+  "lock_file": "Cargo.lock (CodebaseAgent workspace)",
+  "cargo_lock_sha256": "04485e4f7014d9ea0a76a7f5c0e054ee91a65d7c89a5569a8cea81e7fc1ba03d",
+  "root_manifest_sha256": "54629974c589f7c7bddaff6a93b59aef82b1f5812478fcc46f27f7de6b98eb17",
+  "metadata_sha256": "90896adb4012775805da7b013f15b27142a2e88ab34466aae1d463c72ba6a95c",
+  "metadata_command": "cargo metadata --locked --offline --filter-platform aarch64-apple-darwin --format-version 1",
+  "package_count": 3,
+  "packages": [
+    {
+      "name": "tinyvec",
+      "version": "1.12.0",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "features": [
+        "alloc",
+        "default",
+        "grab_spare_slice",
+        "std",
+        "tinyvec_macros"
+      ],
+      "dependencies": [
+        "tinyvec_macros@0.1.1"
+      ],
+      "manifest_sha256": "a55f1e26d1cdd18868ed0b4bc48c012d3deb67b4192b63f75d90b86d2bc40695",
+      "registry_package_checksum": "bb4ebadaa0af04fab11ae01eb5f9fdb5f9c5b875506e210e71c07873528baa7f",
+      "notice_files": [
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-APACHE.md",
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-MIT.md",
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-ZLIB.md"
+      ],
+      "notice_sha256": {
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-APACHE.md": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-MIT.md": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc",
+        "licenses/consumer-extra/tinyvec-1.12.0/LICENSE-ZLIB.md": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+      }
+    },
+    {
+      "name": "tinyvec_macros",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "features": [],
+      "dependencies": [],
+      "manifest_sha256": "104cb36d7a1c9f2b345883f74e8d49f6cdfab9b44d00516934cdc1476ed1cc44",
+      "registry_package_checksum": "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20",
+      "notice_files": [
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-APACHE.md",
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-MIT.md",
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-ZLIB.md"
+      ],
+      "notice_sha256": {
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-APACHE.md": "4f44572785f35152c1fd2eadf565b7e079c0f300b4324f0af653419f9d76b735",
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-MIT.md": "1dd8eca0f83669e75fa119e34fb9e1be9d16e3e9b6368962b8019db6e8ae5f7b",
+        "licenses/consumer-extra/tinyvec_macros-0.1.1/LICENSE-ZLIB.md": "41ace205715d9f19a3214218cc1c01d57c533e02cd0fef7c8e51a49a7fce5ac5"
+      }
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.26",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "features": [
+        "default",
+        "std"
+      ],
+      "dependencies": [
+        "tinyvec@1.12.0"
+      ],
+      "manifest_sha256": "3eff898f1f2e8596cdb2a9082e00874dbba105fdb5b12fc1458c435eac9fde7f",
+      "registry_package_checksum": "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d",
+      "notice_files": [
+        "licenses/consumer-extra/unicode-normalization-0.1.26/COPYRIGHT",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-APACHE",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-MIT",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-UNICODE"
+      ],
+      "notice_sha256": {
+        "licenses/consumer-extra/unicode-normalization-0.1.26/COPYRIGHT": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-MIT": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0",
+        "licenses/consumer-extra/unicode-normalization-0.1.26/LICENSE-UNICODE": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+      }
+    }
+  ]
+}

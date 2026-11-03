@@ -1,0 +1,4 @@
+# Preserve upstream attribution bytes, including CRLF and final blank lines.
+licenses/dependencies/** -text -whitespace
+licenses/consumer-extra/** -text -whitespace
+licenses/Codex-NOTICE.original -text -whitespace

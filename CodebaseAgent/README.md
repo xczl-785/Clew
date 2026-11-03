@@ -27,7 +27,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 
 README 只提供项目入口，不维护一份与 `AGENTS.md` 竞争的强制阅读顺序。
 
-Windows 构建安装同时部署 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；源码位于本工程 [crates/restricted-execution-mxc](crates/restricted-execution-mxc/README.md)，不再需要兄弟工程目录。应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
+Windows 构建安装同时部署 MXC helper 到 `bin/mxc/0.1.0/`，附带来源和许可材料；源码位于本工程 [crates/restricted-execution-mxc](crates/restricted-execution-mxc/README.md)，不再需要兄弟工程目录。Windows应用会话的 `run_command` 按宿主权限在 MXC 中执行，默认工作区可写、网络禁止；原仓库读取工具仍保持只读过滤。配置和限制见[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，维护与复验入口见[模块接入说明](crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
 ## 目录职责
 
@@ -51,7 +51,8 @@ CodebaseAgent/
 │  └─ CODEX_RELATIONSHIP.md
 ├─ crates/responses-protocol/ # 独立 Responses 流校验库
 ├─ crates/coding-patch/      # 固定版本复用的补丁引擎与Turn差异算法
-├─ crates/restricted-execution-mxc/ # MXC 请求、受管执行与 helper；内置 workspace 成员
+├─ crates/restricted-execution-mxc/ # Windows MXC 请求、受管执行与 helper
+├─ crates/restricted-execution-seatbelt/ # 固定Codex来源的Mac策略与进程执行
 ├─ src/
 │  ├─ lib.rs
 │  ├─ agent/          Turn、Step 和模型—工具循环
@@ -114,6 +115,8 @@ macOS/Linux（需要 Bash）：
 ```bash
 bash scripts/dev-install.sh
 ```
+
+Mac命令后端使用从Codex固定版本提取的Seatbelt实现，策略随程序嵌入，调用系统`/usr/bin/sandbox-exec`，无需安装MXC或Codex。命令使用非交互`/bin/sh -c`；权限与清理平台差异见[受限命令](docs/capabilities/restricted-commands.md)。Unix安装会同时附带Mac模块的许可与来源材料。Linux尚无受限命令后端。
 
 默认构建 debug；优化构建使用 `-Release` / `--release`。脚本按自身位置查找源码，以 `Cargo.lock` 锁定依赖，并显式构建当前宿主平台，避免安装交叉编译产物。专用缓存位于 `target/dev-install`，首次运行可能重新编译依赖，以后复用缓存。
 

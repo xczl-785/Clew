@@ -1,6 +1,6 @@
 # 受限命令与权限
 
-Windows应用会话提供`run_command`、`poll_command`、`stop_command`。权限由宿主配置和绑定工作区决定，经独立MXC helper执行；纯库默认仍只读，须显式注入命令能力。
+Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`。权限由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；纯库默认仍只读，须显式注入命令能力。
 
 ## 使用与配置
 
@@ -31,13 +31,15 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 
 沿用用户确认的 Codex 实测行为：命令启动时缺失的 readonly 路径允许首次创建并写入；启动前已存在的对象只读。权限层保留根直属四类元数据规则，不增加缺失 readonly 转 deny 的后端转换。不要将这条存在性边界误用于显式 deny。
 
+Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/README.md)，固定Codex来源、裁剪和局部修正见[来源清单](../../crates/restricted-execution-seatbelt/SOURCES.md)。Mac缺失readonly也阻止首次创建；`reclamation_scope=process_group`只确认原进程组、直接child与输出reader，不等同Windows的`job_tree`。主动脱组后代及宿主突然退出后的自动回收未承诺。
+
 ## 边界与兼容
 
-- 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由 MXC 限制进程，宿主读取由访问层落实权限，二者执行机制不同。
+- 仓库工具保持只读及仓库范围限制，通过 RepositoryAccess 消费与命令相同的有效权限；无命令时同样检查 deny。不再按 `.env`、key/pem 等名称独立禁读，元数据只读也允许读取。命令由平台沙箱限制进程，宿主读取由访问层落实权限，二者执行机制不同。
 - 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲64KiB，溢出明确报告gap。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
-- 后端仅Windows实现；无PTY、交互输入、跨应用后台恢复、授权复用和自动审批。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
+- 后端支持Windows MXC和macOS Seatbelt；无PTY、交互输入、跨应用后台恢复、授权复用和自动审批。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
 
@@ -48,6 +50,8 @@ Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动
 permissions负责规则，SessionFactory负责配置/继承，tools/run_command负责参数与请求，windows_powershell负责解释器/环境/UTF-8与cwd兼容。restricted_execution复用Worker；其command_sessions子模块拥有宿主身份、有界输出和续接通知，worker继续唯一持有底层Execution。内置MXC crate拥有进程及增量捕获，helper协议不变。共享执行域独占时，Skills已有目录的自动重新发现延至回收后，确保父子后续Turn协调入口可达；显式读包仍受Worker限制。
 
 工具结果的 `diagnostic` 与启动错误 `error.message` 用于解释已有事实，原始 fact/rejection/exit 与清理字段继续保留。命令非零退出、stderr 文本和沙箱启动拒绝分别看待；不按关键词自动归类。PowerShell 默认 UTF-8 初始化也不代表所有外部程序编码和脚本覆盖场景都已解决。
+
+Mac验证入口：`cargo test --locked -p restricted-execution-seatbelt`（含原生临时夹具）、`cargo test --locked --test run_command_macos`（实际Agent工具续接与停止）、`permissions::tests::macos_missing_readonly_is_protected_before_first_creation`。应用接入回归还包括`model_runtime::tests::macos_commands_are_injected_for_parent_child_and_reopened_sessions`及`subagent_tools::macos_coding_tests`（实际spawn子方→Seatbelt命令→父wait，历史打开不重放）。Mac使用固定`/bin/sh -c`，平台策略嵌入应用，无需独立helper安装；Unix安装同时交付来源和许可。
 
 确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
 

@@ -12,3 +12,6 @@
 *.log
 *.tmp
 /tmp/
+
+# macOS resource-fork sidecars on external volumes
+._*

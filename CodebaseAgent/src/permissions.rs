@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -76,10 +78,11 @@ pub struct EffectivePermissions {
     readwrite: Vec<PathBuf>,
     denied: Vec<PathBuf>,
     network: NetworkPermission,
+    include_temp: bool,
 }
 
-/// Per-operation materialization of read-only objects. Missing read-only paths
-/// retain the same first-creation boundary as the restricted command backend.
+/// Per-operation read-only materialization. Windows preserves its existing
+/// first-creation exception; macOS Seatbelt protects missing names as well.
 #[derive(Clone, Debug)]
 pub struct WritePermissions {
     permissions: EffectivePermissions,
@@ -107,7 +110,7 @@ impl WritePermissions {
         let readonly = self
             .readonly_existing
             .iter()
-            .filter_map(|root| depth(root))
+            .filter_map(|root| restriction_contains(path, root).then(|| root.components().count()))
             .max();
         match (writable, readonly) {
             (Some(write), Some(read)) => write > read,
@@ -232,6 +235,7 @@ impl PermissionSettings {
             readwrite: paths(Access::Write),
             denied: paths(Access::Deny),
             network: self.network,
+            include_temp: self.include_temp,
         })
     }
 }
@@ -242,7 +246,10 @@ impl EffectivePermissions {
         for path in &self.readonly {
             match std::fs::symlink_metadata(path) {
                 Ok(_) => readonly_existing.push(path.clone()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    #[cfg(target_os = "macos")]
+                    readonly_existing.push(path.clone());
+                }
                 Err(_) => return Err(PermissionError::PathUnavailable),
             }
         }
@@ -262,6 +269,7 @@ impl EffectivePermissions {
             readwrite: Vec::new(),
             denied: Vec::new(),
             network: NetworkPermission::Deny,
+            include_temp: false,
         }
     }
 
@@ -284,7 +292,7 @@ impl EffectivePermissions {
         !self.denied.iter().any(|denied| {
             #[cfg(windows)]
             let denied = dunce::simplified(denied);
-            is_within(path, denied)
+            restriction_contains(path, denied)
         })
     }
 
@@ -303,6 +311,9 @@ impl EffectivePermissions {
     pub fn network(&self) -> NetworkPermission {
         self.network
     }
+    pub fn include_temp(&self) -> bool {
+        self.include_temp
+    }
     pub fn broad_read(&self) -> bool {
         true
     }
@@ -314,14 +325,26 @@ impl EffectivePermissions {
         };
         validate_literal(&path).map_err(|_| PermissionError::InvalidCwd)?;
         let path = std::fs::canonicalize(path).map_err(|_| PermissionError::InvalidCwd)?;
-        if !path.is_dir() || self.denied.iter().any(|denied| is_within(&path, denied)) {
+        if !path.is_dir()
+            || self
+                .denied
+                .iter()
+                .any(|denied| restriction_contains(&path, denied))
+        {
             return Err(PermissionError::InvalidCwd);
         }
         Ok(path)
     }
     pub fn summary(&self) -> String {
+        #[cfg(windows)]
+        let reading = "broad reading uses a fresh Windows volume snapshot per command";
+        #[cfg(target_os = "macos")]
+        let reading = "Seatbelt grants broad reading except explicit denied paths";
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let reading =
+            "repository access uses the host permission snapshot; no native command backend";
         format!(
-            "Restricted commands: workspace-write at {}; broad reading uses a fresh Windows volume snapshot per command; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. No approval, elevation or unsandboxed fallback.",
+            "Restricted commands: workspace-write at {}; {reading}; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. No approval, elevation or unsandboxed fallback.",
             self.workspace.display(),
             self.readwrite.len(),
             self.readonly.len(),
@@ -370,7 +393,14 @@ fn ambiguous_case(left: &Path, right: &Path) -> bool {
                 == right.as_os_str().to_string_lossy().to_uppercase();
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    for (left, right) in left.components().zip(right.components()) {
+        if left != right {
+            return mac_restriction_key(Path::new(left.as_os_str()))
+                == mac_restriction_key(Path::new(right.as_os_str()));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (left, right);
     false
 }
@@ -395,10 +425,31 @@ fn is_within(path: &Path, parent: &Path) -> bool {
     Path::new(&path_key(path)).starts_with(Path::new(&path_key(parent)))
 }
 
+// Mac volumes may fold case and Unicode normalization. Restriction matching
+// conservatively covers those aliases even before a protected name exists.
+// This key NEVER grants writes; writable roots continue to use exact paths.
+#[cfg(target_os = "macos")]
+fn mac_restriction_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .nfd()
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+fn restriction_contains(path: &Path, parent: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    return Path::new(&mac_restriction_key(path))
+        .starts_with(Path::new(&mac_restriction_key(parent)));
+    #[cfg(windows)]
+    return is_within(dunce::simplified(path), dunce::simplified(parent));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    is_within(path, parent)
+}
+
 fn covered_by_deny(rules: &[Rule], path: &Path) -> bool {
     rules
         .iter()
-        .any(|rule| rule.access == Access::Deny && is_within(path, &rule.path))
+        .any(|rule| rule.access == Access::Deny && restriction_contains(path, &rule.path))
 }
 
 fn validate_literal(path: &Path) -> Result<(), PermissionError> {
@@ -585,6 +636,41 @@ mod tests {
             std::path::MAIN_SEPARATOR,
         );
         assert!(!permissions.can_read(Path::new(&unnormalized)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_missing_readonly_is_protected_before_first_creation() {
+        let fixture = Fixture::new();
+        let target = fixture.workspace().join("missing-readonly");
+        let mut settings = fixture.settings();
+        settings.readonly.push(target.clone());
+        let permissions = settings.resolve(&fixture.workspace(), &[]).unwrap();
+        assert!(!permissions.write_snapshot().unwrap().can_write(&target));
+        assert!(
+            !permissions
+                .write_snapshot()
+                .unwrap()
+                .can_write(&target.join("child"))
+        );
+        assert!(!permissions.include_temp());
+        assert!(permissions.summary().contains("Seatbelt"));
+        assert!(!permissions.summary().contains("Windows volume"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_alias_matching_never_grants_a_more_specific_write() {
+        let fixture = Fixture::new();
+        let mut settings = fixture.settings();
+        settings.readonly.push(fixture.workspace().join("café"));
+        settings
+            .readwrite
+            .push(fixture.workspace().join("CAFE\u{301}/writable"));
+        assert_eq!(
+            settings.resolve(&fixture.workspace(), &[]),
+            Err(PermissionError::UnsupportedRule)
+        );
     }
 
     #[test]

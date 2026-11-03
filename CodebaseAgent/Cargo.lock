@@ -321,6 +321,7 @@ dependencies = [
  "reqwest",
  "responses-protocol",
  "restricted-execution-mxc",
+ "restricted-execution-seatbelt",
  "ring",
  "serde",
  "serde_json",
@@ -330,6 +331,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unic-langid",
+ "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
  "url",
@@ -2197,6 +2199,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d942b98df5e658f56f20d592c7f868833fe38115e65c33003d8cd224b0155da"
+
+[[package]]
 name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2264,6 +2272,16 @@ dependencies = [
  "tracelogging",
  "windows-sys 0.61.2",
  "wxc_common",
+]
+
+[[package]]
+name = "restricted-execution-seatbelt"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "regex-lite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3168,6 +3186,15 @@ name = "unicode-ident"
 version = "1.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

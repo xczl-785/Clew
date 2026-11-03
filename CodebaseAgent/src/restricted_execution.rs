@@ -1,12 +1,14 @@
-//! Host-approved MXC execution through the existing managed Worker boundary.
+//! Host-approved platform execution through the existing managed Worker boundary.
 //! This adapter does not register a model tool or derive authorization from text.
 
 use crate::{ManagedToolJob, ToolResult, ToolResultPublisher, TurnCancellation};
-use restricted_execution_mxc::execution::{Execution, Snapshot, StartError, StopReason};
-use restricted_execution_mxc::protocol::{ExecutionFact, Rejection};
-pub use restricted_execution_mxc::request::{
-    Environment, ExecutionRequest, FileSystemPolicy, NetworkMode,
-};
+use backend::execution::{Execution, Snapshot, StartError, StopReason};
+use backend::protocol::{ExecutionFact, Rejection};
+pub use backend::request::{Environment, ExecutionRequest, FileSystemPolicy, NetworkMode};
+#[cfg(windows)]
+use restricted_execution_mxc as backend;
+#[cfg(target_os = "macos")]
+use restricted_execution_seatbelt as backend;
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -34,17 +36,22 @@ impl Default for ExecutionOptions {
 }
 
 #[derive(Clone)]
-pub struct MxcExecutionAdapter {
+pub struct ExecutionAdapter {
     helper: PathBuf,
 }
 
-impl MxcExecutionAdapter {
+impl ExecutionAdapter {
     pub fn installed() -> io::Result<Self> {
-        let executable = std::env::current_exe()?;
-        let directory = executable
-            .parent()
-            .ok_or_else(|| io::Error::other("application directory unavailable"))?;
-        Self::from_helper(directory.join("mxc/0.1.0/mxc-helper.exe"))
+        #[cfg(target_os = "macos")]
+        return Self::from_helper(PathBuf::from("/usr/bin/sandbox-exec"));
+        #[cfg(windows)]
+        {
+            let executable = std::env::current_exe()?;
+            let directory = executable
+                .parent()
+                .ok_or_else(|| io::Error::other("application directory unavailable"))?;
+            Self::from_helper(directory.join("mxc/0.1.0/mxc-helper.exe"))
+        }
     }
 
     /// Explicit host-owned helper path, including isolated integration fixtures.
@@ -87,6 +94,15 @@ impl MxcExecutionAdapter {
         })
     }
 }
+
+/// Compatibility name for existing Windows consumers.
+#[cfg(windows)]
+pub type MxcExecutionAdapter = ExecutionAdapter;
+
+#[cfg(windows)]
+const RECLAMATION_SCOPE: &str = "job_tree";
+#[cfg(target_os = "macos")]
+const RECLAMATION_SCOPE: &str = "process_group";
 
 trait OwnedProcess {
     fn observe(&mut self, budget: Duration) -> io::Result<Snapshot>;
@@ -144,7 +160,7 @@ fn failure(code: &str, reclaimed: bool) -> ToolResult {
     };
     ToolResult::failure(
         serde_json::json!({
-            "error": { "code": code, "message": message }, "resources_reclaimed": reclaimed
+            "error": { "code": code, "message": message }, "resources_reclaimed": reclaimed, "reclamation_scope": RECLAMATION_SCOPE
         })
         .to_string(),
     )
@@ -184,7 +200,7 @@ fn outcome_diagnostic(snapshot: &Snapshot) -> String {
         None => " No stop reason has been reported.",
     });
     message.push_str(if snapshot.resources_reclaimed {
-        " Resources have been reclaimed."
+        " Resources in the reported reclamation_scope have been reclaimed."
     } else {
         " Resource reclamation is unconfirmed."
     });
@@ -244,6 +260,7 @@ fn outcome(snapshot: &Snapshot) -> ToolResult {
         "diagnostic": outcome_diagnostic(snapshot),
         "fact": fact, "rejection": rejection, "exit_code": exit_code, "started_observed": started_observed,
         "stop_reason": reason, "resources_reclaimed": snapshot.resources_reclaimed,
+        "reclamation_scope": RECLAMATION_SCOPE,
         "stdout": output_text(&snapshot.stdout.bytes, snapshot.stdout.truncated),
         "stderr": output_text(&snapshot.stderr.bytes, snapshot.stderr.truncated),
         "stdout_truncated": snapshot.stdout.truncated,
@@ -323,13 +340,13 @@ fn run_owned(
 
 #[cfg(test)]
 mod tests {
+    use super::backend::execution::CapturedOutput;
     use super::*;
     use crate::{
         Agent, AgentLimits, Model, ModelError, ModelRequest, ModelResponse, ProviderCallId,
         SessionIdentity, ToolCallContext, ToolCallIntent, ToolConcurrency, ToolExecutionRuntime,
         ToolExecutor, ToolJob,
     };
-    use restricted_execution_mxc::execution::CapturedOutput;
     use std::collections::VecDeque;
     use std::sync::{
         Arc,
@@ -539,6 +556,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn prelaunch_failures_report_once_without_quarantine() {
         let executable = std::env::current_exe().unwrap();
@@ -572,7 +590,7 @@ mod tests {
                 "RestrictedExecutionStartFailed",
             ),
         ] {
-            let job = MxcExecutionAdapter::from_helper(helper)
+            let job = ExecutionAdapter::from_helper(helper)
                 .unwrap()
                 .job(request, ExecutionOptions::default());
             let runtime = ToolExecutionRuntime::new(1);

@@ -14,7 +14,7 @@ use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 mod editing;
 mod execution;
 mod find_files;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod run_command;
 pub use execution::{
     ManagedToolJob, ToolExecutionRuntime, ToolExecutionSnapshot, ToolResultPublisher,
@@ -244,7 +244,7 @@ pub struct ToolRegistry {
     global_instruction_source: GlobalInstructionSource,
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     command_execution: Option<run_command::CommandExecution>,
 }
 
@@ -256,7 +256,7 @@ impl ToolRegistry {
             global_instruction_source: GlobalInstructionSource::Disabled,
             skills: None,
             editing: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
         }
     }
@@ -266,7 +266,7 @@ impl ToolRegistry {
         mut self,
         permissions: crate::permissions::EffectivePermissions,
     ) -> Result<Self, RepositoryError> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self
             .command_execution
             .as_ref()
@@ -333,11 +333,11 @@ impl ToolRegistry {
         Ok(self)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn with_command_execution(
         mut self,
         permissions: crate::permissions::EffectivePermissions,
-        adapter: crate::restricted_execution::MxcExecutionAdapter,
+        adapter: crate::restricted_execution::ExecutionAdapter,
     ) -> std::io::Result<Self> {
         if permissions.workspace() != self.repository.root() {
             return Err(std::io::Error::new(
@@ -593,7 +593,7 @@ impl ToolExecutor for ToolRegistry {
         } else {
             context.push_str("\nRepository tools are read-only and restricted to the bound repository; effective read/deny rules apply to direct reads and discovery.");
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if let Some(command) = &self.command_execution {
             context.push('\n');
             context.push_str(command.instructions());
@@ -609,7 +609,7 @@ impl ToolExecutor for ToolRegistry {
         arguments: &str,
         context: Option<&ToolCallContext<'_>>,
     ) -> Option<ManagedToolJob> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if tool_name == "run_command" {
             return self
                 .command_execution
@@ -627,7 +627,7 @@ impl ToolExecutor for ToolRegistry {
         context: ToolCallContext<'_>,
         cancellation: TurnCancellation,
     ) -> ToolFuture {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if matches!(name, "poll_command" | "stop_command")
             && let Some(command) = &self.command_execution
         {
@@ -649,7 +649,7 @@ impl ToolExecutor for ToolRegistry {
         if self.skills.is_some() {
             specs.extend(crate::skills::skill_tool_specs());
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if self.command_execution.is_some() {
             specs.push(run_command::specification());
             specs.extend(run_command::control_specifications());
@@ -672,7 +672,7 @@ impl ToolExecutor for ToolRegistry {
         let name = tool_name.to_owned();
         let arguments = arguments.to_owned();
         Box::new(move |cancellation| match name.as_str() {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             "run_command" if registry.command_execution.is_some() => failure(
                 "ManagedExecutionRequired",
                 "run_command requires the supervised execution runtime",

@@ -1,15 +1,19 @@
-//! Non-interactive command requests use the existing supervised MXC owner.
+//! Non-interactive command requests use the existing supervised platform owner.
 
 use super::{
     ManagedToolJob, ToolCallContext, ToolConcurrency, ToolExecutionKind, ToolFuture, ToolSpec,
     failure,
 };
+#[cfg(target_os = "macos")]
+use crate::macos_shell::MacShell as HostShell;
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use crate::restricted_execution::{
-    CommandSessions, Environment, ExecutionOptions, ExecutionRequest, FileSystemPolicy,
-    MxcExecutionAdapter, NetworkMode,
+    CommandSessions, Environment, ExecutionAdapter, ExecutionOptions, ExecutionRequest,
+    FileSystemPolicy, NetworkMode,
 };
-use crate::windows_powershell::WindowsPowerShell;
+#[cfg(windows)]
+use crate::windows_powershell::WindowsPowerShell as HostShell;
+#[cfg(windows)]
 use restricted_execution_mxc::request::ReadOnlyVolumeSnapshot;
 use serde::Deserialize;
 use serde_json::json;
@@ -20,8 +24,8 @@ use std::time::Duration;
 #[derive(Clone)]
 pub(super) struct CommandExecution {
     permissions: EffectivePermissions,
-    adapter: MxcExecutionAdapter,
-    shell: WindowsPowerShell,
+    adapter: ExecutionAdapter,
+    shell: HostShell,
     sessions: CommandSessions,
 }
 
@@ -60,18 +64,21 @@ impl CommandExecution {
     }
     pub(super) fn new(
         permissions: EffectivePermissions,
-        adapter: MxcExecutionAdapter,
+        adapter: ExecutionAdapter,
     ) -> io::Result<Self> {
         Ok(Self {
             permissions,
             adapter,
-            shell: WindowsPowerShell::new()?,
+            shell: HostShell::new()?,
             sessions: CommandSessions::default(),
         })
     }
 
     pub(super) fn instructions(&self) -> &'static str {
-        "run_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths."
+        #[cfg(windows)]
+        return "run_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.";
+        #[cfg(target_os = "macos")]
+        "run_command uses this host-owned permission snapshot in macOS Seatbelt through /bin/sh -c. Changing cwd does not grant access. Supply yield_time_ms for short observations and poll_command/stop_command for continuation; timeout is the total execution limit. Active commands retain repository exclusivity. Commands may span Turns in the same Session. Stop them when no longer needed. No approval, escalation, unsandboxed fallback, automatic retry, rollback, stdin or PTY is available. Reclamation covers the original process group and captured streams; descendants that deliberately detach and host hard-exit cleanup are not guaranteed. Inspect reclamation_scope. Completed writes remain after failure. Repository tools keep their repository scope and effective read/deny rules."
     }
 
     pub(super) fn prepare(
@@ -164,6 +171,7 @@ impl CommandExecution {
             .permissions
             .resolve_cwd(args.cwd.as_deref())
             .map_err(|_| "InvalidCommandCwd")?;
+        #[cfg(windows)]
         let filesystem = FileSystemPolicy {
             readwrite: paths(self.permissions.readwrite())?,
             readonly: paths(self.permissions.readonly())?,
@@ -175,6 +183,15 @@ impl CommandExecution {
             } else {
                 None
             },
+        };
+        #[cfg(target_os = "macos")]
+        let filesystem = FileSystemPolicy {
+            readwrite: paths(self.permissions.readwrite())?,
+            readonly: paths(self.permissions.readonly())?,
+            denied: paths(self.permissions.denied())?,
+            broad_read: self.permissions.broad_read(),
+            include_platform_defaults: true,
+            include_temp: self.permissions.include_temp(),
         };
         let command = self.shell.prepare(&args.command, &cwd)?;
         let request = ExecutionRequest {
@@ -211,9 +228,16 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
 }
 
 pub(super) fn specification() -> ToolSpec {
+    #[cfg(windows)]
+    let platform = "Windows PowerShell command in MXC";
+    #[cfg(target_os = "macos")]
+    let platform = "/bin/sh command in macOS Seatbelt";
+    let description = format!(
+        "Run a non-interactive {platform} with host-configured permissions. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. Active commands retain exclusive repository execution until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd never grants access. No escalation or automatic retry. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
+    );
     ToolSpec::new(
         "run_command",
-        "Run a non-interactive Windows PowerShell command in MXC with host-configured permissions. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion as before. timeout is the total execution limit, not the observation budget. Active commands retain exclusive repository execution until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and UTF-8 output; cwd never grants access. No escalation or automatic retry. Output is bounded; inspect byte offsets, gaps, diagnostic and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes.",
+        description,
         json!({
             "type": "object",
             "properties": {
@@ -251,7 +275,7 @@ mod tests {
         .unwrap();
         let command = CommandExecution::new(
             permissions,
-            MxcExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
+            ExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
         )
         .unwrap();
         let (_, options) = command
@@ -267,6 +291,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn request_preserves_shell_text_as_one_argument_and_explicit_environment() {
         let workspace = std::fs::canonicalize(std::env::temp_dir()).unwrap();
@@ -278,7 +303,7 @@ mod tests {
         .unwrap();
         let command = CommandExecution::new(
             permissions,
-            MxcExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
+            ExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
         )
         .unwrap();
         let script = "Write-Output 'with spaces and \"quotes\" 中文'\nWrite-Output 'line2'";
@@ -330,7 +355,7 @@ mod tests {
         .unwrap();
         let command = CommandExecution::new(
             permissions,
-            MxcExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
+            ExecutionAdapter::from_helper(workspace.join("absent-command-helper.exe")).unwrap(),
         )
         .unwrap();
         for value in [

@@ -11,11 +11,13 @@ mod http_client;
 pub mod i18n;
 pub mod local_data_root;
 pub mod logging;
+#[cfg(target_os = "macos")]
+mod macos_shell;
 mod model;
 pub mod permissions;
 pub mod project_instructions;
 mod repository;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod restricted_execution;
 pub mod siwc_auth;
 pub mod skills;

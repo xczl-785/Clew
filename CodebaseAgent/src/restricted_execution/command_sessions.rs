@@ -1,6 +1,6 @@
 //! Session-owned command handles; supervised workers retain actual process ownership.
+use super::backend::execution::{IncrementalOutput, OutputChunk};
 use super::*;
-use restricted_execution_mxc::execution::{IncrementalOutput, OutputChunk};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
@@ -107,7 +107,7 @@ impl PendingOutput {
 impl CommandSessions {
     pub(crate) fn start_job(
         &self,
-        adapter: &MxcExecutionAdapter,
+        adapter: &ExecutionAdapter,
         request: ExecutionRequest,
         options: ExecutionOptions,
         yield_time: Duration,
@@ -258,7 +258,7 @@ fn response(id: &str, data: &mut Data) -> ToolResult {
         .snapshot
         .as_ref()
         .map(|snapshot| serde_json::from_str::<Value>(outcome(snapshot).content()).unwrap())
-        .unwrap_or_else(|| json!({"fact":"unknown","exit_code":null,"resources_reclaimed":false}));
+        .unwrap_or_else(|| json!({"fact":"unknown","exit_code":null,"resources_reclaimed":false,"reclamation_scope":RECLAMATION_SCOPE}));
     value["process_id"] = json!(id);
     value["status"] = json!(if data.terminal {
         "completed"

@@ -437,12 +437,12 @@ async fn run_resumed_tui(
         .with_permissions(permissions.clone())
         .map_err(|error| format!("repository permissions unavailable: {error:?}"))?
         .with_file_editing();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let tools = {
         tools
             .with_command_execution(
                 permissions,
-                codebase_agent::restricted_execution::MxcExecutionAdapter::installed()
+                codebase_agent::restricted_execution::ExecutionAdapter::installed()
                     .map_err(|error| error.to_string())?,
             )
             .map_err(|error| error.to_string())?

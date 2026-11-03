@@ -4,7 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
-| `restricted-commands` | 宿主权限、Windows MXC命令、同Session长命令续接与停止、增量输出及回收 | `run_command`、`poll_command`、`stop_command` | 复用Worker/Coordination/History；活动命令保留Exclusive | [受限命令与权限](restricted-commands.md) |
+| `restricted-commands` | 宿主权限、Windows MXC / Mac Seatbelt命令、同Session长命令续接与停止、增量输出及回收 | `run_command`、`poll_command`、`stop_command` | 复用Worker/Coordination/History；活动命令保留Exclusive | [受限命令与权限](restricted-commands.md) |
 | `coding-edits` | 受控Add/Update/Delete/Move多文件Patch、实际部分结果及有界Turn净差异 | 应用会话 `apply_patch`、`get_turn_diff`；库显式 `with_file_editing` | 复用权限、Worker/Exclusive、Call/Output与恢复；界面投影原结果 | [文件编辑与差异](coding-edits.md) |
 | `skills-local-packages` | 有界发现与读取、选择权限、使用事实持久化及跨协议/祖先背景投影 | `SkillCatalog`、`SkillsSession`、History/Thread store | 复用受监督执行、请求容量与恢复边界；能力正文路由到具名测试及交付证据 | [本地 Skills 包](skills-local-packages.md) |
 | `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language`、`/settings` | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |

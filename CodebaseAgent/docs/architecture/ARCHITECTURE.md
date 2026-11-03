@@ -112,7 +112,11 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
-`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限。`tools/run_command.rs` 解析工具参数、取得已授权 cwd，并组合 shell 准备结果与权限形成 MXC 请求。`src/windows_powershell.rs` 单独拥有系统绝对解释器、环境白名单、非交互 argv、UTF-8 初始化及 shell 工作目录表示：只对已授权 cwd 使用 `dunce::simplified`，不改权限规范路径，不解析模型命令中的 flags 来判断是否初始化。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。
+`restricted_execution::ExecutionAdapter`按编译平台消费后端；Windows保留`MxcExecutionAdapter`兼容类型名，Mac消费独立`restricted-execution-seatbelt` crate。Mac模块拥有从固定Codex提取的策略算法/嵌入SBPL与严格posix_spawn进程执行，不依赖Codex或MXC运行时；CBA的Worker/续接/History继续拥有产品流程。`src/macos_shell.rs`仅准备固定`/bin/sh -c`和环境白名单。正常、恢复及子方均由原装配入口注入，库默认构造不自动授予命令能力。
+
+Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式携带`reclamation_scope=process_group`；Windows仍为`job_tree`。不以重用统一bool抹掉平台差异，也不将Mac的原进程组机制宣称完整后代树监督。
+
+`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限。`tools/run_command.rs` 解析工具参数、取得已授权 cwd，并组合 shell 准备结果与权限形成平台后端请求。`src/windows_powershell.rs` 单独拥有系统绝对解释器、环境白名单、非交互 argv、UTF-8 初始化及 shell 工作目录表示：只对已授权 cwd 使用 `dunce::simplified`，不改权限规范路径，不解析模型命令中的 flags 来判断是否初始化。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。
 
 `src/restricted_execution.rs` 在应用结果边界依据结构化后端事实生成 `diagnostic` 与启动错误的 `error.message`，不改变 `fact`、`rejection`、退出码或资源回收事实，不根据 stderr 关键词猜测沙箱拒绝。shell 兼容准备不进入权限或 MXC 模块，结果说明也不进入 shell 准备层。`SessionFactory` 在会话创建/恢复时读取宿主配置并加入应用文件写保护，子方 factory 继承父快照；父会话权限变化时先关闭旧协作组。History 不保存可重放授权。TUI 权限提示是本地展示，不进入模型历史；模型通过工具上下文获知限制。详细行为见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，本次修正的验证事实见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
 
