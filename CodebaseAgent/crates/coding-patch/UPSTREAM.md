@@ -16,8 +16,8 @@ application/delta/tracker integration tests use an in-memory filesystem.
 
 This component has no default host filesystem implementation. The caller must
 provide authorization, path resolution/alias checks, cancellation, file bounds
-and actual write semantics. Delete/Move remain parsed; the application must reject
-unsupported operations before execution. Multiple files are sequential, not a
+and actual write semantics. Delete/Move remain available; the application must reject
+unsupported operations and same-object moves before execution. Multiple files are sequential, not a
 transaction. Failed writes can invalidate exact deltas. Tracker coverage is only
 provided patch deltas, not shell/external filesystem mutations.
 

@@ -168,7 +168,7 @@ pub(super) fn specifications() -> Vec<ToolSpec> {
     vec![
         ToolSpec::new(
             "apply_patch",
-            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File and Update File, including multiple files per call. Delete File and Move to are not enabled. Context matching follows the patch format; reread on conflict. Paths must be repository-relative. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
+            "Apply a standard *** Begin Patch / *** End Patch patch to repository UTF-8 text files. Supports Add File, Update File, Delete File and Update with Move to, including multiple files per call. Moves require distinct source and destination files; same-file aliases and case-only renames are rejected. A move can overwrite an existing target and can partially fail after writing the target. Context matching follows the patch format; reread on conflict. Paths must be repository-relative. Files and patch input are limited to 1 MiB. Results report actual changes and partial failures; failure or cancellation does not undo edits. Turn diff excludes shell and external changes.",
             json!({"type":"object","properties":{"patch":{"type":"string","description":"Complete apply_patch text, including Begin Patch and End Patch markers."}},"required":["patch"],"additionalProperties":false}),
         ),
         ToolSpec::new(
@@ -203,21 +203,6 @@ fn apply_patch(
             "patch must contain local repository file operations without environment or cwd overrides",
         );
     }
-    if parsed.hunks.iter().any(|hunk| {
-        matches!(
-            hunk,
-            Hunk::DeleteFile { .. }
-                | Hunk::UpdateFile {
-                    move_path: Some(_),
-                    ..
-                }
-        )
-    }) {
-        return failure(
-            "UnsupportedPatchOperation",
-            "Delete and Move are deferred; no part of this patch was executed",
-        );
-    }
     let access = match RepositoryEditAccess::new(repository.clone()) {
         Ok(access) => access,
         Err(error) => return repository_failure(error),
@@ -225,6 +210,16 @@ fn apply_patch(
     for hunk in &parsed.hunks {
         if let Err(error) = access.validate_write(hunk.path()) {
             return repository_failure(error);
+        }
+        if let Hunk::UpdateFile {
+            path,
+            move_path: Some(destination),
+            ..
+        } = hunk
+        {
+            if let Err(error) = access.validate_move(path, destination) {
+                return repository_failure(error);
+            }
         }
     }
     if cancellation.is_cancelled() {
@@ -244,20 +239,41 @@ fn apply_patch(
         changes: changes.clone(),
         resolved: false,
     };
-    let (delta, error) = match coding_patch::apply_hunks(&parsed.hunks, repository.root(), &fs) {
-        Ok(delta) => (delta, None),
-        Err(error) => {
-            let (error, delta) = error.into_parts();
-            let captured = fs
-                .last_error
-                .lock()
-                .expect("patch I/O error lock poisoned")
-                .take();
-            let (code, message) = captured
-                .unwrap_or_else(|| ("PatchConflict", truncate_utf8(&error.to_string(), 1024)));
-            (delta, Some(json!({"code":code,"message":message})))
+    let mut delta = AppliedPatchDelta::default();
+    let mut error = None;
+    for hunk in &parsed.hunks {
+        // Earlier hunks can create a source or destination alias. Recheck before
+        // the engine writes the destination, while preserving the prior prefix.
+        if let Hunk::UpdateFile {
+            path,
+            move_path: Some(destination),
+            ..
+        } = hunk
+            && let Err(cause) = fs.access.validate_move(path, destination)
+        {
+            let _ = fs.capture::<()>(Err(cause));
+            let (code, message) = fs.last_error.lock().unwrap().take().unwrap();
+            error = Some(json!({"code":code,"message":message}));
+            break;
         }
-    };
+        *fs.last_error.lock().unwrap() = None;
+        match coding_patch::apply_hunks(std::slice::from_ref(hunk), repository.root(), &fs) {
+            Ok(applied) => delta.append(applied),
+            Err(failed) => {
+                let (cause, applied) = failed.into_parts();
+                delta.append(applied);
+                let captured = fs
+                    .last_error
+                    .lock()
+                    .expect("patch I/O error lock poisoned")
+                    .take();
+                let (code, message) = captured
+                    .unwrap_or_else(|| ("PatchConflict", truncate_utf8(&cause.to_string(), 1024)));
+                error = Some(json!({"code":code,"message":message}));
+                break;
+            }
+        }
+    }
     let mut single = TurnDiffTracker::with_environment_display_roots([(
         ENVIRONMENT.into(),
         repository.root().to_owned(),
@@ -266,14 +282,14 @@ fn apply_patch(
     let paths: Vec<_> = delta
         .changes()
         .iter()
-        .map(|change| {
-            slash_path(
-                change
-                    .path
-                    .strip_prefix(repository.root())
-                    .unwrap_or(&change.path),
-            )
+        .flat_map(|change| {
+            let destination = match &change.change {
+                AppliedPatchFileChange::Update { move_path, .. } => move_path.as_deref(),
+                _ => None,
+            };
+            std::iter::once(change.path.as_path()).chain(destination)
         })
+        .map(|path| slash_path(path.strip_prefix(repository.root()).unwrap_or(path)))
         .collect();
     let mut state = changes.lock().expect("patch changes lock poisoned");
     state.accept(&delta, repository.root());
@@ -333,10 +349,7 @@ impl ControlledFileSystem {
     }
     fn capture<T>(&self, result: Result<T, RepositoryError>) -> io::Result<T> {
         match result {
-            Ok(value) => {
-                *self.last_error.lock().unwrap() = None;
-                Ok(value)
-            }
+            Ok(value) => Ok(value),
             Err(error) => {
                 let (code, kind) = match error {
                     RepositoryError::AccessDenied => {
@@ -383,7 +396,11 @@ impl PatchFileSystem for ControlledFileSystem {
     fn write_file(&self, path: &Path, contents: Vec<u8>, _follow_symlinks: bool) -> io::Result<()> {
         let path = self.relative(path)?;
         self.write_attempted.store(true, Ordering::Relaxed);
-        self.capture(self.access.write(path, &contents))
+        let result = self.capture(self.access.write(path, &contents));
+        if result.is_ok() {
+            *self.last_error.lock().unwrap() = None;
+        }
+        result
     }
     fn create_directory(
         &self,
@@ -403,11 +420,10 @@ impl PatchFileSystem for ControlledFileSystem {
                 is_symlink: value.is_symlink(),
             })
     }
-    fn remove(&self, _path: &Path, _follow_symlinks: bool) -> io::Result<()> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "Delete and Move are not enabled",
-        ))
+    fn remove(&self, path: &Path, _follow_symlinks: bool) -> io::Result<()> {
+        let path = self.relative(path)?;
+        self.write_attempted.store(true, Ordering::Relaxed);
+        self.capture(self.access.remove_file(path))
     }
 }
 

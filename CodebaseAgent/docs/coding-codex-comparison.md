@@ -1,6 +1,6 @@
 # 008 建议范围与 Codex 编码能力对照
 
-008所选范围已于2026-11-02验收收口，见[结果与验收边界](archive/2026-11-02-coding-practice-closure.md)。下文保留当时的范围选择与固定版本对照；四项剩余差距仍由STATUS管理，不因收口宣称完整Codex能力已具备。
+008所选范围已于2026-11-02验收收口，见[结果与验收边界](archive/2026-11-02-coding-practice-closure.md)。下文保留当时的范围选择与固定版本对照，不是后续当前能力清单。2026-11-03用户已启动四项后续，比较及验收设计见[后续方案](coding-followups-plan.md)，当前能力见[编辑能力](capabilities/coding-edits.md)，进度由STATUS管理。
 
 核对日期：2026-11-02。本文帮助学习者确认008与Codex的差距。用户已选择现成apply_patch、单Call多文件和Turn累计差异，下面已按这一选择更新；具体方案见[008计划](coding-integration-plan.md)，实施门禁与四项Deferred只看[STATUS](STATUS.md)。“做完后”指完成相应实现与验收，不能当作当前已具备。
 

@@ -96,6 +96,34 @@ impl RepositoryEditAccess {
         fs::write(path, bytes).map_err(map_target_error)
     }
 
+    /// Removes one supported text file. Directories are never recursively removed.
+    pub fn remove_file(&self, relative: impl AsRef<Path>) -> Result<(), RepositoryError> {
+        let path = self.validate_write(relative)?;
+        if !fs::metadata(&path).map_err(map_target_error)?.is_file() {
+            return Err(RepositoryError::NotAFile);
+        }
+        fs::remove_file(path).map_err(map_target_error)
+    }
+
+    /// Move uses write-then-remove in the patch engine. A source alias must never
+    /// be accepted as its own destination, including Windows case/short names.
+    pub fn validate_move(&self, source: &Path, destination: &Path) -> Result<(), RepositoryError> {
+        let source = self.validate_write(source)?;
+        let destination = self.validate_write(destination)?;
+        if same_move_spelling(&source, &destination) {
+            return Err(RepositoryError::Io(ErrorKind::InvalidInput));
+        }
+        match (fs::canonicalize(source), fs::canonicalize(destination)) {
+            (Ok(source), Ok(destination)) if source == destination => {
+                Err(RepositoryError::Io(ErrorKind::InvalidInput))
+            }
+            (Err(error), _) | (_, Err(error)) if error.kind() != ErrorKind::NotFound => {
+                Err(map_target_error(error))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn create_directory(&self, relative: impl AsRef<Path>) -> Result<(), RepositoryError> {
         let relative = normalize_relative_path(relative.as_ref())?;
         let mut current = PathBuf::new();
@@ -156,6 +184,31 @@ impl RepositoryEditAccess {
             }
         }
         Ok(logical)
+    }
+}
+
+fn same_move_spelling(source: &Path, destination: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+        let source: Vec<u16> = source.as_os_str().encode_wide().collect();
+        let destination: Vec<u16> = destination.as_os_str().encode_wide().collect();
+        // Both buffers remain live and lengths exclude any terminator. Windows
+        // ordinal casing also catches aliases whose files do not exist yet.
+        unsafe {
+            CompareStringOrdinal(
+                source.as_ptr(),
+                source.len() as i32,
+                destination.as_ptr(),
+                destination.len() as i32,
+                1,
+            ) == CSTR_EQUAL
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        source == destination
     }
 }
 
@@ -240,6 +293,34 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn removal_requires_writable_text_file_and_never_removes_a_directory() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.join("remove.txt"), "old\n").unwrap();
+        fs::write(fixture.0.join("readonly.txt"), "keep\n").unwrap();
+        fs::create_dir(fixture.0.join("directory")).unwrap();
+        let edit = fixture.edit(PermissionSettings {
+            include_temp: false,
+            readonly: vec![fixture.0.join("readonly.txt")],
+            ..Default::default()
+        });
+        edit.remove_file("remove.txt").unwrap();
+        assert!(!fixture.0.join("remove.txt").exists());
+        assert_eq!(
+            edit.remove_file("readonly.txt"),
+            Err(RepositoryError::AccessDenied)
+        );
+        assert_eq!(
+            edit.remove_file("directory"),
+            Err(RepositoryError::NotAFile)
+        );
+        assert!(fixture.0.join("directory").is_dir());
+        assert_eq!(
+            fs::read_to_string(fixture.0.join("readonly.txt")).unwrap(),
+            "keep\n"
+        );
     }
 
     #[test]

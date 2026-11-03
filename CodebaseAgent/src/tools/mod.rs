@@ -537,7 +537,7 @@ impl ToolExecutor for ToolRegistry {
     fn permission_context(&self) -> Option<String> {
         if self.editing.is_some() {
             return Some(format!(
-                "Repository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update and multiple files; Delete/Move are not enabled. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. {}",
+                "Repository reading and apply_patch use host effective permissions within the bound repository. apply_patch supports Add/Update/Delete/Move and multiple files. Move requires distinct source and destination files and can overwrite the destination; same-file aliases and case-only renames are rejected. Partial failure can leave the destination written and source retained. get_turn_diff covers only confirmed apply_patch changes in the current Turn, not shell or external changes. Preserve user work; cancellation does not undo edits, and unknown outcomes must be checked before issuing a new patch. Select checks for the current code; a command exit status alone is not business acceptance. {}",
                 self.repository.permissions().summary()
             ));
         }

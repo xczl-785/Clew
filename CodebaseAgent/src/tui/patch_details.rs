@@ -33,9 +33,14 @@ fn patch_paths(detail: &ToolDetail) -> Option<String> {
         .as_str()?
         .lines()
         .filter_map(|line| {
-            ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
-                .iter()
-                .find_map(|prefix| line.strip_prefix(prefix))
+            [
+                "*** Add File: ",
+                "*** Update File: ",
+                "*** Delete File: ",
+                "*** Move to: ",
+            ]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(prefix))
         })
         .collect::<Vec<_>>();
     (!paths.is_empty()).then(|| paths.join(", "))
@@ -107,6 +112,39 @@ fn append_diff(parts: &mut Vec<String>, diff: &Value, exact: bool, locale: &Loca
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_move_summary_includes_source_and_destination() {
+        let locale = LocaleSnapshot::new("en").unwrap();
+        let detail = ToolDetail {
+            tool_name: "apply_patch".into(),
+            arguments: Some(serde_json::json!({"patch":"*** Begin Patch\n*** Update File: old.txt\n*** Move to: nested/new.txt\n@@\n-old\n+new\n*** End Patch"}).to_string()),
+            ..ToolDetail::default()
+        };
+        assert_eq!(
+            summary(&detail, &locale).unwrap().1.as_deref(),
+            Some("old.txt, nested/new.txt")
+        );
+    }
+
+    #[test]
+    fn confirmed_delete_and_move_display_actual_paths_and_diffs_in_all_locales() {
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let diff = "diff --git a/deleted.txt b/deleted.txt\ndeleted file mode 100644\n--- a/deleted.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-deleted\ndiff --git a/old.txt b/new.txt\nrename from old.txt\nrename to new.txt\n@@ -1 +1 @@\n-old\n+new";
+            let detail = ToolDetail {
+                tool_name: "apply_patch".into(),
+                output: Some(serde_json::json!({"operation":"apply_patch", "paths":["deleted.txt", "old.txt", "new.txt"], "exact":true, "diff":diff, "turn_diff":diff, "turn_diff_exact":true, "truncated":false, "error":null}).to_string()),
+                ..ToolDetail::default()
+            };
+            assert_eq!(
+                summary(&detail, &locale).unwrap().1.as_deref(),
+                Some("deleted.txt, old.txt, new.txt")
+            );
+            let content = formatted(&detail, &locale).unwrap();
+            assert_eq!(content.matches(diff).count(), 2, "{language}: {content}");
+        }
+    }
 
     #[test]
     fn truncated_success_keeps_both_diff_sections_and_warning_in_all_locales() {

@@ -12,7 +12,7 @@
 {"patch":"*** Begin Patch\n*** Add File: src/example.rs\n+pub fn example() {}\n*** End Patch"}
 ```
 
-支持Add、Update及单Call多文件。完整请求包含Delete或Move、路径越界或目标权限不满足时，在任何文件应用前拒绝。Add沿引擎语义也可写已有目标；文件操作经CBA访问层控制，不直接使用上游无约束本地文件系统。
+支持Add、Update、Delete、Update带Move to及单Call多文件。完整请求路径越界、源/目标权限不满足或同对象Move时，在任何文件应用前拒绝。Windows仅改大小写的Move也拒绝；Delete不递归删除目录。Add与Move目标沿引擎语义可覆盖已有文件，Move先写目标再删源，删除失败可能保留两份文件。文件操作经CBA访问层控制。
 
 `get_turn_diff`参数为`{}`。编辑结果包含单次实际差异及本Turn累计快照；查询工具可再次读取当前净差异。工具活动与展开详情展示实际路径、差异、精度、裁剪和错误，简繁英使用同一结果语义。空净差异不等同累计不可用，恢复后沿历史结果展示。
 
@@ -30,7 +30,7 @@
 
 沿现有Worker/Exclusive、Call/Output和恢复链路接入。多文件应用可部分失败；取消不回滚，缺失结果不重放。互斥范围只覆盖共享同一执行域的工作，不是外部编辑器或所有进程的锁。
 
-Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽或前像连续性断裂会使它不可用。Shell、格式化器及外部修改不自动纳入，不提供完整工作区变更归属。删除/移动、整体审阅、长命令和多Agent编码集成的剩余范围由STATUS的Deferred管理，不作为本文已交付能力。
+Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽或前像连续性断裂会使它不可用。Shell、格式化器及外部修改不自动纳入，不提供完整工作区变更归属。整体审阅、长命令和多Agent编码集成的推进范围由STATUS及[后续方案](../coding-followups-plan.md)管理。
 
 ## 回归定位与影响面
 
@@ -39,7 +39,8 @@ Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽�
 | 变更主题 | 相关检查 |
 | --- | --- |
 | 工具注册、宿主显式启用及权限 | [coding_tools.rs](../../tests/coding_tools.rs)：`defaults_remain_readonly_and_editing_requires_explicit_host_opt_in`、`readonly_target_rejects_all_files_before_any_write_and_cancelled_job_does_not_start` |
-| 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`unsupported_operation_and_outside_target_reject_the_whole_patch_before_writing`、`later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes` |
+| 多文件、用户修改、操作预拒绝和部分失败 | 同文件：`multi_file_patch_preserves_user_changes_and_exposes_actual_diff`、`outside_source_or_move_target_rejects_the_whole_patch_before_writing`、`later_conflict_keeps_completed_file_and_turn_diff_cancels_reverted_changes` |
+| 删除、移动、覆盖及别名保护 | 同文件：`delete_and_move_report_actual_changes_and_preserve_overwritten_target_in_diff`、`added_then_moved_then_deleted_file_leaves_no_turn_diff`、`delete_and_move_require_source_and_destination_permissions_before_any_write`、`move_with_delete_locked_source_keeps_written_target_and_reports_precise_partial_failure`、`failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree`及两个`move_to_*`别名测试 |
 | Turn作用域、持久事实和未知恢复 | 同文件：`actual_agent_outputs_and_durable_history_keep_diff_scoped_to_the_current_turn`、`interrupted_patch_call_is_unknown_and_never_replayed_on_recovery` |
 | 真实I/O失败、外部变化及Call读取预算 | 同文件：`real_write_failure_preserves_previous_file_and_invalidates_cumulative_diff`、`intervening_external_content_invalidates_turn_diff_without_failing_the_next_patch`、`repeated_large_file_updates_stop_at_the_call_read_budget_with_actual_prefix_results` |
 | 路径、readonly、链接、硬链接及原文字节 | [repository/edit.rs](../../src/repository/edit.rs)中的`tests`：只读默认、更具体write、缺失readonly每Call物化、硬链接、Windows junction、UTF-8/BOM/CRLF及文件上限 |

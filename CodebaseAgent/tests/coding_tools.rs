@@ -469,13 +469,14 @@ fn large_patch_truncates_only_display_while_preserving_files_and_turn_precision(
 }
 
 #[test]
-fn unsupported_operation_and_outside_target_reject_the_whole_patch_before_writing() {
+fn outside_source_or_move_target_rejects_the_whole_patch_before_writing() {
     let f = Fixture::new();
     std::fs::write(f.0.join("keep.txt"), "keep\n").unwrap();
     let mut registry = f.registry();
     for tail in [
-        "*** Delete File: keep.txt",
         "*** Add File: ../escape.txt\n+no",
+        "*** Delete File: ../escape.txt",
+        "*** Update File: keep.txt\n*** Move to: ../escape.txt\n@@\n-keep\n+new",
     ] {
         let output = f.apply(
             &mut registry,
@@ -489,6 +490,224 @@ fn unsupported_operation_and_outside_target_reject_the_whole_patch_before_writin
             std::fs::read_to_string(f.0.join("keep.txt")).unwrap(),
             "keep\n"
         );
+    }
+}
+
+#[test]
+fn delete_and_move_report_actual_changes_and_preserve_overwritten_target_in_diff() {
+    let f = Fixture::new();
+    std::fs::write(f.0.join("delete.txt"), "deleted-content\n").unwrap();
+    std::fs::write(f.0.join("source.txt"), "source-content\n").unwrap();
+    std::fs::write(f.0.join("target.txt"), "target-content\n").unwrap();
+    let mut registry = f.registry();
+    let output = f.apply(&mut registry, "*** Begin Patch\n*** Delete File: delete.txt\n*** Update File: source.txt\n*** Move to: target.txt\n@@\n-source-content\n+moved-content\n*** End Patch");
+    assert_eq!(output["status"], "applied", "{output}");
+    assert_eq!(output["exact"], true);
+    assert_eq!(output["turn_diff_exact"], true);
+    assert!(!f.0.join("delete.txt").exists());
+    assert!(!f.0.join("source.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("target.txt")).unwrap(),
+        "moved-content\n"
+    );
+    let diff = output["diff"].as_str().unwrap();
+    for content in [
+        "-deleted-content",
+        "-source-content",
+        "-target-content",
+        "+moved-content",
+    ] {
+        assert!(diff.contains(content), "missing {content}: {diff}");
+    }
+    assert_eq!(output["turn_diff"], output["diff"]);
+}
+
+#[test]
+fn added_then_moved_then_deleted_file_leaves_no_turn_diff() {
+    let f = Fixture::new();
+    let mut registry = f.registry();
+    let output = f.apply(
+        &mut registry,
+        "*** Begin Patch\n*** Add File: transient.txt\n+first\n*** End Patch",
+    );
+    assert_eq!(output["status"], "applied", "{output}");
+    let output = f.apply(&mut registry, "*** Begin Patch\n*** Update File: transient.txt\n*** Move to: nested/moved.txt\n@@\n-first\n+second\n*** End Patch");
+    assert_eq!(output["status"], "applied", "{output}");
+    assert!(!f.0.join("transient.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("nested/moved.txt")).unwrap(),
+        "second\n"
+    );
+    let diff = output["turn_diff"].as_str().unwrap();
+    assert!(diff.contains("+second"), "{diff}");
+    assert!(!diff.contains("+first"), "{diff}");
+    let output = f.apply(
+        &mut registry,
+        "*** Begin Patch\n*** Delete File: nested/moved.txt\n*** End Patch",
+    );
+    assert_eq!(output["status"], "applied", "{output}");
+    assert_eq!(output["turn_diff_exact"], true);
+    assert_eq!(output["turn_diff"], "");
+    let result = registry.execute("get_turn_diff", "{}");
+    let output: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(output["exact"], true);
+    assert_eq!(output["diff"], "");
+    assert!(!f.0.join("nested/moved.txt").exists());
+}
+
+#[test]
+fn delete_and_move_require_source_and_destination_permissions_before_any_write() {
+    for denied in [false, true] {
+        for protected in ["source.txt", "target.txt"] {
+            let f = Fixture::new();
+            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+            std::fs::write(f.0.join("target.txt"), "target\n").unwrap();
+            let settings = PermissionSettings {
+                include_temp: false,
+                readonly: if denied {
+                    vec![]
+                } else {
+                    vec![f.0.join(protected)]
+                },
+                denied: if denied {
+                    vec![f.0.join(protected)]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            };
+            let mut registry = ToolRegistry::new(RepositoryBinding::new(&f.0).unwrap())
+                .with_permissions(settings.resolve(&f.0, &[]).unwrap())
+                .unwrap()
+                .with_file_editing();
+            let mut operations =
+                vec!["*** Update File: source.txt\n*** Move to: target.txt\n@@\n-old\n+new"];
+            if protected == "source.txt" {
+                operations.push("*** Delete File: source.txt");
+            }
+            for operation in operations {
+                let output = f.apply(&mut registry, &format!("*** Begin Patch\n*** Add File: prefix.txt\n+must-not-be-written\n{operation}\n*** End Patch"));
+                assert_eq!(output["error"]["code"], "AccessDenied", "{output}");
+                assert!(!f.0.join("prefix.txt").exists());
+                assert_eq!(
+                    std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
+                    "old\n"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(f.0.join("target.txt")).unwrap(),
+                    "target\n"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn failed_delete_preserves_completed_prefix_and_never_removes_a_directory_tree() {
+    for target in ["missing.txt", "directory"] {
+        let f = Fixture::new();
+        std::fs::create_dir(f.0.join("directory")).unwrap();
+        std::fs::write(f.0.join("directory/keep.txt"), "keep\n").unwrap();
+        let mut registry = f.registry();
+        let output = f.apply(&mut registry, &format!("*** Begin Patch\n*** Add File: completed.txt\n+completed\n*** Delete File: {target}\n*** End Patch"));
+        assert_eq!(output["status"], "failed", "{output}");
+        assert!(output["error"].is_object());
+        assert_eq!(
+            std::fs::read_to_string(f.0.join("completed.txt")).unwrap(),
+            "completed\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.0.join("directory/keep.txt")).unwrap(),
+            "keep\n"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn move_with_delete_locked_source_keeps_written_target_and_reports_precise_partial_failure() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new();
+    std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+    let _lock = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(f.0.join("source.txt"))
+        .unwrap();
+    let mut registry = f.registry();
+    let output = f.apply(&mut registry, "*** Begin Patch\n*** Update File: source.txt\n*** Move to: target.txt\n@@\n-old\n+new\n*** End Patch");
+    assert_eq!(output["status"], "failed", "{output}");
+    assert_eq!(output["exact"], true, "{output}");
+    assert_eq!(output["turn_diff_exact"], true);
+    assert!(output["error"].is_object());
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
+        "old\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.0.join("target.txt")).unwrap(),
+        "new\n"
+    );
+    let diff = output["diff"].as_str().unwrap();
+    assert!(diff.contains("target.txt"), "{diff}");
+    assert!(diff.contains("+new"), "{diff}");
+    assert!(!diff.contains("source.txt"), "{diff}");
+    let result = registry.execute("get_turn_diff", "{}");
+    let current: Value = serde_json::from_str(result.content()).unwrap();
+    assert_eq!(current["diff"], output["turn_diff"]);
+    assert_eq!(current["exact"], true);
+}
+
+#[test]
+fn move_to_same_path_rejects_the_entire_patch_even_when_source_is_created_in_patch() {
+    for existing in [false, true] {
+        let f = Fixture::new();
+        if existing {
+            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+        }
+        let mut registry = f.registry();
+        let prefix = if existing {
+            "*** Add File: prefix.txt\n+no\n"
+        } else {
+            "*** Add File: source.txt\n+old\n"
+        };
+        let output = f.apply(&mut registry, &format!("*** Begin Patch\n{prefix}*** Update File: source.txt\n*** Move to: source.txt\n@@\n-old\n+new\n*** End Patch"));
+        assert!(output["error"].is_object(), "{output}");
+        assert!(!f.0.join("prefix.txt").exists());
+        assert_eq!(f.0.join("source.txt").exists(), existing);
+        if existing {
+            assert_eq!(
+                std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
+                "old\n"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn move_to_case_alias_rejects_before_writing_existing_or_new_source() {
+    for existing in [false, true] {
+        let f = Fixture::new();
+        if existing {
+            std::fs::write(f.0.join("source.txt"), "old\n").unwrap();
+        }
+        let mut registry = f.registry();
+        let prefix = if existing {
+            "*** Add File: prefix.txt\n+no\n"
+        } else {
+            "*** Add File: source.txt\n+old\n"
+        };
+        let output = f.apply(&mut registry, &format!("*** Begin Patch\n{prefix}*** Update File: source.txt\n*** Move to: SOURCE.txt\n@@\n-old\n+new\n*** End Patch"));
+        assert!(output["error"].is_object(), "{output}");
+        assert!(!f.0.join("prefix.txt").exists());
+        assert_eq!(f.0.join("source.txt").exists(), existing);
+        if existing {
+            assert_eq!(
+                std::fs::read_to_string(f.0.join("source.txt")).unwrap(),
+                "old\n"
+            );
+        }
     }
 }
 
