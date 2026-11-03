@@ -7,11 +7,21 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `project instructions alignment technically delivered; experience pending` |
-| Active | 已先记录Deferred并完成独立user上下文投影、全局/项目祖先链两阶段，实现、回归与本机安装完成；按既有授权随本轮提交推送。真实模型规则遵守体验尚待用户验证 |
+| Active | 项目规则两阶段已交付；本轮补充PowerShell对象输出修复，保留中文解析错误及退出码行为。真实模型规则遵守体验尚待用户验证 |
 | Recommended action | 新开会话体验全局/祖先/override规则优先级及截断提示；已有Session保持快照，修改后需重新装配。后续文件引用与Git感知另行细化，不自动启动本轮Deferred |
 | Open decision | 本轮无阻塞决定。动态更新、持久化规则基线、线程provider、自定义发现、trust及实时子方传播均有独立启动条件，不作为本次未完成项 |
 
 ## Active
+
+### PowerShell 对象输出修复
+
+用户试用发现命令退出0但stdout仅换行。已在不经过MXC的真实PowerShell进程复现：动态执行脚本尾部追加exit会提前结束对象格式化。用户确认对齐Codex原生执行方式，并要求提交、推送、安装。
+
+本片仅修改shell准备层：保留先初始化UTF-8再解析用户文本的入口，把末语句状态保存与进程退出分开，经Out-Default排空对象格式化输出后退出；解析失败默认返回1。不调整权限、MXC或命令生命周期。最初对齐Codex直接执行的方案在真实MXC环境复测出中文ParserError乱码，故保留现有编码入口，避免回退既有修复。回归覆盖对象输出、中文、普通/终止/语法错误、原生程序失败、显式退出及错误后成功；工具集成复测包含用户原命令。
+
+对象输出回归先红后绿；297项库测试、3项普通命令集成测试通过。真实宿主MXC兼容测试通过，覆盖用户原命令、自定义对象、中文读写/异常/ParserError及退出状态；嵌套沙箱内backend_unavailable不记为产品失败或通过证据。`cargo fmt --check`与`git diff --check`通过。轻量复核确认退出前排空管线、解析失败返回1及原权限/回收边界保持。
+
+`scripts/dev-install.ps1 -NoPathUpdate`已完成debug应用及配套MXC helper构建安装，未修改PATH；本轮按用户要求提交推送。用户需重启当前运行的CBA后复测，不将确定性测试等同真实模型体验验收。
 
 ### 项目规则对齐：独立投影与多来源发现
 

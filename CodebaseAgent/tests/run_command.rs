@@ -515,6 +515,13 @@ async fn native_shell_cwd_and_chinese_errors_are_usable_without_model_workaround
     std::fs::create_dir_all(&workspace).unwrap();
     for (script, expected_exit, stdout, stderr) in [
         (
+            "Get-Location; $PSVersionTable | Select-Object PSVersion, PSEdition, Platform, OS; Get-ChildItem -Force | Select-Object Mode, Name",
+            0,
+            "Path",
+            "",
+        ),
+        ("[pscustomobject]@{Probe='OBJECT_OK'}", 0, "OBJECT_OK", ""),
+        (
             "$ErrorActionPreference='Stop'; $p=Join-Path (Get-Location).Path '结果.txt'; [IO.File]::WriteAllText($p,'中文内容'); Write-Output ([IO.File]::ReadAllText($p)); Remove-Item -LiteralPath $p",
             0,
             "中文内容",

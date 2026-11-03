@@ -45,15 +45,14 @@ impl WindowsPowerShell {
             .to_str()
             .ok_or("UnsupportedPathEncoding")?
             .to_owned();
-        // Parse user text only after UTF-8 initialization has executed. Encoding
-        // it as data avoids quoting/injection issues in the bootstrap itself.
-        // Invoke-Expression otherwise masks the final statement's failure status;
-        // preserve -Command's 0/1 convention inside the evaluated script. Explicit
-        // exit and terminating errors leave before this epilogue. Two newlines
-        // keep an end-of-input comment or continuation away from the epilogue.
+        // Initialize UTF-8 before parsing user text, including parser diagnostics.
+        // Save the final statement's status, then drain deferred object formatting
+        // before exiting. Exiting inside Invoke-Expression loses buffered objects.
+        // Default to failure if parsing prevents the status epilogue from running.
+        // Two newlines separate trailing comments/continuations from the epilogue.
         let payload = base64::engine::general_purpose::STANDARD.encode(script);
         let script = format!(
-            "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\nInvoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) + \"`n`nexit ([int](-not `$?))\")"
+            "try {{ [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 }} catch {{}}\n$__cbaCommandExitCode = 1\nInvoke-Expression ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{payload}')) + \"`n`n`$__cbaCommandExitCode = [int](-not `$?)\") | Out-Default\nexit $__cbaCommandExitCode"
         );
         Ok(PreparedCommand {
             argv: vec![
@@ -119,6 +118,59 @@ fn environment(windows: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn execute(script: &str) -> std::process::Output {
+        let prepared = WindowsPowerShell::new()
+            .unwrap()
+            .prepare(script, &std::env::current_dir().unwrap())
+            .unwrap();
+        let mut command = std::process::Command::new(&prepared.argv[0]);
+        command
+            .args(&prepared.argv[1..])
+            .current_dir(&prepared.cwd)
+            .env_clear();
+        for entry in prepared.environment {
+            let (key, value) = entry.split_once('=').unwrap();
+            command.env(key, value);
+        }
+        command.output().unwrap()
+    }
+
+    #[test]
+    fn execution_flushes_formatted_objects_and_preserves_unicode() {
+        let output =
+            execute("Get-Location; [pscustomobject]@{Probe='OBJECT_OK'}; Write-Output '中文输出'");
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("OBJECT_OK"), "{stdout:?}");
+        assert!(stdout.contains("中文输出"), "{stdout:?}");
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let output = execute("Get-Location");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        assert!(
+            stdout.contains(dunce::simplified(&cwd).to_str().unwrap()),
+            "{stdout:?}"
+        );
+    }
+
+    #[test]
+    fn execution_preserves_powershell_exit_status() {
+        for (script, expected) in [
+            ("Write-Output 'ok'", 0),
+            ("Write-Error 'EXPECTED'", 1),
+            ("throw '中文错误'", 1),
+            ("if ('中文解析错误'", 1),
+            ("cmd /d /c exit 7", 1),
+            ("exit 7", 7),
+            ("Write-Error 'EXPECTED'; Write-Output 'after'", 0),
+        ] {
+            let output = execute(script);
+            assert_eq!(output.status.code(), Some(expected), "{script}");
+            String::from_utf8(output.stdout).unwrap();
+            String::from_utf8(output.stderr).unwrap();
+        }
+    }
 
     #[test]
     fn preparation_preserves_paths_that_require_verbatim_semantics() {
