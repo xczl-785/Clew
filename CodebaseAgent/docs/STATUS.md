@@ -7,13 +7,13 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `0008 closed; coding followups in progress` |
-| Active | 第4项已完成技术验证，见[69项相关检查及上下文修复](archive/2026-11-03-multi-agent-coding-validation.md)。真实两子编辑、父结果回流、共享文件冲突、父MXC组合失败→修正→通过均验证；ChildTools调用上下文修复已构建安装，真实模型体验与理解复核待完成 |
-| Recommended action | 按[试用指南](guides/multi-agent-coding-testing.md)在空目录执行真实双子方编码任务，检查分工、磁盘结果及组合测试；依据反馈收口，不为补标题新增机制 |
-| Open decision | 当前证据未要求新增任务锁、自动worktree或自动合并。第2项仍延期；stdin/PTY、Git接入及SIWC根因专题不因本次验证关闭。技术交付不代认用户体验 |
+| Active | 第4项技术验证及真实模型体验均已有证据：用户确认使用安装版完成[订单工具试用](archive/2026-11-03-multi-agent-coding-experience.md)，两子分工、父方发现空价格问题并followup修正、模块与22项集成复验通过。只读源码/记录核对一致，关键理解复核与最终收口待确认 |
+| Recommended action | 集中说明父方集成责任、共享执行域与文件分工区别、子差异归属；确认理解一致后收口第4项，不重复已通过试用，不为补标题新增机制 |
+| Open decision | 本次未发现新增宿主机制需求；精确安装构建号/模型标识未留证。第2项仍延期，stdin/PTY、Git接入及SIWC根因专题不因本次体验关闭 |
 
 ## Active
 
-008后续范围及验收设计见[后续方案](coding-followups-plan.md)。Delete/Move与长命令第一批已交付推送`65acdca`、`f48950e`。用户延期第2项后启动第4项；本次真实应用测试发现ChildTools漏传ToolCallContext，子方差异落direct-library-call/Turn0且不能跨Turn重置，已最小修复并验证真实scope及followup新Turn空累计。技术证据、Codex对照与未覆盖范围统一见[交付记录](archive/2026-11-03-multi-agent-coding-validation.md)，现阶段等待真实模型试用及理解复核，不重新开启008收口。
+008后续范围及验收设计见[后续方案](coding-followups-plan.md)。第4项技术交付`37145cc`修复ChildTools调用上下文，69项相关检查通过，见[技术记录](archive/2026-11-03-multi-agent-coding-validation.md)。用户随后提交安装版真实订单工具反馈，经只读核对，体验链路通过，见[体验记录](archive/2026-11-03-multi-agent-coding-experience.md)；尚未将用户转交的Agent报告代作理解复核。当前仅待集中理解确认与收口，不重新开启008或重复试用。
 
 ### 008后续四项差距与范围
 
@@ -26,7 +26,7 @@
 | 1. 编辑操作完整度 | Delete/Move已技术交付；同对象与Windows仅大小写移动明确拒绝，不另造重命名引擎，后续按实际体验处理 | apply_patch复用、Add/Update及单Call多文件 |
 | 2. 整体差异审阅体验 | 已重新延期：集中查看、文件定位及专门反馈交互均不启动；自建撤销和“接受=已查看”已取消。启动条件见下方Deferred | 单次实际差异、当前Turn累计净差异及其精度失效表达 |
 | 3. 长命令与交互执行 | 长运行/短观察/续取输出/停止第一批已实现验证，保留Exclusive；stdin与PTY仍待后续 | 复用009现有非交互run_command及输出/取消/超时事实 |
-| 4. 多Agent编码与集成 | 技术验证通过并修复真实上下文缺口；真实模型试用与理解复核待完成。没有据此新增任务锁、worktree或自动合并 | 现有协作底座、共享执行域及单Agent编码验收 |
+| 4. 多Agent编码与集成 | 技术及安装版真实模型体验通过，理解复核/最终收口待确认；未发现需新增任务锁、worktree或自动合并的证据 | 现有协作底座、共享执行域及单Agent编码验收 |
 
 前两项原先包含的单次多文件与累计差异已交付，不重复延期。后续依据交付证据消除具体差距，不为保留四个标题追加工作。与既有后台控制、Subagent协作界面、生命周期调研等Deferred有关时沿各自责任协调。审批继续后置。
 
