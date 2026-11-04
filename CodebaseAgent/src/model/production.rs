@@ -118,18 +118,21 @@ mod tests {
         std::fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
         let binding = RepositoryBinding::new(root.join("repository")).unwrap();
         let log = root.join("thread.jsonl");
-        let (url, worker) = mock_reply_sequence(vec![
-            responses_complete(json!([
-                {"type":"reasoning","summary":[],"encrypted_content":"persisted-opaque"},
-                {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
-                {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
-            ])),
-            responses_complete(
+        let (url, worker) = mock_sse_sequence(vec![
+            reasoning_done_events(
+                responses_complete(json!([
+                    {"type":"reasoning","summary":[],"encrypted_content":"persisted-opaque"},
+                    {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
+                    {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
+                ])),
+                "persisted-stream-opaque",
+            ),
+            reply_events(responses_complete(
                 json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"main.rs:1 contains main"}]}]),
-            ),
-            responses_complete(
+            )),
+            reply_events(responses_complete(
                 json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered answer"}]}]),
-            ),
+            )),
         ]);
         let mut frozen = config(SdkProvider::OpenAI, url);
         if let ProductionModelConfig::Sdk(config) = &mut frozen {
@@ -169,7 +172,7 @@ mod tests {
             assert!(
                 input
                     .iter()
-                    .any(|item| item["encrypted_content"] == "persisted-opaque")
+                    .any(|item| item["encrypted_content"] == "persisted-stream-opaque")
             );
             assert!(
                 input
@@ -189,6 +192,8 @@ mod tests {
         let persisted = std::fs::read_to_string(&log).unwrap();
         assert!(!persisted.contains("sdk-fake-frozen-key"));
         assert!(persisted.contains("wire-read"));
+        assert!(persisted.contains("persisted-stream-opaque"));
+        assert!(!persisted.contains("persisted-opaque"));
         assert_eq!(
             std::fs::read_to_string(root.join("repository/main.rs")).unwrap(),
             "fn main() {}\n"
@@ -233,6 +238,19 @@ mod tests {
         }
         sse(json!({"choices":choices,"usage":body["usage"]})) + "data: [DONE]\n\n"
     }
+    fn reasoning_done_events(body: Value, ciphertext: &str) -> String {
+        let mut events = String::new();
+        for (index, item) in body["output"].as_array().unwrap().iter().enumerate() {
+            if item["type"] == "reasoning" {
+                let mut done = item.clone();
+                done["encrypted_content"] = json!(ciphertext);
+                events.push_str(&sse(
+                    json!({"type":"response.output_item.done","output_index":index,"item":done}),
+                ));
+            }
+        }
+        events + &reply_events(body)
+    }
     fn mock_reply(body: String, status: u16) -> (String, std::thread::JoinHandle<(String, Value)>) {
         mock(
             if status == 200 {
@@ -242,11 +260,6 @@ mod tests {
             },
             status,
         )
-    }
-    fn mock_reply_sequence(
-        bodies: Vec<Value>,
-    ) -> (String, std::thread::JoinHandle<Vec<(String, Value)>>) {
-        mock_sse_sequence(bodies.into_iter().map(reply_events).collect())
     }
     fn responses_complete(mut output: Value) -> Value {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -262,7 +275,7 @@ mod tests {
     #[tokio::test]
     async fn openai_reasoning_round_trip_preserves_encrypted_state_and_cache_affinity() {
         let first = json!({"id":"resp-native-1","status":"completed","output":[
-            {"type":"reasoning","id":"rs-1","summary":[],"encrypted_content":"opaque-state"},
+            {"type":"reasoning","id":"rs-1","summary":[],"encrypted_content":"terminal-opaque-state"},
             {"type":"function_call","id":"fc-1","call_id":"native-call","name":"read_file","arguments":"{}","status":"completed"}
         ],"usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":50,"cache_write_tokens":10}}});
         let second = json!({"id":"resp-native-2","status":"completed","output":[
@@ -272,7 +285,11 @@ mod tests {
             {"type":"reasoning","id":"rs-3","summary":[],"encrypted_content":"compact-state"},
             {"type":"message","id":"msg-3","role":"assistant","content":[{"type":"output_text","text":"summary","annotations":[]}]}
         ]});
-        let (url, worker) = mock_reply_sequence(vec![first, second, summary]);
+        let (url, worker) = mock_sse_sequence(vec![
+            reasoning_done_events(first, "opaque-state"),
+            reply_events(second),
+            reasoning_done_events(summary, "compact-stream-state"),
+        ]);
         let transport = ConfiguredModelConfig::new(
             "gpt-6.1-sol",
             url,

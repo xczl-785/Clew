@@ -70,7 +70,41 @@ impl Mode {
         };
         check_fields(added, final_item, keys)
     }
-    pub(crate) fn check_done(self, done: &Value, final_item: &Value) -> Result<(), String> {
+    pub(crate) fn reconcile_done(self, done: &Value, final_item: &mut Value) -> Result<(), String> {
+        if self == Self::Native && done["type"] == "reasoning" && final_item["type"] == "reasoning"
+        {
+            // Streaming reasoning state is replayed from output_item.done, as
+            // required by Responses. Terminal ciphertext is another opaque
+            // snapshot, not a byte-level consistency check on that state.
+            for item in [done, &*final_item] {
+                if item
+                    .get("encrypted_content")
+                    .is_some_and(|value| !value.is_null() && !value.is_string())
+                {
+                    return Err(
+                        "completed output changed finalized native item: encrypted_content".into(),
+                    );
+                }
+            }
+            let mut canonical = final_item.clone();
+            let fields = canonical.as_object_mut().expect("validated reasoning item");
+            match done.get("encrypted_content") {
+                Some(value) => {
+                    fields.insert("encrypted_content".into(), value.clone());
+                }
+                None => {
+                    fields.remove("encrypted_content");
+                }
+            }
+            if done != &canonical {
+                return Err(format!(
+                    "completed output changed finalized native item: {}",
+                    finalized_item_difference(done, &canonical)
+                ));
+            }
+            *final_item = canonical;
+            return Ok(());
+        }
         match self {
             Self::Native if done != final_item => Err(format!(
                 "completed output changed finalized native item: {}",

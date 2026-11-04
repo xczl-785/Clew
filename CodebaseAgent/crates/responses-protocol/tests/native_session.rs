@@ -100,8 +100,8 @@ fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
 fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
     for (done, terminal, expected) in [
         (
-            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"private-before"}),
-            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"private-after"}),
+            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"same"}),
+            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":123}),
             "encrypted_content",
         ),
         (
@@ -137,6 +137,41 @@ fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
         assert!(diagnostic.contains(expected), "{diagnostic}");
         assert!(!diagnostic.contains("private"), "{diagnostic}");
     }
+}
+
+#[test]
+fn streamed_reasoning_uses_done_ciphertext_and_keeps_other_fields_strict() {
+    let done =
+        json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"done-ciphertext"});
+    let terminal =
+        json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"terminal-ciphertext"});
+    let data = |item: Value| {
+        vec![
+            json!({"type":"response.output_item.done","output_index":0,"item":done}),
+            json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[item],"usage":{"input_tokens":19}}}),
+        ]
+    };
+    let mut null = terminal.clone();
+    null["encrypted_content"] = Value::Null;
+    for item in [terminal.clone(), done.clone(), null] {
+        assert_eq!(run(&data(item)).unwrap()["output"][0], done);
+    }
+    let mut missing = terminal.clone();
+    missing.as_object_mut().unwrap().remove("encrypted_content");
+    assert_eq!(run(&data(missing)).unwrap()["output"][0], done);
+    for (field, value) in [
+        ("id", json!("different")),
+        ("summary", json!([{"type":"summary_text","text":"changed"}])),
+        ("content", json!([])),
+        ("phase", Value::Null),
+        ("encrypted_content", json!(123)),
+    ] {
+        let mut changed = terminal.clone();
+        changed[field] = value;
+        assert!(run(&data(changed)).is_err(), "{field}");
+    }
+    let terminal_only = data(terminal.clone()).pop().unwrap();
+    assert_eq!(run(&[terminal_only]).unwrap()["output"][0], terminal);
 }
 
 #[test]

@@ -472,13 +472,13 @@ impl Session {
             response["output"] = Value::Array(collected);
         }
         let output = response["output"]
-            .as_array()
+            .as_array_mut()
             .ok_or_else(|| invalid("completed response lacks complete output array"))?;
         self.mode.check_output(output)?;
         for (index, partial) in &self.items {
             let item = usize::try_from(*index)
                 .ok()
-                .and_then(|index| output.get(index))
+                .and_then(|index| output.get_mut(index))
                 .ok_or_else(|| invalid("streamed output item is missing from completed output"))?;
             if partial
                 .item_id
@@ -491,7 +491,7 @@ impl Session {
                 self.mode.check_added(added, item)?;
             }
             if let Some(done) = &partial.done {
-                self.mode.check_done(done, item)?;
+                self.mode.reconcile_done(done, item)?;
             }
             if partial
                 .done_arguments

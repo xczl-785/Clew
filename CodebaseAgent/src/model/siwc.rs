@@ -396,7 +396,18 @@ mod tests {
             assert!(turn.push(&event.to_string()).unwrap().is_none());
         }
         assert!(turn.push(&events[5].to_string()).unwrap().is_some());
-        for mutation in ["identity", "summary", "encrypted", "response_id"] {
+        let mut turn = super::stream::Stream::new(scope.clone());
+        for event in &events[..5] {
+            turn.push(&event.to_string()).unwrap();
+        }
+        let mut terminal = response.clone();
+        terminal["output"][0]["encrypted_content"] = json!("terminal-ciphertext");
+        assert!(
+            turn.push(&json!({"type":"response.completed","response":terminal}).to_string())
+                .unwrap()
+                .is_some()
+        );
+        for mutation in ["identity", "summary", "encrypted_type", "response_id"] {
             let mut turn = super::stream::Stream::new(scope.clone());
             for event in &events[..5] {
                 turn.push(&event.to_string()).unwrap();
@@ -405,7 +416,7 @@ mod tests {
             match mutation {
                 "identity" => terminal["output"][0]["id"] = json!("changed"),
                 "summary" => terminal["output"][0]["summary"][0]["text"] = json!("different"),
-                "encrypted" => terminal["output"][0]["encrypted_content"] = json!("different"),
+                "encrypted_type" => terminal["output"][0]["encrypted_content"] = json!(123),
                 _ => terminal["id"] = json!("changed"),
             }
             assert!(

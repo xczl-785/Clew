@@ -10,7 +10,7 @@ A caller selects one fixed mode when creating a session:
 | Mode | Completion and stream rules |
 | --- | --- |
 | `ResponsesOff` | Complete terminal output is authoritative; incrementals may omit item IDs; finalized items use the existing selected-field comparison. Reasoning/signatures and native-only events remain unsupported. |
-| `Native` | Output identities are mandatory and consistent; finalized items are compared in full, including ciphertext and phase. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
+| `Native` | Output identities are mandatory and consistent; reasoning ciphertext comes from `output_item.done` when present; every other finalized field, including phase, must match the terminal item exactly. Ciphertext must be absent, null, or a string. An empty terminal output may use actual done items only when all indexes are contiguous and complete. |
 
 ```rust
 use responses_protocol::{Mode, Session};

@@ -6,12 +6,20 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Native finalized-item mismatch located; field-level diagnostics pending reproduction` |
-| Active | 新日志定位到response.completed与此前output_item.done不一致；补固定字段级差异标识并直接构建替换，不猜测放宽原生状态校验 |
-| Recommended action | 已直接安装字段级差异诊断版；重启复现后查默认WARN中的固定字段标识，确定done/terminal真实差异再修正，不猜测放宽整个校验 |
-| Open decision | 当前无待确认安装项；真实模型根因待复现，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
+| State | `Native reasoning ciphertext authority fixed and installed; real-provider verification pending` |
+| Active | 运行30224已确认encrypted_content差异；按官方与外部实现使用output_item.done密文，保留其余字段严格校验 |
+| Recommended action | 用户重启CBA继续测试原多轮对话，若再失败按正式诊断定位下一具体原因 |
+| Open decision | 当前无待确认安装项；实际服务效果待用户复测，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### Native思考密文权威来源修复（2026-11-04）
+
+运行30224的WARN明确为stream_event / response.completed / sequence816 / encrypted_content，status=completed且无服务错误。此前整项JSON相等将done与terminal之间的密文差异误判为协议失败，未保存或输出真实密文。
+
+按用户要求使用external-exploration核对外部源码：[OpenAI SDK字段文档](https://github.com/openai/openai-node/blob/9854bd60f7e2a5840baa61d86d9a288d2127ae8f/src/resources/responses/responses.ts#L7656)明确指定流式回传output_item.done中的reasoning及密文；[Codex流解析](https://github.com/openai/codex/blob/71a4c070369fb761e51fd71009107f398d9f0f81/codex-rs/codex-api/src/sse/responses.rs#L386)从done接收原生项，正常completed读取身份/用量/结束信息；[OpenCode](https://github.com/anomalyco/opencode/blob/ffe6fed58334d921f64a86a8d86128bff5a4b566/packages/ai/src/protocols/open-responses.ts#L1325)将done密文写入reasoning元数据，completed只恢复特定工具/compaction而不覆盖reasoning。这些源码支持事件权威选择，不证明两份密文解密等价，也未找到其他客户端专门复现本次错误的证据。
+
+本地只调整公共Native模式：done reasoning的encrypted_content作为接受/保存/续接原件，其他字段严格相等，密文非法类型仍拒绝；无done时保持终态来源，Off不变。没有采用忽略全部终态差异、删除思考、自动重试或新Provider框架。协议复现先红后绿；回归覆盖不同/缺失/null终态密文、身份/summary/content/phase冲突、非法类型，以及普通API多轮、压缩、实际工具执行与新会话恢复。最终协议27项加doc-test1项、模型102项通过；格式与差异检查通过。日常Windows脚本完成debug应用及MXC helper构建替换，不改PATH；安装程序与构建产物SHA-256一致（86fcc2df6a084d39ddae80f3c15f4f372acdb4a5a8c68c3bfe823b7ac3fbfe49）。未调用真实付费API，实际服务效果待用户重启复测。
 
 ### Native完成项一致性失败（2026-11-04）
 
