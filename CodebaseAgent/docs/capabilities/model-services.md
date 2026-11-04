@@ -170,9 +170,9 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 `TokenUsage` 可携带 `cached_input_tokens: Option<u64>` 与 `cache_write_input_tokens: Option<u64>`；`None` 表示供应方未报告，`Some(0)` 表示明确报告为零。Responses（Custom 与 SIWC）读取完成响应的 `usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始 Chat JSON 读取 `usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`；SDK Chat 读取 genai 映射的 `prompt_tokens_details.cache_creation_tokens`（Anthropic 语义的缓存写），固定 DeepSeek/MiMo 没有该指标时保持未报告。字段缺失、`null` 或类型不符均解析为 `None`，不改变既有请求接受、重试或 History 语义。
 
-`/usage` 使用统一公式：`uncachedInput = provider input - cacheRead - cacheWrite`（下限 0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率 `= cacheRead / billedInput`，显示一位小数并注明分母为计费输入。缺失 cacheWrite 按 0 参与计费输入且不显示缓存写字段；缺失 cacheRead 显示“未报告”，不当作零命中；缓存合计大于供应方输入时显示“数据异常”。会话行只聚合主线程已接受样本（含成功压缩候选），子 Agent 用量独立且不并入；上次请求行是诊断，不代表会话指标。
+`/usage` 使用统一公式：`uncachedInput = provider input - cacheRead - cacheWrite`（下限 0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率 `= cacheRead / billedInput`，显示一位小数并注明分母为计费输入。缺失 cacheWrite 按 0 参与计费输入且不显示缓存写字段；缺失 cacheRead 显示“未报告”，不当作零命中；缓存合计大于供应方输入时显示“数据异常”。会话行只聚合主线程普通已接受样本；压缩事件本身不计入，压缩摘要进入后续上下文；子 Agent 用量独立且不并入；上次请求行是诊断，不代表会话指标。
 
-每个被接受的模型样本（含成功压缩候选）产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次，失败压缩不产生。该观测只用于当前进程的按需用量投影，不持久化、不重放、不进入模型可见 History。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
+每个被接受的普通模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次；压缩事件本身不产生观测，压缩摘要进入后续上下文。该观测只用于当前进程的按需用量投影，不持久化、不重放、不进入模型可见 History。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
 
 当前局限：genai 0.6.5 将值为零的用量细节归一化为 `None`，因此 SDK Chat 中显式为零的缓存细节仍无法与未报告区分；该字段缺失时 DeepSeek 顶层 `prompt_cache_hit_tokens` 会被读取，不再一律显示“未报告”。
 
@@ -191,7 +191,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | 目录适用性、资料补缺或新profile预算 | MS-011、[协议 MS-007](model-protocols.md#ms-007-明确声明的chat思考与状态续接)、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 | 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
-| 用量缓存读/写解析、压缩用量或 `/usage` 数据 | MS-017；Responses/Chat wire、Agent 接受/压缩/失败、主线程隔离与 TUI 三语回归 |
+| 用量缓存读/写解析、压缩事件排除或 `/usage` 数据 | MS-017；Responses/Chat wire、Agent 接受/压缩/失败、主线程隔离与 TUI 三语回归 |
 
 ## Verification limits
 

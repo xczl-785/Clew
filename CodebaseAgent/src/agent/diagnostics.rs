@@ -227,7 +227,7 @@ pub(super) async fn compact<C: Compactor>(
     compactor: &mut C,
     request: &ModelRequest,
     attempt: u8,
-) -> Result<crate::compaction::CompactionOutput, CompactionError> {
+) -> Result<String, CompactionError> {
     let mut lifecycle = Attempt::new("compaction");
     let result = compactor.compact(request).await;
     lifecycle.result = if result.is_ok() { "success" } else { "failure" };

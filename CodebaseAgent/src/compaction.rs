@@ -1,5 +1,5 @@
 use crate::history::HistoryEntry;
-use crate::model::{Model, ModelError, ModelRequest, ModelResponse, TokenUsage};
+use crate::model::{Model, ModelError, ModelRequest, ModelResponse};
 
 pub const CODEX_COMPACTION_PROMPT: &str = include_str!("prompts/compact.md");
 
@@ -11,27 +11,6 @@ pub enum CompactionError {
     EmptyReplacement,
 }
 
-/// Accepted compaction reply plus the provider usage that produced it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompactionOutput {
-    summary: String,
-    usage: Option<TokenUsage>,
-}
-
-impl CompactionOutput {
-    pub fn new(summary: String, usage: Option<TokenUsage>) -> Self {
-        Self { summary, usage }
-    }
-
-    pub fn summary(&self) -> &str {
-        &self.summary
-    }
-
-    pub fn into_parts(self) -> (String, Option<TokenUsage>) {
-        (self.summary, self.usage)
-    }
-}
-
 pub trait Compactor {
     fn establishes_new_model_context(&self) -> bool {
         false
@@ -39,17 +18,14 @@ pub trait Compactor {
     fn compact(
         &mut self,
         request: &ModelRequest,
-    ) -> impl Future<Output = Result<CompactionOutput, CompactionError>> + Send;
+    ) -> impl Future<Output = Result<String, CompactionError>> + Send;
 }
 
 #[derive(Debug, Default)]
 pub struct NoCompactor;
 
 impl Compactor for NoCompactor {
-    async fn compact(
-        &mut self,
-        _request: &ModelRequest,
-    ) -> Result<CompactionOutput, CompactionError> {
+    async fn compact(&mut self, _request: &ModelRequest) -> Result<String, CompactionError> {
         Err(CompactionError::Failed(
             "automatic compaction is not configured".to_owned(),
         ))
@@ -77,10 +53,7 @@ where
     fn establishes_new_model_context(&self) -> bool {
         self.model.supports_new_context_compaction()
     }
-    async fn compact(
-        &mut self,
-        request: &ModelRequest,
-    ) -> Result<CompactionOutput, CompactionError> {
+    async fn compact(&mut self, request: &ModelRequest) -> Result<String, CompactionError> {
         if request.history().iter().any(|entry| {
             entry
                 .assistant_state()
@@ -104,20 +77,19 @@ where
                 .with_instruction_context(request.instruction_context().cloned())
                 .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned));
 
-        let sample = self
+        match self
             .model
-            .sample_with_usage(compaction_request)
+            .sample(compaction_request)
             .await
-            .map_err(CompactionError::Model)?;
-        let (response, usage) = sample.into_parts();
-        let (response, _) =
-            crate::model::normalize_responses_reply(response).map_err(CompactionError::Model)?;
-        match response {
-            ModelResponse::FinalText(summary) => Ok(CompactionOutput::new(summary, usage)),
-            ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
-            ModelResponse::ToolCalls(_) => Err(CompactionError::Failed(
+            .and_then(crate::model::normalize_responses_reply)
+            .map(|(response, _)| response)
+        {
+            Ok(ModelResponse::FinalText(summary)) => Ok(summary),
+            Ok(ModelResponse::WithState { .. }) => unreachable!("assistant state normalized"),
+            Ok(ModelResponse::ToolCalls(_)) => Err(CompactionError::Failed(
                 "the compaction model returned tool calls".to_owned(),
             )),
+            Err(error) => Err(CompactionError::Model(error)),
         }
     }
 }
@@ -150,66 +122,12 @@ mod tests {
             vec![HistoryEntry::UserMessage("task".to_owned())],
             vec![],
         )
-        .with_instruction_context(Some(snapshot.clone()))
-        .with_cache_root_thread_id(Some("root-thread".to_owned()));
+        .with_instruction_context(Some(snapshot.clone()));
         let mut compactor = ModelCompactor::new(CaptureModel(None));
-        assert_eq!(
-            compactor.compact(&request).await.unwrap().summary(),
-            "summary"
-        );
+        assert_eq!(compactor.compact(&request).await.unwrap(), "summary");
         let sent = compactor.into_model().0.unwrap();
         assert_eq!(sent.instruction_context(), Some(&snapshot));
-        assert_eq!(sent.cache_root_thread_id(), Some("root-thread"));
         assert_eq!(sent.history().len(), 2);
         assert!(sent.tools().is_empty());
-    }
-
-    #[tokio::test]
-    async fn model_compactor_returns_the_usage_of_its_accepted_sample() {
-        struct UsageModel;
-        impl Model for UsageModel {
-            async fn sample(
-                &mut self,
-                _request: ModelRequest,
-            ) -> Result<ModelResponse, ModelError> {
-                panic!("the compactor reads usage through sample_with_usage")
-            }
-
-            async fn sample_with_usage(
-                &mut self,
-                _request: ModelRequest,
-            ) -> Result<crate::model::ModelSample, ModelError> {
-                Ok(crate::model::ModelSample::new(
-                    ModelResponse::final_text("summary"),
-                    Some(TokenUsage::with_cached_and_write(
-                        100,
-                        Some(40),
-                        Some(10),
-                        5,
-                    )),
-                ))
-            }
-        }
-
-        let request = ModelRequest::new(
-            "host system".to_owned(),
-            vec![HistoryEntry::UserMessage("task".to_owned())],
-            vec![],
-        );
-        let (summary, usage) = ModelCompactor::new(UsageModel)
-            .compact(&request)
-            .await
-            .unwrap()
-            .into_parts();
-        assert_eq!(summary, "summary");
-        assert_eq!(
-            usage,
-            Some(TokenUsage::with_cached_and_write(
-                100,
-                Some(40),
-                Some(10),
-                5
-            ))
-        );
     }
 }

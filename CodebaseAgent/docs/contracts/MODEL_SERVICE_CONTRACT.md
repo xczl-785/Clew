@@ -72,7 +72,7 @@
 
 - 已接受模型样本的`TokenUsage`可携带缓存读与缓存写：`cached_input_tokens`、`cache_write_input_tokens`均可缺失，缺失表示未报告，`Some(0)`表示明确为零。Responses/SIWC读取`input_tokens_details`，原始Chat读取`prompt_tokens_details`；SDK Chat使用genai映射的cache-creation字段，固定DeepSeek/MiMo无缓存写指标时保持未报告。
 - 展示口径统一为`uncachedInput = input - cacheRead - cacheWrite`（下限0）、`billedInput = uncachedInput + cacheRead + cacheWrite`、命中率`= cacheRead / billedInput`。缺失cacheWrite按0参与计算但不显示缓存写；缺失cacheRead显示未报告，不当作零命中；缓存合计大于供应方输入时显示数据异常且不计算负值。
-- 每个被接受样本（含成功压缩候选）产生一次用量观测；失败或重试中的失败尝试不计入。压缩请求继承同一根ThreadId/`prompt_cache_key`，其已接受样本计入同一会话；失败压缩不产生用量观测。`/usage`只统计主线程会话，子Agent用量独立，不并入主会话总计。该观测不持久化、不重放、不进入模型可见History。
+- 每个被接受的普通模型样本产生一次用量观测；失败或重试中的失败尝试不计入。压缩请求本身不产生用量观测，压缩摘要作为后续上下文由后续普通样本计量；压缩请求仍继承同一根ThreadId/`prompt_cache_key`。`/usage`只统计主线程会话，子Agent用量独立，不并入主会话总计。该观测不持久化、不重放、不进入模型可见History。
 
 ## 独立验证
 

@@ -7091,7 +7091,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_usage_includes_compaction_and_excludes_child_sessions() {
+    async fn session_usage_excludes_compaction_and_child_sessions() {
         use codebase_agent::*;
 
         struct UsageModel(std::collections::VecDeque<Result<ModelSample, ModelError>>);
@@ -7127,12 +7127,13 @@ mod tests {
                 )),
             )),
         ]));
-        let compactor = ModelCompactor::new(UsageModel(std::collections::VecDeque::from([Ok(
-            ModelSample::new(
-                ModelResponse::final_text("summary"),
-                Some(TokenUsage::with_cached_and_write(50, Some(10), None, 5)),
-            ),
-        )])));
+        struct SummaryModel;
+        impl Model for SummaryModel {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                Ok(ModelResponse::final_text("summary"))
+            }
+        }
+        let compactor = ModelCompactor::new(SummaryModel);
         let repository_root =
             std::env::temp_dir().join(crate::new_runtime_id("tui-usage-repository"));
         let store_root = std::env::temp_dir().join(crate::new_runtime_id("tui-usage-store"));
@@ -7187,15 +7188,17 @@ mod tests {
             state.observe(RunObservation::Trace(record.clone()));
         }
 
-        // Two main samples plus one accepted compaction sample; the child's
-        // 1000-token sample stays outside the main-thread session.
-        assert_eq!(state.usage.requests, 3);
-        assert_eq!(state.usage.input_tokens, 350);
-        assert_eq!(state.usage.output_tokens, 30);
+        // Only the two main samples count. The compaction event itself is
+        // excluded, and the child's 1000-token sample stays outside the
+        // main-thread session.
+        assert_eq!(state.usage.requests, 2);
+        assert_eq!(state.usage.input_tokens, 300);
+        assert_eq!(state.usage.output_tokens, 25);
         assert_eq!(state.usage.cache_write_input_tokens, 10);
         let notice = state.locale.text(&state.usage_notice());
-        assert!(notice.contains("42.9%"), "{notice}");
+        assert!(notice.contains("46.7%"), "{notice}");
         assert!(!notice.contains("1000"), "{notice}");
+        assert!(!notice.contains("summary"), "{notice}");
         let _ = std::fs::remove_dir_all(&store_root);
         let _ = std::fs::remove_dir_all(&repository_root);
     }

@@ -1869,7 +1869,7 @@ async fn sample_compactor<C: Compactor>(
     timing: Option<ModelRequestTiming>,
     retry_policy: Option<ModelRetryPolicy>,
     mut on_event: impl FnMut(TraceEvent),
-) -> Result<crate::compaction::CompactionOutput, CompactionError> {
+) -> Result<String, CompactionError> {
     let Some(timing) = timing else {
         return diagnostics::compact(compactor, request, 1).await;
     };
@@ -2076,7 +2076,7 @@ mod tests {
         ModelRetryPolicy, RestoredContextState, RestoredConversationEntry, SessionIdentity,
         TokenContextPolicy, TraceEvent, TurnCancellation, TurnError, TurnFailureKind,
     };
-    use crate::compaction::{ModelCompactor, NoCompactor};
+    use crate::compaction::NoCompactor;
     use crate::history::{
         CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
     };
@@ -2730,102 +2730,6 @@ mod tests {
                 .iter()
                 .any(|record| matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
         );
-    }
-
-    #[tokio::test]
-    async fn accepted_compaction_emits_usage_once_for_the_compaction_sample() {
-        let main = UsageModel(VecDeque::from([
-            Ok(ModelSample::new(
-                ModelResponse::tool_calls([ToolCallIntent::new(
-                    ProviderCallId::new("compaction-call"),
-                    "echo",
-                    "{}",
-                )])
-                .unwrap(),
-                Some(TokenUsage::with_cached(100, Some(40), 5)),
-            )),
-            Ok(ModelSample::new(
-                ModelResponse::final_text("answer"),
-                Some(TokenUsage::with_cached(200, None, 20)),
-            )),
-        ]));
-        let compactor = ModelCompactor::new(UsageModel(VecDeque::from([Ok(ModelSample::new(
-            ModelResponse::final_text("summary"),
-            Some(TokenUsage::with_cached_and_write(50, Some(10), None, 5)),
-        ))])));
-        let mut agent = Agent::with_tool_executor(
-            main,
-            ScriptedTool::respond_with(ToolResult::success("tool output")),
-            AgentLimits::new(1, 1024 * 1024).unwrap(),
-            SessionIdentity::new("test-thread", "usage-compaction").unwrap(),
-        )
-        .with_auto_compactor(compactor, 1)
-        .unwrap()
-        .with_thread_store(failing_thread_store(100))
-        .unwrap();
-
-        assert_eq!(
-            agent.run_turn("question").await.unwrap().content(),
-            "answer"
-        );
-        let events = usage_events(&agent);
-        assert_eq!(events.len(), 3);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|event| **event == (50, Some(10), None, 5))
-                .count(),
-            1
-        );
-        let compaction_records: Vec<_> = agent
-            .trace_records()
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.event(),
-                    TraceEvent::ModelUsageMeasured {
-                        input_tokens: 50,
-                        ..
-                    }
-                )
-            })
-            .collect();
-        assert_eq!(compaction_records.len(), 1);
-        assert_eq!(compaction_records[0].step_id(), None);
-    }
-
-    #[tokio::test]
-    async fn failed_compaction_emits_no_usage_for_the_failed_sample() {
-        let main = UsageModel(VecDeque::from([Ok(ModelSample::new(
-            ModelResponse::tool_calls([ToolCallIntent::new(
-                ProviderCallId::new("compaction-failure-call"),
-                "echo",
-                "{}",
-            )])
-            .unwrap(),
-            Some(TokenUsage::with_cached(100, Some(40), 5)),
-        ))]));
-        let compactor = ModelCompactor::new(UsageModel(VecDeque::from([Err(ModelError::new(
-            crate::ModelErrorKind::Unavailable,
-            "offline",
-        ))])));
-        let mut agent = Agent::with_tool_executor(
-            main,
-            ScriptedTool::respond_with(ToolResult::success("tool output")),
-            AgentLimits::new(1, 1024 * 1024).unwrap(),
-            SessionIdentity::new("test-thread", "usage-compaction-failure").unwrap(),
-        )
-        .with_auto_compactor(compactor, 1)
-        .unwrap()
-        .with_thread_store(failing_thread_store(100))
-        .unwrap();
-
-        assert!(matches!(
-            agent.run_turn("question").await,
-            Err(TurnError::CompactionFailed { .. })
-        ));
-        // Only the accepted step sample remains; the failed compactor returned no usage.
-        assert_eq!(usage_events(&agent), vec![(100, Some(40), None, 5)]);
     }
 
     struct EstimatingModel;

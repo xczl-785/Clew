@@ -41,8 +41,7 @@ pub use agent::{
     TurnError, TurnFailureKind, TurnId, TurnInput, TurnInputError, TurnInputHandle,
 };
 pub use compaction::{
-    CODEX_COMPACTION_PROMPT, CompactionError, CompactionOutput, Compactor, ModelCompactor,
-    NoCompactor,
+    CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
 };
 pub use conversation_catalog::{
     ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,

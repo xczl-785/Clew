@@ -96,8 +96,7 @@ mod tests {
             ModelCompactor::new(ProductionModel::new(config(SdkProvider::OpenAI, url)))
                 .compact(&request())
                 .await
-                .unwrap()
-                .summary(),
+                .unwrap(),
             "compact summary"
         );
         let (_, compact) = worker.join().unwrap();
@@ -338,7 +337,7 @@ mod tests {
                     .compact(&request)
                     .await
                     .unwrap();
-            assert_eq!(summary.summary(), "summary");
+            assert_eq!(summary, "summary");
             let (_, body) = worker.join().unwrap();
             assert_eq!(body["thinking"]["type"], "enabled");
             assert_eq!(body["reasoning_effort"].as_str(), effort);
@@ -518,7 +517,7 @@ mod tests {
                 .compact(&request())
                 .await
                 .unwrap();
-            assert_eq!(summary.summary(), "compact summary");
+            assert_eq!(summary, "compact summary");
             let (_, compact_body) = worker.join().unwrap();
             assert!(
                 compact_body
