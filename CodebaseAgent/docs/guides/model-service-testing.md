@@ -48,10 +48,10 @@
 ## OpenAI普通API接入
 
 1. 在`/configure`搜索OpenAI，选择`OpenAI API SDK`，填普通OpenAI API key并保存。它使用API额度，不登录ChatGPT或使用订阅额度；密钥按已有系统凭据机制保护，旧key不回填。
-2. 保存后后台读取实际`/models`，再用`/models`选择本账号提供的文本函数工具模型。新profile默认Responses/Off；GPT-5.4、GPT-4.1及已核对快照有精确官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
+2. 保存后后台读取实际`/models`，再用`/models`选择本账号提供的文本函数工具模型。新profile默认Responses/ServiceDefault；精确模型可使用已核对官网资料，其余ID显示未确认。已知不适用成员保留在目录，未创建工作profile；F5可刷新，既有预算、默认和当前模型不变。
 3. 选择模型后要求读取fixture的`main.rs`并带行号回答，检查工具结果、对话持久化以及退出后恢复继续问答。已有会话可按跨模型历史投影规则续接；具体检查见本文“跨模型续接专项验收”，不得丢弃原历史或伪造原生状态。真实调用会使用API额度，由操作者之后自行选择模型与调用范围；该接入已有离线替身验证，真实 API 验证范围见[模型能力](../capabilities/model-services.md)。
 
-普通 OpenAI API 当前只开放 Responses/Off；GPT-5.4 显式关闭思考，精确 GPT-4.1 无思考模型不发送该参数，其他 ID 不保证接受 none。服务器拒绝或返回未支持状态时应明确失败，不切换协议或偷偷启用默认思考。初始输出 8192 是客户端预算。适配实现、官方依据与离线覆盖见[模型协议能力](../capabilities/model-protocols.md)，不以固定接入名称中的 SDK 推断官方 Rust SDK 支持。
+普通OpenAI API支持Responses原生思考；服务默认省略effort，显式档位按实际目录或已核对资料选择，关闭发送none。精确GPT-4.1无思考模型不发送该参数，未知ID不保证接受none。服务器拒绝或返回未支持状态时明确失败，不切换协议或静默改策略。初始输出 8192 是客户端预算。适配实现、官方依据与离线覆盖见[模型协议能力](../capabilities/model-protocols.md)，不以固定接入名称中的 SDK 推断官方 Rust SDK 支持。
 
 OpenAI 的无凭据离线验证与覆盖边界见[模型协议能力](../capabilities/model-protocols.md)；人工操作验证只记录本次实际执行的模型和路径。
 
@@ -177,3 +177,9 @@ SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整�
 此处是profile字段片段；列表应按该端点文档填写，不能把示例当作模型支持证明。允许的标准值为none/minimal/low/medium/high/xhigh/max；none对应关闭。接口档位优先于用户配置；没有两类资料时，手动选项标注未经验证。不支持none、include或原生回放时应明确报错，不自动删除思考或切换协议。
 
 验收覆盖服务默认请求不带effort、显式档位、关闭、工具结果续接与压缩；Native密文以output_item.done为准，多轮与重启恢复沿现有原生状态路径，同端点/认证/精确模型才复用。显式从Responses切换Chat时清除专有档位并重置Off，不改变其他模型策略。
+
+### 最小缓存修复的真实对照
+
+固定同一Thread、端点、模型、思考档位及工具集，连续完成多个工具Step，期间不压缩、不编辑Skill目录。新版本首次请求改变了旧尾部目录布局，允许一次冷写入；比较后续请求的cached_tokens、cache_write_tokens、input_tokens和响应耗时，避免把首次写入混同于稳定阶段。API控制台与主线程/usage的统计范围分别记录；不以主线程累计值推断每次Step，不把子Agent和压缩请求混入同口径。
+
+先验证固定前缀最小修复；真实目录变更导致的冷启动、完整world state、目录持久快照/变化追加及AdditionalTools继续延期。若相邻输入已稳定仍低命中，再按官方缓存诊断检查设置和服务端原因，不叠加未验证的TTL/断点/请求头改动。源码或离线前缀对比不能代替真实缓存验收。

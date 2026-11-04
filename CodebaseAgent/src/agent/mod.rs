@@ -1466,7 +1466,7 @@ where
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
         let mut history = self.history.entries().to_vec();
-        self.append_skill_catalog(&mut history)
+        self.project_skill_catalog(&mut history)
             .map_err(|error| self.fail_skills(turn_id, error))?;
         let request = self.model_request(history);
         let encoded_bytes = request.encoded_size_bytes();

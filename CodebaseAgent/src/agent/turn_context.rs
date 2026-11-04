@@ -173,7 +173,7 @@ where
                 .iter()
                 .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
         );
-        self.append_skill_catalog(&mut replacement)
+        self.project_skill_catalog(&mut replacement)
             .map_err(|error| self.fail_skills(turn_id, error))?;
         let compacted_request = self.model_request(replacement);
         let compacted_bytes = compacted_request.encoded_size_bytes();

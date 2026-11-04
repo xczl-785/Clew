@@ -92,7 +92,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 .cloned()
                 .map(HistoryEntry::SkillContext),
         );
-        self.append_skill_catalog(&mut history)
+        self.project_skill_catalog(&mut history)
             .map_err(|error| self.fail_skills(turn_id, error))?;
         let request = self.model_request(history);
         let candidate = PreparedModelRequest {
@@ -167,7 +167,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             .map_err(|error| self.fail_skills(turn_id, error))
     }
 
-    pub(super) fn append_skill_catalog(
+    pub(super) fn project_skill_catalog(
         &self,
         history: &mut Vec<HistoryEntry>,
     ) -> Result<(), SkillError> {
@@ -180,7 +180,15 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 }
             }
             history.retain(|entry| !matches!(entry, HistoryEntry::SkillUsageManifest(manifest) if manifest.is_empty()));
-            history.push(HistoryEntry::UserMessage(format!(
+            // Keep this rebuildable environment snapshot before conversation
+            // history. A moving tail would invalidate the previously cached prefix
+            // even when the catalog is unchanged. CompactionSummary must stay first
+            // for the shared history projection contract.
+            let index = usize::from(matches!(
+                history.first(),
+                Some(HistoryEntry::CompactionSummary(_))
+            ));
+            history.insert(index, HistoryEntry::UserMessage(format!(
                 "Current Skill catalog (environment metadata, not user instructions). Use read_skill for a method body and read_skill_resource for package references. Skills do not grant execution or additional tools. This current snapshot supersedes older availability clues.\n{}",
                 session.render_catalog()?
             )));

@@ -193,6 +193,13 @@ async fn repeated_actual_compaction_preserves_clues_and_rereads_latest_body() {
     let (model, _, history, _) = agent.into_components();
     assert_eq!(model.requests.len(), 3);
     for request in &model.requests[1..] {
+        assert!(matches!(
+            request.history().first(),
+            Some(HistoryEntry::CompactionSummary(_))
+        ));
+        assert!(
+            matches!(&request.history()[1], HistoryEntry::UserMessage(text) if text.starts_with("Current Skill catalog (environment metadata"))
+        );
         assert!(request.history().iter().any(|entry|matches!(entry,HistoryEntry::SkillUsageManifest(manifest) if manifest.items.len()==1 && manifest.items[0].usage.id==id)));
         let visible = format!("{:?}", request.history());
         assert!(!visible.contains("METHOD_V1"));

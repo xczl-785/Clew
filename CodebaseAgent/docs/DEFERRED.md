@@ -150,7 +150,7 @@ S14、S18、S22-D、S23、S24-D、S25、S27 已按用户确认范围记录于 [S
 
 ## 缓存命中检测、显示与优化（已启动）
 
-本专题已按用户确认范围进入 [STATUS 的 Active](STATUS.md#缓存命中检测与-usage)；检测与 `/usage` 已技术实现，真实 Provider 验收待做。缓存优化与 S23 仍未启动，S23 的两个子项继续由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 维护。
+本专题已按用户确认范围进入 [STATUS 的 Active](STATUS.md#缓存命中检测与-usage)；检测与 `/usage` 已技术实现，真实 Provider 验收待做。2026-11-04用户启动最小缓存修复：仅固定Skill目录请求前缀，保持现有缓存key和完整工具投影；Skill监控、目录发送、持久基线/变化追加及增量world state统一归[Skills环境同步完整专题](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，用户后续将在该项完整完成全盘核对与改造；通用AdditionalTools仍归S23延期。实际服务端收益须安装后连续请求对照，不因源码完成而宣称命中问题已解决。
 
 ## GPT账号偶发Responses未知事件拒绝
 

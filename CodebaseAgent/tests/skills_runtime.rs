@@ -60,6 +60,90 @@ impl Drop for Fixture {
     }
 }
 
+fn is_catalog(entry: &HistoryEntry) -> bool {
+    matches!(entry, HistoryEntry::UserMessage(text) if text.starts_with("Current Skill catalog (environment metadata"))
+}
+
+#[tokio::test]
+async fn unchanged_catalog_keeps_request_prefix_across_tools_turns_and_reopen() {
+    let fixture = Fixture::new();
+    let id = fs::canonicalize(fixture.0.join("packages/review/SKILL.md")).unwrap();
+    let model = ScriptedModel::from_responses([
+        ModelResponse::tool_call(ToolCallIntent::new(
+            codebase_agent::ProviderCallId::new("read-prefix"),
+            "read_skill",
+            serde_json::json!({"id":id}).to_string(),
+        )),
+        ModelResponse::final_text("done"),
+        ModelResponse::final_text("continued"),
+    ]);
+    let repo = RepositoryBinding::new(fixture.0.join("repo")).unwrap();
+    let path = fixture.0.join("prefix.jsonl");
+    let store = JsonlThreadStore::create(&path, "skills-thread", &repo).unwrap();
+    let mut agent = fixture.agent(model).with_thread_store(store).unwrap();
+    agent.run_turn("review the repository").await.unwrap();
+    agent.run_turn("continue").await.unwrap();
+    let (model, _, history) = agent.into_parts();
+    let requests = model.received_requests();
+    assert_eq!(requests.len(), 3);
+    for request in requests {
+        assert!(is_catalog(&request.history()[0]));
+        assert_eq!(
+            request
+                .history()
+                .iter()
+                .filter(|entry| is_catalog(entry))
+                .count(),
+            1
+        );
+    }
+    for pair in requests.windows(2) {
+        assert!(pair[1].history().starts_with(pair[0].history()));
+    }
+    assert!(!history.entries().iter().any(is_catalog));
+    assert!(
+        !fs::read_to_string(&path)
+            .unwrap()
+            .contains("Current Skill catalog")
+    );
+    let mut restored = fixture
+        .agent(ScriptedModel::respond_with("recovered"))
+        .with_thread_store(JsonlThreadStore::open(&path).unwrap())
+        .unwrap();
+    restored.run_turn("after restart").await.unwrap();
+    let restored = restored.into_model();
+    assert!(
+        restored.received_requests()[0]
+            .history()
+            .starts_with(requests[2].history())
+    );
+}
+
+#[tokio::test]
+async fn changed_catalog_updates_the_environment_prefix_without_rewriting_durable_history() {
+    let fixture = Fixture::new();
+    let mut agent = fixture.agent(ScriptedModel::from_responses([
+        ModelResponse::final_text("first"),
+        ModelResponse::final_text("second"),
+    ]));
+    agent.run_turn("first turn").await.unwrap();
+    fs::write(
+        fixture.0.join("packages/review/SKILL.md"),
+        "---\nname: review\ndescription: Updated review description\n---\nMETHOD_V2\n",
+    )
+    .unwrap();
+    agent.run_turn("second turn").await.unwrap();
+    let (model, _, history) = agent.into_parts();
+    let requests = model.received_requests();
+    assert_ne!(requests[0].history()[0], requests[1].history()[0]);
+    assert!(is_catalog(&requests[1].history()[0]));
+    assert!(
+        matches!(&requests[1].history()[0], HistoryEntry::UserMessage(text) if text.contains("Updated review description"))
+    );
+    assert!(requests[1].history()[1..].starts_with(&requests[0].history()[1..]));
+    assert!(!history.entries().iter().any(is_catalog));
+}
+
 #[tokio::test]
 async fn explicit_skill_capacity_check_includes_tool_instructions() {
     struct CheckingModel(ScriptedModel);
