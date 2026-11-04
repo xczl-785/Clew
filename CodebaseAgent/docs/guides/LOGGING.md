@@ -26,3 +26,5 @@ INFO/WARN/ERROR 默认开启；DEBUG 不由错误自动触发，与 `--debug-com
 计数区分：`dropped` 是队列满/失败退避/退出预算不足；`contention_retries` 是正常短暂锁竞争；`contention_dropped` 是竞争超时丢弃；`write_failures` 是实际写入问题；`maintenance_failures` 是清理问题；`oversized` 是记录体积超限。`written` 不包括健康摘要自身。
 
 普通命令运行中不向终端刷日志；初始化失败会在启动前提示，运行期间问题在退出后摘要。队列排空最多 2 秒，后台结束最多等待 3 秒，超时会提示尾部及健康摘要可能不可用。主流程继续，诊断可能不完整。目录落入绑定仓库时拒绝写入；不会回退当前目录。详细规则见[日志契约](../contracts/LOGGING_CONTRACT.md)。
+
+若reason为`completed output changed finalized native item: <固定字段标识>`，表示已观察到的output_item.done与response.completed输出项不一致；例如encrypted_content或content.text只说明哪个字段不同，不含字段值。phase_presence表示字段存在性不同，other_fields表示非白名单差异。该诊断不会使不一致响应被接受。

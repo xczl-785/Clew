@@ -2,6 +2,29 @@
 use serde_json::Value;
 
 pub(super) fn code(value: &str) -> &'static str {
+    const FINALIZED_DIAGNOSTICS: &[&str] = &[
+        "completed output changed finalized native item: type",
+        "completed output changed finalized native item: id",
+        "completed output changed finalized native item: status",
+        "completed output changed finalized native item: role",
+        "completed output changed finalized native item: call_id",
+        "completed output changed finalized native item: name",
+        "completed output changed finalized native item: arguments",
+        "completed output changed finalized native item: namespace",
+        "completed output changed finalized native item: encrypted_content",
+        "completed output changed finalized native item: summary",
+        "completed output changed finalized native item: phase_presence",
+        "completed output changed finalized native item: phase_value",
+        "completed output changed finalized native item: content.type",
+        "completed output changed finalized native item: content.text",
+        "completed output changed finalized native item: content.annotations",
+        "completed output changed finalized native item: content.logprobs",
+        "completed output changed finalized native item: content",
+        "completed output changed finalized native item: other_fields",
+    ];
+    if let Some(&known) = FINALIZED_DIAGNOSTICS.iter().find(|&&known| known == value) {
+        return known;
+    }
     match value {
         "Responses call arguments must be an object" => {
             "Responses call arguments must be an object"
@@ -455,6 +478,14 @@ mod tests {
             "unmapped_protocol_diagnostic"
         );
         assert_eq!(code("secret response text"), "unmapped_protocol_diagnostic");
+        assert_eq!(
+            code("completed output changed finalized native item: encrypted_content"),
+            "completed output changed finalized native item: encrypted_content"
+        );
+        assert_eq!(
+            code("completed output changed finalized native item: private_field"),
+            "unmapped_protocol_diagnostic"
+        );
         assert_eq!(event_kind("response.metadata"), "response.metadata");
         assert_eq!(event_kind("response.new_event"), "unknown_event_type");
         for value in [

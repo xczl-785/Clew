@@ -97,6 +97,49 @@ fn native_errors_do_not_copy_provider_text_or_unknown_event_names() {
 }
 
 #[test]
+fn finalized_item_mismatch_identifies_only_known_fields_without_values() {
+    for (done, terminal, expected) in [
+        (
+            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"private-before"}),
+            json!({"type":"reasoning","id":"r","summary":[],"encrypted_content":"private-after"}),
+            "encrypted_content",
+        ),
+        (
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),
+            json!({"type":"message","id":"m","role":"assistant","phase":null,"content":[{"type":"output_text","text":"private-before"}]}),
+            "phase_presence",
+        ),
+        (
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-before"}]}),
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"private-after"}]}),
+            "content.text",
+        ),
+        (
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"same","logprobs":null}]}),
+            json!({"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"same"}]}),
+            "content.logprobs",
+        ),
+        (
+            item(),
+            {
+                let mut final_item = item();
+                final_item["private_field"] = json!("private-value");
+                final_item
+            },
+            "other_fields",
+        ),
+    ] {
+        let events = [
+            json!({"type":"response.output_item.done","output_index":0,"item":done}),
+            json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[terminal]}}),
+        ];
+        let diagnostic = format!("{:?}", run(&events).unwrap_err());
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+        assert!(!diagnostic.contains("private"), "{diagnostic}");
+    }
+}
+
+#[test]
 fn finalized_tool_cannot_be_reopened_by_a_late_added_event() {
     let data = events(0);
     assert!(run(&[data[3].clone(), data[1].clone(), data[4].clone()]).is_err());

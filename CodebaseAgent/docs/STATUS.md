@@ -6,12 +6,18 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Permanent Responses diagnostics and TUI performance installed; reproduction pending` |
-| Active | 用户最新明确要求直接替换安装；已安装5a44573源码对应debug构建（含正式日志与TUI性能修复），等待原场景复现以定位具体响应拒绝原因 |
-| Recommended action | 重新启动CBA复现；默认WARN可定位失败阶段/终态，需预算和结构时开启responses_diagnostics模块DEBUG；报错后正常退出再读取日志，不沿用旧版通用分类猜根因 |
+| State | `Native finalized-item mismatch located; field-level diagnostics pending reproduction` |
+| Active | 新日志定位到response.completed与此前output_item.done不一致；补固定字段级差异标识并直接构建替换，不猜测放宽原生状态校验 |
+| Recommended action | 已直接安装字段级差异诊断版；重启复现后查默认WARN中的固定字段标识，确定done/terminal真实差异再修正，不猜测放宽整个校验 |
 | Open decision | 当前无待确认安装项；真实模型根因待复现，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### Native完成项一致性失败（2026-11-04）
+
+新安装版运行39136已留下精确原因：stream_event / response.completed / sequence79，reason为completed output changed finalized native item；服务端status=completed、error和incomplete均缺失。本次约5.419秒后被本地Native done-vs-terminal整项JSON相等校验拒绝；不能据此断言是预算、服务端失败或具体字段错误。
+
+已补充只含固定字段标识的差异原因（如encrypted_content、phase_presence、content.text、content.logprobs及other_fields），未知字段名和所有值不进入诊断，整项不一致仍拒绝，不改变准入规则。测试先红后绿覆盖密文、可选phase、正文、logprobs和未知键泄漏；协议crate26项加doc-test1项通过，模型回归102项通过。用户已授权直接替换后续诊断版本；已完成编译替换且安装产物SHA-256一致，需再次复现确定实际字段，再决定正确修复，不能将本片诊断增强称为根因修复。
 
 ### 正式诊断版本安装与复现准备（2026-11-04）
 

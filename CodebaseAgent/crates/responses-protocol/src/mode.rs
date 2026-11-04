@@ -72,9 +72,10 @@ impl Mode {
     }
     pub(crate) fn check_done(self, done: &Value, final_item: &Value) -> Result<(), String> {
         match self {
-            Self::Native if done != final_item => {
-                Err("completed output changed finalized native item".into())
-            }
+            Self::Native if done != final_item => Err(format!(
+                "completed output changed finalized native item: {}",
+                finalized_item_difference(done, final_item)
+            )),
             Self::Native => Ok(()),
             Self::ResponsesOff => check_fields(
                 done,
@@ -91,6 +92,56 @@ impl Mode {
             ),
         }
     }
+}
+
+// Diagnostics only: rejection stays strict and no provider value or unknown key
+// can become part of the returned error.
+fn finalized_item_difference(done: &Value, final_item: &Value) -> &'static str {
+    for (field, label) in [
+        ("type", "type"),
+        ("id", "id"),
+        ("status", "status"),
+        ("role", "role"),
+        ("call_id", "call_id"),
+        ("name", "name"),
+        ("arguments", "arguments"),
+        ("namespace", "namespace"),
+        ("encrypted_content", "encrypted_content"),
+        ("summary", "summary"),
+    ] {
+        if done.get(field) != final_item.get(field) {
+            return label;
+        }
+    }
+    if done.get("phase") != final_item.get("phase") {
+        return if done.get("phase").is_none() || final_item.get("phase").is_none() {
+            "phase_presence"
+        } else {
+            "phase_value"
+        };
+    }
+    if done.get("content") != final_item.get("content") {
+        if let (Some(before), Some(after)) =
+            (done["content"].as_array(), final_item["content"].as_array())
+        {
+            if before.len() == after.len() {
+                for (before, after) in before.iter().zip(after) {
+                    for (field, label) in [
+                        ("type", "content.type"),
+                        ("text", "content.text"),
+                        ("annotations", "content.annotations"),
+                        ("logprobs", "content.logprobs"),
+                    ] {
+                        if before.get(field) != after.get(field) {
+                            return label;
+                        }
+                    }
+                }
+            }
+        }
+        return "content";
+    }
+    "other_fields"
 }
 fn check_fields(source: &Value, target: &Value, keys: &[&str]) -> Result<(), String> {
     for key in keys {
