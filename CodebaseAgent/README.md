@@ -204,4 +204,4 @@ codebase-agent --repo D:\path\to\repository --profile strata
 
 ## 边界与进一步阅读
 
-Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。这些仓库工具保持只读、根目录限制与有界分页；Windows 的 `run_command` 则按宿主权限在 MXC 中执行，不能把旧仓库工具边界套用到命令入口。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；直接子方协作、结果回流和显式恢复已提供，操作与边界见 [Subagent 指南](docs/guides/subagent-testing.md)；专用协作界面等延期内容见 [STATUS](docs/STATUS.md)。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/contracts/BEHAVIOR_CONTRACT.md)。
+Agent 通过 `list_files` 查看单层目录，通过 `find_files` 递归发现路径，通过 `search_text` 和 `read_file` 收集内容证据。这些仓库工具保持只读、根目录限制与有界分页；Windows 的 `run_command` 则按宿主权限在 MXC 中执行，不能把旧仓库工具边界套用到命令入口。持久恢复、自动压缩及工具并行的可用入口见 [Capability Index](docs/capabilities/README.md)；直接子方协作、结果回流和显式恢复已提供，操作与边界见 [Subagent 指南](docs/guides/subagent-testing.md)；专用协作界面等延期内容见 [DEFERRED](docs/DEFERRED.md)。完整范围见 [Mission](docs/MISSION.md)，稳定语义见 [Behavior Contract](docs/contracts/BEHAVIOR_CONTRACT.md)。

@@ -10,7 +10,7 @@
 
 来源为关联Codex的[0008任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)。任务是将读取理解能力扩展到局部修改代码、运行检查和解释结果；主线顺序为009验收后进入008，编号不表示执行顺序。
 
-用户已选择复用现成apply_patch，并纳入单Call多文件及Turn累计差异；行为与渐进范围见[008计划](coding-integration-plan.md)，当前是否进入实施只看[STATUS](STATUS.md)。消费现有权限、run_command、Call/Output、取消及恢复；不从零重写补丁引擎。四项差距的剩余部分在008结束后主动复议，具体范围由STATUS的Deferred拥有。审批继续后置，不作为隐含前置。
+用户已选择复用现成apply_patch，并纳入单Call多文件及Turn累计差异；行为与渐进范围见[008计划](coding-integration-plan.md)，当前是否进入实施只看[STATUS](STATUS.md)。消费现有权限、run_command、Call/Output、取消及恢复；不从零重写补丁引擎。四项差距的剩余部分在008结束后主动复议，具体范围由[DEFERRED](DEFERRED.md)拥有。审批继续后置，不作为隐含前置。
 
 ## 已结束的 Skills 实践（0007）
 
@@ -54,7 +54,7 @@ L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging
 
 缺少需求依据的工具自动重试不构成关闭前置；E 复用已有继续与恢复测试，发现实际缺口才补充。测试证据满足且既有控制语义经过学习者复核后，封存结果并更新 STATUS，不因切片编号添加功能。
 
-0004、0005 的完成证据由 STATUS 的 Closed 与对应归档提供，不从旧推进顺序重新激活。独立权限实验与本工程当前 0009 接入分开管理；本工程接入按上方章节推进。
+0004、0005 的完成证据由 [CLOSED](archive/closed/README.md) 与对应归档提供，不从旧推进顺序重新激活。独立权限实验与本工程当前 0009 接入分开管理；本工程接入按上方章节推进。
 
 ## 实践 0006 的组织
 
@@ -80,7 +80,7 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 ## 实践区工程改进
 
-工程改进需独立记录来源与启动依据，不自动视为学习区分发任务。手动压缩、恢复诊断等可追溯至上游 0003 的可选方向；精确 tokenizer、系统化摘要质量评估不属于其必做范围。架构治理来源见本地 [架构健康审核](archive/2026-09-22-architecture-health-review.md)。实际候选与启动条件仅由 STATUS 的 Deferred 管理。
+工程改进需独立记录来源与启动依据，不自动视为学习区分发任务。手动压缩、恢复诊断等可追溯至上游 0003 的可选方向；精确 tokenizer、系统化摘要质量评估不属于其必做范围。架构治理来源见本地 [架构健康审核](archive/2026-09-22-architecture-health-review.md)。实际候选与启动条件仅由 [DEFERRED](DEFERRED.md) 管理。
 
 ## 保留的设计原则
 

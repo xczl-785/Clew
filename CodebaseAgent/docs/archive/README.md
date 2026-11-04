@@ -2,6 +2,8 @@
 
 本目录仅保存有明确截止点的历史事实与验证快照（traceback-only），不能据此选择当前动作、判断门禁或替代稳定契约。当前工作只看 [STATUS](../STATUS.md)，已实现能力看 [Capability Index](../capabilities/README.md)。
 
+已关闭事项的收口摘要与证据入口见 [closed/](closed/README.md)；下表保存各阶段原始记录，二者都不用于判断当前状态。
+
 | 材料 | 生命周期与用途 |
 | --- | --- |
 | [2026-11-03 主目录启动诊断](2026-11-03-home-startup-diagnostic.md) | HOME包含应用数据触发保护的复现、三语指引、项目启动与安装版PTY验证；目录边界保持 |

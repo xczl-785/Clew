@@ -9,7 +9,8 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | 文档 | 唯一职责 | 何时读取 | 何时更新 |
 | --- | --- | --- | --- |
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
-| [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和开放决定；按 Active / Deferred / Closed 管理主题 | 每次开始工作时 | 工作流状态、主题生命周期或开放决定变化后 |
+| [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
+| [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
 | [TURN_CONTROL_CONTRACT.md](contracts/TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
@@ -32,7 +33,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [009 收口与历史材料](archive/2026-11-02-permission-practice-closure.md) | 已结束实践的完整链路回顾、验收证据及原提案/计划入口 | 追溯009范围和008可复用基础时 | 仅纠正历史事实；现行权限行为归权限契约 |
 | [CODEX_RELATIONSHIP.md](CODEX_RELATIONSHIP.md) | 与 Codex 的独立性和对照方式 | 只在涉及 Codex 时 | 两个工程的关系变化时 |
 | [capabilities/README.md](capabilities/README.md) | 当前已实现能力、入口、证据和变更影响面的路由索引 | 判断工程现在能做什么或修改影响面时 | 已验证能力增加、删除或行为改变时 |
-| [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照 | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |
+| [archive/README.md](archive/README.md) | 有截止点的历史事实与验证快照；已关闭事项摘要见 [CLOSED](archive/closed/README.md) | 追溯实现、验证或治理来源时 | 新记录单独归档；不得替代当前门禁 |
 | [model-service-testing.md](guides/model-service-testing.md) | 当前接入操作、人工验收步骤与记录方式 | 配置、切换或验证模型时 | 用户操作实际改变时；结束样本归archive |
 | [conversation-testing.md](guides/conversation-testing.md) | 会话目录、搜索、改名、切换和删除的人工检查路径 | 验证会话管理操作时 | 会话操作或检查入口变化时 |
 | [subagent-testing.md](guides/subagent-testing.md) | 日常委派、消息、等待和会话收口试用 | 体验已开放的协作闭环时 | 协作操作或验证边界变化时 |
@@ -42,7 +43,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 `src/prompts/compact.md` 是运行时压缩请求使用的提示词资产，属于实现输入，不是 Agent 工作指令或阶段计划；修改时按持久与压缩契约验证。源码和测试旁的 Markdown 按其运行时或测试用途读取，不自动提升为项目规则。
 
-能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 路由到各行为领域的唯一契约，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作和未确认决定。
+能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 路由到各行为领域的唯一契约，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作，`DEFERRED.md` 拥有延期主题及重新启动条件。
 
 ## 文档分类与阅读路径
 

@@ -22,6 +22,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 | 决定模块责任、类型归属或依赖方向 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) |
 | 安排里程碑或判断实现顺序 | [docs/PRACTICE_PLAN.md](docs/PRACTICE_PLAN.md) 的相关里程碑 |
 | 判断当前已经具备什么能力、入口和回归影响面 | [docs/capabilities/README.md](docs/capabilities/README.md)，再按索引读取单份能力文档 |
+| 评估延期主题或判断能否重开 | [docs/DEFERRED.md](docs/DEFERRED.md)，再按其中引用读取对应主题文档 |
 | 追溯阶段结果、旧计划或验收来源 | [docs/archive/README.md](docs/archive/README.md)，再按索引读取记录；不得用归档判断当前状态 |
 | 设计或检查测试代码库 | [tests/fixtures/repositories/README.md](tests/fixtures/repositories/README.md) |
 | 与 Codex 对照或判断两个工程的关系 | [docs/CODEX_RELATIONSHIP.md](docs/CODEX_RELATIONSHIP.md) |
@@ -32,7 +33,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 
 - 仓库读取工具保持只读边界；受限命令可在宿主有效权限允许的范围内读写，遵守[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不得裸跑或自动扩权。
 - 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 路由的主题契约为准，不能用实现便利弱化。
-- 当前允许做什么、哪些决定尚未确认、何时可以进入代码里程碑，只以 `STATUS.md` 为准。
+- 当前允许做什么、何时可以进入代码里程碑，只以 `STATUS.md` 为准；延期主题的重开条件见 `DEFERRED.md`。
 - 只推进已确认范围，不批量生成无当前需求的实现骨架，不引入另一套高层 Agent 编排框架替代本工程控制面。
 - 沿用现有模型接入、TUI 和执行架构；CI、发布、Docker、插件或服务端结构按明确需求安排，不为“看起来完整”提前建设。
 - 不提交 API key、token、`.env` 或机器相关的绝对路径配置。
@@ -49,7 +50,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 
 - 稳定目标写入 `MISSION.md`，可测试语义按主题写入 `BEHAVIOR_CONTRACT.md` 路由的唯一契约文件，模块责任写入 `ARCHITECTURE.md`，实施顺序写入 `PRACTICE_PLAN.md`。
 - 当前已实现、可从入口验证的能力及其影响面写入 `docs/capabilities/`；能力文档不取代行为契约、架构或当前状态。
-- 当前阶段、当前动作、门禁和开放决定只写入 `STATUS.md`。
+- 当前阶段、当前动作和门禁只写入 `STATUS.md`；延期主题及重新启动条件写入 `docs/DEFERRED.md`。
 - 不在 `AGENTS.md`、README 和稳定文档中复制当前状态；使用链接指向唯一事实来源。
 - 只有出现多个需要长期追踪的已接受决定时才建立 ADR 目录。
 

@@ -4,7 +4,7 @@
 
 本文承接[0008 任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)，保存已确认范围、复用取舍和阶段验收组织。用户已确认采用现成apply_patch接口和实现，并纳入单次多文件、Turn累计差异。当前动作与验收状态只看[STATUS](STATUS.md)；稳定行为由[编辑契约](contracts/EDITING_CONTRACT.md)拥有，实际入口及回归位置见[编辑能力](capabilities/coding-edits.md)。
 
-本计划的M1–M4覆盖008的完整实施范围，不预设第二轮。[能力对照](coding-codex-comparison.md)已按最新选择更新。此前四项差距的剩余内容归STATUS的[008后复议](STATUS.md#008结束后的四项差距复议deferred)，008结束后必须拉回讨论，不自动进入实现。
+本计划的M1–M4覆盖008的完整实施范围，不预设第二轮。[能力对照](coding-codex-comparison.md)已按最新选择更新。此前四项差距的剩余内容归[DEFERRED](DEFERRED.md)，008结束后必须拉回讨论，不自动进入实现。
 
 ## 目标和已有基础
 

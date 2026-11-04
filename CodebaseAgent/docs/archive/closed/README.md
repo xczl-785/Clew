@@ -1,0 +1,25 @@
+# Closed
+
+已关闭事项的收口摘要与证据入口，traceback-only。当前状态只看 [STATUS](../../STATUS.md)，延期主题见 [DEFERRED](../../DEFERRED.md)。不得据此重新开启工作。
+
+每项按关闭日期命名；下表用于定位。
+
+| 日期 | 事项 | 类型 |
+| --- | --- | --- |
+| 2026-11-03 | [文件／目录路径引用](2026-11-03-file-directory-references.md) | 详细收口 |
+| 2026-11-03 | [PowerShell 对象输出修复](2026-11-03-powershell-object-output.md) | 详细收口 |
+| 2026-11-03 | [多Agent编码与集成（008后续第4项）](2026-11-03-multi-agent-coding.md) | 详细收口 |
+| 2026-11-02 | [编码能力（0008）](2026-11-02-coding-capability.md) | 详细收口 |
+| 2026-11-02 | [权限与受限执行（0009）](2026-11-02-permissions-restricted-execution.md) | 详细收口 |
+| 2026-10-27 | [TUI 收口](2026-10-27-tui-closeout.md) | 详细收口 |
+| 2026-10-27 | [Skills 与公共消息体验](2026-10-27-skills-and-shared-messages.md) | 专题摘要 |
+| 2026-10-23 | [国际化](2026-10-23-internationalization.md) | 专题摘要 |
+| 2026-10-23 | [空态两行引导清理](2026-10-23-empty-state-copy-cleanup.md) | 专题摘要 |
+| 2026-10-22 | [超大历史性能基准与自动标题技术交付](2026-10-22-performance-benchmark-and-titles.md) | 专题摘要 |
+| 2026-10-22 | [Subagent M1–M4与试用修复](2026-10-22-subagents.md) | 专题摘要 |
+| 2026-10-22 | [开发构建安装与启动目录](2026-10-22-development-install-and-startup.md) | 专题摘要 |
+| 2026-10-22 | [2026-10-22 登录隔离、持久故障与CLI清理](2026-10-22-login-persistence-and-cli-cleanup.md) | 专题摘要 |
+| 2026-10-21 | [M0.5 Queue/Steer 与过程展示](2026-10-21-queue-steer.md) | 专题摘要 |
+| 2026-10-16 | [模型续接、SIWC兼容及会话体验](2026-10-16-model-continuation-and-conversation.md) | 专题摘要 |
+| 2026-10-10 | [模型接入及资料增强](2026-10-10-model-access-and-catalog.md) | 专题摘要 |
+| 2026-09-29 | [0003–0005及架构治理](2026-09-29-0003-0005-and-architecture-governance.md) | 专题摘要 |

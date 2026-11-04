@@ -4,7 +4,7 @@
 
 后续第2项整体审阅已由用户明确延期，第4项多Agent编码集成已完成技术、真实体验与理解复核并收口，见[体验记录](archive/2026-11-03-multi-agent-coding-experience.md)。自建撤销及“接受=已查看”已取消。表中stage/revert属于App产品对照，不是终端TUI已有的逐文件操作入口，也不构成本项目待补承诺；未来Git接入再考虑基于Git的工作区撤销。TUI协作能力支持委派与汇总，不等同自动解决写入冲突或保证组合正确。
 
-核对日期：2026-11-02。本文帮助学习者确认008与Codex的差距。用户已选择现成apply_patch、单Call多文件和Turn累计差异，下面已按这一选择更新；具体方案见[008计划](coding-integration-plan.md)，实施门禁与四项Deferred只看[STATUS](STATUS.md)。“做完后”指完成相应实现与验收，不能当作当前已具备。
+核对日期：2026-11-02。本文帮助学习者确认008与Codex的差距。用户已选择现成apply_patch、单Call多文件和Turn累计差异，下面已按这一选择更新；具体方案见[008计划](coding-integration-plan.md)，实施门禁只看[STATUS](STATUS.md)，四项延期条件看[DEFERRED](DEFERRED.md)。“做完后”指完成相应实现与验收，不能当作当前已具备。
 
 源码基线为本机 Codex `59cd242d5ea7464c8450b9f50a802ffdba0a7407`；相关源码无本地差异。CLI/core 的编辑和进程语义按此版本静态核对；App 的审阅和 worktree 产品能力按当日官方文档说明，不假设全部客户端都具备。未编译或运行上游测试，不评价模型修复正确率或宣称能力百分比。
 
