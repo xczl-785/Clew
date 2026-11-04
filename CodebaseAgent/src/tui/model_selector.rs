@@ -557,19 +557,14 @@ impl Selector {
                     };
                     let capability = self.view.capabilities.get(&row.id);
                     if row.reasoning_available {
-                        let native_reasoning = row.uses_chatgpt_plan
-                            || (row.protocol == "responses"
-                                && self
-                                    .view
-                                    .document
-                                    .as_ref()
-                                    .and_then(|document| {
-                                        document.models.services.get(&row.service_id)
-                                    })
-                                    .is_some_and(|service| {
-                                        service.backend
-                                            == crate::app_config::ServiceBackend::OpenaiSdk
-                                    }));
+                        let native_reasoning = row.uses_chatgpt_plan || row.protocol == "responses";
+                        let custom_responses = row.protocol == "responses"
+                            && self
+                                .view
+                                .document
+                                .as_ref()
+                                .and_then(|document| document.models.services.get(&row.service_id))
+                                .is_some_and(|service| service.backend.is_custom());
                         let mut options = if native_reasoning {
                             vec![ReasoningPolicy::ServiceDefault]
                         } else {
@@ -607,6 +602,23 @@ impl Selector {
                         {
                             // Unknown capability is not evidence that the existing policy is unsupported.
                             options.push(choice.reasoning.clone());
+                        }
+                        if custom_responses
+                            && capability.is_none_or(|capability| capability.levels.is_empty())
+                        {
+                            // Explicit manual choices are not advertised model capabilities.
+                            for level in crate::app_config::RESPONSES_REASONING_LEVELS {
+                                let policy = if *level == "none" {
+                                    ReasoningPolicy::Off
+                                } else {
+                                    ReasoningPolicy::Enabled {
+                                        effort: Some((*level).to_owned()),
+                                    }
+                                };
+                                if !options.contains(&policy) {
+                                    options.push(policy);
+                                }
+                            }
                         }
                         let selected = options
                             .iter()
@@ -1211,6 +1223,56 @@ mod tests {
                 effort: Some("medium".into())
             }
         );
+    }
+
+    #[test]
+    fn custom_responses_selector_offers_unverified_standard_choices_only_when_levels_unknown() {
+        for levels in [Vec::<String>::new(), vec!["medium".into(), "high".into()]] {
+            let mut view = view();
+            let row = &mut view.rows[0];
+            row.protocol = "responses".into();
+            row.uses_chatgpt_plan = false;
+            row.reasoning_available = true;
+            row.working_reasoning = ReasoningPolicy::ServiceDefault;
+            let id = row.id.clone();
+            let service_id = row.service_id.clone();
+            view.document
+                .as_mut()
+                .unwrap()
+                .models
+                .services
+                .get_mut(&service_id)
+                .unwrap()
+                .backend = crate::app_config::ServiceBackend::Custom;
+            view.capabilities.insert(
+                id.clone(),
+                crate::model_capabilities::CapabilityView {
+                    available: true,
+                    levels: levels.clone(),
+                    default_level: None,
+                    source: "test".into(),
+                    note: None,
+                },
+            );
+            let mut selector = Selector::new(view);
+            selector.selected_id = Some(id);
+            selector.key(key(KeyCode::Enter));
+            let Page::Thinking { options, .. } = &selector.page else {
+                panic!("thinking selection")
+            };
+            assert!(options.contains(&ReasoningPolicy::ServiceDefault));
+            assert_eq!(options.contains(&ReasoningPolicy::Off), levels.is_empty());
+            assert!(options.contains(&ReasoningPolicy::Enabled {
+                effort: Some("medium".into())
+            }));
+            assert_eq!(
+                options.contains(&ReasoningPolicy::Enabled {
+                    effort: Some("xhigh".into())
+                }),
+                levels.is_empty()
+            );
+            assert!(!options.contains(&ReasoningPolicy::Enabled { effort: None }));
+        }
     }
 
     #[test]

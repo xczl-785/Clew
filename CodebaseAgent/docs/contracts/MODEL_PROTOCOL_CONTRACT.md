@@ -29,7 +29,7 @@
 面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。
 
 - profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
-- Chat SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。映射为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板或token预算，未知服务不猜能力。OpenAI API按上文Responses原生路径运行；应用Custom Responses配置仍只允许关闭。SIWC另按下文原生状态边界运行。
+- Chat SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。映射为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板或token预算，未知服务不猜能力。OpenAI API按上文Responses原生路径运行；Custom Responses支持关闭、服务默认及标准effort开启；服务默认不发送effort，也不保证开启思考。关闭采用ResponsesOff，其他策略复用Native状态准入、回放及密文权威规则。SIWC另按下文原生状态边界运行。
 - 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
 - 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
 - 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
@@ -59,11 +59,11 @@
 - EOF、failed、incomplete、重复调用ID、畸形参数或矛盾增量明确失败，不提交部分批次。
 - ResponsesOff模式支持关闭思考的assistant/output_text和function_call，发送reasoning.effort=none；refusal、reasoning项、签名及加密状态明确拒绝，不能在当前History中无损保存的状态不隐式丢弃。不请求summary/include等可选能力。
 
-协议选择不自动探测或回退；普通API的Native思考状态遵循上文OpenAI接入及下文有序状态准入。
+协议选择不自动探测或回退；普通API与Custom Responses的Native思考状态遵循上文接入及下文有序状态准入。
 
 ## Responses有序状态基础
 
-显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses-Off与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
+显式`accept_responses_reply`拥有严格原生响应准入，由SIWC生产适配器复用；`replay_responses_history`通过统一目标投影组装请求。普通Chat、自定义Responses与OpenAI API SDK的接收能力仍按上述范围运行，但可读取已有Responses记录并发送可移植表示；不得将发送侧兼容误当作放宽原生响应接受。
 
 - 仅接受completed回复及受支持的reasoning、assistant message和function_call项；保留顺序、item ID、phase、密文和允许的namespace，未知字段/类型及坏参数明确拒绝。S0a仅接受缺省/null/`functions`工具namespace，其他名称空间不能落到本地同名工具；扩展映射需独立实现。
 - 调用批次与回复状态整体校验；嵌套状态不能遮蔽内层原生状态。没有工具调用时，带phase的commentary不成为最终回答；有效final_answer或无phase普通最终消息才可交付，null phase等同未标注但原值保留，空最终正文拒绝。output_text可保留空logprobs数组，非空概率数据仍拒绝，不隐式丢字段。

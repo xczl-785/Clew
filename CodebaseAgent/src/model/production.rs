@@ -273,101 +273,110 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn openai_reasoning_round_trip_preserves_encrypted_state_and_cache_affinity() {
-        let first = json!({"id":"resp-native-1","status":"completed","output":[
+    async fn api_and_custom_responses_round_trip_preserves_encrypted_state_and_cache_affinity() {
+        for custom in [false, true] {
+            let first = json!({"id":"resp-native-1","status":"completed","output":[
             {"type":"reasoning","id":"rs-1","summary":[],"encrypted_content":"terminal-opaque-state"},
             {"type":"function_call","id":"fc-1","call_id":"native-call","name":"read_file","arguments":"{}","status":"completed"}
         ],"usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":50,"cache_write_tokens":10}}});
-        let second = json!({"id":"resp-native-2","status":"completed","output":[
-            {"type":"message","id":"msg-2","role":"assistant","content":[{"type":"output_text","text":"done","annotations":[]}]}
-        ]});
-        let summary = json!({"id":"resp-native-3","status":"completed","output":[
-            {"type":"reasoning","id":"rs-3","summary":[],"encrypted_content":"compact-state"},
-            {"type":"message","id":"msg-3","role":"assistant","content":[{"type":"output_text","text":"summary","annotations":[]}]}
-        ]});
-        let (url, worker) = mock_sse_sequence(vec![
-            reasoning_done_events(first, "opaque-state"),
-            reply_events(second),
-            reasoning_done_events(summary, "compact-stream-state"),
-        ]);
-        let transport = ConfiguredModelConfig::new(
-            "gpt-6.1-sol",
-            url,
-            ModelAuth::Bearer("fake-api-key".into()),
-            Duration::from_secs(2),
-            Duration::from_secs(2),
-            1024,
-            json!({}),
-        )
-        .unwrap()
-        .with_protocol(super::super::ModelProtocol::Responses)
-        .with_reasoning(super::super::ReasoningOptions {
-            dialect: None,
-            policy: super::super::ReasoningPolicy::Enabled {
-                effort: Some("high".into()),
-            },
-        })
-        .unwrap();
-        let scope = transport.responses_scope();
-        assert!(!format!("{scope:?}").contains("fake-api-key"));
-        let mut rotated = transport.clone();
-        rotated.auth = ModelAuth::Bearer("another-fake-key".into());
-        assert_ne!(scope, rotated.responses_scope());
-        let frozen = ProductionModelConfig::Sdk(
-            SdkModelConfig::new(SdkProvider::OpenAI, transport).unwrap(),
-        );
-        let mut model = ProductionModel::new(frozen.clone());
-        let request = ModelRequest::new(
-            "system".into(),
-            vec![HistoryEntry::UserMessage("inspect".into())],
-            Vec::new(),
-        )
-        .with_cache_root_thread_id(Some("root-thread".into()));
-        let sample = model.sample_with_usage(request.clone()).await.unwrap();
-        assert_eq!(sample.usage.unwrap().cached_input_tokens(), Some(50));
-        let (reply, state) = sample.into_parts().0.into_assistant_parts();
-        assert!(matches!(reply, ModelResponse::ToolCalls(_)));
-        let history = vec![
-            HistoryEntry::UserMessage("inspect".into()),
-            HistoryEntry::FunctionCallBatch(
-                FunctionCallBatch::new(vec![FunctionCall::new(
-                    CallId::new(1),
-                    ProviderCallId::new("native-call"),
-                    "read_file",
-                    "{}",
-                )])
-                .with_state(state),
-            ),
-            HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(CallId::new(1), "source")),
-        ];
-        model
-            .sample(
-                ModelRequest::new("system".into(), history, Vec::new())
-                    .with_cache_root_thread_id(Some("root-thread".into())),
+            let second = json!({"id":"resp-native-2","status":"completed","output":[
+                {"type":"message","id":"msg-2","role":"assistant","content":[{"type":"output_text","text":"done","annotations":[]}]}
+            ]});
+            let summary = json!({"id":"resp-native-3","status":"completed","output":[
+                {"type":"reasoning","id":"rs-3","summary":[],"encrypted_content":"compact-state"},
+                {"type":"message","id":"msg-3","role":"assistant","content":[{"type":"output_text","text":"summary","annotations":[]}]}
+            ]});
+            let (url, worker) = mock_sse_sequence(vec![
+                reasoning_done_events(first, "opaque-state"),
+                reply_events(second),
+                reasoning_done_events(summary, "compact-stream-state"),
+            ]);
+            let transport = ConfiguredModelConfig::new(
+                "gpt-6.1-sol",
+                url,
+                ModelAuth::Bearer("fake-api-key".into()),
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+                1024,
+                json!({}),
             )
-            .await
+            .unwrap()
+            .with_protocol(super::super::ModelProtocol::Responses)
+            .with_reasoning(super::super::ReasoningOptions {
+                dialect: None,
+                policy: super::super::ReasoningPolicy::Enabled {
+                    effort: Some("high".into()),
+                },
+            })
             .unwrap();
-        assert_eq!(
-            ModelCompactor::new(ProductionModel::new(frozen))
-                .compact(&request)
+            let scope = transport.responses_scope();
+            assert!(!format!("{scope:?}").contains("fake-api-key"));
+            let mut rotated = transport.clone();
+            rotated.auth = ModelAuth::Bearer("another-fake-key".into());
+            assert_ne!(scope, rotated.responses_scope());
+            let frozen = if custom {
+                ProductionModelConfig::Custom(transport)
+            } else {
+                ProductionModelConfig::Sdk(
+                    SdkModelConfig::new(SdkProvider::OpenAI, transport).unwrap(),
+                )
+            };
+            let mut model = ProductionModel::new(frozen.clone());
+            let request = ModelRequest::new(
+                "system".into(),
+                vec![HistoryEntry::UserMessage("inspect".into())],
+                Vec::new(),
+            )
+            .with_cache_root_thread_id(Some("root-thread".into()));
+            let sample = model.sample_with_usage(request.clone()).await.unwrap();
+            assert_eq!(sample.usage.unwrap().cached_input_tokens(), Some(50));
+            let (reply, state) = sample.into_parts().0.into_assistant_parts();
+            assert!(matches!(reply, ModelResponse::ToolCalls(_)));
+            let history = vec![
+                HistoryEntry::UserMessage("inspect".into()),
+                HistoryEntry::FunctionCallBatch(
+                    FunctionCallBatch::new(vec![FunctionCall::new(
+                        CallId::new(1),
+                        ProviderCallId::new("native-call"),
+                        "read_file",
+                        "{}",
+                    )])
+                    .with_state(state),
+                ),
+                HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(
+                    CallId::new(1),
+                    "source",
+                )),
+            ];
+            model
+                .sample(
+                    ModelRequest::new("system".into(), history, Vec::new())
+                        .with_cache_root_thread_id(Some("root-thread".into())),
+                )
                 .await
-                .unwrap(),
-            "summary"
-        );
-        let requests = worker.join().unwrap();
-        for (_, body) in &requests {
-            assert_eq!(body["reasoning"]["effort"], "high");
-            assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
-            assert_eq!(body["prompt_cache_key"], "root-thread");
-            assert_eq!(body["store"], false);
+                .unwrap();
+            assert_eq!(
+                ModelCompactor::new(ProductionModel::new(frozen))
+                    .compact(&request)
+                    .await
+                    .unwrap(),
+                "summary"
+            );
+            let requests = worker.join().unwrap();
+            for (_, body) in &requests {
+                assert_eq!(body["reasoning"]["effort"], "high");
+                assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+                assert_eq!(body["prompt_cache_key"], "root-thread");
+                assert_eq!(body["store"], false);
+            }
+            assert!(
+                requests[1].1["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["encrypted_content"] == "opaque-state")
+            );
         }
-        assert!(
-            requests[1].1["input"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["encrypted_content"] == "opaque-state")
-        );
     }
 
     #[tokio::test]

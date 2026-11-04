@@ -6,7 +6,7 @@
 
 `crates/responses-protocol`拥有唯一Responses流状态及两种固定模式：`ResponsesOff`保留完整终态权威、可省略增量item ID及既有指定字段一致性检查；`Native`保留严格原生身份、done项与终态比较（reasoning密文以output_item.done为准，其他字段严格相等）及空终态按真实连续done项收尾。公开面为`Session`、`Mode`、`Error`和完整响应校验函数`validate_complete_response`。模式在创建Session时固定，无独立开关组合、回调注册或应用依赖。两种模式共用项记录、参数/正文增量核对、终态和EOF处理；库只返回原始JSON，不派生领域回答/工具批次，不拥有网络、认证、重试、History或执行。Pi转换基线只保留在独立移植实验，生产无兼容特性、请求转换器、JS JSON、快照、参数修复或费用计算。
 
-生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`选择ResponsesOff模式，保留原请求及正文/工具结果映射。OpenAI固定接入按冻结策略选择ResponsesOff或Native模式；Native复用responses_state及History原生状态准入；固定接入的HTTP请求和错误分类由sdk_stream拥有。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
+生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`按思考策略选择ResponsesOff或Native模式，与API共用请求、原生History及密文来源规则。OpenAI固定接入按冻结策略选择ResponsesOff或Native模式；Native复用responses_state及History原生状态准入；固定接入的HTTP请求和错误分类由sdk_stream拥有。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
 
 `responses_state`与`history::ResponsesReplyState`继续拥有原生字段、namespace/phase、调用批次、最终回答和持久回放作用域准入。这不是第二套流状态：协议库证明流事实一致，领域层证明这些事实可作为本地History和工具意图；领域校验也服务于离线恢复，不能因网络已校验就移除。SIWC请求仍由应用从合法History组装，普通API的服务默认/开启使用Native并按API认证摘要、端点及模型隔离回放作用域；应用Custom配置仍保留Off范围。
 

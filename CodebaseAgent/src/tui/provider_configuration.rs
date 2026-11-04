@@ -1020,7 +1020,12 @@ impl Form {
                 service: String::new(),
                 model: String::new(),
                 protocol: "chat_completions".to_owned(),
-                reasoning: codebase_agent::ReasoningPolicy::Off,
+                reasoning: if self.protocol == 1 {
+                    codebase_agent::ReasoningPolicy::ServiceDefault
+                } else {
+                    codebase_agent::ReasoningPolicy::Off
+                },
+                responses_reasoning_levels: Vec::new(),
                 context_window_tokens: context,
                 max_output_tokens: output,
                 output_reserve_tokens: output,
@@ -1037,6 +1042,15 @@ impl Form {
                 "responses"
             }
             .to_owned();
+            if self
+                .profile
+                .as_ref()
+                .is_some_and(|old| old.protocol == "responses")
+                && self.protocol == 0
+            {
+                profile.responses_reasoning_levels.clear();
+                profile.reasoning = codebase_agent::ReasoningPolicy::Off;
+            }
             if profile.context_window_tokens != context || profile.max_output_tokens != output {
                 // Preserve explicit advanced values while they remain valid. Only
                 // adjust dependent budgets that the new basic capacities invalidate.
@@ -1268,6 +1282,36 @@ mod tests {
         form.fields[3] = "model-a".to_owned().into();
         form
     }
+    #[test]
+    fn new_custom_responses_defaults_to_service_default() {
+        let mut form = custom();
+        form.protocol = 1;
+        let edit = form.edit().unwrap();
+        let (_, profile) = edit.model.unwrap();
+        assert_eq!(
+            profile.reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
+        assert!(profile.responses_reasoning_levels.is_empty());
+        let mut saved = profile;
+        saved.responses_reasoning_levels = vec!["medium".into()];
+        form.profile = Some(saved);
+        form.protocol = 0;
+        assert_eq!(
+            form.edit().unwrap().model.unwrap().1.reasoning,
+            codebase_agent::ReasoningPolicy::Off
+        );
+        assert!(
+            form.edit()
+                .unwrap()
+                .model
+                .unwrap()
+                .1
+                .responses_reasoning_levels
+                .is_empty()
+        );
+    }
+
     #[test]
     fn protocol_labels_use_openai_names_in_every_locale() {
         let mut config = Configuration::new(view());

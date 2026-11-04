@@ -56,3 +56,6 @@ management-memory-oversized = 模型记忆缓存过大，未采用
 management-memory-read = 模型记忆缓存读取失败，配置仍可使用
 management-memory-invalid = 模型记忆缓存损坏或版本不受支持，已忽略；模型配置仍可使用
 management-memory-init = 无法初始化模型记忆缓存；模型配置仍可使用
+
+management-thinking-responses-declared = 此Responses模型的用户配置档位
+management-thinking-responses-unverified = 档位未知；手动标准档位（含关闭）未经验证，服务默认不保证开启思考。

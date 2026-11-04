@@ -5,7 +5,7 @@
 - **id**: `model-protocols`
 - **name**: 模型协议、完整响应与状态续接
 - **summary**: 将模型 HTTP/SSE 流归约为完整响应，保留工具身份、usage、过程消息和受支持的续接状态。
-- **scope**: Chat、ResponsesOff、OpenAI API Native 与 SIWC Native 的协议准入、回放及预览；服务配置、凭据、目录和工作选择归 [model-services](model-services.md)。
+- **scope**: Chat、ResponsesOff、Custom/OpenAI API Native 与 SIWC Native 的协议准入、回放及预览；服务配置、凭据、目录和工作选择归 [model-services](model-services.md)。
 - **entry_points**: `ProductionModel::sample_with_usage`、`ConfiguredModel`、公共 Responses `Session`、`accept_responses_reply`、`replay_responses_history`
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`tui-conversation`、`model-services`
 - **check_on_change**: 请求/批次 MS-002；Chat 思考 MS-007；ResponsesOff/过程 MS-014；原生状态 MS-015/018；Chat 可空字段 MS-017。
@@ -28,7 +28,7 @@ SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采�
 
 ### MS-007: 明确声明的Chat思考与状态续接
 
-DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。SDK/custom 与旧普通历史可按目标请求投影续接；来源方言不同或缺少旧思考字段不构成整段拒绝，源历史因果或投影错误仍明确失败。普通 API/Custom 的 Responses 开启思考仍拒绝；SIWC Native 另见 MS-018。思考选项由有效配置、同作用域SDK目录的effort元数据或标明来源的官方回退派生，旧高级能力刷新任务移除。
+DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务默认、开启及low/high/max；MiMo API/Token Plan SDK和MiMo兼容自定义Chat仅启停。完整助手响应携带明文思考状态，与工具批次原子提交并恢复；缺少续接必需字段时在执行工具前失败。SDK/custom 与旧普通历史可按目标请求投影续接；来源方言不同或缺少旧思考字段不构成整段拒绝，源历史因果或投影错误仍明确失败。普通API与Custom Responses均支持Native思考，按显式策略保存和回放原生状态；SIWC Native另见MS-018。思考选项由有效配置、同作用域SDK目录的effort元数据或标明来源的官方回退派生，旧高级能力刷新任务移除。
 
 **Evidence**: `src/model/reasoning.rs::tests` — 策略优先级、目标历史投影、容量包含状态及SSE完整批次；`src/model/production.rs::tests` — SDK明文捕获与缺失字段拒绝；`src/model_runtime.rs::tests::reasoning_history_switches_between_sdk_custom_and_plain_history_without_rewriting_threads`；`src/model_capabilities.rs::tests` — 精确模型元数据及测试专用wire探测；`src/model_catalog.rs::tests` — 目录元数据、认证和期限；`src/model_management.rs::tests::sdk_catalog_effort_drives_selector_and_rejects_obsolete_remembered_levels` — 目录优先级、旧偏好档位与凭据轮换；`src/tui/model_selector.rs::tests` — 实际思考选择与确认应用。全套及云端结果另见STATUS与人工测试记录。
 

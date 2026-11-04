@@ -6,12 +6,20 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Native reasoning ciphertext authority fixed and installed; real-provider verification pending` |
-| Active | 运行30224已确认encrypted_content差异；按官方与外部实现使用output_item.done密文，保留其余字段严格校验 |
-| Recommended action | 用户重启CBA继续测试原多轮对话，若再失败按正式诊断定位下一具体原因 |
+| State | `Custom Responses reasoning enabled in source; no build/install requested` |
+| Active | 用户反馈已安装密文修复版暂未再报错；本轮开放Custom Responses原生思考与档位，不编译、不安装，完成后推送 |
+| Recommended action | Custom Responses源码改动完成并推送；保持当前安装版供用户继续积累缓存数据，待允许编译后运行定向回归 |
 | Open decision | 当前无待确认安装项；实际服务效果待用户复测，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### Custom Responses原生思考与档位（2026-11-04）
+
+用户接受外部调研建议并授权实现、推送，明确不编译，仍在测试已安装1a5d1fe对应程序。用户反馈本次暂未再报错，缓存命中率低，等待数据量增大后再观察；本轮不调整缓存、不持久化usage。
+
+应用按协议校验Custom Responses思考策略，不再套用Chat方言/声明限制；底层复用既有ConfiguredModel Native请求、原生History与密文权威规则。档位优先接口实际资料，其次模型profile可选responses_reasoning_levels声明；未知时提供带三语说明的手动标准档位及关闭，不把它们当作已确认能力。新表单默认ServiceDefault，旧profile不迁移。显式切换到Chat时清除Responses专有档位并重置Off。没有新增任意字段模板、重试或协议回退。
+
+已补配置校验、能力来源优先级、未知/已知选择项、新建默认和API/Custom多轮/压缩/缓存亲和回归用例。本轮按用户要求不执行会触发编译的Cargo测试/check/build，不安装；格式与差异检查通过；利用已有资源校验器（不编译）完成7项本地化资源/占位符校验，源码及声明静态复核完成。不能称运行回归通过。下一次允许编译时执行这些定向用例。
 
 ### Native思考密文权威来源修复（2026-11-04）
 

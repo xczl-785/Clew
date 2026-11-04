@@ -56,3 +56,6 @@ management-memory-oversized = 模型記憶快取過大，未採用
 management-memory-read = 模型記憶快取讀取失敗，設定仍可使用
 management-memory-invalid = 模型記憶快取損壞或版本不受支援，已忽略；模型設定仍可使用
 management-memory-init = 無法初始化模型記憶快取；模型設定仍可使用
+
+management-thinking-responses-declared = 此Responses模型的使用者設定檔位
+management-thinking-responses-unverified = 檔位未知；手動標準檔位（含關閉）未經驗證，服務預設不保證開啟思考。

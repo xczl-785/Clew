@@ -298,5 +298,15 @@
     "args": {},
     "context": "Nonfatal model memory failure; configuration remains usable",
     "max_columns": null
+  },
+  "management-thinking-responses-declared": {
+    "args": {},
+    "context": "Custom Responses reasoning capability source and manual-choice limits",
+    "max_columns": null
+  },
+  "management-thinking-responses-unverified": {
+    "args": {},
+    "context": "Custom Responses reasoning capability source and manual-choice limits",
+    "max_columns": null
   }
 }

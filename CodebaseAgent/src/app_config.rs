@@ -184,6 +184,9 @@ pub(crate) struct ProfileSettings {
     pub protocol: String,
     #[serde(default)]
     pub reasoning: codebase_agent::ReasoningPolicy,
+    /// User-declared standard efforts for this custom Responses model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub responses_reasoning_levels: Vec<String>,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
     pub output_reserve_tokens: u64,
@@ -197,6 +200,9 @@ pub(crate) struct ProfileSettings {
     #[serde(default = "read_timeout")]
     pub request_deadline_seconds: u64,
 }
+pub(crate) const RESPONSES_REASONING_LEVELS: &[&str] =
+    &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 fn chat_protocol() -> String {
     "chat_completions".to_owned()
 }
@@ -628,9 +634,27 @@ impl AppConfig {
                         .map(|declaration| declaration.dialect)
                 });
             let options = codebase_agent::ReasoningOptions {
-                dialect,
+                dialect: if profile.protocol == "responses" {
+                    None
+                } else {
+                    dialect
+                },
                 policy: profile.reasoning.clone(),
             };
+            if !profile.responses_reasoning_levels.is_empty() {
+                let mut seen = std::collections::HashSet::new();
+                if !service.backend.is_custom()
+                    || profile.protocol != "responses"
+                    || profile.responses_reasoning_levels.iter().any(|level| {
+                        !RESPONSES_REASONING_LEVELS.contains(&level.as_str()) || !seen.insert(level)
+                    })
+                {
+                    return Err(Text::from(messages::config_profile_error(
+                        "responses_reasoning_levels requires distinct standard efforts on a custom Responses model",
+                        name,
+                    )));
+                }
+            }
             if service.backend == ServiceBackend::ChatgptSiwc {
                 if profile.protocol != "responses"
                     || profile.reasoning.effort().is_some_and(|e| {
@@ -641,7 +665,7 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
-            } else if service.backend == ServiceBackend::OpenaiSdk {
+            } else if profile.protocol == "responses" {
                 options
                     .validate_responses()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
@@ -650,15 +674,9 @@ impl AppConfig {
                     .validate()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             }
-            if service.backend != ServiceBackend::ChatgptSiwc
-                && service.backend != ServiceBackend::OpenaiSdk
-                && profile.protocol == "responses"
-                && profile.reasoning.may_reason()
-            {
-                return Err(Text::from(messages::config_responses_reasoning(name)));
-            }
             if let Some(effort) = profile.reasoning.effort()
                 && service.backend.is_custom()
+                && profile.protocol == "chat_completions"
                 && !service.reasoning.as_ref().is_some_and(|declaration| {
                     declaration
                         .supported_levels
@@ -1099,6 +1117,37 @@ mod tests {
             .unwrap();
         assert!(local.validate_auth().is_ok());
         assert_eq!(local.model, "qwen3.8-flash-next-iq2_xs");
+    }
+
+    #[test]
+    fn custom_responses_accepts_native_policy_and_model_specific_levels() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        for policy in [
+            json!({"mode":"service_default"}),
+            json!({"mode":"enabled","effort":"medium"}),
+            json!({"mode":"off"}),
+        ] {
+            document["models"]["profiles"]["strata-responses"]["reasoning"] = policy;
+            document["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
+                json!(["none", "medium", "high"]);
+            let config = AppConfig::parse(&document.to_string()).unwrap();
+            let model = config.resolve_model(Some("strata-responses")).unwrap();
+            assert_eq!(model.reasoning_options().dialect, None);
+            assert!(matches!(
+                model.model_config().unwrap(),
+                codebase_agent::ProductionModelConfig::Custom(_)
+            ));
+        }
+        for levels in [json!(["low", "low"]), json!(["unsupported"])] {
+            document["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
+                levels;
+            assert!(AppConfig::parse(&document.to_string()).is_err());
+        }
+        document["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
+            json!([]);
+        document["models"]["profiles"]["strata"]["responses_reasoning_levels"] = json!(["high"]);
+        assert!(AppConfig::parse(&document.to_string()).is_err());
     }
 
     #[test]

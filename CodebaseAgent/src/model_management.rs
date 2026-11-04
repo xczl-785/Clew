@@ -696,11 +696,12 @@ impl ModelManagement {
                 let unavailable = service_error.clone();
                 let metadata = crate::model_metadata::project(service, &profile.model, actual);
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
-                let capability = Self::capability_for(service, &profile.model, actual);
+                let capability = Self::capability_for(service, profile, actual);
                 let reasoning_available = (capability.available
                     || (service.backend == crate::app_config::ServiceBackend::OpenaiSdk
                         && metadata.thinking.state == crate::model_metadata::Support::Unknown))
                     && (profile.protocol == "chat_completions"
+                        || (profile.protocol == "responses" && service.backend.is_custom())
                         || matches!(
                             service.backend,
                             crate::app_config::ServiceBackend::ChatgptSiwc
@@ -1517,16 +1518,17 @@ impl ModelManagement {
         let profile = &document.models.profiles[id];
         Self::capability_for(
             &document.models.services[&profile.service],
-            &profile.model,
+            profile,
             self.catalog_model(id, credentials),
         )
     }
     fn capability_for(
         service: &ServiceSettings,
-        model: &str,
+        profile: &ProfileSettings,
         actual: Option<&crate::model_catalog::CatalogModel>,
     ) -> CapabilityView {
         use crate::model_metadata::Support;
+        let model = &profile.model;
         let metadata = crate::model_metadata::project(service, model, actual);
         let mut view = CapabilityView {
             available: metadata.thinking.state == Support::Supported,
@@ -1558,7 +1560,25 @@ impl ModelManagement {
         {
             view.default_level = None;
         }
-        if service.backend == crate::app_config::ServiceBackend::Custom {
+        if service.backend == crate::app_config::ServiceBackend::Custom
+            && profile.protocol == "responses"
+        {
+            // The Responses wire contract is explicit; a Chat dialect is irrelevant.
+            view.available = metadata.thinking.state != Support::Unsupported;
+            if actual
+                .and_then(|model| model.effort.as_ref())
+                .is_none_or(|effort| effort.levels.is_empty())
+                && !profile.responses_reasoning_levels.is_empty()
+            {
+                view.levels = profile.responses_reasoning_levels.clone();
+                view.default_level = None;
+                view.source = messages::management_thinking_responses_declared().into();
+                view.available = true;
+            }
+            if view.levels.is_empty() && view.available {
+                view.note = Some(messages::management_thinking_responses_unverified().into());
+            }
+        } else if service.backend == crate::app_config::ServiceBackend::Custom {
             let declaration = service.reasoning.as_ref();
             if let Some(declaration) = declaration {
                 view.available = true;
@@ -2035,6 +2055,7 @@ impl ModelManagement {
                 } else {
                     codebase_agent::ReasoningPolicy::Off
                 },
+                responses_reasoning_levels: Vec::new(),
                 context_window_tokens: budget.context,
                 max_output_tokens: budget.output,
                 output_reserve_tokens: budget.output,
@@ -4232,6 +4253,32 @@ mod tests {
         restored.save_document(&document).unwrap();
         assert!(restored.selection(None).unwrap().is_none());
     }
+    #[test]
+    fn custom_responses_capability_prefers_catalog_then_model_declaration_and_keeps_unknown() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let manager = fixture.management();
+        let document = manager.accepted.as_ref().unwrap();
+        let service = &document.models.services["strata"];
+        let mut profile = document.models.profiles["strata-responses"].clone();
+        let unknown = ModelManagement::capability_for(service, &profile, None);
+        assert!(unknown.available);
+        assert!(unknown.levels.is_empty());
+        assert!(unknown.note.is_some());
+        profile.responses_reasoning_levels = vec!["medium".into(), "high".into()];
+        let declared = ModelManagement::capability_for(service, &profile, None);
+        assert_eq!(declared.levels, ["medium", "high"]);
+        assert!(declared.default_level.is_none());
+        let actual = crate::model_catalog::parse(&serde_json::json!({"data":[{
+            "id":profile.model, "effort":{"supported_levels":["low","xhigh"],"default_level":"low"}
+        }]}))
+        .unwrap();
+        let catalog = ModelManagement::capability_for(service, &profile, Some(&actual[0]));
+        assert_eq!(catalog.levels, ["low", "xhigh"]);
+        assert_eq!(catalog.default_level.as_deref(), Some("low"));
+        let chat = &document.models.profiles["strata"];
+        assert!(!ModelManagement::capability_for(service, chat, None).available);
+    }
+
     #[test]
     fn memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));

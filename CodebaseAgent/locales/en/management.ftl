@@ -56,3 +56,6 @@ management-memory-oversized = Model memory cache is too large and was ignored
 management-memory-read = Cannot read model memory cache; configuration remains usable
 management-memory-invalid = Model memory cache is damaged or unsupported and was ignored; model settings remain usable
 management-memory-init = Cannot initialize model memory cache; model settings remain usable
+
+management-thinking-responses-declared = User-configured efforts for this Responses model
+management-thinking-responses-unverified = Efforts are unknown. Manual standard choices, including off, are unverified; service default does not force reasoning on.

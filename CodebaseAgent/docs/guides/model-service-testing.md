@@ -164,3 +164,16 @@ $manualConfig = (Resolve-Path tmp/manual-model-test/config.json).Path
 SIWC正文流检查：先在新建纯GPT会话验证首次及后续回复完整交付，再复测跨模型续接；附加元数据不能作为成功终态，仍需收到有效完成事件。已结束的故障与验收记录见[收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。
 
 会话列表的搜索、改名与删除验收另见[会话操作检查](conversation-testing.md)，无需在每次模型接入验收时重复执行。
+
+### 自定义 Responses 思考与档位
+
+新建Custom模型并选择OpenAI Responses，默认使用服务默认；旧profile不迁移。服务默认省略effort，并不保证服务开启思考。接口的`effort.supported_levels`/`default_level`作为实际资料；没有有效档位时可在对应模型profile中配置：
+
+```json
+"reasoning": { "mode": "service_default" },
+"responses_reasoning_levels": ["none", "low", "medium", "high"]
+```
+
+此处是profile字段片段；列表应按该端点文档填写，不能把示例当作模型支持证明。允许的标准值为none/minimal/low/medium/high/xhigh/max；none对应关闭。接口档位优先于用户配置；没有两类资料时，手动选项标注未经验证。不支持none、include或原生回放时应明确报错，不自动删除思考或切换协议。
+
+验收覆盖服务默认请求不带effort、显式档位、关闭、工具结果续接与压缩；Native密文以output_item.done为准，多轮与重启恢复沿现有原生状态路径，同端点/认证/精确模型才复用。显式从Responses切换Chat时清除专有档位并重置Off，不改变其他模型策略。
