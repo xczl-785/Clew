@@ -34,15 +34,14 @@ impl Stream {
                         .and_then(|response| response.get("error"))
                         .filter(|error| error.is_object())
                 });
-            if let Some(error) = service_error {
-                super::diagnostics::service_failure(&event, error, self.sequence);
-            }
             if let Some(error) = structured {
+                super::diagnostics::service_failure(&event, self.sequence);
                 return Err(error);
             }
             if matches!(event["type"].as_str(), Some("error" | "response.failed"))
                 && service_error.is_some()
             {
+                super::diagnostics::service_failure(&event, self.sequence);
                 return Err(ModelError::new(
                     ModelErrorKind::Unavailable,
                     "SIWC model service returned an unclassified error",

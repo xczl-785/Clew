@@ -80,6 +80,9 @@ pub(super) async fn send(
     auth: &ModelAuth,
     body: &Value,
 ) -> Result<reqwest::Response, ModelError> {
+    if body.get("input").is_some() {
+        super::responses_diagnostics::request(body);
+    }
     let mut request = client
         .post(endpoint)
         .header("Accept", "text/event-stream")

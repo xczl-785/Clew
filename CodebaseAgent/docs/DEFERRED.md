@@ -164,11 +164,11 @@ S14、S18、S22-D、S23、S24-D、S25、S27 已按用户确认范围记录于 [S
 
 历史排除依据：`4b8195e`修复MiMo Chat Completions的role:null增量，通路不同；`a0f71f4`修复SIWC对response.metadata的接纳，当时纯GPT新会话也可触发；两者仍在当前实现中。`8f63990`拥有跨模型历史投影。优先区分Responses流解析与最终接纳失败，再检查第二轮新增原生回复的历史回放，不将本次直接认定为旧role问题或subagent故障。
 
-保留的临时诊断：`src/model/siwc/diagnostics.rs`及siwc/stream接线使用既有tracing日志体系，默认INFO每次实际GPT账号请求记录`temporary_siwc_request_shape`（各类历史条目数量）；指定失败记录WARN `temporary_siwc_protocol_failure`，stage区分request_projection、sse_decode、stream_event、final_admission、stream_finish，reason仅接受静态白名单，sequence为流事件序号。kind保留最长96字节、仅小写字母/数字/下划线及点分隔的事件类型名，非法或超长名称归类；result只记录固定字段的存在性与JSON类型，不记录未知键及字段值。未知原因记unmapped_protocol_diagnostic，不记录正文、参数、思考或凭据，不逐token/chunk落盘。沿用现有轮转、保留和容量约束，不改变协议或重试行为。
+2026-11-04诊断已正式化：旧`src/model/siwc/diagnostics.rs`迁为公共`src/model/responses_diagnostics.rs`，普通API/Custom/SIWC共用；WARN按失败阶段记录白名单原因/事件/终态，DEBUG按需记录请求计数及失败结构/用量，具体长期约束归[日志契约](contracts/LOGGING_CONTRACT.md)，操作归[日志使用](guides/LOGGING.md)。不再要求事故结束删除诊断；本项只维护尚未确定的真实服务端根因。
 
 后续复现已缩小范围：17:22:29父方Turn 2 / Step 2收到第3个流事件时返回unsupported Responses event；spawn成功，子方此前已完成。旧诊断将事件类型归为unknown_event，未留下具体名称，因此补充上述受限事件名及结构摘要。15项SIWC定向测试通过并已编译安装，等待再次复现；不能据此断言与首次失败同因。
 
-现场接手：先记录复现时间、模型切换顺序、是否为同一父会话及第几条消息；立即读取本机日志目录（Windows默认`%LOCALAPPDATA%/CodebaseAgent/logs`）并按Thread/Session/Turn/attempt关联上述两类诊断及原有错误事件，必要时只读核对Thread历史。默认INFO即可，无须打开DEBUG；若日志过滤或安装版本不同，先确认是否启用这些诊断。不要覆盖现场历史或回显敏感原文；活跃文件读取受锁限制时使用只读方式或待用户正常退出后读取，不强杀程序。日志保留有上限，应及时收集。依据明确分支再制定最小复现；问题定位后删除临时诊断或整理为正式稳定错误类别，本专题目前不算修复完成。
+现场接手：先记录复现时间、模型切换顺序、是否为同一父会话及第几条消息；立即读取本机日志目录（Windows默认`%LOCALAPPDATA%/CodebaseAgent/logs`）并按Thread/Session/Turn/attempt关联正式Responses诊断及原有错误事件，必要时只读核对Thread历史。默认INFO可定位失败分支，需结构/预算细节时按日志指南开启公共Responses模块DEBUG；若日志过滤或安装版本不同，先确认是否启用这些诊断。不要覆盖现场历史或回显敏感原文；活跃文件读取受锁限制时使用只读方式或待用户正常退出后读取，不强杀程序。日志保留有上限，应及时收集。依据明确分支再制定最小复现；问题定位后修正具体错误源头；正式公共诊断继续保留，本专题目前不算修复完成。
 
 以下是带启动条件的候选，不是已承诺实施队列；满足条件后再确定范围，每次只启动用户安排的主题。
 

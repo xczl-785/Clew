@@ -405,6 +405,9 @@ fn allowed(name: &str) -> bool {
             | "capacity"
             | "threshold"
             | "checkpoint_sequence"
+            | "max_output_tokens"
+            | "output_tokens"
+            | "reasoning_tokens"
     )
 }
 

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use super::chat::{ProviderTurn, map_provider_turn};
 use super::chat_wire::{SseDecoder, transport_error};
+use super::responses_diagnostics as diagnostics;
 use super::{
     ModelAuth, ModelError, ModelErrorKind, ModelErrorReason, ModelRequest, ModelSample, TokenUsage,
 };
@@ -91,6 +92,7 @@ pub(super) async fn sample(
     body: Value,
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
+    diagnostics::request(&body);
     let mut request = client
         .post(endpoint)
         .json(&body)
@@ -137,20 +139,44 @@ pub(super) async fn read_stream_with_scope(
         responses_protocol::Mode::ResponsesOff
     });
     let mut publisher = super::ContentPublisher::new(observer);
+    let mut sequence = 0;
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        for data in decoder.push(&chunk)? {
-            let response = turn.push(&data).map_err(protocol_error)?;
+        for data in decoder.push(&chunk).inspect_err(|error| {
+            diagnostics::failure("sse_decode", &error.diagnostic, None, sequence)
+        })? {
+            sequence += 1;
+            let response = turn
+                .push(&data)
+                .map_err(protocol_error)
+                .inspect_err(|error| {
+                    diagnostics::failure("stream_event", &error.diagnostic, Some(&data), sequence)
+                })?;
             publisher.responses(turn.content_preview());
             publisher.process(turn.process_preview());
             if let Some(response) = response {
                 let sample = if let Some(scope) = &scope {
                     let usage = response_usage(&response);
                     ModelSample::new(
-                        super::accept_responses_reply(scope.clone(), response.clone())?,
+                        super::accept_responses_reply(scope.clone(), response.clone())
+                            .inspect_err(|error| {
+                                diagnostics::failure(
+                                    "final_admission",
+                                    &error.diagnostic,
+                                    Some(&data),
+                                    sequence,
+                                )
+                            })?,
                         usage,
                     )
                 } else {
-                    project_response(&response)?
+                    project_response(&response).inspect_err(|error| {
+                        diagnostics::failure(
+                            "final_admission",
+                            &error.diagnostic,
+                            Some(&data),
+                            sequence,
+                        )
+                    })?
                 };
                 publisher.process_completed(
                     response["output"].as_array().expect("validated output"),
@@ -160,7 +186,9 @@ pub(super) async fn read_stream_with_scope(
             }
         }
     }
-    turn.finish().map_err(protocol_error)?;
+    turn.finish().map_err(protocol_error).inspect_err(|error| {
+        diagnostics::failure("stream_finish", &error.diagnostic, None, sequence)
+    })?;
     Err(invalid("Responses stream returned no accepted reply"))
 }
 

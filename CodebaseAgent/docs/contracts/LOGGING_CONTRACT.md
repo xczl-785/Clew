@@ -20,6 +20,12 @@ ERROR 表示最终操作失败/关键能力不可用；WARN 表示异常、降�
 
 不记录逐 token/chunk、逐文件内容或 TUI 空轮询。请求/工具每次尝试记开始和结束及耗时，长等待阈值一次通知。重复后台异常需要按原因及任务聚合，候选窗口 30 秒，不合并独立操作终态。墙钟给时间戳，单调时钟给耗时。
 
+## Responses失败诊断
+
+普通API与SIWC共享正式Responses诊断，保持适配器现有的协议接受、错误分类及重试决定。默认WARN记录固定失败阶段、拒绝原因、白名单事件类型和终态摘要；服务failed/incomplete/error使用responses_service_failure，其他协议/历史准入失败使用responses_protocol_failure。stream_event携带本次流内单调事件序号，request_projection、sse_decode、final_admission和stream_finish亦可定位；关联身份沿既有请求attempt跨度继承。
+
+DEBUG按需记录每次实际请求的输入类型计数和数值max_output_tokens，以及失败时固定字段存在性/JSON类型、输出/思考token数；未报告的数值保持缺失，关闭DEBUG不扫描请求以生成摘要。不记录正常流逐token/chunk。reason/status/incomplete/error code/type及事件名均来自固定白名单，任意服务字段值、消息正文、思考、密文、凭据和未知键名不得透传。该诊断长期保留，不跟随单次事故删除。
+
 ## 字段与安全
 
 每行 UTF-8 JSON：timestamp_ms、run_id、level、target、fields。fields 采用 `logging::allowed` 的固定允许列表：事件名、生命周期/操作 ID、阶段、原因/结果分类、数值统计。嵌套操作由投影层自动补 `parent_operation_id`，避免新操作覆盖父操作后失去关联。字符串最多 256 字节；整条最多 16 KiB。所有级别均排除正文、提示、思考、工具参数/结果、凭据、授权 URL、完整路径和任意对象 Debug/Display。不得把未经审查的字符串放进允许字段；允许字段名不是内容脱敏器。

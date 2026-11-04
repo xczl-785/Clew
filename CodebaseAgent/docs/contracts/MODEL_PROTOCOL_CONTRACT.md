@@ -22,7 +22,7 @@
 
 模型用量中的缓存读与缓存写分别建模：`cached_input_tokens`表示供应方报告的缓存命中，`cache_write_input_tokens`表示写入缓存部分的prompt token。两者均为可选：缺失表示供应方未报告，`Some(0)`表示明确报告为零，二者不得合并。Responses与SIWC读取完成响应`usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始Chat读取`usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`。SDK Chat读取genai映射的`prompt_tokens_details.cache_creation_tokens`（Anthropic语义的缓存写）；固定DeepSeek/MiMo没有该指标时保持未报告，genai把零值细节归一化为`None`的限制同样适用。字段缺失、`null`或类型不符均按未报告处理，不改变请求接受、重试或History语义。
 
-计量展示使用统一口径：`uncachedInput = provider input - cacheRead - cacheWrite`（下限0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率`= cacheRead / billedInput`。会话行只聚合普通已接受样本，主线程与子Agent用量分别统计；压缩事件本身不计入，压缩摘要作为后续上下文由后续普通样本计量；缺失cacheWrite按0参与计费输入但不伪造缓存写事实，缺失cacheRead仍显示未报告。计量只进入当前进程内存观测，不持久化、不重放、不进入模型可见History。
+计量展示使用统一口径：`uncachedInput = provider input - cacheRead - cacheWrite`（下限0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率`= cacheRead / billedInput`。会话行只聚合普通已接受样本，主线程与子Agent用量分别统计；压缩事件本身不计入，压缩摘要作为后续上下文由后续普通样本计量；缺失cacheWrite按0参与计费输入但不伪造缓存写事实，缺失cacheRead仍显示未报告。计量只进入当前进程内存观测，不持久化、不重放、不进入模型可见History。重启后恢复同一Thread也不恢复累计或最近一次统计；恢复保留的ThreadId仅使prompt_cache_key继续稳定，不保证服务端仍保留可复用缓存。
 
 ## Chat思考控制与能力来源
 

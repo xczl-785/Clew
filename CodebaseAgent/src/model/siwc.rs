@@ -7,7 +7,7 @@ use crate::siwc_auth::{AuthErrorKind, SiwcConnection};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
-mod diagnostics;
+use super::responses_diagnostics as diagnostics;
 mod stream;
 
 pub const SIWC_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";

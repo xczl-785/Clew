@@ -18,6 +18,7 @@ mod sdk_stream;
 pub use production::{ProductionModel, ProductionModelConfig, SdkModelConfig, SdkProvider};
 pub use reasoning::{ReasoningDeclaration, ReasoningOptions, ReasoningPolicy};
 mod responses;
+mod responses_diagnostics;
 mod responses_state;
 mod siwc;
 pub(crate) use responses_state::normalize_responses_reply;

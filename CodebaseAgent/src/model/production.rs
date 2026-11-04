@@ -10,6 +10,98 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
+    async fn openai_responses_failures_log_stage_terminal_reason_and_safe_debug_details() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Clone, Default)]
+        struct Capture(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for (event, expected_stage, expected_reason) in [
+            (
+                json!({"type":"response.incomplete","response":{"id":"private-id","status":"incomplete","max_output_tokens":8192,"incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":8192,"output_tokens_details":{"reasoning_tokens":8000}},"output":[],"private":"PRIVATE"}}),
+                "stream_event",
+                "max_output_tokens",
+            ),
+            (
+                json!({"type":"response.failed","response":{"error":{"code":"server_error","type":"internal_error","message":"PRIVATE"}}}),
+                "stream_event",
+                "server_error",
+            ),
+            (
+                json!({"type":"response.private_secret","delta":"PRIVATE"}),
+                "stream_event",
+                "unknown_event_type",
+            ),
+            (
+                json!({"type":"response.completed","response":{"id":"r","status":"completed","output":[{"type":"message","id":"m","role":"assistant","content":[{"type":"output_text","text":"PRIVATE","annotations":[{"private":"PRIVATE"}]}]}]}}),
+                "final_admission",
+                "unsupported Responses annotations",
+            ),
+            (
+                json!({"type":"response.created","response":{"id":"private-id"}}),
+                "stream_finish",
+                "Responses stream ended without response.completed",
+            ),
+        ] {
+            let output = Capture::default();
+            let writer = output.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(move || writer.clone())
+                .finish();
+            let dispatch = tracing::Dispatch::new(subscriber);
+            let _guard = tracing::dispatcher::set_default(&dispatch);
+            let (url, worker) = mock(sse(event.clone()), 200);
+            let mut frozen = config(SdkProvider::OpenAI, url);
+            if let ProductionModelConfig::Sdk(config) = &mut frozen {
+                config.transport.reasoning.policy = super::super::ReasoningPolicy::ServiceDefault;
+                config.transport.max_output_tokens = 8192;
+            }
+            assert!(
+                ProductionModel::new(frozen)
+                    .sample(request())
+                    .await
+                    .is_err()
+            );
+            worker.join().unwrap();
+            let logged = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+            let expected_event = if matches!(
+                event["type"].as_str(),
+                Some("response.incomplete" | "response.failed" | "error")
+            ) {
+                "responses_service_failure"
+            } else {
+                "responses_protocol_failure"
+            };
+            assert!(logged.contains(expected_event), "{logged}");
+            assert!(logged.contains(expected_stage), "{logged}");
+            assert!(logged.contains(expected_reason), "{logged}");
+            assert!(
+                !logged.contains("PRIVATE")
+                    && !logged.contains("private_secret")
+                    && !logged.contains("private-id"),
+                "{logged}"
+            );
+            if event["type"] == "response.incomplete" {
+                assert!(
+                    logged.contains("output_tokens=8192")
+                        && logged.contains("reasoning_tokens=8000"),
+                    "{logged}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session() {
         use crate::{
             Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolRegistry,
@@ -1202,8 +1294,28 @@ impl SdkModel {
     ) -> Result<ModelSample, ModelError> {
         self.config
             .reasoning
-            .validate_history(request.history(), !request.tools().is_empty())?;
-        let body = super::sdk_stream::request_body(&request, &self.config)?;
+            .validate_history(request.history(), !request.tools().is_empty())
+            .inspect_err(|error| {
+                if self.config.protocol == ModelProtocol::Responses {
+                    super::responses_diagnostics::failure(
+                        "request_projection",
+                        &error.diagnostic,
+                        None,
+                        0,
+                    );
+                }
+            })?;
+        let body =
+            super::sdk_stream::request_body(&request, &self.config).inspect_err(|error| {
+                if self.config.protocol == ModelProtocol::Responses {
+                    super::responses_diagnostics::failure(
+                        "request_projection",
+                        &error.diagnostic,
+                        None,
+                        0,
+                    );
+                }
+            })?;
         let response =
             super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
         match self.config.protocol {

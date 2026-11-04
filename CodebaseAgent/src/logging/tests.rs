@@ -77,6 +77,41 @@ fn default_info_filters_debug_and_invalid_filter_creates_nothing() {
 }
 
 #[test]
+fn responses_numeric_details_survive_safe_projection_only_when_debug_enabled() {
+    for filter in [None, Some("codebase_agent=debug")] {
+        let directory = temporary();
+        let (dispatch, mut guard) = prepare(&directory, &[], filter).unwrap();
+        tracing::dispatcher::with_default(&dispatch, || {
+            let span = tracing::info_span!(target: "codebase_agent::tests", "attempt", thread_id="fixture-thread", attempt=2u64);
+            let _entered = span.enter();
+            tracing::warn!(target: "codebase_agent::tests", event="responses_protocol_failure", stage="stream_event", reason="model service returned response.incomplete");
+            tracing::debug!(target: "codebase_agent::tests", event="responses_failure_details", max_output_tokens=8192u64, output_tokens=8192u64, reasoning_tokens=8000u64, body="PRIVATE", encrypted_content="PRIVATE");
+        });
+        guard.shutdown();
+        let output = contents(&directory);
+        assert!(output.contains("responses_protocol_failure"));
+        assert!(!output.contains("PRIVATE"));
+        let details = output
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|row| row["fields"]["event"] == "responses_failure_details");
+        if filter.is_some() {
+            let details = details.unwrap();
+            assert_eq!(details["fields"]["max_output_tokens"], 8192);
+            assert_eq!(details["fields"]["output_tokens"], 8192);
+            assert_eq!(details["fields"]["reasoning_tokens"], 8000);
+            assert_eq!(details["fields"]["attempt"], 2);
+            assert_eq!(details["fields"]["thread_id"], "fixture-thread");
+        } else {
+            assert!(details.is_none());
+        }
+        drop(dispatch);
+        drop(guard);
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[test]
 fn queue_is_bounded_and_reports_loss_without_blocking() {
     let (sender, _receiver) = mpsc::sync_channel(1);
     let counters = Arc::new(Counters::default());

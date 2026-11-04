@@ -238,14 +238,32 @@ impl Model for ConfiguredModel {
     ) -> Result<ModelSample, ModelError> {
         self.config
             .reasoning
-            .validate_history(request.history(), !request.tools().is_empty())?;
+            .validate_history(request.history(), !request.tools().is_empty())
+            .inspect_err(|error| {
+                if self.config.protocol == ModelProtocol::Responses {
+                    super::responses_diagnostics::failure(
+                        "request_projection",
+                        &error.diagnostic,
+                        None,
+                        0,
+                    );
+                }
+            })?;
         if self.config.protocol == ModelProtocol::Responses {
             if self.config.reasoning.policy.may_reason() {
                 let body = super::responses::configured_request_body(
                     &request,
                     &self.config,
                     &self.config.model_name,
-                )?;
+                )
+                .inspect_err(|error| {
+                    super::responses_diagnostics::failure(
+                        "request_projection",
+                        &error.diagnostic,
+                        None,
+                        0,
+                    )
+                })?;
                 let response =
                     super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body)
                         .await?;
@@ -261,7 +279,15 @@ impl Model for ConfiguredModel {
                 &self.config.model_name,
                 self.config.max_output_tokens,
                 &self.config.extra_body,
-            )?;
+            )
+            .inspect_err(|error| {
+                super::responses_diagnostics::failure(
+                    "request_projection",
+                    &error.diagnostic,
+                    None,
+                    0,
+                )
+            })?;
             return super::responses::sample(
                 &self.client,
                 &self.endpoint,

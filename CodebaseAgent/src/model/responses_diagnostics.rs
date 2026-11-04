@@ -1,5 +1,4 @@
-//! Temporary account Responses diagnostics retained for the deferred reproduction.
-//! Remove or consolidate after the incident is diagnosed; see docs/STATUS.md.
+//! Permanent, content-free Responses diagnostics shared by API and account adapters.
 use serde_json::Value;
 
 pub(super) fn code(value: &str) -> &'static str {
@@ -23,6 +22,12 @@ pub(super) fn code(value: &str) -> &'static str {
         }
         "Responses state and final text differ" => "Responses state and final text differ",
         "Responses stream changed response id" => "Responses stream changed response id",
+        "Responses stream ended without response.completed" => {
+            "Responses stream ended without response.completed"
+        }
+        "Responses stream returned no accepted reply" => {
+            "Responses stream returned no accepted reply"
+        }
         "SIWC stream ended without response.completed" => {
             "SIWC stream ended without response.completed"
         }
@@ -198,19 +203,8 @@ fn event_kind(value: &str) -> &str {
         "response.reasoning_summary_text.done" => "response.reasoning_summary_text.done",
         "response.reasoning_text.delta" => "response.reasoning_text.delta",
         "response.reasoning_text.done" => "response.reasoning_text.done",
-        // Event type is protocol metadata. Retain only bounded identifier syntax,
-        // never arbitrary provider strings, JSON, URLs or control characters.
-        _ if value.len() <= 96
-            && value.split('.').all(|part| {
-                !part.is_empty()
-                    && part
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            }) =>
-        {
-            value
-        }
-        _ => "invalid_or_oversized_event_type",
+        "error" => "error",
+        _ => "unknown_event_type",
     }
 }
 
@@ -247,23 +241,64 @@ fn event_shape(event: &Value) -> String {
 }
 
 pub(super) fn failure(stage: &'static str, diagnostic: &str, data: Option<&str>, sequence: u64) {
-    let parsed = data.and_then(|s| serde_json::from_str::<Value>(s).ok());
-    let kind = parsed
-        .as_ref()
-        .and_then(|v| v["type"].as_str())
+    let parsed = data.and_then(|data| serde_json::from_str::<Value>(data).ok());
+    emit_failure(stage, diagnostic, parsed.as_ref(), sequence);
+}
+
+fn emit_failure(stage: &'static str, diagnostic: &str, event: Option<&Value>, sequence: u64) {
+    let kind = event
+        .and_then(|event| event["type"].as_str())
         .map(event_kind)
         .unwrap_or("missing_or_invalid_event_type");
-    let shape = parsed
-        .as_ref()
-        .map(event_shape)
-        .unwrap_or_else(|| "unparsed".into());
+    let response = event.and_then(|event| event.get("response"));
+    let error = event
+        .and_then(|event| event.get("error"))
+        .filter(|error| error.is_object())
+        .or_else(|| response.and_then(|response| response.get("error")));
+    let status = match response.and_then(|response| response["status"].as_str()) {
+        Some("completed") => "completed",
+        Some("incomplete") => "incomplete",
+        Some("failed") => "failed",
+        None => "absent",
+        _ => "unknown",
+    };
+    let incomplete =
+        match response.and_then(|response| response["incomplete_details"]["reason"].as_str()) {
+            Some("max_output_tokens") => "max_output_tokens",
+            Some("content_filter") => "content_filter",
+            Some("steered") => "steered",
+            None => "absent",
+            _ => "unknown",
+        };
+    let summary = format!(
+        "status={status} incomplete={incomplete} {}",
+        service_error_shape(error.unwrap_or(&Value::Null))
+    );
+    let event_name = if matches!(kind, "response.failed" | "response.incomplete" | "error") {
+        "responses_service_failure"
+    } else {
+        "responses_protocol_failure"
+    };
     tracing::warn!(
-        event = "temporary_siwc_protocol_failure",
+        event = event_name,
         stage,
         reason = code(diagnostic),
         kind,
-        result = shape.as_str(),
+        result = summary.as_str(),
         sequence
+    );
+    let shape = event.map(event_shape).unwrap_or_else(|| "unparsed".into());
+    tracing::debug!(
+        event = "responses_failure_details",
+        stage,
+        kind,
+        result = shape.as_str(),
+        sequence,
+        max_output_tokens = response.and_then(|response| response["max_output_tokens"].as_u64()),
+        output_tokens = response.and_then(|response| response["usage"]["output_tokens"].as_u64()),
+        reasoning_tokens = response.and_then(|response| response["usage"]["output_tokens_details"]
+            ["reasoning_tokens"]
+            .as_u64())
     );
 }
 
@@ -277,7 +312,40 @@ fn error_identifier(value: Option<&Value>) -> &str {
                     b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')
                 }) =>
         {
-            text
+            match text.as_str() {
+                "server_error" => "server_error",
+                "internal_error" => "internal_error",
+                "invalid_request_error" => "invalid_request_error",
+                "rate_limit_exceeded" => "rate_limit_exceeded",
+                "insufficient_quota" => "insufficient_quota",
+                "context_length_exceeded" => "context_length_exceeded",
+                "unsupported_value" => "unsupported_value",
+                "unsupported_parameter" => "unsupported_parameter",
+                "invalid_api_key" => "invalid_api_key",
+                "authentication_error" => "authentication_error",
+                "permission_denied" => "permission_denied",
+                "model_not_found" => "model_not_found",
+                "subscription_sharing_usage_limit_exceeded" => {
+                    "subscription_sharing_usage_limit_exceeded"
+                }
+                "subscription_sharing_usage_unavailable" => {
+                    "subscription_sharing_usage_unavailable"
+                }
+                "subscription_sharing_user_not_eligible" => {
+                    "subscription_sharing_user_not_eligible"
+                }
+                "subscription_sharing_unsupported_capability" => {
+                    "subscription_sharing_unsupported_capability"
+                }
+                "subscription_sharing_route_not_supported" => {
+                    "subscription_sharing_route_not_supported"
+                }
+                "usage_unavailable" => "usage_unavailable",
+                "user_not_eligible" => "user_not_eligible",
+                "unsupported_capability" => "unsupported_capability",
+                "route_not_supported" => "route_not_supported",
+                _ => "unknown",
+            }
         }
         _ => "invalid_or_oversized",
     }
@@ -291,18 +359,19 @@ fn service_error_shape(error: &Value) -> String {
     )
 }
 
-pub(super) fn service_failure(event: &Value, error: &Value, sequence: u64) {
-    tracing::warn!(
-        event = "temporary_siwc_service_failure",
-        stage = "stream_event",
-        reason = "model_service_error",
-        kind = event_kind(event["type"].as_str().unwrap_or_default()),
-        result = service_error_shape(error).as_str(),
-        sequence
+pub(super) fn service_failure(event: &Value, sequence: u64) {
+    emit_failure(
+        "stream_event",
+        "model service returned error",
+        Some(event),
+        sequence,
     );
 }
 
 pub(super) fn request(body: &Value) {
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
     let mut counts = [0usize; 9];
     for item in body["input"].as_array().into_iter().flatten() {
         let index = match item["type"].as_str() {
@@ -335,11 +404,12 @@ pub(super) fn request(body: &Value) {
         counts[7],
         counts[8]
     );
-    tracing::info!(
-        event = "temporary_siwc_request_shape",
+    tracing::debug!(
+        event = "responses_request_shape",
         stage = "send",
         kind = summary.as_str(),
-        count = body["input"].as_array().map_or(0, Vec::len) as u64
+        count = body["input"].as_array().map_or(0, Vec::len) as u64,
+        max_output_tokens = body["max_output_tokens"].as_u64()
     );
 }
 
@@ -365,6 +435,12 @@ mod tests {
             service_error_shape(&serde_json::json!({})),
             "code=absent type=absent"
         );
+        assert_eq!(
+            service_error_shape(
+                &serde_json::json!({"code":"private_secret", "type":"private_secret"})
+            ),
+            "code=unknown type=unknown"
+        );
         let limit = serde_json::json!("x".repeat(64));
         assert!(service_error_shape(&serde_json::json!({"code":limit, "type":limit})).len() < 160);
     }
@@ -380,7 +456,7 @@ mod tests {
         );
         assert_eq!(code("secret response text"), "unmapped_protocol_diagnostic");
         assert_eq!(event_kind("response.metadata"), "response.metadata");
-        assert_eq!(event_kind("response.new_event"), "response.new_event");
+        assert_eq!(event_kind("response.new_event"), "unknown_event_type");
         for value in [
             "",
             "response..bad",
@@ -389,7 +465,7 @@ mod tests {
             "{\"secret\":1}",
             &"x".repeat(97),
         ] {
-            assert_eq!(event_kind(value), "invalid_or_oversized_event_type");
+            assert_eq!(event_kind(value), "unknown_event_type");
         }
     }
 

@@ -6,12 +6,18 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `TUI performance pushed without installation; SDK reply failure needs protocol diagnostics` |
-| Active | 已授权优先修复OpenAI思考、400及默认/未知能力行为，随后独立优化模型列表性能；完整计划见下文活动切片 |
-| Recommended action | 性能修复已推送265c46f，安装版仍为223ae9f。普通API第二轮协议错误的具体拒绝码未记录；下一步需补安全协议阶段/事件/终态诊断后复现，不根据当前通用日志猜测放宽解析或增大预算 |
+| State | `Permanent Responses diagnostics implemented; cache restart behavior audited` |
+| Active | 用户授权普通API与SIWC共用正式WARN/DEBUG失败诊断，并核查缓存命中统计的重启接续；不实施usage持久化，不替换安装程序 |
+| Recommended action | 推送正式诊断后，在新构建复现原第二轮响应错误并按安全日志确定具体原因；本机安装版仍为223ae9f，性能修复与本次日志未安装 |
 | Open decision | 本轮无待确认实施项；真实模型效果由用户验收，阶段二明确不安装；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### 正式Responses诊断与缓存重启核查（2026-11-04）
+
+用户接受长期保留的正式诊断：SIWC临时模块迁为公共responses_diagnostics，API/Custom/SIWC共用。默认WARN输出失败阶段、固定原因、白名单事件/状态/未完成原因及服务错误code/type；DEBUG才记录实际请求计数/预算及失败结构/输出和思考token数，缺失数值不补0，无正常流逐token日志。请求投影、SSE解码、流事件、最终准入及EOF均接线，不改变现有响应接受或重试语义。白名单外值不透传，正文、思考、密文、ID及凭据不写诊断。本轮库321项与日志CLI集成5项通过，聚焦正式诊断/隐私复核通过；未发真实API请求、未安装。原协议失败的具体根因仍须新构建再次复现。
+
+缓存核查结论：/usage累计和最近一次采样仅在TUI UsageSnapshot内存中，ThreadEvent及RestoredSessionView没有用量恢复字段；软件重启后即使恢复同一Thread仍从空统计开始。同进程切模型保留原TuiState统计，切换对话重新建立统计。恢复同一主Thread保留持久ThreadId、创建新SessionId，缓存亲和仍取原ThreadId，因此prompt_cache_key不随软件重启变化；服务端能否命中还取决于模型、请求前缀与服务端缓存存活。本轮只核查及说明，不实现持久化统计。
 
 ### 2026-11-04 OpenAI思考与模型列表体验修复
 
