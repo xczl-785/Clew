@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `TUI performance fixed in source; OpenAI SDK second reply investigation next` |
+| State | `TUI performance pushed without installation; SDK reply failure needs protocol diagnostics` |
 | Active | 已授权优先修复OpenAI思考、400及默认/未知能力行为，随后独立优化模型列表性能；完整计划见下文活动切片 |
-| Recommended action | 性能修复提交推送后，排查用户OpenAI SDK第二次回复的协议错误；安装版保持阶段一223ae9f，不替换性能版 |
+| Recommended action | 性能修复已推送265c46f，安装版仍为223ae9f。普通API第二轮协议错误的具体拒绝码未记录；下一步需补安全协议阶段/事件/终态诊断后复现，不根据当前通用日志猜测放宽解析或增大预算 |
 | Open decision | 本轮无待确认实施项；真实模型效果由用户验收，阶段二明确不安装；此前Deferred主题不随本轮重开 |
 
 ## Active
@@ -22,6 +22,12 @@
 3. **模型列表性能**：阶段一交付后独立测量打开、滚动、轮询与目录查询；只优化有证据的热点，回归验证并单独提交推送；不运行安装替换入口，不干扰用户测试的阶段一安装版。
 
 阶段一技术完成：普通API Native思考、档位/未知能力及旧Off工作选择修正、安全400提示已实现；库319项、bin603项通过（17项既有忽略），另有三语6项、TUI反馈3项、重试12项、最小循环3项通过，格式及差异检查通过。已完成Windows debug应用与MXC helper构建安装（不修改PATH），已提交推送`223ae9f`，用户正在验收。真实模型效果由用户测试；自动验证采用离线HTTP替身，不读取或改写用户密钥、不自动发起付费请求。阶段二技术完成，明确不安装。用户追加整个TUI卡顿排查；已测得140模型纯列表绘制约1.2ms，管理view约306ms且同服务读凭据982次；按服务合并可用性/目录作用域并直接从已接受资料派生能力后约6–10ms、2次读取。账号周期刷新即使资料相同也触发全局view重建，是模型列表关闭后仍可能卡顿的路径；账号周期读取已改为无变化不刷新，显式加载仍保持；bin整组608通过、17既有忽略，最终账号6项复核通过。静态历史重绘2–3ms，大历史更新边界已记录到Deferred；临时性能探针已清理，保留确定性读次数及状态变化回归。已核对安装程序SHA-256仍为阶段一产物。用户追加SDK第二次回复协议错误，性能修复推送后继续排查。
+
+### OpenAI SDK第二轮响应失败排查
+
+用户测试安装版223ae9f，退出后已读取完整日志：同一新Thread首轮5次请求全部成功，第二轮Step1在约9.131秒后以`invalid_response/provider_response_parse`失败，已出现未确认过程预览，未接受工具批次。运行偏好为medium，profile输出预算8192；不能由此断言耗尽预算。
+
+已确认诊断缺口：普通API的`responses::read_stream_with_scope`未接入SIWC已有的安全细粒度拒绝日志；公共Session将`response.failed`、`response.incomplete`、`error`同样归入Invalid，再映射为provider_response_parse。因此当前提示也可能包含服务端失败/输出未完成，不能证明是字段或协议不兼容。失败响应未持久化，现有证据无法恢复具体终态或拒绝字段；本次只分析，未据猜测改代码或替换安装版。下一次需记录固定阶段/拒绝码、白名单事件与终态原因、数值用量，不记录正文、思考或密文，再重试原场景。
 
 ### 缓存命中检测与 /usage
 
