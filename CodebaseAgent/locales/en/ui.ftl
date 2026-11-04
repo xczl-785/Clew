@@ -8,14 +8,14 @@ ui-command-usage = Show token usage for this session
 ui-usage-no-sample = No model requests yet
 ui-usage-unreported = not reported
 ui-usage-anomaly = invalid data
-ui-usage-session = This session · { $requests } requests · input { $input } · cached { $cached } · non-cached { $non_cached } · output { $output }{ $ratio ->
+ui-usage-session = This session (main thread) · { $requests } requests · input { $input } · cache hit { $ratio } (billed input){ $cache_write ->
     [none] { "" }
-   *[other] { " · cache hit " }{ $ratio }
-}
-ui-usage-last = Last request · { $model } · input { $input } · cached { $cached } · non-cached { $non_cached } · output { $output }{ $ratio ->
+   *[other] { " · cache write " }{ $cache_write }
+} · output { $output }
+ui-usage-last = Last request (diagnostic) · { $model } · input { $input } · cache hit { $ratio } (billed input){ $cache_write ->
     [none] { "" }
-   *[other] { " · cache hit " }{ $ratio }
-}
+   *[other] { " · cache write " }{ $cache_write }
+} · output { $output }
 ui-switch-running = Cannot switch models while running; press Esc to cancel first
 ui-switch-running-short = Cannot switch while running
 ui-configure-running = Cannot configure access while running; finish or cancel first

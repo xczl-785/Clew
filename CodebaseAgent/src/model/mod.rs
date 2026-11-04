@@ -340,6 +340,9 @@ pub struct TokenUsage {
     /// `None` means the provider did not report cache hits; `Some(0)` is an
     /// explicitly reported miss.
     cached_input_tokens: Option<u64>,
+    /// Provider-reported prompt tokens written to cache. Providers without a
+    /// cache-write metric report `None`.
+    cache_write_input_tokens: Option<u64>,
     output_tokens: u64,
 }
 
@@ -348,6 +351,7 @@ impl TokenUsage {
         Self {
             input_tokens,
             cached_input_tokens: None,
+            cache_write_input_tokens: None,
             output_tokens,
         }
     }
@@ -360,6 +364,21 @@ impl TokenUsage {
         Self {
             input_tokens,
             cached_input_tokens,
+            cache_write_input_tokens: None,
+            output_tokens,
+        }
+    }
+
+    pub fn with_cached_and_write(
+        input_tokens: u64,
+        cached_input_tokens: Option<u64>,
+        cache_write_input_tokens: Option<u64>,
+        output_tokens: u64,
+    ) -> Self {
+        Self {
+            input_tokens,
+            cached_input_tokens,
+            cache_write_input_tokens,
             output_tokens,
         }
     }
@@ -369,6 +388,9 @@ impl TokenUsage {
     }
     pub fn cached_input_tokens(self) -> Option<u64> {
         self.cached_input_tokens
+    }
+    pub fn cache_write_input_tokens(self) -> Option<u64> {
+        self.cache_write_input_tokens
     }
     pub fn output_tokens(self) -> u64 {
         self.output_tokens

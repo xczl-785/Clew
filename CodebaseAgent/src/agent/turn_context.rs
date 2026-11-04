@@ -121,24 +121,27 @@ where
         if cancellation.is_cancelled() {
             return self.cancel_turn(turn_id);
         }
-        let summary = match summary_result {
-            Ok(summary) if !summary.trim().is_empty() => summary,
-            Ok(_) => {
-                self.record_compaction_failed(
-                    turn_id,
-                    CompactionFailureReason::EmptyReplacement,
-                    request_tokens,
-                    None,
-                    request_bytes,
-                    None,
-                );
-                return Err(self.fail_compaction(
-                    turn_id,
-                    TurnFailureKind::Compaction,
-                    TurnError::CompactionFailed {
-                        error: CompactionError::EmptyReplacement,
-                    },
-                ));
+        let (summary, compaction_usage) = match summary_result {
+            Ok(output) => {
+                let (summary, usage) = output.into_parts();
+                if summary.trim().is_empty() {
+                    self.record_compaction_failed(
+                        turn_id,
+                        CompactionFailureReason::EmptyReplacement,
+                        request_tokens,
+                        None,
+                        request_bytes,
+                        None,
+                    );
+                    return Err(self.fail_compaction(
+                        turn_id,
+                        TurnFailureKind::Compaction,
+                        TurnError::CompactionFailed {
+                            error: CompactionError::EmptyReplacement,
+                        },
+                    ));
+                }
+                (summary, usage)
             }
             Err(error) => {
                 let reason = if error == CompactionError::DeadlineExceeded {
@@ -161,6 +164,20 @@ where
                 ));
             }
         };
+        // A failed compaction sample has no accepted usage. A candidate that later
+        // proves ineffective was still an accepted model response and is billed.
+        if let Some(usage) = compaction_usage {
+            self.record_trace(
+                turn_id,
+                None,
+                TraceEvent::ModelUsageMeasured {
+                    input_tokens: usage.input_tokens(),
+                    cached_input_tokens: usage.cached_input_tokens(),
+                    cache_write_input_tokens: usage.cache_write_input_tokens(),
+                    output_tokens: usage.output_tokens(),
+                },
+            );
+        }
         let skill_usage = self.compacted_skill_usage(turn_id, cancellation).await?;
         let mut replacement = vec![crate::history::HistoryEntry::CompactionSummary(
             summary.clone(),

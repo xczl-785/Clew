@@ -8,14 +8,14 @@ ui-command-usage = 查看本次会话的 token 用量
 ui-usage-no-sample = 尚无模型请求
 ui-usage-unreported = 未报告
 ui-usage-anomaly = 数据异常
-ui-usage-session = 本次会话 · { $requests } 次请求 · 输入 { $input } · 缓存 { $cached } · 未缓存 { $non_cached } · 输出 { $output }{ $ratio ->
+ui-usage-session = 本次会话（主线程） · { $requests } 次请求 · 输入 { $input } · 缓存命中 { $ratio }（按计费输入）{ $cache_write ->
     [none] { "" }
-   *[other] { " · 缓存命中 " }{ $ratio }
-}
-ui-usage-last = 上次请求 · { $model } · 输入 { $input } · 缓存 { $cached } · 未缓存 { $non_cached } · 输出 { $output }{ $ratio ->
+   *[other] { " · 缓存写入 " }{ $cache_write }
+} · 输出 { $output }
+ui-usage-last = 上次请求（诊断） · { $model } · 输入 { $input } · 缓存命中 { $ratio }（按计费输入）{ $cache_write ->
     [none] { "" }
-   *[other] { " · 缓存命中 " }{ $ratio }
-}
+   *[other] { " · 缓存写入 " }{ $cache_write }
+} · 输出 { $output }
 ui-switch-running = 运行中无法切换模型；Esc 取消后再试
 ui-switch-running-short = 运行中不可切换
 ui-configure-running = 运行中无法配置接入；结束或取消后再试

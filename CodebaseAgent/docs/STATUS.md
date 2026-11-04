@@ -7,9 +7,9 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `macOS Seatbelt extracted, integrated and installed; user acceptance pending` |
-| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动；缓存命中检测与`/usage`已技术实现；OpenAI Responses 的`prompt_cache_key`（root ThreadId）已接入，真实 Provider 命中率待验 |
+| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动；缓存命中检测与`/usage`已技术实现；OpenAI Responses 的`prompt_cache_key`（root ThreadId）已接入；`/usage`统计口径已按 Harness/OpenCode 对齐（含压缩、主线程隔离），真实 Provider 命中率待验 |
 | Recommended action | 从具体项目目录启动，或使用`codebase-agent --repo <项目目录>`；主目录包含应用数据，仍不能直接作为工作区。在Mac安装版用已配置模型试验临时工作区任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配；用 SIWC 与 OpenAI SDK Responses 各跑多轮后运行`/usage`，确认缓存字段、显示与命中率 |
-| Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复；缓存优化与S23未启动，会话累计口径待真实数据确认；Custom Responses默认发送key，端点兼容与收益待验，SDK双协议支持另行调研 |
+| Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复；缓存优化与S23未启动；Custom Responses默认发送key，端点兼容与收益待验；压缩用量已计入，失败/重试仍不计，cacheWrite依赖Provider返回；SDK双协议支持另行调研 |
 
 ## Active
 
@@ -24,6 +24,12 @@
 2026-11-04 续：OpenAI Responses 路径增加 `prompt_cache_key`，值为 root ThreadId；Custom Responses、OpenAI API SDK 与 SIWC 默认发送，SIWC 暂不带 session/thread 头，Chat 路径不发送。子 Agent 通过会话工厂继承顶层 root，嵌套子 Agent 同理；压缩继承 root，标题请求不发送。Custom 协议显示标签改为 `OpenAI Chat Completions` / `OpenAI Responses`，保存值仍为 `chat_completions` / `responses`。
 
 验证：`cargo fmt --check` 通过；`cargo test --offline --lib` 316通过，`--bins` 595通过/17忽略；定向覆盖请求亲和、root/子 Agent 继承与三语标签。全量集成测试仍有 HEAD 基线存在的 `cli_views` 启动提示断言失败；`subagent_catalog` 并行干扰后单跑通过；未改启动代码。未使用真实 Provider 验收命中率。
+
+2026-11-04 SIWC 长任务首测：78请求，会话命中1.4%，最近请求12.2%。该会话在14:44触发压缩（history 138→3，bytes 761066→30397），且混有子Agent请求，不能作为字段效果的干净样本；最近请求约5.5K缓存接近固定前缀，整段历史是否复用仍不明确。待新会话无压缩、无子Agent的多轮对照；若仍只命中固定前缀，再试`session-id`/`thread-id`头。
+
+2026-11-04 统计口径对齐：`/usage` 改为 `cacheRead / (uncached + cacheRead + cacheWrite)`，解析 `cache_write_tokens`；压缩请求的已接受 usage 计入会话；主会话标注“主线程”，子Agent独立；上次请求为诊断；失败/重试仍只计已接受样本。上述 SIWC 数字为旧口径，未计入压缩请求，需按新口径复测。
+
+验证：`cargo fmt --check` 通过；`cargo test --offline --lib` 319通过，`--bins` 597通过/17忽略；覆盖 cacheWrite 缺失/零/畸形、压缩成功/失败、主/子隔离与三语显示。待 OpenAI API 多轮实测。
 
 ### 主目录启动诊断
 

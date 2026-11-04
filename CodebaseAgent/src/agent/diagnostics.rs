@@ -40,11 +40,13 @@ pub(super) fn trace(record: &TraceRecord) {
         ModelUsageMeasured {
             input_tokens,
             cached_input_tokens,
+            cache_write_input_tokens,
             output_tokens,
         } => tracing::debug!(
             event = "model_usage_measured",
             input = *input_tokens,
             cached = ?cached_input_tokens,
+            cache_write = ?cache_write_input_tokens,
             output = *output_tokens
         ),
         ModelFailed { kind, reason } => tracing::warn!(
@@ -225,7 +227,7 @@ pub(super) async fn compact<C: Compactor>(
     compactor: &mut C,
     request: &ModelRequest,
     attempt: u8,
-) -> Result<String, CompactionError> {
+) -> Result<crate::compaction::CompactionOutput, CompactionError> {
     let mut lifecycle = Attempt::new("compaction");
     let result = compactor.compact(request).await;
     lifecycle.result = if result.is_ok() { "success" } else { "failure" };

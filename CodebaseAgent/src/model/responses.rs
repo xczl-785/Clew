@@ -178,9 +178,14 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
             .get("input_tokens_details")
             .and_then(|details| details.get("cached_tokens"))
             .and_then(Value::as_u64);
-        Some(TokenUsage::with_cached(
+        let cache_write_input_tokens = usage
+            .get("input_tokens_details")
+            .and_then(|details| details.get("cache_write_tokens"))
+            .and_then(Value::as_u64);
+        Some(TokenUsage::with_cached_and_write(
             usage["input_tokens"].as_u64()?,
             cached_input_tokens,
+            cache_write_input_tokens,
             usage["output_tokens"].as_u64().unwrap_or(0),
         ))
     });
@@ -253,30 +258,37 @@ mod usage_tests {
         let present = usage_for(json!({
             "input_tokens": 100,
             "output_tokens": 5,
-            "input_tokens_details": {"cached_tokens": 40}
+            "input_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10}
         }))
         .unwrap();
         assert_eq!(present.input_tokens(), 100);
         assert_eq!(present.cached_input_tokens(), Some(40));
+        assert_eq!(present.cache_write_input_tokens(), Some(10));
         assert_eq!(present.output_tokens(), 5);
 
         let missing = usage_for(json!({"input_tokens": 100, "output_tokens": 5})).unwrap();
         assert_eq!(missing.cached_input_tokens(), None);
+        assert_eq!(missing.cache_write_input_tokens(), None);
 
         let zero = usage_for(json!({
             "input_tokens": 100,
             "output_tokens": 5,
-            "input_tokens_details": {"cached_tokens": 0}
+            "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}
         }))
         .unwrap();
         assert_eq!(zero.cached_input_tokens(), Some(0));
+        assert_eq!(zero.cache_write_input_tokens(), Some(0));
 
         for malformed in [
             json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":null}}),
             json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":"40"}}),
             json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":null}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cache_write_tokens":null}}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cache_write_tokens":"10"}}),
         ] {
-            assert_eq!(usage_for(malformed).unwrap().cached_input_tokens(), None);
+            let usage = usage_for(malformed).unwrap();
+            assert_eq!(usage.cached_input_tokens(), None);
+            assert_eq!(usage.cache_write_input_tokens(), None);
         }
     }
 }

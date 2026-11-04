@@ -1570,17 +1570,34 @@ struct ContextGauge {
 struct UsageSample {
     input_tokens: u64,
     cached_input_tokens: Option<u64>,
+    cache_write_input_tokens: Option<u64>,
     output_tokens: u64,
 }
 
+impl UsageSample {
+    /// Billed input follows the provider-neutral cache formula: uncached input
+    /// (`provider input - cache read - cache write`, clamped at zero) plus the
+    /// cache read and write portions.
+    fn billed_input_tokens(&self) -> u64 {
+        billed_input_tokens(
+            self.input_tokens,
+            self.cached_input_tokens,
+            self.cache_write_input_tokens,
+        )
+    }
+}
+
 /// In-memory only; a recovered session starts empty. Session cache totals stay
-/// `None` unless every accepted sample reported a cached value.
+/// `None` unless every accepted sample reported a cache-read value. A missing
+/// cache-write value contributes zero and does not block the ratio.
 #[derive(Default)]
 struct UsageSnapshot {
     requests: u64,
     input_tokens: u64,
     cached_input_tokens: u64,
     cached_reported_requests: u64,
+    cache_write_input_tokens: u64,
+    billed_input_tokens: u64,
     output_tokens: u64,
     last: Option<UsageSample>,
 }
@@ -1589,7 +1606,13 @@ impl UsageSnapshot {
     fn record(&mut self, sample: UsageSample) {
         self.requests = self.requests.saturating_add(1);
         self.input_tokens = self.input_tokens.saturating_add(sample.input_tokens);
+        self.billed_input_tokens = self
+            .billed_input_tokens
+            .saturating_add(sample.billed_input_tokens());
         self.output_tokens = self.output_tokens.saturating_add(sample.output_tokens);
+        self.cache_write_input_tokens = self
+            .cache_write_input_tokens
+            .saturating_add(sample.cache_write_input_tokens.unwrap_or(0));
         if let Some(cached) = sample.cached_input_tokens {
             self.cached_reported_requests = self.cached_reported_requests.saturating_add(1);
             self.cached_input_tokens = self.cached_input_tokens.saturating_add(cached);
@@ -1603,27 +1626,37 @@ impl UsageSnapshot {
     }
 }
 
-/// Localized inputs for the usage line. `ratio` is the sentinel `"none"` when
-/// no percentage should be shown.
-fn usage_breakdown(input: u64, cached: Option<u64>) -> (Text, Text, Text) {
-    let unreported: Text = messages::ui_usage_unreported().into();
-    let anomaly: Text = messages::ui_usage_anomaly().into();
-    match cached {
-        None => (unreported.clone(), unreported, "none".into()),
-        Some(cached) if cached > input => (cached.to_string().into(), anomaly, "none".into()),
-        Some(cached) => {
-            let ratio = if input == 0 {
-                "none".to_owned()
-            } else {
-                format!("{:.1}%", cached as f64 * 100.0 / input as f64)
-            };
-            (
-                cached.to_string().into(),
-                (input - cached).to_string().into(),
-                ratio.into(),
-            )
-        }
+fn billed_input_tokens(input: u64, cached: Option<u64>, cache_write: Option<u64>) -> u64 {
+    let cache_read = cached.unwrap_or(0);
+    let cache_write = cache_write.unwrap_or(0);
+    let cached_total = cache_read.saturating_add(cache_write);
+    input
+        .saturating_sub(cached_total)
+        .saturating_add(cached_total)
+}
+
+/// Localized inputs for one usage line. `ratio` is the sentinel `"none"` when
+/// no percentage should be shown. The ratio denominator is billed input.
+fn usage_ratio(input: u64, cached: Option<u64>, cache_write: Option<u64>) -> Text {
+    let Some(cache_read) = cached else {
+        return messages::ui_usage_unreported().into();
+    };
+    let cached_total = cache_read.saturating_add(cache_write.unwrap_or(0));
+    if cached_total > input {
+        return messages::ui_usage_anomaly().into();
     }
+    let billed = billed_input_tokens(input, Some(cache_read), cache_write);
+    if billed == 0 {
+        return "none".into();
+    }
+    format!("{:.1}%", cache_read as f64 * 100.0 / billed as f64).into()
+}
+
+/// Localized cache-write field. Missing and zero values are omitted.
+fn usage_cache_write(cache_write: Option<u64>) -> Text {
+    cache_write
+        .filter(|tokens| *tokens > 0)
+        .map_or_else(|| "none".into(), |tokens| tokens.to_string().into())
 }
 
 #[derive(Default)]
@@ -3355,7 +3388,13 @@ impl TuiState {
                             && let Some(ActivityNode::Tool(tool))=group.nodes.iter_mut().map(|node| &mut node.content).find(|node|matches!(node,ActivityNode::Tool(tool) if tool.call_id==call_id)) {tool.observe(record.event());}
                     }
                 }
-                self.observe_context(record.event());
+                // Child agents keep their own usage; only the main-thread session
+                // contributes to `/usage` totals.
+                match record.event() {
+                    TraceEvent::ModelUsageMeasured { .. }
+                        if record.session_id().as_str() != self.session_id => {}
+                    event => self.observe_context(event),
+                }
             }
             RunObservation::ToolInvocation {
                 turn_id,
@@ -3429,25 +3468,29 @@ impl TuiState {
             .model_presentation
             .as_ref()
             .map_or_else(|| "-".to_owned(), |presentation| presentation.name.clone());
-        let (session_cached, session_non_cached, session_ratio) =
-            usage_breakdown(self.usage.input_tokens, self.usage.cached_total());
-        let (last_cached, last_non_cached, last_ratio) =
-            usage_breakdown(last.input_tokens, last.cached_input_tokens);
+        let session_ratio = usage_ratio(
+            self.usage.input_tokens,
+            self.usage.cached_total(),
+            Some(self.usage.cache_write_input_tokens),
+        );
+        let last_ratio = usage_ratio(
+            last.input_tokens,
+            last.cached_input_tokens,
+            last.cache_write_input_tokens,
+        );
         Text::Lines(vec![
             messages::ui_usage_session(
-                session_cached,
-                self.usage.input_tokens,
-                session_non_cached,
+                usage_cache_write(Some(self.usage.cache_write_input_tokens)),
+                self.usage.billed_input_tokens,
                 self.usage.output_tokens,
                 session_ratio,
                 self.usage.requests,
             )
             .into(),
             messages::ui_usage_last(
-                last_cached,
-                last.input_tokens,
+                usage_cache_write(last.cache_write_input_tokens),
+                last.billed_input_tokens(),
                 model,
-                last_non_cached,
                 last.output_tokens,
                 last_ratio,
             )
@@ -3460,10 +3503,12 @@ impl TuiState {
             TraceEvent::ModelUsageMeasured {
                 input_tokens,
                 cached_input_tokens,
+                cache_write_input_tokens,
                 output_tokens,
             } => self.usage.record(UsageSample {
                 input_tokens: *input_tokens,
                 cached_input_tokens: *cached_input_tokens,
+                cache_write_input_tokens: *cache_write_input_tokens,
                 output_tokens: *output_tokens,
             }),
             TraceEvent::ContextTokensMeasured {
@@ -3686,9 +3731,10 @@ mod tests {
     use ratatui::layout::Rect;
 
     use super::{
-        ContextGaugePhase, EventReader, ManagedTuiContext, ScrollViewport, SessionListItem,
-        ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, draw, draw_body,
-        format_session_activity, refresh_sessions, rename_session, wrap_conversation,
+        ContextGaugePhase, EventReader, ManagedTuiContext, ScrollViewport, SessionListItem, Text,
+        ToolDetail, TuiMetadata, TuiRegions, TuiState, UiAction, billed_input_tokens, draw,
+        draw_body, format_session_activity, messages, refresh_sessions, rename_session,
+        usage_ratio, wrap_conversation,
     };
 
     fn rendered_conversation(state: &TuiState) -> String {
@@ -6901,13 +6947,15 @@ mod tests {
         assert!(state.public_feedback().is_empty());
     }
 
-    fn usage_text(locale: &str, samples: &[(u64, Option<u64>, u64)]) -> String {
+    fn usage_text(locale: &str, samples: &[(u64, Option<u64>, Option<u64>, u64)]) -> String {
         let mut state = TuiState::new(metadata());
         state.locale = codebase_agent::i18n::LocaleSnapshot::new(locale).unwrap();
-        for &(input_tokens, cached_input_tokens, output_tokens) in samples {
+        for &(input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens) in samples
+        {
             state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
                 input_tokens,
                 cached_input_tokens,
+                cache_write_input_tokens,
                 output_tokens,
             });
         }
@@ -6921,37 +6969,235 @@ mod tests {
 
     #[test]
     fn usage_notice_renders_totals_last_request_unknown_and_anomaly_in_three_locales() {
-        for (locale, unreported, anomaly, no_sample) in [
+        for (
+            locale,
+            unreported,
+            anomaly,
+            no_sample,
+            main_thread,
+            diagnostic,
+            billed_denominator,
+            cache_write_label,
+        ) in [
             (
                 "en",
                 "not reported",
                 "invalid data",
                 "No model requests yet",
+                "main thread",
+                "diagnostic",
+                "billed input",
+                "cache write",
             ),
-            ("zh-Hans", "未报告", "数据异常", "尚无模型请求"),
-            ("zh-Hant", "未回報", "資料異常", "尚無模型請求"),
+            (
+                "zh-Hans",
+                "未报告",
+                "数据异常",
+                "尚无模型请求",
+                "主线程",
+                "诊断",
+                "按计费输入",
+                "缓存写入",
+            ),
+            (
+                "zh-Hant",
+                "未回報",
+                "資料異常",
+                "尚無模型請求",
+                "主執行緒",
+                "診斷",
+                "依計費輸入",
+                "快取寫入",
+            ),
         ] {
             assert_eq!(usage_text(locale, &[]), no_sample);
 
-            let known = usage_text(locale, &[(100, Some(40), 10)]);
+            let known = usage_text(locale, &[(100, Some(40), None, 10)]);
             assert!(known.contains("test-model"), "{locale}: {known}");
-            assert!(known.contains("40"), "{locale}: {known}");
-            assert!(known.contains("60"), "{locale}: {known}");
-            assert!(known.contains("40.0%"), "{locale}: {known}");
+            assert!(known.contains(main_thread), "{locale}: {known}");
+            assert!(known.contains(diagnostic), "{locale}: {known}");
+            assert!(known.contains(billed_denominator), "{locale}: {known}");
+            assert_eq!(known.matches("40.0%").count(), 2, "{locale}: {known}");
+            assert!(known.contains("100"), "{locale}: {known}");
+            assert!(!known.contains(cache_write_label), "{locale}: {known}");
 
-            let mixed = usage_text(locale, &[(100, Some(40), 10), (50, None, 5)]);
-            assert_eq!(mixed.matches(unreported).count(), 4, "{locale}: {mixed}");
+            let with_write = usage_text(locale, &[(100, Some(40), Some(10), 5)]);
+            assert!(
+                with_write.contains(&format!("{cache_write_label} 10")),
+                "{locale}: {with_write}"
+            );
+            assert_eq!(
+                with_write.matches("40.0%").count(),
+                2,
+                "{locale}: {with_write}"
+            );
+
+            let zero_write = usage_text(locale, &[(100, Some(40), Some(0), 5)]);
+            assert!(
+                !zero_write.contains(cache_write_label),
+                "{locale}: {zero_write}"
+            );
+
+            let mixed = usage_text(locale, &[(100, Some(40), None, 10), (50, None, None, 5)]);
+            assert_eq!(mixed.matches(unreported).count(), 2, "{locale}: {mixed}");
             assert!(mixed.contains("150"), "{locale}: {mixed}");
             assert!(!mixed.contains('%'), "{locale}: {mixed}");
 
-            let anomalous = usage_text(locale, &[(10, Some(20), 5)]);
+            // Missing cache-write is zero and must not block the session ratio.
+            let missing_write = usage_text(
+                locale,
+                &[(100, Some(40), None, 10), (50, Some(10), None, 5)],
+            );
+            assert!(missing_write.contains("33.3%"), "{locale}: {missing_write}");
+            assert!(
+                !missing_write.contains(unreported),
+                "{locale}: {missing_write}"
+            );
+
+            let anomalous = usage_text(locale, &[(10, Some(20), None, 5)]);
             assert!(anomalous.contains(anomaly), "{locale}: {anomalous}");
             assert!(!anomalous.contains('%'), "{locale}: {anomalous}");
-            assert!(!anomalous.contains("10.0%"), "{locale}: {anomalous}");
 
-            let zero_input = usage_text(locale, &[(0, Some(0), 0)]);
+            let zero_input = usage_text(locale, &[(0, Some(0), None, 0)]);
             assert!(!zero_input.contains('%'), "{locale}: {zero_input}");
         }
+    }
+
+    #[test]
+    fn billed_input_ratio_uses_cache_read_write_and_clamps_uncached_input() {
+        assert_eq!(billed_input_tokens(100, Some(40), Some(10)), 100);
+        assert_eq!(billed_input_tokens(100, Some(40), None), 100);
+        assert_eq!(billed_input_tokens(100, None, Some(10)), 100);
+        // Cache portions that exceed provider input are clamped to zero uncached
+        // input; the billed denominator is their sum.
+        assert_eq!(billed_input_tokens(100, Some(40), Some(80)), 120);
+        assert_eq!(billed_input_tokens(0, Some(0), None), 0);
+
+        assert_eq!(usage_ratio(100, Some(40), None), Text::from("40.0%"));
+        assert_eq!(usage_ratio(100, Some(40), Some(10)), Text::from("40.0%"));
+        assert_eq!(
+            usage_ratio(100, Some(40), Some(80)),
+            messages::ui_usage_anomaly().into()
+        );
+        assert_eq!(
+            usage_ratio(100, None, None),
+            messages::ui_usage_unreported().into()
+        );
+        assert_eq!(
+            usage_ratio(100, Some(120), None),
+            messages::ui_usage_anomaly().into()
+        );
+        assert_eq!(usage_ratio(0, Some(0), None), Text::from("none"));
+    }
+
+    #[tokio::test]
+    async fn session_usage_includes_compaction_and_excludes_child_sessions() {
+        use codebase_agent::*;
+
+        struct UsageModel(std::collections::VecDeque<Result<ModelSample, ModelError>>);
+        impl Model for UsageModel {
+            async fn sample(&mut self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
+                panic!("usage is sampled through sample_with_usage")
+            }
+            async fn sample_with_usage(
+                &mut self,
+                _: ModelRequest,
+            ) -> Result<ModelSample, ModelError> {
+                self.0.pop_front().expect("the test model has a sample")
+            }
+        }
+
+        let main = UsageModel(std::collections::VecDeque::from([
+            Ok(ModelSample::new(
+                ModelResponse::tool_calls([ToolCallIntent::new(
+                    ProviderCallId::new("call-1"),
+                    "echo",
+                    "{}",
+                )])
+                .unwrap(),
+                Some(TokenUsage::with_cached_and_write(100, Some(40), None, 5)),
+            )),
+            Ok(ModelSample::new(
+                ModelResponse::final_text("answer"),
+                Some(TokenUsage::with_cached_and_write(
+                    200,
+                    Some(100),
+                    Some(10),
+                    20,
+                )),
+            )),
+        ]));
+        let compactor = ModelCompactor::new(UsageModel(std::collections::VecDeque::from([Ok(
+            ModelSample::new(
+                ModelResponse::final_text("summary"),
+                Some(TokenUsage::with_cached_and_write(50, Some(10), None, 5)),
+            ),
+        )])));
+        let repository_root =
+            std::env::temp_dir().join(crate::new_runtime_id("tui-usage-repository"));
+        let store_root = std::env::temp_dir().join(crate::new_runtime_id("tui-usage-store"));
+        std::fs::create_dir_all(&repository_root).unwrap();
+        std::fs::create_dir_all(&store_root).unwrap();
+        let repository = RepositoryBinding::new(&repository_root).unwrap();
+        let store_path = store_root.join("thread.jsonl");
+        let store = JsonlThreadStore::create(&store_path, "main-thread", &repository).unwrap();
+        let mut main_agent = Agent::with_tool_executor(
+            main,
+            ScriptedTool::respond_with(ToolResult::success("tool output")),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("main-thread", "main-session").unwrap(),
+        )
+        .with_auto_compactor(compactor, 1)
+        .unwrap()
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(
+            main_agent.run_turn("question").await.unwrap().content(),
+            "answer"
+        );
+
+        let mut child_agent = Agent::new(
+            UsageModel(std::collections::VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("child answer"),
+                Some(TokenUsage::with_cached_and_write(
+                    1000,
+                    Some(0),
+                    Some(0),
+                    100,
+                )),
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("main-thread", "child-session").unwrap(),
+        );
+        assert_eq!(
+            child_agent
+                .run_turn("child question")
+                .await
+                .unwrap()
+                .content(),
+            "child answer"
+        );
+
+        let mut state = state();
+        state.session_id = "main-session".to_owned();
+        for record in main_agent.trace_records() {
+            state.observe(RunObservation::Trace(record.clone()));
+        }
+        for record in child_agent.trace_records() {
+            state.observe(RunObservation::Trace(record.clone()));
+        }
+
+        // Two main samples plus one accepted compaction sample; the child's
+        // 1000-token sample stays outside the main-thread session.
+        assert_eq!(state.usage.requests, 3);
+        assert_eq!(state.usage.input_tokens, 350);
+        assert_eq!(state.usage.output_tokens, 30);
+        assert_eq!(state.usage.cache_write_input_tokens, 10);
+        let notice = state.locale.text(&state.usage_notice());
+        assert!(notice.contains("42.9%"), "{notice}");
+        assert!(!notice.contains("1000"), "{notice}");
+        let _ = std::fs::remove_dir_all(&store_root);
+        let _ = std::fs::remove_dir_all(&repository_root);
     }
 
     #[test]

@@ -261,13 +261,23 @@ impl StreamTurn {
                     // DeepSeek reports cache hits on the usage object itself.
                     raw.get("prompt_cache_hit_tokens").and_then(Value::as_u64)
                 };
+                // genai maps `cache_creation_tokens` from provider prompts that
+                // report a cache-write breakdown. DeepSeek/MiMo omit it, so the
+                // fixed SDK path leaves cache writes unreported. genai's
+                // zero-as-none normalization also hides an explicit zero.
+                let cache_write_input_tokens = usage
+                    .prompt_tokens_details
+                    .as_ref()
+                    .and_then(|details| details.cache_creation_tokens)
+                    .and_then(|n| u64::try_from(n).ok());
                 self.usage = usage
                     .prompt_tokens
                     .and_then(|n| u64::try_from(n).ok())
                     .map(|input| {
-                        TokenUsage::with_cached(
+                        TokenUsage::with_cached_and_write(
                             input,
                             cached_input_tokens,
+                            cache_write_input_tokens,
                             usage
                                 .completion_tokens
                                 .and_then(|n| u64::try_from(n).ok())
@@ -282,9 +292,14 @@ impl StreamTurn {
                 .get("prompt_tokens_details")
                 .and_then(|details| details.get("cached_tokens"))
                 .and_then(Value::as_u64);
-            self.usage = Some(TokenUsage::with_cached(
+            let cache_write_input_tokens = usage
+                .get("prompt_tokens_details")
+                .and_then(|details| details.get("cache_write_tokens"))
+                .and_then(Value::as_u64);
+            self.usage = Some(TokenUsage::with_cached_and_write(
                 input,
                 cached_input_tokens,
+                cache_write_input_tokens,
                 usage["completion_tokens"].as_u64().unwrap_or(0),
             ));
         }
@@ -754,6 +769,107 @@ mod tests {
             .cached_input_tokens(),
             Some(40)
         );
+
+        // Raw Chat reads the OpenAI-compatible cache-write detail.
+        assert_eq!(
+            usage_for(
+                StreamContract::Custom,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":10}
+                })
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            Some(10)
+        );
+        assert_eq!(
+            usage_for(
+                StreamContract::Custom,
+                json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":40}})
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            None
+        );
+        assert_eq!(
+            usage_for(
+                StreamContract::Custom,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cached_tokens":40,"cache_write_tokens":0}
+                })
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            Some(0)
+        );
+        for malformed in [
+            json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cache_write_tokens":null}}),
+            json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cache_write_tokens":"10"}}),
+            json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":null}),
+        ] {
+            assert_eq!(
+                usage_for(StreamContract::Custom, malformed)
+                    .unwrap()
+                    .cache_write_input_tokens(),
+                None
+            );
+        }
+
+        // SDK Chat uses genai's mapped cache-creation field (Anthropic semantics),
+        // not the raw OpenAI-compatible cache-write key.
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cache_creation_tokens":10}
+                })
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            Some(10)
+        );
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cache_write_tokens":10}
+                })
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            None
+        );
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cache_creation_tokens":0}
+                })
+            )
+            .unwrap()
+            .cache_write_input_tokens(),
+            None
+        );
+        for malformed in [
+            json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cache_creation_tokens":null}}),
+            json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cache_creation_tokens":"10"}}),
+        ] {
+            assert_eq!(
+                usage_for(StreamContract::SdkStrict, malformed)
+                    .and_then(|usage| usage.cache_write_input_tokens()),
+                None
+            );
+        }
     }
 
     #[test]

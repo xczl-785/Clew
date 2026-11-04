@@ -15,7 +15,7 @@
 - 核心 Trace 只在 Harness 生命周期和控制面状态发生变化时产生事件；不得为流式 token、SSE chunk、逐文件扫描或工具正文逐项产生审计事件。高频性能数据应由后续 metrics、采样日志或专用诊断通道承载。
 - 自动压缩进入候选生成前记录 `CompactionStarted`；请求失败、空 replacement、无有效缩减、仍然超限、缺少 store 或 checkpoint 持久化失败记录带稳定低基数原因的 `CompactionFailed`。只有 checkpoint 已持久化且运行态 History 已替换后才记录 `CompactionSucceeded`，随后下一次 `ModelRequested` 表达同 Turn 继续采样。事件只包含计数、大小、原因和 checkpoint sequence，不包含摘要或 History 正文。
 - `ContextTokensMeasured` 同时提供当前 token、输入容量、自动压缩阈值和 `estimated/hybrid` 来源，供界面显示容量百分比与接近阈值状态。界面可以保留最近测量并投影压缩中/失败状态，但不得读取 History 重新估算、修改阈值或发起压缩。
-- `ModelUsageMeasured { input_tokens, cached_input_tokens, output_tokens }` 是低频率的模型结果观测，只在一次模型采样被接受、响应规范化成功且提供用量后产生，失败或重试中的失败尝试不产生。`cached_input_tokens = None` 表示供应方未报告缓存命中，`Some(0)` 表示明确报告为零；两者不得合并为同一事实。该事件只进入当前进程内存 Trace 供界面投影，不持久化、不重放、不进入模型可见 History，也不改变模型请求/结果的重试或接受语义。
+- `ModelUsageMeasured { input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens }` 是低频率的模型结果观测，只在一次模型采样被接受、响应规范化成功且提供用量后产生，失败或重试中的失败尝试不产生。成功压缩候选属于已接受采样，也产生一次该观测并归入同一会话；失败压缩不产生。`cached_input_tokens = None`或`cache_write_input_tokens = None`表示供应方未报告该缓存分项，`Some(0)`表示明确报告为零；两者不得合并为同一事实。展示口径为`uncachedInput = input - cacheRead - cacheWrite`（下限0）、`billedInput = uncachedInput + cacheRead + cacheWrite`、命中率`= cacheRead / billedInput`；缺失cacheWrite按0参与计费输入，缺失cacheRead显示未报告。`/usage`的会话聚合只统计主线程（`（主线程）`），子Agent用量独立且不并入。该事件只进入当前进程内存Trace供界面投影，不持久化、不重放、不进入模型可见History，也不改变模型请求/结果的重试或接受语义。
 - 最小 Trace 不复制工具参数、工具正文或模型诊断。内存 TraceRecord 是当前运行事实，由界面和测试消费；独立 CLI JSONL Trace 输出入口已退役。时间戳、外部日志后端和 Trace 持久化不属于 Harness 执行语义的事实来源。
 
 - Agent 先把 TraceRecord 追加到当前 Turn 的内存 Trace，再按同一 EventSequence 交给进程内观察者。观察者只是实时投影；接收端关闭或渲染失败不得改变 Turn 结果、History、Thread 事实或 Trace 顺序。

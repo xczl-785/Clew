@@ -6,7 +6,7 @@ Skills 的 7 项明细由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 唯一维护�
 
 ## 分类索引
 
-按可启动性/依赖分类，共 44 项；缓存命中检测与 `/usage` 已转入 STATUS Active。分类是当前判断，不是启动授权；每项的具体边界以正文为准。
+按可启动性/依赖分类，共 45 项；缓存命中检测与 `/usage` 已转入 STATUS Active。分类是当前判断，不是启动授权；每项的具体边界以正文为准。
 
 ### 可直接启动（7）
 
@@ -50,7 +50,7 @@ Skills 的 7 项明细由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 唯一维护�
 - [S25 Skill脚本执行、依赖安装、写入与权限审批](#skills-延期索引)
 - [S27 Executor、Cloud、Custom等远端来源](#skills-延期索引)
 
-### 研究/架构设计（6）
+### 研究/架构设计（7）
 
 先调研或统一设计，不能直接切实现。
 
@@ -60,6 +60,7 @@ Skills 的 7 项明细由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 唯一维护�
 - [项目trust生命周期](#项目规则对齐后续本轮不自动启动)
 - [S14 主动刷新与自动监控统一交互](#skills-延期索引)
 - [S22-D 完整world state统一机制](#skills-延期索引)
+- [SDK 双协议支持（调研完成，未启动）](#sdk-双协议支持调研完成未启动)
 
 ### 缺陷/验证闭环（5）
 
@@ -226,6 +227,16 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 同时梳理配置文件的组织、命名、字段说明和人工可读性，以及读取、解析、版本或引用异常的诊断与恢复流程。当前config.json中service-N/model-N等条目关系不直观，用户清理MiMo时难以判断需要删哪些条目，这是本专题的实际触发案例。启动后参考OpenCode等软件的当前设计，但先明确本工程的生命周期和状态归属，不直接照搬格式。
 
 启动条件：用户以后明确安排此专题；本轮仅记录，不开展外部调研、配置格式迁移或生命周期改造。与已完成的跨协议历史投影分属不同专题。
+
+## SDK 双协议支持（调研完成，未启动）
+
+2026-11-04 调研结论：按 SDK 同时支持 OpenAI Chat Completions 与 Responses，协议仍是 profile 级显式选择；不统一改为 Responses。默认保持：OpenAI SDK Responses、DeepSeek/MiMo Chat、SIWC Responses、Custom Chat。主要改动是放宽固定协议校验、用现有 `ModelMetadata.chat` / `responses` 三态表达模型级支持、自动创建使用 provider 默认；UI 第一阶段不改。生产代码约 150–250 行，另有测试和文档。
+
+Provider 支持：OpenAI provider 级两者，但存在 Responses-only/Chat-only 模型；DeepSeek 官方支持两者，Responses 不支持 `prompt_cache_key`；MiMo Responses 仅 v2.6 文本模型；SIWC 仅 Responses；Custom 端点决定。未来给 DeepSeek/MiMo 接入 Responses 时，Responses 请求需要 provider capability，避免发送 `prompt_cache_key`。
+
+另发现：MiMo v2.5 / v2.5-pro 已于 2026-10-21 退役，当前模型目录仍列出；`config.example.json` 的 `deepseek-v4-flash` 为旧别名。目录清理独立处理。
+
+启动条件：缓存命中测试完成后由用户确认是否推进。
 
 ## 接入验证与按需扩展候选
 

@@ -533,8 +533,7 @@
     "args": {
       "requests": "number",
       "input": "number",
-      "cached": "text",
-      "non_cached": "text",
+      "cache_write": "text",
       "output": "number",
       "ratio": "text"
     },
@@ -545,8 +544,7 @@
     "args": {
       "model": "text",
       "input": "number",
-      "cached": "text",
-      "non_cached": "text",
+      "cache_write": "text",
       "output": "number",
       "ratio": "text"
     },

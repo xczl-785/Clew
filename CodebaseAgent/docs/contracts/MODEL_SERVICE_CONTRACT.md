@@ -68,6 +68,12 @@
 - 缓存读/写失败或损坏安全提示，不破坏模型/配置；重新成功操作可重建坏缓存。写入复用配置锁、配置版本及缓存版本比较和只读仓库路径保护，拒绝盲覆盖另一实例，不保存测试结果或研究Thread。`--config`不能借用另一配置来源缓存。
 - profile可选`visible`省略为true，隐藏仅影响日常选择列表，不删除配置或自动换当前模型；精简配置编辑保留已有可见性。发现成功、已配置、缺认证与草稿实际测试结果分别判断。
 
+## 模型用量计量
+
+- 已接受模型样本的`TokenUsage`可携带缓存读与缓存写：`cached_input_tokens`、`cache_write_input_tokens`均可缺失，缺失表示未报告，`Some(0)`表示明确为零。Responses/SIWC读取`input_tokens_details`，原始Chat读取`prompt_tokens_details`；SDK Chat使用genai映射的cache-creation字段，固定DeepSeek/MiMo无缓存写指标时保持未报告。
+- 展示口径统一为`uncachedInput = input - cacheRead - cacheWrite`（下限0）、`billedInput = uncachedInput + cacheRead + cacheWrite`、命中率`= cacheRead / billedInput`。缺失cacheWrite按0参与计算但不显示缓存写；缺失cacheRead显示未报告，不当作零命中；缓存合计大于供应方输入时显示数据异常且不计算负值。
+- 每个被接受样本（含成功压缩候选）产生一次用量观测；失败或重试中的失败尝试不计入。压缩请求继承同一根ThreadId/`prompt_cache_key`，其已接受样本计入同一会话；失败压缩不产生用量观测。`/usage`只统计主线程会话，子Agent用量独立，不并入主会话总计。该观测不持久化、不重放、不进入模型可见History。
+
 ## 独立验证
 
 - 当前配置界面的独立验证仅提供Custom草稿的测试连接；旧已保存profile的问答/工具测试入口与结果投影退役。模型协议层的工具往返能力仍由正式请求与wire回归验证。

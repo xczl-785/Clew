@@ -8,14 +8,14 @@ ui-command-usage = 檢視本次工作階段的 token 用量
 ui-usage-no-sample = 尚無模型請求
 ui-usage-unreported = 未回報
 ui-usage-anomaly = 資料異常
-ui-usage-session = 本次工作階段 · { $requests } 次請求 · 輸入 { $input } · 快取 { $cached } · 未快取 { $non_cached } · 輸出 { $output }{ $ratio ->
+ui-usage-session = 本次工作階段（主執行緒） · { $requests } 次請求 · 輸入 { $input } · 快取命中 { $ratio }（依計費輸入）{ $cache_write ->
     [none] { "" }
-   *[other] { " · 快取命中 " }{ $ratio }
-}
-ui-usage-last = 上次請求 · { $model } · 輸入 { $input } · 快取 { $cached } · 未快取 { $non_cached } · 輸出 { $output }{ $ratio ->
+   *[other] { " · 快取寫入 " }{ $cache_write }
+} · 輸出 { $output }
+ui-usage-last = 上次請求（診斷） · { $model } · 輸入 { $input } · 快取命中 { $ratio }（依計費輸入）{ $cache_write ->
     [none] { "" }
-   *[other] { " · 快取命中 " }{ $ratio }
-}
+   *[other] { " · 快取寫入 " }{ $cache_write }
+} · 輸出 { $output }
 ui-switch-running = 執行中無法切換模型；按 Esc 取消後再試
 ui-switch-running-short = 執行中無法切換
 ui-configure-running = 執行中無法設定連線；結束或取消後再試

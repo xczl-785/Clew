@@ -17,6 +17,12 @@
 
 所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat、DeepSeek/MiMo）不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
 
+## 用量计量与缓存写
+
+模型用量中的缓存读与缓存写分别建模：`cached_input_tokens`表示供应方报告的缓存命中，`cache_write_input_tokens`表示写入缓存部分的prompt token。两者均为可选：缺失表示供应方未报告，`Some(0)`表示明确报告为零，二者不得合并。Responses与SIWC读取完成响应`usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始Chat读取`usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`。SDK Chat读取genai映射的`prompt_tokens_details.cache_creation_tokens`（Anthropic语义的缓存写）；固定DeepSeek/MiMo没有该指标时保持未报告，genai把零值细节归一化为`None`的限制同样适用。字段缺失、`null`或类型不符均按未报告处理，不改变请求接受、重试或History语义。
+
+计量展示使用统一口径：`uncachedInput = provider input - cacheRead - cacheWrite`（下限0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率`= cacheRead / billedInput`。会话行只聚合已接受样本（含成功压缩候选），主线程与子Agent用量分别统计；缺失cacheWrite按0参与计费输入但不伪造缓存写事实，缺失cacheRead仍显示未报告。计量只进入当前进程内存观测，不持久化、不重放、不进入模型可见History。
+
 ## Chat思考控制与能力来源
 
 面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。
