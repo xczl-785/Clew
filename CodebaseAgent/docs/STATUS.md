@@ -6,12 +6,16 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Permanent Responses diagnostics implemented; cache restart behavior audited` |
-| Active | 用户授权普通API与SIWC共用正式WARN/DEBUG失败诊断，并核查缓存命中统计的重启接续；不实施usage持久化，不替换安装程序 |
-| Recommended action | 推送正式诊断后，在新构建复现原第二轮响应错误并按安全日志确定具体原因；本机安装版仍为223ae9f，性能修复与本次日志未安装 |
-| Open decision | 本轮无待确认实施项；真实模型效果由用户验收，阶段二明确不安装；此前Deferred主题不随本轮重开 |
+| State | `Permanent Responses diagnostics and TUI performance installed; reproduction pending` |
+| Active | 用户最新明确要求直接替换安装；已安装5a44573源码对应debug构建（含正式日志与TUI性能修复），等待原场景复现以定位具体响应拒绝原因 |
+| Recommended action | 重新启动CBA复现；默认WARN可定位失败阶段/终态，需预算和结构时开启responses_diagnostics模块DEBUG；报错后正常退出再读取日志，不沿用旧版通用分类猜根因 |
+| Open decision | 当前无待确认安装项；真实模型根因待复现，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### 正式诊断版本安装与复现准备（2026-11-04）
+
+用户再现失败的运行39444仍为旧安装版223ae9f（SHA-256核对一致），只留下invalid_response/provider_response_parse，无法据此缩小具体拒绝分支。用户随后明确要求直接替换安装，覆盖之前暂不安装的约束。已用日常脚本编译5a44573并安装到默认cargo bin，包含正式诊断和TUI性能修复、不改PATH；正式安装程序与编译产物SHA-256一致（3f4c728d43823f363ba8e5505c0c1b69900b8276ce7ad898a4c7ca7c3a5ade1d）。未自动调用付费API。下一步由用户重启复现并正常退出，再按新日志确定根因。
 
 ### 正式Responses诊断与缓存重启核查（2026-11-04）
 
