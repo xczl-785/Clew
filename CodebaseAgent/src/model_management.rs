@@ -517,11 +517,20 @@ impl ModelManagement {
         let Some(profile) = document.models.profiles.get(id) else {
             return policy;
         };
-        if document.models.services[&profile.service].backend
-            == crate::app_config::ServiceBackend::OpenaiSdk
+        Self::working_policy_for(
+            &document.models.services[&profile.service],
+            policy,
+            &self.capability(id, credentials),
+        )
+    }
+    fn working_policy_for(
+        service: &ServiceSettings,
+        policy: codebase_agent::ReasoningPolicy,
+        capability: &CapabilityView,
+    ) -> codebase_agent::ReasoningPolicy {
+        if service.backend == crate::app_config::ServiceBackend::OpenaiSdk
             && policy == codebase_agent::ReasoningPolicy::Off
         {
-            let capability = self.capability(id, credentials);
             if !capability.levels.is_empty()
                 && !capability.levels.iter().any(|level| level == "none")
             {
@@ -631,42 +640,63 @@ impl ModelManagement {
         self.view_with_credentials(&SystemCredentials)
     }
 
+    fn service_unavailable(
+        &self,
+        service: &ServiceSettings,
+        credentials: &impl CredentialStore,
+    ) -> Option<Text> {
+        match &service.auth {
+            Authentication::SiwcAccount { registration } => {
+                match self.accounts.status(registration) {
+                    Some(codebase_agent::siwc_auth::ConnectionStatus::Ready) => None,
+                    Some(status) => Some(
+                        messages::management_account_status(
+                            crate::siwc_management::status_messages(status).1,
+                        )
+                        .into(),
+                    ),
+                    None => Some(messages::management_account_checking().into()),
+                }
+            }
+            Authentication::None => None,
+            Authentication::BearerEnv { variable } => std::env::var(variable)
+                .ok()
+                .filter(|key| !key.trim().is_empty())
+                .is_none()
+                .then(|| messages::management_environment_missing(variable).into()),
+            Authentication::LocalCredential { reference } => match credentials.read(reference) {
+                Ok(Some(key)) if !key.trim().is_empty() => None,
+                Ok(_) => Some(messages::management_credential_missing().into()),
+                Err(_) => Some(messages::management_credential_read().into()),
+            },
+        }
+    }
     fn view_with_credentials(&self, credentials: &impl CredentialStore) -> View {
         let mut rows = Vec::new();
         let mut capabilities = BTreeMap::new();
+        let mut access = BTreeMap::new();
+        if let Some(document) = &self.accepted {
+            for (id, service) in &document.models.services {
+                access.insert(
+                    id.clone(),
+                    (
+                        self.service_unavailable(service, credentials),
+                        self.catalog_for_service(id, credentials),
+                    ),
+                );
+            }
+        }
         if let Some(document) = &self.accepted {
             for (id, profile) in &document.models.profiles {
                 let service = &document.models.services[&profile.service];
-                let unavailable = match &service.auth {
-                    Authentication::SiwcAccount { registration } => {
-                        match self.accounts.status(registration) {
-                            Some(codebase_agent::siwc_auth::ConnectionStatus::Ready) => None,
-                            Some(status) => Some(
-                                messages::management_account_status(
-                                    crate::siwc_management::status_messages(status).1,
-                                )
-                                .into(),
-                            ),
-                            None => Some(messages::management_account_checking().into()),
-                        }
-                    }
-                    Authentication::None => None,
-                    Authentication::BearerEnv { variable } => std::env::var(variable)
-                        .ok()
-                        .filter(|key| !key.trim().is_empty())
-                        .is_none()
-                        .then(|| messages::management_environment_missing(variable).into()),
-                    Authentication::LocalCredential { reference } => {
-                        match credentials.read(reference) {
-                            Ok(Some(key)) if !key.trim().is_empty() => None,
-                            Ok(_) => Some(messages::management_credential_missing().into()),
-                            Err(_) => Some(messages::management_credential_read().into()),
-                        }
-                    }
-                };
-                let metadata = self.metadata(id, credentials);
+                let (service_error, record) = &access[&profile.service];
+                let actual = record.and_then(|record| {
+                    record.models.iter().find(|model| model.id == profile.model)
+                });
+                let unavailable = service_error.clone();
+                let metadata = crate::model_metadata::project(service, &profile.model, actual);
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
-                let capability = self.capability(id, credentials);
+                let capability = Self::capability_for(service, &profile.model, actual);
                 let reasoning_available = (capability.available
                     || (service.backend == crate::app_config::ServiceBackend::OpenaiSdk
                         && metadata.thinking.state == crate::model_metadata::Support::Unknown))
@@ -676,18 +706,18 @@ impl ModelManagement {
                             crate::app_config::ServiceBackend::ChatgptSiwc
                                 | crate::app_config::ServiceBackend::OpenaiSdk
                         ));
+                let policy = self
+                    .remembered_policy(id, credentials)
+                    .unwrap_or_else(|| profile.reasoning.clone());
+                let working_reasoning = Self::working_policy_for(service, policy, &capability);
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
                     field_issues: crate::model_metadata::field_issues(
                         service,
                         &profile.model,
-                        self.catalog_model(id, credentials),
+                        actual,
                     ),
-                    capacity: crate::model_budget::capacity(
-                        service,
-                        &profile.model,
-                        self.catalog_model(id, credentials),
-                    ),
+                    capacity: crate::model_budget::capacity(service, &profile.model, actual),
                     id: id.clone(),
                     visible: profile.visible,
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
@@ -701,7 +731,7 @@ impl ModelManagement {
                     directory_order: if service.backend
                         == crate::app_config::ServiceBackend::ChatgptSiwc
                     {
-                        self.catalog_model(id, credentials).and_then(|model| {
+                        actual.and_then(|model| {
                             self.memory
                                 .catalogs
                                 .get(&profile.service)?
@@ -713,12 +743,7 @@ impl ModelManagement {
                         None
                     },
                     protocol: profile.protocol.clone(),
-                    working_reasoning: self.working_policy(
-                        id,
-                        self.remembered_policy(id, credentials)
-                            .unwrap_or_else(|| profile.reasoning.clone()),
-                        credentials,
-                    ),
+                    working_reasoning,
                     reasoning_available,
                     identity: format!(
                         "{} · {} · {} [{}]",
@@ -741,42 +766,20 @@ impl ModelManagement {
 
         let mut catalogs = BTreeMap::new();
         if let Some(document) = &self.accepted {
-            for (id, service) in &document.models.services {
+            for id in document.models.services.keys() {
                 catalogs.insert(
                     id.clone(),
                     crate::model_catalog::CatalogView {
-                        insufficient_models: crate::model_catalog::CatalogScope::of_at(
-                            service,
-                            credentials,
-                            crate::siwc_management::accounts_root(self.store.path()),
-                        )
-                        .ok()
-                        .and_then(|scope| {
-                            self.memory.catalogs.get(id).filter(|record| {
-                                record.scope
-                                    == self.memory.catalog_scope(self.store.path(), id, &scope)
-                            })
-                        })
-                        .map_or(0, |record| {
+                        insufficient_models: access[id].1.map_or(0, |record| {
                             record
                                 .models
                                 .iter()
                                 .filter(|model| model.context == Some(1))
                                 .count()
                         }),
-                        updated_at_unix_seconds: crate::model_catalog::CatalogScope::of_at(
-                            service,
-                            credentials,
-                            crate::siwc_management::accounts_root(self.store.path()),
-                        )
-                        .ok()
-                        .and_then(|scope| {
-                            self.memory.catalogs.get(id).filter(|record| {
-                                record.scope
-                                    == self.memory.catalog_scope(self.store.path(), id, &scope)
-                            })
-                        })
-                        .and_then(|record| record.updated_at_unix_seconds),
+                        updated_at_unix_seconds: access[id]
+                            .1
+                            .and_then(|record| record.updated_at_unix_seconds),
                         error: self.catalog_errors.get(id).cloned(),
                         loading: self
                             .catalog_job
@@ -1471,25 +1474,26 @@ impl ModelManagement {
     ) -> Option<&crate::model_catalog::CatalogModel> {
         let document = self.accepted.as_ref()?;
         let profile = document.models.profiles.get(id)?;
-        let service = document.models.services.get(&profile.service)?;
+        self.catalog_for_service(&profile.service, credentials)?
+            .models
+            .iter()
+            .find(|item| item.id == profile.model)
+    }
+    fn catalog_for_service(
+        &self,
+        id: &str,
+        credentials: &impl CredentialStore,
+    ) -> Option<&crate::model_memory::Catalog> {
+        let service = self.accepted.as_ref()?.models.services.get(id)?;
         let scope = crate::model_catalog::CatalogScope::of_at(
             service,
             credentials,
             crate::siwc_management::accounts_root(self.store.path()),
         )
         .ok()?;
-        self.memory
-            .catalogs
-            .get(&profile.service)
-            .filter(|record| {
-                record.scope
-                    == self
-                        .memory
-                        .catalog_scope(self.store.path(), &profile.service, &scope)
-            })?
-            .models
-            .iter()
-            .find(|item| item.id == profile.model)
+        self.memory.catalogs.get(id).filter(|record| {
+            record.scope == self.memory.catalog_scope(self.store.path(), id, &scope)
+        })
     }
     fn metadata(
         &self,
@@ -1509,9 +1513,21 @@ impl ModelManagement {
         )
     }
     fn capability(&self, id: &str, credentials: &impl CredentialStore) -> CapabilityView {
+        let document = self.accepted.as_ref().expect("accepted configuration");
+        let profile = &document.models.profiles[id];
+        Self::capability_for(
+            &document.models.services[&profile.service],
+            &profile.model,
+            self.catalog_model(id, credentials),
+        )
+    }
+    fn capability_for(
+        service: &ServiceSettings,
+        model: &str,
+        actual: Option<&crate::model_catalog::CatalogModel>,
+    ) -> CapabilityView {
         use crate::model_metadata::Support;
-        let model = self.configured_model(id).expect("accepted model");
-        let metadata = self.metadata(id, credentials);
+        let metadata = crate::model_metadata::project(service, model, actual);
         let mut view = CapabilityView {
             available: metadata.thinking.state == Support::Supported,
             levels: Vec::new(),
@@ -1524,15 +1540,12 @@ impl ModelManagement {
             note: None,
         };
         if view.available
-            && let Some(reference) = crate::model_metadata::reference_effort(
-                &self.accepted.as_ref().unwrap().models.services[&model.service_id],
-                &model.model,
-            )
+            && let Some(reference) = crate::model_metadata::reference_effort(service, model)
         {
             view.levels = reference.levels;
             view.default_level = reference.default_level;
         }
-        if let Some(actual) = self.catalog_model(id, credentials)
+        if let Some(actual) = actual
             && let Some(effort) = &actual.effort
         {
             view.available = !effort.levels.is_empty();
@@ -1540,16 +1553,13 @@ impl ModelManagement {
             view.default_level = effort.default_level.clone();
             view.source = messages::management_thinking_catalog().into();
         }
-        if self
-            .catalog_model(id, credentials)
+        if actual
             .is_some_and(|model| model.has_issue(crate::model_catalog::CatalogField::EffortDefault))
         {
             view.default_level = None;
         }
-        if model.backend() == crate::app_config::ServiceBackend::Custom {
-            let declaration = self.accepted.as_ref().unwrap().models.services[&model.service_id]
-                .reasoning
-                .as_ref();
+        if service.backend == crate::app_config::ServiceBackend::Custom {
+            let declaration = service.reasoning.as_ref();
             if let Some(declaration) = declaration {
                 view.available = true;
                 view.levels = declaration.supported_levels.clone();
@@ -3324,6 +3334,61 @@ mod tests {
     }
     #[derive(Default)]
     struct FakeCredentials(RefCell<BTreeMap<String, String>>);
+    #[test]
+    fn model_view_resolves_shared_credentials_per_service() {
+        struct Count(std::cell::Cell<usize>);
+        impl CredentialStore for Count {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                self.0.set(self.0.get() + 1);
+                Ok(Some("fake".into()))
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        for count in [5, 140, 500] {
+            let mut document: ConfigFile =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            let mut service = document.models.services["deepseek"].clone();
+            service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+            service.base_url.clear();
+            service.extra_body = serde_json::json!({});
+            service.auth = Authentication::LocalCredential {
+                reference: "fixture-key".into(),
+            };
+            let mut profile = document.models.profiles["deepseek"].clone();
+            profile.protocol = "responses".into();
+            profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+            document.models.services = BTreeMap::from([("deepseek".into(), service)]);
+            document.models.profiles.clear();
+            document.models.default_profile = None;
+            for index in 0..count {
+                let mut p = profile.clone();
+                p.model = format!("fixture-{index}");
+                document.models.profiles.insert(format!("model-{index}"), p);
+            }
+            let fixture = Fixture::new(Some(&serde_json::to_string(&document).unwrap()));
+            let manager = fixture.management();
+            let credentials = Count(std::cell::Cell::new(0));
+            let started = std::time::Instant::now();
+            let view = manager.view_with_credentials(&credentials);
+            assert_eq!(view.rows.len(), count);
+            eprintln!(
+                "view profiles={count} elapsed_us={} credential_reads={} rows={}",
+                started.elapsed().as_micros(),
+                credentials.0.get(),
+                view.rows.len()
+            );
+            assert_eq!(
+                credentials.0.get(),
+                2,
+                "availability and catalog scope each resolve once per service"
+            );
+        }
+    }
     impl CredentialStore for FakeCredentials {
         fn read(&self, reference: &str) -> Result<Option<String>, String> {
             Ok(self.0.borrow().get(reference).cloned())

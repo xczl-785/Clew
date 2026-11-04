@@ -175,7 +175,12 @@ impl Accounts {
     }
 
     pub fn refresh(&mut self) {
+        self.start_refresh(true);
+    }
+
+    fn start_refresh(&mut self, show_loading: bool) {
         if self.listing.is_some() {
+            self.view.loading |= show_loading;
             return;
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -204,7 +209,7 @@ impl Accounts {
             }
             .in_current_span(),
         );
-        self.view.loading = true;
+        self.view.loading = show_loading;
         self.listing = Some((self.revision, receiver));
         self.next_refresh = Instant::now() + Duration::from_secs(2);
     }
@@ -435,6 +440,7 @@ impl Accounts {
                 if *revision == self.revision {
                     match result {
                         Ok(connections) => {
+                            changed |= self.view.connections != connections;
                             if self.listing_last_report.take().is_some() {
                                 let operation = codebase_agent::logging::new_operation_id();
                                 tracing::info!(
@@ -447,6 +453,10 @@ impl Accounts {
                             let pending = connections
                                 .iter()
                                 .find(|connection| connection.usage_notice_pending);
+                            changed |= self.view.usage_notice != pending.is_some()
+                                || self.view.usage_notice_registration.as_deref()
+                                    != pending
+                                        .map(|connection| connection.registration_id.as_str());
                             self.view.usage_notice = pending.is_some();
                             self.view.usage_notice_registration =
                                 pending.map(|connection| connection.registration_id.clone());
@@ -468,13 +478,14 @@ impl Accounts {
                                 self.listing_failures = 0;
                                 self.listing_last_report = Some(Instant::now());
                             }
+                            changed |= self.view.message != error;
                             self.view.message = error;
                         }
                     }
                 }
                 self.listing = None;
+                changed |= self.view.loading;
                 self.view.loading = false;
-                changed = true;
             }
         }
         if let Some((registration, receiver)) = &mut self.notice_job {
@@ -501,7 +512,9 @@ impl Accounts {
             }
         }
         if self.listing.is_none() && Instant::now() >= self.next_refresh {
-            self.refresh();
+            // Periodic reads do not publish a loading transition. Only new
+            // account facts should refresh the rest of the TUI.
+            self.start_refresh(false);
         }
         (changed, completion)
     }
@@ -617,6 +630,55 @@ mod tests {
             generation: 1,
             usage_notice_pending: false,
         }
+    }
+    fn listing_result(accounts: &mut Accounts, result: Result<Vec<SavedConnection>, Text>) -> bool {
+        let (sender, receiver) = oneshot::channel();
+        accounts.listing = Some((accounts.revision, receiver));
+        assert!(sender.send(result).is_ok());
+        accounts.poll().0
+    }
+    #[test]
+    fn unchanged_periodic_account_listing_does_not_refresh_tui_but_changes_do() {
+        let mut accounts = accounts();
+        assert!(!listing_result(&mut accounts, Ok(Vec::new())));
+        assert!(listing_result(&mut accounts, Ok(vec![saved()])));
+        assert!(!listing_result(&mut accounts, Ok(vec![saved()])));
+        let mut changed = saved();
+        changed.status = ConnectionStatus::NeedsLogin;
+        assert!(listing_result(&mut accounts, Ok(vec![changed.clone()])));
+        assert!(!listing_result(&mut accounts, Ok(vec![changed])));
+        let mut changed = saved();
+        changed.usage_notice_pending = true;
+        assert!(listing_result(&mut accounts, Ok(vec![changed.clone()])));
+        assert!(accounts.view.usage_notice);
+        assert!(!listing_result(&mut accounts, Ok(vec![changed])));
+        assert!(listing_result(&mut accounts, Ok(Vec::new())));
+        assert!(!listing_result(&mut accounts, Ok(Vec::new())));
+    }
+    #[test]
+    fn periodic_listing_errors_are_change_based_and_explicit_loading_still_finishes() {
+        let mut accounts = accounts();
+        let failure: Text = messages::accounts_list_failed().into();
+        assert!(listing_result(&mut accounts, Err(failure.clone())));
+        assert!(!listing_result(&mut accounts, Err(failure)));
+        accounts.view.loading = true;
+        assert!(listing_result(&mut accounts, Ok(Vec::new())));
+        assert!(!accounts.view.loading);
+        assert!(!listing_result(&mut accounts, Ok(Vec::new())));
+    }
+    #[tokio::test]
+    async fn periodic_refresh_is_silent_and_explicit_refresh_shows_loading() {
+        let mut accounts = accounts();
+        accounts.view.loading = false;
+        accounts.next_refresh = Instant::now();
+        assert!(!accounts.poll().0);
+        assert!(accounts.listing.is_some());
+        assert!(!accounts.view.loading);
+        // An explicit refresh also publishes loading when it reuses an in-flight periodic read.
+        accounts.refresh();
+        assert!(accounts.view.loading);
+        assert!(listing_result(&mut accounts, Ok(Vec::new())));
+        assert!(!accounts.view.loading);
     }
     #[tokio::test]
     async fn cancel_discards_late_login_and_progress_before_any_config_binding() {

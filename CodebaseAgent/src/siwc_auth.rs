@@ -132,7 +132,7 @@ fn auth_finished<T>(stage: &'static str, result: &Result<T, SiwcAuthError>) {
         ),
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedConnection {
     pub registration_id: String,
     pub email: Option<String>,
