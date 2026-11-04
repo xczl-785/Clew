@@ -474,6 +474,13 @@ pub enum TraceEvent {
         count: usize,
     },
     ModelReturnedFinalAnswer,
+    /// Low-frequency acceptance observation. Display-only, in-memory, and never
+    /// part of model-visible History.
+    ModelUsageMeasured {
+        input_tokens: u64,
+        cached_input_tokens: Option<u64>,
+        output_tokens: u64,
+    },
     ModelFailed {
         kind: ModelErrorKind,
         reason: Option<ModelErrorReason>,
@@ -743,6 +750,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     limits: AgentLimits,
     next_call_id: u64,
     identity: SessionIdentity,
+    cache_root_thread_id: Option<String>,
     next_turn_id: u64,
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
@@ -776,6 +784,7 @@ where
             limits,
             next_call_id: 1,
             identity,
+            cache_root_thread_id: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -811,6 +820,7 @@ where
             limits,
             next_call_id: 1,
             identity,
+            cache_root_thread_id: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -842,6 +852,7 @@ where
             limits: self.limits,
             next_call_id: self.next_call_id,
             identity: self.identity,
+            cache_root_thread_id: self.cache_root_thread_id,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -903,6 +914,7 @@ where
             limits,
             next_call_id: self.next_call_id,
             identity: self.identity,
+            cache_root_thread_id: self.cache_root_thread_id,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -919,6 +931,13 @@ where
     /// Applies to Step sampling and compaction, with a fresh deadline for each request operation.
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
         self.model_request_timing = Some(timing);
+        self
+    }
+
+    /// Root conversation identity for provider prompt-cache affinity. A root
+    /// Agent leaves this unset and falls back to its own ThreadId.
+    pub fn with_cache_root_thread_id(mut self, thread_id: impl Into<String>) -> Self {
+        self.cache_root_thread_id = Some(thread_id.into());
         self
     }
 
@@ -1402,6 +1421,12 @@ where
         self.model
     }
 
+    /// Root conversation identity used for provider prompt-cache affinity.
+    pub fn prompt_cache_root_thread_id(&self) -> &str {
+        self.cache_root_thread_id
+            .as_deref()
+            .unwrap_or_else(|| self.identity.thread_id().as_str())
+    }
     pub fn into_parts(self) -> (M, T, InMemoryHistory) {
         (self.model, self.tool_executor, self.history)
     }
@@ -1430,6 +1455,7 @@ where
             self.tool_executor.specifications(),
         )
         .with_instruction_context(self.tool_executor.project_instructions().cloned())
+        .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
     }
 
     fn prepare_model_request(
@@ -2053,7 +2079,9 @@ mod tests {
     use crate::history::{
         CallId, FunctionCall, FunctionCallBatch, HistoryError, InMemoryHistory, ProviderCallId,
     };
-    use crate::model::{Model, ModelError, ModelRequest, ModelResponse, ToolCallIntent};
+    use crate::model::{
+        Model, ModelError, ModelRequest, ModelResponse, ModelSample, TokenUsage, ToolCallIntent,
+    };
     use crate::repository::RepositoryBinding;
     use crate::thread_store::JsonlThreadStore;
     use crate::tools::{ScriptedTool, ToolExecutionRuntime, ToolResult};
@@ -2503,6 +2531,39 @@ mod tests {
         );
     }
 
+    struct CaptureModel(Option<ModelRequest>);
+
+    impl Model for CaptureModel {
+        async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            self.0 = Some(request);
+            Ok(ModelResponse::final_text("answer"))
+        }
+    }
+
+    #[tokio::test]
+    async fn model_request_uses_own_thread_or_inherited_root_cache_identity() {
+        for (identity, inherited_root, expected) in [
+            ("root-thread", None, "root-thread"),
+            ("child-thread", Some("root-thread"), "root-thread"),
+            ("nested-child-thread", Some("root-thread"), "root-thread"),
+        ] {
+            let mut agent = Agent::new(
+                CaptureModel(None),
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new(identity, "session").unwrap(),
+            );
+            if let Some(root) = inherited_root {
+                agent = agent.with_cache_root_thread_id(root);
+            }
+            agent.run_turn("question").await.unwrap();
+            let request = agent
+                .into_model()
+                .0
+                .expect("the model must observe one request");
+            assert_eq!(request.cache_root_thread_id(), Some(expected));
+        }
+    }
+
     struct SequenceModel(VecDeque<ModelResponse>);
 
     impl Model for SequenceModel {
@@ -2515,6 +2576,153 @@ mod tests {
         async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
             Ok(self.0.take().expect("the test model is sampled once"))
         }
+    }
+
+    struct UsageModel(VecDeque<Result<ModelSample, ModelError>>);
+
+    impl Model for UsageModel {
+        async fn sample(&mut self, _request: ModelRequest) -> Result<ModelResponse, ModelError> {
+            panic!("the usage model is sampled through sample_with_usage")
+        }
+
+        async fn sample_with_usage(
+            &mut self,
+            _request: ModelRequest,
+        ) -> Result<ModelSample, ModelError> {
+            self.0.pop_front().expect("the usage model has a sample")
+        }
+    }
+
+    fn usage_events<M, T, C>(agent: &Agent<M, T, C>) -> Vec<(u64, Option<u64>, u64)>
+    where
+        M: Model + Send,
+        T: crate::tools::ToolExecutor,
+        C: crate::compaction::Compactor,
+    {
+        agent
+            .trace_records()
+            .iter()
+            .filter_map(|record| match record.event() {
+                TraceEvent::ModelUsageMeasured {
+                    input_tokens,
+                    cached_input_tokens,
+                    output_tokens,
+                } => Some((*input_tokens, *cached_input_tokens, *output_tokens)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn accepted_sample_emits_one_usage_observation() {
+        let sample = ModelSample::new(
+            ModelResponse::final_text("answer"),
+            Some(TokenUsage::with_cached(100, Some(40), 5)),
+        );
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Ok(sample)])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-accepted").unwrap(),
+        );
+        assert_eq!(
+            agent.run_turn("question").await.unwrap().content(),
+            "answer"
+        );
+        assert_eq!(usage_events(&agent), vec![(100, Some(40), 5)]);
+    }
+
+    #[tokio::test]
+    async fn failed_sample_emits_no_usage_observation() {
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Err(ModelError::new(
+                crate::ModelErrorKind::Unavailable,
+                "offline",
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-failed").unwrap(),
+        );
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::Model { .. })
+        ));
+        assert!(usage_events(&agent).is_empty());
+    }
+
+    #[tokio::test]
+    async fn normalization_failure_emits_no_usage_observation() {
+        let native = || {
+            let saved = crate::history::ResponsesReplyState::new(
+                crate::history::ResponsesReplayScope {
+                    connection: "test".into(),
+                    endpoint: "https://example.invalid".into(),
+                    model: "m".into(),
+                },
+                "reply".into(),
+                vec![serde_json::json!({
+                    "id": "msg",
+                    "type": "message",
+                    "role": "assistant",
+                    "phase": "final_answer",
+                    "content": [{"type": "output_text", "text": "answer", "annotations": []}]
+                })],
+            )
+            .unwrap();
+            crate::history::AssistantState {
+                responses: Some(saved),
+                ..Default::default()
+            }
+        };
+        let sample = ModelSample::new(
+            ModelResponse::final_text("answer")
+                .with_state(native())
+                .with_state(native()),
+            Some(TokenUsage::with_cached(100, Some(40), 5)),
+        );
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Ok(sample)])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-normalization-failed").unwrap(),
+        );
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::Model { .. })
+        ));
+        assert!(usage_events(&agent).is_empty());
+    }
+
+    #[tokio::test]
+    async fn retry_success_emits_usage_once() {
+        let sample = ModelSample::new(
+            ModelResponse::final_text("answer"),
+            Some(TokenUsage::with_cached(100, None, 5)),
+        );
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([
+                Err(ModelError::transient(
+                    crate::ModelErrorKind::Unavailable,
+                    "transient offline",
+                )),
+                Ok(sample),
+            ])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-retry").unwrap(),
+        )
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_millis(1), Duration::from_secs(5)).unwrap(),
+        )
+        .with_model_retry_policy(ModelRetryPolicy::new(2, Duration::from_millis(1)).unwrap())
+        .unwrap();
+        assert_eq!(
+            agent.run_turn("question").await.unwrap().content(),
+            "answer"
+        );
+        assert_eq!(usage_events(&agent), vec![(100, None, 5)]);
+        assert!(
+            agent
+                .trace_records()
+                .iter()
+                .any(|record| matches!(record.event(), TraceEvent::ModelRetryScheduled { .. }))
+        );
     }
 
     struct EstimatingModel;
@@ -2691,6 +2899,7 @@ mod tests {
             limits,
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
+            cache_root_thread_id: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -2754,6 +2963,7 @@ mod tests {
             limits: AgentLimits::new(1, 1024 * 1024).unwrap(),
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
+            cache_root_thread_id: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),

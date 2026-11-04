@@ -110,6 +110,18 @@ pub(crate) fn sse(value: Value) -> String {
 }
 
 #[tokio::test]
+async fn chat_body_never_sends_prompt_cache_key() {
+    let body = sse(
+        json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]}),
+    ) + "data: [DONE]\n\n";
+    let (url, worker) = mock(body, 200);
+    let request = request().with_cache_root_thread_id(Some("root-thread".into()));
+    model(url, ModelAuth::None).sample(request).await.unwrap();
+    let (_, body) = worker.join().unwrap();
+    assert!(body.get("prompt_cache_key").is_none());
+}
+
+#[tokio::test]
 async fn preserves_fragmented_tool_batch_and_wire_history_ids() {
     use crate::{
         CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, ProviderCallId, ToolSpec,

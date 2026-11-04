@@ -569,6 +569,16 @@
     "context": "Provider configuration draft and feedback",
     "max_columns": null
   },
+  "provider-protocol-chat": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
+  "provider-protocol-responses": {
+    "args": {},
+    "context": "Provider configuration draft and feedback",
+    "max_columns": null
+  },
   "provider-context": {
     "args": {},
     "context": "Provider configuration draft and feedback",

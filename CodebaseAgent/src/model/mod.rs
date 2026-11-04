@@ -216,6 +216,7 @@ pub struct ModelRequest {
     instruction_context: Option<crate::project_instructions::InstructionSnapshot>,
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
+    cache_root_thread_id: Option<String>,
 }
 
 impl ModelRequest {
@@ -225,11 +226,22 @@ impl ModelRequest {
             instruction_context: None,
             history,
             tools,
+            cache_root_thread_id: None,
         }
     }
 
     pub fn instructions(&self) -> &str {
         &self.instructions
+    }
+
+    /// Root conversation identity for provider prompt-cache affinity.
+    pub fn with_cache_root_thread_id(mut self, thread_id: Option<String>) -> Self {
+        self.cache_root_thread_id = thread_id;
+        self
+    }
+
+    pub fn cache_root_thread_id(&self) -> Option<&str> {
+        self.cache_root_thread_id.as_deref()
     }
 
     pub fn with_instruction_context(
@@ -325,6 +337,9 @@ pub enum ModelResponse {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenUsage {
     input_tokens: u64,
+    /// `None` means the provider did not report cache hits; `Some(0)` is an
+    /// explicitly reported miss.
+    cached_input_tokens: Option<u64>,
     output_tokens: u64,
 }
 
@@ -332,12 +347,28 @@ impl TokenUsage {
     pub fn new(input_tokens: u64, output_tokens: u64) -> Self {
         Self {
             input_tokens,
+            cached_input_tokens: None,
+            output_tokens,
+        }
+    }
+
+    pub fn with_cached(
+        input_tokens: u64,
+        cached_input_tokens: Option<u64>,
+        output_tokens: u64,
+    ) -> Self {
+        Self {
+            input_tokens,
+            cached_input_tokens,
             output_tokens,
         }
     }
 
     pub fn input_tokens(self) -> u64 {
         self.input_tokens
+    }
+    pub fn cached_input_tokens(self) -> Option<u64> {
+        self.cached_input_tokens
     }
     pub fn output_tokens(self) -> u64 {
         self.output_tokens
@@ -618,6 +649,14 @@ mod tests {
     use super::ModelRequest;
     use crate::history::HistoryEntry;
     use crate::tools::ToolSpec;
+
+    #[test]
+    fn request_cache_root_identity_is_opt_in() {
+        let request = ModelRequest::new("i".to_owned(), Vec::new(), Vec::new());
+        assert_eq!(request.cache_root_thread_id(), None);
+        let request = request.with_cache_root_thread_id(Some("root-thread".to_owned()));
+        assert_eq!(request.cache_root_thread_id(), Some("root-thread"));
+    }
 
     #[test]
     fn canonical_request_size_accounts_for_each_model_visible_component() {

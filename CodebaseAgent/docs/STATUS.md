@@ -7,11 +7,23 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `macOS Seatbelt extracted, integrated and installed; user acceptance pending` |
-| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动 |
-| Recommended action | 从具体项目目录启动，或使用`codebase-agent --repo <项目目录>`；主目录包含应用数据，仍不能直接作为工作区。在Mac安装版用已配置模型试验临时工作区任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配 |
-| Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复 |
+| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动；缓存命中检测与`/usage`已技术实现；OpenAI Responses 的`prompt_cache_key`（root ThreadId）已接入，真实 Provider 命中率待验 |
+| Recommended action | 从具体项目目录启动，或使用`codebase-agent --repo <项目目录>`；主目录包含应用数据，仍不能直接作为工作区。在Mac安装版用已配置模型试验临时工作区任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配；用 SIWC 与 OpenAI SDK Responses 各跑多轮后运行`/usage`，确认缓存字段、显示与命中率 |
+| Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复；缓存优化与S23未启动，会话累计口径待真实数据确认；Custom Responses默认发送key，端点兼容与收益待验，SDK双协议支持另行调研 |
 
 ## Active
+
+### 缓存命中检测与 /usage
+
+用户选择先做检测与显示，不做缓存优化、S23、持久化或成本计算。`TokenUsage` 增加 `cached_input_tokens: Option<u64>`；Responses、SIWC、原始 Chat 与 SDK Chat 读取缓存字段，SDK Chat 在 `prompt_tokens_details.cached_tokens` 缺失时回退 DeepSeek 顶层 `prompt_cache_hit_tokens`。`ModelUsageMeasured` 只在采样成功、响应规范化成功且提供用量后记录；失败与重试中的失败尝试不计。TUI 新增按需 `/usage`，显示本会话累计与最近一次请求；未报告不当作零，`cached > input` 显示数据异常，不持久化、不进入 History、不改变状态行。
+
+验证：`cargo fmt --check` 通过；`cargo test --offline --lib usage` 12通过，`normalization_failure_emits_no_usage_observation` 1通过；子 Agent 另跑 `model::` 93、`agent::` 23、bin `usage` 4、context accounting 2、model retry 11，均0失败。未使用真实 Provider 验收 `/usage`。
+
+当前局限：SDK Chat 的显式零仍受 genai `zero_as_none` 限制；会话累计只要有一次样本未报告缓存，缓存合计显示未报告；不持久化，恢复会话从无用量开始。下一步：用 SIWC 与 OpenAI SDK Responses 各跑多轮后运行 `/usage`，确认 Provider 返回字段、显示与命中率。
+
+2026-11-04 续：OpenAI Responses 路径增加 `prompt_cache_key`，值为 root ThreadId；Custom Responses、OpenAI API SDK 与 SIWC 默认发送，SIWC 暂不带 session/thread 头，Chat 路径不发送。子 Agent 通过会话工厂继承顶层 root，嵌套子 Agent 同理；压缩继承 root，标题请求不发送。Custom 协议显示标签改为 `OpenAI Chat Completions` / `OpenAI Responses`，保存值仍为 `chat_completions` / `responses`。
+
+验证：`cargo fmt --check` 通过；`cargo test --offline --lib` 316通过，`--bins` 595通过/17忽略；定向覆盖请求亲和、root/子 Agent 继承与三语标签。全量集成测试仍有 HEAD 基线存在的 `cli_views` 启动提示断言失败；`subagent_catalog` 并行干扰后单跑通过；未改启动代码。未使用真实 Provider 验收命中率。
 
 ### 主目录启动诊断
 

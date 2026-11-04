@@ -35,6 +35,19 @@ fn completed(output: Value) -> String {
 }
 
 #[tokio::test]
+async fn custom_responses_sends_root_prompt_cache_key_by_default() {
+    let body = completed(
+        json!([{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]}]),
+    );
+    let (url, worker) = mock(body, 200);
+    let request = request().with_cache_root_thread_id(Some("root-thread".into()));
+    model(url, ModelAuth::None).sample(request).await.unwrap();
+    let (_, body) = worker.join().unwrap();
+    assert_eq!(body["prompt_cache_key"], "root-thread");
+    assert_eq!(body["store"], false);
+}
+
+#[tokio::test]
 async fn completed_output_must_preserve_calls_missing_from_incremental_events() {
     let first = json!({"type":"function_call","id":"item-1","call_id":"call-1","name":"read_file","arguments":"{}"});
     let second = json!({"type":"function_call","id":"item-2","call_id":"call-2","name":"list_files","arguments":"{}"});

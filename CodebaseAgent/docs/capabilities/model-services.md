@@ -72,7 +72,9 @@
 
 ### MS-008: Provider配置与后台目录补全
 
-`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。保存或关闭直接回对话，不进入目录或发布工作选择。
+`/configure`独立打开SDK/Custom分类的Provider入口，已配置项末尾绿色勾选。SDK只有API key输入，Custom精简表单提供模型ID、显式协议及容量；空容量以灰色默认提示采用256k/4k初始预算，纯数字覆盖。Custom协议项显示本地化的`OpenAI Chat Completions`与`OpenAI Responses`，保存值仍为`chat_completions`/`responses`。保存或关闭直接回对话，不进入目录或发布工作选择。
+
+Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`prompt_cache_key`；服务拒绝时按普通请求错误呈现，未提供关闭开关。Chat路径不发送该字段。
 
 后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。
 
@@ -164,6 +166,16 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 [证据：登录端口隔离](evidence/model-services.md#登录端口隔离)。
 
+### MS-017: 模型用量与缓存命中观测
+
+`TokenUsage` 可携带 `cached_input_tokens: Option<u64>`；`None` 表示供应方未报告，`Some(0)` 表示明确报告为零。Responses（Custom 与 SIWC）读取完成响应的 `usage.input_tokens_details.cached_tokens`；原始 Chat JSON 读取 `usage.prompt_tokens_details.cached_tokens`；SDK Chat 优先读取 `prompt_tokens_details.cached_tokens`，该字段缺失时回退到原始 `usage.prompt_cache_hit_tokens`（DeepSeek 字段）。字段缺失、`null` 或类型不符均解析为 `None`，不改变既有请求接受、重试或 History 语义。
+
+每个被接受的模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次。该观测只用于当前进程的按需用量投影，不持久化、不重放、不进入模型可见 History。
+
+当前局限：genai 0.6.5 将值为零的用量细节归一化为 `None`，因此 SDK Chat 中显式为零的 `prompt_tokens_details.cached_tokens` 仍无法与未报告区分；该字段缺失时 DeepSeek 顶层 `prompt_cache_hit_tokens` 会被读取，不再一律显示“未报告”。
+
+自动化回归覆盖三类 wire 解析、Agent 接受/失败/重试语义与 TUI 三语用量渲染。
+
 ## Impact Surface
 
 | 修改 | 回归 |
@@ -177,6 +189,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | 目录适用性、资料补缺或新profile预算 | MS-011、[协议 MS-007](model-protocols.md#ms-007-明确声明的chat思考与状态续接)、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 | 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
+| 用量缓存命中解析或 `/usage` 数据 | MS-017；Responses/Chat wire、Agent Trace 与 TUI 三语回归 |
 
 ## Verification limits
 

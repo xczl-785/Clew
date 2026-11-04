@@ -4,6 +4,18 @@ ui-command-models = 选择模型配置，保留当前会话
 ui-command-configure = 配置接入 · 发现模型 · 测试与启动默认
 ui-command-settings = 打开应用设置
 ui-command-language = 选择界面语言
+ui-command-usage = 查看本次会话的 token 用量
+ui-usage-no-sample = 尚无模型请求
+ui-usage-unreported = 未报告
+ui-usage-anomaly = 数据异常
+ui-usage-session = 本次会话 · { $requests } 次请求 · 输入 { $input } · 缓存 { $cached } · 未缓存 { $non_cached } · 输出 { $output }{ $ratio ->
+    [none] { "" }
+   *[other] { " · 缓存命中 " }{ $ratio }
+}
+ui-usage-last = 上次请求 · { $model } · 输入 { $input } · 缓存 { $cached } · 未缓存 { $non_cached } · 输出 { $output }{ $ratio ->
+    [none] { "" }
+   *[other] { " · 缓存命中 " }{ $ratio }
+}
 ui-switch-running = 运行中无法切换模型；Esc 取消后再试
 ui-switch-running-short = 运行中不可切换
 ui-configure-running = 运行中无法配置接入；结束或取消后再试

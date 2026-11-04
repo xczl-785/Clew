@@ -90,7 +90,8 @@ where
             summarized_history,
             self.tool_executor.specifications(),
         )
-        .with_instruction_context(request.instruction_context().cloned());
+        .with_instruction_context(request.instruction_context().cloned())
+        .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned));
         let identity = &self.identity;
         let next_event_sequence = &mut self.next_event_sequence;
         let trace_records = &mut self.trace_records;

@@ -62,6 +62,20 @@ fn model(config: SiwcModelConfig, url: String) -> SiwcModel {
 }
 
 #[test]
+fn request_body_carries_root_prompt_cache_key() {
+    let case = Case::new();
+    let request = ModelRequest::new(
+        "system".to_owned(),
+        vec![HistoryEntry::UserMessage("task".to_owned())],
+        vec![],
+    )
+    .with_cache_root_thread_id(Some("root-thread".to_owned()));
+    let body = request_body(&case.config(), &request).unwrap();
+    assert_eq!(body["prompt_cache_key"], "root-thread");
+    assert_eq!(body["store"], false);
+}
+
+#[test]
 fn instruction_context_is_a_separate_user_message_for_native_responses() {
     use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
     let case = Case::new();

@@ -245,12 +245,29 @@ impl StreamTurn {
             if let Some(raw) = value.get("usage").filter(|v| !v.is_null()) {
                 let usage =
                     serde_json::from_value::<genai::chat::Usage>(raw.clone()).unwrap_or_default();
+                // Primary source: the OpenAI-compatible prompt details. genai 0.6.5
+                // normalizes zero details to `None`; an explicit zero cache miss is
+                // therefore indistinguishable from an absent report for this field.
+                let details_cached = raw
+                    .get("prompt_tokens_details")
+                    .and_then(|details| details.get("cached_tokens"));
+                let cached_input_tokens = if details_cached.is_some() {
+                    usage
+                        .prompt_tokens_details
+                        .as_ref()
+                        .and_then(|details| details.cached_tokens)
+                        .and_then(|n| u64::try_from(n).ok())
+                } else {
+                    // DeepSeek reports cache hits on the usage object itself.
+                    raw.get("prompt_cache_hit_tokens").and_then(Value::as_u64)
+                };
                 self.usage = usage
                     .prompt_tokens
                     .and_then(|n| u64::try_from(n).ok())
                     .map(|input| {
-                        TokenUsage::new(
+                        TokenUsage::with_cached(
                             input,
+                            cached_input_tokens,
                             usage
                                 .completion_tokens
                                 .and_then(|n| u64::try_from(n).ok())
@@ -261,8 +278,13 @@ impl StreamTurn {
         } else if let Some(usage) = value.get("usage").filter(|usage| !usage.is_null())
             && let Some(input) = usage["prompt_tokens"].as_u64()
         {
-            self.usage = Some(TokenUsage::new(
+            let cached_input_tokens = usage
+                .get("prompt_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+                .and_then(Value::as_u64);
+            self.usage = Some(TokenUsage::with_cached(
                 input,
+                cached_input_tokens,
                 usage["completion_tokens"].as_u64().unwrap_or(0),
             ));
         }
@@ -615,6 +637,123 @@ mod tests {
             },
             true,
         )
+    }
+
+    #[test]
+    fn usage_cache_details_follow_stream_contract() {
+        use super::StreamContract;
+        use serde_json::{Value, json};
+
+        fn usage_for(contract: StreamContract, usage: Value) -> Option<super::TokenUsage> {
+            let mut turn = super::StreamTurn {
+                contract,
+                ..Default::default()
+            };
+            turn.push(&json!({"choices":[],"usage":usage}).to_string())
+                .unwrap();
+            turn.push(
+                &json!({"choices":[{"index":0,"delta":{"role":"assistant","content":"answer"},"finish_reason":"stop"}]})
+                    .to_string(),
+            )
+            .unwrap();
+            turn.finish_with_reasoning(
+                &super::super::ReasoningOptions {
+                    dialect: Some(crate::ReasoningDialect::Mimo),
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap()
+            .into_parts()
+            .1
+        }
+
+        let reported = json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 5,
+            "prompt_tokens_details": {"cached_tokens": 40}
+        });
+        for contract in [StreamContract::Custom, StreamContract::SdkStrict] {
+            let usage = usage_for(contract, reported.clone()).unwrap();
+            assert_eq!(usage.input_tokens(), 100);
+            assert_eq!(usage.output_tokens(), 5);
+            assert_eq!(usage.cached_input_tokens(), Some(40));
+
+            assert_eq!(
+                usage_for(contract, json!({"prompt_tokens":100,"completion_tokens":5}))
+                    .and_then(|usage| usage.cached_input_tokens()),
+                None
+            );
+            assert_eq!(
+                usage_for(
+                    contract,
+                    json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":null}})
+                )
+                .and_then(|usage| usage.cached_input_tokens()),
+                None
+            );
+            assert_eq!(
+                usage_for(
+                    contract,
+                    json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":"40"}})
+                )
+                .and_then(|usage| usage.cached_input_tokens()),
+                None
+            );
+        }
+        // Raw JSON preserves an explicit zero; genai normalizes zero details to None.
+        assert_eq!(
+            usage_for(
+                StreamContract::Custom,
+                json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0}})
+            )
+            .unwrap()
+            .cached_input_tokens(),
+            Some(0)
+        );
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0}})
+            )
+            .unwrap()
+            .cached_input_tokens(),
+            None
+        );
+        // DeepSeek reports cache hits at the usage top level in the SDK stream.
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({"prompt_tokens":100,"completion_tokens":5,"prompt_cache_hit_tokens":40})
+            )
+            .unwrap()
+            .cached_input_tokens(),
+            Some(40)
+        );
+        // The raw top-level fallback is scoped to the SDK branch.
+        assert_eq!(
+            usage_for(
+                StreamContract::Custom,
+                json!({"prompt_tokens":100,"completion_tokens":5,"prompt_cache_hit_tokens":40})
+            )
+            .and_then(|usage| usage.cached_input_tokens()),
+            None
+        );
+        // Prompt details remain primary when both fields are present.
+        assert_eq!(
+            usage_for(
+                StreamContract::SdkStrict,
+                json!({
+                    "prompt_tokens":100,
+                    "completion_tokens":5,
+                    "prompt_tokens_details":{"cached_tokens":40},
+                    "prompt_cache_hit_tokens":70
+                })
+            )
+            .unwrap()
+            .cached_input_tokens(),
+            Some(40)
+        );
     }
 
     #[test]

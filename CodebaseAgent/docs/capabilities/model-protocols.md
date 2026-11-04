@@ -17,7 +17,7 @@ MS 编号沿用原 model-services 的稳定引用；MS-017/018 为原未编号�
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
-ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。协议边界见[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
+ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。Responses请求体（Custom与OpenAI SDK）携带`prompt_cache_key`=根ThreadId，Chat请求体不发送该字段；SIWC同样发送根ThreadId。协议边界见[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
 
 固定接入流式回归已运行通过：`production::tests` 的 `fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta`、`fixed_provider_stream_rejects_partial_or_contradictory_facts` 和 `fixed_provider_request_fields_preserve_frozen_sdk_policy`。离线协议验证不代替所有真实服务验收。
 

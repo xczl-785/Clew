@@ -509,6 +509,50 @@
     "context": "ui presentation",
     "max_columns": null
   },
+  "ui-command-usage": {
+    "args": {},
+    "context": "ui presentation",
+    "max_columns": null
+  },
+  "ui-usage-no-sample": {
+    "args": {},
+    "context": "ui presentation",
+    "max_columns": null
+  },
+  "ui-usage-unreported": {
+    "args": {},
+    "context": "ui presentation",
+    "max_columns": null
+  },
+  "ui-usage-anomaly": {
+    "args": {},
+    "context": "ui presentation",
+    "max_columns": null
+  },
+  "ui-usage-session": {
+    "args": {
+      "requests": "number",
+      "input": "number",
+      "cached": "text",
+      "non_cached": "text",
+      "output": "number",
+      "ratio": "text"
+    },
+    "context": "ui presentation",
+    "max_columns": null
+  },
+  "ui-usage-last": {
+    "args": {
+      "model": "text",
+      "input": "number",
+      "cached": "text",
+      "non_cached": "text",
+      "output": "number",
+      "ratio": "text"
+    },
+    "context": "ui presentation",
+    "max_columns": null
+  },
   "ui-switch-running": {
     "args": {},
     "context": "ui presentation",

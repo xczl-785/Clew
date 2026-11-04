@@ -1118,9 +1118,9 @@ impl Form {
             if index == 4 {
                 frame.render_widget(
                     Paragraph::new(if self.protocol == 0 {
-                        "Chat Completions"
+                        locale.format(&messages::provider_protocol_chat())
                     } else {
-                        "Responses"
+                        locale.format(&messages::provider_protocol_responses())
                     })
                     .style(if self.focus == 4 {
                         Style::default().bg(theme::SELECTED)
@@ -1268,6 +1268,30 @@ mod tests {
         form.fields[3] = "model-a".to_owned().into();
         form
     }
+    #[test]
+    fn protocol_labels_use_openai_names_in_every_locale() {
+        let mut config = Configuration::new(view());
+        config.page = Page::Form(Box::new(custom()));
+        for id in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(id).unwrap();
+            for (protocol, expected) in [(0, "OpenAI Chat Completions"), (1, "OpenAI Responses")] {
+                let Page::Form(form) = &mut config.page else {
+                    unreachable!()
+                };
+                form.protocol = protocol;
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
+                terminal
+                    .draw(|frame| config.draw_localized(frame, frame.area(), &locale))
+                    .unwrap();
+                assert!(
+                    text(&terminal).contains(expected),
+                    "{id} protocol {protocol} must render {expected}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn language_changes_relabel_the_same_draft_without_changing_inputs() {
         let mut config = Configuration::new(view());

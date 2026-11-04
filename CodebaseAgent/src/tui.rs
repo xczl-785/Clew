@@ -343,6 +343,7 @@ impl SlashCommand {
             "/settings" => messages::ui_command_settings(),
             "/language" => messages::ui_command_language(),
             "/skills" => messages::skills_command(),
+            "/usage" => messages::ui_command_usage(),
             _ => unreachable!("registered command"),
         }
     }
@@ -390,6 +391,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/skills",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/usage",
         aliases: &[],
     },
 ];
@@ -1561,6 +1566,66 @@ struct ContextGauge {
     phase: ContextGaugePhase,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UsageSample {
+    input_tokens: u64,
+    cached_input_tokens: Option<u64>,
+    output_tokens: u64,
+}
+
+/// In-memory only; a recovered session starts empty. Session cache totals stay
+/// `None` unless every accepted sample reported a cached value.
+#[derive(Default)]
+struct UsageSnapshot {
+    requests: u64,
+    input_tokens: u64,
+    cached_input_tokens: u64,
+    cached_reported_requests: u64,
+    output_tokens: u64,
+    last: Option<UsageSample>,
+}
+
+impl UsageSnapshot {
+    fn record(&mut self, sample: UsageSample) {
+        self.requests = self.requests.saturating_add(1);
+        self.input_tokens = self.input_tokens.saturating_add(sample.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(sample.output_tokens);
+        if let Some(cached) = sample.cached_input_tokens {
+            self.cached_reported_requests = self.cached_reported_requests.saturating_add(1);
+            self.cached_input_tokens = self.cached_input_tokens.saturating_add(cached);
+        }
+        self.last = Some(sample);
+    }
+
+    fn cached_total(&self) -> Option<u64> {
+        (self.requests > 0 && self.cached_reported_requests == self.requests)
+            .then_some(self.cached_input_tokens)
+    }
+}
+
+/// Localized inputs for the usage line. `ratio` is the sentinel `"none"` when
+/// no percentage should be shown.
+fn usage_breakdown(input: u64, cached: Option<u64>) -> (Text, Text, Text) {
+    let unreported: Text = messages::ui_usage_unreported().into();
+    let anomaly: Text = messages::ui_usage_anomaly().into();
+    match cached {
+        None => (unreported.clone(), unreported, "none".into()),
+        Some(cached) if cached > input => (cached.to_string().into(), anomaly, "none".into()),
+        Some(cached) => {
+            let ratio = if input == 0 {
+                "none".to_owned()
+            } else {
+                format!("{:.1}%", cached as f64 * 100.0 / input as f64)
+            };
+            (
+                cached.to_string().into(),
+                (input - cached).to_string().into(),
+                ratio.into(),
+            )
+        }
+    }
+}
+
 #[derive(Default)]
 struct ConversationLayoutCache {
     animation_rows: Vec<text_animation::SweepRow>,
@@ -1710,6 +1775,7 @@ struct TuiState {
     slash_selection: usize,
     slash_completion_hidden: bool,
     context_gauge: Option<ContextGauge>,
+    usage: UsageSnapshot,
     scroll_drag: Option<ScrollDrag>,
     body_area: Rect,
     conversation_unread: usize,
@@ -2144,6 +2210,7 @@ impl TuiState {
             slash_selection: 0,
             slash_completion_hidden: false,
             context_gauge,
+            usage: UsageSnapshot::default(),
             scroll_drag: None,
             body_area: Rect::default(),
             conversation_unread: 0,
@@ -2212,7 +2279,7 @@ impl TuiState {
         let name = exact.map_or(question.as_str(), |command| command.name);
         let skills = question == "/skills" || question.starts_with("/skills ");
         let local = skills
-            || matches!(name, "/models" | "/settings" | "/language")
+            || matches!(name, "/models" | "/settings" | "/language" | "/usage")
             || self.managed_commands && slash_command_token(&question).is_some();
         if !local {
             return None;
@@ -2225,7 +2292,7 @@ impl TuiState {
             ));
             return Some(UiAction::Continue);
         }
-        if self.running && !skills && !matches!(name, "/settings" | "/language") {
+        if self.running && !skills && !matches!(name, "/settings" | "/language" | "/usage") {
             self.report_input_feedback(ComposerFeedback::CommandWhileRunning(name.to_owned()));
             return Some(UiAction::Continue);
         }
@@ -2243,6 +2310,11 @@ impl TuiState {
                 "/models" => self.open_models(),
                 "/configure" => UiAction::OpenConfiguration,
                 "/sessions" => UiAction::OpenSessions,
+                "/usage" => {
+                    let notice = self.usage_notice();
+                    self.notify_local(LocalNotice::Notice(notice));
+                    UiAction::Continue
+                }
                 "/new" if self.has_conversation_history => UiAction::NewConversation,
                 _ => UiAction::Continue,
             }
@@ -3349,8 +3421,51 @@ impl TuiState {
         }
     }
 
+    fn usage_notice(&self) -> Text {
+        let Some(last) = self.usage.last else {
+            return messages::ui_usage_no_sample().into();
+        };
+        let model = self
+            .model_presentation
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), |presentation| presentation.name.clone());
+        let (session_cached, session_non_cached, session_ratio) =
+            usage_breakdown(self.usage.input_tokens, self.usage.cached_total());
+        let (last_cached, last_non_cached, last_ratio) =
+            usage_breakdown(last.input_tokens, last.cached_input_tokens);
+        Text::Lines(vec![
+            messages::ui_usage_session(
+                session_cached,
+                self.usage.input_tokens,
+                session_non_cached,
+                self.usage.output_tokens,
+                session_ratio,
+                self.usage.requests,
+            )
+            .into(),
+            messages::ui_usage_last(
+                last_cached,
+                last.input_tokens,
+                model,
+                last_non_cached,
+                last.output_tokens,
+                last_ratio,
+            )
+            .into(),
+        ])
+    }
+
     fn observe_context(&mut self, event: &TraceEvent) {
         match event {
+            TraceEvent::ModelUsageMeasured {
+                input_tokens,
+                cached_input_tokens,
+                output_tokens,
+            } => self.usage.record(UsageSample {
+                input_tokens: *input_tokens,
+                cached_input_tokens: *cached_input_tokens,
+                output_tokens: *output_tokens,
+            }),
             TraceEvent::ContextTokensMeasured {
                 tokens,
                 input_capacity_tokens,
@@ -6760,6 +6875,86 @@ mod tests {
         }
     }
     #[test]
+    fn usage_command_is_local_and_does_not_start_a_turn() {
+        let mut state = state();
+        state.input = "/usage".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(state.active_group.is_none());
+        assert!(!state.running);
+        assert!(state.input.text.is_empty());
+        assert_eq!(state.public_feedback(), "尚无模型请求");
+    }
+
+    #[test]
+    fn usage_command_is_allowed_while_running_and_queues_its_notice() {
+        let mut state = state();
+        state.running = true;
+        state.input = "/usage".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert_eq!(state.pending_notices.len(), 1);
+        assert!(state.public_feedback().is_empty());
+    }
+
+    fn usage_text(locale: &str, samples: &[(u64, Option<u64>, u64)]) -> String {
+        let mut state = TuiState::new(metadata());
+        state.locale = codebase_agent::i18n::LocaleSnapshot::new(locale).unwrap();
+        for &(input_tokens, cached_input_tokens, output_tokens) in samples {
+            state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+                input_tokens,
+                cached_input_tokens,
+                output_tokens,
+            });
+        }
+        state.input = "/usage".to_owned().into();
+        assert!(matches!(
+            state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        state.public_feedback()
+    }
+
+    #[test]
+    fn usage_notice_renders_totals_last_request_unknown_and_anomaly_in_three_locales() {
+        for (locale, unreported, anomaly, no_sample) in [
+            (
+                "en",
+                "not reported",
+                "invalid data",
+                "No model requests yet",
+            ),
+            ("zh-Hans", "未报告", "数据异常", "尚无模型请求"),
+            ("zh-Hant", "未回報", "資料異常", "尚無模型請求"),
+        ] {
+            assert_eq!(usage_text(locale, &[]), no_sample);
+
+            let known = usage_text(locale, &[(100, Some(40), 10)]);
+            assert!(known.contains("test-model"), "{locale}: {known}");
+            assert!(known.contains("40"), "{locale}: {known}");
+            assert!(known.contains("60"), "{locale}: {known}");
+            assert!(known.contains("40.0%"), "{locale}: {known}");
+
+            let mixed = usage_text(locale, &[(100, Some(40), 10), (50, None, 5)]);
+            assert_eq!(mixed.matches(unreported).count(), 4, "{locale}: {mixed}");
+            assert!(mixed.contains("150"), "{locale}: {mixed}");
+            assert!(!mixed.contains('%'), "{locale}: {mixed}");
+
+            let anomalous = usage_text(locale, &[(10, Some(20), 5)]);
+            assert!(anomalous.contains(anomaly), "{locale}: {anomalous}");
+            assert!(!anomalous.contains('%'), "{locale}: {anomalous}");
+            assert!(!anomalous.contains("10.0%"), "{locale}: {anomalous}");
+
+            let zero_input = usage_text(locale, &[(0, Some(0), 0)]);
+            assert!(!zero_input.contains('%'), "{locale}: {zero_input}");
+        }
+    }
+
+    #[test]
     fn session_and_new_slash_commands_are_local_actions() {
         for command in ["/sessions", "/session", "/list", "/resume", "/continue"] {
             let mut state = state();
@@ -6865,7 +7060,8 @@ mod tests {
                 "/configure",
                 "/settings",
                 "/language",
-                "/skills"
+                "/skills",
+                "/usage"
             ]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {

@@ -897,6 +897,39 @@ mod tests {
     }
 
     #[test]
+    fn subagent_factory_inherits_root_cache_identity() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let inherited = fixture
+            .factory
+            .clone()
+            .with_cache_root_thread_id("root-thread")
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("child-thread", "child-session").unwrap(),
+                &snapshot,
+                SubagentOrigin::from_history("root-thread", "child", ForkHistory::None, &[])
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(inherited.agent.prompt_cache_root_thread_id(), "root-thread");
+
+        let root = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("root-thread", "root-session").unwrap(),
+                &snapshot,
+                SubagentOrigin::from_history("other-thread", "root", ForkHistory::None, &[])
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(root.agent.prompt_cache_root_thread_id(), "root-thread");
+    }
+
+    #[test]
     fn delete_current_returns_to_lazy_blank_and_keeps_model() {
         let fixture = Fixture::new();
         let mut runtime = fixture.active();
@@ -1557,6 +1590,7 @@ pub(crate) struct SessionFactory {
     skill_environment: Option<SkillEnvironment>,
     inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
+    cache_root_thread_id: Option<String>,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
 }
@@ -1631,6 +1665,7 @@ impl SessionFactory {
             skill_environment: None,
             inherited_permissions: None,
             global_instruction_source: Default::default(),
+            cache_root_thread_id: None,
             #[cfg(test)]
             faults: Default::default(),
         }
@@ -1654,6 +1689,13 @@ impl SessionFactory {
         permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     ) -> Self {
         self.inherited_permissions = permissions;
+        self
+    }
+
+    /// Children created through this factory inherit the root conversation
+    /// identity rather than their own child ThreadId.
+    pub fn with_cache_root_thread_id(mut self, thread_id: impl Into<String>) -> Self {
+        self.cache_root_thread_id = Some(thread_id.into());
         self
     }
 
@@ -1959,7 +2001,12 @@ impl SessionFactory {
             .project_instructions()
             .map(|snapshot| snapshot.global_documents())
             .unwrap_or_default();
+        let cache_root_thread_id = self
+            .cache_root_thread_id
+            .clone()
+            .unwrap_or_else(|| identity.thread_id().as_str().to_owned());
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
+            .with_cache_root_thread_id(cache_root_thread_id)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)
             .expect("validated auto compaction threshold")

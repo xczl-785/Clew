@@ -13,6 +13,10 @@
 - OpenAI API SDK使用`https://api.openai.com/v1/`及Responses协议，认证沿现有环境来源或本机凭据引用，不增加ChatGPT登录。首轮只接受`reasoning.mode=off`与空`extra_body`；原始SSE的完整成功终态、函数工具、结果回传及usage须经本地严格验证，SDK规范化视图丢掉的未知/不透明项不能被忽略。`store=false`，不使用远端会话或`previous_response_id`；历史保存、恢复和循环仍由本地Harness拥有。
 - OpenAI已核对的无思考精确模型`gpt-4.1`/`gpt-4.1-2025-04-14`不发送思考参数，其他ID显式发送`reasoning.effort=none`；未知模型标未确认，不保证接受该参数，拒绝后不隐式改为服务默认思考。普通API SDK的Responses思考仍须另行扩展；SIWC账号路径独立支持原生状态。输出预算作为`max_output_tokens`发送，不改变本地预留语义。
 
+## 提示缓存亲和
+
+所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat、DeepSeek/MiMo）不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
+
 ## Chat思考控制与能力来源
 
 面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。

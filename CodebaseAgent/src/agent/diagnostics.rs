@@ -37,6 +37,16 @@ pub(super) fn trace(record: &TraceRecord) {
         ModelRetryStarted { attempt } => info!("model_retry_started", attempt = *attempt),
         ModelReturnedToolCalls { count } => info!("model_returned_tools", count = *count),
         ModelReturnedFinalAnswer => info!("model_returned_final"),
+        ModelUsageMeasured {
+            input_tokens,
+            cached_input_tokens,
+            output_tokens,
+        } => tracing::debug!(
+            event = "model_usage_measured",
+            input = *input_tokens,
+            cached = ?cached_input_tokens,
+            output = *output_tokens
+        ),
         ModelFailed { kind, reason } => tracing::warn!(
             event = "model_failed",
             kind = kind.log_name(),

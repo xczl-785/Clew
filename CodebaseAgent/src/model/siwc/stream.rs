@@ -64,8 +64,13 @@ impl Stream {
             return Ok(None);
         };
         let usage = response.get("usage").and_then(|usage| {
-            Some(super::super::TokenUsage::new(
+            let cached_input_tokens = usage
+                .get("input_tokens_details")
+                .and_then(|details| details.get("cached_tokens"))
+                .and_then(Value::as_u64);
+            Some(super::super::TokenUsage::with_cached(
                 usage["input_tokens"].as_u64()?,
+                cached_input_tokens,
                 usage["output_tokens"].as_u64().unwrap_or(0),
             ))
         });
@@ -198,5 +203,59 @@ mod tests {
         assert!(stream.push(&json!({"type":"response.output_item.done","output_index":0,"item":item.clone()}).to_string()).unwrap().is_none());
         assert!(stream.push(&json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[item]}}).to_string()).unwrap().is_some());
         assert!(stream.finish().is_ok());
+    }
+
+    #[test]
+    fn completed_response_parses_reported_missing_zero_and_malformed_cache_details() {
+        use serde_json::json;
+        fn usage_for(usage: serde_json::Value) -> Option<super::super::super::TokenUsage> {
+            let mut stream = Stream::new(ResponsesReplayScope {
+                connection: "fixture".into(),
+                endpoint: "https://fixture.invalid".into(),
+                model: "m".into(),
+            });
+            let item = json!({"type":"message","id":"msg","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]});
+            let sample = stream
+                .push(
+                    &json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[item],"usage":usage}})
+                        .to_string(),
+                )
+                .unwrap()
+                .expect("completed response");
+            sample.into_parts().1
+        }
+
+        let present = usage_for(json!({
+            "input_tokens": 100,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 40}
+        }))
+        .unwrap();
+        assert_eq!(present.input_tokens(), 100);
+        assert_eq!(present.cached_input_tokens(), Some(40));
+
+        assert_eq!(
+            usage_for(json!({"input_tokens": 100, "output_tokens": 5}))
+                .unwrap()
+                .cached_input_tokens(),
+            None
+        );
+        assert_eq!(
+            usage_for(json!({
+                "input_tokens": 100,
+                "output_tokens": 5,
+                "input_tokens_details": {"cached_tokens": 0}
+            }))
+            .unwrap()
+            .cached_input_tokens(),
+            Some(0)
+        );
+        for malformed in [
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":null}}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":"40"}}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":null}),
+        ] {
+            assert_eq!(usage_for(malformed).unwrap().cached_input_tokens(), None);
+        }
     }
 }

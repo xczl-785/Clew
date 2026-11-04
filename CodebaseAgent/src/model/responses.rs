@@ -39,6 +39,9 @@ pub(super) fn request_body(
         ));
     }
     body.as_object_mut().expect("object").extend(extra);
+    if let Some(thread_id) = request.cache_root_thread_id() {
+        body["prompt_cache_key"] = json!(thread_id);
+    }
     super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
 }
@@ -171,8 +174,13 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
         }
     }
     let usage = response.get("usage").and_then(|usage| {
-        Some(TokenUsage::new(
+        let cached_input_tokens = usage
+            .get("input_tokens_details")
+            .and_then(|details| details.get("cached_tokens"))
+            .and_then(Value::as_u64);
+        Some(TokenUsage::with_cached(
             usage["input_tokens"].as_u64()?,
+            cached_input_tokens,
             usage["output_tokens"].as_u64().unwrap_or(0),
         ))
     });
@@ -194,4 +202,81 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
         tool_calls: calls,
     })
     .map(|response| ModelSample::new(response, usage))
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use crate::history::HistoryEntry;
+
+    fn request() -> ModelRequest {
+        ModelRequest::new(
+            "system".into(),
+            vec![HistoryEntry::UserMessage("inspect".into())],
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn responses_body_carries_root_cache_identity_only_when_present() {
+        let with_root = request_body(
+            &request().with_cache_root_thread_id(Some("root-thread".into())),
+            "model",
+            512,
+            &json!({}),
+        )
+        .unwrap();
+        assert_eq!(with_root["prompt_cache_key"], "root-thread");
+
+        let without_root = request_body(&request(), "model", 512, &json!({})).unwrap();
+        assert!(without_root.get("prompt_cache_key").is_none());
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn usage_for(usage: Value) -> Option<TokenUsage> {
+        let response = json!({
+            "id": "reply",
+            "status": "completed",
+            "output": [{"id":"msg","type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"answer","annotations":[]}]}],
+            "usage": usage
+        });
+        project_response(&response).unwrap().into_parts().1
+    }
+
+    #[test]
+    fn parses_reported_missing_zero_and_malformed_cache_details() {
+        let present = usage_for(json!({
+            "input_tokens": 100,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 40}
+        }))
+        .unwrap();
+        assert_eq!(present.input_tokens(), 100);
+        assert_eq!(present.cached_input_tokens(), Some(40));
+        assert_eq!(present.output_tokens(), 5);
+
+        let missing = usage_for(json!({"input_tokens": 100, "output_tokens": 5})).unwrap();
+        assert_eq!(missing.cached_input_tokens(), None);
+
+        let zero = usage_for(json!({
+            "input_tokens": 100,
+            "output_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 0}
+        }))
+        .unwrap();
+        assert_eq!(zero.cached_input_tokens(), Some(0));
+
+        for malformed in [
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":null}}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":"40"}}),
+            json!({"input_tokens":100,"output_tokens":5,"input_tokens_details":null}),
+        ] {
+            assert_eq!(usage_for(malformed).unwrap().cached_input_tokens(), None);
+        }
+    }
 }

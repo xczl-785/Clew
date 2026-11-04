@@ -74,7 +74,8 @@ where
         ));
         let compaction_request =
             ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
-                .with_instruction_context(request.instruction_context().cloned());
+                .with_instruction_context(request.instruction_context().cloned())
+                .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned));
 
         match self
             .model

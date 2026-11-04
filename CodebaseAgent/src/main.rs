@@ -586,6 +586,7 @@ async fn run_managed_tui(
                 let child_factory = factory
                     .clone()
                     .with_parent_permissions(prepared.permissions.clone())
+                    .with_cache_root_thread_id(prepared.thread_id.clone())
                     .with_global_instruction_source(GlobalInstructionSource::Inherited(
                         prepared.global_instructions.clone(),
                     ));

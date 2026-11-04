@@ -4,6 +4,18 @@ ui-command-models = 選擇模型設定，保留目前對話
 ui-command-configure = 設定連線、探索與測試模型
 ui-command-settings = 開啟應用程式設定
 ui-command-language = 選擇介面語言
+ui-command-usage = 檢視本次工作階段的 token 用量
+ui-usage-no-sample = 尚無模型請求
+ui-usage-unreported = 未回報
+ui-usage-anomaly = 資料異常
+ui-usage-session = 本次工作階段 · { $requests } 次請求 · 輸入 { $input } · 快取 { $cached } · 未快取 { $non_cached } · 輸出 { $output }{ $ratio ->
+    [none] { "" }
+   *[other] { " · 快取命中 " }{ $ratio }
+}
+ui-usage-last = 上次請求 · { $model } · 輸入 { $input } · 快取 { $cached } · 未快取 { $non_cached } · 輸出 { $output }{ $ratio ->
+    [none] { "" }
+   *[other] { " · 快取命中 " }{ $ratio }
+}
 ui-switch-running = 執行中無法切換模型；按 Esc 取消後再試
 ui-switch-running-short = 執行中無法切換
 ui-configure-running = 執行中無法設定連線；結束或取消後再試
