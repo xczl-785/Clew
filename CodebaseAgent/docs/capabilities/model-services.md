@@ -60,7 +60,7 @@
 
 模型搜索字段回归：`search_matches_model_and_connection_names_without_protocol_details` 验证仅模型/接入显示名称参与匹配，协议字段不导致误匹配，大小写、清空及可见性规则保持。
 
-`/configure` 提供 OpenAI API SDK 的密钥表单，普通 API 认证与订阅登录分开；目录补缺 profile 采用 Responses/Off，不换默认或当前模型。精确官网资料、旧预算保护及认证/端点缓存作用域沿既有规则。
+`/configure` 提供 OpenAI API SDK 的密钥表单，普通 API 认证与订阅登录分开；目录补缺 profile 采用 Responses/ServiceDefault，不换默认或当前模型。OpenAI模型可选有证据的effort，普通API已接通Native思考状态保存与回放；精确官网资料、旧预算保护及认证/端点缓存作用域沿既有规则。未知能力保留原策略并标未确认，不静默关闭。
 
 [证据：OpenAI API SDK 接入](evidence/model-services.md#openai-api-sdk-接入)。
 
@@ -196,7 +196,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 ## Verification limits
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
-- 普通API/Custom Responses仍限定关闭思考；SIWC支持受限原生reasoning/message/function_call状态，其他输出类型明确拒绝，不宣称所有模型兼容。
+- 应用Custom Responses仍限定关闭思考；普通API与SIWC支持受限原生reasoning/message/function_call状态，其他输出类型明确拒绝，不宣称所有模型兼容。
 - OpenAI API SDK仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。用户已反馈SIWC真实登录通过，首次线上协议错误已离线复现/修复，用户确认修复后验证通过，进度归STATUS；首版使用本地摘要建立新上下文，远端压缩Deferred。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 

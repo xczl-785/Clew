@@ -557,7 +557,20 @@ impl Selector {
                     };
                     let capability = self.view.capabilities.get(&row.id);
                     if row.reasoning_available {
-                        let mut options = if row.uses_chatgpt_plan {
+                        let native_reasoning = row.uses_chatgpt_plan
+                            || (row.protocol == "responses"
+                                && self
+                                    .view
+                                    .document
+                                    .as_ref()
+                                    .and_then(|document| {
+                                        document.models.services.get(&row.service_id)
+                                    })
+                                    .is_some_and(|service| {
+                                        service.backend
+                                            == crate::app_config::ServiceBackend::OpenaiSdk
+                                    }));
+                        let mut options = if native_reasoning {
                             vec![ReasoningPolicy::ServiceDefault]
                         } else {
                             vec![
@@ -567,7 +580,7 @@ impl Selector {
                             ]
                         };
                         if let Some(capability) = capability {
-                            if row.uses_chatgpt_plan
+                            if native_reasoning
                                 && capability.levels.iter().any(|level| level == "none")
                             {
                                 options.insert(0, ReasoningPolicy::Off);
@@ -577,7 +590,7 @@ impl Selector {
                                     .levels
                                     .iter()
                                     .filter(|level| {
-                                        if row.uses_chatgpt_plan {
+                                        if native_reasoning {
                                             level.as_str() != "none"
                                         } else {
                                             matches!(level.as_str(), "low" | "high" | "max")
@@ -587,6 +600,13 @@ impl Selector {
                                         effort: Some(level.clone()),
                                     }),
                             );
+                        }
+                        if native_reasoning
+                            && capability.is_none_or(|capability| capability.levels.is_empty())
+                            && !options.contains(&choice.reasoning)
+                        {
+                            // Unknown capability is not evidence that the existing policy is unsupported.
+                            options.push(choice.reasoning.clone());
                         }
                         let selected = options
                             .iter()
@@ -601,14 +621,7 @@ impl Selector {
                             capability: capability.cloned(),
                         };
                     } else {
-                        return Action::Use(ModelChoice {
-                            reasoning: if row.uses_chatgpt_plan {
-                                ReasoningPolicy::ServiceDefault
-                            } else {
-                                ReasoningPolicy::Off
-                            },
-                            ..choice
-                        });
+                        return Action::Use(choice);
                     }
                 }
                 KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -1072,6 +1085,135 @@ fn policy_label_localized(policy: &ReasoningPolicy, locale: &LocaleSnapshot) -> 
 mod tests {
     use super::*;
     #[test]
+    fn openai_responses_selector_uses_native_levels_and_preserves_unknown_policy() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "responses".to_owned();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::Off;
+        view.capabilities.get_mut("deepseek").unwrap().levels = vec![
+            "low".into(),
+            "medium".into(),
+            "high".into(),
+            "xhigh".into(),
+            "max".into(),
+        ];
+        let mut selector = Selector::new(view.clone());
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking {
+            options, selected, ..
+        } = &selector.page
+        else {
+            panic!("thinking options")
+        };
+        assert!(!options.contains(&ReasoningPolicy::Off));
+        assert!(options.contains(&ReasoningPolicy::Enabled {
+            effort: Some("medium".into())
+        }));
+        assert!(options.contains(&ReasoningPolicy::Enabled {
+            effort: Some("xhigh".into())
+        }));
+        assert_eq!(options[*selected], ReasoningPolicy::ServiceDefault);
+
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.reasoning_available = false;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+            panic!("preserved selection")
+        };
+        assert_eq!(choice.reasoning, ReasoningPolicy::ServiceDefault);
+    }
+
+    #[test]
+    fn unknown_chat_capability_preserves_enabled_policy_without_inventing_options() {
+        let mut view = view();
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.reasoning_available = false;
+        row.working_reasoning = ReasoningPolicy::Enabled {
+            effort: Some("high".into()),
+        };
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        let Action::Use(choice) = selector.key(key(KeyCode::Enter)) else {
+            panic!("preserved policy")
+        };
+        assert_eq!(
+            choice.reasoning,
+            ReasoningPolicy::Enabled {
+                effort: Some("high".into())
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_openai_capability_offers_default_and_retains_existing_unconfirmed_effort() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "responses".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::Enabled {
+            effort: Some("medium".into()),
+        };
+        view.capabilities
+            .get_mut("deepseek")
+            .unwrap()
+            .levels
+            .clear();
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking {
+            options, selected, ..
+        } = &selector.page
+        else {
+            panic!("unknown options")
+        };
+        assert_eq!(options.len(), 2);
+        assert!(options.contains(&ReasoningPolicy::ServiceDefault));
+        assert_eq!(
+            options[*selected],
+            ReasoningPolicy::Enabled {
+                effort: Some("medium".into())
+            }
+        );
+    }
+
+    #[test]
     fn siwc_thinking_uses_actual_efforts_and_never_invents_off() {
         for levels in [vec!["low", "medium", "high", "xhigh"], vec!["none", "high"]] {
             let mut view = view();
@@ -1113,6 +1255,7 @@ mod tests {
         let row = &mut view.rows[0];
         row.uses_chatgpt_plan = true;
         row.reasoning_available = false;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
         let id = row.id.clone();
         let mut selector = Selector::new(view);
         selector.selected_id = Some(id);

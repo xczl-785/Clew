@@ -487,14 +487,13 @@ impl ModelManagement {
         let mut document = self.accepted.clone()?;
         document.models.profiles.get_mut(id)?.reasoning = stored.policy.clone();
         AppConfig::from_document_text(&document).ok()?;
-        if let Some(effort) = stored.policy.effort()
-            && !self
-                .capability(id, credentials)
-                .levels
-                .iter()
-                .any(|level| level == effort)
-        {
-            return None;
+        if let Some(effort) = stored.policy.effort() {
+            let capability = self.capability(id, credentials);
+            if !capability.levels.is_empty()
+                && !capability.levels.iter().any(|level| level == effort)
+            {
+                return None;
+            }
         }
         Some(stored.policy.clone())
     }
@@ -503,7 +502,35 @@ impl ModelManagement {
         if let Some(policy) = self.remembered_policy(id, &SystemCredentials) {
             model.reasoning = policy;
         }
+        model.reasoning = self.working_policy(id, model.reasoning, &SystemCredentials);
         Ok(model)
+    }
+    fn working_policy(
+        &self,
+        id: &str,
+        policy: codebase_agent::ReasoningPolicy,
+        credentials: &impl CredentialStore,
+    ) -> codebase_agent::ReasoningPolicy {
+        let Some(document) = &self.accepted else {
+            return policy;
+        };
+        let Some(profile) = document.models.profiles.get(id) else {
+            return policy;
+        };
+        if document.models.services[&profile.service].backend
+            == crate::app_config::ServiceBackend::OpenaiSdk
+            && policy == codebase_agent::ReasoningPolicy::Off
+        {
+            let capability = self.capability(id, credentials);
+            if !capability.levels.is_empty()
+                && !capability.levels.iter().any(|level| level == "none")
+            {
+                // Old API profiles were generated as Off even for models that cannot disable reasoning.
+                // Repair only the working selection; retain the saved profile and its preference scope.
+                return codebase_agent::ReasoningPolicy::ServiceDefault;
+            }
+        }
+        policy
     }
     pub fn remember_selection(&mut self, snapshot: &ModelSnapshot) {
         let Some(configured_policy) = self
@@ -640,9 +667,15 @@ impl ModelManagement {
                 let metadata = self.metadata(id, credentials);
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
                 let capability = self.capability(id, credentials);
-                let reasoning_available = capability.available
+                let reasoning_available = (capability.available
+                    || (service.backend == crate::app_config::ServiceBackend::OpenaiSdk
+                        && metadata.thinking.state == crate::model_metadata::Support::Unknown))
                     && (profile.protocol == "chat_completions"
-                        || service.backend == crate::app_config::ServiceBackend::ChatgptSiwc);
+                        || matches!(
+                            service.backend,
+                            crate::app_config::ServiceBackend::ChatgptSiwc
+                                | crate::app_config::ServiceBackend::OpenaiSdk
+                        ));
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
                     field_issues: crate::model_metadata::field_issues(
@@ -680,9 +713,12 @@ impl ModelManagement {
                         None
                     },
                     protocol: profile.protocol.clone(),
-                    working_reasoning: self
-                        .remembered_policy(id, credentials)
-                        .unwrap_or_else(|| profile.reasoning.clone()),
+                    working_reasoning: self.working_policy(
+                        id,
+                        self.remembered_policy(id, credentials)
+                            .unwrap_or_else(|| profile.reasoning.clone()),
+                        credentials,
+                    ),
                     reasoning_available,
                     identity: format!(
                         "{} · {} · {} [{}]",
@@ -1980,9 +2016,11 @@ impl ModelManagement {
                 } else {
                     "chat_completions".to_owned()
                 },
-                reasoning: if document.models.services[service].backend
-                    == crate::app_config::ServiceBackend::ChatgptSiwc
-                {
+                reasoning: if matches!(
+                    document.models.services[service].backend,
+                    crate::app_config::ServiceBackend::ChatgptSiwc
+                        | crate::app_config::ServiceBackend::OpenaiSdk
+                ) {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
                     codebase_agent::ReasoningPolicy::Off
@@ -3409,6 +3447,49 @@ mod tests {
     }
 
     #[test]
+    fn openai_working_policy_repairs_legacy_off_without_rewriting_saved_profile() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        service.base_url.clear();
+        service.extra_body = serde_json::json!({});
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.protocol = "responses".into();
+        profile.model = "gpt-6.1-sol".into();
+        manager.save_document(&document).unwrap();
+        assert_eq!(
+            manager.resolve_working("deepseek").unwrap().reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
+        let view = manager.view_with_credentials(&FakeCredentials::default());
+        let row = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
+        assert!(row.reasoning_available);
+        assert_eq!(
+            row.working_reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
+        assert_eq!(
+            manager.document().unwrap().models.profiles["deepseek"].reasoning,
+            codebase_agent::ReasoningPolicy::Off
+        );
+        let mut document = manager.document().unwrap();
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.model = "unknown-openai-model".into();
+        profile.reasoning = codebase_agent::ReasoningPolicy::ServiceDefault;
+        manager.save_document(&document).unwrap();
+        let view = manager.view_with_credentials(&FakeCredentials::default());
+        let row = view.rows.iter().find(|row| row.id == "deepseek").unwrap();
+        assert!(row.reasoning_available);
+        assert_eq!(
+            row.working_reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
+        assert!(view.capabilities["deepseek"].levels.is_empty());
+    }
+
+    #[test]
     fn openai_sdk_catalog_profiles_use_responses_and_preserve_existing_settings() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
@@ -3450,7 +3531,10 @@ mod tests {
         assert_eq!(added.protocol, "responses");
         assert_eq!(added.context_window_tokens, 1_047_576);
         assert_eq!(added.max_output_tokens, 8192);
-        assert_eq!(added.reasoning, codebase_agent::ReasoningPolicy::Off);
+        assert_eq!(
+            added.reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
         let unknown = after
             .models
             .profiles
@@ -3458,6 +3542,10 @@ mod tests {
             .find(|p| p.model == "unknown-openai-model")
             .unwrap();
         assert_eq!(unknown.protocol, "responses");
+        assert_eq!(
+            unknown.reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
         assert_eq!(unknown.context_window_tokens, 262144);
         assert_eq!(
             crate::model_metadata::project(

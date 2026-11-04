@@ -3642,8 +3642,14 @@ fn user_error_message(
 ) -> codebase_agent::i18n::Message {
     match error {
         TurnError::Cancelled => messages::ui_cancelled(),
-        TurnError::Model { kind, facts, .. } => crate::access_diagnostics::failure_message(
+        TurnError::Model {
+            kind,
+            reason,
+            facts,
+            ..
+        } => crate::access_diagnostics::failure_message_with_reason(
             *kind,
+            *reason,
             *facts,
             context,
             crate::access_diagnostics::Operation::Generation,
@@ -3671,6 +3677,20 @@ fn user_error_message(
 
 #[cfg(test)]
 mod access_feedback_regression {
+    #[test]
+    fn rejected_reasoning_keeps_http_evidence_and_guides_model_selection() {
+        let error = codebase_agent::ModelError::with_reason(
+            codebase_agent::ModelErrorKind::RequestRejected,
+            codebase_agent::ModelErrorReason::UnsupportedReasoningEffort,
+            "private-key-and-prompt",
+        )
+        .with_facts(codebase_agent::ModelFailureFacts::HttpStatus(400));
+        let rendered = super::user_error(&error.into());
+        assert!(rendered.contains("HTTP 400"), "{rendered}");
+        assert!(rendered.contains("思考参数"), "{rendered}");
+        assert!(rendered.contains("/models"), "{rendered}");
+        assert!(!rendered.contains("private-key-and-prompt"));
+    }
     #[test]
     fn live_turn_uses_explicit_provider_context_and_keeps_http_evidence() {
         let mut metadata = super::tests::metadata();

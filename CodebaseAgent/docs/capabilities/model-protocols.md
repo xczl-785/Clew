@@ -5,7 +5,7 @@
 - **id**: `model-protocols`
 - **name**: 模型协议、完整响应与状态续接
 - **summary**: 将模型 HTTP/SSE 流归约为完整响应，保留工具身份、usage、过程消息和受支持的续接状态。
-- **scope**: Chat、ResponsesOff 与 SIWC Native 的协议准入、回放及预览；服务配置、凭据、目录和工作选择归 [model-services](model-services.md)。
+- **scope**: Chat、ResponsesOff、OpenAI API Native 与 SIWC Native 的协议准入、回放及预览；服务配置、凭据、目录和工作选择归 [model-services](model-services.md)。
 - **entry_points**: `ProductionModel::sample_with_usage`、`ConfiguredModel`、公共 Responses `Session`、`accept_responses_reply`、`replay_responses_history`
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`tui-conversation`、`model-services`
 - **check_on_change**: 请求/批次 MS-002；Chat 思考 MS-007；ResponsesOff/过程 MS-014；原生状态 MS-015/018；Chat 可空字段 MS-017。
@@ -17,11 +17,11 @@ MS 编号沿用原 model-services 的稳定引用；MS-017/018 为原未编号�
 
 ### MS-002: 显式协议保留完整响应和工具批次
 
-ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。Responses请求体（Custom与OpenAI SDK）携带`prompt_cache_key`=根ThreadId，Chat请求体不发送该字段；SIWC同样发送根ThreadId。协议边界见[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
+ConfiguredModel按显式协议使用私有HTTP/SSE聚合路径。Chat保留同帧多个调用和跨帧JSON参数；关闭思考的Responses使用公共协议核心的ResponsesOff模式，以完整completed output为权威，并核对增量一致性；增量可省略item ID，不接纳SIWC原生收尾或思考。两者保留ProviderCallId往返及usage，坏身份、重复ID、畸形JSON和缺终态失败，不返回部分批次。Responses请求体（Custom与OpenAI SDK）携带`prompt_cache_key`=根ThreadId，Chat请求体不发送该字段；SIWC同样发送根ThreadId。协议边界见[模型协议契约](../contracts/MODEL_PROTOCOL_CONTRACT.md)。none认证不发送Authorization，loopback不走系统代理。所有生产HTTP客户端共用代理入口，Windows分协议设置、环境优先及绕过来源遵循[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)。
 
 固定接入流式回归已运行通过：`production::tests` 的 `fixed_provider_preview_precedes_terminal_and_keeps_every_tool_delta`、`fixed_provider_stream_rejects_partial_or_contradictory_facts` 和 `fixed_provider_request_fields_preserve_frozen_sdk_policy`。离线协议验证不代替所有真实服务验收。
 
-SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采样统一单次原始SSE，Chat严格聚合每条delta的全部调用并校验成功终态与完整批次；OpenAI复用ResponsesOff Session。genai保留共享转换类型，不再执行生产请求。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
+SDK配置名称保持兼容，固定接入推理HTTP由工程承接：所有采样统一单次原始SSE，Chat严格聚合每条delta的全部调用并校验成功终态与完整批次；OpenAI按冻结策略使用ResponsesOff或Native Session。genai保留共享转换类型，不再执行生产请求。统一ProductionModel契约隔离类型，SDK错误与自定义错误都按稳定分类进入Agent，不改变重试/取消所有权。
 
 **Evidence**: `crates/responses-protocol/tests/modes.rs` — 两模式ID、收尾、思考/queued、done比较、矛盾/EOF与SDK完整体；`src/http_client.rs::tests` — 分协议、环境覆盖、系统及NO_PROXY绕过与真实HTTP/CONNECT回归；`src/model/configured.rs`、`chat_wire.rs`、`src/model/responses.rs`；`configured_wire_tests.rs`与`responses_wire_tests.rs` — 认证、完整批次/历史ID、usage、终态及矛盾增量回归；`chat_wire::tests` — CRLF/UT任意字节分块；`production::tests` — SDK实际请求、冻结认证、关闭思考、History身份、完整多工具、压缩、401分类与缺失/矛盾终态。
 
@@ -61,7 +61,7 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 ### MS-018: SIWC Native 流式协议装配
 
-流式处理调用[公共Responses协议库](../../crates/responses-protocol/README.md)的单一Session并显式选择Native模式；普通Custom与OpenAI固定接入均选择ResponsesOff模式。Pi转换基线只保留在独立移植实验，生产库无兼容特性、请求转换器或JS JSON层，不并行归约或生成便利快照。空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off保留独立应用映射。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
+流式处理调用[公共Responses协议库](../../crates/responses-protocol/README.md)的单一Session并显式选择Native模式；应用Custom选择ResponsesOff，OpenAI固定接入按策略选择ResponsesOff或Native模式。Pi转换基线只保留在独立移植实验，生产库无兼容特性、请求转换器或JS JSON层，不并行归约或生成便利快照。空completed.output按全部真实done项收尾，原生事实经领域准入保存；普通Responses-Off保留独立应用映射。模块独立测试与生产HTTP工具/恢复场景共同证明接入，不能仅以小模块单独通过视为已装配。层级与职责归ARCHITECTURE。
 
 **Stream evidence**: `crates/responses-protocol/tests/native_session.rs` — raw有序项/usage、queued、缺项/重复/矛盾、done后迟到added、仅done/仅终态、交错正文/思考与错误脱敏；`crates/responses-protocol/src/lib.rs` — 生产公开面编译拒绝回归；`src/model/siwc/stream.rs` — 直接Session调用与领域准入；`src/model/siwc/tests.rs::actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_state` — 原实测格式的工具执行/回传/重开；`tests/responses_state.rs::nullable_phase_and_empty_probability_metadata_preserve_native_final_and_replay` — 合法空字段无损保留。
 
@@ -79,4 +79,6 @@ DeepSeek SDK和明确声明的DeepSeek兼容自定义Chat支持关闭、服务�
 
 协议复跑入口：`cargo test --offline -p responses-protocol`；OpenAI 装配可按 `openai_sdk` / `openai` 筛选既有测试。切换与历史投影还需覆盖 `history_projection`、`responses_state`、`reasoning_history_switches`、`native_history_projection_admission`、`switched_chat_compaction` 测试族；它们分别检查请求投影、原生状态、同方言续接、原生历史准入和切换后的压缩。命令与测试名是复验入口，不表示本次已执行。
 
-离线 wire/HTTP gate 测试不等同于供应商线上生成验收。普通 API/Custom Responses 限定关闭思考，SIWC 只接纳已声明的原生状态类型；各服务真实验收与窗口质量限制统一见 [模型服务验证边界](model-services.md#verification-limits)。
+离线 wire/HTTP gate 测试不等同于供应商线上生成验收。应用Custom Responses限定关闭思考，普通API及SIWC只接纳已声明的原生状态类型；各服务真实验收与窗口质量限制统一见 [模型服务验证边界](model-services.md#verification-limits)。
+
+2026-11-04 OpenAI API思考扩展：ServiceDefault省略effort，Enabled发送所选档位并请求encrypted_content，Native完整准入、认证/端点/模型作用域回放。证据：`openai_reasoning_round_trip_preserves_encrypted_state_and_cache_affinity`覆盖工具回传、压缩、缓存key和用量；`openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session`覆盖加密状态持久及新Session恢复。安全HTTP400原因及三语提示另由SDK诊断、最小循环与重试回归覆盖。

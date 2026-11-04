@@ -20,6 +20,7 @@ diagnostics-catalog-missing = 目录地址未找到；请检查接入根地址�
 diagnostics-resource-missing = 请求地址或资源未找到；请在 /configure 检查根地址、接口协议与模型 ID，不能据此确定模型不存在
 diagnostics-rate = 请求受限；请检查请求频率和服务限额
 diagnostics-rejected = 服务拒绝请求；请检查接口协议、模型 ID 与请求参数
+diagnostics-reasoning-effort = 当前模型不接受所选思考参数；请在 /models 选择受支持的思考档位或服务默认
 diagnostics-server = 服务暂时不可用；请稍后重试并检查服务状态
 diagnostics-status = 服务返回失败状态；请检查接入配置与服务状态
 diagnostics-timeout = 网络等待超时；请检查网络和服务响应速度

@@ -28,6 +28,7 @@ mod tests {
         let log = root.join("thread.jsonl");
         let (url, worker) = mock_reply_sequence(vec![
             responses_complete(json!([
+                {"type":"reasoning","summary":[],"encrypted_content":"persisted-opaque"},
                 {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
                 {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
             ])),
@@ -38,7 +39,10 @@ mod tests {
                 json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered answer"}]}]),
             ),
         ]);
-        let frozen = config(SdkProvider::OpenAI, url);
+        let mut frozen = config(SdkProvider::OpenAI, url);
+        if let ProductionModelConfig::Sdk(config) = &mut frozen {
+            config.transport.reasoning.policy = super::super::ReasoningPolicy::ServiceDefault;
+        }
         let mut agent = Agent::with_tool_executor(
             ProductionModel::new(frozen.clone()),
             ToolRegistry::new(binding.clone()),
@@ -63,11 +67,18 @@ mod tests {
         assert_eq!(requests.len(), 3);
         for (_, body) in &requests {
             assert_eq!(body["store"], false);
+            assert!(body.get("reasoning").is_none());
+            assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
             assert!(body.get("previous_response_id").is_none());
             assert_eq!(body["tools"].as_array().unwrap().len(), 4);
         }
         for (_, body) in &requests[1..] {
             let input = body["input"].as_array().unwrap();
+            assert!(
+                input
+                    .iter()
+                    .any(|item| item["encrypted_content"] == "persisted-opaque")
+            );
             assert!(
                 input
                     .iter()
@@ -145,8 +156,109 @@ mod tests {
     ) -> (String, std::thread::JoinHandle<Vec<(String, Value)>>) {
         mock_sse_sequence(bodies.into_iter().map(reply_events).collect())
     }
-    fn responses_complete(output: Value) -> Value {
-        json!({"id":"resp-test","model":"gpt-5.4","status":"completed","output":output,"usage":{"input_tokens":123,"output_tokens":11}})
+    fn responses_complete(mut output: Value) -> Value {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+        let response_id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for (index, item) in output.as_array_mut().unwrap().iter_mut().enumerate() {
+            if item.get("id").is_none() {
+                item["id"] = json!(format!("item-{response_id}-{index}"));
+            }
+        }
+        json!({"id":format!("resp-test-{response_id}"),"model":"gpt-5.4","status":"completed","output":output,"usage":{"input_tokens":123,"output_tokens":11}})
+    }
+
+    #[tokio::test]
+    async fn openai_reasoning_round_trip_preserves_encrypted_state_and_cache_affinity() {
+        let first = json!({"id":"resp-native-1","status":"completed","output":[
+            {"type":"reasoning","id":"rs-1","summary":[],"encrypted_content":"opaque-state"},
+            {"type":"function_call","id":"fc-1","call_id":"native-call","name":"read_file","arguments":"{}","status":"completed"}
+        ],"usage":{"input_tokens":100,"output_tokens":20,"input_tokens_details":{"cached_tokens":50,"cache_write_tokens":10}}});
+        let second = json!({"id":"resp-native-2","status":"completed","output":[
+            {"type":"message","id":"msg-2","role":"assistant","content":[{"type":"output_text","text":"done","annotations":[]}]}
+        ]});
+        let summary = json!({"id":"resp-native-3","status":"completed","output":[
+            {"type":"reasoning","id":"rs-3","summary":[],"encrypted_content":"compact-state"},
+            {"type":"message","id":"msg-3","role":"assistant","content":[{"type":"output_text","text":"summary","annotations":[]}]}
+        ]});
+        let (url, worker) = mock_reply_sequence(vec![first, second, summary]);
+        let transport = ConfiguredModelConfig::new(
+            "gpt-6.1-sol",
+            url,
+            ModelAuth::Bearer("fake-api-key".into()),
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+            1024,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(super::super::ModelProtocol::Responses)
+        .with_reasoning(super::super::ReasoningOptions {
+            dialect: None,
+            policy: super::super::ReasoningPolicy::Enabled {
+                effort: Some("high".into()),
+            },
+        })
+        .unwrap();
+        let scope = transport.responses_scope();
+        assert!(!format!("{scope:?}").contains("fake-api-key"));
+        let mut rotated = transport.clone();
+        rotated.auth = ModelAuth::Bearer("another-fake-key".into());
+        assert_ne!(scope, rotated.responses_scope());
+        let frozen = ProductionModelConfig::Sdk(
+            SdkModelConfig::new(SdkProvider::OpenAI, transport).unwrap(),
+        );
+        let mut model = ProductionModel::new(frozen.clone());
+        let request = ModelRequest::new(
+            "system".into(),
+            vec![HistoryEntry::UserMessage("inspect".into())],
+            Vec::new(),
+        )
+        .with_cache_root_thread_id(Some("root-thread".into()));
+        let sample = model.sample_with_usage(request.clone()).await.unwrap();
+        assert_eq!(sample.usage.unwrap().cached_input_tokens(), Some(50));
+        let (reply, state) = sample.into_parts().0.into_assistant_parts();
+        assert!(matches!(reply, ModelResponse::ToolCalls(_)));
+        let history = vec![
+            HistoryEntry::UserMessage("inspect".into()),
+            HistoryEntry::FunctionCallBatch(
+                FunctionCallBatch::new(vec![FunctionCall::new(
+                    CallId::new(1),
+                    ProviderCallId::new("native-call"),
+                    "read_file",
+                    "{}",
+                )])
+                .with_state(state),
+            ),
+            HistoryEntry::FunctionCallOutput(FunctionCallOutput::success(CallId::new(1), "source")),
+        ];
+        model
+            .sample(
+                ModelRequest::new("system".into(), history, Vec::new())
+                    .with_cache_root_thread_id(Some("root-thread".into())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            ModelCompactor::new(ProductionModel::new(frozen))
+                .compact(&request)
+                .await
+                .unwrap(),
+            "summary"
+        );
+        let requests = worker.join().unwrap();
+        for (_, body) in &requests {
+            assert_eq!(body["reasoning"]["effort"], "high");
+            assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+            assert_eq!(body["prompt_cache_key"], "root-thread");
+            assert_eq!(body["store"], false);
+        }
+        assert!(
+            requests[1].1["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["encrypted_content"] == "opaque-state")
+        );
     }
 
     #[tokio::test]
@@ -930,10 +1042,11 @@ impl SdkModelConfig {
         if transport.reasoning.dialect != provider.reasoning_dialect() {
             return Err("SDK reasoning dialect mismatch");
         }
-        if provider == SdkProvider::OpenAI && transport.reasoning.policy.may_reason() {
-            return Err("OpenAI Responses reasoning/replay is unsupported");
+        if provider == SdkProvider::OpenAI {
+            transport.reasoning.validate_responses()?;
+        } else {
+            transport.reasoning.validate()?;
         }
-        transport.reasoning.validate()?;
         Ok(Self {
             provider,
             transport,
@@ -1094,7 +1207,18 @@ impl SdkModel {
         let response =
             super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
         match self.config.protocol {
-            ModelProtocol::Responses => super::responses::read_stream(response, observer).await,
+            ModelProtocol::Responses => {
+                super::responses::read_stream_with_scope(
+                    response,
+                    observer,
+                    self.config
+                        .reasoning
+                        .policy
+                        .may_reason()
+                        .then(|| self.config.responses_scope()),
+                )
+                .await
+            }
             ModelProtocol::ChatCompletions => {
                 super::chat_wire::read_stream(
                     response,

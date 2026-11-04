@@ -170,6 +170,20 @@ pub struct ReasoningOptions {
     pub policy: ReasoningPolicy,
 }
 impl ReasoningOptions {
+    pub fn validate_responses(&self) -> Result<(), &'static str> {
+        if self.dialect.is_some() {
+            return Err("Responses does not use a Chat reasoning dialect");
+        }
+        if self.policy.effort().is_some_and(|effort| {
+            !matches!(
+                effort,
+                "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+            )
+        }) {
+            return Err("unsupported Responses reasoning effort");
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.policy.may_reason() && self.dialect.is_none() {
             return Err("custom Chat reasoning requires an explicit dialect declaration");

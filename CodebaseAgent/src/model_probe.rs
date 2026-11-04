@@ -394,15 +394,19 @@ async fn run_with_deadline(
             }
         }
         Err(TurnError::Cancelled) => Err(messages::diagnostics_probe_cancelled().into()),
-        Err(TurnError::Model { kind, facts, .. }) => {
-            Err(crate::access_diagnostics::failure_message(
-                kind,
-                facts,
-                access_context,
-                crate::access_diagnostics::Operation::DraftProbe,
-            )
-            .into())
-        }
+        Err(TurnError::Model {
+            kind,
+            reason,
+            facts,
+            ..
+        }) => Err(crate::access_diagnostics::failure_message_with_reason(
+            kind,
+            reason,
+            facts,
+            access_context,
+            crate::access_diagnostics::Operation::DraftProbe,
+        )
+        .into()),
         Err(
             TurnError::ContextTokenLimitExceeded { .. } | TurnError::ContextLimitExceeded { .. },
         ) => Err(messages::diagnostics_probe_capacity().into()),

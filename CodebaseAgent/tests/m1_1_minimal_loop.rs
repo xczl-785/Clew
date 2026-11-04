@@ -67,6 +67,7 @@ async fn agent_classifies_model_failure_and_preserves_diagnostics() {
         error,
         TurnError::Model {
             kind: ModelErrorKind::Unavailable,
+            reason: None,
             diagnostic: "connection reset by peer".to_owned(),
             facts: None,
         }

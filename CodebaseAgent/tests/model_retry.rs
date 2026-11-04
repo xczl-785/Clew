@@ -133,6 +133,7 @@ async fn retry_exhaustion_stops_after_three_attempts_and_one_failed_turn() {
         agent.run_turn("question").await,
         Err(TurnError::Model {
             kind: ModelErrorKind::RateLimited,
+            reason: None,
             diagnostic: "temporary 429".to_owned(),
             facts: None,
         })
@@ -146,6 +147,33 @@ async fn retry_exhaustion_stops_after_three_attempts_and_one_failed_turn() {
         2
     );
     assert_eq!(agent.into_model().received_requests().len(), 3);
+}
+
+#[tokio::test]
+async fn rejected_reasoning_reason_reaches_turn_error_without_retry() {
+    use codebase_agent::{ModelErrorReason, ModelFailureFacts};
+    let model = ScriptedModel::fail_with(
+        ModelError::with_reason(
+            ModelErrorKind::RequestRejected,
+            ModelErrorReason::UnsupportedReasoningEffort,
+            "safe reasoning rejection",
+        )
+        .with_facts(ModelFailureFacts::HttpStatus(400)),
+    );
+    let mut agent = Agent::new(
+        model,
+        AgentLimits::new(1, 1024 * 1024).unwrap(),
+        SessionIdentity::new("reason-thread", "reason-session").unwrap(),
+    );
+    assert!(matches!(
+        agent.run_turn("question").await,
+        Err(TurnError::Model {
+            reason: Some(ModelErrorReason::UnsupportedReasoningEffort),
+            facts: Some(ModelFailureFacts::HttpStatus(400)),
+            ..
+        })
+    ));
+    assert_eq!(agent.into_model().received_requests().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

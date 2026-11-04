@@ -6,12 +6,22 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `macOS Seatbelt extracted, integrated and installed; user acceptance pending` |
-| Active | 用户从主目录启动触发应用数据位于工作区内的保护，已复现并修正三语启动指引；2项CLI、7项国际化、13项日志回归通过，项目目录伪终端启动通过，已更新安装版。Mac Seatbelt独立提取、CBA命令接线及本机debug安装已完成技术验证；真实模型/用户体验待验。Windows原生回归未在本机执行；文件路径补全此前已接受，Git基础感知仍未启动；缓存命中检测与`/usage`已技术实现；OpenAI Responses 的`prompt_cache_key`（root ThreadId）已接入；`/usage`统计口径已按 Harness/OpenCode 公式对齐（压缩事件排除、主线程隔离），真实 Provider 命中率待验 |
-| Recommended action | 从具体项目目录启动，或使用`codebase-agent --repo <项目目录>`；主目录包含应用数据，仍不能直接作为工作区。在Mac安装版用已配置模型试验临时工作区任务，独立确认体验；Windows回归需支持MXC的宿主。没有必须继续修改的本轮阻塞项，不重开Git、PTY或凭据平台适配；用 SIWC 与 OpenAI SDK Responses 各跑多轮后运行`/usage`，确认缓存字段、显示与命中率 |
-| Open decision | 本轮无实现阻塞；Mac的process_group与Windows的job_tree保持明确区别。用户体验/理解尚未验收，13项已复现的既有Mac平台/外置卷测试失败另有证据，不视为本轮已修复；缓存优化与S23未启动；Custom Responses默认发送key，端点兼容与收益待验；压缩事件本身不计入，失败/重试仍不计，cacheWrite依赖Provider返回；SDK双协议支持另行调研 |
+| State | `OpenAI reasoning phase 1: verification and delivery in progress` |
+| Active | 已授权优先修复OpenAI思考、400及默认/未知能力行为，随后独立优化模型列表性能；完整计划见下文活动切片 |
+| Recommended action | 第一阶段验证后构建、安装、提交推送并通知用户测试；随后第二阶段源码优化与验证，不替换第一阶段安装版 |
+| Open decision | 本轮无待确认实施项；真实模型效果由用户验收，阶段二明确不安装；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### 2026-11-04 OpenAI思考与模型列表体验修复
+
+用户授权直接执行以下顺序，阶段一交付后立即供用户测试；阶段二不得替换已安装程序。
+
+1. **思考与400**：普通OpenAI Responses接入已有原生状态保存/回放；按模型真实档位选择，修正新模型默认及未知能力静默关闭；保留安全、可操作的HTTP参数错误诊断。保持工具因果、恢复、压缩、缓存key和用量口径。
+2. **阶段一交付**：先固定回归失败，再实现与聚焦回归，集中轻量审查；运行日常Windows构建安装入口，确认安装产物，提交并推送，通知用户开始测试。
+3. **模型列表性能**：阶段一交付后独立测量打开、滚动、轮询与目录查询；只优化有证据的热点，回归验证并单独提交推送；不运行安装替换入口，不干扰用户测试的阶段一安装版。
+
+阶段一技术完成：普通API Native思考、档位/未知能力及旧Off工作选择修正、安全400提示已实现；库319项、bin603项通过（17项既有忽略），另有三语6项、TUI反馈3项、重试12项、最小循环3项通过，格式及差异检查通过。已完成Windows debug应用与MXC helper构建安装（不修改PATH），提交推送及用户验收待完成。真实模型效果由用户测试；自动验证采用离线HTTP替身，不读取或改写用户密钥、不自动发起付费请求。阶段二尚未开始，明确不安装。
 
 ### 缓存命中检测与 /usage
 

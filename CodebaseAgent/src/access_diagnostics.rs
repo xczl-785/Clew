@@ -127,6 +127,31 @@ pub(crate) fn failure_message(
     messages::diagnostics_failed(operation_name, explanation)
 }
 
+pub(crate) fn failure_message_with_reason(
+    kind: ModelErrorKind,
+    reason: Option<codebase_agent::ModelErrorReason>,
+    facts: Option<ModelFailureFacts>,
+    context: AccessContext,
+    operation: Operation,
+) -> codebase_agent::i18n::Message {
+    use codebase_agent::i18n::messages;
+    if kind == ModelErrorKind::RequestRejected
+        && reason == Some(codebase_agent::ModelErrorReason::UnsupportedReasoningEffort)
+        && let Some(ModelFailureFacts::HttpStatus(status)) = facts
+    {
+        let operation_name = match operation {
+            Operation::Generation => messages::diagnostics_operation_generation(),
+            Operation::DraftProbe => messages::diagnostics_operation_probe(),
+            Operation::Catalog => messages::diagnostics_operation_catalog(),
+        };
+        return messages::diagnostics_failed(
+            operation_name,
+            messages::diagnostics_http(messages::diagnostics_reasoning_effort(), u64::from(status)),
+        );
+    }
+    failure_message(kind, facts, context, operation)
+}
+
 #[cfg(test)]
 pub(crate) fn format_failure(
     kind: ModelErrorKind,
@@ -142,6 +167,28 @@ pub(crate) fn format_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejected_reasoning_has_actionable_localized_message_and_keeps_http_status() {
+        let message = failure_message_with_reason(
+            ModelErrorKind::RequestRejected,
+            Some(codebase_agent::ModelErrorReason::UnsupportedReasoningEffort),
+            Some(ModelFailureFacts::HttpStatus(400)),
+            AccessContext::Openai,
+            Operation::Generation,
+        );
+        for (language, expected) in [
+            ("zh-Hans", "思考参数"),
+            ("zh-Hant", "思考參數"),
+            ("en", "reasoning parameter"),
+        ] {
+            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+                .unwrap()
+                .format(&message);
+            assert!(rendered.contains("HTTP 400"), "{rendered}");
+            assert!(rendered.contains(expected), "{rendered}");
+            assert!(rendered.contains("/models"), "{rendered}");
+        }
+    }
     #[test]
     fn service_error_is_presented_without_protocol_or_network_blame() {
         let message = failure_message(

@@ -1,4 +1,9 @@
 {
+  "diagnostics-reasoning-effort": {
+    "args": {},
+    "context": "Model rejected an allowlisted reasoning effort parameter; no raw service text is shown",
+    "max_columns": null
+  },
   "diagnostics-operation-generation": {
     "args": {},
     "context": "Access failure explanation from bounded facts",

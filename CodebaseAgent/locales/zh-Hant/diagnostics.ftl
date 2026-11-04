@@ -20,6 +20,7 @@ diagnostics-catalog-missing = 找不到目錄位址；請檢查根位址與目�
 diagnostics-resource-missing = 找不到請求位址或資源；請在 /configure 檢查根位址、介面協定與模型 ID，不能據此判定模型不存在
 diagnostics-rate = 請求受限；請檢查請求頻率與服務額度
 diagnostics-rejected = 服務拒絕請求；請檢查介面協定、模型 ID 與請求參數
+diagnostics-reasoning-effort = 目前模型不接受所選思考參數；請在 /models 選擇支援的思考檔位或服務預設
 diagnostics-server = 服務暫時無法使用；請稍後重試並檢查服務狀態
 diagnostics-status = 服務回傳失敗狀態；請檢查連線設定與服務狀態
 diagnostics-timeout = 網路等待逾時；請檢查網路與服務回應速度

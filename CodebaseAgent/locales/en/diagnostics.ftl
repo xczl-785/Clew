@@ -20,6 +20,7 @@ diagnostics-catalog-missing = Catalog route not found; check the base URL and ca
 diagnostics-resource-missing = Route or resource not found; check the base URL, API protocol and model ID in /configure. This does not establish that the model is missing
 diagnostics-rate = Request limited; check request rate and service limits
 diagnostics-rejected = Service rejected the request; check API protocol, model ID and request parameters
+diagnostics-reasoning-effort = Model rejected the reasoning parameter; choose a supported effort or service default in /models
 diagnostics-server = Service temporarily unavailable; retry later and check service status
 diagnostics-status = Service returned a failure status; check connection settings and service status
 diagnostics-timeout = Network request timed out; check connectivity and service response time

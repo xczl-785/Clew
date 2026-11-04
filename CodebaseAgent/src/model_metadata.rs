@@ -94,6 +94,10 @@ pub(crate) fn project(
     }
     let context = AccessContext::new(service.backend, service.effective_url());
     let reference = match (context, id) {
+        (AccessContext::Openai, "gpt-6.1-sol") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://developers.openai.com/api/docs/guides/deployment-checklist",
+        )),
         (AccessContext::Openai, "gpt-5.4" | "gpt-5.4-2026-03-05") => Some((
             [Supported, Supported, Supported, Supported, Supported],
             "https://developers.openai.com/api/docs/models/gpt-5.4",
@@ -141,7 +145,12 @@ pub(crate) fn project(
         _ => None,
     };
     if let Some((states, url)) = reference {
-        let source = format!("官方文档回退（非实时API；核对2026-10-13）：{url}");
+        let reviewed = if id == "gpt-6.1-sol" {
+            "2026-11-04"
+        } else {
+            "2026-10-13"
+        };
+        let source = format!("官方文档回退（非实时API；核对{reviewed}）：{url}");
         for ((field, protocol_field, catalog_field), supported) in [
             (
                 &mut result.text_input,
@@ -202,7 +211,7 @@ pub(crate) fn project(
                 *field = Evidence::new(supported, field_source).with_origin(
                     EvidenceOrigin::OfficialReference {
                         url: reference_url.to_owned(),
-                        reviewed: "2026-10-13".to_owned(),
+                        reviewed: reviewed.to_owned(),
                     },
                 );
             }
@@ -232,6 +241,19 @@ pub(crate) fn reference_effort(
     service: &ServiceSettings,
     id: &str,
 ) -> Option<crate::model_facts::CapabilityMetadata> {
+    if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Openai {
+        let (levels, default_level): (&[&str], Option<&str>) = match id {
+            "gpt-6.1-sol" => (&["low", "medium", "high", "xhigh", "max"], None),
+            "gpt-5.4" | "gpt-5.4-2026-03-05" => {
+                (&["none", "low", "medium", "high", "xhigh"], Some("none"))
+            }
+            _ => return None,
+        };
+        return Some(crate::model_facts::CapabilityMetadata {
+            levels: levels.iter().map(|level| (*level).to_owned()).collect(),
+            default_level: default_level.map(str::to_owned),
+        });
+    }
     if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Deepseek
         && project(service, id, None).thinking.state == Support::Supported
     {
@@ -431,6 +453,28 @@ mod tests {
         assert_eq!(projected.thinking.state, Support::Supported);
         assert_eq!(projected.tools.state, Support::Unknown);
         assert!(projected.refusal().is_none());
+    }
+
+    #[test]
+    fn openai_reasoning_reference_has_model_specific_levels() {
+        let config: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models.services["deepseek"].clone();
+        service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        service.base_url.clear();
+        assert_eq!(
+            project(&service, "gpt-6.1-sol", None).thinking.state,
+            Support::Supported
+        );
+        let levels = reference_effort(&service, "gpt-6.1-sol").unwrap().levels;
+        assert_eq!(levels, ["low", "medium", "high", "xhigh", "max"]);
+        assert!(!levels.iter().any(|level| level == "none"));
+        assert_eq!(
+            reference_effort(&service, "gpt-5.4").unwrap().levels,
+            ["none", "low", "medium", "high", "xhigh"]
+        );
+        service.base_url = "https://proxy.example/v1/".to_owned();
+        assert!(reference_effort(&service, "gpt-6.1-sol").is_none());
     }
 
     #[test]

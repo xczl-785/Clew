@@ -382,6 +382,7 @@ pub enum TurnError {
     Skills(crate::skills::SkillError),
     Model {
         kind: ModelErrorKind,
+        reason: Option<ModelErrorReason>,
         diagnostic: String,
         facts: Option<ModelFailureFacts>,
     },
@@ -726,9 +727,10 @@ impl TraceRecord {
 impl From<ModelError> for TurnError {
     fn from(error: ModelError) -> Self {
         let facts = error.facts();
-        let (kind, _, diagnostic) = error.into_parts();
+        let (kind, reason, diagnostic) = error.into_parts();
         Self::Model {
             kind,
+            reason,
             diagnostic,
             facts,
         }

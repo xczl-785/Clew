@@ -47,6 +47,7 @@ pub enum ModelErrorReason {
     DuplicateToolCallId,
     ProviderResponseParse,
     HistoryProjectionInvalid,
+    UnsupportedReasoningEffort,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -616,6 +617,7 @@ impl ModelErrorReason {
             Self::DuplicateToolCallId => "duplicate_tool_call_id",
             Self::ProviderResponseParse => "provider_response_parse",
             Self::HistoryProjectionInvalid => "history_projection_invalid",
+            Self::UnsupportedReasoningEffort => "unsupported_reasoning_effort",
         }
     }
 }

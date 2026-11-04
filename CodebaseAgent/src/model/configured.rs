@@ -137,14 +137,35 @@ impl ConfiguredModelConfig {
         mut self,
         reasoning: super::ReasoningOptions,
     ) -> Result<Self, &'static str> {
-        reasoning.validate()?;
-        if self.protocol == ModelProtocol::Responses
-            && (reasoning.policy.may_reason() || reasoning.dialect.is_some())
-        {
-            return Err("Responses reasoning/replay is unsupported");
+        match self.protocol {
+            ModelProtocol::Responses => reasoning.validate_responses()?,
+            ModelProtocol::ChatCompletions => reasoning.validate()?,
         }
         self.reasoning = reasoning;
         Ok(self)
+    }
+    pub(super) fn responses_scope(&self) -> crate::ResponsesReplayScope {
+        // A key change is a different replay connection. Persist only its digest,
+        // never authentication itself; protocol/endpoint/model remain scoped too.
+        let key = match &self.auth {
+            ModelAuth::None => "",
+            ModelAuth::Bearer(key) => key,
+        };
+        let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
+        let identity: String = digest
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        crate::ResponsesReplayScope {
+            connection: format!("api:{identity}"),
+            endpoint: reqwest::Url::parse(&self.base_url)
+                .expect("validated URL")
+                .join("responses")
+                .expect("validated URL")
+                .into(),
+            model: self.model_name.clone(),
+        }
     }
     pub fn model_name(&self) -> &str {
         &self.model_name
@@ -219,6 +240,22 @@ impl Model for ConfiguredModel {
             .reasoning
             .validate_history(request.history(), !request.tools().is_empty())?;
         if self.config.protocol == ModelProtocol::Responses {
+            if self.config.reasoning.policy.may_reason() {
+                let body = super::responses::configured_request_body(
+                    &request,
+                    &self.config,
+                    &self.config.model_name,
+                )?;
+                let response =
+                    super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body)
+                        .await?;
+                return super::responses::read_stream_with_scope(
+                    response,
+                    observer,
+                    Some(self.config.responses_scope()),
+                )
+                .await;
+            }
             let body = super::responses::request_body(
                 &request,
                 &self.config.model_name,
@@ -266,11 +303,10 @@ impl Model for ConfiguredModel {
                 &self.config.extra_body,
                 &self.config.reasoning,
             ),
-            ModelProtocol::Responses => super::responses::request_body(
+            ModelProtocol::Responses => super::responses::configured_request_body(
                 request,
+                &self.config,
                 &self.config.model_name,
-                self.config.max_output_tokens,
-                &self.config.extra_body,
             ),
         }
         .ok()?;

@@ -16,6 +16,16 @@ pub(super) fn request_body(
     extra: &Value,
 ) -> Result<Value, ModelError> {
     let input = super::history_projection::responses_request_input(request, None)?;
+    request_body_from_input(request, model, max_output, extra, input)
+}
+
+fn request_body_from_input(
+    request: &ModelRequest,
+    model: &str,
+    max_output: u32,
+    extra: &Value,
+    input: Vec<Value>,
+) -> Result<Value, ModelError> {
     let mut body = json!({"model":model,"instructions":request.instructions(),"input":input,"stream":true,"store":false,"max_output_tokens":max_output,"reasoning":{"effort":"none"}});
     if !request.tools().is_empty() {
         body["tools"] = json!(request.tools().iter().map(|tool|json!({"type":"function","name":tool.name(),"description":tool.description(),"parameters":tool.parameters()})).collect::<Vec<_>>());
@@ -42,6 +52,34 @@ pub(super) fn request_body(
     if let Some(thread_id) = request.cache_root_thread_id() {
         body["prompt_cache_key"] = json!(thread_id);
     }
+    super::history_projection::check_wire_size(request, &body)?;
+    Ok(body)
+}
+
+pub(super) fn configured_request_body(
+    request: &ModelRequest,
+    config: &super::ConfiguredModelConfig,
+    model: &str,
+) -> Result<Value, ModelError> {
+    if !config.reasoning.policy.may_reason() {
+        return request_body(request, model, config.max_output_tokens, &config.extra_body);
+    }
+    let scope = config.responses_scope();
+    let input = super::history_projection::responses_request_input(request, Some(&scope))?;
+    let mut body = request_body_from_input(
+        request,
+        model,
+        config.max_output_tokens,
+        &config.extra_body,
+        input,
+    )?;
+    body.as_object_mut()
+        .expect("request object")
+        .remove("reasoning");
+    if let Some(effort) = config.reasoning.policy.effort() {
+        body["reasoning"] = json!({"effort":effort});
+    }
+    body["include"] = json!(["reasoning.encrypted_content"]);
     super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
 }
@@ -81,11 +119,23 @@ pub(super) async fn sample(
 }
 
 pub(super) async fn read_stream(
-    mut response: reqwest::Response,
+    response: reqwest::Response,
     observer: &mut dyn super::ModelContentObserver,
 ) -> Result<ModelSample, ModelError> {
+    read_stream_with_scope(response, observer, None).await
+}
+
+pub(super) async fn read_stream_with_scope(
+    mut response: reqwest::Response,
+    observer: &mut dyn super::ModelContentObserver,
+    scope: Option<crate::ResponsesReplayScope>,
+) -> Result<ModelSample, ModelError> {
     let mut decoder = SseDecoder::default();
-    let mut turn = responses_protocol::Session::new(responses_protocol::Mode::ResponsesOff);
+    let mut turn = responses_protocol::Session::new(if scope.is_some() {
+        responses_protocol::Mode::Native
+    } else {
+        responses_protocol::Mode::ResponsesOff
+    });
     let mut publisher = super::ContentPublisher::new(observer);
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
         for data in decoder.push(&chunk)? {
@@ -93,10 +143,18 @@ pub(super) async fn read_stream(
             publisher.responses(turn.content_preview());
             publisher.process(turn.process_preview());
             if let Some(response) = response {
-                let sample = project_response(&response)?;
+                let sample = if let Some(scope) = &scope {
+                    let usage = response_usage(&response);
+                    ModelSample::new(
+                        super::accept_responses_reply(scope.clone(), response.clone())?,
+                        usage,
+                    )
+                } else {
+                    project_response(&response)?
+                };
                 publisher.process_completed(
                     response["output"].as_array().expect("validated output"),
-                    false,
+                    scope.is_some(),
                 );
                 return Ok(sample);
             }
@@ -173,22 +231,7 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
             _ => return Err(invalid("unsupported Responses output item")),
         }
     }
-    let usage = response.get("usage").and_then(|usage| {
-        let cached_input_tokens = usage
-            .get("input_tokens_details")
-            .and_then(|details| details.get("cached_tokens"))
-            .and_then(Value::as_u64);
-        let cache_write_input_tokens = usage
-            .get("input_tokens_details")
-            .and_then(|details| details.get("cache_write_tokens"))
-            .and_then(Value::as_u64);
-        Some(TokenUsage::with_cached_and_write(
-            usage["input_tokens"].as_u64()?,
-            cached_input_tokens,
-            cache_write_input_tokens,
-            usage["output_tokens"].as_u64().unwrap_or(0),
-        ))
-    });
+    let usage = response_usage(response);
     let process_messages = messages
         .into_iter()
         .filter(|(commentary, _)| *commentary || !calls.is_empty())
@@ -207,6 +250,25 @@ fn project_response(response: &Value) -> Result<ModelSample, ModelError> {
         tool_calls: calls,
     })
     .map(|response| ModelSample::new(response, usage))
+}
+
+fn response_usage(response: &Value) -> Option<TokenUsage> {
+    response.get("usage").and_then(|usage| {
+        let cached_input_tokens = usage
+            .get("input_tokens_details")
+            .and_then(|details| details.get("cached_tokens"))
+            .and_then(Value::as_u64);
+        let cache_write_input_tokens = usage
+            .get("input_tokens_details")
+            .and_then(|details| details.get("cache_write_tokens"))
+            .and_then(Value::as_u64);
+        Some(TokenUsage::with_cached_and_write(
+            usage["input_tokens"].as_u64()?,
+            cached_input_tokens,
+            cache_write_input_tokens,
+            usage["output_tokens"].as_u64().unwrap_or(0),
+        ))
+    })
 }
 
 #[cfg(test)]

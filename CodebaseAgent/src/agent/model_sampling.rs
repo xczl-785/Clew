@@ -141,6 +141,7 @@ where
                 );
                 return Err(TurnError::Model {
                     kind,
+                    reason,
                     diagnostic,
                     facts,
                 });
@@ -171,6 +172,7 @@ where
                 );
                 return Err(TurnError::Model {
                     kind,
+                    reason,
                     diagnostic,
                     facts: None,
                 });

@@ -641,12 +641,17 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_profile_siwc(name)));
                 }
+            } else if service.backend == ServiceBackend::OpenaiSdk {
+                options
+                    .validate_responses()
+                    .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             } else {
                 options
                     .validate()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             }
             if service.backend != ServiceBackend::ChatgptSiwc
+                && service.backend != ServiceBackend::OpenaiSdk
                 && profile.protocol == "responses"
                 && profile.reasoning.may_reason()
             {
@@ -948,7 +953,12 @@ mod tests {
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"service_default"});
-        assert!(AppConfig::parse(&document.to_string()).is_err());
+        assert!(AppConfig::parse(&document.to_string()).is_ok());
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            document["models"]["profiles"]["deepseek"]["reasoning"] =
+                json!({"mode":"enabled","effort":effort});
+            assert!(AppConfig::parse(&document.to_string()).is_ok());
+        }
         document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
         document["models"]["services"]["deepseek"]["auth"] = json!({"type":"none"});
         assert!(AppConfig::parse(&document.to_string()).is_err());

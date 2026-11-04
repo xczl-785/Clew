@@ -20,12 +20,9 @@ pub(super) fn request_body(
             &json!({}),
             &config.reasoning,
         )?,
-        ModelProtocol::Responses => super::responses::request_body(
-            request,
-            wire_name,
-            config.max_output_tokens,
-            &json!({}),
-        )?,
+        ModelProtocol::Responses => {
+            super::responses::configured_request_body(request, config, wire_name)?
+        }
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
@@ -90,12 +87,33 @@ pub(super) async fn send(
     if let ModelAuth::Bearer(key) = auth {
         request = request.bearer_auth(key);
     }
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(super::chat_wire::transport_error)?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
+        if status == 400 {
+            let mut bytes = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if bytes.len() + chunk.len() > 16 * 1024 {
+                    bytes.clear();
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            if serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .is_some_and(|body| unsupported_reasoning_effort(&body))
+            {
+                return Err(ModelError::with_reason(
+                    ModelErrorKind::RequestRejected,
+                    super::ModelErrorReason::UnsupportedReasoningEffort,
+                    "model rejected the reasoning effort parameter",
+                )
+                .with_facts(super::ModelFailureFacts::HttpStatus(status)));
+            }
+        }
         let (kind, retry) = match status {
             401 | 403 => (ModelErrorKind::Authentication, false),
             429 => (ModelErrorKind::RateLimited, true),
@@ -110,4 +128,97 @@ pub(super) async fn send(
         return Err(error.with_facts(super::ModelFailureFacts::HttpStatus(status)));
     }
     Ok(response)
+}
+
+// Match only protocol identifiers. The arbitrary service message and unknown
+// code/type/parameter values never become diagnostics or user-visible text.
+fn unsupported_reasoning_effort(body: &Value) -> bool {
+    let error = &body["error"];
+    matches!(
+        error["code"].as_str(),
+        Some("unsupported_value" | "unsupported_parameter")
+    ) && matches!(
+        error["param"].as_str(),
+        Some("reasoning.effort" | "reasoning_effort")
+    ) && error
+        .get("type")
+        .is_none_or(|value| value.is_null() || value == "invalid_request_error")
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    async fn rejection(body: String) -> ModelError {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/responses", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            stream.read(&mut request).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = send(&client, &endpoint, &ModelAuth::None, &json!({}))
+            .await
+            .unwrap_err();
+        worker.join().unwrap();
+        error
+    }
+
+    #[tokio::test]
+    async fn reasoning_parameter_rejection_keeps_http_status_without_service_text() {
+        for parameter in ["reasoning.effort", "reasoning_effort"] {
+            let error = rejection(
+                json!({"error": {
+                    "code": "unsupported_value", "type": "invalid_request_error",
+                    "param": parameter, "message": "PRIVATE key and prompt"
+                }})
+                .to_string(),
+            )
+            .await;
+            assert_eq!(error.kind(), ModelErrorKind::RequestRejected);
+            assert_eq!(
+                error.facts(),
+                Some(super::super::ModelFailureFacts::HttpStatus(400))
+            );
+            assert_eq!(
+                error.reason(),
+                Some(super::super::ModelErrorReason::UnsupportedReasoningEffort)
+            );
+            assert!(!error.is_retryable());
+            assert!(!format!("{error:?}").contains("PRIVATE"));
+            assert!(matches!(
+                crate::TurnError::from(error),
+                crate::TurnError::Model {
+                    reason: Some(super::super::ModelErrorReason::UnsupportedReasoningEffort),
+                    facts: Some(super::super::ModelFailureFacts::HttpStatus(400)),
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_or_oversized_http_error_never_exposes_body_or_invents_a_reason() {
+        for body in [
+            json!({"error":{"code":"PRIVATE", "type":"PRIVATE", "param":"PRIVATE", "message":"PRIVATE"}}).to_string(),
+            json!({"error":{"code":"unsupported_value", "param":"PRIVATE", "message":"PRIVATE"}}).to_string(),
+            json!({"error":{"code":"unsupported_value", "type":"PRIVATE", "param":"reasoning.effort", "message":"PRIVATE"}}).to_string(),
+            json!({"error":{"code":"unsupported_value", "param":"reasoning.effort", "message":"PRIVATE".repeat(4000)}}).to_string(),
+            "<html>PRIVATE</html>".to_owned(),
+        ] {
+            let error = rejection(body).await;
+            assert_eq!(error.facts(), Some(super::super::ModelFailureFacts::HttpStatus(400)));
+            assert_eq!(error.reason(), None);
+            assert!(!format!("{error:?}").contains("PRIVATE"));
+        }
+    }
 }
