@@ -6,6 +6,8 @@
 
 Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现能力](capabilities/skills-local-packages.md)、[延期登记](SKILLS_DEFERRED.md)。固定 Codex 比较、原方案与压缩取舍归[历史包](archive/skills/README.md)，不再承担推进入口；当前动作仍只看 STATUS。
 
+网页检索现行入口：[行为契约](contracts/WEB_RETRIEVAL_CONTRACT.md)、[已实现能力](capabilities/web-retrieval.md)。已验收范围及固定证据见[收口记录](archive/closed/2026-11-05-web-retrieval.md)，原计划和调研归[历史包](archive/web-retrieval/README.md)；后续增强、专项验证与能力扩展由[Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)维护，不从旧计划重新开工。
+
 | 文档 | 唯一职责 | 何时读取 | 何时更新 |
 | --- | --- | --- | --- |
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
@@ -18,6 +20,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [SUBAGENT_CONTRACT.md](contracts/SUBAGENT_CONTRACT.md) | 子方创建、背景、容量、通信与生命周期目标 | 规划或实现协作阶段时 | 已确认协作行为改变时 |
 | [PERMISSION_EXECUTION_CONTRACT.md](contracts/PERMISSION_EXECUTION_CONTRACT.md) | 会话有效权限、命令沙盒及执行事实边界 | 修改权限、受限命令或权限生命周期时 | 已确认行为改变时 |
 | [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
+| [WEB_RETRIEVAL_CONTRACT.md](contracts/WEB_RETRIEVAL_CONTRACT.md) | 公开搜索、网页正文、Session内存续读/定位及来源 | 修改网页工具、检索服务或页面生命周期时 | 相应行为经确认后变化时 |
 | [EDITING_CONTRACT.md](contracts/EDITING_CONTRACT.md) | apply_patch受控写入、多文件实际结果及Turn累计差异 | 修改编辑、差异或对应生命周期时 | 相应行为改变时；当前入口与回归见编辑能力 |
 | [MODEL_SERVICE_CONTRACT.md](contracts/MODEL_SERVICE_CONTRACT.md) | 接入配置、选择、认证、目录与记忆的稳定规则 | 修改模型接入时 | 已确认接入行为改变时 |
 | [INTERFACE_CONTRACT.md](contracts/INTERFACE_CONTRACT.md) | CLI/TUI 的可见行为与错误呈现 | 修改对外视图或观测时 | 相应行为经确认后变化时 |

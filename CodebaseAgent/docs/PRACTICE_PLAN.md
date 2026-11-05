@@ -4,7 +4,7 @@
 
 ## 已结束的公开资料搜索与网页读取
 
-来源为用户要求补齐编码Agent的公开资料研究能力，用户已确认验证通过并收口，见[验收盘点](archive/closed/2026-11-05-web-retrieval.md)。原[P0–P3计划](archive/web-retrieval/implementation-plan.md)及[固定版本比较](archive/web-retrieval/2026-11-05-web-retrieval-comparison.md)保留来源与取舍，不作为待执行队列。现行行为见[契约](contracts/WEB_RETRIEVAL_CONTRACT.md)；Skills S22-D及网络治理未随本专题启动。
+来源为用户要求补齐编码Agent的公开资料研究能力，用户已确认验证通过并收口，见[验收盘点](archive/closed/2026-11-05-web-retrieval.md)。原[P0–P3计划](archive/web-retrieval/implementation-plan.md)及[固定版本比较](archive/web-retrieval/2026-11-05-web-retrieval-comparison.md)保留来源与取舍，不作为待执行队列。现行行为见[契约](contracts/WEB_RETRIEVAL_CONTRACT.md)；未来增强和验证由[Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)独立维护，Skills S22-D及网络治理未随本专题启动。
 
 ## 已结束的权限与受限执行（0009）
 

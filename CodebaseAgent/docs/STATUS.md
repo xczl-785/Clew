@@ -10,7 +10,7 @@
 | Active | 网络专题用户确认验证通过，范围内无活动切片或阻塞；既有用量持久化等兄弟主题待验收独立保留 |
 | Recommended action | 网络按本轮范围收口，不继续扩功能或重复验证；后续专题由用户选择，Skills S22-D尚未启动 |
 | Delivery constraint | 不把公开资料能力扩大为浏览器/登录/网络治理平台；完整页缓存只在Session内存，普通摘录照常持久化；兄弟主题验收不随本次关闭 |
-| Open verification | 网络无本轮验收阻塞；Mac/更多模型实测及服务完整性/额度限制明确保留，不认定已统一验证。用量重启显示及此前待验收边界仍独立存在 |
+| Open verification | 网络无本轮验收阻塞；服务质量/额度/完整性、跨环境专项验证和后续能力扩展已分别登记为[新Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)，未启动。用量重启显示及此前待验收边界仍独立存在 |
 
 ## Active
 
@@ -40,7 +40,7 @@
 
 ## Closed
 
-2026-11-05用户确认网络验证通过，按公开资料研究范围收口，见[网络与网页检索验收盘点](archive/closed/2026-11-05-web-retrieval.md)。命令出网、搜索/正文/续读/定位/引用及内存/权限边界通过；现行规则和入口保留在[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)与[能力页](capabilities/web-retrieval.md)。原计划/调研已归档，不再作为活动队列。
+2026-11-05用户确认网络验证通过，按公开资料研究范围收口，见[网络与网页检索验收盘点](archive/closed/2026-11-05-web-retrieval.md)。命令出网、搜索/正文/续读/定位/引用及内存/权限边界通过；现行规则和入口保留在[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)与[能力页](capabilities/web-retrieval.md)。原计划/调研已归档，不再作为活动队列。随后登记的[服务增强](DEFERRED.md#网络服务质量额度与来源完整性增强)、[专项验证](DEFERRED.md#网络跨平台跨模型与异常专项验证)及[能力扩展](DEFERRED.md#网络后续能力扩展)是未来候选，不取消本次验收，也不认定为原交付欠项。
 
 已关闭事项的收口摘要与证据入口见 [archive/closed/README.md](archive/closed/README.md)；历史记录按 [Archive](archive/README.md) 追溯，不据此重新开启工作。技术交付与用户验收分别记录，本次整理不将上表待验收事项转为 Closed。
 
