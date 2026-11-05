@@ -85,6 +85,12 @@ tool-poll-command = Read command output
 
 tool-stop-command = Stop command
 
+tool-web-search = Search web
+
+tool-web-open = Read web page
+
+tool-web-find = Find in page
+
 command-process-running = Process running
 
 command-process-stopping = Process stopping

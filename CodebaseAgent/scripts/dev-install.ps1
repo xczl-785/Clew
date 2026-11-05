@@ -102,6 +102,13 @@ try {
         foreach ($notice in $patchNotices) {
             [IO.File]::Copy((Join-Path $patchRoot $notice), (Join-Path $patchNoticeDestination $notice), $true)
         }
+        foreach ($webDependency in @('rmcp', 'sse-stream')) {
+            $webNoticeDestination = Join-Path $binDir ('licenses/' + $webDependency)
+            [IO.Directory]::CreateDirectory($webNoticeDestination) | Out-Null
+            Get-ChildItem -LiteralPath (Join-Path $sourceRoot ('licenses/' + $webDependency)) -File | ForEach-Object {
+                [IO.File]::Copy($_.FullName, (Join-Path $webNoticeDestination $_.Name), $true)
+            }
+        }
         [IO.File]::Copy($artifact, $staged, $false)
         [IO.Directory]::CreateDirectory($mxcStaged) | Out-Null
         [IO.File]::Copy($mxcArtifact, (Join-Path $mxcStaged 'mxc-helper.exe'), $false)

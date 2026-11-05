@@ -28,6 +28,7 @@ pub mod subagents;
 mod thread_store;
 mod tools;
 pub mod usage;
+pub mod web;
 #[cfg(windows)]
 mod windows_powershell;
 pub use http_client::http_client_builder;

@@ -2,6 +2,10 @@
 
 本文件保存实践组织方式、专题推进顺序和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
+## 公开资料搜索与网页读取
+
+来源为用户要求补齐编码 Agent 的公开资料研究能力，范围及会话内存方案已确认。行为方案、服务验证门槛、P0–P3分工及复核节奏见[实施计划](practice/web-retrieval-plan.md)，外部一手实现依据见[固定版本比较](research/2026-11-05-web-retrieval-comparison.md)。当前阶段只看 STATUS；本专题不启动 Skills S22-D 或网络治理平台。
+
 ## 已结束的权限与受限执行（0009）
 
 本地已确认范围的闭环、权限一致性迁移及生命周期验收已收口，见[回顾与边界](archive/2026-11-02-permission-practice-closure.md)。原[实施计划](archive/2026-10-29-permission-implementation-plan.md)和[固定版本提案](archive/2026-10-29-permission-execution-proposal.md)仅保留来源与取舍，不再按旧切片启动工作。现行行为见[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前能力见[受限命令](capabilities/restricted-commands.md)。审批仍按本地已确认范围后置。

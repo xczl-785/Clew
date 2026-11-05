@@ -118,6 +118,313 @@ mod tests {
     use super::*;
     use std::fs;
 
+    fn web_window_covers_reported_match(
+        text: &str,
+        pattern: &str,
+        window_offset: u64,
+        match_offsets: &[u64],
+    ) -> bool {
+        !pattern.is_empty()
+            && match_offsets.iter().any(|offset| {
+                let Some(relative) = offset
+                    .checked_sub(window_offset)
+                    .and_then(|relative| usize::try_from(relative).ok())
+                else {
+                    return false;
+                };
+                text.char_indices()
+                    .nth(relative)
+                    .is_some_and(|(byte, _)| text[byte..].starts_with(pattern))
+            })
+    }
+
+    #[test]
+    fn web_continuation_can_read_the_second_reported_match() {
+        assert!(web_window_covers_reported_match(
+            "甲needle尾",
+            "needle",
+            99,
+            &[10, 100]
+        ));
+        assert!(!web_window_covers_reported_match(
+            "甲needle尾",
+            "needle",
+            99,
+            &[10, 101]
+        ));
+        assert!(!web_window_covers_reported_match(
+            "甲needle尾",
+            "needle",
+            99,
+            &[10]
+        ));
+    }
+
+    #[test]
+    fn web_tools_are_injected_for_parent_child_and_reopened_sessions() {
+        use codebase_agent::ToolExecutor;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+
+        fn assert_web(tools: &ToolRegistry) {
+            let specs = tools.specifications();
+            for name in ["web_search", "web_open", "web_find"] {
+                assert!(specs.iter().any(|spec| spec.name() == name), "{name}");
+            }
+        }
+
+        let fixture = Fixture::new();
+        let library_tools = ToolRegistry::new(fixture.factory.repository.clone());
+        assert!(
+            !library_tools
+                .specifications()
+                .iter()
+                .any(|spec| spec.name().starts_with("web_"))
+        );
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("web-parent").unwrap();
+        let path = store.path().to_owned();
+        let parent = fixture.factory.assemble(store, &snapshot).unwrap();
+        let permissions = parent.permissions.clone();
+        let (_, tools, _) = parent.agent.into_parts();
+        assert_web(&tools);
+
+        let origin =
+            SubagentOrigin::from_history("web-parent", "web-child", ForkHistory::None, &[])
+                .unwrap();
+        let child = fixture
+            .factory
+            .clone()
+            .with_parent_permissions(permissions)
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("web-child", "first").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        let (_, tools, _) = child.agent.into_parts();
+        assert_web(&tools);
+
+        let reopened = fixture.factory.open(&path, &snapshot).unwrap();
+        let (_, tools, _) = reopened.agent.into_parts();
+        assert_web(&tools);
+    }
+
+    #[tokio::test]
+    #[ignore = "Explicit live web check: requires CBA_WEB_LIVE_CONFIG, CBA_WEB_LIVE_URL and CBA_WEB_LIVE_PATTERN; uses existing model credentials and public search/fetch"]
+    async fn live_web_search_open_find_and_citation() {
+        use codebase_agent::{HistoryEntry, ModelRequestTiming};
+        use std::time::Duration;
+
+        struct FailureSummary(Vec<serde_json::Value>);
+        impl Drop for FailureSummary {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    eprintln!(
+                        "live web tool summary: {}",
+                        serde_json::Value::Array(self.0.clone())
+                    );
+                }
+            }
+        }
+
+        let path = std::env::var_os("CBA_WEB_LIVE_CONFIG")
+            .map(PathBuf::from)
+            .expect("set CBA_WEB_LIVE_CONFIG to the chosen existing configuration");
+        let config = AppConfig::load(&path)
+            .unwrap_or_else(|_| panic!("live configuration could not be loaded"));
+        let profile = std::env::var("CBA_WEB_LIVE_PROFILE").ok();
+        let model = config
+            .resolve_model(profile.as_deref())
+            .unwrap_or_else(|_| panic!("live profile could not be resolved"))
+            .with_accounts_root(crate::siwc_management::accounts_root(&path));
+        let snapshot = ModelSnapshot::prepare(model)
+            .unwrap_or_else(|_| panic!("live model credentials or settings unavailable"));
+        let url =
+            std::env::var("CBA_WEB_LIVE_URL").expect("set CBA_WEB_LIVE_URL to a public document");
+        let pattern = std::env::var("CBA_WEB_LIVE_PATTERN")
+            .expect("set CBA_WEB_LIVE_PATTERN to a known phrase near the document tail");
+        let fixture = Fixture::new();
+        let permissions = config
+            .permissions()
+            .resolve(fixture.factory.repository.root(), &[])
+            .unwrap();
+        assert_eq!(
+            permissions.network(),
+            codebase_agent::permissions::NetworkPermission::Allow,
+            "live test requires an explicitly network-enabled configuration"
+        );
+        let store = fixture.catalog.create("live-web").unwrap();
+        let identity =
+            SessionIdentity::new(store.thread_id(), crate::new_runtime_id("live-web-session"))
+                .unwrap();
+        let tools = ToolRegistry::new(fixture.factory.repository.clone())
+            .with_permissions(permissions)
+            .unwrap()
+            .with_web_retrieval(
+                identity.session_id().as_str(),
+                std::sync::Arc::new(codebase_agent::web::ParallelClient::new()),
+            );
+        let mut agent = Agent::with_tool_executor(
+            ProductionModel::new(snapshot.config),
+            tools,
+            codebase_agent::AgentLimits::new(2, crate::REQUEST_SIZE_SAFETY_LIMIT_BYTES).unwrap(),
+            identity,
+        )
+        .with_tool_execution_runtime(ToolExecutionRuntime::new(2))
+        .with_model_request_timing(
+            ModelRequestTiming::new(Duration::from_secs(10), Duration::from_secs(90)).unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        let prompt = format!(
+            "This is a public web tool validation. Use only web_search, web_open and web_find. First web_search for the official documentation at {url}. Then web_open that exact URL. Next web_find its returned doc_ref for the literal phrase {pattern:?}, which is near the document tail. Then web_open the same doc_ref at a returned match offset to read the matching passage. Finally briefly report the passage you actually read and cite the source as a Markdown URL link. Do not use repository or command tools."
+        );
+        let answer = tokio::time::timeout(Duration::from_secs(240), agent.run_turn(&prompt))
+            .await
+            .expect("live web validation exceeded its total budget")
+            .unwrap_or_else(|_| {
+                panic!("live model/web tool loop failed; inspect safe diagnostics")
+            });
+        let (_, _, history) = agent.into_parts();
+        let calls: Vec<_> = history
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                HistoryEntry::FunctionCallBatch(batch) => Some(batch.calls()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let _failure_summary = FailureSummary(
+            calls
+                .iter()
+                .map(|call| {
+                    let arguments: serde_json::Value =
+                        serde_json::from_str(call.arguments()).unwrap_or_default();
+                    let output = history
+                        .entries()
+                        .iter()
+                        .find_map(|entry| match entry {
+                            HistoryEntry::FunctionCallOutput(output)
+                                if output.call_id() == call.id() =>
+                            {
+                                serde_json::from_str::<serde_json::Value>(output.content()).ok()
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    let offsets: Vec<_> = output["matches"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|item| item["offset"].as_u64())
+                        .collect();
+                    serde_json::json!({
+                        "tool": call.tool_name(),
+                        "doc_ref": output.get("doc_ref").or_else(|| arguments.get("doc_ref")),
+                        "offset": output.get("offset"), "next_offset": output.get("next_offset"),
+                        "text_chars": output["text"].as_str().map(|text| text.chars().count()),
+                        "match_offsets": offsets,
+                    })
+                })
+                .collect(),
+        );
+        assert!(
+            answer.content().contains("]("),
+            "final answer must cite a URL"
+        );
+        assert!(
+            answer.content().contains(&url),
+            "final citation must identify the requested source"
+        );
+        assert!(
+            calls
+                .iter()
+                .all(|call| matches!(call.tool_name(), "web_search" | "web_open" | "web_find")),
+            "the live scenario must only execute web tools"
+        );
+        let successful_names: Vec<_> = calls.iter().filter(|call| history.entries().iter().any(|entry| {
+            matches!(entry, HistoryEntry::FunctionCallOutput(output) if output.call_id() == call.id() && !output.is_error())
+        })).map(|call| call.tool_name()).collect();
+        let search = successful_names
+            .iter()
+            .position(|name| *name == "web_search")
+            .expect("successful search");
+        let first_open = successful_names
+            .iter()
+            .enumerate()
+            .skip(search + 1)
+            .find(|(_, name)| **name == "web_open")
+            .map(|(index, _)| index)
+            .expect("successful URL open after search");
+        let find = successful_names
+            .iter()
+            .enumerate()
+            .skip(first_open + 1)
+            .find(|(_, name)| **name == "web_find")
+            .map(|(index, _)| index)
+            .expect("successful find after open");
+        assert!(
+            successful_names
+                .iter()
+                .skip(find + 1)
+                .any(|name| *name == "web_open"),
+            "successful continuation after find"
+        );
+        let successful: Vec<_> = calls
+            .iter()
+            .filter_map(|call| {
+                let output = history.entries().iter().find_map(|entry| match entry {
+                    HistoryEntry::FunctionCallOutput(output)
+                        if output.call_id() == call.id() && !output.is_error() =>
+                    {
+                        Some(output)
+                    }
+                    _ => None,
+                })?;
+                let arguments: serde_json::Value = serde_json::from_str(call.arguments()).ok()?;
+                let output: serde_json::Value = serde_json::from_str(output.content()).ok()?;
+                Some((call.tool_name(), arguments, output))
+            })
+            .collect();
+        let opened_ref = successful
+            .iter()
+            .find_map(|(name, arguments, output)| {
+                (*name == "web_open" && arguments["url"].as_str() == Some(url.as_str()))
+                    .then(|| output["doc_ref"].as_str())
+                    .flatten()
+            })
+            .expect("the requested URL must produce an acquired document");
+        let match_offsets: Vec<_> = successful
+            .iter()
+            .filter(|(name, arguments, _)| {
+                *name == "web_find"
+                    && arguments["doc_ref"].as_str() == Some(opened_ref)
+                    && arguments["pattern"].as_str() == Some(pattern.as_str())
+            })
+            .flat_map(|(_, _, output)| output["matches"].as_array().into_iter().flatten())
+            .filter_map(|item| item["offset"].as_u64())
+            .collect();
+        assert!(
+            !match_offsets.is_empty(),
+            "the requested tail phrase must actually be found in that document"
+        );
+        assert!(
+            successful.iter().any(|(name, arguments, output)| {
+                *name == "web_open"
+                    && arguments["doc_ref"].as_str() == Some(opened_ref)
+                    && output["offset"]
+                        .as_u64()
+                        .zip(output["text"].as_str())
+                        .is_some_and(|(offset, text)| {
+                            web_window_covers_reported_match(text, &pattern, offset, &match_offsets)
+                        })
+            }),
+            "the acquired document must be continued to a window containing the tail phrase"
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_commands_are_injected_for_parent_child_and_reopened_sessions() {
@@ -1982,6 +2289,10 @@ impl SessionFactory {
         let tools = tools
             .with_permissions(permissions.clone())
             .map_err(|_| "repository permissions unavailable".to_owned())?
+            .with_web_retrieval(
+                identity.session_id().as_str(),
+                std::sync::Arc::new(codebase_agent::web::ParallelClient::new()),
+            )
             .with_file_editing();
         #[cfg(any(windows, target_os = "macos"))]
         let tools = tools

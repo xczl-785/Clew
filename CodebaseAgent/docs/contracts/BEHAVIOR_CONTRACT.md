@@ -9,6 +9,7 @@
 | 取消和模型请求重试 | [Turn 控制契约](TURN_CONTROL_CONTRACT.md) |
 | Thread 持久事实、恢复与自动压缩 | [持久恢复契约](PERSISTENCE_CONTRACT.md) |
 | 仓库工具与只读安全边界 | [仓库访问契约](REPOSITORY_CONTRACT.md) |
+| 公开搜索、网页正文、会话内存续读与来源 | [网页检索契约](WEB_RETRIEVAL_CONTRACT.md) |
 | 项目根规则的读取、作用域与Session快照 | [项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md) |
 | 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
 | 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |

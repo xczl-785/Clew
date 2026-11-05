@@ -93,6 +93,10 @@ mkdir -p -- "$patch_notice_destination"
 for notice in "${patch_notices[@]}"; do
     cp -- "$patch_root/$notice" "$patch_notice_destination/$notice"
 done
+for web_dependency in rmcp sse-stream; do
+    mkdir -p -- "$bin_dir/licenses/$web_dependency"
+    cp -- "$source_root/licenses/$web_dependency/"* "$bin_dir/licenses/$web_dependency/"
+done
 case "$native_target" in
     *-apple-darwin)
         seatbelt_notice_destination="$bin_dir/licenses/restricted-execution-seatbelt"

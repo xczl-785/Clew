@@ -15,6 +15,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 - 日常开发、安装更新与启动：使用下方[构建并安装](#构建并安装日常开发主入口)。
 - 查找某份文档的职责：[Documentation Guide](docs/README.md)。
 - 查看当前已实现能力及其验证入口：[Capability Index](docs/capabilities/README.md)。
+- 搜索公开资料和阅读网页：使用[网页检索工具](docs/capabilities/web-retrieval.md)，需宿主network=allow。完整正文仅在Session内存，重开或淘汰后引用失效；摘录与来源仍保存在对话中。
 - 使用多文件补丁、查看Turn差异：[编辑能力](docs/capabilities/coding-edits.md)；真实模型体验见[编码检查指南](docs/guides/coding-edits-testing.md)。
 - 调整默认编码指引：[系统提示词](src/prompts/coding.md)；与压缩提示词一样编译时嵌入，修改后需重新构建安装。任务范围与交付要求见[默认编码行为契约](docs/contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)。
 - 使用全局与项目规则：支持CBA用户目录规则、项目祖先目录链和`AGENTS.override.md`；来源、预算、作用域与生效时机见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。

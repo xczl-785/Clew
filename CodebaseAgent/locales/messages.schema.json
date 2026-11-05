@@ -380,6 +380,21 @@
     "context": "Request command termination; the result separately reports resource reclamation",
     "max_columns": null
   },
+  "tool-web-search": {
+    "args": {},
+    "context": "Conversation activity name for discovering public web sources; the query is shown separately",
+    "max_columns": 14
+  },
+  "tool-web-open": {
+    "args": {},
+    "context": "Conversation activity name for fetching a public page or continuing a cached document",
+    "max_columns": 14
+  },
+  "tool-web-find": {
+    "args": {},
+    "context": "Conversation activity name for literal search within an acquired web document",
+    "max_columns": 14
+  },
   "command-process-running": {
     "args": {},
     "context": "Process state from a command result, distinct from whether the tool call finished",

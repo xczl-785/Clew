@@ -1,5 +1,20 @@
 # Protocol and behavior references
 
+## Public web retrieval
+
+The optional application web tools use the official `rmcp` 3.8.0 client and
+`sse-stream` 0.2.6 through Cargo. No Codex/OpenCode/DeepSeek Harness runtime or
+source dependency is introduced. The SDK remains responsible for MCP protocol
+handling; CBA owns permission checks, bounded HTTP response admission and its
+Session-only document cache.
+
+The original [rmcp license](licenses/rmcp/LICENSE) records the MIT to Apache-2.0
+transition, including retained MIT contributions. The original sse-stream
+[MIT](licenses/sse-stream/LICENSE-MIT) and
+[Apache-2.0](licenses/sse-stream/LICENSE-APACHE) licenses are retained.
+The Parallel hosted service is an external service, not bundled software; its
+terms and availability are separate from these library licenses.
+
 ## OpenAI Codex paste-burst detection
 
 `src/tui/paste_burst.rs` is adapted from OpenAI Codex,

@@ -6,13 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Persistent conversation usage installed; user restart verification pending` |
-| Active | Thread JSONL 用量持久化、统计恢复和三语 TUI 已完成技术验证及 Windows debug 应用/helper 替换，等待用户重启实测 |
-| Recommended action | 重启 CBA，打开同一对话检查 `/usage`，新增请求后再次重启验证累计及最近实际模型；旧 Sol profile 如需自动预算，先 F6 明确采用，再应用到运行会话 |
-| Delivery constraint | 本轮统一交付，不做旧二进制兼容或回滚适配；旧对话只从已记录请求续算，不补造历史计数 |
-| Open verification | 实际服务与重启显示尚待用户确认；此前 Deferred 不随本轮重开 |
+| State | `Web retrieval installed; user trial and understanding review pending` |
+| Active | P0–P3技术实施、两次轻量复核及Windows debug安装已完成；真实匿名服务和gpt-6.1-sol网页闭环通过，等待用户体验与理解复核 |
+| Recommended action | 重启CBA，新对话试公开资料搜索、给定URL、长文定位及引用；网页引用在Session重建/淘汰后需按URL重新获取。其他平台/模型尚未据此统一验收；用量重启验收仍保留 |
+| Delivery constraint | 完整页缓存不另落盘，普通工具摘录仍按现有历史保存；服务验证先于生产接入，匿名验证失败不自动切换服务或申请key。旧对话用量只从已记录请求续算，不补造历史计数 |
+| Open verification | 网页工具用户体验/理解、其他模型和Mac实测仍保留；真实单服务/模型样本不保证任意页面完整或实时。用量重启显示及此前待验收边界不随本次关闭；Skills等Deferred未重开 |
 
 ## Active
+
+### 网络试用与信息获取需求（2026-11-05）
+
+用户确认使用现有 allow 开关（含公网、本地网络及入站范围）后，已修改本机默认用户配置并解析、回读确认，文件权限仍为 workspace_write；未修改产品默认值或构建。用户随后提供 CBA 实测反馈：TypeScript 文档、GitHub API HTTP 200，公开仓库 git ls-remote 成功；不扩大为依赖下载、私有认证或推送已验证。新建/重新打开会话读取权限，已有会话不动态升级；指定 --config 的入口使用自己的配置。
+
+用户已确认公开搜索、指定URL正文、长内容续读/定位及来源引用，采用实际Session内存缓存。[计划](practice/web-retrieval-plan.md)已获授权并完成技术范围，现行行为归[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)，实现与验证入口见[能力页](capabilities/web-retrieval.md)。固定版本外部依据见[实现比较](research/2026-11-05-web-retrieval-comparison.md)；Skills S22-D和网络治理保持独立，未随本次启动。
+
+P0匿名服务三类样本通过，后续Rust真实服务及gpt-6.1-sol闭环通过；库364项、Agent集成3项、三语7项等验证及安装指纹见[技术交付](archive/2026-11-05-web-retrieval-delivery.md)。真实模型首轮曾因只认可第一个find匹配的测试判据失败，修正判据并用确定性及同场景复测验证，不改生产逻辑。模型运行时并行日志捕获曾有单个既有失败，单跑及模块串行通过。
+
+已安装Windows debug应用/helper及许可证；用户体验/理解、其他模型及Mac实测仍待验证。完整正文不另落盘，普通摘录按原历史保存。匿名限额、服务Unknown完整性/acquired_at限制及Session重建引用失效仍保留，不以本次样本统一验收。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 

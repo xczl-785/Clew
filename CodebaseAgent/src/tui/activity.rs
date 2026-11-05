@@ -575,6 +575,9 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
         "run_command" => locale.format(&messages::tool_run_command()),
         "poll_command" => locale.format(&messages::tool_poll_command()),
         "stop_command" => locale.format(&messages::tool_stop_command()),
+        "web_search" => locale.format(&messages::tool_web_search()),
+        "web_open" => locale.format(&messages::tool_web_open()),
+        "web_find" => locale.format(&messages::tool_web_find()),
         name => name.to_owned(),
     };
     if matches!(
@@ -620,15 +623,18 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
         .as_deref()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
         .and_then(|v| {
-            let query = if matches!(detail.tool_name.as_str(), "search_text" | "find_files") {
-                v.get("query")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-            } else {
-                None
+            let keys: &[&str] = match detail.tool_name.as_str() {
+                "search_text" | "find_files" | "web_search" => &["query", "path"],
+                "web_open" => &["url", "doc_ref"],
+                "web_find" => &["pattern", "doc_ref"],
+                _ => &["path"],
             };
-            query
-                .or_else(|| v.get("path").and_then(|v| v.as_str()))
+            keys.iter()
+                .find_map(|key| {
+                    v.get(*key)
+                        .and_then(|value| value.as_str())
+                        .filter(|text| !text.is_empty())
+                })
                 .map(str::to_owned)
         });
     (name.to_owned(), argument)
@@ -637,6 +643,50 @@ fn describe(detail: &ToolDetail, locale: &LocaleSnapshot) -> (String, Option<Str
 #[cfg(test)]
 mod command_tests {
     use super::*;
+
+    #[test]
+    fn web_activity_names_and_arguments_are_localized() {
+        for (language, names) in [
+            ("zh-Hans", ["搜索网页", "读取网页", "查找网页内容"]),
+            ("zh-Hant", ["搜尋網頁", "讀取網頁", "尋找網頁內容"]),
+            ("en", ["Search web", "Read web page", "Find in page"]),
+        ] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for (name, arguments, summary) in [
+                ("web_search", r#"{"query":"Rust async"}"#, "Rust async"),
+                (
+                    "web_open",
+                    r#"{"url":"https://example.com/doc"}"#,
+                    "https://example.com/doc",
+                ),
+                (
+                    "web_find",
+                    r#"{"doc_ref":"web:session:1","pattern":"尾部"}"#,
+                    "尾部",
+                ),
+                (
+                    "web_open",
+                    r#"{"doc_ref":"web:session:1","offset":6000}"#,
+                    "web:session:1",
+                ),
+            ] {
+                let detail = ToolDetail {
+                    tool_name: name.into(),
+                    arguments: Some(arguments.into()),
+                    ..ToolDetail::default()
+                };
+                let (label, argument) = describe(&detail, &locale);
+                let index = match name {
+                    "web_search" => 0,
+                    "web_open" => 1,
+                    "web_find" => 2,
+                    _ => unreachable!(),
+                };
+                assert_eq!(label, names[index]);
+                assert_eq!(argument.as_deref(), Some(summary));
+            }
+        }
+    }
 
     #[test]
     fn command_activity_names_and_process_facts_are_localized() {

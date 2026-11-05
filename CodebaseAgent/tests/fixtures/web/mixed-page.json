@@ -1,0 +1,25 @@
+{
+  "source_url": "https://example.test/docs/mixed-page",
+  "title": "Deterministic Unicode and long-line page",
+  "content_file": "mixed-page.txt",
+  "upstream_completeness": "unknown",
+  "warnings": [
+    "fixture source does not assert remote-page completeness"
+  ],
+  "normalization": "Preserve all acquired characters, including CRLF and lone CR; offsets count Unicode scalar values",
+  "markers": [
+    "START_MARKER",
+    "CODE_MARKER",
+    "MIDDLE_MARKER",
+    "LONG_LINE_START",
+    "LONG_LINE_END",
+    "TAIL_MARKER",
+    "END_MARKER"
+  ],
+  "literal_queries": [
+    "重复词",
+    "[a.b]",
+    "NO_SUCH_MARKER"
+  ],
+  "small_window_characters": 17
+}

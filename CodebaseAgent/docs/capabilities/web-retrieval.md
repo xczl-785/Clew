@@ -1,0 +1,24 @@
+# Public Web Retrieval
+
+应用提供web_search、web_open、web_find。稳定行为见[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)，当前交付/待验收只看[STATUS](../STATUS.md)。
+
+## 使用
+
+宿主permissions.network=allow才允许搜索和URL读取。应用惰性连接匿名Parallel MCP，不把模型API key用于搜索；匿名限额和服务可用性独立于模型服务，失败明确返回，不自动换服务/申请凭据。
+
+web_search得到来源URL，web_open(url)获得正文窗口及doc_ref，web_find定位后用web_open(doc_ref,offset)续读。跟随next_offset可读完长单行。offset按Unicode字符计，最终引用原URL。
+
+取得正文只在Session内存，满额淘汰最久未使用页面。模型切换若重建Session，或重开/重启后旧ref失效，按URL重新获取；历史摘录仍保存。子方不能读取父缓存。
+
+## 责任与验证入口
+
+src/web/cache.rs拥有引用/LRU/窗口/find；src/web/parallel.rs消费官方rmcp并规范化来源/错误，限制原始响应；src/tools/web.rs负责参数、权限、取消接纳及Output。SessionFactory在普通/父子/恢复装配独立缓存，不改变仓库读取范围。
+
+- `cargo test --lib web::cache`：Unicode/长单行、find、LRU、pinned预算、失败不部分驱逐、实例隔离。
+- `cargo test --lib web::parallel::tests`：真实shape、逐URL错误、拒绝excerpts冒充全文、JSON/SSE解析前流式上限及取消回收。
+- `cargo test --lib tools::web::tests`：deny零请求、非法URL、取消迟到、字符续读及32KiB上限。
+- `cargo test --test web_retrieval`：Agent跨Turn、持久摘录/重建失效、服务失败恢复、deny和Call/Output因果。
+- `model_runtime::tests::web_tools_are_injected_for_parent_child_and_reopened_sessions`：应用装配。
+- `parallel_public_search_long_page_and_missing_url`是显式ignored真实服务测试，不属于默认离线回归。
+
+入口存在不表示所有平台已验证。P0真实样本见[验证记录](../archive/2026-11-05-web-retrieval-p0.md)，后续证据由STATUS路由。服务没有全文完整性声明，生产保留unknown；不因样本通过改成complete。未实现本地直接抓取、登录、通用MCP或持久页面缓存。

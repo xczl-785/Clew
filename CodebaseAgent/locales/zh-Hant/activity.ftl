@@ -81,6 +81,12 @@ tool-poll-command = 讀取命令輸出
 
 tool-stop-command = 停止命令
 
+tool-web-search = 搜尋網頁
+
+tool-web-open = 讀取網頁
+
+tool-web-find = 尋找網頁內容
+
 command-process-running = 程序執行中
 
 command-process-stopping = 正在停止程序
