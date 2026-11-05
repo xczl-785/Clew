@@ -142,7 +142,11 @@ impl WebRetrieval for ParallelClient {
         })?;
         let result = self.call(
             "web_fetch",
-            serde_json::json!({"urls":[requested],"full_content":true}),
+            serde_json::json!({
+                "urls": [requested],
+                "full_content": true,
+                "objective": "Retrieve the complete page as reference material, preserving its sections, code examples, and source details."
+            }),
             cancellation,
         )?;
         map_fetch(result)

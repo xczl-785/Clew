@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Web retrieval installed; user trial and understanding review pending` |
-| Active | P0–P3技术实施、两次轻量复核及Windows debug安装已完成；真实匿名服务和gpt-6.1-sol网页闭环通过，等待用户体验与理解复核 |
-| Recommended action | 重启CBA，新对话试公开资料搜索、给定URL、长文定位及引用；网页引用在Session重建/淘汰后需按URL重新获取。其他平台/模型尚未据此统一验收；用量重启验收仍保留 |
+| State | `Web main-flow feedback received; extraction advisory corrected` |
+| Active | 用户转交CBA反馈报告搜索/原文核实/定位续读/引用可用；已修复适配器缺提取目标导致的重复建议，相关回归及真实单页验证通过 |
+| Recommended action | 重启使用更新版，后续按实际反馈确认体验及专题收口；不扩大到登录/动态网页。其他平台/模型尚未据此统一验收，用量重启验收仍保留 |
 | Delivery constraint | 完整页缓存不另落盘，普通工具摘录仍按现有历史保存；服务验证先于生产接入，匿名验证失败不自动切换服务或申请key。旧对话用量只从已记录请求续算，不补造历史计数 |
 | Open verification | 网页工具用户体验/理解、其他模型和Mac实测仍保留；真实单服务/模型样本不保证任意页面完整或实时。用量重启显示及此前待验收边界不随本次关闭；Skills等Deferred未重开 |
 
@@ -23,6 +23,8 @@
 P0匿名服务三类样本通过，后续Rust真实服务及gpt-6.1-sol闭环通过；库364项、Agent集成3项、三语7项等验证及安装指纹见[技术交付](archive/2026-11-05-web-retrieval-delivery.md)。真实模型首轮曾因只认可第一个find匹配的测试判据失败，修正判据并用确定性及同场景复测验证，不改生产逻辑。模型运行时并行日志捕获曾有单个既有失败，单跑及模块串行通过。
 
 已安装Windows debug应用/helper及许可证；用户体验/理解、其他模型及Mac实测仍待验证。完整正文不另落盘，普通摘录按原历史保存。匿名限额、服务Unknown完整性/acquired_at限制及Session重建引用失效仍保留，不以本次样本统一验收。
+
+用户随后转交的CBA对话反馈报告正常研究链路可用，并准确区分find范围和unknown含义；尚不将CBA自述等同所有异常或平台验收。截图发现的web_open缺objective/search_queries重复建议，已在适配器补固定全文提取目标解决，保持服务warnings和模型工具参数不变。真实回归先复现再通过，客户端14项及Agent集成3项通过；细节见同份技术交付记录。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 

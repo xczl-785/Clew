@@ -316,6 +316,31 @@ async fn deny_permission_never_contacts_the_retrieval_service() {
 
 #[test]
 #[ignore = "explicit real anonymous service calls; coordinate quota before running"]
+fn parallel_full_page_fetch_has_no_missing_objective_advisory() {
+    let page = ParallelClient::new()
+        .fetch(
+            "https://docs.parallel.ai/integrations/mcp/quickstart",
+            &TurnCancellation::new(),
+        )
+        .unwrap();
+    assert!(!page.text.trim().is_empty());
+    assert!(
+        page.text.contains("Migration from the Search MCP"),
+        "full-page retrieval must still include the document tail"
+    );
+    assert_eq!(page.completeness, SourceCompleteness::Unknown);
+    assert!(
+        !page
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Neither objective nor search_queries were provided")),
+        "the adapter should supply the full-page retrieval objective: {:?}",
+        page.warnings
+    );
+}
+
+#[test]
+#[ignore = "explicit real anonymous service calls; coordinate quota before running"]
 fn parallel_public_search_long_page_and_missing_url() {
     let client = ParallelClient::new();
     let cancellation = TurnCancellation::new();

@@ -36,9 +36,10 @@ fn maps_full_content_with_acquisition_date_without_claiming_completeness() {
     let result = map_fetch(response(json!({
         "extract_id":"extract_test", "session_id":"session_test",
         "results":[{"url":"https://example.com/docs","title":"Docs","excerpts":["short"],"full_content":"start\nlong body\nend","acquired_at":"2026-11-04T00:00:00Z"}],
-        "errors":[], "warnings":null
+        "errors":[], "warnings":[{"message":"Source content may be cached"}]
     }))).unwrap();
     assert_eq!(result.text, "start\nlong body\nend");
+    assert_eq!(result.warnings, ["Source content may be cached"]);
     assert_eq!(result.acquired_at.as_deref(), Some("2026-11-04T00:00:00Z"));
     assert_eq!(
         result.completeness,

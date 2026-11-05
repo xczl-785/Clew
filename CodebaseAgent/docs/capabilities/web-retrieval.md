@@ -20,5 +20,6 @@ src/web/cache.rs拥有引用/LRU/窗口/find；src/web/parallel.rs消费官方rm
 - `cargo test --test web_retrieval`：Agent跨Turn、持久摘录/重建失效、服务失败恢复、deny和Call/Output因果。
 - `model_runtime::tests::web_tools_are_injected_for_parent_child_and_reopened_sessions`：应用装配。
 - `parallel_public_search_long_page_and_missing_url`是显式ignored真实服务测试，不属于默认离线回归。
+- `parallel_full_page_fetch_has_no_missing_objective_advisory`显式验证全文提取目标、页面尾部和缺参建议；不扩大web_open模型参数面。
 
 入口存在不表示所有平台已验证。P0真实样本见[验证记录](../archive/2026-11-05-web-retrieval-p0.md)，后续证据由STATUS路由。服务没有全文完整性声明，生产保留unknown；不因样本通过改成complete。未实现本地直接抓取、登录、通用MCP或持久页面缓存。
