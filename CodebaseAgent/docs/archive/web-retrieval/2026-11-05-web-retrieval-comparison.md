@@ -1,6 +1,6 @@
 # 公开资料搜索与读取：固定版本实现比较
 
-本文是 2026-11-05 的调研结果，服务于已确认的网络信息获取范围；不是实施授权或选定架构。范围和先前调查见[网络探索](2026-11-05-network-exploration.md)，当前动作只看 [STATUS](../STATUS.md)。本轮使用 external-exploration，三个 subagent 分别调查 DeepSeek Harness、本地 Codex、OpenCode 与成熟组件；优先理解 DeepSeek Harness 的实际实现，再比较共同结构。
+本文封存2026-11-05的固定版本调研，不作为当前实施授权或选型指令。范围和先前调查见[网络探索](2026-11-05-network-exploration.md)，当前动作只看 [STATUS](../../STATUS.md)，验收见[收口记录](../closed/2026-11-05-web-retrieval.md)。当时使用external-exploration，三个subagent分别调查DeepSeek Harness、本地Codex、OpenCode与成熟组件；优先理解DeepSeek Harness的实际实现，再比较共同结构。
 
 ## 结论
 

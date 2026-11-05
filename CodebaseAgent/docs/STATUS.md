@@ -6,31 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Web main-flow feedback received; extraction advisory corrected` |
-| Active | 用户转交CBA反馈报告搜索/原文核实/定位续读/引用可用；已修复适配器缺提取目标导致的重复建议，相关回归及真实单页验证通过 |
-| Recommended action | 重启使用更新版，后续按实际反馈确认体验及专题收口；不扩大到登录/动态网页。其他平台/模型尚未据此统一验收，用量重启验收仍保留 |
-| Delivery constraint | 完整页缓存不另落盘，普通工具摘录仍按现有历史保存；服务验证先于生产接入，匿名验证失败不自动切换服务或申请key。旧对话用量只从已记录请求续算，不补造历史计数 |
-| Open verification | 网页工具用户体验/理解、其他模型和Mac实测仍保留；真实单服务/模型样本不保证任意页面完整或实时。用量重启显示及此前待验收边界不随本次关闭；Skills等Deferred未重开 |
+| State | `Public web retrieval accepted and closed` |
+| Active | 网络专题用户确认验证通过，范围内无活动切片或阻塞；既有用量持久化等兄弟主题待验收独立保留 |
+| Recommended action | 网络按本轮范围收口，不继续扩功能或重复验证；后续专题由用户选择，Skills S22-D尚未启动 |
+| Delivery constraint | 不把公开资料能力扩大为浏览器/登录/网络治理平台；完整页缓存只在Session内存，普通摘录照常持久化；兄弟主题验收不随本次关闭 |
+| Open verification | 网络无本轮验收阻塞；Mac/更多模型实测及服务完整性/额度限制明确保留，不认定已统一验证。用量重启显示及此前待验收边界仍独立存在 |
 
 ## Active
-
-### 网络试用与信息获取需求（2026-11-05）
-
-用户确认使用现有 allow 开关（含公网、本地网络及入站范围）后，已修改本机默认用户配置并解析、回读确认，文件权限仍为 workspace_write；未修改产品默认值或构建。用户随后提供 CBA 实测反馈：TypeScript 文档、GitHub API HTTP 200，公开仓库 git ls-remote 成功；不扩大为依赖下载、私有认证或推送已验证。新建/重新打开会话读取权限，已有会话不动态升级；指定 --config 的入口使用自己的配置。
-
-用户已确认公开搜索、指定URL正文、长内容续读/定位及来源引用，采用实际Session内存缓存。[计划](practice/web-retrieval-plan.md)已获授权并完成技术范围，现行行为归[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)，实现与验证入口见[能力页](capabilities/web-retrieval.md)。固定版本外部依据见[实现比较](research/2026-11-05-web-retrieval-comparison.md)；Skills S22-D和网络治理保持独立，未随本次启动。
-
-P0匿名服务三类样本通过，后续Rust真实服务及gpt-6.1-sol闭环通过；库364项、Agent集成3项、三语7项等验证及安装指纹见[技术交付](archive/2026-11-05-web-retrieval-delivery.md)。真实模型首轮曾因只认可第一个find匹配的测试判据失败，修正判据并用确定性及同场景复测验证，不改生产逻辑。模型运行时并行日志捕获曾有单个既有失败，单跑及模块串行通过。
-
-已安装Windows debug应用/helper及许可证；用户体验/理解、其他模型及Mac实测仍待验证。完整正文不另落盘，普通摘录按原历史保存。匿名限额、服务Unknown完整性/acquired_at限制及Session重建引用失效仍保留，不以本次样本统一验收。
-
-用户随后转交的CBA对话反馈报告正常研究链路可用，并准确区分find范围和unknown含义；尚不将CBA自述等同所有异常或平台验收。截图发现的web_open缺objective/search_queries重复建议，已在适配器补固定全文提取目标解决，保持服务warnings和模型工具参数不变。真实回归先复现再通过，客户端14项及Agent集成3项通过；细节见同份技术交付记录。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 
 实现提交为 `cab24a5`。计量元数据及失败顺序归[持久契约](contracts/PERSISTENCE_CONTRACT.md)，统计入口与范围归[模型服务能力](capabilities/model-services.md)。本轮核心 usage 23 项、库 332 项、应用 622 项（17 项既有忽略）及恢复/压缩/原生 Responses/子方恢复 58 项通过；本地化 7 项及格式、差异检查通过。应用与安装产物 SHA-256 一致，完整记录见[交付与排障记录](archive/2026-11-05-recent-delivery-history.md#对话用量持久化与重启恢复2026-11-05)。这些是当时的验证结果，本次文档治理未重跑代码测试。
 
-验证限制：额外 CLI 检查 9 通过、4 失败；沙箱日志不可写及启动保护旧文案断言在修改前安装版亦可复现，本轮未修复这些既有问题。未自动调用真实模型。下一步按上表完成同一对话的重启与追加请求实测；旧头缺少计量声明时应显示历史不完整，不应显示补回旧用量。
+验证限制：额外 CLI 检查 9 通过、4 失败；沙箱日志不可写及启动保护旧文案断言在修改前安装版亦可复现，本轮未修复这些既有问题。该用量交付未自动调用真实模型。独立待验收为同一对话检查/usage、重启及追加请求累计；旧头缺少计量声明时应显示历史不完整，不应显示补回旧用量。
 
 ### 前序交付仍保留的验收边界
 
@@ -51,6 +39,8 @@ P0匿名服务三类样本通过，后续Rust真实服务及gpt-6.1-sol闭环通
 延期主题的内容、延期理由与重新启动条件统一见 [DEFERRED.md](DEFERRED.md)；Skills 的明细见 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。满足启动条件只表示可以提议启动，不自动构成实施授权。
 
 ## Closed
+
+2026-11-05用户确认网络验证通过，按公开资料研究范围收口，见[网络与网页检索验收盘点](archive/closed/2026-11-05-web-retrieval.md)。命令出网、搜索/正文/续读/定位/引用及内存/权限边界通过；现行规则和入口保留在[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)与[能力页](capabilities/web-retrieval.md)。原计划/调研已归档，不再作为活动队列。
 
 已关闭事项的收口摘要与证据入口见 [archive/closed/README.md](archive/closed/README.md)；历史记录按 [Archive](archive/README.md) 追溯，不据此重新开启工作。技术交付与用户验收分别记录，本次整理不将上表待验收事项转为 Closed。
 

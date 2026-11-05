@@ -1,8 +1,8 @@
 # 公开资料搜索与网页读取：行为方案及实施计划
 
-本计划按工作区 [WORKFLOW](../../../WORKFLOW.md) 的“集中对齐 → 分阶段连续推进 → 定期轻量复核 → 完整能力复核”组织。用户已确认功能范围、会话内存保存及本计划，并授权开始执行。活动阶段和下一动作只看 [STATUS](../STATUS.md)。本文描述已接受的目标及实施顺序，不代表相应能力已经实现或验收；稳定契约在实施阶段同步。
+本文封存已验收专题的原行为方案和实施顺序，仅作追溯，不再承担开工指令。工作节奏来源为工作区 [WORKFLOW](../../../../WORKFLOW.md)。当前动作只看 [STATUS](../../STATUS.md)，现行行为见[网页契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)，验收结论见[收口记录](../closed/2026-11-05-web-retrieval.md)。
 
-调研基线：[DeepSeek Harness / Codex / OpenCode 固定版本比较](../research/2026-11-05-web-retrieval-comparison.md)。external-exploration 已完成本阶段一手实现核对；P0 的真实样本用于验证候选服务，不能由此前静态研究代替。
+调研基线：[DeepSeek Harness / Codex / OpenCode 固定版本比较](2026-11-05-web-retrieval-comparison.md)。external-exploration 完成本阶段一手实现核对；P0 的真实样本用于验证候选服务，不能由此前静态研究代替。
 
 ## 1. 已确认目标与范围
 
@@ -121,4 +121,4 @@ Rust 行为变更先写聚焦测试并运行相关测试及 cargo fmt；增加�
 - 生命周期反例：父引用继承到子方、模型重建后复用短编号会误读。本方案使用 Session 作用域，明确失效且不复活旧页。
 - 取消/持久反例：取消后网络迟到不安装；Output 写失败沿原 fail-stop，不引入第二份页面事务或隐藏重试。
 
-以上修正已纳入方案，不要求用户逐场景选择同步原语。P0/P1的服务样本和传输层边界均需实证；实际执行及限制见[交付记录](../archive/2026-11-05-web-retrieval-delivery.md)，现行稳定语义由[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)拥有。用户若纠偏淘汰、模型切换失效等可观察行为，先调整所属契约及相关计划再实施。
+以上修正纳入当时方案，不要求用户逐场景选择同步原语。P0/P1的服务样本和传输层边界均需实证；实际执行及限制见[交付记录](../2026-11-05-web-retrieval-delivery.md)，现行稳定语义由[网页契约](../../contracts/WEB_RETRIEVAL_CONTRACT.md)拥有。未来改变淘汰、模型切换失效等可观察行为时，先调整所属契约，不据本归档自动开工。

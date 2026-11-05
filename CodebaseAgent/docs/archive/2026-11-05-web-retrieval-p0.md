@@ -1,6 +1,6 @@
 # 网页检索 P0：Parallel 匿名服务验证
 
-2026-11-05，按用户批准的[计划](../practice/web-retrieval-plan.md)执行。本文是固定调用样本证据，不是所有站点/未来服务效果保证。当前阶段只看 [STATUS](../STATUS.md)。
+2026-11-05，按用户批准的[计划](web-retrieval/implementation-plan.md)执行。本文是固定调用样本证据，不是所有站点/未来服务效果保证。当前阶段只看 [STATUS](../STATUS.md)。
 
 ## 结果
 

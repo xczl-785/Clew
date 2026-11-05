@@ -1,6 +1,6 @@
 # Public Web Retrieval Contract
 
-本文拥有公开网页检索、会话内存正文与续读行为。实现及验证入口见[能力说明](../capabilities/web-retrieval.md)，当前交付只看[STATUS](../STATUS.md)，阶段组织见[计划](../practice/web-retrieval-plan.md)。
+本文拥有公开网页检索、会话内存正文与续读行为。实现及验证入口见[能力说明](../capabilities/web-retrieval.md)，当前状态只看[STATUS](../STATUS.md)，原阶段组织见[归档计划](../archive/web-retrieval/implementation-plan.md)。
 
 ## 工具与来源
 

@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [网页检索原计划与固定版本调研](web-retrieval/README.md) | 已验收专题的阶段方案和DeepSeek Harness/Codex/OpenCode实现比较，traceback-only；现行规则由网页契约拥有 |
 | [2026-11-05 网页检索交付](2026-11-05-web-retrieval-delivery.md) | P1–P3内存阅读、MCP工具、权限/取消/三语、确定性及真实模型闭环、Windows安装与限制 |
 | [2026-11-05 网页检索P0](2026-11-05-web-retrieval-p0.md) | 匿名Parallel真实协商、搜索、三类全文与失败样本；证明样本可用，不推广为所有网页完整或实时抓取 |
 | [2026-11-03 至 2026-11-05 交付与排障](2026-11-05-recent-delivery-history.md) | 从 STATUS 完整迁出的 17 段经过、验证及安装指纹；较晚实现可替代早期判断，待验收事项仍归当前 STATUS |

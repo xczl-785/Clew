@@ -1,6 +1,6 @@
 # 公开网页检索：P1–P3技术交付
 
-2026-11-05，用户已确认范围、会话内存方案及[推进计划](../practice/web-retrieval-plan.md)，授权连续实施。P0单独见[真实服务记录](2026-11-05-web-retrieval-p0.md)。本文保存交付证据，当前待验收动作只看[STATUS](../STATUS.md)。
+2026-11-05，用户已确认范围、会话内存方案及[推进计划](web-retrieval/implementation-plan.md)，授权连续实施。P0单独见[真实服务记录](2026-11-05-web-retrieval-p0.md)。本文保存交付证据，用户最终确认和范围盘点见[收口记录](closed/2026-11-05-web-retrieval.md)，当前动作只看[STATUS](../STATUS.md)。
 
 ## 实现
 
