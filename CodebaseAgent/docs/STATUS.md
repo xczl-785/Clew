@@ -6,23 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills S22-D implementation verification` |
-| Active | S22-D刷新、目录World State、notify监控及UI接线已实施；相关集成通过，正在扩大回归与有界真实模型验证，尚未安装或用户验收。World State原交付与体验边界仍独立保留 |
-| Recommended action | 按[渐进计划](practice/skills-sync-plan.md)完成最终验证、文档核验与日常安装；精确记录[交付证据](archive/2026-11-05-skills-sync-delivery.md)并交用户验收，不把单一子项通过当S22-D完成 |
+| State | `Skills S22-D delivered; user acceptance pending` |
+| Active | S22-D技术闭环与Windows日常替换完成，实现65f0d4d已推送；离线/原生文件监控/有界真实模型通过，用户体验及机制复核待验收，未记Closed。World State原交付体验仍可一并复核 |
+| Recommended action | 用户重启CBA，体验/skills refresh与管理r、文件变化后下一安全Step目录更新、压缩/重开及子方；按[交付记录](archive/2026-11-05-skills-sync-delivery.md)集中反馈。S30/S31及S23等不自动启动 |
 | Delivery constraint | 复用已交付World State，保持权限、正文按需重读、显式失败停止、同名身份及固定Step重试；S18/S23/S24-D/S25/S27和项目规则热刷新不随本专题自动启动。网络仍已收口 |
-| Open verification | World State真实模型体验及缓存指标待用户验收，未承诺命中率；最终库389、应用625及相关集成通过。4项既有CLI日志/启动提示失败保留，详见交付记录；原生辅助程序/真实服务忽略项未据此宣称通过。网络、用量及此前待验收边界仍独立存在 |
+| Open verification | 离线60目标1341通过、1项既有启动文案断言失败、34忽略；四轮gpt-6.1-sol目录探针正确，但cache read/write均0，不承诺命中率改善。实际长任务、长对话缓存与跨平台原生监控仍待体验/专项；前序用量和网络保留边界不随本轮关闭 |
 
 ## Active
 
 ### Skills环境同步S22-D（2026-11-05）
 
-用户在World State推送完成后明确要求开始Skills；该指令授权进入本专题，不将World State尚未反馈的体验验收记为通过，也不再把它作为启动调查的等待门槛。范围承接[原S22-D七项](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，固定证据、适用判断、完整行为与阶段建议见[调查及草案](research/2026-11-05-skills-sync.md)。用户已接受完整方案并授权连续实施。[渐进计划](practice/skills-sync-plan.md)固定所有权与阶段；源码、监控及UI已接线，阶段回归和聚焦复核结果见[交付记录](archive/2026-11-05-skills-sync-delivery.md)。当前正在扩大回归及真实模型探针，不宣称安装或验收完成；参考仓测试未运行。
+用户在World State推送完成后明确要求开始Skills；该指令授权进入本专题，不将World State尚未反馈的体验验收记为通过，也不再把它作为启动调查的等待门槛。范围承接[原S22-D七项](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，固定证据、适用判断、完整行为与阶段建议见[调查及草案](research/2026-11-05-skills-sync.md)。用户已接受完整方案并授权连续实施。[渐进计划](practice/skills-sync-plan.md)固定所有权与阶段；源码、监控及UI已接线，阶段回归和聚焦复核结果见[交付记录](archive/2026-11-05-skills-sync-delivery.md)。离线扩大回归、四轮真实模型及日常安装已完成；实现提交`65f0d4d`，安装与构建SHA-256一致为`061712c165275b3e20bf6374ee772c098ceca9038b40a6389bb0116fde111e73`。字段级目录diff/存储优化继续归已有World State Deferred，按根接纳及非原生持续观察分别归S30/S31。参考仓测试未运行；当前只技术交付，用户尚未验收。
 
 ### World State机制优先（2026-11-05）
 
-用户最新决定覆盖原先以S22-D包裹全链路的推进顺序：先独立梳理并推进World State机制，Skills本身随后接入。参考见[机制核对](research/2026-11-05-world-state-mechanism.md)，原[渐进实施计划](practice/world-state-plan.md)及[交付验证记录](archive/2026-11-05-world-state-delivery.md)保留基线与执行证据；参考仓测试未运行。现行行为归[World State契约](contracts/WORLD_STATE_CONTRACT.md)。首轮环境分区只含绑定工作区与平台，权限及能力说明已迁移；项目规则与Skills仍沿原投影。文档已登记字段级更新、持久存储优化及各自启动条件，S22-D、S23和项目规则后续不随本轮关闭。
+用户最新决定覆盖原先以S22-D包裹全链路的推进顺序：先独立梳理并推进World State机制，Skills本身随后接入。参考见[机制核对](research/2026-11-05-world-state-mechanism.md)，原[渐进实施计划](practice/world-state-plan.md)及[交付验证记录](archive/2026-11-05-world-state-delivery.md)保留基线与执行证据；参考仓测试未运行。现行行为归[World State契约](contracts/WORLD_STATE_CONTRACT.md)。World State原首轮环境分区只含绑定工作区与平台，权限及能力说明已迁移；随后Skills已接入，项目规则仍沿原投影。文档已登记字段级更新、持久存储优化及各自启动条件，S22-D、S23和项目规则后续不随本轮关闭。
 
-技术实现为`b021b12`。按目标最后执行结果覆盖1310通过、4项既有CLI失败、33忽略；具体命令、修正范围和限制见交付记录。`scripts/dev-install.ps1 -NoPathUpdate`已更新Windows debug日常程序，安装与构建SHA-256均为`67bf990f6cac1f580349b7773cd69fd945d977c1445254f52ac7ad9fc48cf738`。用户尚未验收，不能将本专题或后续Skills记为Closed。
+技术实现为`b021b12`，当时的验证和安装指纹见交付记录；后续Skills已在其上接入，当前安装版本以上方S22-D记录为准。World State与Skills用户尚未明确验收，不能以实现或推送完成代替Closed。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 
