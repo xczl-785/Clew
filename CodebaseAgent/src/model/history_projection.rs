@@ -17,6 +17,7 @@ pub(super) enum Part {
 
 pub(super) enum Entry {
     Summary(String),
+    Host(String),
     User(String),
     Assistant(Vec<Part>),
     Native(Vec<Value>),
@@ -167,6 +168,12 @@ pub(super) fn project(
             continue;
         }
         match entry {
+            HistoryEntry::WorldState(update) => {
+                if !update.is_valid() {
+                    return Err(invalid("invalid World State update"));
+                }
+                projected.push(Entry::Host(update.render()));
+            }
             HistoryEntry::SkillContext(context) => {
                 if !context.usage.is_valid() || context.content.is_empty() {
                     return Err(invalid("invalid Skill context"));
@@ -281,6 +288,7 @@ pub(super) fn responses_input(
     for entry in project(history, scope)? {
         match entry {
             Entry::Summary(text) => input.push(json!({"role":"developer","content":text})),
+            Entry::Host(text) => input.push(json!({"role":"developer","content":text})),
             Entry::User(text) => input.push(json!({"role":"user","content":text})),
             Entry::Native(items) => input.extend(items),
             Entry::Output { id, content, .. } => {

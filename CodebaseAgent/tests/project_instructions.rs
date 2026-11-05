@@ -108,7 +108,9 @@ async fn root_rules_reach_each_request_without_becoming_history_or_permission_fa
         assert!(!instructions.contains("NESTED_RULE"));
         assert!(request.history().iter().all(|entry| matches!(
             entry,
-            HistoryEntry::UserMessage(_) | HistoryEntry::AssistantMessage(_)
+            HistoryEntry::UserMessage(_)
+                | HistoryEntry::AssistantMessage(_)
+                | HistoryEntry::WorldState(_)
         )));
     }
     assert!(!format!("{:?}", history.entries()).contains("ROOT_RULE"));

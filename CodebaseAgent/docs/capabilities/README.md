@@ -4,6 +4,7 @@
 
 | ID | 能力摘要 | 入口 | 共享关系 | 文档 |
 | --- | --- | --- | --- | --- |
+| `world-state` | 分区宿主状态、追加式上下文、持久恢复与压缩重建；验证状态见STATUS | ToolExecutor::world_state、Agent请求准备 | 复用History/model/Thread store；子方隔离父状态 | [宿主状态](world-state.md) |
 | `web-retrieval` | 公开搜索、URL正文、Session内存续读/定位与来源 | web_search、web_open、web_find；库显式注入 | 复用权限、受监督执行、History与Session装配 | [网页检索](web-retrieval.md) |
 | `restricted-commands` | 宿主权限、Windows MXC / Mac Seatbelt命令、同Session长命令续接与停止、增量输出及回收 | `run_command`、`poll_command`、`stop_command` | 复用Worker/Coordination/History；活动命令保留Exclusive | [受限命令与权限](restricted-commands.md) |
 | `coding-edits` | 受控Add/Update/Delete/Move多文件Patch、实际部分结果及有界Turn净差异 | 应用会话 `apply_patch`、`get_turn_diff`；库显式 `with_file_editing` | 复用权限、Worker/Exclusive、Call/Output与恢复；界面投影原结果 | [文件编辑与差异](coding-edits.md) |

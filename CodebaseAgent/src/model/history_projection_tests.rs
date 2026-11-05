@@ -70,6 +70,179 @@ fn instruction_snapshot() -> crate::project_instructions::InstructionSnapshot {
     }
 }
 
+fn world_snapshot(environment: &str) -> crate::world_state::WorldStateSnapshot {
+    crate::world_state::WorldStateSnapshot {
+        sections: std::collections::BTreeMap::from([
+            (
+                crate::world_state::WorldStateSectionId::Environment,
+                environment.to_owned(),
+            ),
+            (
+                crate::world_state::WorldStateSectionId::Permissions,
+                "network denied".to_owned(),
+            ),
+        ]),
+    }
+}
+
+fn world_state_wire_bodies(request: &ModelRequest) -> Vec<(Value, &'static str, usize)> {
+    let mut bodies = Vec::new();
+    for protocol in [ModelProtocol::ChatCompletions, ModelProtocol::Responses] {
+        let config = ConfiguredModelConfig::new(
+            "fixture-model",
+            "https://fixture.invalid/v1/",
+            ModelAuth::None,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(1),
+            100,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(protocol);
+        let (custom, array, start) = match protocol {
+            ModelProtocol::ChatCompletions => (
+                crate::model::chat_wire::request_body(
+                    request,
+                    "fixture-model",
+                    100,
+                    &json!({}),
+                    &ReasoningOptions::default(),
+                )
+                .unwrap(),
+                "messages",
+                1,
+            ),
+            ModelProtocol::Responses => (
+                crate::model::responses::request_body(request, "fixture-model", 100, &json!({}))
+                    .unwrap(),
+                "input",
+                0,
+            ),
+        };
+        bodies.push((custom, array, start));
+        bodies.push((
+            crate::model::sdk_stream::request_body(request, &config).unwrap(),
+            array,
+            start,
+        ));
+    }
+    bodies
+}
+
+#[test]
+fn world_state_is_host_authored_in_actual_custom_and_sdk_wire_requests() {
+    let update = world_snapshot("workspace A").full_update();
+    let rendered = update.render();
+    let req = request(vec![
+        HistoryEntry::WorldState(update),
+        HistoryEntry::UserMessage("actual task".into()),
+    ]);
+    for (body, array, start) in world_state_wire_bodies(&req) {
+        let messages = body[array].as_array().unwrap();
+        assert_eq!(messages[start]["content"], rendered);
+        assert!(matches!(
+            messages[start]["role"].as_str(),
+            Some("system" | "developer")
+        ));
+        assert_eq!(messages[start + 1]["role"], "user");
+        assert_eq!(messages[start + 1]["content"], "actual task");
+        if array == "input" {
+            assert_eq!(messages[start]["role"], "developer");
+        }
+    }
+}
+
+#[test]
+fn world_state_changes_append_without_rewriting_wire_prefix_or_tool_declarations() {
+    let initial = world_snapshot("workspace A");
+    let mut history = vec![
+        HistoryEntry::WorldState(initial.full_update()),
+        HistoryEntry::UserMessage("task".into()),
+        HistoryEntry::AssistantMessage("working".into()),
+    ];
+    let before = world_state_wire_bodies(&request(history.clone()));
+    let changed = world_snapshot("workspace B")
+        .update_from(Some(&initial))
+        .unwrap();
+    let rendered = changed.render();
+    history.push(HistoryEntry::WorldState(changed));
+    let after = world_state_wire_bodies(&request(history));
+    for ((before, array, _), (after, after_array, _)) in before.into_iter().zip(after) {
+        assert_eq!(array, after_array);
+        let prefix = before[array].as_array().unwrap();
+        let actual = after[array].as_array().unwrap();
+        assert_eq!(&actual[..prefix.len()], prefix);
+        assert_eq!(actual.len(), prefix.len() + 1);
+        assert_eq!(actual.last().unwrap()["content"], rendered);
+        assert_eq!(before["tools"], after["tools"]);
+        assert_eq!(before["instructions"], after["instructions"]);
+    }
+}
+
+#[test]
+fn world_state_counts_toward_canonical_and_projected_request_capacity() {
+    let baseline = request(vec![HistoryEntry::UserMessage("task".into())]);
+    let update = world_snapshot(&"host state \"甲\"\\\n".repeat(100)).full_update();
+    let rendered = update.render();
+    let with_state = request(vec![
+        HistoryEntry::UserMessage("task".into()),
+        HistoryEntry::WorldState(update),
+    ]);
+    assert!(with_state.encoded_size_bytes() >= baseline.encoded_size_bytes() + rendered.len());
+    assert!(
+        crate::model::chat::estimate_request_tokens(&with_state)
+            > crate::model::chat::estimate_request_tokens(&baseline)
+    );
+    for (body, array, _) in world_state_wire_bodies(&with_state) {
+        assert_eq!(
+            body[array].as_array().unwrap().last().unwrap()["content"],
+            rendered
+        );
+    }
+}
+
+#[test]
+fn invalid_world_state_update_is_rejected_before_projection() {
+    let invalid = crate::world_state::WorldStateUpdate {
+        snapshot: world_snapshot("workspace"),
+        changed: vec![],
+    };
+    assert!(project(&[HistoryEntry::WorldState(invalid)], None).is_err());
+}
+
+#[test]
+fn world_state_append_preserves_native_responses_items_and_call_output_pair() {
+    let initial = world_snapshot("workspace A");
+    let mut history = vec![
+        HistoryEntry::WorldState(initial.full_update()),
+        HistoryEntry::UserMessage("read file".into()),
+    ];
+    history.extend(native_batch(1, "world-state", "world-state-wire"));
+    let before = responses_input(&history, Some(&scope())).unwrap();
+    history.push(HistoryEntry::WorldState(
+        world_snapshot("workspace B")
+            .update_from(Some(&initial))
+            .unwrap(),
+    ));
+    let after = responses_input(&history, Some(&scope())).unwrap();
+    assert_eq!(&after[..before.len()], before);
+    assert_eq!(after.last().unwrap()["role"], "developer");
+    assert_eq!(
+        after
+            .iter()
+            .filter(|item| item["type"] == "function_call")
+            .count(),
+        1
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|item| item["type"] == "function_call_output")
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn instruction_context_is_a_user_message_before_history_in_custom_and_sdk_requests() {
     let history = vec![HistoryEntry::UserMessage("actual user task".to_owned())];

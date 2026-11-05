@@ -78,26 +78,30 @@ async fn agent_supplies_the_same_instructions_and_tool_view_to_each_model_step()
     let requests = model.received_requests();
     assert_eq!(requests.len(), 2);
 
-    assert_eq!(requests[0].history().len(), 1);
+    assert_eq!(requests[0].history().len(), 2);
     assert!(matches!(
         &requests[0].history()[0],
         HistoryEntry::UserMessage(content) if content == "inspect the repository"
     ));
-    assert_eq!(requests[1].history(), &completed_history.entries()[..3]);
     assert!(matches!(
-        &requests[1].history()[1],
+        &requests[0].history()[1],
+        HistoryEntry::WorldState(_)
+    ));
+    assert_eq!(requests[1].history(), &completed_history.entries()[..4]);
+    assert!(matches!(
+        &requests[1].history()[2],
         HistoryEntry::FunctionCallBatch(_)
     ));
     assert!(matches!(
-        &requests[1].history()[2],
+        &requests[1].history()[3],
         HistoryEntry::FunctionCallOutput(output) if !output.is_error() && output.content().contains("src/main.rs")
     ));
-    assert_eq!(completed_history.entries().len(), 4);
+    assert_eq!(completed_history.entries().len(), 5);
     assert!(matches!(
-        &completed_history.entries()[3],
+        &completed_history.entries()[4],
         HistoryEntry::AssistantMessage(content) if content == "done"
     ));
-    assert_eq!(requests[0].history().len(), 1);
+    assert_eq!(requests[0].history().len(), 2);
 
     let instructions = requests[0].instructions();
     assert!(instructions.starts_with(include_str!("../src/prompts/coding.md")));

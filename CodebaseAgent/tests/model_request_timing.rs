@@ -46,6 +46,7 @@ async fn request_deadline_fails_the_turn_after_recording_the_wait_threshold() {
         result,
         Err(TurnError::Model {
             kind: ModelErrorKind::DeadlineExceeded,
+            reason: None,
             diagnostic: "model request exceeded the 300000 ms harness deadline".to_owned(),
             facts: None,
         })

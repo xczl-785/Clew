@@ -8,6 +8,51 @@ use std::sync::{Arc, Mutex};
 
 const FAULTS: [IoFault; 3] = [IoFault::WriteAfterBytes(23), IoFault::Flush, IoFault::Sync];
 
+#[tokio::test]
+async fn world_state_commit_failure_never_samples_or_installs_the_candidate() {
+    struct Host;
+    impl crate::ToolExecutor for Host {
+        fn permission_context(&self) -> Option<String> {
+            Some("HOST_STATE_NOT_ACCEPTED".into())
+        }
+        fn prepare(&mut self, _: &str, _: &str) -> crate::ToolJob {
+            panic!("no tools")
+        }
+    }
+    for fault in FAULTS {
+        // TurnStarted and the real user message precede the host-state commit.
+        let (_case, store) = Case::new(2, fault);
+        let mut agent = Agent::with_tool_executor(
+            OneResponseModel(Some(ModelResponse::final_text("answer"))),
+            Host,
+            AgentLimits::new(1, 1_000_000).unwrap(),
+            SessionIdentity::new("test-thread", "fault-session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(
+            agent.model.0.is_some(),
+            "durable host facts precede sampling"
+        );
+        assert!(
+            !agent
+                .history
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry, HistoryEntry::WorldState(_)))
+        );
+        assert!(agent.persistence_failed);
+        assert!(matches!(
+            agent.run_turn("again").await,
+            Err(TurnError::SessionUnavailableAfterPersistenceFailure)
+        ));
+    }
+}
+
 struct Case(PathBuf);
 impl Case {
     fn new(prefix: usize, fault: IoFault) -> (Self, JsonlThreadStore) {

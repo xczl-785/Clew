@@ -271,6 +271,7 @@ impl ModelRequest {
             .history
             .iter()
             .map(|entry| match entry {
+                HistoryEntry::WorldState(update) => json!({"kind":"world_state","role":"host","content":update.render()}),
                 HistoryEntry::SkillContext(context) => json!({"kind":"skill_context","context":context}),
                 HistoryEntry::SkillUsageManifest(manifest) => json!({"kind":"skill_usage_manifest","manifest":manifest}),
                 HistoryEntry::CompactionSummary(content) => {

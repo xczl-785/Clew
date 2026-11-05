@@ -40,6 +40,8 @@ TurnCancelled 成功提交后，同一 Session 可以接收用户的新问题，
 
 ## Model request retry
 
+[World State](WORLD_STATE_CONTRACT.md)在新Step准备时采集；同一Step所有尝试复用同一已冻结请求，不因重试重新观察或重复追加状态。已接纳状态不会因随后HTTP失败或取消而回滚；接纳前取消及持久失败的边界由该契约规定。
+
 - 重试只覆盖同一 Step 尚未交付完整 `ModelResponse` 的模型请求；Agent 复用同一份 `ModelRequest`，不追加 History、不分配新 Step，也不重放工具 Call。一次 `ModelRequested` 表示该 Step 的采样，尝试与退避仅进入低敏感 Trace，不成为 Thread 的独立持久事实。
 - 仅速率限制、明确标记为临时性的服务端或传输故障可重试；认证、请求拒绝、协议或响应解析错误不重试。Agent 拥有策略，adapter 只分类错误。显式启用重试须同时配置总期限；运行入口每 Step 最多 3 次尝试，前两次失败后分别等待 1 秒、2 秒。未启用策略的 Model 保持单次尝试。
 - 总期限从第一次尝试前开始，覆盖所有尝试和退避；等待观察阈值在整个 Step 内只触发一次。到期以 `DeadlineExceeded` 结束 Turn，不为下一次尝试重置计时。取消优先于尚未接受的结果和后续尝试，退避与正在等待的尝试均可中止本地等待；不保证远端请求已经停止。

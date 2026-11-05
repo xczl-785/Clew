@@ -489,11 +489,10 @@ async fn invalid_parameters_and_missing_helper_return_one_output_without_fallbac
             outputs[0].content()
         );
         assert_eq!(model.received_requests().len(), 2);
-        assert!(
-            model.received_requests()[0]
-                .instructions()
-                .contains("host-owned permission snapshot")
-        );
+        assert!(model.received_requests()[0].history().iter().any(|entry| {
+            matches!(entry, HistoryEntry::WorldState(update)
+                    if update.render().contains("host-owned permission snapshot"))
+        }));
         assert!(
             !model.received_requests()[0]
                 .instructions()

@@ -236,6 +236,7 @@ impl FunctionCallOutput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryEntry {
+    WorldState(crate::world_state::WorldStateUpdate),
     SkillContext(SkillContext),
     SkillUsageManifest(SkillUsageManifest),
     CompactionSummary(String),
@@ -292,6 +293,9 @@ impl InMemoryHistory {
 
     pub(crate) fn append_skill_context(&mut self, context: SkillContext) {
         self.entries.push(HistoryEntry::SkillContext(context));
+    }
+    pub(crate) fn append_world_state(&mut self, update: crate::world_state::WorldStateUpdate) {
+        self.entries.push(HistoryEntry::WorldState(update));
     }
     pub(crate) fn append_skill_usage_manifest(&mut self, manifest: SkillUsageManifest) {
         if !manifest.is_empty() {
@@ -417,6 +421,27 @@ mod tests {
         CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryError, InMemoryHistory,
         ProviderCallId,
     };
+
+    #[test]
+    fn accepted_world_state_is_appended_as_a_host_fact_without_replacing_messages() {
+        let update = crate::world_state::WorldStateSnapshot {
+            sections: std::collections::BTreeMap::from([(
+                crate::world_state::WorldStateSectionId::Permissions,
+                "workspace write; network denied".into(),
+            )]),
+        }
+        .full_update();
+        let mut history = InMemoryHistory::new();
+        history.append_user_message("real request");
+        history.append_world_state(update.clone());
+        assert_eq!(
+            history.entries(),
+            &[
+                super::HistoryEntry::UserMessage("real request".into()),
+                super::HistoryEntry::WorldState(update),
+            ]
+        );
+    }
 
     #[test]
     fn rejects_an_output_without_a_recorded_call() {

@@ -1004,7 +1004,11 @@ where
                 self.history
                     .entries()
                     .iter()
+                    .filter(|entry| !matches!(entry, HistoryEntry::WorldState(_)))
                     .map(|entry| match entry {
+                        HistoryEntry::WorldState(_) => {
+                            unreachable!("host facts are not conversation messages")
+                        }
                         HistoryEntry::CompactionSummary(_) => {
                             RestoredConversationEntry::CompactionBoundary { sequence: None }
                         }
@@ -1341,6 +1345,10 @@ where
             }
             use_compacted_request_once = false;
             self.check_request_capacity(turn_id, &prepared)?;
+            if cancellation.is_cancelled() {
+                return self.cancel_turn(turn_id);
+            }
+            self.accept_prepared_world_state(turn_id, &prepared)?;
             *step_sequence += 1;
             let step_id = StepId(*step_sequence);
             self.record_trace(
@@ -1465,15 +1473,15 @@ where
     }
 
     fn model_instructions(&self) -> String {
-        let mut instructions = CODING_INSTRUCTIONS.to_owned();
-        if let Some(context) = self.tool_executor.permission_context() {
-            instructions.push('\n');
-            instructions.push_str(&context);
-        }
-        instructions
+        CODING_INSTRUCTIONS.to_owned()
     }
 
-    fn model_request(&self, history: Vec<HistoryEntry>) -> ModelRequest {
+    fn model_request(&self, mut history: Vec<HistoryEntry>) -> ModelRequest {
+        self.project_world_state(&mut history);
+        self.model_request_from_history(history)
+    }
+
+    fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
         ModelRequest::new(
             self.model_instructions(),
             history,
@@ -1481,6 +1489,60 @@ where
         )
         .with_instruction_context(self.tool_executor.project_instructions().cloned())
         .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
+    }
+
+    fn project_world_state(&self, history: &mut Vec<HistoryEntry>) {
+        let current = self.tool_executor.world_state();
+        let previous = history.iter().rev().find_map(|entry| match entry {
+            HistoryEntry::WorldState(update) => Some(&update.snapshot),
+            _ => None,
+        });
+        // An executor without a host-state source need not publish an empty bootstrap.
+        if current.sections.is_empty() && previous.is_none() {
+            return;
+        }
+        if let Some(update) = current.update_from(previous) {
+            history.push(HistoryEntry::WorldState(update));
+        }
+    }
+
+    fn accept_prepared_world_state(
+        &mut self,
+        turn_id: TurnId,
+        prepared: &PreparedModelRequest,
+    ) -> Result<(), TurnError> {
+        let candidate = prepared
+            .request
+            .history()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                HistoryEntry::WorldState(update) => Some(update),
+                _ => None,
+            });
+        let accepted = self
+            .history
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                HistoryEntry::WorldState(update) => Some(update),
+                _ => None,
+            });
+        if let Some(update) = candidate
+            .filter(|update| Some(*update) != accepted)
+            .cloned()
+        {
+            self.persist_event(
+                turn_id,
+                None,
+                ThreadEvent::WorldState {
+                    update: update.clone(),
+                },
+            )?;
+            self.history.append_world_state(update);
+        }
+        Ok(())
     }
 
     fn prepare_model_request(

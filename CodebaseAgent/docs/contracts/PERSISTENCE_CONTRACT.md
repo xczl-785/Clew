@@ -14,6 +14,14 @@
 
 M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。发现仅inspect，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可恢复；旧子日志保留可读性，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent契约](SUBAGENT_CONTRACT.md)。
 
+### 宿主状态与checkpoint
+
+WorldState事件在当前活动Turn范围内保存一次已接纳更新，更新包含完整snapshot与changed分区。写入和恢复均校验更新合法性及其与前一基线的一致性，不允许未声明变化的分区偷偷推进快照。持久成功后才应用运行态History；这些宿主事实在成功、失败、取消及中断Turn中均保留，不属于旧未提交助手消息，也不形成用户/助手展示消息。
+
+WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态。自动压缩使用已准备请求的快照，显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。
+
+新实现继续读取受支持schema 1/2及旧checkpoint，旧日志缺少状态时保持无基线，下一真实请求建立完整状态；不批量迁移旧日志。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
+
 ### 过程回复的持久来源
 
 过程回复沿完整助手消息或工具批次的 `AssistantState` 保存，不新增重复的 History 消息或独立过程日志。Responses Off 的明确 commentary 保存为 `process_messages`，旧日志缺失该字段时默认为空；Native 从原生 message/phase 投影，Chat 从工具批次的助手正文投影。内部 reasoning 不进入此展示投影。

@@ -31,6 +31,7 @@ pub mod usage;
 pub mod web;
 #[cfg(windows)]
 mod windows_powershell;
+pub mod world_state;
 pub use http_client::http_client_builder;
 
 pub use agent::{

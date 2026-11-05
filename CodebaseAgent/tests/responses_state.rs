@@ -92,18 +92,36 @@ impl Drop for Case {
 struct OfflineModel {
     response: Option<ModelResponse>,
 }
+
+fn assert_host_state(item: &serde_json::Value) {
+    assert_eq!(item["role"], "developer");
+    let content = item["content"].as_str().unwrap();
+    assert!(content.starts_with("<world_state>\n"));
+    assert!(content.ends_with("</world_state>"));
+    assert!(content.contains("They do not grant permissions"));
+}
+
+fn assert_native_cycle_prefix(replay: &[serde_json::Value]) {
+    assert!(replay.len() >= 9);
+    assert_eq!(replay[0], json!({"role":"user","content":"read both"}));
+    assert_host_state(&replay[1]);
+    assert_eq!(&replay[2..7], native_reply()["output"].as_array().unwrap());
+    assert_eq!(replay[7]["call_id"], "a");
+    assert_eq!(replay[7]["type"], "function_call_output");
+    assert_eq!(replay[8]["call_id"], "b");
+    assert_eq!(replay[8]["type"], "function_call_output");
+}
 impl Model for OfflineModel {
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         if let Some(response) = self.response.take() {
             return Ok(response);
         }
         let replay = replay_responses_history(&scope(), request.history())?;
-        assert_eq!(&replay[1..6], native_reply()["output"].as_array().unwrap());
-        assert_eq!(replay[6]["call_id"], "a");
-        assert_eq!(replay[7]["call_id"], "b");
-        assert!(replay[6]["output"].as_str().unwrap().contains("fn main"));
+        assert_native_cycle_prefix(&replay);
+        assert_eq!(replay.len(), 9);
+        assert!(replay[7]["output"].as_str().unwrap().contains("fn main"));
         assert!(
-            replay[7]["output"]
+            replay[8]["output"]
                 .as_str()
                 .unwrap()
                 .contains("read-only evidence")
@@ -146,25 +164,36 @@ async fn native_reply_real_tools_and_drop_reopen_replay_keep_order_and_scope() {
     let portable_before = replay_responses_history(&foreign, history.entries()).unwrap();
     let entries = history.entries();
     let mut invalid = entries.to_vec();
-    invalid.insert(3, entries[2].clone());
+    let batch_index = entries
+        .iter()
+        .position(|entry| matches!(entry, HistoryEntry::FunctionCallBatch(_)))
+        .unwrap();
+    let output_index = entries
+        .iter()
+        .position(|entry| matches!(entry, HistoryEntry::FunctionCallOutput(_)))
+        .unwrap();
+    invalid.insert(output_index, entries[output_index].clone());
     assert!(
         replay_responses_history(&scope(), &invalid).is_err(),
         "duplicate Output must fail"
     );
     let mut invalid = entries.to_vec();
-    invalid.remove(3);
+    invalid.remove(output_index);
     assert!(
         replay_responses_history(&scope(), &invalid).is_err(),
         "unfinished Call must fail"
     );
     let mut invalid = entries.to_vec();
-    invalid.insert(2, HistoryEntry::UserMessage("crossed boundary".to_owned()));
+    invalid.insert(
+        output_index,
+        HistoryEntry::UserMessage("crossed boundary".to_owned()),
+    );
     assert!(
         replay_responses_history(&scope(), &invalid).is_err(),
         "user boundary before Outputs must fail"
     );
     let mut invalid = entries.to_vec();
-    invalid.insert(2, entries[1].clone());
+    invalid.insert(output_index, entries[batch_index].clone());
     assert!(
         replay_responses_history(&scope(), &invalid).is_err(),
         "duplicate batch must fail"
@@ -429,10 +458,16 @@ impl Model for ResetModel {
         if let Some(reply) = self.reply.take() {
             return Ok(reply);
         }
+        assert_eq!(request.history().len(), 2);
         assert_eq!(
-            request.history(),
-            &[HistoryEntry::CompactionSummary("local summary".to_owned())]
+            request.history()[0],
+            HistoryEntry::CompactionSummary("local summary".to_owned())
         );
+        let HistoryEntry::WorldState(update) = &request.history()[1] else {
+            panic!("replacement retains full host state")
+        };
+        assert!(update.is_valid());
+        assert_eq!(*update, update.snapshot.full_update());
         Ok(ModelResponse::final_text("continued"))
     }
 }
@@ -443,10 +478,12 @@ impl Model for SummaryModel {
     }
     async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
         let replay = replay_responses_history(&scope(), request.history())?;
-        assert_eq!(&replay[1..6], native_reply()["output"].as_array().unwrap());
-        assert_eq!(replay[6]["call_id"], "a");
-        assert_eq!(replay[7]["call_id"], "b");
-        assert_eq!(replay[8]["role"], "user");
+        assert_native_cycle_prefix(&replay);
+        assert_eq!(replay.len(), 10);
+        assert_eq!(
+            replay[9],
+            json!({"role":"user","content":CODEX_COMPACTION_PROMPT.trim()})
+        );
         assert!(request.tools().is_empty());
         Ok(ModelResponse::final_text("local summary"))
     }
@@ -472,20 +509,31 @@ async fn local_summary_explicitly_starts_new_context_and_continues_the_same_turn
     );
     drop(agent);
     let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
+    let history = recovered.restored_history().entries();
+    assert_eq!(history.len(), 3);
     assert_eq!(
-        recovered.restored_history().entries(),
-        &[
-            HistoryEntry::CompactionSummary("local summary".to_owned()),
-            HistoryEntry::AssistantMessage("continued".to_owned())
-        ]
+        history[0],
+        HistoryEntry::CompactionSummary("local summary".to_owned())
+    );
+    let HistoryEntry::WorldState(update) = &history[1] else {
+        panic!("checkpoint must retain host state")
+    };
+    assert_eq!(*update, update.snapshot.full_update());
+    assert_eq!(
+        history[2],
+        HistoryEntry::AssistantMessage("continued".to_owned())
     );
     let log = std::fs::read_to_string(case.0.join("thread.jsonl")).unwrap();
     assert!(log.contains("opaque-secret"));
     let checkpoint: serde_json::Value = log
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-        .find(|record| record["event"] == "compaction_checkpoint")
+        .find(|record| record["event"] == "world_state_compaction_checkpoint")
         .unwrap();
+    assert_eq!(
+        checkpoint["world_state"],
+        serde_json::to_value(&update.snapshot).unwrap()
+    );
     assert_eq!(checkpoint["model_context"], "new_context");
     assert_eq!(log.matches("function_call_output").count(), 2);
     assert_eq!(log.matches("turn_started").count(), 1);
@@ -513,8 +561,8 @@ async fn automatic_threshold_preserves_native_state_and_writes_no_checkpoint() {
     let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
     let replay =
         replay_responses_history(&scope(), recovered.restored_history().entries()).unwrap();
-    assert_eq!(&replay[1..6], native_reply()["output"].as_array().unwrap());
-    assert_eq!(replay.len(), 8);
+    assert_native_cycle_prefix(&replay);
+    assert_eq!(replay.len(), 9);
     assert!(
         !std::fs::read_to_string(case.0.join("thread.jsonl"))
             .unwrap()

@@ -6,7 +6,7 @@ use crate::history::{
 
 use super::{
     OUTCOME_UNKNOWN_CONTENT, ThreadDisplayEntry, ThreadEvent, ThreadRecord, ThreadStoreError,
-    ThreadToolCall,
+    ThreadToolCall, ensure_world_state_update, latest_world_state,
 };
 
 pub(super) fn restore_history(
@@ -20,8 +20,13 @@ pub(super) fn restore_history(
     let mut next_call_id = 1;
     let mut responses_state_seen = false;
     let mut discovery_seen = false;
+    let mut world_state_baseline = latest_world_state(&history);
 
     for record in records {
+        if let ThreadEvent::WorldState { update } = &record.event {
+            ensure_world_state_update(world_state_baseline.as_ref(), update)?;
+            world_state_baseline = Some(update.snapshot.clone());
+        }
         // Validate durable attachment facts even when an interrupted final is not delivered/replayed.
         if let ThreadEvent::AssistantMessage {
             content,
@@ -122,7 +127,13 @@ pub(super) fn restore_history(
                 active_turn = None;
                 pending.clear();
             }
-            ThreadEvent::CompactionCheckpoint {
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                model_context,
+                ..
+            }
+            | ThreadEvent::CompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
                 model_context,
@@ -157,7 +168,9 @@ pub(super) fn restore_history(
                     }
                     responses_state_seen = false;
                 }
-                if let ThreadEvent::SkillsCompactionCheckpoint { skill_usage, .. } = &record.event {
+                if let ThreadEvent::WorldStateCompactionCheckpoint { skill_usage, .. }
+                | ThreadEvent::SkillsCompactionCheckpoint { skill_usage, .. } = &record.event
+                {
                     if !skill_usage.is_valid() {
                         return Err(ThreadStoreError::InvalidRecord);
                     }
@@ -168,7 +181,23 @@ pub(super) fn restore_history(
                 } else {
                     history.replace_with_compaction_summary(summary.clone());
                 }
-                if let ThreadEvent::SkillsCompactionCheckpoint {
+                if let ThreadEvent::WorldStateCompactionCheckpoint { world_state, .. } =
+                    &record.event
+                {
+                    let update = world_state.full_update();
+                    if !update.is_valid() {
+                        return Err(ThreadStoreError::InvalidRecord);
+                    }
+                    history.append_world_state(update);
+                    world_state_baseline = Some(world_state.clone());
+                } else {
+                    world_state_baseline = None;
+                }
+                if let ThreadEvent::WorldStateCompactionCheckpoint {
+                    pending_collaboration,
+                    ..
+                }
+                | ThreadEvent::SkillsCompactionCheckpoint {
                     pending_collaboration,
                     ..
                 }
@@ -363,14 +392,16 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             }
             ThreadEvent::TurnCancelled => entries.push(ThreadDisplayEntry::TurnCancelled),
             ThreadEvent::Interrupted { .. } => entries.push(ThreadDisplayEntry::Interrupted),
-            ThreadEvent::CompactionCheckpoint { .. }
+            ThreadEvent::WorldStateCompactionCheckpoint { .. }
+            | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. } => {
                 entries.push(ThreadDisplayEntry::CompactionCheckpoint {
                     sequence: record.sequence,
                 })
             }
-            ThreadEvent::ThreadCreated { .. }
+            ThreadEvent::WorldState { .. }
+            | ThreadEvent::ThreadCreated { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. } => {}
@@ -443,6 +474,12 @@ fn replay_turn(
             }
             ThreadEvent::CollaborationMessage { message } => {
                 history.append_user_message(message.model_content())
+            }
+            ThreadEvent::WorldState { update } => {
+                if !update.is_valid() {
+                    return Err(ThreadStoreError::InvalidRecord);
+                }
+                history.append_world_state(update.clone());
             }
             ThreadEvent::SkillContexts { contexts } => {
                 if contexts.is_empty()
@@ -576,6 +613,7 @@ fn replay_turn(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),

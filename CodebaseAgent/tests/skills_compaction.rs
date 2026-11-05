@@ -1,5 +1,6 @@
 use codebase_agent::skills::{
-    SkillError, SkillLimits, SkillRoot, SkillSource, SkillUsageStatus, SkillsSession,
+    SkillError, SkillLimits, SkillRoot, SkillSource, SkillUsageManifest, SkillUsageStatus,
+    SkillsSession,
 };
 use codebase_agent::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
@@ -109,9 +110,10 @@ impl Model for CapturingModel {
     }
     fn estimate_request_tokens(&self, request: &ModelRequest) -> Option<u64> {
         assert!(
-            request
-                .instructions()
-                .contains("Repository tools are read-only"),
+            request.history().iter().any(|entry| {
+                matches!(entry, HistoryEntry::WorldState(update)
+                    if update.render().contains("Repository tools are read-only"))
+            }),
             "every capacity estimate, including replacement validation, needs tool context"
         );
         Some(
@@ -210,6 +212,24 @@ async fn repeated_actual_compaction_preserves_clues_and_rereads_latest_body() {
         history.skill_usage_manifest().items[0].status,
         SkillUsageStatus::Available
     );
+    let records = fs::read_to_string(fixture.0.join("thread.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let checkpoints = records
+        .iter()
+        .filter(|record| record["event"] == "world_state_compaction_checkpoint")
+        .collect::<Vec<_>>();
+    assert_eq!(checkpoints.len(), 2);
+    for checkpoint in checkpoints {
+        let manifest: SkillUsageManifest =
+            serde_json::from_value(checkpoint["skill_usage"].clone()).unwrap();
+        assert_eq!(manifest.items.len(), 1);
+        assert_eq!(manifest.items[0].usage.id, id);
+        assert_eq!(manifest.items[0].status, SkillUsageStatus::Available);
+        assert!(!manifest.truncated);
+    }
 }
 
 #[tokio::test]
@@ -242,7 +262,13 @@ async fn deleted_current_explicit_method_stops_after_compactor_without_checkpoin
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(history.entries().iter().any(|entry|matches!(entry,HistoryEntry::SkillContext(context) if context.content.contains("METHOD_V1"))));
     let content = fs::read_to_string(log).unwrap();
-    assert!(!content.contains("\"event\":\"compaction_checkpoint\""));
+    assert!(content.lines().all(|line| {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        !record["event"]
+            .as_str()
+            .unwrap()
+            .ends_with("compaction_checkpoint")
+    }));
     assert!(content.contains("\"event\":\"turn_failed\""));
 }
 

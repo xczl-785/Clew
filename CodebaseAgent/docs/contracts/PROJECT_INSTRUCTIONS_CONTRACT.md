@@ -38,7 +38,7 @@
 
 ## 请求组装与验证边界
 
-基础编码指令与宿主能力/权限说明保留在`ModelRequest.instructions`；规则快照通过独立`instruction_context`提供，适配器在对话History之前投影为`user`角色规则消息，不拼入system正文，不把模型可见投影伪造为用户实际提交事实。
+固定基础编码指令保留在`ModelRequest.instructions`，宿主能力/权限说明由[World State](WORLD_STATE_CONTRACT.md)承接；规则尚未迁入该机制，仍通过独立`instruction_context`提供，适配器在对话History之前投影为`user`角色规则消息，不拼入system正文，不把模型可见投影伪造为用户实际提交事实。
 
 实际采样、显式Skills准备、压缩候选校验、压缩器请求和恢复容量投影携带同一当前快照。规范字节门禁计入完整规则消息，供应商token估算使用实际目标投影。容量不足时沿既有准入规则停止，不通过省略规则后继续采样。
 

@@ -47,6 +47,7 @@ pub(super) fn to_genai_request_with_reasoning(
     for entry in project(request.history(), None)? {
         match entry {
             Entry::Summary(text) => compaction_summary = Some(text),
+            Entry::Host(text) => messages.push(ChatMessage::system(text)),
             Entry::User(text) => messages.push(ChatMessage::user(text)),
             Entry::Output { id, name, content } => messages.push(ChatMessage::from(
                 ToolResponse::new(id, content).with_fn_name(name),

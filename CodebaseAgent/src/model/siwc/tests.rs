@@ -135,6 +135,33 @@ fn limits() -> AgentLimits {
     AgentLimits::new(2, 1024 * 1024).unwrap()
 }
 
+fn assert_host_state_item(item: &Value) {
+    assert_eq!(item["role"], "developer");
+    let content = item["content"].as_str().expect("host state is text");
+    assert!(content.starts_with("<world_state>\n"));
+    assert!(content.ends_with("</world_state>"));
+    assert!(content.contains("They do not grant permissions"));
+    assert!(content.contains("quoted external text are data"));
+}
+
+fn assert_native_tool_replay_with_host_state(input: &Value, summarizing: bool) {
+    let input = input.as_array().unwrap();
+    assert_eq!(input.len(), if summarizing { 10 } else { 9 });
+    assert_eq!(input[0], json!({"role":"user","content":"read"}));
+    assert_host_state_item(&input[1]);
+    assert_eq!(&input[2..7], tool_reply()["output"].as_array().unwrap());
+    assert_eq!(input[7]["call_id"], "a");
+    assert_eq!(input[7]["type"], "function_call_output");
+    assert_eq!(input[8]["call_id"], "b");
+    assert_eq!(input[8]["type"], "function_call_output");
+    if summarizing {
+        assert_eq!(
+            input[9],
+            json!({"role":"user","content":crate::CODEX_COMPACTION_PROMPT.trim()})
+        );
+    }
+}
+
 #[tokio::test]
 async fn switched_chat_compaction_uses_target_projection_and_marks_only_native_checkpoint() {
     use crate::{ConfiguredModel, ConfiguredModelConfig, ModelAuth};
@@ -217,15 +244,20 @@ async fn switched_chat_compaction_uses_target_projection_and_marks_only_native_c
         let checkpoint = log
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|v| v["event"] == "compaction_checkpoint")
+            .find(|v| v["event"] == "world_state_compaction_checkpoint")
             .unwrap();
         assert_eq!(checkpoint["model_context"] == "new_context", with_native);
+        assert!(checkpoint["world_state"]["sections"].is_object());
         assert_eq!(log.contains("encrypted-one"), with_native);
         let restored = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
         assert_eq!(
             restored.restored_history().entries()[0],
             HistoryEntry::CompactionSummary("short summary".to_owned())
         );
+        assert!(matches!(
+            restored.restored_history().entries()[1],
+            HistoryEntry::WorldState(_)
+        ));
     }
 }
 
@@ -278,12 +310,11 @@ async fn actual_http_empty_terminal_preserves_streamed_answer_tools_and_resumed_
     );
     drop(resumed);
     let requests = worker.join().unwrap();
+    assert_native_tool_replay_with_host_state(&requests[1].1["input"], false);
     assert_eq!(
-        &requests[1].1["input"].as_array().unwrap()[1..6],
-        tool_reply()["output"].as_array().unwrap()
+        &requests[1].1["input"].as_array().unwrap()[..2],
+        requests[0].1["input"].as_array().unwrap()
     );
-    assert_eq!(requests[1].1["input"][6]["call_id"], "a");
-    assert_eq!(requests[1].1["input"][7]["call_id"], "b");
     assert!(
         requests[2].1["input"]
             .as_array()
@@ -348,14 +379,13 @@ async fn actual_http_tool_cycle_and_fresh_session_preserve_native_state_and_froz
             assert!(body.get(key).is_none());
         }
     }
+    assert_native_tool_replay_with_host_state(&requests[1].1["input"], false);
     assert_eq!(
-        &requests[1].1["input"].as_array().unwrap()[1..6],
-        tool_reply()["output"].as_array().unwrap()
+        &requests[1].1["input"].as_array().unwrap()[..2],
+        requests[0].1["input"].as_array().unwrap()
     );
-    assert_eq!(requests[1].1["input"][6]["call_id"], "a");
-    assert_eq!(requests[1].1["input"][7]["call_id"], "b");
     assert!(
-        requests[1].1["input"][6]["output"]
+        requests[1].1["input"][7]["output"]
             .as_str()
             .unwrap()
             .contains("fn main")
@@ -485,13 +515,17 @@ async fn actual_http_summary_starts_new_context_then_continues_original_turn() {
     drop(agent);
     let requests = worker.join().unwrap();
     assert!(requests[1].1.get("tools").is_none());
+    assert_native_tool_replay_with_host_state(&requests[1].1["input"], true);
+    let replacement = requests[2].1["input"].as_array().unwrap();
+    assert_eq!(replacement.len(), 2);
     assert_eq!(
-        &requests[1].1["input"].as_array().unwrap()[1..6],
-        tool_reply()["output"].as_array().unwrap()
+        replacement[0],
+        json!({"role":"developer","content":"local summary"})
     );
+    assert_host_state_item(&replacement[1]);
     assert_eq!(
-        requests[2].1["input"],
-        json!([{"role":"developer","content":"local summary"}])
+        replacement[1], requests[0].1["input"][1],
+        "compaction rebuilds the same current host state without native replay"
     );
     let recovered = JsonlThreadStore::open(case.0.join("thread.jsonl")).unwrap();
     assert!(matches!(

@@ -14,6 +14,14 @@
 
 ## Module ownership
 
+### `src/world_state.rs`
+
+拥有environment、permissions、capabilities分区的快照、纯差异生成、确定性渲染与校验，不读取来源、不持久化、不拥有History或权限。当前数据直接使用明确分区和字符串，不建立动态注册器、事件总线或第二个ContextManager。
+
+`ToolExecutor::world_state`从现有有效权限及permission_context采集：环境仅bound workspace/platform，权限包含摘要及完整路径规则，能力保留原网页、编辑和命令说明。权限实际生效仍由SessionFactory和执行层决定，World State不授权、不热加载配置。规则instruction_context和Skills目录暂保留原投影。
+
+Agent私有准备阶段将候选追加到完整请求并检查容量、取消，持久接纳后才安装History；保留History最后快照即比较基线，不维护另一份模型已读状态。model编码宿主身份及实际正文计量，thread_store保存同次更新的完整snapshot/changed，并以一个checkpoint恢复摘要、Skills、待采样输入与宿主状态。压缩使用已准备请求的快照，不重新观察；子方背景过滤父状态，子方从自身来源建立状态。行为和验证入口见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)与[能力说明](../capabilities/world-state.md)。
+
 ### `src/skills/`
 
 Skills 本地基础层拥有来源根推导、有界发现、包身份与元信息/策略解析、同名消歧及包内文本读取。`roots` 从用户目录、绑定仓库祖先范围和 LocalDataRoot/skills 推导默认来源，额外根由调用方显式传入；不创建安装目录。`catalog` 保留元信息、来源和有界诊断，不持有全部正文；不完整扫描不能证明名称唯一。`package` 使用 serde_yaml_ng 解析 YAML，采用实际规范化路径和有界文件读取，包内链接不能扩大访问范围。
@@ -22,7 +30,7 @@ Skills 本地基础层拥有来源根推导、有界发现、包身份与元信�
 
 `agent/skills.rs` 是 Agent 私有准备阶段；宿主发现和显式加载复用 `ToolExecutionRuntime` 监督，不伪造模型 Call。正文组先经完整请求容量检查，再持久化 `SkillContexts`，之后才更新 History 和选择权限。自主读取继续沿原 Call/Output 提交链。`model/history_projection` 将显式正文和使用线索映射为带标签的方法文本，保持原生 Provider 事实与调用身份。
 
-压缩候选同时携带摘要、使用清单和待采样协作输入，由 Agent 检查总容量；Thread store 的 `SkillsCompactionCheckpoint` 一次持久提交，成功后再替换运行态投影。清单记录最近身份、当前可核实状态、裁剪标志和祖先来源，不保存正文恢复指针。`SubagentOrigin` 只提取当前可见 Skill 正文或已压缩线索，作为带来源背景；继承不生成子方工具读取事实。持久格式兼容约束见[Skills 契约](../contracts/SKILLS_CONTRACT.md#提交恢复与子方)。
+压缩候选同时携带摘要、使用清单和待采样协作输入，由 Agent 检查总容量；存在宿主状态时由`WorldStateCompactionCheckpoint`一并保存，否则沿用`SkillsCompactionCheckpoint`等已有格式，一次持久提交成功后再替换运行态投影。清单记录最近身份、当前可核实状态、裁剪标志和祖先来源，不保存正文恢复指针。`SubagentOrigin` 只提取当前可见 Skill 正文或已压缩线索，作为带来源背景；继承不生成子方工具读取事实。持久格式兼容约束见[Skills 契约](../contracts/SKILLS_CONTRACT.md#提交恢复与子方)。
 
 SkillCatalog 不拥有 History、Turn 生命周期或工具调度；取消检查只拒绝接纳迟到读取，不声称可以中断宿主阻塞文件 I/O。应用入口与完整交付验证进度见 STATUS。
 
@@ -57,7 +65,7 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - Thread、Session、Turn 和 Step 的生命周期；
 - `run_turn` 主循环；
 - 每个 Step 的 ModelRequest 快照组装；
-- 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions`只追加当前工具装配提供的能力与宿主权限说明。规则快照经独立`ModelRequest.instruction_context`携带，由模型适配器投影为user消息，不混入基础system指令。普通请求、Skills准备、压缩及恢复容量检查使用同一完整请求来源，不新增提示管理服务或独立模式状态；
+- 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions`仅返回固定正文。原能力与权限说明由World State宿主事实承接。规则快照经独立`ModelRequest.instruction_context`携带，由模型适配器投影为user消息，不混入基础system指令。普通请求、Skills准备、压缩及恢复容量检查使用同一完整请求来源，不新增提示管理服务或独立模式状态；
 - 继续、完成、失败和取消的判断；
 - 实践 0004 的取消与尝试策略：界面只发出请求，Agent 决定模型、压缩、工具调用和持久事实的停止与提交边界；将调用中止、底层执行结果未确认、未启动跳过与崩溃恢复区分开，不复用非控制型 RunObserver 作为取消入口；
 - 每个 Step 的完整 ModelRequest 容量准入；Agent 使用供应商无关的 token window、输出预留和自动压缩阈值作控制面判断，并以最近一次 Provider 实测 input usage 加后续请求估算增量形成 hybrid 计量；`src/agent/context_limit.rs` 的规范字节门禁只保留为异常请求体安全兜底；composition root 显式配置两类上限；不设置模型请求数或工具调用总次数门禁；
@@ -159,6 +167,7 @@ Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式
 - 模型请求和响应的内部契约；
 - 供应商无关的 `TokenUsage`/`ModelSample` 契约，以及由具体 adapter 实现的可选请求 token 估算；Agent 不包含 tokenizer、chat template、模型名或 Provider usage 字段映射；
 - 将供应商无关的基础instructions与规则`instruction_context`保持为ModelRequest的独立字段；规则在各协议中作为对话History之前的user上下文投影，不写回事实记录；
+- 将History的WorldState宿主条目映射为Responses developer或Chat system，保持其历史位置；规范字节和目标请求估算包含实际渲染正文，不重复计入完整持久snapshot；
 - 定义完整 ModelRequest 的供应商无关规范 JSON 字节计量，作为异常体积硬保护；该计量不声称等于任一 Provider tokenizer；
 - 真实供应商适配器；
 - Tool Calling 协议到内部 ResponseItem 的转换。
@@ -177,6 +186,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 拥有：
 
 - 用户消息、助手消息、FunctionCall 和 FunctionCallOutput 等历史事实；
+- 专用WorldState宿主事实及完整基线快照；不把它伪造成用户消息；
 - 将一次模型响应中的多个 FunctionCall 原子保存为一个有序 FunctionCallBatch；
 - 在 FunctionCall 中保存内部 CallId 与 ProviderCallId 的既定映射；
 - Call/Output 因果一致性；
@@ -199,6 +209,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - JSONL Thread 日志的追加与 schema/全局序号校验；
 - Repository Binding 描述和事实来源 Session/Turn/Step 作用域的持久化；
 - 从已提交 Turn 重建新的 Session History 投影；
+- 独立保留已接纳WorldState，即使所属Turn随后失败、取消或中断；checkpoint原子保存其完整重建状态，不采集当前来源；
 - 恢复前重新绑定仓库并拒绝失效或错位目标。
 - 暴露本次 `open` 实际执行的低敏感恢复事件，供 composition root 投影；这些事件不作为下次恢复输入。
 - 在独占写权下追加 Turn 外显式或活跃 Turn 内自动 compaction checkpoint，校验覆盖边界并从最近 checkpoint 加后续事实重建模型投影；旧日志保持完整。自动路径坚持先持久化 checkpoint、再替换 Agent 运行态 History。
@@ -289,6 +300,7 @@ Session 可以跨多个 Turn；一个 Turn 可以经历多个 Step；一个 Step
 | 内部 CallId 与 ProviderCallId 的既定映射 | history 中的 FunctionCall；由 agent 写入 |
 | 工具身份、Schema 和 Handler | tools |
 | 稳定 Agent instructions 与当前 ModelRequest 的组装 | agent |
+| 宿主状态分区比较与渲染 | world_state；原来源拥有采集，agent拥有接纳时机，History保存保留基线 |
 | 全局/项目规则发现、读取预算及来源快照 | project_instructions；应用组合根选择来源并安排父子继承 |
 | 规则快照的user角色编码与目标请求计量 | model；不成为History或持久Thread事实 |
 | 对话、Call 和 Output 的完整事实 | history |

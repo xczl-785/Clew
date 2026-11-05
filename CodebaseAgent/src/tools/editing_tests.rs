@@ -35,7 +35,9 @@ impl Model for ModelScript {
 
 #[tokio::test]
 async fn patch_obeys_call_before_effect_and_fail_stop_after_output_persistence_failure() {
-    for (successful_appends, expected_file) in [(2, false), (3, true)] {
+    // TurnStarted, UserMessage, and WorldState are accepted before the Call.
+    // Fail the Call append first, then the Output append after the effect.
+    for (successful_appends, expected_file) in [(3, false), (4, true)] {
         let f = Fixture::new();
         let binding = RepositoryBinding::new(f.0.join("repo")).unwrap();
         let permissions = PermissionSettings {
@@ -72,6 +74,22 @@ async fn patch_obeys_call_before_effect_and_fail_stop_after_output_persistence_f
         );
         let (model, _, history) = agent.into_parts();
         assert!(model.0.is_empty());
+        assert_eq!(
+            history
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry, HistoryEntry::WorldState(_)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            history
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry, HistoryEntry::FunctionCallBatch(_)))
+                .count(),
+            usize::from(expected_file)
+        );
         assert!(
             !history
                 .entries()

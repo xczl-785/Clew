@@ -157,9 +157,50 @@ pub trait ToolExecutor {
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
         None
     }
-    /// Host-owned resource context for model instructions; never model authority.
+    /// Host-owned resource and capability description; never model authority.
     fn permission_context(&self) -> Option<String> {
         None
+    }
+    /// Current observable host state. Sources that are temporarily unavailable must
+    /// retain their last observed value rather than reporting a confirmed removal.
+    fn world_state(&self) -> crate::world_state::WorldStateSnapshot {
+        use crate::world_state::{WorldStateSectionId, WorldStateSnapshot};
+        let mut snapshot = WorldStateSnapshot::default();
+        let context = self.permission_context();
+        if let Some(permissions) = self.effective_permissions() {
+            let summary = permissions.summary();
+            snapshot.sections.insert(
+                WorldStateSectionId::Environment,
+                format!(
+                    "Bound workspace: {}\nHost platform: {}",
+                    permissions.workspace().display(),
+                    std::env::consts::OS
+                ),
+            );
+            let rules = serde_json::json!({
+                "readwrite": permissions.readwrite(),
+                "readonly": permissions.readonly(),
+                "denied": permissions.denied(),
+                "include_temp": permissions.include_temp(),
+            });
+            snapshot.sections.insert(
+                WorldStateSectionId::Permissions,
+                format!("{summary}\nEffective filesystem rules: {rules}"),
+            );
+            if let Some(context) = context {
+                let capabilities = context.strip_prefix(&summary).unwrap_or(&context).trim();
+                if !capabilities.is_empty() {
+                    snapshot
+                        .sections
+                        .insert(WorldStateSectionId::Capabilities, capabilities.to_owned());
+                }
+            }
+        } else if let Some(context) = context {
+            snapshot
+                .sections
+                .insert(WorldStateSectionId::Permissions, context);
+        }
+        snapshot
     }
     /// Current project guidance, separate from host-owned permission facts.
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {

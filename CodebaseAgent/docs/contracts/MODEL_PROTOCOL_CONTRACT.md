@@ -4,7 +4,7 @@
 
 ## 独立规则上下文投影
 
-`ModelRequest.instructions`只承载基础编码指令和宿主能力/权限说明；全局与项目规则使用独立`instruction_context`快照。规则在Chat、Responses及SIWC目标中投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入system正文，不伪造成用户实际提交的消息，也不写回History或Thread。
+`ModelRequest.instructions`只承载固定基础编码指令；宿主能力/权限说明由History中的[World State](WORLD_STATE_CONTRACT.md)承载，全局与项目规则使用独立`instruction_context`快照。规则在Chat、Responses及SIWC目标中投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入system正文，不伪造成用户实际提交的消息，也不写回History或Thread。
 
 规则投影与真实历史转换共同参与目标请求构造、token估算和规范字节门禁。压缩器及生产模型内部重建请求时仍携带当前快照，不因清除工具或替换History而丢弃规则。没有规则上下文时保持原请求语义；工具Call/Output顺序、原生状态回放及接收侧验证不因加入规则消息而放宽。规则来源、预算及Session生命周期的唯一约定见[项目规则契约](PROJECT_INSTRUCTIONS_CONTRACT.md)。
 

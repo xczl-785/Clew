@@ -7,6 +7,8 @@ mod skills_tests;
 mod subagent_tests;
 #[cfg(test)]
 mod usage_tests;
+#[cfg(test)]
+mod world_state_tests;
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -19,6 +21,7 @@ use crate::history::{FunctionCall, HistoryError, InMemoryHistory};
 use crate::repository::{RepositoryBinding, RepositoryError};
 use crate::subagent_context::SubagentOrigin;
 use crate::usage::{UsageSample, UsageSnapshot};
+use crate::world_state::{WorldStateSnapshot, WorldStateUpdate};
 
 use projection::{
     ensure_active_scope, ensure_recovery_scope, ensure_valid_checkpoint, project_display_history,
@@ -85,6 +88,7 @@ pub struct JsonlThreadStore {
     responses_state_seen: bool,
     usage_snapshot: UsageSnapshot,
     usage_samples: HashSet<(String, u64, u64)>,
+    active_turn: Option<(String, u64)>,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
     #[cfg(test)]
@@ -244,6 +248,17 @@ struct ThreadRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub(crate) enum ThreadEvent {
+    WorldState {
+        update: WorldStateUpdate,
+    },
+    WorldStateCompactionCheckpoint {
+        compacted_through_sequence: u64,
+        summary: String,
+        model_context: Option<ModelContextTransition>,
+        pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: WorldStateSnapshot,
+    },
     ThreadCreated {
         repository_root: PathBuf,
         #[serde(default)]
@@ -455,6 +470,7 @@ impl JsonlThreadStore {
             next_call_id: 1,
             usage_snapshot: UsageSnapshot::default(),
             usage_samples: HashSet::new(),
+            active_turn: None,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -547,7 +563,11 @@ impl JsonlThreadStore {
         let responses_state_seen = virtual_records
             .iter()
             .fold(false, |seen, record| match &record.event {
-                ThreadEvent::CompactionCheckpoint {
+                ThreadEvent::WorldStateCompactionCheckpoint {
+                    model_context: Some(ModelContextTransition::NewContext),
+                    ..
+                }
+                | ThreadEvent::CompactionCheckpoint {
                     model_context: Some(ModelContextTransition::NewContext),
                     ..
                 }
@@ -592,6 +612,7 @@ impl JsonlThreadStore {
             next_call_id,
             usage_snapshot,
             usage_samples,
+            active_turn: None,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -774,46 +795,13 @@ impl JsonlThreadStore {
         for item in &mut manifest.items {
             item.status = crate::skills::SkillUsageStatus::Unverified;
         }
-        if !manifest.is_empty() {
-            return self.compact_with_skills(
-                summary,
-                model_context.is_some(),
-                pending_collaboration,
-                manifest,
-            );
-        }
-        if summary.trim().is_empty() {
-            return Err(ThreadStoreError::EmptyCompactionSummary);
-        }
-        let compacted_through_sequence = self.next_sequence - 1;
-        let checkpoint_sequence = self.next_sequence;
-        let checkpoint = if pending_collaboration.is_empty() {
-            ThreadEvent::CompactionCheckpoint {
-                compacted_through_sequence,
-                summary: summary.clone(),
-                model_context,
-            }
-        } else {
-            ThreadEvent::CollaborationCompactionCheckpoint {
-                compacted_through_sequence,
-                summary: summary.clone(),
-                model_context,
-                pending_collaboration: pending_collaboration.clone(),
-            }
-        };
-        self.append_recovery(checkpoint)?;
-        self.restored_history
-            .replace_with_compaction_summary(summary.clone());
-        for message in pending_collaboration {
-            self.restored_history
-                .append_user_message(message.model_content());
-        }
-        self.next_call_id = 1;
-        Ok(CompactionReceipt {
-            checkpoint_sequence,
-            compacted_through_sequence,
-            summary_bytes: summary.len(),
-        })
+        self.compact_with_skills_and_world_state(
+            summary,
+            model_context.is_some(),
+            pending_collaboration,
+            manifest,
+            latest_world_state(&current),
+        )
     }
 
     pub fn skills_discovery_directory(&self) -> Option<&Path> {
@@ -839,6 +827,7 @@ impl JsonlThreadStore {
         self.skills_discovery_directory = Some(directory.to_owned());
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn compact_with_skills(
         &mut self,
         summary: String,
@@ -846,6 +835,30 @@ impl JsonlThreadStore {
         pending: Vec<crate::collaboration_input::CollaborationMessage>,
         skill_usage: crate::skills::SkillUsageManifest,
     ) -> Result<CompactionReceipt, ThreadStoreError> {
+        let world_state = latest_world_state(&self.restored_history);
+        self.compact_with_skills_and_world_state(
+            summary,
+            new_context,
+            pending,
+            skill_usage,
+            world_state,
+        )
+    }
+
+    pub(crate) fn compact_with_skills_and_world_state(
+        &mut self,
+        summary: String,
+        new_context: bool,
+        pending: Vec<crate::collaboration_input::CollaborationMessage>,
+        skill_usage: crate::skills::SkillUsageManifest,
+        world_state: Option<WorldStateSnapshot>,
+    ) -> Result<CompactionReceipt, ThreadStoreError> {
+        if world_state
+            .as_ref()
+            .is_some_and(|state| !state.full_update().is_valid())
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         if !skill_usage.is_valid() {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -859,7 +872,16 @@ impl JsonlThreadStore {
         }
         let compacted_through_sequence = self.next_sequence - 1;
         let checkpoint_sequence = self.next_sequence;
-        let checkpoint = if skill_usage.is_empty() {
+        let checkpoint = if let Some(world_state) = &world_state {
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                compacted_through_sequence,
+                summary: summary.clone(),
+                model_context: new_context.then_some(ModelContextTransition::NewContext),
+                pending_collaboration: pending.clone(),
+                skill_usage: skill_usage.clone(),
+                world_state: world_state.clone(),
+            }
+        } else if skill_usage.is_empty() {
             if pending.is_empty() {
                 ThreadEvent::CompactionCheckpoint {
                     compacted_through_sequence,
@@ -886,6 +908,10 @@ impl JsonlThreadStore {
         self.append_recovery(checkpoint)?;
         self.restored_history
             .replace_with_compaction_summary_and_skills(summary.clone(), skill_usage);
+        if let Some(snapshot) = world_state {
+            self.restored_history
+                .append_world_state(snapshot.full_update());
+        }
         for message in pending {
             self.restored_history
                 .append_user_message(message.model_content());
@@ -938,6 +964,10 @@ impl JsonlThreadStore {
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
         let stage = match &event {
+            ThreadEvent::WorldState { .. } => "world_state",
+            ThreadEvent::WorldStateCompactionCheckpoint { .. } => {
+                "world_state_compaction_checkpoint"
+            }
             ThreadEvent::ThreadCreated { .. } => "thread_created",
             ThreadEvent::SkillsDiscoveryDirectory { .. } => "skills_discovery_directory",
             ThreadEvent::SkillContexts { .. } => "skill_contexts",
@@ -1003,6 +1033,13 @@ impl JsonlThreadStore {
         step_id: Option<u64>,
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
+        if matches!(&event, ThreadEvent::WorldState { .. })
+            && self.active_turn.as_ref().is_none_or(|(session, turn)| {
+                session_id.as_deref() != Some(session.as_str()) || turn_id != Some(*turn)
+            })
+        {
+            return Err(ThreadStoreError::InvalidRecord);
+        }
         let usage_key = if let ThreadEvent::ModelUsageRecorded { sample } = &event {
             let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample)?;
             if self.usage_samples.contains(&key) {
@@ -1033,7 +1070,23 @@ impl JsonlThreadStore {
             ThreadEvent::SkillFunctionCallOutput { usage, .. } if !usage.is_valid() => {
                 return Err(ThreadStoreError::InvalidRecord);
             }
-            ThreadEvent::SkillsCompactionCheckpoint {
+            ThreadEvent::WorldState { update } => {
+                ensure_world_state_update(
+                    latest_world_state(&self.restored_history).as_ref(),
+                    update,
+                )?;
+            }
+            ThreadEvent::WorldStateCompactionCheckpoint { world_state, .. }
+                if !world_state.full_update().is_valid() =>
+            {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                skill_usage,
+                pending_collaboration,
+                ..
+            }
+            | ThreadEvent::SkillsCompactionCheckpoint {
                 skill_usage,
                 pending_collaboration,
                 ..
@@ -1108,6 +1161,19 @@ impl JsonlThreadStore {
         }
         self.writer = Some(writer);
         self.next_sequence += 1;
+        match &record.event {
+            ThreadEvent::TurnStarted => {
+                self.active_turn = record.session_id.clone().zip(record.turn_id);
+            }
+            ThreadEvent::TurnCompleted { .. }
+            | ThreadEvent::TurnFailed { .. }
+            | ThreadEvent::TurnCancelled
+            | ThreadEvent::Interrupted { .. } => self.active_turn = None,
+            ThreadEvent::WorldState { update } => {
+                self.restored_history.append_world_state(update.clone())
+            }
+            _ => {}
+        }
         if let ThreadEvent::ModelUsageRecorded { sample } = &record.event {
             self.usage_snapshot.record(sample.clone());
             self.usage_samples
@@ -1115,7 +1181,10 @@ impl JsonlThreadStore {
         }
         if matches!(
             &record.event,
-            ThreadEvent::CompactionCheckpoint {
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                model_context: Some(ModelContextTransition::NewContext),
+                ..
+            } | ThreadEvent::CompactionCheckpoint {
                 model_context: Some(ModelContextTransition::NewContext),
                 ..
             } | ThreadEvent::SkillsCompactionCheckpoint {
@@ -1391,7 +1460,12 @@ fn find_incomplete_turn(
                 pending.clear();
                 repair_started = false;
             }
-            ThreadEvent::CompactionCheckpoint {
+            ThreadEvent::WorldStateCompactionCheckpoint {
+                compacted_through_sequence,
+                summary,
+                ..
+            }
+            | ThreadEvent::CompactionCheckpoint {
                 compacted_through_sequence,
                 summary,
                 ..
@@ -1480,7 +1554,8 @@ fn unresolved_call_ids(
                     return Err(ThreadStoreError::InvalidRecord);
                 }
             }
-            ThreadEvent::UserMessage { .. }
+            ThreadEvent::WorldState { .. }
+            | ThreadEvent::UserMessage { .. }
             | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillUserMessageSubmitted { .. }
@@ -1495,6 +1570,7 @@ fn unresolved_call_ids(
             | ThreadEvent::Interrupted { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. }
             | ThreadEvent::SkillsCompactionCheckpoint { .. }
+            | ThreadEvent::WorldStateCompactionCheckpoint { .. }
             | ThreadEvent::CompactionCheckpoint { .. }
             | ThreadEvent::CollaborationCompactionCheckpoint { .. }
             | ThreadEvent::ThreadCreated { .. } => return Err(ThreadStoreError::InvalidRecord),
@@ -1565,4 +1641,25 @@ impl ThreadStoreError {
             Self::InvalidHistory(_) => "invalid_history",
         }
     }
+}
+
+fn latest_world_state(history: &InMemoryHistory) -> Option<WorldStateSnapshot> {
+    history
+        .entries()
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            crate::history::HistoryEntry::WorldState(update) => Some(update.snapshot.clone()),
+            _ => None,
+        })
+}
+
+fn ensure_world_state_update(
+    previous: Option<&WorldStateSnapshot>,
+    update: &WorldStateUpdate,
+) -> Result<(), ThreadStoreError> {
+    if !update.is_valid() || update.snapshot.update_from(previous).as_ref() != Some(update) {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok(())
 }

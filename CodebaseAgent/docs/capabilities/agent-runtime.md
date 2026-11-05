@@ -126,7 +126,7 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 
 ### AR-010: Model context is assembled separately from History
 
-Agent的`model_instructions`只组合编译时嵌入的`src/prompts/coding.md`与宿主能力/权限说明；当前`InstructionSnapshot`经独立`ModelRequest.instruction_context`携带。模型适配器将规则投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入基础system正文。普通采样、Skills准备、压缩候选、压缩器及恢复容量投影使用同一完整请求来源，计量不能省略规则。
+Agent的`model_instructions`仅返回编译时嵌入的`src/prompts/coding.md`；宿主能力/权限说明改由[World State](world-state.md)历史事实承接。当前`InstructionSnapshot`仍经独立`ModelRequest.instruction_context`携带。模型适配器将规则投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入基础system正文。普通采样、Skills准备、压缩候选、压缩器及恢复容量投影使用同一完整请求来源，计量不能省略规则或实际宿主状态正文。
 
 应用在Session装配时加载CBA全局规则与项目祖先链，ToolRegistry持有固定快照，`ToolExecutor::project_instructions`与权限上下文分离，父子工具包装转发同一接口。子方继承父方全局快照，项目部分按自己的环境重新读取；发现、候选、预算及生效时机只由[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)定义。主会话截断经本地Session元数据提供启动提示，该提示不写入History或Thread。子方创建或从Unloaded恢复时，成功工具结果的可选`instruction_truncation`携带有界来源诊断，沿现有Output和工具详情展示，不额外保证独立UI通知；无截断或已加载子方的普通followup结果保持原样。
 

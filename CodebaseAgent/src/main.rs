@@ -1173,7 +1173,16 @@ mod tests {
             let selected = config.resolve_model(Some(name)).unwrap();
             let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
             assert_eq!(store.thread_id(), "same-thread");
-            assert_eq!(store.history_len(), index * 4);
+            assert_eq!(store.history_len(), index * 4 + usize::from(index > 0));
+            assert_eq!(
+                store
+                    .restored_history()
+                    .entries()
+                    .iter()
+                    .filter(|entry| matches!(entry, codebase_agent::HistoryEntry::WorldState(_)))
+                    .count(),
+                usize::from(index > 0)
+            );
             let model = DeterministicModel::from_responses([
                 ModelResponse::tool_call(ToolCallIntent::new(
                     ProviderCallId::new("read"),
@@ -1206,7 +1215,16 @@ mod tests {
             drop(agent);
         }
         let store = codebase_agent::JsonlThreadStore::open(&path).unwrap();
-        assert_eq!(store.history_len(), 12);
+        assert_eq!(store.history_len(), 13);
+        assert_eq!(
+            store
+                .restored_history()
+                .entries()
+                .iter()
+                .filter(|entry| matches!(entry, codebase_agent::HistoryEntry::WorldState(_)))
+                .count(),
+            1
+        );
         drop(store);
         let log = std::fs::read_to_string(&path).unwrap();
         for index in 0..3 {

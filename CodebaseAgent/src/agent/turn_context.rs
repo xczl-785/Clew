@@ -168,6 +168,17 @@ where
         if !skill_usage.is_empty() {
             replacement.push(HistoryEntry::SkillUsageManifest(skill_usage.clone()));
         }
+        let world_state = request
+            .history()
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                HistoryEntry::WorldState(update) => Some(update.snapshot.clone()),
+                _ => None,
+            });
+        if let Some(snapshot) = &world_state {
+            replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
+        }
         replacement.extend(
             pending_collaboration
                 .iter()
@@ -175,7 +186,7 @@ where
         );
         self.project_skill_catalog(&mut replacement)
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let compacted_request = self.model_request(replacement);
+        let compacted_request = self.model_request_from_history(replacement);
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);
         if let (Some(before_tokens), Some(after_tokens)) =
@@ -279,11 +290,12 @@ where
                 },
             ));
         };
-        let receipt = match thread_store.compact_with_skills(
+        let receipt = match thread_store.compact_with_skills_and_world_state(
             summary.clone(),
             establishes_new_context,
             pending_collaboration.clone(),
             skill_usage.clone(),
+            world_state.clone(),
         ) {
             Ok(receipt) => receipt,
             Err(error) => {
@@ -301,6 +313,9 @@ where
         };
         self.history
             .replace_with_compaction_summary_and_skills(summary, skill_usage);
+        if let Some(snapshot) = world_state {
+            self.history.append_world_state(snapshot.full_update());
+        }
         for message in pending_collaboration {
             self.history.append_user_message(message.model_content());
         }

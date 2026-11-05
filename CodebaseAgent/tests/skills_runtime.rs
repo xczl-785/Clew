@@ -157,9 +157,10 @@ async fn explicit_skill_capacity_check_includes_tool_instructions() {
 
         fn estimate_request_tokens(&self, request: &codebase_agent::ModelRequest) -> Option<u64> {
             assert!(
-                request
-                    .instructions()
-                    .contains("Repository tools are read-only"),
+                request.history().iter().any(|entry| {
+                    matches!(entry, HistoryEntry::WorldState(update)
+                        if update.render().contains("Repository tools are read-only"))
+                }),
                 "explicit Skill admission must include the same tool context as sampling"
             );
             None
@@ -174,7 +175,17 @@ async fn explicit_skill_capacity_check_includes_tool_instructions() {
         SessionIdentity::new("instructions", "skills").unwrap(),
     );
     agent.run_turn("$review").await.unwrap();
-    assert_eq!(agent.into_model().0.received_requests().len(), 1);
+    let model = agent.into_model();
+    assert_eq!(model.0.received_requests().len(), 1);
+    assert!(
+        model.0.received_requests()[0]
+            .history()
+            .iter()
+            .any(|entry| {
+                matches!(entry, HistoryEntry::WorldState(update)
+            if update.render().contains("Repository tools are read-only"))
+            })
+    );
 }
 
 #[tokio::test]

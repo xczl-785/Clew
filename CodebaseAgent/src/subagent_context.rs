@@ -113,7 +113,9 @@ impl SubagentOrigin {
                                 }),
                             });
                         }
-                        HistoryEntry::FunctionCallBatch(_) => return None,
+                        HistoryEntry::FunctionCallBatch(_) | HistoryEntry::WorldState(_) => {
+                            return None;
+                        }
                     };
                     Some(InheritedMessage {
                         role,
@@ -200,6 +202,41 @@ mod tests {
         AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput,
         ProviderCallId, ReasoningDialect, ReasoningState,
     };
+
+    #[test]
+    fn parent_world_state_does_not_become_child_authorization_or_background() {
+        use crate::world_state::{WorldStateSectionId, WorldStateSnapshot};
+        let update = WorldStateSnapshot {
+            sections: std::collections::BTreeMap::from([
+                (WorldStateSectionId::Environment, "parent workspace".into()),
+                (
+                    WorldStateSectionId::Permissions,
+                    "parent network allowed".into(),
+                ),
+            ]),
+        }
+        .full_update();
+        let entries = vec![
+            HistoryEntry::WorldState(update),
+            HistoryEntry::UserMessage("real user request".into()),
+            HistoryEntry::AssistantMessage("real assistant evidence".into()),
+        ];
+        let origin =
+            SubagentOrigin::from_history("parent", "child", ForkHistory::All, &entries).unwrap();
+        assert_eq!(origin.background().len(), 2);
+        let encoded = serde_json::to_string(&origin).unwrap();
+        assert!(!encoded.contains("parent workspace"));
+        assert!(!encoded.contains("parent network allowed"));
+        assert!(encoded.contains("real user request"));
+        assert!(encoded.contains("real assistant evidence"));
+        assert!(
+            origin
+                .initial_history()
+                .entries()
+                .iter()
+                .all(|entry| !matches!(entry, HistoryEntry::WorldState(_)))
+        );
+    }
 
     #[test]
     fn snapshot_drops_execution_and_private_state_and_is_independent() {
