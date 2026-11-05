@@ -7,7 +7,8 @@ use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::Rect,
-    style::Style,
+    style::{Modifier, Style},
+    text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -239,34 +240,12 @@ impl Selector {
             .ok()
             .map(|duration| duration.as_secs());
         let time = catalog_age_localized(updated, now, locale);
-        let official = self
-            .view
-            .rows
-            .iter()
-            .find(|row| Some(&row.id) == self.selected_id.as_ref())
-            .is_some_and(|row| {
-                row.capacity.context_source.contains("2026-10-13")
-                    || row.capacity.output_source.contains("2026-10-13")
-                    || [
-                        &row.metadata.text_input,
-                        &row.metadata.text_output,
-                        &row.metadata.tools,
-                        &row.metadata.thinking,
-                        &row.metadata.chat,
-                    ]
-                    .iter()
-                    .any(|field| field.source.contains("2026-10-13"))
-            });
         let time = if selected.is_none() {
             format!("{label}：{time}")
         } else {
             time
         };
-        Some(if official {
-            locale.format(&messages::panel_catalog_official(time))
-        } else {
-            time
-        })
+        Some(time)
     }
     #[cfg(test)]
     fn catalog_notice(&self) -> Option<String> {
@@ -701,6 +680,151 @@ impl Selector {
             Page::Problem { .. } => (locale.format(&messages::panel_model_feedback()), 80, 16),
         }
     }
+    fn model_footer(
+        &self,
+        locale: &LocaleSnapshot,
+        width: u16,
+        available: u16,
+    ) -> Vec<Line<'static>> {
+        let muted = Style::default().fg(theme::MUTED);
+        let text = Style::default().fg(theme::TEXT);
+        let clip = |value: &str| super::truncate_columns(value, width);
+        let row = self
+            .view
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == self.selected_id.as_ref());
+        let status = locale.text(&self.status);
+        let catalog = self.catalog_notice_localized(locale);
+        let memory = self
+            .view
+            .memory_notice
+            .as_ref()
+            .map(|notice| locale.text(notice));
+        let notice = if !self.status.is_empty() {
+            Some(status.as_str())
+        } else {
+            catalog.as_deref().or(memory.as_deref())
+        };
+        let issue = self.issue_notice_localized(locale);
+        let lifecycle = self.catalog_lifecycle_localized(locale);
+        let navigation = locale.format(&messages::panel_model_hint());
+        let management = if row.is_some_and(|row| row.uses_chatgpt_plan) {
+            Some(locale.format(&messages::panel_model_manage_usage()))
+        } else if self.refresh_target().is_some() {
+            Some(locale.format(&messages::panel_model_manage()))
+        } else {
+            None
+        };
+        let detail = row
+            .map(|row| model_detail_localized(&self.view, row, locale))
+            .unwrap_or_default();
+        let actions: Vec<Line<'static>> = [Some(navigation.as_str()), management.as_deref()]
+            .into_iter()
+            .flatten()
+            .flat_map(|line| {
+                let mut rows = Vec::new();
+                let mut current = String::new();
+                for action in line.split("   ") {
+                    if !current.is_empty()
+                        && current.width() + 3 + action.width() > usize::from(width)
+                    {
+                        rows.push(Line::styled(clip(&current), muted));
+                        current.clear();
+                    }
+                    if !current.is_empty() {
+                        current.push_str("   ");
+                    }
+                    current.push_str(action);
+                }
+                if !current.is_empty() {
+                    rows.push(Line::styled(clip(&current), muted));
+                }
+                rows
+            })
+            .collect();
+        // Very short terminals keep failures visible and leave space to select a model.
+        if available < 7 {
+            let mut lines = Vec::new();
+            let notice = notice.or(issue.as_deref());
+            if usize::from(available) > actions.len() + usize::from(notice.is_some()) {
+                lines.push(Line::styled(clip(&detail), text));
+            }
+            if let Some(notice) = notice {
+                lines.push(Line::styled(
+                    clip(notice),
+                    Style::default().fg(theme::ACCENT),
+                ));
+            }
+            lines.extend(actions);
+            lines.truncate(usize::from(available.max(1)));
+            return lines;
+        }
+        let mut lines = vec![
+            Line::styled("─".repeat(usize::from(width)), muted),
+            Line::styled(clip(&detail), text.add_modifier(Modifier::BOLD)),
+        ];
+        let details = row
+            .and_then(|row| {
+                self.view
+                    .document
+                    .as_ref()?
+                    .models
+                    .profiles
+                    .get(&row.id)
+                    .map(|profile| row.capacity.detail_rows_localized(profile, locale))
+            })
+            .unwrap_or_default();
+        let label_columns = details
+            .iter()
+            .map(|(label, _)| label.width())
+            .max()
+            .unwrap_or(0)
+            + 2;
+        let cell = |label: &str, value: &str, columns: u16| {
+            let label = format!(
+                "{label}{}",
+                " ".repeat(label_columns.saturating_sub(label.width()))
+            );
+            let label_width = label.width().min(usize::from(columns));
+            let value = super::truncate_columns(value, columns.saturating_sub(label_width as u16));
+            vec![
+                Span::styled(super::truncate_columns(&label, columns), muted),
+                Span::styled(value, text),
+            ]
+        };
+        let paired = width >= 64;
+        if paired {
+            let left = width / 2;
+            for pair in details.chunks(2) {
+                let mut spans = cell(&pair[0].0, &pair[0].1, left.saturating_sub(2));
+                let used: usize = spans.iter().map(|span| span.content.width()).sum();
+                spans.push(Span::raw(
+                    " ".repeat(usize::from(left).saturating_sub(used)),
+                ));
+                if let Some((label, value)) = pair.get(1) {
+                    spans.extend(cell(label, value, width - left));
+                }
+                lines.push(Line::from(spans));
+            }
+        } else {
+            for (label, value) in details {
+                lines.push(Line::from(cell(&label, &value, width)));
+            }
+        }
+        // Reserve the bottom rows for actions; notices outrank metadata when space is tight.
+        let action_rows = actions.len();
+        let required_notice = usize::from(notice.is_some() || issue.is_some());
+        lines.truncate(usize::from(available).saturating_sub(action_rows + required_notice));
+        let room = usize::from(available).saturating_sub(lines.len() + action_rows);
+        let notices = [notice, issue.as_deref(), lifecycle.as_deref()];
+        for value in notices.into_iter().flatten().take(room) {
+            lines.push(Line::styled(clip(value), muted));
+        }
+        lines.extend(actions);
+        lines
+    }
+
     #[cfg(test)]
     pub fn draw(&mut self, frame: &mut ratatui::Frame<'_>, area: Rect) {
         self.draw_localized(frame, area, &LocaleSnapshot::new("zh-Hans").unwrap());
@@ -722,20 +846,13 @@ impl Selector {
                     area.height.min(if area.height >= 7 { 2 } else { 1 }),
                 );
                 draw_search_localized(frame, header, &self.query, locale);
-                let field_notice = self.issue_notice_localized(locale);
-                let lifecycle = self.catalog_lifecycle_localized(locale);
-                let evidence_line = field_notice.as_deref().or(lifecycle.as_deref());
-                let footer_height = area.height.saturating_sub(header.height).min(
-                    if lifecycle.is_some() && field_notice.is_some() && area.height >= 9 {
-                        5
-                    } else if evidence_line.is_some() && area.height >= 8 {
-                        4
-                    } else if area.height >= 7 {
-                        3
-                    } else {
-                        1
-                    },
+                let footer_lines = self.model_footer(
+                    locale,
+                    area.width,
+                    area.height.saturating_sub(header.height + 3),
                 );
+                let footer_height =
+                    (footer_lines.len() as u16).min(area.height.saturating_sub(header.height));
                 let body = Rect::new(
                     area.x,
                     header.bottom(),
@@ -747,7 +864,6 @@ impl Selector {
                 let mut targets = Vec::new();
                 let mut group = None;
                 let mut selected = None;
-                let mut detail = String::new();
                 for row in rows {
                     if group.as_ref() != Some(&row.service_id) {
                         let same_name = self.view.rows.iter().any(|other| {
@@ -768,10 +884,6 @@ impl Selector {
                     }
                     if Some(&row.id) == self.selected_id.as_ref() {
                         selected = Some(items.len());
-                        detail = super::truncate_columns(
-                            &model_detail_localized(&self.view, row, locale),
-                            area.width,
-                        );
                     }
                     let target = RowTarget::Model(row.id.clone());
                     let style = if self.hovered.as_ref() == Some(&target) {
@@ -838,74 +950,9 @@ impl Selector {
                     .take(usize::from(body.height))
                     .cloned()
                     .collect();
-                let catalog_notice = self.catalog_notice_localized(locale);
-                let budget_notice = self
-                    .view
-                    .rows
-                    .iter()
-                    .find(|row| Some(&row.id) == self.selected_id.as_ref())
-                    .and_then(|row| {
-                        self.view
-                            .document
-                            .as_ref()?
-                            .models
-                            .profiles
-                            .get(&row.id)
-                            .map(|profile| row.capacity.summary_localized(profile, locale))
-                    });
-                let status = locale.text(&self.status);
-                let memory_notice = self
-                    .view
-                    .memory_notice
-                    .as_ref()
-                    .map(|notice| locale.text(notice));
-                let notice = if self.status.is_empty() {
-                    catalog_notice
-                        .as_deref()
-                        .or(memory_notice.as_deref())
-                        .or(if footer_height < 4 {
-                            field_notice.as_deref()
-                        } else {
-                            None
-                        })
-                        .or(budget_notice.as_deref())
-                        .unwrap_or("")
-                } else {
-                    &status
-                };
-                let notice = super::truncate_columns(notice, area.width);
-                let footer = Rect::new(area.x, body.bottom(), area.width, footer_height);
-                let hints =
-                    if self.view.rows.iter().any(|row| {
-                        Some(&row.id) == self.selected_id.as_ref() && row.uses_chatgpt_plan
-                    }) {
-                        locale.format(&messages::panel_model_hint_usage())
-                    } else if self.refresh_target().is_some() {
-                        locale.format(&messages::panel_model_hint_refresh())
-                    } else {
-                        locale.format(&messages::panel_model_hint())
-                    };
-                let footer_text = if footer_height >= 5 {
-                    format!(
-                        "{detail}\n{notice}\n{}\n{}\n{hints}",
-                        super::truncate_columns(lifecycle.as_deref().unwrap_or(""), area.width),
-                        super::truncate_columns(field_notice.as_deref().unwrap_or(""), area.width)
-                    )
-                } else if footer_height >= 4 {
-                    format!(
-                        "{detail}\n{notice}\n{}\n{hints}",
-                        super::truncate_columns(evidence_line.unwrap_or(""), area.width)
-                    )
-                } else if footer_height >= 3 {
-                    format!("{detail}\n{notice}\n{hints}")
-                } else if !notice.is_empty() {
-                    notice.to_owned()
-                } else {
-                    hints.to_owned()
-                };
                 frame.render_widget(
-                    Paragraph::new(footer_text).style(Style::default().fg(theme::MUTED)),
-                    footer,
+                    Paragraph::new(footer_lines),
+                    Rect::new(area.x, body.bottom(), area.width, footer_height),
                 );
             }
             Page::Thinking {
@@ -1098,7 +1145,7 @@ fn model_detail_localized(
         .and_then(|d| d.models.profiles.get(&row.id))
         .map(|p| p.protocol.as_str().to_owned())
         .unwrap_or_else(|| locale.format(&messages::panel_protocol_unknown()));
-    format!("{} · {} · {protocol}", row.service_label, row.label)
+    format!("{} · {} · {protocol}", row.label, row.service_label)
 }
 
 fn policy_label_localized(policy: &ReasoningPolicy, locale: &LocaleSnapshot) -> String {
@@ -1117,6 +1164,84 @@ fn policy_label_localized(policy: &ReasoningPolicy, locale: &LocaleSnapshot) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sol_footer_separates_budget_modes_and_actions_in_three_locales() {
+        let mut view = view();
+        view.rows.truncate(1);
+        let row = &mut view.rows[0];
+        row.label = "gpt-6.1-sol".into();
+        row.service_label = "OpenAI SDK".into();
+        let id = row.id.clone();
+        let service = row.service_id.clone();
+        row.capacity.context = Some(1_050_000);
+        row.capacity.output = Some(128_000);
+        row.capacity.context_origin = crate::model_budget::CapacityOrigin::Official;
+        row.capacity.output_origin = crate::model_budget::CapacityOrigin::Official;
+        let doc = view.document.as_mut().unwrap();
+        doc.models.services.get_mut(&service).unwrap().backend =
+            crate::app_config::ServiceBackend::OpenaiSdk;
+        let profile = doc.models.profiles.get_mut(&id).unwrap();
+        profile.protocol = "responses".into();
+        profile.context_window_tokens = 1_050_000;
+        profile.max_output_tokens = 8192;
+        profile.compact_threshold_tokens = 833_446;
+        profile.context_mode = crate::app_config::BudgetMode::Auto;
+        profile.compact_threshold_mode = crate::app_config::BudgetMode::Auto;
+        profile.automatic_context_origin = crate::model_budget::CapacityOrigin::Official;
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let mut selector = Selector::new(view.clone());
+            for width in [21, 80] {
+                let lines = selector.model_footer(&locale, width, 6);
+                let text = lines
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(text.contains("F5"));
+                assert!(text.contains("F6"));
+                assert!(text.contains("Esc"));
+                assert!(lines.len() <= 6);
+                assert!(lines.iter().all(|line| line.width() <= usize::from(width)));
+            }
+            for width in [40, 80] {
+                let lines = selector.model_footer(&locale, width, 18);
+                let text = lines
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                assert!(text.contains("1.05M"));
+                assert!(text.contains("833K"));
+                assert!(text.contains("128K"));
+                assert!(text.contains("F5"));
+                assert!(text.contains("F6"));
+                assert!(text.contains("Esc"));
+                assert!(lines.iter().all(|line| line.width() <= usize::from(width)));
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 26)).unwrap();
+                terminal
+                    .draw(|frame| selector.draw_localized(frame, frame.area(), &locale))
+                    .unwrap();
+                if language == "zh-Hans" && width == 80 {
+                    let buffer = terminal.backend().buffer();
+                    let mut rows = Vec::new();
+                    for y in 0..26 {
+                        let mut line = String::new();
+                        let mut x = 0;
+                        while x < width {
+                            let symbol = buffer[(x, y)].symbol();
+                            line.push_str(symbol);
+                            x += symbol.width().max(1) as u16;
+                        }
+                        rows.push(line);
+                    }
+                    std::fs::write("target/model-selector-preview.txt", rows.join("\n")).unwrap();
+                }
+            }
+        }
+    }
+
     #[test]
     fn f6_adopts_automatic_budget_for_the_selected_sdk_only() {
         let mut view = view();
@@ -1469,7 +1594,8 @@ mod tests {
         let text = visible_text(terminal.backend().buffer());
         assert!(text.contains("目录更新时间未知"));
         assert!(text.contains("资料问题 2/2"));
-        assert!(text.contains("预算 上下文"));
+        assert!(text.contains("上下文"));
+        assert!(text.contains("请求输出"));
         selector.key(key(KeyCode::Down));
         selector.key(key(KeyCode::Up));
         assert!(selector.issue_notice().unwrap().contains("1/2"));
@@ -1573,10 +1699,11 @@ mod tests {
             .unwrap();
         let text = visible_text(terminal.backend().buffer());
         assert!(text.contains("chat_completions"));
-        assert!(text.contains("预算 上下文"));
+        assert!(text.contains("上下文"));
+        assert!(text.contains("请求输出"));
         assert!(text.contains("目录更新于2分钟前"));
-        assert!(text.contains("官网核对2026-10-13"));
-        assert!(text.contains("F5刷新资料"));
+        assert!(!text.contains("官网核对2026-10-13"));
+        assert!(text.contains("F5 刷新资料"));
         selector.status = "刷新失败；旧资料保留".into();
         let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 5)).unwrap();
         tiny.draw(|frame| selector.draw(frame, frame.area()))
@@ -1666,9 +1793,11 @@ mod tests {
             }
             text.push('\n');
         }
-        assert!(text.contains("自定义厂商 · 模型名字 · chat_completions"));
-        assert!(text.contains("预算 上下文"));
-        assert!(text.contains("上限 未确认/未确认"));
+        assert!(text.contains("模型名字 · 自定义厂商 · chat_completions"));
+        assert!(text.contains("上下文"));
+        assert!(text.contains("请求输出"));
+        assert!(text.contains("输出上限"));
+        assert!(text.contains("未确认"));
         assert!(!text.contains("F2"));
     }
     #[test]
@@ -1710,23 +1839,30 @@ mod tests {
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
-        let notice = line(terminal.backend().buffer(), 18);
-        assert!(notice.contains("预算 上下文256k/输出4k"));
-        assert!(notice.contains("上限 1024k(目录)/128k(官网参考)"));
+        let all = |terminal: &ratatui::Terminal<ratatui::backend::TestBackend>| {
+            (0..20)
+                .map(|y| line(terminal.backend().buffer(), y))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let rendered = all(&terminal);
+        assert!(rendered.contains("262K · 手动"));
+        assert!(rendered.contains("4K"));
+        assert!(rendered.contains("1.05M · 目录"));
+        assert!(rendered.contains("131K · 官网参考"));
         let mut narrow =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(21, 20)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 20)).unwrap();
         narrow
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
-        assert!(line(narrow.backend().buffer(), 18).ends_with('…'));
+        let rendered = all(&narrow);
+        assert!(rendered.contains("262K · 手动"));
+        assert!(rendered.contains("请求输出"));
         selector.status = "操作失败；原配置保留".into();
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
-        assert_eq!(
-            line(terminal.backend().buffer(), 18),
-            "操作失败；原配置保留"
-        );
+        assert!(all(&terminal).contains("操作失败；原配置保留"));
         selector.status.clear();
         let service = selector.view.rows[0].service_id.clone();
         selector.view.catalogs.get_mut(&service).unwrap().error =
@@ -1734,9 +1870,7 @@ mod tests {
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
-        let notice = line(terminal.backend().buffer(), 18);
-        assert!(notice.contains("目录失败；已有资料保留"));
-        assert!(!notice.contains("预算"));
+        assert!(all(&terminal).contains("目录失败；已有资料保留"));
     }
 
     #[test]
@@ -1755,7 +1889,7 @@ mod tests {
             .unwrap()
             .protocol = "responses".to_owned();
         let detail = model_detail(&view, &view.rows[0]);
-        assert_eq!(detail, "厂商名称中文 · 模型名称很长很长 · responses");
+        assert_eq!(detail, "模型名称很长很长 · 厂商名称中文 · responses");
         for width in [0, 1, 2, 8, 21, 80] {
             let clipped = super::super::truncate_columns(&detail, width);
             assert!(clipped.width() <= usize::from(width));
@@ -1769,18 +1903,13 @@ mod tests {
         terminal
             .draw(|frame| selector.draw(frame, frame.area()))
             .unwrap();
-        let buffer = terminal.backend().buffer();
-        let mut rendered = String::new();
-        let mut x = 0;
-        while x < 21 {
-            let symbol = buffer[(x, 17)].symbol();
-            rendered.push_str(symbol);
-            x += symbol.width().max(1) as u16;
-        }
-        assert_eq!(
-            rendered.trim_end(),
-            super::super::truncate_columns(&detail, 21)
+        let footer = selector.model_footer(&LocaleSnapshot::new("zh-Hans").unwrap(), 21, 15);
+        assert!(
+            footer
+                .iter()
+                .any(|line| line.to_string() == super::super::truncate_columns(&detail, 21))
         );
+        assert!(footer.iter().all(|line| line.width() <= 21));
     }
     #[test]
     fn retired_f4_does_not_close_model_selector() {

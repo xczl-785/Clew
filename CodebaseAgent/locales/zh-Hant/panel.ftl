@@ -41,7 +41,7 @@ panel-tag-current = [目前]
 panel-tag-unconfirmed = [能力未確認]
 panel-model-hint-usage = ↑↓選擇 · Enter繼續 · F5更新 · Ctrl+U用量管理 · Esc返回 · F6採用自動預算
 panel-model-hint-refresh = ↑↓選擇 · Enter繼續 · F5更新資料 · Esc返回 · F6採用自動預算
-panel-model-hint = ↑↓選擇 · Enter繼續 · Esc返回
+panel-model-hint = ↑↓ 選擇   Enter 繼續   Esc 返回
 panel-thinking-hint-long = ↑↓選擇 · Enter使用並回對話 · Esc返回模型
 panel-thinking-hint = ↑↓選擇 · Enter使用 · Esc返回
 panel-model-problem = { $error }
@@ -157,3 +157,21 @@ panel-budget-auto = 自動
 panel-budget-manual = 手動／舊設定保留
 
 panel-source-fallback = 用戶端預設
+
+panel-budget-context = 上下文
+
+panel-budget-output = 請求輸出
+
+panel-budget-compaction = 壓縮點
+
+panel-budget-output-limit = 輸出上限
+
+panel-budget-source = 視窗來源
+
+panel-budget-context-limit = 上下文上限
+
+panel-model-manual = 手動
+
+panel-model-manage = F5 更新資料   F6 採用自動預算
+
+panel-model-manage-usage = F5 更新   F6 自動預算   Ctrl+U 用量管理

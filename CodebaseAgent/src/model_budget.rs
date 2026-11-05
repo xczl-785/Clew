@@ -103,27 +103,36 @@ pub(crate) fn capacity(
 }
 
 impl CapacityFacts {
-    pub fn summary_localized(
+    pub fn detail_rows_localized(
         &self,
         profile: &crate::app_config::ProfileSettings,
         locale: &codebase_agent::i18n::LocaleSnapshot,
-    ) -> String {
+    ) -> Vec<(String, String)> {
         use codebase_agent::i18n::messages;
         fn tokens(value: u64) -> String {
-            if value.is_multiple_of(1024) {
-                format!("{}k", value / 1024)
+            if value >= 1_000_000 {
+                format!("{:.2}M", value as f64 / 1_000_000.0)
+            } else if value >= 1000 {
+                format!("{:.0}K", value as f64 / 1000.0)
             } else {
                 value.to_string()
             }
         }
+        let mode = |mode: crate::app_config::BudgetMode| {
+            locale.format(&if mode == crate::app_config::BudgetMode::Auto {
+                messages::panel_budget_auto()
+            } else {
+                messages::panel_model_manual()
+            })
+        };
         let limit = |value: Option<u64>, origin: CapacityOrigin| {
             value.map_or_else(
                 || locale.format(&messages::panel_limit_unknown()),
                 |value| {
                     format!(
-                        "{}({})",
+                        "{} · {}",
                         tokens(value),
-                        locale.format(&if matches!(origin, CapacityOrigin::Catalog) {
+                        locale.format(&if origin == CapacityOrigin::Catalog {
                             messages::panel_source_catalog()
                         } else {
                             messages::panel_source_official()
@@ -132,33 +141,43 @@ impl CapacityFacts {
                 },
             )
         };
-        let mode = |mode: crate::app_config::BudgetMode| {
-            locale.format(&if mode == crate::app_config::BudgetMode::Auto {
-                messages::panel_budget_auto()
-            } else {
-                messages::panel_budget_manual()
-            })
-        };
         let source = locale.format(&match profile.automatic_context_origin {
             CapacityOrigin::Catalog => messages::panel_source_catalog(),
             CapacityOrigin::Official => messages::panel_source_official(),
             CapacityOrigin::Fallback => messages::panel_source_fallback(),
             CapacityOrigin::Unknown => messages::panel_limit_unknown(),
         });
-        format!(
-            "{} · {}",
-            locale.format(&messages::panel_budget(
-                tokens(profile.context_window_tokens),
-                limit(self.context, self.context_origin),
+        vec![
+            (
+                locale.format(&messages::panel_budget_context()),
+                format!(
+                    "{} · {}",
+                    tokens(profile.context_window_tokens),
+                    mode(profile.context_mode)
+                ),
+            ),
+            (
+                locale.format(&messages::panel_budget_output()),
                 tokens(profile.max_output_tokens),
+            ),
+            (
+                locale.format(&messages::panel_budget_compaction()),
+                format!(
+                    "{} · {}",
+                    tokens(profile.compact_threshold_tokens),
+                    mode(profile.compact_threshold_mode)
+                ),
+            ),
+            (
+                locale.format(&messages::panel_budget_output_limit()),
                 limit(self.output, self.output_origin),
-            )),
-            locale.format(&messages::panel_budget_modes(
-                mode(profile.context_mode),
-                mode(profile.compact_threshold_mode),
-                source
-            ))
-        )
+            ),
+            (locale.format(&messages::panel_budget_source()), source),
+            (
+                locale.format(&messages::panel_budget_context_limit()),
+                limit(self.context, self.context_origin),
+            ),
+        ]
     }
 }
 

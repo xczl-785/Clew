@@ -783,5 +783,50 @@
     "args": {},
     "context": "Automatic context budget mode and accepted source",
     "max_columns": null
+  },
+  "panel-budget-context": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-budget-output": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-budget-compaction": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-budget-output-limit": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-budget-source": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-budget-context-limit": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-model-manual": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-model-manage": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
+  },
+  "panel-model-manage-usage": {
+    "args": {},
+    "context": "Model selector budget details and actions",
+    "max_columns": null
   }
 }

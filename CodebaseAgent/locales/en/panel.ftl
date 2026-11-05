@@ -41,7 +41,7 @@ panel-tag-current = [Current]
 panel-tag-unconfirmed = [Unconfirmed]
 panel-model-hint-usage = ↑↓: select · Enter: next · F5: refresh · Ctrl+U: usage · Esc: back · F6: automatic budget
 panel-model-hint-refresh = ↑↓: select · Enter: next · F5: refresh data · Esc: back · F6: automatic budget
-panel-model-hint = ↑↓: select · Enter: next · Esc: back
+panel-model-hint = ↑↓ select   Enter next   Esc back
 panel-thinking-hint-long = ↑↓: select · Enter: use and return · Esc: models
 panel-thinking-hint = ↑↓: select · Enter: use · Esc: back
 panel-model-problem = { $error }
@@ -164,3 +164,21 @@ panel-budget-auto = automatic
 panel-budget-manual = manual / legacy
 
 panel-source-fallback = client fallback
+
+panel-budget-context = Context
+
+panel-budget-output = Request output
+
+panel-budget-compaction = Compact at
+
+panel-budget-output-limit = Output limit
+
+panel-budget-source = Window source
+
+panel-budget-context-limit = Context limit
+
+panel-model-manual = manual
+
+panel-model-manage = F5 refresh data   F6 automatic budget
+
+panel-model-manage-usage = F5 refresh   F6 automatic budget   Ctrl+U usage

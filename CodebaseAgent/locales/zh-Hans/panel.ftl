@@ -41,7 +41,7 @@ panel-tag-current = [当前]
 panel-tag-unconfirmed = [能力未确认]
 panel-model-hint-usage = ↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回 · F6采用自动预算
 panel-model-hint-refresh = ↑↓选择 · Enter继续 · F5刷新资料 · Esc返回 · F6采用自动预算
-panel-model-hint = ↑↓选择 · Enter继续 · Esc返回
+panel-model-hint = ↑↓ 选择   Enter 继续   Esc 返回
 panel-thinking-hint-long = ↑↓选择 · Enter使用并回对话 · Esc返回模型
 panel-thinking-hint = ↑↓选择 · Enter使用 · Esc返回
 panel-model-problem = { $error }
@@ -157,3 +157,21 @@ panel-budget-auto = 自动
 panel-budget-manual = 手动／旧配置保留
 
 panel-source-fallback = 客户端兜底
+
+panel-budget-context = 上下文
+
+panel-budget-output = 请求输出
+
+panel-budget-compaction = 压缩点
+
+panel-budget-output-limit = 输出上限
+
+panel-budget-source = 窗口来源
+
+panel-budget-context-limit = 上下文上限
+
+panel-model-manual = 手动
+
+panel-model-manage = F5 刷新资料   F6 采用自动预算
+
+panel-model-manage-usage = F5 刷新   F6 自动预算   Ctrl+U 额度管理
