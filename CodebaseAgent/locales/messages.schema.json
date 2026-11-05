@@ -1144,5 +1144,15 @@
     "args": {},
     "context": "Skill composer completion and management",
     "max_columns": null
+  },
+  "ui-usage-history-incomplete": {
+    "args": {},
+    "context": "Usage coverage for a thread with unrecorded historical requests",
+    "max_columns": null
+  },
+  "ui-usage-no-recorded-sample": {
+    "args": {},
+    "context": "No recorded usage in a thread with incomplete history",
+    "max_columns": null
   }
 }

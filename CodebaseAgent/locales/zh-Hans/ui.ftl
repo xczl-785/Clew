@@ -4,11 +4,11 @@ ui-command-models = 选择模型配置，保留当前会话
 ui-command-configure = 配置接入 · 发现模型 · 测试与启动默认
 ui-command-settings = 打开应用设置
 ui-command-language = 选择界面语言
-ui-command-usage = 查看本次会话的 token 用量
+ui-command-usage = 查看本对话累计的 token 用量
 ui-usage-no-sample = 尚无模型请求
 ui-usage-unreported = 未报告
 ui-usage-anomaly = 数据异常
-ui-usage-session = 本次会话（主线程） · { $requests } 次请求 · 输入 { $input } · 缓存命中 { $ratio }（按计费输入）{ $cache_write ->
+ui-usage-session = 本对话累计（主线程） · { $requests } 次请求 · 输入 { $input } · 缓存命中 { $ratio }（按计费输入）{ $cache_write ->
     [none] { "" }
    *[other] { " · 缓存写入 " }{ $cache_write }
 } · 输出 { $output }
@@ -31,3 +31,7 @@ ui-restored-header = 已将 { $count } 条模型可见历史恢复到新会话�
 ui-current-session = 当前会话：{ $session }
 ui-restored-failure = 回合失败：{ $kind }。
 ui-session-boundary = ── 会话 { $session } ──
+
+ui-usage-history-incomplete = 历史统计不完整；仅累计已记录的请求
+
+ui-usage-no-recorded-sample = 尚无已记录的模型用量

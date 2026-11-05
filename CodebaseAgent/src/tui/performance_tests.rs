@@ -86,6 +86,7 @@ fn large_history_tui_benchmark() {
         }
         let mut metadata = super::tests::metadata();
         metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
             history_entries: turns * 2,
             conversation,
             context: None,

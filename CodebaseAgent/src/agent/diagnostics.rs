@@ -38,6 +38,7 @@ pub(super) fn trace(record: &TraceRecord) {
         ModelReturnedToolCalls { count } => info!("model_returned_tools", count = *count),
         ModelReturnedFinalAnswer => info!("model_returned_final"),
         ModelUsageMeasured {
+            model: _,
             input_tokens,
             cached_input_tokens,
             cache_write_input_tokens,

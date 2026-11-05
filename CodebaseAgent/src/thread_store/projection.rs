@@ -371,6 +371,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 })
             }
             ThreadEvent::ThreadCreated { .. }
+            | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillsDiscoveryDirectory { .. } => {}
         }
@@ -532,6 +533,7 @@ fn replay_turn(
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::AssistantMessage { .. } if !include_assistant => {}
+            ThreadEvent::ModelUsageRecorded { .. } => {}
             ThreadEvent::AssistantMessage {
                 content,
                 assistant_state,

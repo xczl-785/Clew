@@ -5,6 +5,8 @@ mod projection;
 mod skills_tests;
 #[cfg(test)]
 mod subagent_tests;
+#[cfg(test)]
+mod usage_tests;
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -16,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::history::{FunctionCall, HistoryError, InMemoryHistory};
 use crate::repository::{RepositoryBinding, RepositoryError};
 use crate::subagent_context::SubagentOrigin;
+use crate::usage::{UsageSample, UsageSnapshot};
 
 use projection::{
     ensure_active_scope, ensure_recovery_scope, ensure_valid_checkpoint, project_display_history,
@@ -80,6 +83,8 @@ pub struct JsonlThreadStore {
     next_sequence: u64,
     next_call_id: u64,
     responses_state_seen: bool,
+    usage_snapshot: UsageSnapshot,
+    usage_samples: HashSet<(String, u64, u64)>,
     #[cfg(test)]
     successful_appends_before_failure: Option<usize>,
     #[cfg(test)]
@@ -241,6 +246,8 @@ struct ThreadRecord {
 pub(crate) enum ThreadEvent {
     ThreadCreated {
         repository_root: PathBuf,
+        #[serde(default)]
+        usage_tracking: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent_origin: Option<SubagentOrigin>,
     },
@@ -268,6 +275,9 @@ pub(crate) enum ThreadEvent {
         skill_usage: crate::skills::SkillUsageManifest,
     },
     TurnStarted,
+    ModelUsageRecorded {
+        sample: UsageSample,
+    },
     UserMessage {
         content: String,
     },
@@ -443,6 +453,8 @@ impl JsonlThreadStore {
             next_sequence: 1,
             responses_state_seen: false,
             next_call_id: 1,
+            usage_snapshot: UsageSnapshot::default(),
+            usage_samples: HashSet::new(),
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -454,6 +466,7 @@ impl JsonlThreadStore {
             None,
             ThreadEvent::ThreadCreated {
                 repository_root: repository.root().to_path_buf(),
+                usage_tracking: true,
                 subagent_origin,
             },
         )?;
@@ -530,6 +543,7 @@ impl JsonlThreadStore {
         let (restored_history, next_call_id) =
             restore_history(&virtual_records[1..], subagent_origin.as_ref())?;
         let display_history = project_display_history(&virtual_records[1..]);
+        let (usage_snapshot, usage_samples) = restore_usage(&records)?;
         let responses_state_seen = virtual_records
             .iter()
             .fold(false, |seen, record| match &record.event {
@@ -576,6 +590,8 @@ impl JsonlThreadStore {
             next_sequence: records.len() as u64 + 1,
             responses_state_seen,
             next_call_id,
+            usage_snapshot,
+            usage_samples,
             #[cfg(test)]
             successful_appends_before_failure: None,
             #[cfg(test)]
@@ -637,6 +653,7 @@ impl JsonlThreadStore {
             extend_with_repair_records(&mut virtual_records, &thread_id, repair);
         }
         let (history, _) = restore_history(&virtual_records[1..], header_origin(&virtual_records))?;
+        restore_usage(&virtual_records)?;
         Ok(ThreadInspection {
             path,
             thread_id,
@@ -650,6 +667,11 @@ impl JsonlThreadStore {
 
     pub fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    /// Metering facts across the complete Thread, independent of compacted model History.
+    pub fn usage_snapshot(&self) -> &UsageSnapshot {
+        &self.usage_snapshot
     }
 
     pub fn subagent_origin(&self) -> Option<&SubagentOrigin> {
@@ -923,6 +945,7 @@ impl JsonlThreadStore {
             ThreadEvent::SkillFunctionCallOutput { .. } => "skill_tool_output",
             ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
             ThreadEvent::TurnStarted => "turn_started",
+            ThreadEvent::ModelUsageRecorded { .. } => "model_usage_recorded",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
             ThreadEvent::CollaborationMessage { .. } => "collaboration_message",
@@ -980,6 +1003,15 @@ impl JsonlThreadStore {
         step_id: Option<u64>,
         event: ThreadEvent,
     ) -> Result<(), ThreadStoreError> {
+        let usage_key = if let ThreadEvent::ModelUsageRecorded { sample } = &event {
+            let key = usage_identity(session_id.as_deref(), turn_id, step_id, sample)?;
+            if self.usage_samples.contains(&key) {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            Some(key)
+        } else {
+            None
+        };
         if matches!(&event, ThreadEvent::CollaborationMessage { message } if !message.is_valid()) {
             return Err(ThreadStoreError::InvalidRecord);
         }
@@ -1076,6 +1108,11 @@ impl JsonlThreadStore {
         }
         self.writer = Some(writer);
         self.next_sequence += 1;
+        if let ThreadEvent::ModelUsageRecorded { sample } = &record.event {
+            self.usage_snapshot.record(sample.clone());
+            self.usage_samples
+                .insert(usage_key.expect("usage record has a validated identity"));
+        }
         if matches!(
             &record.event,
             ThreadEvent::CompactionCheckpoint {
@@ -1097,6 +1134,60 @@ impl JsonlThreadStore {
         }
         Ok(())
     }
+}
+
+fn usage_identity(
+    session_id: Option<&str>,
+    turn_id: Option<u64>,
+    step_id: Option<u64>,
+    sample: &UsageSample,
+) -> Result<(String, u64, u64), ThreadStoreError> {
+    let session = session_id
+        .filter(|id| !id.trim().is_empty())
+        .ok_or(ThreadStoreError::InvalidRecord)?;
+    let turn = turn_id
+        .filter(|id| *id > 0)
+        .ok_or(ThreadStoreError::InvalidRecord)?;
+    let step = step_id
+        .filter(|id| *id > 0)
+        .ok_or(ThreadStoreError::InvalidRecord)?;
+    if sample
+        .model
+        .as_ref()
+        .is_some_and(|model| model.service.trim().is_empty() || model.model.trim().is_empty())
+    {
+        return Err(ThreadStoreError::InvalidRecord);
+    }
+    Ok((session.to_owned(), turn, step))
+}
+
+fn restore_usage(
+    records: &[ThreadRecord],
+) -> Result<(UsageSnapshot, HashSet<(String, u64, u64)>), ThreadStoreError> {
+    let mut snapshot = UsageSnapshot::default();
+    snapshot.history_incomplete = !matches!(
+        records.first().map(|r| &r.event),
+        Some(ThreadEvent::ThreadCreated {
+            usage_tracking: true,
+            ..
+        })
+    );
+    let mut samples = HashSet::new();
+    for record in records {
+        if let ThreadEvent::ModelUsageRecorded { sample } = &record.event {
+            let key = usage_identity(
+                record.session_id.as_deref(),
+                record.turn_id,
+                record.step_id,
+                sample,
+            )?;
+            if !samples.insert(key) {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            snapshot.record(sample.clone());
+        }
+    }
+    Ok((snapshot, samples))
 }
 
 fn header_origin(records: &[ThreadRecord]) -> Option<&SubagentOrigin> {
@@ -1121,6 +1212,7 @@ fn validate_thread_header(
     let ThreadEvent::ThreadCreated {
         repository_root,
         subagent_origin,
+        ..
     } = &first.event
     else {
         return Err(ThreadStoreError::MissingThreadCreated);
@@ -1389,6 +1481,7 @@ fn unresolved_call_ids(
                 }
             }
             ThreadEvent::UserMessage { .. }
+            | ThreadEvent::ModelUsageRecorded { .. }
             | ThreadEvent::SkillContexts { .. }
             | ThreadEvent::SkillUserMessageSubmitted { .. }
             | ThreadEvent::UserMessageSubmitted { .. }

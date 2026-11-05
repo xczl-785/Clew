@@ -4,11 +4,11 @@ ui-command-models = 選擇模型設定，保留目前對話
 ui-command-configure = 設定連線、探索與測試模型
 ui-command-settings = 開啟應用程式設定
 ui-command-language = 選擇介面語言
-ui-command-usage = 檢視本次工作階段的 token 用量
+ui-command-usage = 檢視本對話累計的 token 用量
 ui-usage-no-sample = 尚無模型請求
 ui-usage-unreported = 未回報
 ui-usage-anomaly = 資料異常
-ui-usage-session = 本次工作階段（主執行緒） · { $requests } 次請求 · 輸入 { $input } · 快取命中 { $ratio }（依計費輸入）{ $cache_write ->
+ui-usage-session = 本對話累計（主執行緒） · { $requests } 次請求 · 輸入 { $input } · 快取命中 { $ratio }（依計費輸入）{ $cache_write ->
     [none] { "" }
    *[other] { " · 快取寫入 " }{ $cache_write }
 } · 輸出 { $output }
@@ -31,3 +31,7 @@ ui-restored-header = 已將 { $count } 筆模型可見歷史復原至新工作�
 ui-current-session = 目前工作階段：{ $session }
 ui-restored-failure = 回合失敗：{ $kind }。
 ui-session-boundary = ── 工作階段 { $session } ──
+
+ui-usage-history-incomplete = 歷史統計不完整；僅累計已記錄的請求
+
+ui-usage-no-recorded-sample = 尚無已記錄的模型用量

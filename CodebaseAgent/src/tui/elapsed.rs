@@ -71,6 +71,7 @@ mod tests {
         for elapsed_ms in [None, Some(0), Some(133_000)] {
             let mut metadata = super::super::tests::metadata();
             metadata.restored_session = Some(RestoredSessionView {
+                usage: Default::default(),
                 history_entries: 4,
                 context: None,
                 conversation: vec![

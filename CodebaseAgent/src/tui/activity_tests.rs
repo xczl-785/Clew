@@ -357,6 +357,7 @@ fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_inter
             content: "检查 **入口**".into(),
         };
         metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
             history_entries: 3,
             context: None,
             conversation: vec![
@@ -695,6 +696,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
         }
     }
     metadata.restored_session = Some(codebase_agent::RestoredSessionView {
+        usage: Default::default(),
         history_entries: 1,
         conversation: entries,
         context: None,

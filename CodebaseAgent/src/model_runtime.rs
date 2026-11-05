@@ -2006,6 +2006,10 @@ impl SessionFactory {
             .clone()
             .unwrap_or_else(|| identity.thread_id().as_str().to_owned());
         let agent = Agent::with_tool_executor(model, tools, limits, identity)
+            .with_usage_model_identity(codebase_agent::usage::UsageModelIdentity {
+                service: snapshot.model.service_id.clone(),
+                model: snapshot.model.model.clone(),
+            })
             .with_cache_root_thread_id(cache_root_thread_id)
             .with_tool_execution_runtime(self.tool_runtime.clone())
             .with_auto_compactor(compactor, crate::AUTO_COMPACT_THRESHOLD_BYTES)

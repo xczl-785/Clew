@@ -179,14 +179,29 @@ where
             }
         };
         if let Some(usage) = usage {
+            let sample = crate::usage::UsageSample {
+                model: self.usage_model_identity.clone(),
+                input_tokens: usage.input_tokens(),
+                cached_input_tokens: usage.cached_input_tokens(),
+                cache_write_input_tokens: usage.cache_write_input_tokens(),
+                output_tokens: usage.output_tokens(),
+            };
+            self.persist_event(
+                turn_id,
+                Some(step_id),
+                ThreadEvent::ModelUsageRecorded {
+                    sample: sample.clone(),
+                },
+            )?;
             self.record_trace(
                 turn_id,
                 Some(step_id),
                 TraceEvent::ModelUsageMeasured {
-                    input_tokens: usage.input_tokens(),
-                    cached_input_tokens: usage.cached_input_tokens(),
-                    cache_write_input_tokens: usage.cache_write_input_tokens(),
-                    output_tokens: usage.output_tokens(),
+                    model: sample.model,
+                    input_tokens: sample.input_tokens,
+                    cached_input_tokens: sample.cached_input_tokens,
+                    cache_write_input_tokens: sample.cache_write_input_tokens,
+                    output_tokens: sample.output_tokens,
                 },
             );
         }

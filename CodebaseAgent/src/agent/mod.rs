@@ -110,6 +110,7 @@ pub enum RestoredConversationEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredSessionView {
+    pub usage: crate::usage::UsageSnapshot,
     pub history_entries: usize,
     pub conversation: Vec<RestoredConversationEntry>,
     pub context: Option<RestoredContextState>,
@@ -475,9 +476,10 @@ pub enum TraceEvent {
         count: usize,
     },
     ModelReturnedFinalAnswer,
-    /// Low-frequency acceptance observation. Display-only, in-memory, and never
-    /// part of model-visible History.
+    /// Low-frequency observation of accepted usage; durable metadata is recorded first.
+    /// Never part of model-visible History.
     ModelUsageMeasured {
+        model: Option<crate::usage::UsageModelIdentity>,
         input_tokens: u64,
         cached_input_tokens: Option<u64>,
         cache_write_input_tokens: Option<u64>,
@@ -754,6 +756,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     next_call_id: u64,
     identity: SessionIdentity,
     cache_root_thread_id: Option<String>,
+    usage_model_identity: Option<crate::usage::UsageModelIdentity>,
     next_turn_id: u64,
     next_event_sequence: u64,
     trace_records: Vec<TraceRecord>,
@@ -788,6 +791,7 @@ where
             next_call_id: 1,
             identity,
             cache_root_thread_id: None,
+            usage_model_identity: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -824,6 +828,7 @@ where
             next_call_id: 1,
             identity,
             cache_root_thread_id: None,
+            usage_model_identity: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -856,6 +861,7 @@ where
             next_call_id: self.next_call_id,
             identity: self.identity,
             cache_root_thread_id: self.cache_root_thread_id,
+            usage_model_identity: self.usage_model_identity,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -918,6 +924,7 @@ where
             next_call_id: self.next_call_id,
             identity: self.identity,
             cache_root_thread_id: self.cache_root_thread_id,
+            usage_model_identity: self.usage_model_identity,
             next_turn_id: self.next_turn_id,
             next_event_sequence: self.next_event_sequence,
             trace_records: self.trace_records,
@@ -934,6 +941,16 @@ where
     /// Applies to Step sampling and compaction, with a fresh deadline for each request operation.
     pub fn with_model_request_timing(mut self, timing: ModelRequestTiming) -> Self {
         self.model_request_timing = Some(timing);
+        self
+    }
+
+    /// Freeze the actual configured model identity for request accounting.
+    pub fn with_usage_model_identity(mut self, identity: crate::usage::UsageModelIdentity) -> Self {
+        assert_eq!(
+            self.next_turn_id, 1,
+            "bind usage identity before starting any Turn"
+        );
+        self.usage_model_identity = Some(identity);
         self
     }
 
@@ -1105,6 +1122,11 @@ where
                 })
         });
         RestoredSessionView {
+            usage: self
+                .thread_store
+                .as_ref()
+                .map(|store| store.usage_snapshot().clone())
+                .unwrap_or_default(),
             history_entries: self.history.entries().len(),
             conversation,
             context,
@@ -2607,6 +2629,7 @@ mod tests {
             .iter()
             .filter_map(|record| match record.event() {
                 TraceEvent::ModelUsageMeasured {
+                    model: _,
                     input_tokens,
                     cached_input_tokens,
                     cache_write_input_tokens,
@@ -2620,6 +2643,146 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn accepted_usage_is_durable_before_observation_and_survives_reopen() {
+        let store = failing_thread_store(usize::MAX);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("answer"),
+                Some(TokenUsage::with_cached(100, Some(40), 5)),
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-persistent").unwrap(),
+        )
+        .with_usage_model_identity(crate::usage::UsageModelIdentity {
+            service: "api".into(),
+            model: "first-model".into(),
+        })
+        .with_thread_store(store)
+        .unwrap();
+        agent.run_turn("question").await.unwrap();
+        assert_eq!(usage_events(&agent).len(), 1);
+        drop(agent);
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let usage: Vec<_> = contents
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["event"] == "model_usage_recorded")
+            .collect();
+        assert_eq!(
+            usage.len(),
+            1,
+            "accepted usage must be recorded in the Thread log"
+        );
+        let store = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(store.restored_history().entries().len(), 2);
+        let first = store.usage_snapshot().clone();
+        assert_eq!(first.requests, 1);
+        assert_eq!(first.cached_total(), Some(40));
+        assert_eq!(
+            first.last.as_ref().unwrap().model.as_ref().unwrap().model,
+            "first-model"
+        );
+        drop(store);
+        let store = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(store.usage_snapshot(), &first);
+        let mut resumed = Agent::new(
+            UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("second answer"),
+                Some(TokenUsage::with_cached(200, Some(100), 8)),
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-resumed").unwrap(),
+        )
+        .with_usage_model_identity(crate::usage::UsageModelIdentity {
+            service: "siwc".into(),
+            model: "second-model".into(),
+        })
+        .with_thread_store(store)
+        .unwrap();
+        assert_eq!(resumed.restored_session_view().usage, first);
+        resumed.run_turn("next question").await.unwrap();
+        assert_eq!(
+            usage_events(&resumed).len(),
+            1,
+            "old observations are not replayed"
+        );
+        drop(resumed);
+        let store = JsonlThreadStore::open(&path).unwrap();
+        assert_eq!(store.usage_snapshot().requests, 2);
+        assert_eq!(store.usage_snapshot().input_tokens, 300);
+        assert_eq!(store.usage_snapshot().cached_total(), Some(140));
+        assert_eq!(
+            store
+                .usage_snapshot()
+                .last
+                .as_ref()
+                .unwrap()
+                .model
+                .as_ref()
+                .unwrap()
+                .model,
+            "second-model"
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_commit_failure_emits_no_observation_and_stops_session() {
+        let store = failing_thread_store(2);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("answer"),
+                Some(TokenUsage::with_cached(100, Some(40), 5)),
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "usage-write-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(agent.is_unavailable());
+        assert!(usage_events(&agent).is_empty());
+        drop(agent);
+        assert_eq!(
+            JsonlThreadStore::open(path)
+                .unwrap()
+                .usage_snapshot()
+                .requests,
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn accepted_usage_remains_when_later_answer_commit_fails() {
+        let store = failing_thread_store(3);
+        let path = store.path().to_owned();
+        let mut agent = Agent::new(
+            UsageModel(VecDeque::from([Ok(ModelSample::new(
+                ModelResponse::final_text("answer"),
+                Some(TokenUsage::with_cached(100, Some(40), 5)),
+            ))])),
+            AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("test-thread", "answer-write-failure").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        assert!(matches!(
+            agent.run_turn("question").await,
+            Err(TurnError::ThreadStore(_))
+        ));
+        assert!(agent.is_unavailable());
+        assert_eq!(usage_events(&agent).len(), 1);
+        drop(agent);
+        let store = JsonlThreadStore::open(path).unwrap();
+        assert_eq!(store.usage_snapshot().requests, 1);
+        assert_eq!(store.restored_history().entries().len(), 1);
     }
 
     #[tokio::test]
@@ -2909,6 +3072,7 @@ mod tests {
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             cache_root_thread_id: None,
+            usage_model_identity: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),
@@ -2973,6 +3137,7 @@ mod tests {
             next_call_id: 1,
             identity: SessionIdentity::new("test-thread", "test-session").unwrap(),
             cache_root_thread_id: None,
+            usage_model_identity: None,
             next_turn_id: 1,
             next_event_sequence: 1,
             trace_records: Vec::new(),

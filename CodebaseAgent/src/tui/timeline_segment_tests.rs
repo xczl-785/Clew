@@ -275,6 +275,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
     };
     let mut metadata = super::tests::metadata();
     metadata.restored_session = Some(RestoredSessionView {
+        usage: Default::default(),
         history_entries: 5,
         context: None,
         conversation: vec![

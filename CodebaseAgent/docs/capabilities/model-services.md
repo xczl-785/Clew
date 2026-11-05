@@ -174,7 +174,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 `/usage` 使用统一公式：`uncachedInput = provider input - cacheRead - cacheWrite`（下限 0），`billedInput = uncachedInput + cacheRead + cacheWrite`，缓存命中率 `= cacheRead / billedInput`，显示一位小数并注明分母为计费输入。缺失 cacheWrite 按 0 参与计费输入且不显示缓存写字段；缺失 cacheRead 显示“未报告”，不当作零命中；缓存合计大于供应方输入时显示“数据异常”。会话行只聚合主线程普通已接受样本；压缩事件本身不计入，压缩摘要进入后续上下文；子 Agent 用量独立且不并入；上次请求行是诊断，不代表会话指标。
 
-每个被接受的普通模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次；压缩事件本身不产生观测，压缩摘要进入后续上下文。该观测只用于当前进程的按需用量投影，不持久化、不重放、不进入模型可见 History。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
+每个被接受的普通模型样本产生一次低频率 `ModelUsageMeasured` Trace；响应规范化失败、采样失败或重试中的失败尝试不产生，重试成功只计一次；压缩事件本身不产生观测，压缩摘要进入后续上下文。计量先以独立Thread元数据持久化，再发布当前进程的低频观察；Trace不重放，也不进入模型可见History。恢复同一Thread从完整记录恢复累计与最近实际模型；压缩不清零，旧对话缺计量部分明确标记不完整。与 DeepSeek Harness 的已知差异：后者即使请求随后失败也可能计入已到达的 usage chunk，本工程只计已接受样本。
 
 当前局限：genai 0.6.5 将值为零的用量细节归一化为 `None`，因此 SDK Chat 中显式为零的缓存细节仍无法与未报告区分；该字段缺失时 DeepSeek 顶层 `prompt_cache_hit_tokens` 会被读取，不再一律显示“未报告”。
 

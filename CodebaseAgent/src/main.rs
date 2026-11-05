@@ -459,6 +459,10 @@ async fn run_resumed_tui(
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
+        .with_usage_model_identity(codebase_agent::usage::UsageModelIdentity {
+            service: selected_model.service_id.clone(),
+            model: selected_model.model.clone(),
+        })
         .with_tool_execution_runtime(factory.tool_runtime())
         .with_auto_compactor(compactor, AUTO_COMPACT_THRESHOLD_BYTES)
         .expect("the fixed auto-compaction threshold must be valid")

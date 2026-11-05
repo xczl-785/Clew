@@ -83,3 +83,15 @@ M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永�
 9. 不同 Session 复用本地 CallId 时，持久引用和重建仍通过 Session 作用域正确配对，不发生跨 Session 冲突。
 10. 当前模型投影超过配置容量时，UserMessage 与 `TurnFailed(context_limit)` 留在 Thread 全量日志中，但 Provider 未被调用；显式写入 checkpoint 后，新 Session 的模型投影只包含 checkpoint 摘要和其后事实，checkpoint 之前的事实仍可审计。
 11. 持久 Thread 已绑定时，Call batch 与 Output 必须先成功持久化再进入进程内 History；任一 Thread 写入或同步失败后，当前 Session 不得继续接受新 Turn，必须通过重新打开 Thread 执行恢复。
+
+## 请求用量持久化
+
+每次普通模型采样响应规范化成功且提供用量后，在原Thread JSONL追加一条`ModelUsageRecorded`。记录保存供应方输入、缓存读取、缓存写入、输出tokens及实际服务/模型身份，沿ThreadRecord的Session/Turn/Step标识归属。缺失缓存字段与明确零值分别保存，不从消息正文或诊断日志猜计数。没有绑定ThreadStore的库内存运行仍只发布实时观察。
+
+计量先成功写入、flush并同步，随后才发布`ModelUsageMeasured`。写入失败沿既有持久化失败规则停止当前Session，不发布成功计量；完整写出但同步失败的记录，重新打开后仍按实际通过校验的日志恢复。样本已接受而随后助手消息/工具批次提交失败，不撤销该样本计量。模型失败、规范化失败和重试中的失败尝试不计量；重试成功只计一次，独立压缩请求不计量。
+
+同一Thread内`(session_id, turn_id, step_id)`计量身份唯一，重复或不完整身份在恢复时拒绝；跨Session复用Turn/Step合法。计量不参与模型History重建、消息正文或工具因果，不改变请求、缓存key、前缀及上下文估算。checkpoint只替代模型上下文，不裁剪Thread累计。主线程和子Agent各自保存在自己的Thread中，不自动合并。
+
+ThreadStore从完整事件流通过共享`UsageSnapshot`规则计算累计及最近样本；`RestoredSessionView.usage`传给界面一次性初始化，实时样本继续使用同一规则累计，不将旧记录重放为Trace。无需独立统计sidecar或统计checkpoint缓存。
+
+新建Thread头包含`usage_tracking: true`，没有该标记的已有对话保留历史统计不完整状态，并从新计量记录开始累计；不补造旧计数、不改写旧头或消息。此标记只说明本版本开始持续保存提供了用量的样本，不声称供应方总会报告所有分项。不提供旧二进制读取新计量事件的兼容或回滚适配。

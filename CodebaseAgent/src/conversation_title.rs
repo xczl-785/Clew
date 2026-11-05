@@ -211,6 +211,7 @@ mod tests {
         use codebase_agent::{RestoredConversationEntry as Entry, RestoredSessionView};
         assert!(eligible(None));
         let mut view = RestoredSessionView {
+            usage: Default::default(),
             history_entries: 0,
             conversation: vec![Entry::TurnCancelled, Entry::Interrupted],
             context: None,

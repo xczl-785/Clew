@@ -6,12 +6,24 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Model selector layout installed; user visual check pending` |
-| Active | 用户确认模型选择框分层布局并要求直接替换；预算与来源、目录时间、快捷键独立显示。缓存统计跨重启恢复已只读研究，未授权实施持久化 |
-| Recommended action | 用户重启检查选择器效果；缓存统计恢复方案待后续确认实施。旧Sol仍须F6明确采用并重新应用自动预算 |
-| Open decision | 当前无待确认安装项；实际服务效果待用户复测，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
+| State | `Persistent conversation usage installed; user restart verification pending` |
+| Active | 用户确认的Thread JSONL计量、统计恢复和三语TUI已完成验证及编译替换；旧对话从已记录请求续算，历史缺计量明确提示 |
+| Recommended action | 用户重启CBA，打开同一对话检查/usage，新增请求后再次重启验证累计及最近模型；旧Sol仍须F6明确采用并重新应用自动预算 |
+| Open decision | 按当前授权统一交付，不做旧二进制兼容或回滚适配；此前Deferred主题不随本轮重开 |
 
 ## Active
+
+### 对话用量持久化与重启恢复（2026-11-05）
+
+用户确认用量直接保存在原Thread JSONL，授权完整实现、验证和统一交付，不做旧版二进制兼容或回滚适配。参考deepseek-harness619162c的持久事件/纯统计投影机制，保留CBA只统计已接受普通样本及缓存字段缺失语义，不复制通用插件投影框架。
+
+新增ModelUsageRecorded及新Thread头usage_tracking声明，旧头缺失标为历史不完整，不迁移或补造旧计数。用量持久提交先于实时观察，恢复从完整Thread记录累计/最近实际模型，复用UsageSnapshot；主线程与子Agent隔离、压缩不清零、不进入History，不改变prompt_cache_key和前缀。样本计量已提交而随后助手提交失败仍保留计量；计量提交失败不发布实时观察，停止Session，重开按实际完整记录恢复。
+
+新头及采样持久用例先红后绿，核心usage筛选23项通过；完整库332项、应用622项（17项既有忽略）、恢复/崩溃/显式自动压缩/原生Responses/子Agent恢复58项通过；三语本地化7项、格式、差异及修改文档本地链接检查通过。独立跨层复核未发现实质问题，指出的命令帮助仍称本次会话已同步修正三语。
+
+额外CLI检查为9通过/4失败：诊断日志在沙箱不可写产生stderr，启动workspace保护用例仍期待旧错误文案。用修改前已安装程序与本轮程序对比相同隔离fixture，二者均出现同样日志警告及新保护文案；本轮未扩展修复这些CLI断言。不调用真实模型，不修改用户旧计数。
+
+日常脚本已完成debug应用及MXC helper编译替换，不改PATH；安装程序与构建产物SHA-256一致（3eab2804f062a01d07ee092711ab3527bb6b4e4d22bdc562e8e108479590ef0b）。实际服务与再次重启显示由用户后续测试，不宣称已补回旧记录缺失的用量。
 
 ### 模型选择器布局与缓存统计恢复研究（2026-11-05）
 

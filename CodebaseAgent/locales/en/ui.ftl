@@ -4,11 +4,11 @@ ui-command-models = Select a model ; keep this conversation
 ui-command-configure = Configure access, discover and test models
 ui-command-settings = Open settings
 ui-command-language = Choose the interface language
-ui-command-usage = Show token usage for this session
+ui-command-usage = Show cumulative token usage for this conversation
 ui-usage-no-sample = No model requests yet
 ui-usage-unreported = not reported
 ui-usage-anomaly = invalid data
-ui-usage-session = This session (main thread) · { $requests } requests · input { $input } · cache hit { $ratio } (billed input){ $cache_write ->
+ui-usage-session = Conversation total (main thread) · { $requests } requests · input { $input } · cache hit { $ratio } (billed input){ $cache_write ->
     [none] { "" }
    *[other] { " · cache write " }{ $cache_write }
 } · output { $output }
@@ -31,3 +31,7 @@ ui-restored-header = Recovered { $count } model-visible history entries into a n
 ui-current-session = Current session: { $session }
 ui-restored-failure = Turn failed: { $kind }.
 ui-session-boundary = ── Session { $session } ──
+
+ui-usage-history-incomplete = History usage is incomplete; totals cover recorded requests only
+
+ui-usage-no-recorded-sample = No recorded model usage yet

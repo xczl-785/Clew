@@ -408,6 +408,7 @@ fn merged_steer_start_failure_or_second_cancel_preserves_text_without_restarting
 fn recovered_multi_message_turn_has_one_completed_activity_group() {
     let mut metadata = super::tests::metadata();
     metadata.restored_session = Some(RestoredSessionView {
+        usage: Default::default(),
         history_entries: 4,
         context: None,
         conversation: vec![

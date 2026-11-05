@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use codebase_agent::application_settings::{LanguageSelection, LanguageSource, SharedLanguage};
 use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
+use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
 use codebase_agent::{
     Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
     RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
@@ -1566,75 +1567,6 @@ struct ContextGauge {
     phase: ContextGaugePhase,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct UsageSample {
-    input_tokens: u64,
-    cached_input_tokens: Option<u64>,
-    cache_write_input_tokens: Option<u64>,
-    output_tokens: u64,
-}
-
-impl UsageSample {
-    /// Billed input follows the provider-neutral cache formula: uncached input
-    /// (`provider input - cache read - cache write`, clamped at zero) plus the
-    /// cache read and write portions.
-    fn billed_input_tokens(&self) -> u64 {
-        billed_input_tokens(
-            self.input_tokens,
-            self.cached_input_tokens,
-            self.cache_write_input_tokens,
-        )
-    }
-}
-
-/// In-memory only; a recovered session starts empty. Session cache totals stay
-/// `None` unless every accepted sample reported a cache-read value. A missing
-/// cache-write value contributes zero and does not block the ratio.
-#[derive(Default)]
-struct UsageSnapshot {
-    requests: u64,
-    input_tokens: u64,
-    cached_input_tokens: u64,
-    cached_reported_requests: u64,
-    cache_write_input_tokens: u64,
-    billed_input_tokens: u64,
-    output_tokens: u64,
-    last: Option<UsageSample>,
-}
-
-impl UsageSnapshot {
-    fn record(&mut self, sample: UsageSample) {
-        self.requests = self.requests.saturating_add(1);
-        self.input_tokens = self.input_tokens.saturating_add(sample.input_tokens);
-        self.billed_input_tokens = self
-            .billed_input_tokens
-            .saturating_add(sample.billed_input_tokens());
-        self.output_tokens = self.output_tokens.saturating_add(sample.output_tokens);
-        self.cache_write_input_tokens = self
-            .cache_write_input_tokens
-            .saturating_add(sample.cache_write_input_tokens.unwrap_or(0));
-        if let Some(cached) = sample.cached_input_tokens {
-            self.cached_reported_requests = self.cached_reported_requests.saturating_add(1);
-            self.cached_input_tokens = self.cached_input_tokens.saturating_add(cached);
-        }
-        self.last = Some(sample);
-    }
-
-    fn cached_total(&self) -> Option<u64> {
-        (self.requests > 0 && self.cached_reported_requests == self.requests)
-            .then_some(self.cached_input_tokens)
-    }
-}
-
-fn billed_input_tokens(input: u64, cached: Option<u64>, cache_write: Option<u64>) -> u64 {
-    let cache_read = cached.unwrap_or(0);
-    let cache_write = cache_write.unwrap_or(0);
-    let cached_total = cache_read.saturating_add(cache_write);
-    input
-        .saturating_sub(cached_total)
-        .saturating_add(cached_total)
-}
-
 /// Localized inputs for one usage line. `ratio` is the sentinel `"none"` when
 /// no percentage should be shown. The ratio denominator is billed input.
 fn usage_ratio(input: u64, cached: Option<u64>, cache_write: Option<u64>) -> Text {
@@ -1901,6 +1833,7 @@ impl TuiState {
             state.model_presentation = fresh.model_presentation;
             state.model_profiles = fresh.model_profiles;
             state.context_gauge = fresh.context_gauge;
+            state.usage = fresh.usage;
             state.running = false;
             state.activity = RunActivity::default();
             state.active_answer = None;
@@ -1937,6 +1870,7 @@ impl TuiState {
                     } else {
                         state.session_id = fresh.session_id;
                         state.context_gauge = fresh.context_gauge;
+                        state.usage = fresh.usage;
                     }
                 }
                 SavedSessionList::Blank(popup) => state.sessions = Some(*popup),
@@ -2243,7 +2177,11 @@ impl TuiState {
             slash_selection: 0,
             slash_completion_hidden: false,
             context_gauge,
-            usage: UsageSnapshot::default(),
+            usage: metadata
+                .restored_session
+                .as_ref()
+                .map(|restored| restored.usage.clone())
+                .unwrap_or_default(),
             scroll_drag: None,
             body_area: Rect::default(),
             conversation_unread: 0,
@@ -3461,13 +3399,25 @@ impl TuiState {
     }
 
     fn usage_notice(&self) -> Text {
-        let Some(last) = self.usage.last else {
-            return messages::ui_usage_no_sample().into();
+        let Some(last) = self.usage.last.as_ref() else {
+            return if self.usage.history_incomplete {
+                Text::Lines(vec![
+                    messages::ui_usage_no_recorded_sample().into(),
+                    messages::ui_usage_history_incomplete().into(),
+                ])
+            } else {
+                messages::ui_usage_no_sample().into()
+            };
         };
-        let model = self
-            .model_presentation
+        let model = last
+            .model
             .as_ref()
-            .map_or_else(|| "-".to_owned(), |presentation| presentation.name.clone());
+            .map(|model| model.model.clone())
+            .unwrap_or_else(|| {
+                self.model_presentation
+                    .as_ref()
+                    .map_or_else(|| "-".to_owned(), |presentation| presentation.name.clone())
+            });
         let session_ratio = usage_ratio(
             self.usage.input_tokens,
             self.usage.cached_total(),
@@ -3478,7 +3428,7 @@ impl TuiState {
             last.cached_input_tokens,
             last.cache_write_input_tokens,
         );
-        Text::Lines(vec![
+        let mut lines = vec![
             messages::ui_usage_session(
                 usage_cache_write(Some(self.usage.cache_write_input_tokens)),
                 self.usage.billed_input_tokens,
@@ -3495,17 +3445,23 @@ impl TuiState {
                 last_ratio,
             )
             .into(),
-        ])
+        ];
+        if self.usage.history_incomplete {
+            lines.push(messages::ui_usage_history_incomplete().into());
+        }
+        Text::Lines(lines)
     }
 
     fn observe_context(&mut self, event: &TraceEvent) {
         match event {
             TraceEvent::ModelUsageMeasured {
+                model,
                 input_tokens,
                 cached_input_tokens,
                 cache_write_input_tokens,
                 output_tokens,
             } => self.usage.record(UsageSample {
+                model: model.clone(),
                 input_tokens: *input_tokens,
                 cached_input_tokens: *cached_input_tokens,
                 cache_write_input_tokens: *cache_write_input_tokens,
@@ -5258,6 +5214,7 @@ mod tests {
     fn only_answer_bodies_use_markdown_including_restored_answers() {
         let mut metadata = metadata();
         metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
             history_entries: 2,
             context: None,
             conversation: vec![
@@ -6527,6 +6484,7 @@ mod tests {
             initial_question: None,
         };
         metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
             history_entries: 4,
             conversation: vec![
                 RestoredConversationEntry::UserMessage("question".to_owned()),
@@ -6566,6 +6524,7 @@ mod tests {
             })
         };
         metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
             history_entries: 5,
             conversation: vec![
                 RestoredConversationEntry::SessionBoundary("old-one".to_owned()),
@@ -6973,6 +6932,7 @@ mod tests {
         for &(input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens) in samples
         {
             state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+                model: None,
                 input_tokens,
                 cached_input_tokens,
                 cache_write_input_tokens,
@@ -6985,6 +6945,118 @@ mod tests {
             UiAction::Continue
         ));
         state.public_feedback()
+    }
+
+    #[test]
+    fn restored_usage_keeps_last_model_and_extends_totals_once() {
+        use codebase_agent::usage::{UsageModelIdentity, UsageSample, UsageSnapshot};
+        let mut saved = UsageSnapshot::default();
+        saved.record(UsageSample {
+            model: Some(UsageModelIdentity {
+                service: "first-service".into(),
+                model: "previous-model".into(),
+            }),
+            input_tokens: 100,
+            cached_input_tokens: Some(40),
+            cache_write_input_tokens: None,
+            output_tokens: 10,
+        });
+        for _ in 0..2 {
+            let mut metadata = metadata();
+            metadata.restored_session = Some(RestoredSessionView {
+                history_entries: 0,
+                conversation: Vec::new(),
+                context: None,
+                usage: saved.clone(),
+            });
+            let state = TuiState::new(metadata);
+            assert_eq!(state.usage, saved);
+            let notice = state.locale.text(&state.usage_notice());
+            assert!(notice.contains("previous-model"));
+            assert!(!notice.contains("test-model"));
+        }
+        let mut metadata = metadata();
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 0,
+            conversation: Vec::new(),
+            context: None,
+            usage: saved,
+        });
+        let mut state = TuiState::new(metadata);
+        state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+            model: Some(UsageModelIdentity {
+                service: "second-service".into(),
+                model: "new-model".into(),
+            }),
+            input_tokens: 200,
+            cached_input_tokens: Some(100),
+            cache_write_input_tokens: Some(10),
+            output_tokens: 20,
+        });
+        assert_eq!(state.usage.requests, 2);
+        assert_eq!(state.usage.input_tokens, 300);
+        assert_eq!(state.usage.output_tokens, 30);
+        let notice = state.locale.text(&state.usage_notice());
+        assert!(notice.contains("new-model"));
+        assert!(notice.contains("46.7%"));
+    }
+
+    #[test]
+    fn model_switch_uses_restored_usage_instead_of_the_previous_view() {
+        use codebase_agent::usage::{UsageSample, UsageSnapshot};
+        let sample = |input_tokens| UsageSample {
+            model: None,
+            input_tokens,
+            cached_input_tokens: Some(0),
+            cache_write_input_tokens: None,
+            output_tokens: 1,
+        };
+        let mut old = state();
+        old.usage.record(sample(999));
+        let mut saved = UsageSnapshot::default();
+        saved.record(sample(100));
+        let mut metadata = metadata();
+        metadata.restored_session = Some(RestoredSessionView {
+            history_entries: 0,
+            conversation: Vec::new(),
+            context: None,
+            usage: saved.clone(),
+        });
+        let mut preferences = super::TuiPreferences {
+            model_switch_view: Some(Box::new(old)),
+            ..Default::default()
+        };
+        let state = TuiState::with_preferences(metadata, &mut preferences);
+        assert_eq!(state.usage, saved);
+    }
+
+    #[test]
+    fn restored_incomplete_usage_is_localized_even_without_samples() {
+        for (language, marker) in [
+            ("en", "History usage is incomplete"),
+            ("zh-Hans", "历史统计不完整"),
+            ("zh-Hant", "歷史統計不完整"),
+        ] {
+            let mut state = state();
+            state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+            state.usage.history_incomplete = true;
+            assert!(state.locale.text(&state.usage_notice()).contains(marker));
+            state.observe_context(&codebase_agent::TraceEvent::ModelUsageMeasured {
+                model: None,
+                input_tokens: 100,
+                cached_input_tokens: None,
+                cache_write_input_tokens: Some(0),
+                output_tokens: 10,
+            });
+            let notice = state.locale.text(&state.usage_notice());
+            assert!(notice.contains(marker));
+            assert!(!notice.contains('%'));
+        }
+    }
+
+    #[test]
+    fn usage_notice_labels_conversation_totals() {
+        assert!(usage_text("zh-Hans", &[(100, Some(40), None, 10)]).contains("本对话累计"));
     }
 
     #[test]
