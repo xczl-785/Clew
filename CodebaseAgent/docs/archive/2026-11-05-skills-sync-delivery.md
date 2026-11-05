@@ -63,3 +63,11 @@
 实现提交`65f0d4d`已推送origin/master。`scripts/dev-install.ps1 -NoPathUpdate`退出0，应用与MXC helper分别构建，已替换Windows debug日常安装，PATH未改。构建和`C:\Users\Admin\.cargo\bin\codebase-agent.exe`的SHA-256均为`061712c165275b3e20bf6374ee772c098ceca9038b40a6389bb0116fde111e73`；notify许可材料已在安装目录核对存在。
 
 最终`cargo fmt --all -- --check`及差异检查通过。默认忽略的旧正文对照及其他平台/外部服务专项不据此宣称通过。用户尚未验收，S14/S22-D继续作为活动验收交接；没有自动启动S30/S31或其他Skills增强。
+
+### 验收反馈：新会话首条Skill提交被过早预检
+
+用户截图出现提交前`IncompleteCatalog`。实际运行日志显示后续提交`skills_loaded: 1`，Thread的World State目录`complete: true`并含目标包；这证明后续读取成功，但提交前失败没有日志事件，不能据此还原截图的精确时间或排除所有其他原因。
+
+源码和确定性回归定位到本轮引入的启动顺序缺口：空白页已预检成功，创建正式Agent后绑定全新、尚无目录的SkillsSession，自动重投首条消息先于后台扫描完成，又一次预检返回`IncompleteCatalog`。旧版在进入对话时await扫描，本轮改后台刷新后漏掉自动投递等待。新增回归在修复前因队列提前消费失败；修复使自动首条及队列启动等待首次扫描结束，已有完整目录的刷新继续可用，真正不完整的首次扫描仍释放等待并保持原错误。
+
+修复后`cargo test --offline -j 1 --bin codebase-agent tui:: -- --test-threads=1`为427通过、9项既有忽略；包含两个新增启动回归和已有目录刷新不阻塞断言。格式及差异检查通过，`scripts/dev-install.ps1 -NoPathUpdate`退出0，安装与构建产物SHA-256均为`7e491a32d3fb54e6005e6da467ac687b412b80b7b0274ed1cbf62d6dc6b514a7`。本修复未调用真实模型；用户重启后复验新对话首条显式Skill提交，整体验收仍待确认。

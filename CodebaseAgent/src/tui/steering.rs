@@ -278,6 +278,7 @@ impl TuiState {
     pub(super) fn next_queued_start(&mut self) -> Option<TurnInput> {
         self.delivery.next_start(
             !self.running
+                && !self.skill_initialization_pending()
                 && self.submission_blocked.is_none()
                 && self.management.is_none()
                 && self.models.is_none()

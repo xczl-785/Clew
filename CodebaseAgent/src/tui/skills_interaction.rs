@@ -55,6 +55,17 @@ impl TuiState {
         }
     }
 
+    pub(super) fn skill_initialization_pending(&self) -> bool {
+        // A blank-page submission is checked again against the newly constructed
+        // Agent's own Session. Keep automatic delivery queued until its first scan
+        // completes; an incomplete/failed scan still reaches normal preflight.
+        self.skill_refresh.job.is_some()
+            && self
+                .skills
+                .as_ref()
+                .is_some_and(|session| session.catalog().is_none())
+    }
+
     fn skill_refresh_feedback(&mut self, text: Text, error: bool) {
         if self.skill_management_open {
             self.skill_management_feedback = Some(text);
@@ -454,6 +465,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fresh_session_keeps_automatic_submission_queued_until_catalog_is_ready() {
+        let (mut state, root) = composer_fixture();
+        let old = state.skills.as_ref().unwrap();
+        state.skills = Some(SkillsSession::new(old.roots(), vec![], Default::default()).unwrap());
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.delivery.steering_enabled = true;
+        state.delivery.queue_ready = true;
+        let input = state
+            .delivery
+            .pending_inputs
+            .create("$method".to_owned())
+            .unwrap();
+        state.delivery.scheduled_starts.push_back(input);
+        state.service_skill_refresh();
+        assert!(
+            state.next_queued_start().is_none(),
+            "fresh Agent must scan before repeating the blank-page preflight"
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while state.skill_refresh.job.is_some() {
+                state.service_skill_refresh();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let input = state.next_queued_start().expect("accepted input retained");
+        assert_eq!(
+            state.preflight_skills(input.content(), &[]).unwrap().len(),
+            1
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn incomplete_first_scan_releases_delivery_and_preserves_the_preflight_error() {
+        let root = std::env::temp_dir().join(crate::new_runtime_id("missing-skill-root"));
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.skills = Some(
+            SkillsSession::new(
+                vec![codebase_agent::skills::SkillRoot {
+                    path: root,
+                    source: codebase_agent::skills::SkillSource::Extra,
+                }],
+                vec![],
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.service_skill_refresh();
+        assert!(state.skill_initialization_pending());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while state.skill_refresh.job.is_some() {
+                state.service_skill_refresh();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!state.skill_initialization_pending());
+        assert_eq!(
+            state
+                .skills
+                .as_ref()
+                .unwrap()
+                .select_input("$method", &[])
+                .unwrap_err(),
+            SkillError::IncompleteCatalog
+        );
+    }
+
+    #[tokio::test]
     async fn refresh_polls_in_background_and_only_announces_an_accepted_result() {
         let (mut state, root) = composer_fixture();
         state.locale = LocaleSnapshot::new("en").unwrap();
@@ -469,6 +553,10 @@ mod tests {
         assert!(state.skill_refresh.force_requested);
         assert!(state.service_skill_refresh());
         assert!(state.skill_refresh.job.is_some());
+        assert!(
+            !state.skill_initialization_pending(),
+            "an existing catalog remains usable during refresh"
+        );
         state.input.insert("draft remains editable");
         assert_eq!(state.input.text, "draft remains editable");
         assert!(

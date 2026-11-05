@@ -597,7 +597,9 @@ where
         let queued_start = state.next_queued_start();
         let action = if let Some(input) = &queued_start {
             UiAction::Submit(input.content().to_owned())
-        } else if let Some(question) = initial_question.take() {
+        } else if !state.skill_initialization_pending()
+            && let Some(question) = initial_question.take()
+        {
             UiAction::Submit(question)
         } else {
             tokio::select! {
