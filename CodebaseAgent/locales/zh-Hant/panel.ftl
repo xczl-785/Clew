@@ -39,8 +39,8 @@ panel-tag-inapplicable = [不適用]
 panel-tag-credentials = [缺憑證]
 panel-tag-current = [目前]
 panel-tag-unconfirmed = [能力未確認]
-panel-model-hint-usage = ↑↓選擇 · Enter繼續 · F5更新 · Ctrl+U用量管理 · Esc返回
-panel-model-hint-refresh = ↑↓選擇 · Enter繼續 · F5更新資料 · Esc返回
+panel-model-hint-usage = ↑↓選擇 · Enter繼續 · F5更新 · Ctrl+U用量管理 · Esc返回 · F6採用自動預算
+panel-model-hint-refresh = ↑↓選擇 · Enter繼續 · F5更新資料 · Esc返回 · F6採用自動預算
 panel-model-hint = ↑↓選擇 · Enter繼續 · Esc返回
 panel-thinking-hint-long = ↑↓選擇 · Enter使用並回對話 · Esc返回模型
 panel-thinking-hint = ↑↓選擇 · Enter使用 · Esc返回
@@ -149,3 +149,11 @@ account-manage-usage = 用量管理
 panel-note-suffix = { " " }· { $note }
 panel-detail-lines = { $first }
     { $rest }
+
+panel-budget-modes = 上下文：{ $context } · 壓縮：{ $compaction } · 已儲存視窗來源：{ $source }
+
+panel-budget-auto = 自動
+
+panel-budget-manual = 手動／舊設定保留
+
+panel-source-fallback = 用戶端預設

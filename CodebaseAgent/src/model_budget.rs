@@ -1,11 +1,18 @@
 //! Initial runtime budgets, distinct from a service's capacity limits.
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum CapacityOrigin {
     #[default]
     Unknown,
     Catalog,
     Official,
+    Fallback,
+}
+impl CapacityOrigin {
+    pub fn is_unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
 }
 #[derive(Clone, Default)]
 pub(crate) struct CapacityFacts {
@@ -47,6 +54,11 @@ pub(crate) fn capacity(
             1_050_000,
             128_000,
             "https://developers.openai.com/api/docs/models/gpt-5.4",
+        )),
+        (AccessContext::Openai, "gpt-6.1-sol") => Some((
+            1_050_000,
+            128_000,
+            "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
         )),
         (AccessContext::Openai, "gpt-4.1" | "gpt-4.1-2025-04-14") => Some((
             1_047_576,
@@ -120,12 +132,33 @@ impl CapacityFacts {
                 },
             )
         };
-        locale.format(&messages::panel_budget(
-            tokens(profile.context_window_tokens),
-            limit(self.context, self.context_origin),
-            tokens(profile.max_output_tokens),
-            limit(self.output, self.output_origin),
-        ))
+        let mode = |mode: crate::app_config::BudgetMode| {
+            locale.format(&if mode == crate::app_config::BudgetMode::Auto {
+                messages::panel_budget_auto()
+            } else {
+                messages::panel_budget_manual()
+            })
+        };
+        let source = locale.format(&match profile.automatic_context_origin {
+            CapacityOrigin::Catalog => messages::panel_source_catalog(),
+            CapacityOrigin::Official => messages::panel_source_official(),
+            CapacityOrigin::Fallback => messages::panel_source_fallback(),
+            CapacityOrigin::Unknown => messages::panel_limit_unknown(),
+        });
+        format!(
+            "{} · {}",
+            locale.format(&messages::panel_budget(
+                tokens(profile.context_window_tokens),
+                limit(self.context, self.context_origin),
+                tokens(profile.max_output_tokens),
+                limit(self.output, self.output_origin),
+            )),
+            locale.format(&messages::panel_budget_modes(
+                mode(profile.context_mode),
+                mode(profile.compact_threshold_mode),
+                source
+            ))
+        )
     }
 }
 
@@ -186,6 +219,52 @@ pub(crate) fn initial_sdk_text(
         output,
         compact_threshold: ((available * 4 / 5) as u64).max(1),
     })
+}
+
+/// Update only opt-in automatic budgets. Request output/reserve remain user policy.
+pub(crate) fn synchronize(
+    profile: &mut crate::app_config::ProfileSettings,
+    facts: &CapacityFacts,
+    scope: &str,
+) -> Result<bool, codebase_agent::i18n::Text> {
+    use crate::app_config::BudgetMode;
+    let mut next = profile.clone();
+    if next.context_mode == BudgetMode::Auto {
+        if facts.context.is_some_and(|value| value < 2) {
+            return Err(codebase_agent::i18n::messages::budget_insufficient().into());
+        }
+        let same_scope = next.automatic_context_scope.as_deref() == Some(scope);
+        let keep_catalog = same_scope
+            && next.automatic_context_origin == CapacityOrigin::Catalog
+            && facts.context_origin != CapacityOrigin::Catalog;
+        if !keep_catalog {
+            if let Some(value) = facts.context {
+                next.context_window_tokens = value;
+                next.automatic_context_origin = facts.context_origin;
+            } else if !same_scope {
+                next.context_window_tokens = SDK_FALLBACK_CONTEXT_TOKENS;
+                next.automatic_context_origin = CapacityOrigin::Fallback;
+            }
+        }
+        next.automatic_context_scope = Some(scope.to_owned());
+    }
+    let available = next
+        .context_window_tokens
+        .checked_sub(next.output_reserve_tokens)
+        .filter(|available| *available > 0)
+        .ok_or_else(codebase_agent::i18n::messages::budget_insufficient)?;
+    if next.compact_threshold_mode == BudgetMode::Auto {
+        next.compact_threshold_tokens = ((u128::from(available) * 4 / 5) as u64).max(1);
+    }
+    codebase_agent::TokenContextPolicy::new(
+        next.context_window_tokens,
+        next.output_reserve_tokens,
+        next.compact_threshold_tokens,
+    )
+    .map_err(|_| codebase_agent::i18n::messages::budget_insufficient())?;
+    let changed = next != *profile;
+    *profile = next;
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -256,6 +335,86 @@ mod tests {
             Some(1_048_576)
         );
         assert!(capacity(&service, "mimo-v2.5-pro", None).context.is_none());
+    }
+
+    #[test]
+    fn automatic_context_tracks_metadata_preserves_last_good_and_isolates_scope() {
+        use crate::app_config::{BudgetMode, ConfigFile};
+        let document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = document.models.profiles["strata"].clone();
+        profile.context_mode = BudgetMode::Auto;
+        profile.compact_threshold_mode = BudgetMode::Auto;
+        let facts = CapacityFacts {
+            context: Some(900_000),
+            output: Some(128_000),
+            context_origin: CapacityOrigin::Catalog,
+            ..Default::default()
+        };
+        assert!(synchronize(&mut profile, &facts, "scope-a/model").is_ok_and(|changed| changed));
+        assert_eq!(profile.context_window_tokens, 900_000);
+        assert_eq!(profile.max_output_tokens, 8192);
+        assert_eq!(profile.output_reserve_tokens, 8192);
+        assert_eq!(profile.compact_threshold_tokens, (900_000 - 8192) * 4 / 5);
+        let accepted = profile.clone();
+        assert!(!synchronize(&mut profile, &CapacityFacts::default(), "scope-a/model").unwrap());
+        let official = CapacityFacts {
+            context: Some(1_050_000),
+            context_origin: CapacityOrigin::Official,
+            ..Default::default()
+        };
+        assert!(!synchronize(&mut profile, &official, "scope-a/model").unwrap());
+        assert!(profile == accepted);
+        synchronize(&mut profile, &CapacityFacts::default(), "scope-b/model").unwrap();
+        assert_eq!(profile.context_window_tokens, 262_144);
+        assert_eq!(profile.automatic_context_origin, CapacityOrigin::Fallback);
+        synchronize(&mut profile, &official, "scope-b/model").unwrap();
+        assert_eq!(profile.context_window_tokens, 1_050_000);
+        assert_eq!(profile.automatic_context_origin, CapacityOrigin::Official);
+    }
+
+    #[test]
+    fn manual_context_and_threshold_survive_refresh_and_invalid_updates_are_atomic() {
+        use crate::app_config::{BudgetMode, ConfigFile};
+        let document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut profile = document.models.profiles["strata"].clone();
+        assert_eq!(profile.context_mode, BudgetMode::Manual);
+        assert_eq!(profile.compact_threshold_mode, BudgetMode::Manual);
+        let old = profile.clone();
+        let facts = CapacityFacts {
+            context: Some(50_000),
+            context_origin: CapacityOrigin::Catalog,
+            ..Default::default()
+        };
+        assert!(!synchronize(&mut profile, &facts, "scope").unwrap());
+        assert!(profile == old);
+        profile.context_mode = BudgetMode::Auto;
+        let old = profile.clone();
+        assert!(synchronize(&mut profile, &facts, "scope").is_err());
+        assert!(profile == old);
+        profile.compact_threshold_mode = BudgetMode::Auto;
+        synchronize(&mut profile, &facts, "scope").unwrap();
+        assert_eq!(profile.context_window_tokens, 50_000);
+        let invalid = CapacityFacts {
+            context: Some(1),
+            context_origin: CapacityOrigin::Catalog,
+            ..Default::default()
+        };
+        let old = profile.clone();
+        assert!(synchronize(&mut profile, &invalid, "scope").is_err());
+        assert!(profile == old);
+    }
+
+    #[test]
+    fn sol_official_context_fills_missing_catalog_limits_without_changing_request_output_default() {
+        let service = sdk_service(crate::app_config::ServiceBackend::OpenaiSdk);
+        let facts = capacity(&service, "gpt-6.1-sol", None);
+        assert_eq!(facts.context, Some(1_050_000));
+        assert_eq!(facts.output, Some(128_000));
+        let budget = initial_sdk(&service, "gpt-6.1-sol", &facts).unwrap();
+        assert_eq!(budget.context, 1_050_000);
+        assert_eq!(budget.output, 8192);
     }
 
     #[test]

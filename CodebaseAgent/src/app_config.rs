@@ -171,6 +171,19 @@ pub(crate) enum Authentication {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BudgetMode {
+    #[default]
+    Manual,
+    Auto,
+}
+impl BudgetMode {
+    pub fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+}
+
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileSettings {
@@ -187,6 +200,17 @@ pub(crate) struct ProfileSettings {
     /// User-declared standard efforts for this custom Responses model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub responses_reasoning_levels: Vec<String>,
+    #[serde(default, skip_serializing_if = "BudgetMode::is_manual")]
+    pub context_mode: BudgetMode,
+    #[serde(default, skip_serializing_if = "BudgetMode::is_manual")]
+    pub compact_threshold_mode: BudgetMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_context_scope: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model_budget::CapacityOrigin::is_unknown"
+    )]
+    pub automatic_context_origin: crate::model_budget::CapacityOrigin,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
     pub output_reserve_tokens: u64,

@@ -308,5 +308,10 @@
     "args": {},
     "context": "Custom Responses reasoning capability source and manual-choice limits",
     "max_columns": null
+  },
+  "management-automatic-budget-sdk": {
+    "args": {},
+    "context": "Automatic context budget mode and accepted source",
+    "max_columns": null
   }
 }

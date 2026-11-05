@@ -1026,6 +1026,10 @@ impl Form {
                     codebase_agent::ReasoningPolicy::Off
                 },
                 responses_reasoning_levels: Vec::new(),
+                context_mode: crate::app_config::BudgetMode::Manual,
+                compact_threshold_mode: crate::app_config::BudgetMode::Manual,
+                automatic_context_scope: None,
+                automatic_context_origin: Default::default(),
                 context_window_tokens: context,
                 max_output_tokens: output,
                 output_reserve_tokens: output,
@@ -1064,6 +1068,15 @@ impl Form {
                     profile.compact_threshold_tokens =
                         threshold(context - profile.output_reserve_tokens);
                 }
+            }
+            if profile.context_window_tokens != context {
+                profile.context_mode = crate::app_config::BudgetMode::Manual;
+                profile.automatic_context_scope = None;
+                profile.automatic_context_origin = Default::default();
+            }
+            if profile.compact_threshold_mode == crate::app_config::BudgetMode::Auto {
+                profile.compact_threshold_tokens =
+                    threshold(context - profile.output_reserve_tokens);
             }
             profile.context_window_tokens = context;
             profile.max_output_tokens = output;

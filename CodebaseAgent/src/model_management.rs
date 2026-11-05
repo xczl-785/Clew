@@ -165,6 +165,7 @@ pub(crate) enum Command {
         revision: u64,
     },
     DiscoverService(String),
+    UseAutomaticBudget(String),
     Reload,
     Restore,
     OpenConfig,
@@ -878,6 +879,7 @@ impl ModelManagement {
             Command::SaveProvider(_) => "save_provider",
             Command::ProbeProvider { .. } => "probe_provider",
             Command::DiscoverService(_) => "discover_service",
+            Command::UseAutomaticBudget(_) => "use_automatic_budget",
             Command::CancelActivity => "cancel_activity",
             Command::Reload => "reload",
             Command::Restore => "restore",
@@ -1042,6 +1044,61 @@ impl ModelManagement {
                     result: None,
                 });
                 Ok(Effect::Opened)
+            }
+            Command::UseAutomaticBudget(id) => {
+                let mut document = self.document().map_err(|message| {
+                    ManagementError::failure(ManagementErrorKind::InvalidConfiguration, message)
+                })?;
+                let profile = document.models.profiles.get(&id).ok_or_else(|| {
+                    ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        messages::management_model_removed(),
+                    )
+                })?;
+                let service = &document.models.services[&profile.service];
+                if service.backend.is_custom() {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        messages::management_automatic_budget_sdk(),
+                    ));
+                }
+                let scope = crate::model_catalog::CatalogScope::of_at(
+                    service,
+                    credentials,
+                    crate::siwc_management::accounts_root(self.store.path()),
+                )
+                .map_err(|message| {
+                    ManagementError::failure(ManagementErrorKind::CredentialPreparation, message)
+                })?;
+                let scope = self
+                    .memory
+                    .catalog_scope(self.store.path(), &profile.service, &scope);
+                let actual = self
+                    .memory
+                    .catalogs
+                    .get(&profile.service)
+                    .filter(|record| record.scope == scope)
+                    .and_then(|record| {
+                        record.models.iter().find(|model| model.id == profile.model)
+                    });
+                let facts = crate::model_budget::capacity(service, &profile.model, actual);
+                let scope = format!("{scope}/{}", profile.model);
+                let profile = document.models.profiles.get_mut(&id).unwrap();
+                if profile.context_mode != crate::app_config::BudgetMode::Auto {
+                    profile.automatic_context_scope = None;
+                }
+                profile.context_mode = crate::app_config::BudgetMode::Auto;
+                profile.compact_threshold_mode = crate::app_config::BudgetMode::Auto;
+                crate::model_budget::synchronize(profile, &facts, &scope).map_err(|message| {
+                    ManagementError::failure(ManagementErrorKind::InvalidConfiguration, message)
+                })?;
+                self.save_document(&document).map_err(|message| {
+                    ManagementError::failure(ManagementErrorKind::ConfigurationWrite, message)
+                })?;
+                // The budget scope uses the access-memory salt. Persist it even
+                // when adoption used official facts before the first catalog fetch.
+                self.persist_memory();
+                Ok(Effect::Saved)
             }
             Command::DiscoverService(id) => {
                 self.poll();
@@ -1428,9 +1485,14 @@ impl ModelManagement {
                             "metadata_only"
                         }
                     );
+                    let scope =
+                        self.memory
+                            .catalog_scope(self.store.path(), &job.service, &job.scope);
                     if job.populate {
                         let before = self.snapshot.version();
-                        if let Err(error) = self.populate_sdk_profiles(&job.service, &models) {
+                        if let Err(error) =
+                            self.populate_sdk_profiles(&job.service, &models, &scope)
+                        {
                             tracing::error!(
                                 event = "catalog_result_commit_failed",
                                 reason = "configuration_commit"
@@ -1444,9 +1506,6 @@ impl ModelManagement {
                         }
                     }
                     self.catalog_errors.remove(&job.service);
-                    let scope =
-                        self.memory
-                            .catalog_scope(self.store.path(), &job.service, &job.scope);
                     self.memory.catalogs.insert(
                         job.service,
                         crate::model_memory::Catalog {
@@ -1987,9 +2046,10 @@ impl ModelManagement {
         &mut self,
         service: &str,
         models: &[crate::model_catalog::CatalogModel],
+        scope: &str,
     ) -> Result<(), Text> {
         let mut document = self.document()?;
-        let before = document.models.profiles.len();
+        let before = document.models.profiles.clone();
         for model in models {
             if crate::model_metadata::project(
                 &document.models.services[service],
@@ -2011,19 +2071,25 @@ impl ModelManagement {
             {
                 continue;
             }
-            if document
-                .models
-                .profiles
-                .values()
-                .any(|profile| profile.service == service && profile.model == model.id)
-            {
-                continue;
-            }
             let capacity = crate::model_budget::capacity(
                 &document.models.services[service],
                 &model.id,
                 Some(model),
             );
+            let budget_scope = format!("{scope}/{}", model.id);
+            let mut existing = false;
+            for profile in document
+                .models
+                .profiles
+                .values_mut()
+                .filter(|profile| profile.service == service && profile.model == model.id)
+            {
+                existing = true;
+                crate::model_budget::synchronize(profile, &capacity, &budget_scope)?;
+            }
+            if existing {
+                continue;
+            }
             if capacity.context.is_some_and(|context| context < 2) {
                 continue;
             }
@@ -2056,6 +2122,14 @@ impl ModelManagement {
                     codebase_agent::ReasoningPolicy::Off
                 },
                 responses_reasoning_levels: Vec::new(),
+                context_mode: crate::app_config::BudgetMode::Auto,
+                compact_threshold_mode: crate::app_config::BudgetMode::Auto,
+                automatic_context_scope: Some(budget_scope),
+                automatic_context_origin: if capacity.context.is_some() {
+                    capacity.context_origin
+                } else {
+                    crate::model_budget::CapacityOrigin::Fallback
+                },
                 context_window_tokens: budget.context,
                 max_output_tokens: budget.output,
                 output_reserve_tokens: budget.output,
@@ -2068,7 +2142,7 @@ impl ModelManagement {
             let id = fresh_id("model", document.models.profiles.keys());
             document.models.profiles.insert(id, profile);
         }
-        if document.models.profiles.len() != before {
+        if document.models.profiles != before {
             self.save_document(&document)?;
         }
         Ok(())
@@ -3056,7 +3130,9 @@ mod tests {
             {"id":"mimo-v2.5-tts"}, {"id":"future-model"}
         ]}))
         .unwrap();
-        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &models, "test-scope")
+            .unwrap();
         let after = manager.document().unwrap();
         assert!(after.models.profiles["deepseek"] == original.models.profiles["deepseek"]);
         assert_eq!(
@@ -3533,6 +3609,76 @@ mod tests {
     }
 
     #[test]
+    fn automatic_budget_adoption_refresh_and_reload_preserve_manual_and_frozen_values() {
+        use crate::app_config::BudgetMode;
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("budget-key".into(), "fake-budget-key".into());
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        service.base_url.clear();
+        service.extra_body = serde_json::json!({});
+        service.auth = Authentication::LocalCredential {
+            reference: "budget-key".into(),
+        };
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.model = "gpt-6.1-sol".into();
+        profile.protocol = "responses".into();
+        manager.save_document(&document).unwrap();
+        let frozen = manager.resolve("deepseek").unwrap();
+        let legacy = manager.document().unwrap().models.profiles["deepseek"].clone();
+        let missing =
+            crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"gpt-6.1-sol"}]}))
+                .unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &missing, "budget-scope")
+            .unwrap();
+        assert!(manager.document().unwrap().models.profiles["deepseek"] == legacy);
+        manager
+            .execute_with_credentials(Command::UseAutomaticBudget("deepseek".into()), &credentials)
+            .unwrap();
+        let adopted = manager.document().unwrap().models.profiles["deepseek"].clone();
+        assert_eq!(adopted.context_window_tokens, 1_050_000);
+        assert_eq!(adopted.context_mode, BudgetMode::Auto);
+        assert_eq!(adopted.compact_threshold_mode, BudgetMode::Auto);
+        let mut reopened = fixture.management();
+        reopened
+            .execute_with_credentials(Command::UseAutomaticBudget("deepseek".into()), &credentials)
+            .unwrap();
+        assert!(reopened.document().unwrap().models.profiles["deepseek"] == adopted);
+        manager.reload_file().unwrap();
+        assert_eq!(adopted.max_output_tokens, legacy.max_output_tokens);
+        assert_eq!(frozen.context_window_tokens, legacy.context_window_tokens);
+        let metadata = crate::model_catalog::parse(
+            &serde_json::json!({"data":[{"id":"gpt-6.1-sol","context_length":900000}]}),
+        )
+        .unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &metadata, "budget-scope")
+            .unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &missing, "budget-scope")
+            .unwrap();
+        let updated = manager.document().unwrap().models.profiles["deepseek"].clone();
+        assert_eq!(updated.context_window_tokens, 900_000);
+        assert_eq!(
+            updated.compact_threshold_tokens,
+            (900_000 - updated.output_reserve_tokens) * 4 / 5
+        );
+        let restored = fixture.management();
+        assert!(restored.document().unwrap().models.profiles["deepseek"] == updated);
+        assert_eq!(
+            manager.resolve("deepseek").unwrap().context_window_tokens,
+            900_000
+        );
+    }
+
+    #[test]
     fn openai_working_policy_repairs_legacy_off_without_rewriting_saved_profile() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
@@ -3597,7 +3743,9 @@ mod tests {
             {"id":"audio-only", "input_modalities":["audio"]}
         ]}))
         .unwrap();
-        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &models, "test-scope")
+            .unwrap();
         let after = manager.document().unwrap();
         assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
         assert_eq!(before.models.default_profile, after.models.default_profile);
@@ -3666,7 +3814,9 @@ mod tests {
             {"id":"small-text", "context_window":8192, "max_output_tokens":2048},
             {"id":"large-text", "context_window":1048576, "max_output_tokens":393216}
         ]})).unwrap();
-        manager.populate_sdk_profiles("deepseek", &models).unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &models, "test-scope")
+            .unwrap();
         let after = manager.document().unwrap();
         assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
         assert_eq!(before.models.default_profile, after.models.default_profile);
@@ -3709,7 +3859,9 @@ mod tests {
             {"id":"catalog-defaults"}
         ]})).unwrap();
         let service = before.models.profiles["deepseek"].service.clone();
-        manager.populate_sdk_profiles(&service, &models).unwrap();
+        manager
+            .populate_sdk_profiles(&service, &models, "test-scope")
+            .unwrap();
         let after = manager.document().unwrap();
         assert!(after.models.profiles["deepseek"] == before.models.profiles["deepseek"]);
         assert_eq!(after.models.default_profile, before.models.default_profile);
@@ -3740,7 +3892,11 @@ mod tests {
         assert!(manager.current_id.is_none());
         let bytes = fs::read(&fixture.path).unwrap();
         let invalid = crate::model_catalog::parse(&serde_json::json!({"data":[{"id":"invalid","context_length":1,"max_output_tokens":200}]})).unwrap();
-        assert!(manager.populate_sdk_profiles(&service, &invalid).is_ok());
+        assert!(
+            manager
+                .populate_sdk_profiles(&service, &invalid, "test-scope")
+                .is_ok()
+        );
         assert!(
             !manager
                 .document()

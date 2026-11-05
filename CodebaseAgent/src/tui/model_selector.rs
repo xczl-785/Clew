@@ -449,6 +449,27 @@ impl Selector {
         {
             return Action::Exit;
         }
+        if key.code == KeyCode::F(6) && matches!(self.page, Page::Models) {
+            if let Some(row) = self
+                .view
+                .rows
+                .iter()
+                .find(|row| Some(&row.id) == self.selected_id.as_ref())
+            {
+                let sdk = self
+                    .view
+                    .document
+                    .as_ref()
+                    .and_then(|document| document.models.services.get(&row.service_id))
+                    .is_some_and(|service| !service.backend.is_custom());
+                if sdk {
+                    return Action::Command(crate::model_management::Command::UseAutomaticBudget(
+                        row.id.clone(),
+                    ));
+                }
+            }
+            return Action::Continue;
+        }
         if key.code == KeyCode::F(5) && matches!(self.page, Page::Models) {
             if let Some((id, _)) = self.refresh_target() {
                 if self.view.catalogs.get(&id).is_some_and(|c| c.loading) {
@@ -1096,6 +1117,29 @@ fn policy_label_localized(policy: &ReasoningPolicy, locale: &LocaleSnapshot) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn f6_adopts_automatic_budget_for_the_selected_sdk_only() {
+        let mut view = view();
+        let id = view.rows[0].id.clone();
+        let service = view.rows[0].service_id.clone();
+        let mut selector = Selector::new(view.clone());
+        selector.selected_id = Some(id.clone());
+        assert!(matches!(selector.key(key(KeyCode::F(6))), Action::Continue));
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut(&service)
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::OpenaiSdk;
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some(id.clone());
+        assert!(
+            matches!(selector.key(key(KeyCode::F(6))), Action::Command(crate::model_management::Command::UseAutomaticBudget(profile)) if profile == id)
+        );
+    }
+
     #[test]
     fn openai_responses_selector_uses_native_levels_and_preserves_unknown_policy() {
         let mut view = view();

@@ -203,3 +203,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
+
+### 自动预算模式与刷新
+
+新SDK/SIWC profile区分自动窗口、自动压缩阈值和固定的输出请求预算；接口容量优先，官方精确资料补缺，首次未知才采用客户端兜底。旧配置缺省manual；F6明确采用自动预算，F5刷新资料，Enter重新应用。自动同步保存来源/作用域，保留同作用域的最后有效接口值；手动字段、运行快照及默认选择不随目录刷新修改。详见[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#自动上下文预算与应用)与[验证入口](../guides/model-service-testing.md#自动预算与旧sol配置采用)。

@@ -759,5 +759,29 @@
     },
     "context": "Separates independent configuration notices on their own lines",
     "max_columns": null
+  },
+  "panel-budget-modes": {
+    "args": {
+      "context": "text",
+      "compaction": "text",
+      "source": "text"
+    },
+    "context": "Automatic context budget mode and accepted source",
+    "max_columns": null
+  },
+  "panel-budget-auto": {
+    "args": {},
+    "context": "Automatic context budget mode and accepted source",
+    "max_columns": null
+  },
+  "panel-budget-manual": {
+    "args": {},
+    "context": "Automatic context budget mode and accepted source",
+    "max_columns": null
+  },
+  "panel-source-fallback": {
+    "args": {},
+    "context": "Automatic context budget mode and accepted source",
+    "max_columns": null
   }
 }

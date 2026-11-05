@@ -39,8 +39,8 @@ panel-tag-inapplicable = [Inapplicable]
 panel-tag-credentials = [Missing credentials]
 panel-tag-current = [Current]
 panel-tag-unconfirmed = [Unconfirmed]
-panel-model-hint-usage = ↑↓: select · Enter: next · F5: refresh · Ctrl+U: usage · Esc: back
-panel-model-hint-refresh = ↑↓: select · Enter: next · F5: refresh data · Esc: back
+panel-model-hint-usage = ↑↓: select · Enter: next · F5: refresh · Ctrl+U: usage · Esc: back · F6: automatic budget
+panel-model-hint-refresh = ↑↓: select · Enter: next · F5: refresh data · Esc: back · F6: automatic budget
 panel-model-hint = ↑↓: select · Enter: next · Esc: back
 panel-thinking-hint-long = ↑↓: select · Enter: use and return · Esc: models
 panel-thinking-hint = ↑↓: select · Enter: use · Esc: back
@@ -156,3 +156,11 @@ account-manage-usage = Manage usage
 panel-note-suffix = { " " }· { $note }
 panel-detail-lines = { $first }
     { $rest }
+
+panel-budget-modes = Context: { $context } · compaction: { $compaction } · saved context source: { $source }
+
+panel-budget-auto = automatic
+
+panel-budget-manual = manual / legacy
+
+panel-source-fallback = client fallback

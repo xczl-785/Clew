@@ -59,3 +59,5 @@ management-memory-init = 无法初始化模型记忆缓存；模型配置仍可�
 
 management-thinking-responses-declared = 此Responses模型的用户配置档位
 management-thinking-responses-unverified = 档位未知；手动标准档位（含关闭）未经验证，服务默认不保证开启思考。
+
+management-automatic-budget-sdk = 自动预算入口适用于SDK和SIWC模型；自定义模型预算可在配置中设置。

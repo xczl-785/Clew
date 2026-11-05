@@ -59,3 +59,5 @@ management-memory-init = Cannot initialize model memory cache; model settings re
 
 management-thinking-responses-declared = User-configured efforts for this Responses model
 management-thinking-responses-unverified = Efforts are unknown. Manual standard choices, including off, are unverified; service default does not force reasoning on.
+
+management-automatic-budget-sdk = Automatic budget adoption is available for SDK and SIWC models; custom model budgets remain editable in configuration.

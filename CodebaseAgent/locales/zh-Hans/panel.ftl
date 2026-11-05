@@ -39,8 +39,8 @@ panel-tag-inapplicable = [不适用]
 panel-tag-credentials = [缺凭据]
 panel-tag-current = [当前]
 panel-tag-unconfirmed = [能力未确认]
-panel-model-hint-usage = ↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回
-panel-model-hint-refresh = ↑↓选择 · Enter继续 · F5刷新资料 · Esc返回
+panel-model-hint-usage = ↑↓选择 · Enter继续 · F5刷新 · Ctrl+U额度管理 · Esc返回 · F6采用自动预算
+panel-model-hint-refresh = ↑↓选择 · Enter继续 · F5刷新资料 · Esc返回 · F6采用自动预算
 panel-model-hint = ↑↓选择 · Enter继续 · Esc返回
 panel-thinking-hint-long = ↑↓选择 · Enter使用并回对话 · Esc返回模型
 panel-thinking-hint = ↑↓选择 · Enter使用 · Esc返回
@@ -149,3 +149,11 @@ account-manage-usage = 额度管理
 panel-note-suffix = { " " }· { $note }
 panel-detail-lines = { $first }
     { $rest }
+
+panel-budget-modes = 上下文：{ $context } · 压缩：{ $compaction } · 已保存窗口来源：{ $source }
+
+panel-budget-auto = 自动
+
+panel-budget-manual = 手动／旧配置保留
+
+panel-source-fallback = 客户端兜底
