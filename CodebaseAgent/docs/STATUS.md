@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `World State delivered; user acceptance pending` |
-| Active | World State技术闭环、聚焦复核、回归与Windows日常安装完成；实现提交b021b12，已直接替换，无双轨开关；等待用户体验及机制理解验收 |
-| Recommended action | 用户重启CBA，体验新对话、多轮、重开及压缩后的状态说明与缓存表现；根据反馈集中收尾。机制验收前不自动启动Skills；验收后下一专题为Skills方案与项目规则接入审查 |
-| Delivery constraint | World State不接管Agent/History所有权，不改变权限来源；CBA既有持久fail-stop和Step重试快照保持。Skills监控/包发现不混入机制阶段；网络仍已收口 |
+| State | `Skills S22-D exploration and behavior alignment` |
+| Active | 用户明确启动Skills专题；已只读核对Codex、DSH、OpenCode稳定/V2及notify，形成CBA完整同步行为草案，尚未改生产代码或增加依赖。World State已安装推送，其用户体验验收仍独立保留 |
+| Recommended action | 集中纠偏[Skills同步行为草案](research/2026-11-05-skills-sync.md)，再按四阶段落实基线/目录接入/监控/生命周期交付；不让单一目录迁移代替完整S22-D验收 |
+| Delivery constraint | 复用已交付World State，保持权限、正文按需重读、显式失败停止、同名身份及固定Step重试；S18/S23/S24-D/S25/S27和项目规则热刷新不随本专题自动启动。网络仍已收口 |
 | Open verification | World State真实模型体验及缓存指标待用户验收，未承诺命中率；最终库389、应用625及相关集成通过。4项既有CLI日志/启动提示失败保留，详见交付记录；原生辅助程序/真实服务忽略项未据此宣称通过。网络、用量及此前待验收边界仍独立存在 |
 
 ## Active
+
+### Skills环境同步S22-D（2026-11-05）
+
+用户在World State推送完成后明确要求开始Skills；该指令授权进入本专题，不将World State尚未反馈的体验验收记为通过，也不再把它作为启动调查的等待门槛。范围承接[原S22-D七项](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，固定证据、适用判断、完整行为与阶段建议见[调查及草案](research/2026-11-05-skills-sync.md)。本轮只读参考源码、CBA和官方监控库资料，未运行参考仓测试、未改生产代码、未安装依赖。下一步按工作节奏集中对齐外部语义，再落实架构与渐进实施。
 
 ### World State机制优先（2026-11-05）
 

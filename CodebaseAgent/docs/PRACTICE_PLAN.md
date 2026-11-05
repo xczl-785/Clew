@@ -4,7 +4,7 @@
 
 ## World State机制与Skills后续接入
 
-来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。参考核对见[机制问题简述](research/2026-11-05-world-state-mechanism.md)，渐进阶段、架构处置及Deferred落点见[实施计划](practice/world-state-plan.md)，当前阶段只看[STATUS](STATUS.md)。用户已接受整体行为并要求先处理脏基线，允许完成后直接替换；按计划推进不自动启动S22-D监控/刷新等全部功能。
+来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。机制参考见[问题简述](research/2026-11-05-world-state-mechanism.md)，原渐进阶段见[实施计划](practice/world-state-plan.md)。World State技术交付后用户已明确启动Skills，参考对照、完整行为及后续四阶段建议见[Skills同步草案](research/2026-11-05-skills-sync.md)；当前动作与各主题验收仍只看[STATUS](STATUS.md)。Skills按完整S22-D范围推进，不自动启动其他Skills延期项。
 
 ## 已结束的公开资料搜索与网页读取
 

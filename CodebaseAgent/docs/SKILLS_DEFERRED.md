@@ -1,12 +1,12 @@
 # Skills 延期事项
 
-2026-10-26 用户已确认 [Skills 功能面清单](archive/skills/skills-scope-comparison.md)。本文唯一维护该实践的延期项、理由和重新启动条件；[STATUS](STATUS.md)只维护当前动作，[DEFERRED.md](DEFERRED.md)保留本主题的入口索引。满足条件只表示可以提议启动，不自动构成实施授权。表中保留七个历史编号入口，S14 已合入 S22-D；其余增强仍为 Deferred。2026-11-04 Skill 目录固定前缀的最小缓存修复已交付，经过与实际样本见[交付记录](archive/2026-11-05-recent-delivery-history.md#缓存命中排查与最小skill前缀修复2026-11-04)，不据此启动下列完整机制。
+2026-10-26 用户已确认 [Skills 功能面清单](archive/skills/skills-scope-comparison.md)。本文唯一维护该实践的延期项、理由和重新启动条件；[STATUS](STATUS.md)只维护当前动作，[DEFERRED.md](DEFERRED.md)保留本主题的入口索引。满足条件只表示可以提议启动，不自动构成实施授权。表中保留七个历史编号入口，S14 已合入 S22-D；S14/S22-D于2026-11-05转入活动调查与方案，其他五项增强仍为Deferred。转出不表示实现或验收完成。2026-11-04 Skill 目录固定前缀的最小缓存修复已交付，经过与实际样本见[交付记录](archive/2026-11-05-recent-delivery-history.md#缓存命中排查与最小skill前缀修复2026-11-04)，不据此启动下列完整机制。
 
 | ID | 延期内容 | 当前替代与延期理由 | 重新启动条件 |
 | --- | --- | --- | --- |
 | S14 | Skill监控与刷新（合并到S22-D统一核对和实施） | 保留原编号作为索引；手动刷新、自动监控及目录发送不再分开规划或验收，统一见下文S22-D完整专题 | 用户启动S22-D时共同完成；不独立宣称本项或整个Skills同步闭环已完成 |
 | S18 | 子 Agent 按角色覆盖 Skill 启用/隐式策略 | 本次处理已有父子配置继承、独立发现和内容背景；当前没有独立角色配置体系 | 出现需要不同角色隔离方法集的具体任务，明确配置所有者和继承/覆盖语义 |
-| S22-D | Skills环境同步全盘核对与改造：Skill监控、目录发送与World State接入 | 通用World State机制技术已接线，验证/安装状态见STATUS；Skills目录尚未消费该机制，固定前缀修复不等于完整同步，监控/目录全链路仍延期 | 按通用机制先行、Skills随后接入的顺序安排；Skills专题仍须完成下述全链路验收，不以机制接线或单项优化代替整个S22-D闭环 |
+| S22-D | Skills环境同步全盘核对与改造：Skill监控、目录发送与World State接入 | 2026-11-05用户明确启动，已转入[STATUS](STATUS.md)与[调查草案](research/2026-11-05-skills-sync.md)；此处保留原范围交接，不再作为待启动队列 | 完成下述全链路验收，不以机制交付、调查完成或单项优化代替S22-D闭环 |
 | S23 | AdditionalTools增量工具声明及其他提示缓存增强 | Skill监控、目录发送和目录增量统一归S22-D；World State的能力文本不是ToolSpec增量，当前仍发送完整工具集，通用工具声明增量与Provider缓存增强独立保留本项 | 基于[缓存专题](archive/2026-11-05-recent-delivery-history.md#缓存命中检测与-usage)实际结果、真实动态工具需求及Provider支持逐项启动；若S22-D确有依赖，明确协同范围和各自验收，不能默认扩大到所有协议 |
 | S24-D | agents/openai.yaml 的剩余 UI、依赖及宿主元数据兼容 | 2026-10-27 display_name / short_description 最小子集已实现验证，见[交付](archive/2026-10-27-skills-display-metadata.md)；剩余图标、品牌色、default_prompt、工具依赖及产品限制继续延期，不把文件当 Subagent 创建开关 | 出现明确的视觉/输入引导消费者或宿主/依赖需求时按字段启动；依赖安装和执行还须遵守 S25，不能整体宣称兼容 |
 | S25 | Skill 脚本执行、依赖安装、写入与权限审批 | 应用已有[受限命令](capabilities/restricted-commands.md)和[受控编辑](capabilities/coding-edits.md)，通用执行、安装和写入可在宿主有效权限内处理；Skill读取本身仍不授予这些权限。Skill专属依赖/执行集成或审批机制尚未提供，不将通用编码能力重复列为缺口 | 用户明确启动本专题并提出具体Skill脚本、依赖或写入场景时，复用现有工具，确定Skills专属联动、权限、审批、副作用及失败恢复；不再以前置code agent转型作为启动条件，也不重复建设通用执行系统 |
@@ -14,9 +14,9 @@
 
 ## S22-D：Skills环境同步全盘核对与改造
 
-2026-11-05用户调整推进顺序：先独立推进通用World State，再处理Skills。当前通用机制技术已接线，行为与证据入口分别见[契约](contracts/WORLD_STATE_CONTRACT.md)和[能力说明](capabilities/world-state.md)，执行验证、安装和验收进度归[STATUS](STATUS.md)。下列范围保留为Skills后续集成和验收场景，不再以Skills目录功能包裹通用机制建设，也不因机制先行而宣称整个S22-D已启动或完成。原2026-11-04的整体闭环要求保留。
+2026-11-05用户调整推进顺序：先独立推进通用World State，再处理Skills。当前通用机制技术已接线，行为与证据入口分别见[契约](contracts/WORLD_STATE_CONTRACT.md)和[能力说明](capabilities/world-state.md)，执行验证、安装和验收进度归[STATUS](STATUS.md)。下列范围保留为Skills后续集成和验收场景，不再以Skills目录功能包裹通用机制建设，机制先行本身不代表S22-D完成；其后用户已另行明确启动调查与方案，见[调查草案](research/2026-11-05-skills-sync.md)。原2026-11-04的整体闭环要求保留。
 
-2026-11-04用户明确要求：后续在这个Deferred中完整完成Skill监控、目录发送、增量（world state）的全盘核对和改动。S14保留历史编号并统一归入本项；Skill目录增量不再在S23另立计划。这里拥有专题范围、启动条件和验收；具体活动切片及进度仍由[STATUS](STATUS.md)维护。当前为Deferred，本轮缓存最小修复不构成本专题启动或完成。
+2026-11-04用户明确要求：后续在这个Deferred中完整完成Skill监控、目录发送、增量（world state）的全盘核对和改动。S14保留历史编号并统一归入本项；Skill目录增量不再在S23另立计划。这里拥有专题范围、启动条件和验收；具体活动切片及进度仍由[STATUS](STATUS.md)维护。当时缓存最小修复不构成本专题启动或完成；2026-11-05用户另行明确启动，本段保留原完整范围，活动进度转由STATUS维护。
 
 ### 当前基础与延期原因
 
@@ -48,4 +48,4 @@ S22、S24 只有上表所述增强部分延期，已交付部分见能力与交�
 
 S14历史决定（2026-10-27）：用户要求主动刷新与自动监控统一考虑。2026-11-04已将监控、目录发送和增量world state收拢为上文S22-D完整专题；不再维护独立S14实施/验收清单。通知展示沿用[公共消息生命周期](architecture/shared-message-lifecycle.md)。
 
-本次实践已由用户结束，七项延期不随之关闭。原验收回顾及后续范围纠偏保留于[收口记录](archive/2026-10-27-skills-practice-closure.md#原验收后延期回顾)，当前只以上表维护的范围与启动条件为准。
+原Skills实践已由用户结束，后续增强不随之关闭；S14/S22-D现已按新指令转入活动专题，其他五项仍延期。原验收回顾及后续范围纠偏保留于[收口记录](archive/2026-10-27-skills-practice-closure.md#原验收后延期回顾)，当前只以上表维护的范围与启动条件为准。
