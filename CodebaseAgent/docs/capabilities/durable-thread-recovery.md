@@ -44,8 +44,12 @@
 
 Thread 日志持久化领域事实、全局记录顺序及来源作用域；新 Session 从已提交事实重建自己的 `InMemoryHistory`。日志不序列化 `ModelRequest`、TraceRecord、Session 对象或运行资源。
 
+普通已接受样本的用量另以`ModelUsageRecorded`元数据保存在同一Thread日志，恢复累计与最近实际模型，不进入模型History或重放Trace；压缩checkpoint不裁剪累计，旧头缺少计量声明时明确历史不完整。完整提交、身份校验及失败语义归[用量持久化契约](../contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)，展示口径见[模型服务MS-019](model-services.md#ms-019-模型用量与缓存命中观测)。
+
 **Evidence**:
 - implementation: `src/thread_store.rs` — `ThreadRecord`, `ThreadEvent`; `src/thread_store/projection.rs` — `restore_history`
+- implementation: `src/usage.rs` — `UsageSample`, `UsageSnapshot`; `src/thread_store.rs` — `RestoredSessionView.usage`
+- tests: `src/thread_store/usage_tests.rs` — `usage_survives_two_reopens_and_compaction_then_extends_in_a_new_session`, `old_header_is_incomplete_and_truncated_tail_does_not_invent_usage`, `failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record`
 - test: `tests/m3_1_thread_recovery.rs` — `completed_thread_facts_are_rebuilt_for_a_fresh_session`
 - test: `tests/m3_1_thread_recovery.rs` — `session_scoped_call_ids_can_repeat_without_cross_pairing`
 
@@ -156,6 +160,7 @@ Responses新上下文摘要通过`compact_new_model_context`提交显式`model_c
 | Agent 提交顺序与逐消息完成 | `DTR-002`, `DTR-012` |
 | 取消终态与恢复 | `DTR-011`, `DTR-003` |
 | History 与终态投影 | `DTR-001`, `DTR-003` |
+| 用量元数据、恢复累计或历史完整性 | `DTR-001`；model-services `MS-019`；Thread计量身份、旧头、重复恢复与同步失败测试 |
 | Repository Binding 与状态文件位置 | `DTR-004`; [`bounded-repository-access`](bounded-repository-access.md): `RR-001`–`RR-003` |
 | 日志校验与崩溃修复 | `DTR-005`, `DTR-006` |
 | 独占写权与只读查看 | `DTR-007`, `DTR-008` |

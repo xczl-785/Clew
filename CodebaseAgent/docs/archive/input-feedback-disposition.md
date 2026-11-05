@@ -8,7 +8,7 @@
 
 ## 本地事实
 
-[公共本地系统通知交付](../archive/2026-10-27-local-system-notifications.md)当时明确保留输入校验、提交拒绝、未知命令和弹窗局部错误的原路径；实现将Skills操作通知迁入共用消息区，但校验错误仍写input_feedback。[公共消息生命周期](shared-message-lifecycle.md)随后扩展持续操作和状态，继续保留原输入校验所有者。
+[公共本地系统通知交付](2026-10-27-local-system-notifications.md)当时明确保留输入校验、提交拒绝、未知命令和弹窗局部错误的原路径；实现将Skills操作通知迁入共用消息区，但校验错误仍写input_feedback。[公共消息生命周期](../architecture/shared-message-lifecycle.md)随后扩展持续操作和状态，继续保留原输入校验所有者。
 
 这能解释当前代码为何存在，不能据此认定用户一直希望保留独立输入反馈区。“由谁判断错误”与“在哪里显示错误”应分开决策。
 

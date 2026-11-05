@@ -1,6 +1,6 @@
 # 本地化文案规范
 
-本规范管理CodebaseAgent产品文本的语言质量、术语、终端长度和审校。它不声明国际化系统已经实现，也不拥有设置、语言优先级或当前进度；功能方案见[国际化方案](../architecture/internationalization-plan.md)，当前工作见[STATUS](../STATUS.md)。
+本规范管理CodebaseAgent产品文本的语言质量、术语、终端长度和审校。它不声明国际化系统已经实现，也不拥有设置、语言优先级或当前进度；功能方案见[国际化方案](../archive/internationalization-plan.md)，当前工作见[STATUS](../STATUS.md)。
 
 ## 信、达、雅
 

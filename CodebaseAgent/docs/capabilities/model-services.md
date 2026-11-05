@@ -10,7 +10,7 @@
 - **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`
 - **verification**: 既有管理、目录、认证与模型切换证据沿用；本次职责拆分未重跑测试。历史执行与真实服务范围见文末。
 
-接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS 编号跨两页保持唯一。产品提示随[界面语言](internationalization.md)切换，下文中文提示含义不限定当前语言。
+接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS编号跨两页保持唯一；本页用量观测为MS-019，协议页MS-017为Chat可空工具增量。产品提示随[界面语言](internationalization.md)切换，下文中文提示含义不限定当前语言。
 
 ## Current Rules
 
@@ -76,7 +76,7 @@
 
 Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`prompt_cache_key`；服务拒绝时按普通请求错误呈现，未提供关闭开关。Chat路径不发送该字段。
 
-后台目录补齐按真实模型ID与元数据添加缺失SDK profile，不覆盖已有参数、默认或可见性；无模型的SDK可在`/models`按F5显式重试。
+后台目录补齐按真实模型ID与元数据添加缺失SDK profile，并同步已有profile明确标为auto的预算字段；manual字段、默认或可见性保持；无模型的SDK可在`/models`按F5显式重试。
 
 模型管理视图按服务解析可用性和目录认证作用域，同次构建复用结果；模型能力直接从已接受的profile和目录资料派生，不逐模型重新序列化/解析完整配置。复用仅限单次视图，不跨刷新缓存密钥。SIWC周期账号列举在资料不变时不触发全局视图重建，也不显示后台加载跳变；显式刷新和真实状态/用量提示变化仍更新界面。离线回归覆盖5/140/500模型的每服务凭据读取次数及账号不变/变更/失败路径。
 
@@ -124,7 +124,7 @@ SDK、Custom Chat/Responses保留有界HTTP状态或稳定网络类别，经Agen
 
 SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按已知限制收窄；资料不足采用262144/8192客户端兜底。Custom的256k/4k不套SDK，服务最大输出不直接当请求默认。
 
-输出预留与压缩阈值保持合法；已有profile始终保护，包括恰等于默认的用户值。
+输出预留与压缩阈值保持合法。旧配置缺省manual，包括恰等于默认的用户值也不推测迁移；新SDK/SIWC profile的窗口与压缩阈值采用auto，输出请求预算独立保留。F6明确采用自动窗口/阈值，F5刷新资料，Enter重新应用运行快照；同作用域保留最后有效接口容量，冲突时整批配置不提交。模式、来源和作用域规则见[自动预算契约](../contracts/MODEL_SERVICE_CONTRACT.md#自动上下文预算与应用)，复验见[人工检查](../guides/model-service-testing.md#自动预算与旧sol配置采用)。
 
 选择器保留三字段详情，空闲提示行区分预算/上限及目录、官网参考、未确认；错误优先，窄窗口按列宽省略。
 
@@ -138,7 +138,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 旧cache缺时间保持未知、last和偏好保留；相对时间与官网核对日期分开显示，时钟倒退不伪装刚更新，小窗口仍优先错误。
 
-刷新只补适用/未知的新成员，不改旧预算、可见性、默认或当前模型；成功空目录不删profile，新快照缺字段不沿用旧字段冒充本次资料。
+刷新补适用/未知的新成员，并按MS-011同步auto预算字段；manual字段、可见性、默认或当前运行模型保持；成功空目录不删profile，新快照缺字段不沿用旧字段冒充本次资料。
 
 完成时重读文件，坏/不可读配置拒收且不隐式修复。
 
@@ -160,7 +160,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 账号注册、授权/令牌生命周期、目录与思考选择、额度错误行为归[SIWC服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#chatgpt账号接入siwc)；管理交互归[界面契约](../contracts/INTERFACE_CONTRACT.md)。
 
-配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent与只读工具，不引入外部Agent运行时。
+配置保存注册引用，账号令牌使用Windows DPAPI记录，网络任务在管理页后台运行；生产模型使用同一注册的有效令牌，复用原Agent及宿主装配的工具，不引入外部Agent运行时。
 
 账号列表只接纳已签发client和已验证身份的注册，失败/取消attempt保留代数但不作为账号；UI编号明确区分身份。技术回归不代替真实OAuth和订阅资格验收。
 
@@ -168,7 +168,7 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 
 [证据：登录端口隔离](evidence/model-services.md#登录端口隔离)。
 
-### MS-017: 模型用量与缓存命中观测
+### MS-019: 模型用量与缓存命中观测
 
 `TokenUsage` 可携带 `cached_input_tokens: Option<u64>` 与 `cache_write_input_tokens: Option<u64>`；`None` 表示供应方未报告，`Some(0)` 表示明确报告为零。Responses（Custom 与 SIWC）读取完成响应的 `usage.input_tokens_details.cached_tokens`/`cache_write_tokens`；原始 Chat JSON 读取 `usage.prompt_tokens_details.cached_tokens`/`cache_write_tokens`；SDK Chat 读取 genai 映射的 `prompt_tokens_details.cache_creation_tokens`（Anthropic 语义的缓存写），固定 DeepSeek/MiMo 没有该指标时保持未报告。字段缺失、`null` 或类型不符均解析为 `None`，不改变既有请求接受、重试或 History 语义。
 
@@ -186,24 +186,20 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 | --- | --- |
 | 配置、选择或启动装配 | MS-001；CLI、managed空白/恢复及token容量 |
 | OpenAI SDK、Responses配置或协议适用性 | [协议 MS-014/002](model-protocols.md)、MS-011；正式工具/恢复、完整raw终态、Off参数、目录/预算、旧cache和密钥表单 |
-| 模型身份展示 | tui-conversation；F3信息投影 |
+| 模型身份展示 | tui-conversation；输入区状态与模型选择器投影 |
 | 文件接受、确认应用、运行快照或切换恢复 | MS-003、MS-004、MS-005；manager/runtime/UI与共享执行域回归 |
 | 独立测试、取消、结果作用域 | MS-006；probe真实本机wire、manager凭据/版本、UI按键 |
 | 错误事实、官方作用域和用户提示 | MS-010；SDK/custom/目录wire、原retry、Agent/Trace/History、TUI/probe |
 | 目录适用性、资料补缺或新profile预算 | MS-011、[协议 MS-007](model-protocols.md#ms-007-明确声明的chat思考与状态续接)、MS-008、MS-009；精确作用域、三态、完整目录、旧配置/缓存与选择器提示 |
 | SDK资料刷新、时间或任务版本推进 | MS-012、MS-009、MS-010；真实本机GET、完整快照、旧设置/成功时间保护、坏文件/认证及多服务队列 |
 | 可选资料字段解析、部分接受或来源差异 | MS-013、MS-011、MS-012；身份失败、alias/effort/模态、未知与补缺边界、缓存、旧设置及资料问题阅读 |
-| 用量缓存读/写解析、压缩事件排除或 `/usage` 数据 | MS-017；Responses/Chat wire、Agent 接受/压缩/失败、主线程隔离与 TUI 三语回归 |
+| 用量缓存读/写解析、压缩事件排除或 `/usage` 数据 | MS-019；Responses/Chat wire、Agent 接受/压缩/失败、主线程隔离与 TUI 三语回归 |
 
 ## Verification limits
 
 - Strata真实Chat样本已取得工具闭环证据，但没有完成满256K窗口质量评测。
-- 应用Custom Responses仍限定关闭思考；普通API与SIWC支持受限原生reasoning/message/function_call状态，其他输出类型明确拒绝，不宣称所有模型兼容。
-- OpenAI API SDK仅离线验证；用户之后填写key，真实模型目录/生成尚未执行。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。用户已反馈SIWC真实登录通过，首次线上协议错误已离线复现/修复，用户确认修复后验证通过，进度归STATUS；首版使用本地摘要建立新上下文，远端压缩Deferred。
+- Custom Responses与普通API按策略支持ResponsesOff或Native，SIWC使用Native；原生reasoning/message/function_call状态受严格准入，其他输出类型明确拒绝，不宣称所有模型兼容。
+- OpenAI API的自动化证据采用离线替身；用户已有真实对话与故障复测反馈，具体范围和待验证项由[STATUS](../STATUS.md)及交付记录维护，未完成全模型或满窗口质量验收。未知ID不推断协议、工具、容量或none支持；精确官网资料不增加账号权限。用户已反馈SIWC真实登录通过，首次线上协议错误已离线复现/修复，用户确认修复后验证通过，进度归STATUS；首版使用本地摘要建立新上下文，远端压缩Deferred。
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
-
-### 自动预算模式与刷新
-
-新SDK/SIWC profile区分自动窗口、自动压缩阈值和固定的输出请求预算；接口容量优先，官方精确资料补缺，首次未知才采用客户端兜底。旧配置缺省manual；F6明确采用自动预算，F5刷新资料，Enter重新应用。自动同步保存来源/作用域，保留同作用域的最后有效接口值；手动字段、运行快照及默认选择不随目录刷新修改。详见[服务契约](../contracts/MODEL_SERVICE_CONTRACT.md#自动上下文预算与应用)与[验证入口](../guides/model-service-testing.md#自动预算与旧sol配置采用)。

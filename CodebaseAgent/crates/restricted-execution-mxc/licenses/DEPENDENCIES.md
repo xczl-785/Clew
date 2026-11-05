@@ -4,7 +4,7 @@ Shared CodebaseAgent workspace locked Windows metadata dependency closure rooted
 
 Shared Cargo.lock SHA-256: `ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc`.
 
-Generated offline from existing cache; no dependency update/download. Historical license texts remain preserved; only the inventory defines the current closure.
+Generated offline from existing cache; no dependency update/download. Historical license texts remain preserved; the inventory defines the closure at the recorded lock checkpoint. The workspace lock has since changed; freshness and refresh conditions are described in [SOURCES](../docs/SOURCES.md#inventory-freshness).
 
 | Package | Version | Declared license | Preserved texts |
 | --- | --- | --- | --- |

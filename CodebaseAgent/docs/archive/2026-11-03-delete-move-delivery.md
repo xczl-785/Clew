@@ -1,6 +1,6 @@
 # 编辑完整度：Delete与Move技术交付
 
-2026-11-03。用户确认[四项后续方案](../coding-followups-plan.md)后，第一批补齐删除与移动；当前进度见[STATUS](../STATUS.md)，现行行为见[编辑契约](../contracts/EDITING_CONTRACT.md)。008保持原收口，不借此扩大其历史验收范围。
+2026-11-03。用户确认[四项后续方案](coding-followups-plan.md)后，第一批补齐删除与移动；当前进度见[STATUS](../STATUS.md)，现行行为见[编辑契约](../contracts/EDITING_CONTRACT.md)。008保持原收口，不借此扩大其历史验收范围。
 
 ## 交付与Codex对照
 

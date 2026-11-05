@@ -2,9 +2,9 @@
 
 ## 阅读顺序
 
-先读 README.md 与 docs/STATUS.md；设计任务再读 docs/DESIGN.md，场景实现与验收再读 docs/EXPERIMENTS.md。无需默认通读全部课程。
+先读 [README.md](README.md) 与 [docs/STATUS.md](docs/STATUS.md)；设计任务再读 [docs/DESIGN.md](docs/DESIGN.md)，场景实现与验收再读 [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md)。其他文档按[职责导航](docs/README.md)读取，无需默认通读全部课程。
 
-参与设计、实现或接手时，必须读工作区 [WORKFLOW.md](../WORKFLOW.md)。控制面先由学习者表达，Agent 整理并审查；机械工作直接完成，验证后讲解并复核理解。已有对话中的设计表达直接复用，不重复索要确认。
+参与设计、实现或接手时，必须读工作区 [WORKFLOW.md](../WORKFLOW.md)。控制面由 Agent 依据已确认目标和参考语义起草完整行为方案，学习者集中纠偏，Agent 审查后在已确认范围内连续实施；学习者主动选择逐场景表达时再采用更细节奏。机械工作直接完成，验证后讲解，完整能力闭环时集中复核理解。已有对话中的设计表达直接复用，不重复索要确认。
 
 实验契约位于 `D:\Program\codex\docs\learning\practice\0002-permission-sandbox-lab.md`。正式开始时按契约核对学习入口状态，并在 Codex 仓库通过 CodeGraph 重新定位源码与测试；工程内记录核对证据，不把契约中的路径当作已验证事实。
 

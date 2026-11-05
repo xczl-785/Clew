@@ -24,7 +24,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [FILE_REFERENCES_CONTRACT.md](contracts/FILE_REFERENCES_CONTRACT.md) | 输入框文件／目录补全、路径文字与搜索生命周期 | 修改文件引用、候选搜索或输入交付接入时 | 相应行为经确认后变化时 |
 | [MODEL_PROTOCOL_CONTRACT.md](contracts/MODEL_PROTOCOL_CONTRACT.md) | 完整响应接受、思考状态与跨协议历史投影 | 修改模型协议或续接时 | 已确认协议行为改变时 |
 | [OBSERVABILITY_CONTRACT.md](contracts/OBSERVABILITY_CONTRACT.md) | Trace 生产、作用域、顺序与安全诊断 | 修改运行观察时 | 事件语义经确认后变化时 |
-| [internationalization-plan.md](architecture/internationalization-plan.md) | 用户已通过的国际化设计基线；现行入口与验证见国际化能力文档 | 追溯国际化设计决定时 | 方案决定变化时；已落地规则应迁回对应契约/架构 |
+| [internationalization-plan.md](archive/internationalization-plan.md) | 用户已通过的国际化设计基线与原实施组织；现行入口与验证见国际化能力文档 | 追溯国际化设计决定时 | 仅纠正历史事实；现行规则变化更新对应契约/架构 |
 | [LOCALIZATION_STANDARD.md](guides/LOCALIZATION_STANDARD.md) | 产品文案的信达雅、术语、终端显示宽度与审校规范 | 创建、翻译或审校产品文本时 | 文案质量要求或语言约定变化时 |
 | [ARCHITECTURE.md](architecture/ARCHITECTURE.md) | 模块所有权、依赖和设计理由 | 判断类型归属与依赖时 | 责任边界变化时 |
 | [LOGGING_CONTRACT.md](contracts/LOGGING_CONTRACT.md) | 日志内容、级别、过滤、存储与故障语义 | 修改诊断记录或后端时 | 稳定日志行为变化时 |
@@ -41,7 +41,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 
 fixture 的文件树、问题、标准答案和事件剧本与测试数据放在 [tests/fixtures/repositories/README.md](../tests/fixtures/repositories/README.md)，避免把可执行测试规格混入长期项目目标。
 
-`src/prompts/compact.md` 是运行时压缩请求使用的提示词资产，属于实现输入，不是 Agent 工作指令或阶段计划；修改时按持久与压缩契约验证。源码和测试旁的 Markdown 按其运行时或测试用途读取，不自动提升为项目规则。
+`src/prompts/coding.md` 与 `src/prompts/compact.md` 是编译时嵌入的默认编码及压缩提示词，属于实现输入，不是维护工程的 Agent 指令或阶段计划；修改时分别按行为与持久/压缩契约验证。源码和测试旁的 Markdown 按其运行时或测试用途读取，不自动提升为项目规则。
 
 能力文档描述“代码现在已经实现并验证了什么”，必须引用实现和测试证据；`BEHAVIOR_CONTRACT.md` 路由到各行为领域的唯一契约，`ARCHITECTURE.md` 仍拥有责任边界，`STATUS.md` 仍拥有进行中的工作，`DEFERRED.md` 拥有延期主题及重新启动条件。
 
@@ -49,9 +49,9 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 | 位置 | 职责与使用方式 |
 | --- | --- |
-| docs 根目录 | 总入口、目标、当前状态、实践来源与 Codex 关系；WORKFLOW 仅为旧入口转址；ARCHITECTURE / INTERFACE_CONTRACT 两个转址临时兼容独立任务的旧入链，移除条件见各文件 |
+| docs 根目录 | 总入口、目标、当前状态、延期范围、实践来源与 Codex 关系；WORKFLOW 仅为旧入口转址 |
 | contracts/ | 必须遵守的行为；从 BEHAVIOR_CONTRACT 进入相关领域，规则只在唯一主题维护 |
-| architecture/ | 系统责任与实现设计；从 ARCHITECTURE 总览进入模型接入、模型协议或交互展示细节 |
+| architecture/ | 维护中的系统责任与实现设计；从 ARCHITECTURE 总览进入模型接入、模型协议或交互展示细节，已结束的阶段方案与固定版本调研归 archive |
 | guides/ | 操作者的接入、人工验收与排障步骤；不承担实现契约或验证流水 |
 | capabilities/ | 当前能力与稳定源码/测试证据；不记录阶段执行、评审或用户验收，相关历史由archive承接 |
 | archive/ | 已结束阶段的计划、调研、取舍和验证快照；只用于追溯，不据旧“待办”开启工作 |
@@ -63,10 +63,12 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 | archive/subagents/ | 已结束M1–M4阶段的原场景、架构取舍与渐进计划；当前行为归协作契约，操作归协作指南 |
 | archive/conversation-experience/ | 已结束体验切片的整包设计及固定版本CLI研究；未采纳推荐仍保留为历史候选 |
 | [assets/model-service/](assets/model-service/README.md) | 有日期边界的早期菜单渲染样本；README明确其历史用途，不代表当前界面 |
+| [assets/conversation-design/](assets/conversation-design/README.md) | 对话视觉方向及保存的生产缓冲对照；说明设计稿、合成样例与原生终端验收的区别 |
+| [assets/tui-spacing/](assets/tui-spacing/README.md) | 早期间距基线、实现快照与历史复现脚本；旧展示页已退役，不能覆盖原基线冒充当前界面 |
 
 通常从[STATUS](STATUS.md)确认有无活动切片，再查相关契约与能力。日常配置和验收从[操作流程](guides/model-service-testing.md)进入，会话目录操作见[会话检查](guides/conversation-testing.md)，排障见[日志使用](guides/LOGGING.md)；历史方案、固定外部源码证据与阶段结果统一由[Archive](archive/README.md)路由。文档归档不扩大验收范围，不把未采纳建议变为决定。
 
-工程外层另有独立管理的UI改造任务，其本地入口和阶段状态保持原管理边界；本次会话体验验收不代为关闭该任务。fixture、运行时prompt和本地临时导出仍按各自职责使用，不提升为项目指令。共用工作流唯一所有者为AgentLab根目录WORKFLOW，本目录同名文件仅为迁移入口。
+工程外层另有独立管理的 UI 改造任务，其本地入口和阶段状态保持原管理边界；P10 的实际终端待验收记录仍由原任务维护，后续界面优化的独立验收不代为关闭它。fixture、运行时 prompt 和本地临时导出仍按各自职责使用，不提升为项目指令。共用工作流唯一所有者为 AgentLab 根目录 WORKFLOW，本目录同名文件仅为迁移入口。
 
 部分历史调研引用本机Codex源码、学习材料及`.scratch`实验产物，用于固定版本证据追溯，不是运行依赖，也不保证其他机器可访问。缺少这些材料时仍可使用现行契约、能力和操作指南；需要复验该历史结论时再取得记录所指的版本与实验输入。
 
@@ -74,7 +76,7 @@ fixture 的文件树、问题、标准答案和事件剧本与测试数据放在
 
 - `DEVELOPMENT.md`：当前开发入口已由 README、AGENTS 和 capability 文档覆盖；出现面向外部贡献者且无法由现有入口承载的稳定开发流程时再创建。
 - `CONTRIBUTING.md`：当前是个人学习工程，没有独立贡献流程。
-- `SECURITY.md`：第一版安全约束已由行为契约拥有；对外发布或增加写工具后再建立。
+- `SECURITY.md`：当前读写与执行安全约束已由主题契约拥有；对外发布且需要独立漏洞报告/披露流程时再建立。
 - ADR 目录：等多个已接受决定需要长期追踪时再建立。
 - API Reference：当前没有独立公共库消费者；出现需要跨实现版本依赖的公共 API 使用方时再建立。
 

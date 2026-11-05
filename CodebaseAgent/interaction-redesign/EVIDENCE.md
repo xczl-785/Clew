@@ -56,7 +56,7 @@
 
 可复算最小场景：一轮问题→一个工具批次/调用→成功Output→回答。恢复后可生成7个Conversation条目：恢复说明、旧Session分隔、问题、工具活动、工具输出、回答、当前Session说明，其中4个以System开头。此数量来自确定性代码映射，不是终端截图实测。
 
-timeline初始化为空，只加入此次open的recovery_events。当前[界面契约](../docs/INTERFACE_CONTRACT.md)明确不持久Trace；正常结束后恢复没有修复动作，旧timeline为空属于既有能力边界。首次悬空调用恢复可产生未知结果/中断修复事件，二次恢复不重复修复，因此也可能为空。持久Call/Output不包含完整queued/admitted/started/finished观测序列，不能拼成原timeline并冒充重放。
+timeline初始化为空，只加入此次open的recovery_events。当前[界面契约](../docs/contracts/INTERFACE_CONTRACT.md)明确不持久Trace；正常结束后恢复没有修复动作，旧timeline为空属于既有能力边界。首次悬空调用恢复可产生未知结果/中断修复事件，二次恢复不重复修复，因此也可能为空。持久Call/Output不包含完整queued/admitted/started/finished观测序列，不能拼成原timeline并冒充重放。
 
 离线检查已通过：
 

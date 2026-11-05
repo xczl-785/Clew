@@ -2,7 +2,7 @@
 
 本文是实现前调研，不声明 CodebaseAgent 已支持文本选择或复制。参考本机 `D:/Program/codex` 的 `cb552fb7e`；当前工程基线为 `6899995`。结论来自源码静态阅读，没有运行 Codex、实际写剪贴板或实测宿主快捷键。截图本身不能判定选区由终端还是应用拥有。
 
-后续架构、工作量与四阶段交付评估见[渐进计划](mouse-selection-copy-plan.md)。基线后的评审修复与F6退役另见[交付记录](../archive/2026-10-23-tui-review-fixes-and-f6-retirement.md)，下文源码差异保留调研时点。
+后续架构、工作量与四阶段交付评估见[渐进计划](../architecture/mouse-selection-copy-plan.md)。基线后的评审修复与F6退役另见[交付记录](2026-10-23-tui-review-fixes-and-f6-retirement.md)，下文源码差异保留调研时点。
 
 ## 结论
 
@@ -74,7 +74,7 @@ Codex 的只读路径也有区别：transcript保留逻辑文本与显示行映�
 
 ## 实现顺序与验证
 
-先处理[结构评审](../archive/2026-10-23-tui-structure-review.md)中的历史阅读锚点排序风险，然后按职责分片，片间可连续推进，不要求用户逐个批准内部类型。
+先处理[结构评审](2026-10-23-tui-structure-review.md)中的历史阅读锚点排序风险，然后按职责分片，片间可连续推进，不要求用户逐个批准内部类型。
 
 | 切片 | 可验证结果 |
 | --- | --- |

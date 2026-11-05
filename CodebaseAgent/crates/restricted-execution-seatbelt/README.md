@@ -42,4 +42,8 @@ using new temporary directories and controlled processes. A failing sandbox laun
 not an ignored success or permission to retry without sandboxing. Application installation remains
 owned by `scripts/dev-install.sh`; `.sbpl` assets are embedded at compile time.
 
-Current progress, evidence and remaining decisions belong to [CBA STATUS](../../docs/STATUS.md).
+Current progress and remaining decisions belong to [CBA STATUS](../../docs/STATUS.md).
+The extraction and platform-validation record is retained in
+[macOS sandbox delivery](../../docs/archive/2026-11-03-macos-sandbox-extraction.md);
+application-visible behavior belongs to the
+[permission execution contract](../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md).

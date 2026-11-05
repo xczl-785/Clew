@@ -1,10 +1,10 @@
 # 008 建议范围与 Codex 编码能力对照
 
-008所选范围已于2026-11-02验收收口，见[结果与验收边界](archive/2026-11-02-coding-practice-closure.md)。下文保留当时的范围选择与固定版本对照，不是后续当前能力清单。2026-11-03用户已启动四项后续，比较及验收设计见[后续方案](coding-followups-plan.md)，当前能力见[编辑能力](capabilities/coding-edits.md)，进度由STATUS管理。
+008所选范围已于2026-11-02验收收口，见[结果与验收边界](2026-11-02-coding-practice-closure.md)。下文保留当时的范围选择与固定版本对照，不是后续当前能力清单。2026-11-03用户已启动四项后续，比较及验收设计见[后续方案](coding-followups-plan.md)，当前能力见[编辑能力](../capabilities/coding-edits.md)，进度由STATUS管理。
 
-后续第2项整体审阅已由用户明确延期，第4项多Agent编码集成已完成技术、真实体验与理解复核并收口，见[体验记录](archive/2026-11-03-multi-agent-coding-experience.md)。自建撤销及“接受=已查看”已取消。表中stage/revert属于App产品对照，不是终端TUI已有的逐文件操作入口，也不构成本项目待补承诺；未来Git接入再考虑基于Git的工作区撤销。TUI协作能力支持委派与汇总，不等同自动解决写入冲突或保证组合正确。
+后续第2项整体审阅已由用户明确延期，第4项多Agent编码集成已完成技术、真实体验与理解复核并收口，见[体验记录](2026-11-03-multi-agent-coding-experience.md)。自建撤销及“接受=已查看”已取消。表中stage/revert属于App产品对照，不是终端TUI已有的逐文件操作入口，也不构成本项目待补承诺；未来Git接入再考虑基于Git的工作区撤销。TUI协作能力支持委派与汇总，不等同自动解决写入冲突或保证组合正确。
 
-核对日期：2026-11-02。本文帮助学习者确认008与Codex的差距。用户已选择现成apply_patch、单Call多文件和Turn累计差异，下面已按这一选择更新；具体方案见[008计划](coding-integration-plan.md)，实施门禁只看[STATUS](STATUS.md)，四项延期条件看[DEFERRED](DEFERRED.md)。“做完后”指完成相应实现与验收，不能当作当前已具备。
+核对日期：2026-11-02。本文帮助学习者确认008与Codex的差距。用户已选择现成apply_patch、单Call多文件和Turn累计差异，下面已按这一选择更新；具体方案见[008计划](coding-integration-plan.md)，实施门禁只看[STATUS](../STATUS.md)，四项延期条件看[DEFERRED](../DEFERRED.md)。“做完后”指完成相应实现与验收，不能当作当前已具备。
 
 源码基线为本机 Codex `59cd242d5ea7464c8450b9f50a802ffdba0a7407`；相关源码无本地差异。CLI/core 的编辑和进程语义按此版本静态核对；App 的审阅和 worktree 产品能力按当日官方文档说明，不假设全部客户端都具备。未编译或运行上游测试，不评价模型修复正确率或宣称能力百分比。
 
@@ -22,7 +22,7 @@
 | 保留用户其他修改 | 局部操作结合模型的保留要求；不能泛化为整仓版本锁 | 基于当前内容局部替换；保证范围为匹配规则及受支持写入机制，不保证业务判断一定正确 |
 | 部分失败 | ApplyPatchFailure携带已发生delta；不精确时标记exact=false；不自动回滚 | 复用并适配单Call内跨文件的实际delta/失败/精度事实，多Call仍分别保留结果 |
 
-源码依据：[操作语法](../../../codex/codex-rs/apply-patch/src/parser.rs)、[文件应用与失败delta](../../../codex/codex-rs/apply-patch/src/lib.rs)、[多片段计算](../../../codex/codex-rs/apply-patch/src/file_update.rs)、[匹配策略](../../../codex/codex-rs/apply-patch/src/seek_sequence.rs)。重点位置：parser.rs:39/66，lib.rs:213/254/279/391/438/473/501/583/603/619/647/765，file_update.rs:25/60，seek_sequence.rs:12/35/41/54/77/97。
+源码依据：[操作语法](../../../../codex/codex-rs/apply-patch/src/parser.rs)、[文件应用与失败delta](../../../../codex/codex-rs/apply-patch/src/lib.rs)、[多片段计算](../../../../codex/codex-rs/apply-patch/src/file_update.rs)、[匹配策略](../../../../codex/codex-rs/apply-patch/src/seek_sequence.rs)。重点位置：parser.rs:39/66，lib.rs:213/254/279/391/438/473/501/583/603/619/647/765，file_update.rs:25/60，seek_sequence.rs:12/35/41/54/77/97。
 
 Codex的Add可覆盖是底层实现的操作语义，不代表用户任务授权任意覆盖。008沿复用语义接入权限和实际变化记录；已撤销原先create-only、唯一精确匹配及每Call单文件的提案，不在现行对照中保留为目标。
 
@@ -43,11 +43,11 @@ Codex的Add可覆盖是底层实现的操作语义，不代表用户任务授权
 | 专门代码审查 | CLI/IDE的review入口可选择未提交/分支/提交范围 | 模型仍可按普通任务阅读并评审；不新增专用review任务、范围选择或结果面板 |
 | Git交付 | App worktree流程提供建分支、提交/推送/PR等产品入口 | 不新增自动提交/推送/PR；命令能否执行仍取决于权限、凭据和用户授权，默认元数据写保护不可忽略 |
 
-进程源码：[请求中的TTY、等待及进程身份](../../../codex/codex-rs/core/src/unified_exec/mod.rs)、[续接进程与结果](../../../codex/codex-rs/core/src/unified_exec/process_manager.rs)、[命令输出](../../../codex/codex-rs/core/src/tools/context.rs)。关键位置：mod.rs:110–138，process_manager.rs:879/895/1002/1075/1106，context.rs:380。本地边界见[受限命令能力](capabilities/restricted-commands.md)。
+进程源码：[请求中的TTY、等待及进程身份](../../../../codex/codex-rs/core/src/unified_exec/mod.rs)、[续接进程与结果](../../../../codex/codex-rs/core/src/unified_exec/process_manager.rs)、[命令输出](../../../../codex/codex-rs/core/src/tools/context.rs)。关键位置：mod.rs:110–138，process_manager.rs:879/895/1002/1075/1106，context.rs:380。本地边界见[受限命令能力](../capabilities/restricted-commands.md)。
 
-差异源码：[TurnDiffTracker](../../../codex/codex-rs/core/src/turn_diff_tracker.rs):47/92/97/108/184/236、[工具事件消费delta](../../../codex/codex-rs/core/src/tools/events.rs):281/308。它不重读整个工作区，不能覆盖任意Shell、格式化器或外部编辑器的全部变化。模型报告、单次工具差异、Turn净差异和Git总diff各有不同来源，不能互相冒充。
+差异源码：[TurnDiffTracker](../../../../codex/codex-rs/core/src/turn_diff_tracker.rs):47/92/97/108/184/236、[工具事件消费delta](../../../../codex/codex-rs/core/src/tools/events.rs):281/308。它不重读整个工作区，不能覆盖任意Shell、格式化器或外部编辑器的全部变化。模型报告、单次工具差异、Turn净差异和Git总diff各有不同来源，不能互相冒充。
 
-Plan源码：[Plan模板](../../../codex/codex-rs/collaboration-mode-templates/templates/plan.md)、[进度工具](../../../codex/codex-rs/core/src/tools/handlers/plan.rs)、[提问处理器](../../../codex/codex-rs/core/src/tools/handlers/request_user_input.rs)。Plan指令和模式分支不等于文件系统自动只读。
+Plan源码：[Plan模板](../../../../codex/codex-rs/collaboration-mode-templates/templates/plan.md)、[进度工具](../../../../codex/codex-rs/core/src/tools/handlers/plan.rs)、[提问处理器](../../../../codex/codex-rs/core/src/tools/handlers/request_user_input.rs)。Plan指令和模式分支不等于文件系统自动只读。
 
 官方产品依据（当日查阅）：[CLI与专用review](https://learn.chatgpt.com/docs/codex/cli)、[审阅面板与stage/revert](https://learn.chatgpt.com/docs/code-review?surface=app)、[Git worktrees及交付流程](https://learn.chatgpt.com/docs/environments/git-worktrees)、[权限与审批](https://learn.chatgpt.com/docs/agent-approvals-security)、[Subagents与并行写入注意事项](https://learn.chatgpt.com/docs/agent-configuration/subagents)。这些产品入口不代表本机固定core版本的全部客户端体验。
 

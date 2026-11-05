@@ -6,6 +6,17 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-03 至 2026-11-05 交付与排障](2026-11-05-recent-delivery-history.md) | 从 STATUS 完整迁出的 17 段经过、验证及安装指纹；较晚实现可替代早期判断，待验收事项仍归当前 STATUS |
+| [008 原行为草案与计划](coding-integration-plan.md) | 2026-11-02 已收口实践的范围、M1–M4、保护边界与反例审查；当前编辑行为归契约 |
+| [008 固定版本能力对照](coding-codex-comparison.md) | 当时的 Codex core/App 差异与范围选择，不是当前功能缺口清单 |
+| [008 后续四项原方案](coding-followups-plan.md) | 删除/移动、长命令、审阅及多 Agent 编码的原组织与验收设计；剩余范围统一归 DEFERRED |
+| [运行时栈修复前交接](runtime-stack-handoff.md) | 原崩溃证据、授权与现场材料位置；修复结果由 2026-11-02 交付记录承接，不再安排实施 |
+| [对话呈现原方案](conversation-presentation-plan.md) | 已验收的 2026-10-23 设计与实施切片；现行呈现规则归界面契约及交互架构 |
+| [TUI 间距原准备方案](tui-spacing-plan.md) | 首轮与第二轮确认范围及准备阶段限制；保留设计依据，不把旧“未改生产”当作当前状态 |
+| [观察区退役原方案](observation-retirement.md) | 2026-10-27 公共输入反馈及 F2/F3/弹窗关闭的历史切片；后续快捷键变化另有记录 |
+| [输入反馈归属探索](input-feedback-disposition.md) | 2026-10-27 实施前的本地调查、外部比较及被采纳方向；当前机制归交互架构 |
+| [鼠标选择与复制调研](mouse-selection-copy-research.md)及[原文映射调查](mouse-selection-transcript-notes.md) | 固定旧版本源码与选型依据；维护中的数据流及责任仍在 architecture/mouse-selection-copy-plan |
+| [国际化原系统方案](internationalization-plan.md) | 已实现设计基线及当时盘点/阶段安排；现行规则、语言质量与入口各有契约、规范和能力所有者 |
 | [2026-11-03 主目录启动诊断](2026-11-03-home-startup-diagnostic.md) | HOME包含应用数据触发保护的复现、三语指引、项目启动与安装版PTY验证；目录边界保持 |
 | [2026-11-03 Mac沙箱提取与接入](2026-11-03-macos-sandbox-extraction.md) | 固定Codex Seatbelt来源、独立模块/原生夹具/CBA接线、进程身份与别名修正、Mac安装及已复现基线失败；用户验收与Windows原生回归分开 |
 | [2026-11-03 多Agent订单工具体验与收口](2026-11-03-multi-agent-coding-experience.md) | 安装版两子分工、空价格失败followup修正及22项集成通过；用户确认关键理解并关闭第4项，剩余Deferred归STATUS |
@@ -104,4 +115,4 @@
 - [对话区域体验专题](conversation-experience/README.md)
 - [对话区域技术实现方案](conversation-experience/technical-design.md)
 
-这些材料保留原设计语境与未采纳选项，已落地规则由当前契约和能力文档维护；延期启动条件只归STATUS。独立实验的本地源码、临时渲染和外部链接不是本次重新验证的证据。
+这些材料保留原设计语境与未采纳选项，已落地规则由当前契约和能力文档维护；延期启动条件归 [DEFERRED](../DEFERRED.md)，是否已启动及下一动作归 STATUS。独立实验的本地源码、临时渲染和外部链接不是本次重新验证的证据。

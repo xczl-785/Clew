@@ -30,7 +30,7 @@
 
 沿现有Worker/Exclusive、Call/Output和恢复链路接入。多文件应用可部分失败；取消不回滚，缺失结果不重放。互斥范围只覆盖共享同一执行域的工作，不是外部编辑器或所有进程的锁。
 
-Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽或前像连续性断裂会使它不可用。Shell、格式化器及外部修改不自动纳入，不提供完整工作区变更归属。整体审阅、长命令和多Agent编码集成的推进范围由STATUS及[后续方案](../coding-followups-plan.md)管理。
+Turn差异只跟踪确认的patch delta；不精确结果、累计预算耗尽或前像连续性断裂会使它不可用。Shell、格式化器及外部修改不自动纳入，不提供完整工作区变更归属。长命令续接与多Agent编码的当前能力分别见[受限命令](restricted-commands.md)和[Subagent](subagents.md)；整体审阅、stdin/PTY及其他剩余范围的重开条件只由[Deferred](../DEFERRED.md)管理，当前动作见[STATUS](../STATUS.md)。
 
 ## 回归定位与影响面
 

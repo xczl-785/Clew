@@ -8,7 +8,7 @@
 2. 模型—工具循环的状态、因果关系和结束条件可测试；
 3. CLI、模型供应商、存储和仓库增强能力可以替换，而不重写核心语义。
 
-当前workspace包含主package `codebase-agent`、`crates/responses-protocol`、`crates/restricted-execution-mxc`及`crates/coding-patch`，分别承接协议校验、MXC执行后端和固定版本补丁/差异算法。其余目录表示主package内责任边界，不为形式统一继续拆crate。MXC源码与锁文件归CBA统一维护，不再依赖兄弟工程。应用与helper分两次Cargo调用构建，只有后者启用`helper-backend`，避免feature统一把SDK引入应用依赖图。
+当前workspace包含主package `codebase-agent`、`crates/responses-protocol`、`crates/restricted-execution-mxc`、`crates/restricted-execution-seatbelt`及`crates/coding-patch`，分别承接协议校验、Windows MXC与macOS Seatbelt执行后端和固定版本补丁/差异算法。其余目录表示主package内责任边界，不为形式统一继续拆crate。MXC源码与锁文件归CBA统一维护，不再依赖兄弟工程。应用与helper分两次Cargo调用构建，只有后者启用`helper-backend`，避免feature统一把SDK引入应用依赖图。
 
 详细设计按变化领域查阅：[模型接入](model-access.md)、[模型协议](model-protocols.md)、[交互展示](interaction.md)。总览保留系统责任与事实所有者。
 
@@ -232,6 +232,16 @@ CLI/TUI 不直接操作 History 或 Tool Handler，不保存不可重建的重�
 
 输入副本、显示分组、终端与托管会话元数据的详细所有权见[交互展示架构](interaction.md)。客户端协调只在旧执行完成后启动下一轮，不接管 Agent 的循环或持久事实。
 
+### 国际化与应用偏好
+
+`src/i18n/` 拥有不可变语言注册表、Fluent资源、生成的类型化消息工厂及显式 `LocaleSnapshot`。`Text` 表达原始数据、待解析消息和独立行列表；领域错误提供消息投影，不持有全局语言，也不从译文反推状态。`locales/*.schema.json` 由 `build.rs` 校验并生成工厂，语言资源独立于业务控制流。
+
+`src/application_settings/` 拥有启动来源选择、平台系统语言检测与用户级 `settings.json`；锁、版本比较和共享原子替换机制负责先保存后发布。它不依赖模型配置、目标仓库或Thread。TUI保存语言快照，切换只使布局失效，不写回对话源文。设置模态的事件确认先于下一事件取消判定，避免快速Esc误取消后台任务。入口与测试见[国际化能力](../capabilities/internationalization.md)。
+
+### `src/usage.rs`
+
+拥有已接受模型样本的供应方无关计量值、实际模型身份和纯累计规则。`agent/model_sampling.rs`在响应规范化成功后先通过ThreadStore保存计量，再发布实时观察；组合根为Agent注入冻结的服务/模型身份。`thread_store`拥有计量JSONL事实、请求身份唯一性及完整日志统计恢复，checkpoint不裁剪统计。`RestoredSessionView.usage`将恢复快照交给TUI；TUI只显示快照并以同一累计规则接纳当前主Session的新样本，不读取日志、不重放历史Trace。该模块不拥有模型History、缓存服务或计费价格。
+
 ## Dependency direction
 
 ```text
@@ -319,13 +329,3 @@ CodebaseAgent 不加入 Codex workspace：
 - 系统化摘要质量判断和更复杂的上下文选择策略。
 
 只有出现第二个真实实现或当前实现造成明确耦合时，才为这些变化增加更复杂的抽象。
-
-### 国际化与应用偏好
-
-`src/i18n/` 拥有不可变语言注册表、Fluent资源、生成的类型化消息工厂及显式 `LocaleSnapshot`。`Text` 表达原始数据、待解析消息和独立行列表；领域错误提供消息投影，不持有全局语言，也不从译文反推状态。`locales/*.schema.json` 由 `build.rs` 校验并生成工厂，语言资源独立于业务控制流。
-
-`src/application_settings/` 拥有启动来源选择、平台系统语言检测与用户级 `settings.json`；锁、版本比较和共享原子替换机制负责先保存后发布。它不依赖模型配置、目标仓库或Thread。TUI保存语言快照，切换只使布局失效，不写回对话源文。设置模态的事件确认先于下一事件取消判定，避免快速Esc误取消后台任务。入口与测试见[国际化能力](../capabilities/internationalization.md)。
-
-### `src/usage.rs`
-
-拥有已接受模型样本的供应方无关计量值、实际模型身份和纯累计规则。`agent/model_sampling.rs`在响应规范化成功后先通过ThreadStore保存计量，再发布实时观察；组合根为Agent注入冻结的服务/模型身份。`thread_store`拥有计量JSONL事实、请求身份唯一性及完整日志统计恢复，checkpoint不裁剪统计。`RestoredSessionView.usage`将恢复快照交给TUI；TUI只显示快照并以同一累计规则接纳当前主Session的新样本，不读取日志、不重放历史Trace。该模块不拥有模型History、缓存服务或计费价格。

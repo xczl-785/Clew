@@ -222,6 +222,14 @@ Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独
 
 规模性能可通过[性能基准指南](../guides/tui-performance.md)复跑；该测量不宣称已完成布局虚拟化，也不替代真实终端体验。
 
+### 弹窗关闭与取消
+
+Esc优先返回/关闭当前页面、内部编辑/确认或候选；前台层全部关闭后再按Esc才取消Turn。事件确认同步前台状态，防止快速连续按键穿透；不修改其余快捷键或运行中命令分发。
+
+### 对话用量显示
+
+`/usage`的`本对话累计（主线程）`跨重启保留，最近请求采用样本保存的实际模型名称；切换同一Thread的模型或重建Session后从恢复快照继续。计量元数据独立于模型History和可见消息，压缩及翻页不重置。已有日志没有完整计量时显示历史不完整，首次新增计量后也不将旧请求当作零值。恢复与实时累计使用同一规则，事实与失败边界见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)。
+
 ## Impact Surface
 
 | Change area | Recheck |
@@ -238,9 +246,3 @@ Ctrl+R手动改名，Enter保存、Esc取消，空值恢复默认；元数据独
 [具名回归定位](evidence/tui-conversation.md)说明自动化证据覆盖面；列出测试不表示已运行，字符网格和合成输入不替代真实终端体验。
 
 执行批次、诊断演进和验收事实归[证据历史](../archive/2026-10-23-tui-capability-evidence-history.md)、[M0.5记录](../archive/2026-10-21-steer-delivery-and-experience.md)、[架构治理记录](../archive/2026-10-21-architecture-governance-delivery.md)和[会话收束记录](../archive/2026-10-16-conversation-and-model-closure.md)。当前工作与待确认项只由[STATUS](../STATUS.md)维护。
-
-### 弹窗关闭与取消
-
-Esc优先返回/关闭当前页面、内部编辑/确认或候选；前台层全部关闭后再按Esc才取消Turn。事件确认同步前台状态，防止快速连续按键穿透；不修改其余快捷键或运行中命令分发。
-
-`/usage`的`本对话累计（主线程）`跨重启保留，最近请求采用样本保存的实际模型名称；切换同一Thread的模型或重建Session后从恢复快照继续。计量元数据独立于模型History和可见消息，压缩及翻页不重置。已有日志没有完整计量时显示历史不完整，首次新增计量后也不将旧请求当作零值。恢复与实时累计使用同一规则，事实与失败边界见[持久恢复契约](../contracts/PERSISTENCE_CONTRACT.md#请求用量持久化)。

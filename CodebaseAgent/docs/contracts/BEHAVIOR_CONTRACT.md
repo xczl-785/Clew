@@ -67,7 +67,7 @@ ThreadId 和 SessionId 由创建或恢复相应生命周期的上层提供，并
        ↓
      按批次顺序调度 Registry 查找与工具校验
        ↓
-     Handler 在 Repository Binding 内执行
+     Handler 在该工具获准的资源范围内执行
        ↓
      记录对应 Output
        ↓

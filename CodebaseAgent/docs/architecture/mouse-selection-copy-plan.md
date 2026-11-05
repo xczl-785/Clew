@@ -1,6 +1,6 @@
-﻿# 鼠标选择与复制：实现方案与验证边界
+# 鼠标选择与复制：实现方案与验证边界
 
-本文记录剪贴板实现的取舍和责任，不维护任务进度、测试批次、安装结果或用户验收记录；当前行为由[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)和[界面契约](../contracts/INTERFACE_CONTRACT.md#selection-and-copy)拥有。前期证据见[调研](mouse-selection-copy-research.md)及[Codex只读视图证据](mouse-selection-transcript-notes.md)。
+本文记录剪贴板实现的取舍和责任，不维护任务进度、测试批次、安装结果或用户验收记录；当前行为由[对话能力](../capabilities/tui-conversation.md#选择与纯文本复制)和[界面契约](../contracts/INTERFACE_CONTRACT.md#selection-and-copy)拥有。前期证据见[调研](../archive/mouse-selection-copy-research.md)及[Codex只读视图证据](../archive/mouse-selection-transcript-notes.md)。
 
 ## 范围与取舍
 

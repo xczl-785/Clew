@@ -1,6 +1,6 @@
 # 运行时栈配置修复交接
 
-交接日期：2026-11-02。本文保留普通对话栈溢出修复前的诊断、授权边界和交接快照；以下各节描述交接当时的状态，不再作为待实施指令。后续修复、安装和验证结果见[修复记录](archive/2026-11-02-runtime-stack-fix.md)，项目当前动作与未验收事项由 [STATUS](STATUS.md) 管理。原始转储和日志仍须保留。
+交接日期：2026-11-02。本文保留普通对话栈溢出修复前的诊断、授权边界和交接快照；以下各节描述交接当时的状态，不再作为待实施指令。后续修复、安装和验证结果见[修复记录](2026-11-02-runtime-stack-fix.md)，项目当前动作与未验收事项由 [STATUS](../STATUS.md) 管理。原始转储和日志仍须保留。
 
 ## 目标、授权和边界
 
@@ -17,8 +17,8 @@
 
 ## 最短阅读顺序与工作方式
 
-1. 工程 [AGENTS](../AGENTS.md)、[STATUS](STATUS.md)、工作区 [WORKFLOW](../../WORKFLOW.md)。
-2. 本文；实施时按需读取 [行为契约入口](contracts/BEHAVIOR_CONTRACT.md)、[界面契约](contracts/INTERFACE_CONTRACT.md)和 [架构入口](architecture/ARCHITECTURE.md)。
+1. 工程 [AGENTS](../../AGENTS.md)、[STATUS](../STATUS.md)、工作区 [WORKFLOW](../../../WORKFLOW.md)。
+2. 本文；实施时按需读取 [行为契约入口](../contracts/BEHAVIOR_CONTRACT.md)、[界面契约](../contracts/INTERFACE_CONTRACT.md)和 [架构入口](../architecture/ARCHITECTURE.md)。
 3. `src/main.rs`、`.cargo/config.toml`、`scripts/dev-install.ps1` / `scripts/dev-install.sh` 及被入口实际调用的相关模块。若涉及运行线程、取消或生命周期，再读取对应契约。
 
 用户已选择工作节奏：集中对齐、范围内连续推进、必要轻量对抗审查、验证后交付，不逐小步重复确认。实施前走查正常、失败及边界场景；测试与改动相称。当前任务是Rust工程，不涉及C++。仓库有CodeGraph索引，理解/定位源码先用CodeGraph；不为本任务重建索引。外部Codex仅作只读参考，不引入源码路径依赖。

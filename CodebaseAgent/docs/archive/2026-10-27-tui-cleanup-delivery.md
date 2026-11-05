@@ -1,6 +1,6 @@
 # 公共反馈、F2/F3退役与弹窗关闭技术交付
 
-本记录只描述本次技术交付与验证边界；当前进度见[STATUS](../STATUS.md)，已确认范围见[渐进方案](../architecture/observation-retirement.md)。主Agent独立实施，没有委派实现任务。
+本记录只描述本次技术交付与验证边界；当前进度见[STATUS](../STATUS.md)，已确认范围见[渐进方案](observation-retirement.md)。主Agent独立实施，没有委派实现任务。
 
 ## 交付行为
 

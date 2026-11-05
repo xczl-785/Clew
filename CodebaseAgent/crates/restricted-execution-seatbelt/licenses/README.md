@@ -17,6 +17,11 @@ the registry package checksum identifies the downloaded package, not a reconstru
 The local root crate's source/notice hashes are kept at its existing owners instead of duplicating
 its source into this directory.
 
+The root crate's `LICENSE` and `NOTICE` hashes in this inventory match their committed Git blob
+bytes. On Windows, checkout line-ending conversion can produce CRLF working-tree copies with
+different byte hashes; verify these two entries against `git show HEAD:<repository-relative-path>`
+when that conversion applies. This does not change the recorded source bytes or license text.
+
 `dependencies/` and `consumer-extra/` contain package-level LICENSE/NOTICE/COPYRIGHT/COPYING
 artifacts from the exact cached packages, including every Unicode license required by composite
 SPDX expressions. No source code, tokens, runtime configuration, AppleDouble `._*` files, or

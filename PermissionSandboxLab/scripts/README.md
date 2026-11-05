@@ -1,5 +1,7 @@
 # M3 受控观察
 
+本文保留固定观察工具的复现方法。实验完成情况与范围限制见 [STATUS](../docs/STATUS.md)，已归档的运行结果见 [M3 真实观察报告](../docs/evidence/m3-observation-20260914/README.md)；以下命令供按需复现，不是尚待执行的收尾清单。
+
 若启动前检查阻止运行，先执行 `python scripts/m3_observe.py --diagnose-only`，回传 restricted/admin 两项结果。此命令只读当前进程权限，不创建目录、不启动 Codex。旧提示合并了两个原因，不能仅凭它判断是否管理员；readiness 只记录 restricted，未记录 admin。
 
 2026-09-14 用户决定跳过非管理员终端对照，直接使用现有管理员终端。已确认用户诊断为 restricted=false、admin=true，本机 EnableLUA=0；不修改 UAC、不创建标准账户。脚本允许管理员启动并记录实际令牌状态，沙箱后端仍为 unelevated；观察结论限定于所记录的管理员启动环境，不外推为非管理员环境验收。

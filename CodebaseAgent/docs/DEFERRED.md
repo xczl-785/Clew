@@ -6,7 +6,7 @@ Skills 的 7 项明细由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 唯一维护�
 
 ## 分类索引
 
-按可启动性/依赖分类，共 45 项；缓存命中检测与 `/usage` 已转入 STATUS Active。分类是当前判断，不是启动授权；每项的具体边界以正文为准。
+按可启动性/依赖分类，共 45 个索引入口，其中 S14 保留原编号并合入 S22-D，不是另一项独立实施任务。缓存检测、固定前缀及用量持久化已经交付，待验收边界见 [STATUS](STATUS.md)。分类不是启动授权；每项的具体边界以正文为准。
 
 ### 可直接启动（7）
 
@@ -58,8 +58,8 @@ Skills 的 7 项明细由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md) 唯一维护�
 - [持久化故障恢复与数据一致性设计](#持久化故障恢复与数据一致性设计)
 - [模型接入生命周期与配置流程再盘点（Deferred）](#模型接入生命周期与配置流程再盘点deferred)
 - [项目trust生命周期](#项目规则对齐后续本轮不自动启动)
-- [S14 主动刷新与自动监控统一交互](#skills-延期索引)
-- [S22-D 完整world state统一机制](#skills-延期索引)
+- [S14 主动刷新与自动监控（合入 S22-D）](#skills-延期索引)
+- [S22-D Skills 环境同步全盘核对与改造](#skills-延期索引)
 - [SDK 双协议支持（调研完成，未启动）](#sdk-双协议支持调研完成未启动)
 
 ### 缺陷/验证闭环（5）
@@ -148,9 +148,9 @@ Git仓库差异、暂存及基于Git的工作区撤销尚未接入。用户明�
 
 S14、S18、S22-D、S23、S24-D、S25、S27 已按用户确认范围记录于 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。该文档唯一维护明细与启动条件；本次行为对齐不启动延期功能。
 
-## 缓存命中检测、显示与优化（已启动）
+## 缓存增强的范围归属
 
-本专题已按用户确认范围进入 [STATUS 的 Active](STATUS.md#缓存命中检测与-usage)；检测与 `/usage` 已技术实现，真实 Provider 验收待做。2026-11-04用户启动最小缓存修复：仅固定Skill目录请求前缀，保持现有缓存key和完整工具投影；Skill监控、目录发送、持久基线/变化追加及增量world state统一归[Skills环境同步完整专题](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，用户后续将在该项完整完成全盘核对与改造；通用AdditionalTools仍归S23延期。实际服务端收益须安装后连续请求对照，不因源码完成而宣称命中问题已解决。
+检测、`/usage`、Skill 固定请求前缀及 Thread 用量持久化已交付；当前待验收范围见 [STATUS](STATUS.md#前序交付仍保留的验收边界)，前缀修复的实际样本与历史统计口径见[交付记录](archive/2026-11-05-recent-delivery-history.md#缓存命中排查与最小skill前缀修复2026-11-04)。本节只路由仍延期的增强：Skill 监控、目录发送、持久基线/变化追加及增量 world state 统一归 [S22-D 完整专题](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，通用 AdditionalTools 与其他提示缓存增强归 S23。不得把一次接入的命中改善当作上述完整机制已经交付。
 
 ## GPT账号偶发Responses未知事件拒绝
 

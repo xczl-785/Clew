@@ -86,4 +86,4 @@
 
 ## 相关工程事实入口
 
-[界面契约](../docs/INTERFACE_CONTRACT.md)、[架构](../docs/ARCHITECTURE.md)、[CLI/TUI 能力](../docs/capabilities/cli-views.md)、[TUI 源码](../src/tui.rs)。这些文件描述既有工程，不因本任务草案自动改变。
+[界面契约](../docs/contracts/INTERFACE_CONTRACT.md)、[架构](../docs/architecture/ARCHITECTURE.md)、[CLI/TUI 能力](../docs/capabilities/cli-views.md)、[TUI 源码](../src/tui.rs)。这些文件描述既有工程，不因本任务草案自动改变。

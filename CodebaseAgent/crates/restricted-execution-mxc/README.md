@@ -2,7 +2,7 @@
 
 CodebaseAgent 内置的 Windows MXC 执行 crate，源码位于 `crates/restricted-execution-mxc`，与应用共用 workspace、`Cargo.lock` 和构建目录。它保留独立的请求与执行接口，不依赖 Agent/Turn/History 类型，也不依赖 Codex 安装、源码路径或 workspace。固定 MXC 后端提交为 `6cd3d58f05d3447e67109cfb75e042803b843ca4`。
 
-当前进度和下一步只看 [CBA STATUS](../../docs/STATUS.md)。模块工作规则见 [AGENTS](AGENTS.md)，产品权限行为见 [权限执行契约](../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，应用适配与验证入口见 [接入说明](docs/codebase-agent-integration.md)。
+当前进度和下一步只看 [CBA STATUS](../../docs/STATUS.md)。模块工作规则见 [AGENTS](AGENTS.md)，产品权限行为见 [权限执行契约](../../docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，应用适配与验证入口见 [接入说明](docs/codebase-agent-integration.md)。调查、来源、接口说明和历史验证的职责与阅读路线见 [模块文档索引](docs/README.md)。
 
 ## 使用与维护边界
 

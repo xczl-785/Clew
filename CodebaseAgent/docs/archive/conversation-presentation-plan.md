@@ -1,6 +1,6 @@
 # 对话消息呈现方案
 
-2026-10-23。用户认可 [HTML 设计方向](../assets/conversation-design/index.html)，以下方案已实施并通过用户集中验收，见[验收记录](../archive/2026-10-23-tui-optimization-acceptance.md)；边界与取舍保留供维护，[设计与真实TUI对照](../assets/conversation-design/comparison.html)保存实现证据。新增选择与复制属于独立需求。
+2026-10-23。用户认可 [HTML 设计方向](../assets/conversation-design/index.html)，以下方案已实施并通过用户集中验收，见[验收记录](2026-10-23-tui-optimization-acceptance.md)；边界与取舍保留供维护，[设计与真实TUI对照](../assets/conversation-design/comparison.html)保存实现证据。新增选择与复制属于独立需求。
 
 ## 目标与规模判断
 

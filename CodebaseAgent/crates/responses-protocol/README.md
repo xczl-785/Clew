@@ -20,8 +20,9 @@ let mut session = Session::new(Mode::ResponsesOff);
 // session.finish() rejects EOF before completion.
 ```
 
-Production Custom Responses and fixed OpenAI adapters feed raw SSE payloads to
-`Session` in `ResponsesOff` mode; SIWC uses `Native`. Preview values project the
+Production Custom Responses and fixed OpenAI adapters select `Native` when the
+request carries a native reasoning scope, and `ResponsesOff` otherwise; SIWC uses
+`Native`. Preview values project the
 session's parsed state and do not authorize tool execution or durable delivery.
 For a complete response body already obtained by a caller, use
 `validate_complete_response(Mode::ResponsesOff, &body)` directly without

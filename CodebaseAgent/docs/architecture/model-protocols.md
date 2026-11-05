@@ -8,7 +8,7 @@
 
 生产模型在`ProductionModel`枚举处按接入方式分流。SIWC的`src/model/siwc.rs`拥有请求策略、HTTP与错误分类，`siwc/stream.rs`选择Native模式并把原始回复交给`responses_state`准入；普通Custom Responses的`model/responses.rs`按思考策略选择ResponsesOff或Native模式，与API共用请求、原生History及密文来源规则。OpenAI固定接入按冻结策略选择ResponsesOff或Native模式；Native复用responses_state及History原生状态准入；固定接入的HTTP请求和错误分类由sdk_stream拥有。SDK和SIWC各自保持原错误分类；SSE字节分帧仍由`chat_wire`共享，负责字节边界而不解释协议。
 
-`responses_state`与`history::ResponsesReplyState`继续拥有原生字段、namespace/phase、调用批次、最终回答和持久回放作用域准入。这不是第二套流状态：协议库证明流事实一致，领域层证明这些事实可作为本地History和工具意图；领域校验也服务于离线恢复，不能因网络已校验就移除。SIWC请求仍由应用从合法History组装，普通API的服务默认/开启使用Native并按API认证摘要、端点及模型隔离回放作用域；应用Custom配置仍保留Off范围。
+`responses_state`与`history::ResponsesReplyState`继续拥有原生字段、namespace/phase、调用批次、最终回答和持久回放作用域准入。这不是第二套流状态：协议库证明流事实一致，领域层证明这些事实可作为本地History和工具意图；领域校验也服务于离线恢复，不能因网络已校验就移除。SIWC请求仍由应用从合法History组装，普通API的服务默认/开启使用Native并按API认证摘要、端点及模型隔离回放作用域；应用Custom Responses同样按Off、ServiceDefault或Enabled策略选择流模式，不使用Chat思考方言。
 
 ## Production adapters
 

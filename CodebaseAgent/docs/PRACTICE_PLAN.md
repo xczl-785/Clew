@@ -6,11 +6,11 @@
 
 本地已确认范围的闭环、权限一致性迁移及生命周期验收已收口，见[回顾与边界](archive/2026-11-02-permission-practice-closure.md)。原[实施计划](archive/2026-10-29-permission-implementation-plan.md)和[固定版本提案](archive/2026-10-29-permission-execution-proposal.md)仅保留来源与取舍，不再按旧切片启动工作。现行行为见[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前能力见[受限命令](capabilities/restricted-commands.md)。审批仍按本地已确认范围后置。
 
-## 下一实践来源：编码能力（0008）
+## 已结束的编码能力实践（0008）
 
 来源为关联Codex的[0008任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)。任务是将读取理解能力扩展到局部修改代码、运行检查和解释结果；主线顺序为009验收后进入008，编号不表示执行顺序。
 
-用户已选择复用现成apply_patch，并纳入单Call多文件及Turn累计差异；行为与渐进范围见[008计划](coding-integration-plan.md)，当前是否进入实施只看[STATUS](STATUS.md)。消费现有权限、run_command、Call/Output、取消及恢复；不从零重写补丁引擎。四项差距的剩余部分在008结束后主动复议，具体范围由[DEFERRED](DEFERRED.md)拥有。审批继续后置，不作为隐含前置。
+本地008已收口，见[实践结果](archive/2026-11-02-coding-practice-closure.md)。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，实现入口见[编辑能力](capabilities/coding-edits.md)；[008原计划](archive/coding-integration-plan.md)保留复用apply_patch、单Call多文件和Turn累计差异的来源与渐进依据。后续Delete/Move、长命令续接和多Agent编码分别有独立交付记录；尚未交付的范围及重开条件由[DEFERRED](DEFERRED.md)拥有，不按原计划重新开工。审批继续后置，不作为隐含前置。
 
 ## 已结束的 Skills 实践（0007）
 
@@ -24,7 +24,7 @@ L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging
 
 1. 学习者从已安排的 Codex 学习中选择一个具体机制与应用场景。
 2. 固定正常路径、拒绝或失败路径，以及可观察的验收结果。
-3. 判断是否改变只读目标、安全边界、生命周期或历史语义；需要改变时先更新其唯一事实来源。
+3. 判断是否改变工程目标、宿主权限边界、生命周期或历史语义；需要改变时先更新其唯一事实来源。
 4. 实现一个可解释切片，用确定性测试证明控制面，再按需要选择真实仓库验证。
 5. 学习者确认理解后更新能力文档，封存过程材料。
 
@@ -54,7 +54,7 @@ L0–L5 的原推进顺序与选型依据保留于[历史计划](archive/logging
 
 缺少需求依据的工具自动重试不构成关闭前置；E 复用已有继续与恢复测试，发现实际缺口才补充。测试证据满足且既有控制语义经过学习者复核后，封存结果并更新 STATUS，不因切片编号添加功能。
 
-0004、0005 的完成证据由 [CLOSED](archive/closed/README.md) 与对应归档提供，不从旧推进顺序重新激活。独立权限实验与本工程当前 0009 接入分开管理；本工程接入按上方章节推进。
+0004、0005 的完成证据由 [CLOSED](archive/closed/README.md) 与对应归档提供，不从旧推进顺序重新激活。独立权限实验与本工程0009接入分开管理；已结束结果见上方对应章节。
 
 ## 实践 0006 的组织
 
@@ -84,7 +84,7 @@ Subagent 属于 Harness 的跨 Agent 控制面扩展：身份与状态归属、�
 
 ## 保留的设计原则
 
-- 工程目标与只读约束：由 [MISSION](MISSION.md) 与 [BEHAVIOR_CONTRACT](contracts/BEHAVIOR_CONTRACT.md) 拥有。
+- 工程目标与权限边界：由 [MISSION](MISSION.md) 与 [BEHAVIOR_CONTRACT](contracts/BEHAVIOR_CONTRACT.md) 拥有。
 - 工具与 Harness 的隔离、可替换接口和状态责任：由 [ARCHITECTURE](architecture/ARCHITECTURE.md) 拥有。
 - 能力是否已经实现及回归影响面：由 [Capability Index](capabilities/README.md) 路由。
 - 取消、权限、沙盒等控制面沿用学习者表达语义、Agent 对抗审查与实现、学习者复核的闭环。

@@ -1,6 +1,6 @@
 # 多Agent编码与集成：验证及上下文修复
 
-2026-11-03。用户延期整体审阅后启动第4项，沿[后续方案](../coding-followups-plan.md)用既有协作、编辑和命令链路验证分工与集成。现行行为见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，当前状态见[STATUS](../STATUS.md)。
+2026-11-03。用户延期整体审阅后启动第4项，沿[后续方案](coding-followups-plan.md)用既有协作、编辑和命令链路验证分工与集成。现行行为见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，当前状态见[STATUS](../STATUS.md)。
 
 ## 发现与修复
 

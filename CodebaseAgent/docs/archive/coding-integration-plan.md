@@ -1,16 +1,16 @@
 # 008 编码能力：行为草案与渐进计划
 
-本计划对应的已确认范围已于2026-11-02由用户验收收口，见[收口记录](archive/2026-11-02-coding-practice-closure.md)。本文保留范围、原阶段组织及审查依据，不再作为新开工指令；后续主题由STATUS决定。
+本计划对应的已确认范围已于2026-11-02由用户验收收口，见[收口记录](2026-11-02-coding-practice-closure.md)。本文保留范围、原阶段组织及审查依据，不再作为新开工指令；后续主题由STATUS决定。
 
-本文承接[0008 任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)，保存已确认范围、复用取舍和阶段验收组织。用户已确认采用现成apply_patch接口和实现，并纳入单次多文件、Turn累计差异。当前动作与验收状态只看[STATUS](STATUS.md)；稳定行为由[编辑契约](contracts/EDITING_CONTRACT.md)拥有，实际入口及回归位置见[编辑能力](capabilities/coding-edits.md)。
+本文承接[0008 任务书](../../../../codex/docs/learning/practice/0008-coding-agent-integration.md)，保存已确认范围、复用取舍和阶段验收组织。用户已确认采用现成apply_patch接口和实现，并纳入单次多文件、Turn累计差异。当前动作与验收状态只看[STATUS](../STATUS.md)；稳定行为由[编辑契约](../contracts/EDITING_CONTRACT.md)拥有，实际入口及回归位置见[编辑能力](../capabilities/coding-edits.md)。
 
-本计划的M1–M4覆盖008的完整实施范围，不预设第二轮。[能力对照](coding-codex-comparison.md)已按最新选择更新。此前四项差距的剩余内容归[DEFERRED](DEFERRED.md)，008结束后必须拉回讨论，不自动进入实现。
+本计划的M1–M4覆盖008的完整实施范围，不预设第二轮。[能力对照](coding-codex-comparison.md)已按最新选择更新。此前四项差距的剩余内容归[DEFERRED](../DEFERRED.md)，008结束后必须拉回讨论，不自动进入实现。
 
 ## 目标和已有基础
 
 贯穿任务：仓库已有用户未提交修改，用户要求修复一个局部问题。Agent 定位原因、修改代码、检查当前结果，并向用户说明实际变化、验证证据和未完成部分。学习者应能解释模型判断与 Harness 强制行为的区别。
 
-009 已完成本地约定范围的权限与受限执行验收，见[收口记录](archive/2026-11-02-permission-practice-closure.md)。因此 008 不重做命令执行或另建编码循环；审批继续后置。上游课程的旧现状描述不覆盖本地能力。
+009 已完成本地约定范围的权限与受限执行验收，见[收口记录](2026-11-02-permission-practice-closure.md)。因此 008 不重做命令执行或另建编码循环；审批继续后置。上游课程的旧现状描述不覆盖本地能力。
 
 | 已有责任 | 008 如何消费 | 仍需补充的内容 |
 | --- | --- | --- |
@@ -35,11 +35,11 @@
 
 ### 复用落点与依赖边界
 
-固定来源为Codex `59cd242d5ea7464c8450b9f50a802ffdba0a7407` 的[apply-patch crate](../../../codex/codex-rs/apply-patch/Cargo.toml)及[TurnDiffTracker](../../../codex/codex-rs/core/src/turn_diff_tracker.rs)。本地复用组件为[crates/coding-patch](../crates/coding-patch/UPSTREAM.md)，保留Apache-2.0许可证、适用NOTICE、来源版本及改动标记；日常安装一并携带通知。
+固定来源为Codex `59cd242d5ea7464c8450b9f50a802ffdba0a7407` 的[apply-patch crate](../../../../codex/codex-rs/apply-patch/Cargo.toml)及[TurnDiffTracker](../../../../codex/codex-rs/core/src/turn_diff_tracker.rs)。本地复用组件为[crates/coding-patch](../../crates/coding-patch/UPSTREAM.md)，保留Apache-2.0许可证、适用NOTICE、来源版本及改动标记；日常安装一并携带通知。
 
 apply-patch不直接依赖codex-core，但Cargo继承上游workspace且依赖codex-exec-server，不能把“独立crate”当作无耦合组件。其公共应用入口已支持ExecutorFileSystem注入，可复用补丁引擎，将文件I/O接到CBA受控适配；不引入整个Codex Agent、审批服务或执行服务器来取代009。独立standalone入口固定使用本地文件系统且无沙箱上下文，不作为CBA执行路径。
 
-采用CBA内部固定版本第三方组件，保留上游算法与测试，适配必需的文件系统/路径依赖；不使用指向本机Codex仓库的源码path依赖，不要求用户安装Codex。TurnDiffTracker按相同来源复用，不引入codex-core；依赖清单见[组件Cargo](../crates/coding-patch/Cargo.toml)，具体适配差异由UPSTREAM说明维护。执行期源读取预算和前像连续性失效修正保护容量及准确性，未另造补丁格式。
+采用CBA内部固定版本第三方组件，保留上游算法与测试，适配必需的文件系统/路径依赖；不使用指向本机Codex仓库的源码path依赖，不要求用户安装Codex。TurnDiffTracker按相同来源复用，不引入codex-core；依赖清单见[组件Cargo](../../crates/coding-patch/Cargo.toml)，具体适配差异由UPSTREAM说明维护。执行期源读取预算和前像连续性失效修正保护容量及准确性，未另造补丁格式。
 
 ## 一条完整行为链
 
@@ -154,4 +154,4 @@ M1 即守住权限、内容前提、失败结果与基本生命周期，不把�
 | Patch含允许Update和延期Delete | 完整解析后在副作用前拒绝整Call，不先改Update再发现操作不支持 |
 | 写入失败留下不精确delta | 保留部分/未知事实，累计器失效，不显示精确完整Turn diff |
 
-宿主写入的权限、链接、readonly存在性和并发边界由[编辑契约](contracts/EDITING_CONTRACT.md)固定。轻审发现的问题和验证事实归交付记录，不从历史提案重新推导待决范围，也不以实现便利改变009的既定权限承诺。
+宿主写入的权限、链接、readonly存在性和并发边界由[编辑契约](../contracts/EDITING_CONTRACT.md)固定。轻审发现的问题和验证事实归交付记录，不从历史提案重新推导待决范围，也不以实现便利改变009的既定权限承诺。
