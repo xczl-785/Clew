@@ -6,17 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `World State phased implementation planning` |
-| Active | 用户已接受追加式World State整体方案，要求首阶段处理脏基线，完成后登记Deferred及启动条件并安装直接替换，再由用户验收；渐进计划已制定，尚未改生产代码 |
-| Recommended action | 按[实施计划](practice/world-state-plan.md)第一阶段核对工作区与语义基线、验证入口及旧路径继任关系，再连续推进状态接纳、完整生命周期和交付；Skills随后接入 |
+| State | `World State delivered; user acceptance pending` |
+| Active | World State技术闭环、聚焦复核、回归与Windows日常安装完成；实现提交b021b12，已直接替换，无双轨开关；等待用户体验及机制理解验收 |
+| Recommended action | 用户重启CBA，体验新对话、多轮、重开及压缩后的状态说明与缓存表现；根据反馈集中收尾。机制验收前不自动启动Skills；验收后下一专题为Skills方案与项目规则接入审查 |
 | Delivery constraint | World State不接管Agent/History所有权，不改变权限来源；CBA既有持久fail-stop和Step重试快照保持。Skills监控/包发现不混入机制阶段；网络仍已收口 |
-| Open verification | 网络无本轮验收阻塞；服务质量/额度/完整性、跨环境专项验证和后续能力扩展已分别登记为[新Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)，未启动。用量重启显示及此前待验收边界仍独立存在 |
+| Open verification | World State真实模型体验及缓存指标待用户验收，未承诺命中率；最终库389、应用625及相关集成通过。4项既有CLI日志/启动提示失败保留，详见交付记录；原生辅助程序/真实服务忽略项未据此宣称通过。网络、用量及此前待验收边界仍独立存在 |
 
 ## Active
 
 ### World State机制优先（2026-11-05）
 
-用户最新决定覆盖原先以S22-D包裹全链路的推进顺序：先独立梳理并推进World State机制，Skills本身随后接入。问题简述、CBA现状及参考证据见[机制核对](research/2026-11-05-world-state-mechanism.md)。两位subagent已分别完成Codex和DSH只读核对；参考仓测试未运行。用户已接受追加式更新及缓存前缀方案，[渐进实施计划](practice/world-state-plan.md)规定脏基线、架构继任、阶段验证、直接替换和Deferred落点。当前完成计划文档及一次聚焦旧路径审查，未改生产代码，未重跑代码测试；计划制定不代表实现或验收完成。
+用户最新决定覆盖原先以S22-D包裹全链路的推进顺序：先独立梳理并推进World State机制，Skills本身随后接入。参考见[机制核对](research/2026-11-05-world-state-mechanism.md)，原[渐进实施计划](practice/world-state-plan.md)及[交付验证记录](archive/2026-11-05-world-state-delivery.md)保留基线与执行证据；参考仓测试未运行。现行行为归[World State契约](contracts/WORLD_STATE_CONTRACT.md)。首轮环境分区只含绑定工作区与平台，权限及能力说明已迁移；项目规则与Skills仍沿原投影。文档已登记字段级更新、持久存储优化及各自启动条件，S22-D、S23和项目规则后续不随本轮关闭。
+
+技术实现为`b021b12`。按目标最后执行结果覆盖1310通过、4项既有CLI失败、33忽略；具体命令、修正范围和限制见交付记录。`scripts/dev-install.ps1 -NoPathUpdate`已更新Windows debug日常程序，安装与构建SHA-256均为`67bf990f6cac1f580349b7773cd69fd945d977c1445254f52ac7ad9fc48cf738`。用户尚未验收，不能将本专题或后续Skills记为Closed。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 

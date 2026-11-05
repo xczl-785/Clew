@@ -1,6 +1,6 @@
 # World State 机制：问题边界与参考核对
 
-本文拥有当前World State机制梳理的一手依据和候选行为，不代表已批准实现或已交付能力。当前阶段只看[STATUS](../STATUS.md)。用户最新决定：先把通用机制梳理完整并推进，再看Skills本身；Skills监控、目录发现及S22-D后续接入不混入本阶段实现。
+本文保留World State机制形成方案时的一手依据与比较，不作为现行能力说明。用户已接受整体方案并授权按[渐进计划](../practice/world-state-plan.md)实施；现行行为归[World State契约](../contracts/WORLD_STATE_CONTRACT.md)，当前阶段只看[STATUS](../STATUS.md)。推进顺序为通用机制先行、Skills随后；Skills监控、目录发现及S22-D后续接入不混入机制阶段。
 
 ## 问题简述
 
@@ -22,7 +22,7 @@
 
 研究结束应能说明：两套实际行为和差异、CBA缺口、独立机制职责、首批真实接入对象与边界、后续Skills如何消费，以及足以推进的验证场景。行为尚未对齐时不直接改生产代码。不是为了凑固定来源数量或重做网络调研。
 
-## CBA 现状证据
+## CBA 实施前基线证据
 
 - `src/agent/mod.rs::model_instructions`把宿主权限说明追加在稳定编码指令后；`model_request`分别附工具声明与project instruction snapshot。
 - `prepare_model_request`复制History，调用Skill目录投影，再统一估算请求容量。目录变更不是持久环境更新事件。
@@ -71,7 +71,7 @@ DSH主要入口（路径相对其仓库）：
 
 ## 四方对照：当前实现与推荐方案
 
-以下为候选行为，尚未作为现行契约或实现事实。推荐以Codex的分区和生命周期为主线，采用DSH的简单全量替换作为首版变化表达；不搬入任一仓库的编排框架。
+以下保留形成方案时的四方对照，不以建议直接推导实现事实。推荐以Codex的分区和生命周期为主线，采用DSH的简单全量替换作为首版变化表达；不搬入任一仓库的编排框架。首轮实际以保留History中的完整快照导出基线，无精确基线统一完整建立，不额外维护Unknown枚举；当前执行和验证证据归[交付记录](../archive/2026-11-05-world-state-delivery.md)。
 
 | 维度 | CBA当前 | DSH | Codex | CBA推荐 |
 | --- | --- | --- | --- | --- |
