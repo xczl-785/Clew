@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Automatic context budget synchronization verified; source delivery only` |
-| Active | 用户授权快速完成容量自动/手动预算闭环并推送；不替换安装程序。缓存最小修复已获31请求、94.7%累计命中反馈 |
-| Recommended action | 预算闭环实现和回归完成，正常推送；不安装。用户以后在新构建中对旧Sol profile按F6采用自动预算，再Enter应用 |
+| State | `Automatic context budget synchronization installed; user application pending` |
+| Active | 容量自动/手动预算闭环已推送0f7cb90，用户随后授权直接编译替换，现已安装；旧Sol须F6明确采用并重新应用。缓存最小修复已获94.7%累计命中反馈 |
+| Recommended action | 用户重启CBA，在/models选中旧Sol，F6采用自动预算，再按原选择流程应用；后续目录刷新同步auto字段，运行实例仍需重新应用新预算 |
 | Open decision | 当前无待确认安装项；实际服务效果待用户复测，usage持久化仍未授权实施；此前Deferred主题不随本轮重开 |
 
 ## Active
@@ -20,6 +20,8 @@
 已补Sol官方API窗口1050000/输出上限128000（核对官方模型页），保留请求输出8192。profile窗口及阈值分别auto/manual，缺省manual保护旧配置，新SDK/SIWC默认auto；F6明确采用自动预算，F5刷新；来源、作用域及依赖salt保存，重启后再次采用稳定。有效接口资料优先，同作用域字段缺失保留最后有效接口值，换作用域重新判断；manual字段及当前运行快照不覆盖。auto阈值随窗口重算，冲突不提交整批配置。
 
 新增Sol回退、scope隔离、manual/auto与冲突原子性、管理采用/刷新/重启/冻结快照、F6路由回归。Sol缺失回退先红后绿；随后重启作用域稳定性用例发现F6首次接纳未保存salt，已在原模型记忆持久入口补齐。最终应用整组617项通过、17项既有忽略；7项本地化资源校验、格式、差异及本地文档链接检查通过。已验证最终作用域恢复修复后整组结果。不调用真实模型，不编辑用户现有预算，不安装；已核对安装程序SHA-256仍为60bea633e22ef261fdf19da6e584b3a6e8f0dc2f316fb0e5fc784e8e217df0b0。旧Sol需要用户以后在新构建中F6采用，而非靠猜测默认值迁移。
+
+后续安装（2026-11-05）：用户明确要求直接替换。已用日常脚本编译0f7cb90并安装debug应用及MXC helper，不改PATH；安装程序与构建产物SHA-256一致（7127c8097e96eb4696aed940f83cf838d686f3d852789e88204d8b37a615515a）。没有编辑用户现有profile；已说明旧Sol先F6采用自动预算，随后按原流程应用，目录刷新与当前运行快照生效是两个阶段。
 
 ### 缓存命中排查与最小Skill前缀修复（2026-11-04）
 
