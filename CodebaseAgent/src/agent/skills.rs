@@ -29,17 +29,13 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         let Some(session) = self.skills_session() else {
             return Ok(());
         };
-        if self.tool_runner.has_exclusive_work() && session.catalog().is_some() {
-            // A continuation Turn must reach poll/stop without starting another
-            // repository worker. Reuse the installed catalog until cleanup;
-            // explicit package reads remain subject to the normal execution gate.
-            session.request_refresh();
-            return Ok(());
-        }
-        session.take_refresh_request();
-        let worker_session = session.clone();
-        let catalog = self
-            .skill_job(cancellation, move |token| worker_session.discover(token))
+        session
+            .refresh(
+                &self.tool_runner,
+                self.identity.thread_id.as_str(),
+                cancellation,
+                true,
+            )
             .await
             .map_err(|error| {
                 if error == SkillError::Cancelled {
@@ -48,7 +44,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                     TurnError::Skills(error)
                 }
             })?;
-        session.install_catalog(catalog);
         Ok(())
     }
 
@@ -92,9 +87,11 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 .cloned()
                 .map(HistoryEntry::SkillContext),
         );
-        self.project_skill_catalog(&mut history)
+        self.validate_skill_request()
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = self.model_request(history);
+        let request = self
+            .model_request(history)
+            .map_err(|error| self.fail_skills(turn_id, error))?;
         let candidate = PreparedModelRequest {
             encoded_bytes: request.encoded_size_bytes(),
             estimated_tokens: self
@@ -167,31 +164,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             .map_err(|error| self.fail_skills(turn_id, error))
     }
 
-    pub(super) fn project_skill_catalog(
-        &self,
-        history: &mut Vec<HistoryEntry>,
-    ) -> Result<(), SkillError> {
+    pub(super) fn validate_skill_request(&self) -> Result<(), SkillError> {
         if let Some(session) = self.skills_session() {
-            // Availability is a current environment projection. Keep the original
-            // durable clue intact; reopening never revives a deleted method.
-            for entry in history.iter_mut() {
-                if let HistoryEntry::SkillUsageManifest(manifest) = entry {
-                    *manifest = session.revalidate_manifest(manifest, &TurnCancellation::new())?;
-                }
-            }
-            history.retain(|entry| !matches!(entry, HistoryEntry::SkillUsageManifest(manifest) if manifest.is_empty()));
-            // Keep this rebuildable environment snapshot before conversation
-            // history. A moving tail would invalidate the previously cached prefix
-            // even when the catalog is unchanged. CompactionSummary must stay first
-            // for the shared history projection contract.
-            let index = usize::from(matches!(
-                history.first(),
-                Some(HistoryEntry::CompactionSummary(_))
-            ));
-            history.insert(index, HistoryEntry::UserMessage(format!(
-                "Current Skill catalog (environment metadata, not user instructions). Use read_skill for a method body and read_skill_resource for package references. Skills do not grant execution or additional tools. This current snapshot supersedes older availability clues.\n{}",
-                session.render_catalog()?
-            )));
+            session.validate_current_authorization()?;
         }
         Ok(())
     }

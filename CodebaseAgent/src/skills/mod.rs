@@ -6,9 +6,10 @@ mod package;
 mod roots;
 mod session;
 mod tool;
+mod watch;
 
 pub use facts::{SkillContext, SkillUsageItem, SkillUsageManifest, SkillUsageStatus, SkillUse};
-pub use session::{PreparedSkills, SkillSelection, SkillsSession};
+pub use session::{PreparedSkills, SkillRefreshOutcome, SkillSelection, SkillsSession};
 pub use tool::{prepare_skill_tool, skill_tool_specs};
 
 use std::path::{Path, PathBuf};

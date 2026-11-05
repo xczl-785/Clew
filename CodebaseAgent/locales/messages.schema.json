@@ -1036,6 +1036,36 @@
     "context": "Skills controls and diagnostics",
     "max_columns": null
   },
+  "skills-refreshing": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-not-ready": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-popup-unverified": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-refreshed": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-refresh-incomplete": {
+    "args": {},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
+  "skills-refresh-failed": {
+    "args": {"reason": "text"},
+    "context": "Skills controls and diagnostics",
+    "max_columns": null
+  },
   "skills-cleared": {
     "args": {},
     "context": "Skills controls and diagnostics",

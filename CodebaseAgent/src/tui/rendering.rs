@@ -222,9 +222,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
                 frame,
                 area,
                 &state.locale,
-                &state.locale.format(&messages::skills_popup_title()),
+                &state.locale.text(&state.skill_popup_title_text()),
                 &state.locale.format(&messages::skills_popup_hint()),
-                &state.locale.format(&messages::skills_popup_empty()),
+                &state.locale.text(&state.skill_popup_empty_text()),
             );
         } else {
             state.sync_file_popup();

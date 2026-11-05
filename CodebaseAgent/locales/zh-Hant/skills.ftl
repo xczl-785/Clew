@@ -1,9 +1,15 @@
 skills-absolute-paths = Skills 來源與停用身分必須使用絕對路徑
 skills-error = Skill 選擇無法套用：{ $reason }。請修正選擇後重新提交。
 skills-config-unavailable = Skills 設定無法使用
-skills-command = 檢視與選擇本機 Skills
+skills-command = 選擇/管理本機 Skills；/skills refresh 強制重掃
 skills-start-first = 請先開啟對話，再管理 Skills
-skills-refresh = 已請求重新整理 Skills，將在下一個安全邊界生效。
+skills-refresh = Skills 重新整理已排隊，等待下一個安全邊界。
+skills-refreshing = 正在背景重新整理 Skills，仍可繼續輸入。
+skills-not-ready = Skills 目錄尚未就緒或無法核實；可用 /skills refresh 重試。
+skills-popup-unverified = Skills（未核實）
+skills-refreshed = Skills 重新整理完成，目前檢視已接納。
+skills-refresh-incomplete = Skills 重新整理不完整；保留上次完整檢視並標為未核實。可用 /skills refresh 重試。
+skills-refresh-failed = Skills 重新整理失敗：{ $reason }。可用 /skills refresh 重試。
 skills-cleared = 已清除下一次輸入的 Skill 選擇
 skills-help = 輸入 $ 選擇 Skill；/skills manage 管理啟用/停用；/skills refresh 重新整理。選取不表示正文已讀取。
 skills-incomplete = 探索或診斷不完整，無法依單一名稱選擇。

@@ -93,7 +93,7 @@ mkdir -p -- "$patch_notice_destination"
 for notice in "${patch_notices[@]}"; do
     cp -- "$patch_root/$notice" "$patch_notice_destination/$notice"
 done
-for web_dependency in rmcp sse-stream; do
+for web_dependency in rmcp sse-stream notify; do
     mkdir -p -- "$bin_dir/licenses/$web_dependency"
     cp -- "$source_root/licenses/$web_dependency/"* "$bin_dir/licenses/$web_dependency/"
 done

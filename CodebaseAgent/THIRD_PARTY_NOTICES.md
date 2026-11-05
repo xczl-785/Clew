@@ -1,5 +1,13 @@
 # Protocol and behavior references
 
+## Filesystem observation
+
+Skills monitoring uses `notify` 8.2.1 through Cargo, licensed under CC0-1.0.
+The original [license](licenses/notify/LICENSE-CC0) and
+[source record](licenses/notify/SOURCE.json) are retained and installed with the application.
+The application owns discovery invalidation and state acceptance; no Codex,
+OpenCode or DeepSeek Harness source or runtime is incorporated for monitoring.
+
 ## Public web retrieval
 
 The optional application web tools use the official `rmcp` 3.8.0 client and

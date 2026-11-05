@@ -168,14 +168,17 @@ where
         if !skill_usage.is_empty() {
             replacement.push(HistoryEntry::SkillUsageManifest(skill_usage.clone()));
         }
-        let world_state = request
-            .history()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                HistoryEntry::WorldState(update) => Some(update.snapshot.clone()),
-                _ => None,
-            });
+        // Discovery may change while the summary is generated. Capture once after
+        // its final refresh for replacement capacity, checkpoint and installation.
+        let current = self
+            .current_world_state()
+            .map_err(|error| self.fail_skills(turn_id, error))?;
+        let world_state = (!current.sections.is_empty()
+            || request
+                .history()
+                .iter()
+                .any(|entry| matches!(entry, HistoryEntry::WorldState(_))))
+        .then_some(current);
         if let Some(snapshot) = &world_state {
             replacement.push(HistoryEntry::WorldState(snapshot.full_update()));
         }
@@ -184,8 +187,6 @@ where
                 .iter()
                 .map(|message| crate::history::HistoryEntry::UserMessage(message.model_content())),
         );
-        self.project_skill_catalog(&mut replacement)
-            .map_err(|error| self.fail_skills(turn_id, error))?;
         let compacted_request = self.model_request_from_history(replacement);
         let compacted_bytes = compacted_request.encoded_size_bytes();
         let compacted_tokens = self.model.estimate_request_tokens(&compacted_request);

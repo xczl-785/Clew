@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-05 Skills同步交付](2026-11-05-skills-sync-delivery.md) | S22-D刷新/监控/目录World State、UI及压缩/恢复/子方、回归与有界真实模型观察；用户验收只看STATUS |
 | [2026-11-05 World State交付](2026-11-05-world-state-delivery.md) | 脏基线处置、追加式宿主状态、持久/压缩/恢复与子方验证、安装及保留边界；用户验收只看STATUS |
 | [网页检索原计划与固定版本调研](web-retrieval/README.md) | 已验收专题的阶段方案和DeepSeek Harness/Codex/OpenCode实现比较，traceback-only；现行规则由网页契约拥有 |
 | [2026-11-05 网页检索交付](2026-11-05-web-retrieval-delivery.md) | P1–P3内存阅读、MCP工具、权限/取消/三语、确定性及真实模型闭环、Windows安装与限制 |

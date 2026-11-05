@@ -1114,10 +1114,10 @@ where
                     .collect()
             },
         );
-        let request = self.model_request(self.history.entries().to_vec());
+        let request = self.model_request(self.history.entries().to_vec()).ok();
         let context = self.limits.token_context.and_then(|policy| {
             self.model
-                .estimate_request_tokens(&request)
+                .estimate_request_tokens(request.as_ref()?)
                 .map(|tokens| RestoredContextState {
                     tokens,
                     input_capacity_tokens: policy.input_capacity(),
@@ -1324,7 +1324,7 @@ where
             }
             if self
                 .skills_session()
-                .is_some_and(|session| session.take_refresh_request())
+                .is_some_and(|session| session.needs_refresh())
             {
                 self.refresh_skills_in_turn(turn_id, cancellation).await?;
             }
@@ -1472,13 +1472,20 @@ where
         self.tool_executor.effective_permissions()
     }
 
+    pub fn tool_execution_runtime(&self) -> ToolExecutionRuntime {
+        self.tool_runner.clone()
+    }
+
     fn model_instructions(&self) -> String {
         CODING_INSTRUCTIONS.to_owned()
     }
 
-    fn model_request(&self, mut history: Vec<HistoryEntry>) -> ModelRequest {
-        self.project_world_state(&mut history);
-        self.model_request_from_history(history)
+    fn model_request(
+        &self,
+        mut history: Vec<HistoryEntry>,
+    ) -> Result<ModelRequest, crate::skills::SkillError> {
+        self.project_world_state(&mut history)?;
+        Ok(self.model_request_from_history(history))
     }
 
     fn model_request_from_history(&self, history: Vec<HistoryEntry>) -> ModelRequest {
@@ -1491,19 +1498,36 @@ where
         .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
     }
 
-    fn project_world_state(&self, history: &mut Vec<HistoryEntry>) {
-        let current = self.tool_executor.world_state();
+    fn current_world_state(
+        &self,
+    ) -> Result<crate::world_state::WorldStateSnapshot, crate::skills::SkillError> {
+        let mut current = self.tool_executor.world_state();
+        if let Some(session) = self.skills_session() {
+            current.sections.insert(
+                crate::world_state::WorldStateSectionId::SkillCatalog,
+                session.render_catalog()?,
+            );
+        }
+        Ok(current)
+    }
+
+    fn project_world_state(
+        &self,
+        history: &mut Vec<HistoryEntry>,
+    ) -> Result<(), crate::skills::SkillError> {
+        let current = self.current_world_state()?;
         let previous = history.iter().rev().find_map(|entry| match entry {
             HistoryEntry::WorldState(update) => Some(&update.snapshot),
             _ => None,
         });
         // An executor without a host-state source need not publish an empty bootstrap.
         if current.sections.is_empty() && previous.is_none() {
-            return;
+            return Ok(());
         }
         if let Some(update) = current.update_from(previous) {
             history.push(HistoryEntry::WorldState(update));
         }
+        Ok(())
     }
 
     fn accept_prepared_world_state(
@@ -1549,10 +1573,12 @@ where
         &mut self,
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
-        let mut history = self.history.entries().to_vec();
-        self.project_skill_catalog(&mut history)
+        let history = self.history.entries().to_vec();
+        self.validate_skill_request()
             .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = self.model_request(history);
+        let request = self
+            .model_request(history)
+            .map_err(|error| self.fail_skills(turn_id, error))?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimated_tokens = self
             .model

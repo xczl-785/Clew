@@ -1,9 +1,15 @@
 skills-absolute-paths = Skills 来源与禁用身份必须使用绝对路径
 skills-error = Skill 选择无法应用：{ $reason }。请修正选择后重新提交。
 skills-config-unavailable = Skills 配置不可用
-skills-command = 查看与选择本地 Skills
+skills-command = 选择/管理本地 Skills；/skills refresh 强制重扫
 skills-start-first = 请先打开对话，再管理 Skills
-skills-refresh = 已请求刷新 Skills，将在下一个安全边界生效。
+skills-refresh = Skills 刷新已排队，等待下一个安全边界。
+skills-refreshing = 正在后台刷新 Skills，仍可继续输入。
+skills-not-ready = Skills 目录尚未就绪或无法核实；可用 /skills refresh 重试。
+skills-popup-unverified = Skills（未核实）
+skills-refreshed = Skills 刷新完成，当前视图已接纳。
+skills-refresh-incomplete = Skills 刷新不完整；保留上次完整视图并标为未核实。可用 /skills refresh 重试。
+skills-refresh-failed = Skills 刷新失败：{ $reason }。可用 /skills refresh 重试。
 skills-cleared = 已清除下一次输入的 Skill 选择
 skills-help = 输入 $ 选择 Skill；/skills manage 管理启用/禁用；/skills refresh 刷新。选中不表示正文已读取。
 skills-incomplete = 发现或诊断不完整，不能按裸名称选择。

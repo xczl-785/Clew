@@ -1946,6 +1946,11 @@ impl SkillEnvironment {
             settings.disabled.clone(),
             Default::default(),
         )
+        .inspect(|session| {
+            if let Err(error) = session.start_watching() {
+                tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
+            }
+        })
         .map_err(|error| messages::skills_error(error.to_string()).into())
     }
 }
@@ -2081,6 +2086,11 @@ impl SessionFactory {
             settings.disabled.clone(),
             Default::default(),
         )
+        .inspect(|session| {
+            if let Err(error) = session.start_watching() {
+                tracing::warn!(event = "skills_watcher_unavailable", reason = %error);
+            }
+        })
         .map(Some)
         .map_err(|error| messages::skills_error(error.to_string()).into())
     }

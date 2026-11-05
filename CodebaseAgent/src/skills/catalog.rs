@@ -24,6 +24,7 @@ pub struct SkillDiagnostic {
 
 #[derive(Debug, Clone)]
 pub struct SkillCatalog {
+    pub(super) discovery_stamp: Option<(u64, u64)>,
     entries: Vec<SkillEntry>,
     diagnostics: Vec<SkillDiagnostic>,
     complete: bool,
@@ -41,6 +42,7 @@ impl SkillCatalog {
         limits.validate()?;
         check_cancel(cancellation)?;
         let mut catalog = Self {
+            discovery_stamp: None,
             entries: Vec::new(),
             diagnostics: Vec::new(),
             complete: true,
@@ -90,6 +92,15 @@ impl SkillCatalog {
     }
     pub fn entries(&self) -> &[SkillEntry] {
         &self.entries
+    }
+    pub(super) fn display_filtered(&self, disabled: &[PathBuf]) -> Self {
+        let mut catalog = self.clone();
+        for entry in &mut catalog.entries {
+            entry.enabled &= !disabled
+                .iter()
+                .any(|path| path == entry.package.id().path());
+        }
+        catalog
     }
     pub fn diagnostics(&self) -> &[SkillDiagnostic] {
         &self.diagnostics
@@ -155,7 +166,11 @@ impl SkillCatalog {
             .entries
             .iter()
             .find(|entry| entry.package.id.path() == path || entry.discovery_path == path)
-            .ok_or(SkillError::UnknownSkill)?;
+            .ok_or(if self.complete {
+                SkillError::UnknownSkill
+            } else {
+                SkillError::IncompleteCatalog
+            })?;
         check_access(entry, access)?;
         Ok(entry)
     }

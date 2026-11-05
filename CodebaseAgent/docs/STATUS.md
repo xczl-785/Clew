@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills S22-D exploration and behavior alignment` |
-| Active | 用户明确启动Skills专题；已只读核对Codex、DSH、OpenCode稳定/V2及notify，形成CBA完整同步行为草案，尚未改生产代码或增加依赖。World State已安装推送，其用户体验验收仍独立保留 |
-| Recommended action | 集中纠偏[Skills同步行为草案](research/2026-11-05-skills-sync.md)，再按四阶段落实基线/目录接入/监控/生命周期交付；不让单一目录迁移代替完整S22-D验收 |
+| State | `Skills S22-D implementation verification` |
+| Active | S22-D刷新、目录World State、notify监控及UI接线已实施；相关集成通过，正在扩大回归与有界真实模型验证，尚未安装或用户验收。World State原交付与体验边界仍独立保留 |
+| Recommended action | 按[渐进计划](practice/skills-sync-plan.md)完成最终验证、文档核验与日常安装；精确记录[交付证据](archive/2026-11-05-skills-sync-delivery.md)并交用户验收，不把单一子项通过当S22-D完成 |
 | Delivery constraint | 复用已交付World State，保持权限、正文按需重读、显式失败停止、同名身份及固定Step重试；S18/S23/S24-D/S25/S27和项目规则热刷新不随本专题自动启动。网络仍已收口 |
 | Open verification | World State真实模型体验及缓存指标待用户验收，未承诺命中率；最终库389、应用625及相关集成通过。4项既有CLI日志/启动提示失败保留，详见交付记录；原生辅助程序/真实服务忽略项未据此宣称通过。网络、用量及此前待验收边界仍独立存在 |
 
@@ -16,7 +16,7 @@
 
 ### Skills环境同步S22-D（2026-11-05）
 
-用户在World State推送完成后明确要求开始Skills；该指令授权进入本专题，不将World State尚未反馈的体验验收记为通过，也不再把它作为启动调查的等待门槛。范围承接[原S22-D七项](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，固定证据、适用判断、完整行为与阶段建议见[调查及草案](research/2026-11-05-skills-sync.md)。本轮只读参考源码、CBA和官方监控库资料，未运行参考仓测试、未改生产代码、未安装依赖。下一步按工作节奏集中对齐外部语义，再落实架构与渐进实施。
+用户在World State推送完成后明确要求开始Skills；该指令授权进入本专题，不将World State尚未反馈的体验验收记为通过，也不再把它作为启动调查的等待门槛。范围承接[原S22-D七项](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，固定证据、适用判断、完整行为与阶段建议见[调查及草案](research/2026-11-05-skills-sync.md)。用户已接受完整方案并授权连续实施。[渐进计划](practice/skills-sync-plan.md)固定所有权与阶段；源码、监控及UI已接线，阶段回归和聚焦复核结果见[交付记录](archive/2026-11-05-skills-sync-delivery.md)。当前正在扩大回归及真实模型探针，不宣称安装或验收完成；参考仓测试未运行。
 
 ### World State机制优先（2026-11-05）
 

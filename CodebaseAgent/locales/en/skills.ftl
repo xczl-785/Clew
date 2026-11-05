@@ -1,9 +1,15 @@
 skills-absolute-paths = Skills roots and disabled identities must be absolute paths
 skills-error = Skill selection could not be applied: { $reason }. Correct the selection and submit again.
 skills-config-unavailable = Skill configuration is unavailable
-skills-command = List and choose local Skills
+skills-command = Choose/manage local Skills; /skills refresh forces a rescan
 skills-start-first = Open a conversation before managing Skills
-skills-refresh = Skills refresh requested; it takes effect at the next safe boundary.
+skills-refresh = Skills refresh queued for the next safe boundary.
+skills-refreshing = Refreshing Skills in the background; input remains available.
+skills-not-ready = Skill discovery is not ready or cannot be verified; use /skills refresh.
+skills-popup-unverified = Skills (unverified)
+skills-refreshed = Skills refresh completed and the current view was accepted.
+skills-refresh-incomplete = Skills refresh is incomplete; the previous complete view is retained as unverified. Retry with /skills refresh.
+skills-refresh-failed = Skills refresh failed: { $reason }. Retry with /skills refresh.
 skills-cleared = Skill choices for the next input cleared
 skills-help = Type $ to choose a Skill; /skills manage opens enable/disable controls; /skills refresh rescans. Selection does not mean its body has been read.
 skills-incomplete = Discovery or diagnostics are incomplete; bare name selection is unavailable.

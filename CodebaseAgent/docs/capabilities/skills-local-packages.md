@@ -1,45 +1,48 @@
-# Skills 本地包与上下文事实
+# Skills 本地包、目录同步与上下文事实
 
-本页描述已验证的本地包、会话准备及上下文事实核心；应用完整交互和真实模型效果不由这些离线证据证明。目标行为见[契约](../contracts/SKILLS_CONTRACT.md)，阶段和下一步只见 [STATUS](../STATUS.md)。
+本页描述当前接线及可定位的证据入口；执行验证、安装和用户验收状态只看[STATUS](../STATUS.md)，不从源码或测试入口存在推导完成。稳定行为见[Skills契约](../contracts/SKILLS_CONTRACT.md)，宿主载体见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)。
 
-## 入口与职责
+## 来源、发现与读取
 
-`skills::discover_roots` 接收 RepositoryBinding、发现目录、用户目录、LocalDataRoot 与额外根，推导用户/应用/绑定仓库祖先链内的来源，不创建目录；`LocalDataRoot::skills_dir` 统一派生应用目录。
+`skills::discover_roots`接收RepositoryBinding、发现目录、用户目录、LocalDataRoot与额外根，推导用户/应用/绑定仓库祖先链内的来源，不创建目录。发现目录随Thread保存，恢复遇到目录缺失或边界改变明确失败，不静默切换。
 
-`SkillCatalog::discover` 在条目、深度、候选数和诊断上限内发现包，以规范化 SKILL.md 身份去重。坏包隔离，同名包并存，结果区分完整与不完整。`select_name` 在清单不完整时拒绝判断唯一性；`select_path` 可以在已发现身份中精确选择。禁用和仅显式策略分别处理。
+`SkillCatalog::discover`有界发现、坏包隔离、规范化SKILL.md身份去重，同名不同资源并列。扫描结果保留完整性及诊断；不完整时不能凭名称判断唯一性，精确路径选择仍经过当前观察和包策略。`read_main`及`read_resource`沿发现入口复验身份、权限、当前文件和包内路径，不冻结正文版本，包内链接不扩大访问范围。Skill读取不授予命令、安装或写入权限。
 
-`read_main` 沿发现入口重新读取，复验身份、元信息和当前包策略，返回当前实际文本，不冻结版本。`read_resource` 先复验包，再按包相对路径读取有界文本范围；绝对路径、父目录穿越和包外链接均拒绝。规范化包目录链接可作为获准包入口，包内链接不能扩大范围。
+`SkillLimits`默认正文与策略各64KiB，引用文件1MiB，单次正文输出32KiB/200行，候选512项，目录JSON 64KiB；发现另有深度、条目及诊断上限。正文输出和目录预算不替代完整Tool Output或ModelRequest容量门禁。YAML复用锁定的`serde_yaml_ng`，不手写子集。
 
-正文和策略各默认最多 64 KiB，引用文件最多 1 MiB、单次正文输出最多 32 KiB/200 行；清单默认最多 512 项且模型候选 JSON 最多 64 KiB。所有数值由 `SkillLimits` 明确提供。会话层按最终 JSON 包装检查工具输出大小；文本上限不能替代完整 Tool Output 或 ModelRequest 容量限制。
+`agents/openai.yaml`的可选display_name/short_description用于候选与管理展示及搜索，缺失/空值回退到SKILL.md字段；类型、长度和控制字符非法进入坏包诊断。展示更新不改变精确选择身份、插入的$name或模型方法描述；程序不生成或回写作者文件。剩余字段仍归S24-D。
 
-`SkillsSession` 维护目录快照和结构化选择，`prepare_explicit` 只在整组读取成功时返回正文，不提前发布权限；`accept_explicit` 校验快照代数后接纳。`read_skill` / `read_skill_resource` 共享包读取边界；仅成功的主正文读取附带使用回执，引用资源读取不冒充方法正文已加载。授权作用域与失败规则以[契约](../contracts/SKILLS_CONTRACT.md#按需读取最新版)为准。
+## 刷新接纳与监控
 
-`HistoryEntry::SkillContext` 和成功 `FunctionCallOutput::skill_use` 保存接纳事实；`skill_usage_manifest` 按身份导出最多 128 条、32 KiB 的最近使用线索，并保留裁剪及祖先来源。`JsonlThreadStore` 能原子保存显式正文组、真实工具回执和同时包含使用清单/协作输入的 checkpoint；旧日志不从助手文字猜测使用。Chat/Responses 将正文和清单投影为带标签的方法文本。独立新事件的兼容策略见[契约](../contracts/SKILLS_CONTRACT.md#提交恢复与子方)。
+`SkillsSession`分开保存latest observation、last_complete_catalog、发现revision和Turn授权generation。`discover`给结果盖Session/revision标记，`install`拒绝过期结果。`refresh`合并同Session扫描，复用ToolExecutionRuntime；取消等待后实际worker持有扫描许可至退出。Exclusive或共享容量拒绝返回Deferred并保留失效意图。`needs_refresh`不消费标志；UI用discovery_revision/catalog_revision轮询，未变化不重新复制目录或扫描。
 
-`SubagentOrigin` 的 all 快照提取当前可见方法正文及带祖先来源的使用线索；压缩后不从旧日志复原正文。none 快照不继承。继承背景没有子方 Call/Output，子方压缩后仍能保留来源线索。
+完整发现才替换last-good；不完整时模型/展示保留last-good并标unverified，当前明确禁用即时过滤；从未完整发现则为unavailable，不冒充完整空目录。保留展示不是读取授权，工具仍以当前观察和真实文件复验。`render_catalog`按规范身份排序，先容纳身份再分配描述，省略身份单独计omitted；发现完整性与显示预算分开。
 
-应用入口在首次提问前支持 `$` 补全和 `/skills` 打开候选。名称与简述在输入框附近显示，Tab/Enter 接受候选而不发送；可见引用绑定精确身份，整体删除撤销绑定。`/skills manage` 提供启用/禁用、插入和刷新，旧编号命令兼容但不维护独立隐藏选择。预检失败恢复编辑快照，实际读取仍由 Agent 在安全边界复验；Queue/Steer 保留结构化身份，界面恢复保留引用。配置仅保存额外根和按身份禁用覆盖，不改安装包。发现目录随 Thread 保存，恢复时目录缺失或边界改变会报错，不静默切换。
+`skills/watch.rs`复用notify 8.2.1原生监控，约200ms窗口合并事件，只使发现失效。观察现有根及包入口，缺失根观察最近现有祖先，父层/链接入口支持根重建及链接替换；need_rescan和错误要求重扫。弱回调、关闭标志及拥有型线程负责退出。纯库构造不启监控，应用SkillEnvironment/SessionFactory显式为普通、恢复、子方来源启用；监控不可用记诊断，仍保留手动刷新和每Turn完整核对，不承诺所有平台/文件系统实时无遗漏。
 
-刷新会同步当前候选；请求投影重新核对已有使用清单，不把重启前的 Available 状态当成现在可用。原始历史不改写。管理命令直接压缩 Thread 时没有运行时目录清单，只保留 Unverified 线索，后续 Agent 请求再核验。
+Agent每Turn补扫、失效后的Step边界刷新及压缩最终核对服从同一执行域；普通模型重试冻结请求。目录元信息变化不会自动重注入方法正文，历史使用清单也不在每次请求被重新投影或改写。当前显式方法失效仍遵守停止采样规则。
 
-### 当前目录的最小缓存友好投影
+## 宿主历史、压缩与子方
 
-Skill目录在模型请求中作为环境消息固定放在会话历史之前（CompactionSummary存在时紧随其后），不随工具循环移到新尾部；显式正文准入和压缩容量检查使用相同顺序。目录仍由当前环境重建，不增加持久事件；真实目录变化会使前缀变化。服务端命中效果需独立对照，目录持久基线与变化追加等增强见[延期事项](../SKILLS_DEFERRED.md)。
+`Agent::current_world_state`把目录组合为SkillCatalog/skill_catalog分区，移除了临时UserMessage目录前缀。首次建立状态、不变无新增、变化追加分区替代；使用原WorldState容量、取消、持久成功后安装的边界。目录只包含元信息，成功正文仍以SkillContext或真实工具Output形成事实。
 
-## 验证与限制
+压缩可以让compactor读取旧prepared候选；最终`compacted_skill_usage`刷新/核对后单次捕获current_world_state，replacement容量、checkpoint和运行态共同使用该快照。WorldStateCompactionCheckpoint同条保留摘要、使用清单、待采样协作输入及目录状态。管理式compact保留已有状态，不访问当前来源。恢复后重新核对来源；父WorldState从祖先背景排除，all只继承当前正文或使用线索，子方目录与授权独立建立。
 
-`agents/openai.yaml` 的 `interface.display_name` / `interface.short_description` 提供可选候选和管理展示，支持按中文显示名或真实名称搜索；插入仍使用真实 `$name`。作者创建/编辑文件后显式刷新，缺失/空字段回退到 SKILL.md，类型/长度/控制字符错误进入发现诊断。展示变更不改变既有结构化选择或模型方法描述。其余元数据保持 [S24-D](../SKILLS_DEFERRED.md) 延期边界。
+## 界面
 
-本机已执行 `cargo test --lib skills:: --offline`，32 项通过，覆盖发现/选择、权限、资源复验、使用清单边界与安全序列化。Windows junction 包入口与包内逃逸有实际测试；Unix 文件符号链接只在对应平台执行，本机未验证。
+`$`补全与`/skills`保留精确身份；Tab/Enter只插入，Esc不丢草稿，Queue/Steer保留结构化选择。`/skills manage`管理启停，r/R及命令提示可发现强制刷新。
 
-已执行 `cargo test --lib thread_store --offline`，15 项通过，包括显式/工具正文恢复、压缩后只留线索、checkpoint 失败保留内存、协作输入与清单同条提交、祖先来源、旧日志与故障回归。稳定证据位于 `src/thread_store/skills_tests.rs` 的 `explicit_context_and_tool_receipt_survive_recovery_and_checkpoint`、`skill_checkpoint_commits_pending_collaboration_in_same_record`、`fork_inherits_successful_skill_output_and_compacted_clues_without_child_reads`。
+`SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。
 
-已执行 `cargo test --lib history --offline`，27 项通过；`src/model/history_projection_tests.rs::skill_context_and_usage_are_visible_as_method_text_in_both_protocols` 捕获 Chat/Responses 请求，验证正文和重读提示确实可见，身份元信息安全序列化且不生成虚假工具结果。既有调用因果、原生协议投影及持久失败测试一并通过。
+## 证据入口与限制
 
-`tests/skills_runtime.rs` 的 8 项测试已通过，覆盖显式与自主请求、取消迟到结果、整组容量拒绝、Steer 失败与后续输入、授权 Turn 边界，以及重启后清理失效线索。`tests/skills_compaction.rs` 的 3 项测试通过真实 Agent 自动压缩控制流验证两次压缩后读取 V2、显式方法删除后停止和来源暂不可用时保留 Unverified 线索。
+以下列出实现与测试身份，不宣称本轮执行结果或测试数量：
 
-应用测试覆盖首次输入前目录、保存发现目录、身份策略、输入补全及草稿恢复，批次结果见[输入交互交付](../archive/2026-10-26-skills-composer-delivery.md)；后续元数据与公共消息验证由[实践收口](../archive/2026-10-27-skills-practice-closure.md)路由。阶段批次不作为持续更新的“最新测试总数”。以上为离线行为证据，人工体验及真实样本的边界保留在交付记录。取消拒绝接纳迟到结果，不保证立即中断宿主 I/O。普通本地文件系统非对抗性并发变化的安全假设与现有仓库读取一致，未实现防恶意路径替换的目录句柄能力。
+- `src/skills/session.rs`：`refresh_revision_rejects_stale_catalog_without_consuming_dirty_request`、`discovery_revision_is_independent_of_turn_authorization_and_session_identity`、`incomplete_scan_preserves_last_complete_model_view_and_current_disable`、`no_complete_view_is_unavailable_rather_than_empty_complete`、`catalog_budget_keeps_identity_before_description_and_marks_omission_separately`、`shared_capacity_defers_refresh_without_accepting_and_retries_after_reclamation`及取消/扫描许可测试。
+- `src/skills/watch.rs`：`native_add_edit_rename_delete_invalidate`、`missing_root_appears_is_deleted_and_recreated`、`access_is_ignored_error_and_rescan_invalidate_and_late_callback_is_inert`、`burst_is_coalesced_and_drop_discards_pending_notification`及根/链接重建测试；平台条件以源码cfg为准。
+- `tests/skills_sync.rs`：`catalog_changes_append_host_state_and_leave_prior_prefix_untouched`、`native_watcher_updates_the_next_step_without_injecting_new_body`。
+- `tests/skills_runtime.rs`与`tests/skills_compaction.rs`：显式选择、完整容量、Turn授权、重读最新版、压缩保线索、显式失效停止及来源不可核实；`src/thread_store/skills_tests.rs`与`world_state_tests.rs`守住事实、checkpoint和恢复。
+- `src/model/history_projection_tests.rs`：方法正文/线索及宿主状态的Chat/Responses实际wire投影；`src/subagent_context.rs`守住父状态过滤与正文/使用线索继承。
+- `src/tui/skills_interaction.rs`：后台poll后接纳、活动Turn排队、重绑定取消、同revision不完整抑制重试、繁忙执行域和首次未就绪测试；`src/model_runtime.rs`可定位监控装配。
 
-获准的人工恢复样本有/无 Skill 真实对照已通过：同一 gpt-6.1-sol 的两组均给出正确核心事实，有 Skill 组增加一个恢复通知丢失窗口，也多调用两次工具。该单样本只证明真实接入可用及本次观察，不证明稳定质量收益；完整证据见[交付记录](../archive/2026-10-26-skills-integration-delivery.md)。
-
-YAML 采用 `serde_yaml_ng 0.10.0`，新增依赖及其 `unsafe-libyaml 0.2.11` 已锁定；不手写 YAML 子集。[解析器文档](https://docs.rs/serde_yaml_ng/0.10.0/serde_yaml_ng/)只作为使用依据，不作为包策略或工程契约的事实所有者。
+历史人工样本及原交互交付保留于[真实接入记录](../archive/2026-10-26-skills-integration-delivery.md)、[输入交互记录](../archive/2026-10-26-skills-composer-delivery.md)，不作为本轮同步机制已验收的证据。取消不保证立即中断宿主I/O；普通本地文件系统非对抗性并发变化假设未扩大为防恶意路径替换能力。动态ToolSpec、远端Skills、脚本安装/执行、角色策略仍由各自延期项管理。

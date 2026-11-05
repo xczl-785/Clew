@@ -2,6 +2,7 @@ use codebase_agent::skills::{
     SkillError, SkillLimits, SkillRoot, SkillSource, SkillUsageManifest, SkillUsageStatus,
     SkillsSession,
 };
+use codebase_agent::world_state::WorldStateSectionId;
 use codebase_agent::{
     Agent, AgentLimits, CompactionError, Compactor, HistoryEntry, JsonlThreadStore, Model,
     ModelError, ModelRequest, ModelResponse, ProviderCallId, RepositoryBinding, SessionIdentity,
@@ -199,8 +200,14 @@ async fn repeated_actual_compaction_preserves_clues_and_rereads_latest_body() {
             request.history().first(),
             Some(HistoryEntry::CompactionSummary(_))
         ));
+        assert!(matches!(
+            &request.history()[1],
+            HistoryEntry::SkillUsageManifest(_)
+        ));
         assert!(
-            matches!(&request.history()[1], HistoryEntry::UserMessage(text) if text.starts_with("Current Skill catalog (environment metadata"))
+            matches!(&request.history()[2], HistoryEntry::WorldState(update)
+                if update.changed.contains(&WorldStateSectionId::SkillCatalog)
+                    && update.snapshot.sections[&WorldStateSectionId::SkillCatalog].contains("Review code"))
         );
         assert!(request.history().iter().any(|entry|matches!(entry,HistoryEntry::SkillUsageManifest(manifest) if manifest.items.len()==1 && manifest.items[0].usage.id==id)));
         let visible = format!("{:?}", request.history());
@@ -223,6 +230,7 @@ async fn repeated_actual_compaction_preserves_clues_and_rereads_latest_body() {
         .collect::<Vec<_>>();
     assert_eq!(checkpoints.len(), 2);
     for checkpoint in checkpoints {
+        assert!(checkpoint["world_state"]["sections"]["skill_catalog"].is_string());
         let manifest: SkillUsageManifest =
             serde_json::from_value(checkpoint["skill_usage"].clone()).unwrap();
         assert_eq!(manifest.items.len(), 1);

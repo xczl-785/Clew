@@ -542,11 +542,8 @@ where
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
-    agent
-        .refresh_skills(&TurnCancellation::new())
-        .await
-        .map_err(|error| format!("{error:?}"))?;
     state.skills = agent.skills_session();
+    state.bind_skill_refresh(agent.tool_execution_runtime());
     initialize_language(&mut state, language.as_ref());
     if let Some(permissions) = agent.effective_permissions() {
         state.notify_local(LocalNotice::Notice(
@@ -583,6 +580,7 @@ where
     loop {
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
+        redraw |= state.service_skill_refresh();
         if titles.poll() {
             state.refresh_conversation_name(managed);
             if state.sessions.is_some() {
@@ -611,7 +609,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; UiAction::Continue }
+                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -623,29 +621,30 @@ where
             UiAction::Continue => {}
             UiAction::Skills(command) => {
                 state.skills_command(&command, managed);
-                agent
-                    .refresh_skills(&TurnCancellation::new())
-                    .await
-                    .map_err(|error| format!("{error:?}"))?;
+                state.service_skill_refresh();
                 redraw = true;
             }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
             UiAction::NewConversation => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 return Ok(TuiOutcome::NewConversation);
             }
             UiAction::SwitchConversation(path) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
 
             UiAction::SelectModel(choice) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
@@ -658,6 +657,7 @@ where
                 rename_session(&mut state, managed, &path, &title)
             }
             UiAction::DeleteConversation(path) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
@@ -744,6 +744,7 @@ where
                 } else {
                     None
                 };
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 if let Some(input) = &steering_input {
                     state.begin_input_turn(input);
@@ -771,6 +772,7 @@ where
                     redraw |= cancellation.is_cancelled() && !state.activity.cancellation_requested;
                     redraw |= state.service_clipboard(clipboard);
                     redraw |= state.service_file_search();
+                    redraw |= state.service_skill_refresh();
                     state.observe_cancellation(&cancellation);
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
@@ -783,7 +785,7 @@ where
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; }
+                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -1028,7 +1030,9 @@ async fn run_blank_loop(
             .workspace_skills
             .as_ref()
             .map(|(session, _)| session.clone());
-        skills_interaction::refresh_workspace_skills(&mut state, preferences).await;
+        if let Some((_, runtime)) = &preferences.workspace_skills {
+            state.bind_skill_refresh(runtime.clone());
+        }
     }
     state.management_available = managed.model_management.is_some();
     let mut events = EventStream::new();
@@ -1047,6 +1051,7 @@ async fn run_blank_loop(
     loop {
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
+        redraw |= state.service_skill_refresh();
         if titles.poll() {
             state.refresh_conversation_name(Some(managed));
             if state.sessions.is_some() {
@@ -1062,7 +1067,7 @@ async fn run_blank_loop(
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
-            _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() => { redraw = true; continue; }
+            _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1075,9 +1080,10 @@ async fn run_blank_loop(
             UiAction::Continue => {}
             UiAction::Skills(command) => {
                 state.skills_command(&command, Some(managed));
-                skills_interaction::refresh_workspace_skills(&mut state, preferences).await;
+                state.service_skill_refresh();
             }
             UiAction::NewConversation => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 return Ok(TuiOutcome::NewConversation);
             }
@@ -1113,22 +1119,26 @@ async fn run_blank_loop(
                 state.begin_input_turn(&input);
                 window_title.update(&state.repository_root, state.conversation_name.as_deref());
                 draw_terminal(terminal, &mut state)?;
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::StartConversation(question));
             }
             UiAction::SwitchConversation(path) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.switched_session_popup = state.sessions.take();
                 return Ok(TuiOutcome::SwitchConversation(path));
             }
             UiAction::SwitchModel(profile) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SwitchModel(profile));
             }
 
             UiAction::SelectModel(choice) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.model_switch_view = Some(Box::new(state));
                 return Ok(TuiOutcome::SelectModel(choice));
@@ -1141,6 +1151,7 @@ async fn run_blank_loop(
                 rename_session(&mut state, Some(managed), &path, &title)
             }
             UiAction::DeleteConversation(path) => {
+                state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
                 preferences.session_list_view =
                     Some(SavedSessionList::Conversation(Box::new(state)));
@@ -1711,6 +1722,7 @@ struct TuiState {
     pending_notices: Vec<display_messages::PendingMessage>,
     local_operations: display_messages::LocalOperations,
     skills: Option<codebase_agent::skills::SkillsSession>,
+    skill_refresh: skills_interaction::SkillsRefreshUi,
     // Identity snapshot between clearing the composer and admitting its submission.
     submitted_skill_choices: Vec<codebase_agent::skills::SkillSelection>,
     submitted_draft: Option<InputEditor>,
@@ -1900,6 +1912,7 @@ impl TuiState {
         state.reset_selection_for_view();
         state.file_search =
             file_search_interaction::FileSearchUi::new(preferences.file_search.clone());
+        state.skill_refresh = skills_interaction::SkillsRefreshUi::default();
         state
     }
 
@@ -2149,6 +2162,7 @@ impl TuiState {
             pending_notices: Vec::new(),
             local_operations: display_messages::LocalOperations::default(),
             skills: None,
+            skill_refresh: skills_interaction::SkillsRefreshUi::default(),
             submitted_skill_choices: Vec::new(),
             submitted_draft: None,
             skill_popup: skill_popup::SkillPopup::default(),

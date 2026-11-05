@@ -23,6 +23,7 @@ futures = "0.3"
 genai = "0.6"
 hyper-util = { version = "0.1.20", default-features = false, features = ["client-proxy"] }
 ignore = "0.4"
+notify = "=8.2.1"
 pulldown-cmark = { version = "0.13.4", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "system-proxy", "socks"] }

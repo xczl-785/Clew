@@ -16,17 +16,21 @@
 
 ### `src/world_state.rs`
 
-拥有environment、permissions、capabilities分区的快照、纯差异生成、确定性渲染与校验，不读取来源、不持久化、不拥有History或权限。当前数据直接使用明确分区和字符串，不建立动态注册器、事件总线或第二个ContextManager。
+拥有environment、permissions、capabilities、skill_catalog分区的快照、纯差异生成、确定性渲染与校验，不读取来源、不持久化、不拥有History或权限。当前数据直接使用明确分区和字符串，不建立动态注册器、事件总线或第二个ContextManager。
 
-`ToolExecutor::world_state`从现有有效权限及permission_context采集：环境仅bound workspace/platform，权限包含摘要及完整路径规则，能力保留原网页、编辑和命令说明。权限实际生效仍由SessionFactory和执行层决定，World State不授权、不热加载配置。规则instruction_context和Skills目录暂保留原投影。
+`ToolExecutor::world_state`从现有有效权限及permission_context采集：环境仅bound workspace/platform，权限包含摘要及完整路径规则，能力保留原网页、编辑和命令说明。`Agent::current_world_state`额外组合SkillsSession目录视图，目录不再使用临时UserMessage前缀。权限实际生效仍由SessionFactory和执行层决定，World State不授权、不热加载权限配置；规则instruction_context继续独立投影。
 
-Agent私有准备阶段将候选追加到完整请求并检查容量、取消，持久接纳后才安装History；保留History最后快照即比较基线，不维护另一份模型已读状态。model编码宿主身份及实际正文计量，thread_store保存同次更新的完整snapshot/changed，并以一个checkpoint恢复摘要、Skills、待采样输入与宿主状态。压缩使用已准备请求的快照，不重新观察；子方背景过滤父状态，子方从自身来源建立状态。行为和验证入口见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)与[能力说明](../capabilities/world-state.md)。
+Agent私有准备阶段将候选追加到完整请求并检查容量、取消，持久接纳后才安装History；保留History最后快照即比较基线，不维护另一份模型已读状态。model编码宿主身份及实际正文计量，thread_store保存同次更新的完整snapshot/changed，并以一个checkpoint恢复摘要、Skills、待采样输入与宿主状态。compactor可读准备阶段旧候选，最终Skills使用清单刷新/核对后单次捕获current_world_state用于replacement容量、checkpoint和安装；三者间不重复观察。子方背景过滤父状态，子方从自身来源建立状态。行为和验证入口见[World State契约](../contracts/WORLD_STATE_CONTRACT.md)与[能力说明](../capabilities/world-state.md)。
 
 ### `src/skills/`
 
 Skills 本地基础层拥有来源根推导、有界发现、包身份与元信息/策略解析、同名消歧及包内文本读取。`roots` 从用户目录、绑定仓库祖先范围和 LocalDataRoot/skills 推导默认来源，额外根由调用方显式传入；不创建安装目录。`catalog` 保留元信息、来源和有界诊断，不持有全部正文；不完整扫描不能证明名称唯一。`package` 使用 serde_yaml_ng 解析 YAML，采用实际规范化路径和有界文件读取，包内链接不能扩大访问范围。
 
 重读沿原发现入口复验身份和策略，返回当前正文，不提供旧版本恢复。`session` 持有当前目录快照、结构化选择及 Turn 范围权限；`tool` 适配真实读取工具，不另建执行循环。`facts` 定义已接纳 `SkillContext`、成功读取 `SkillUse` 和有界 `SkillUsageManifest`。使用清单从 History 中的显式正文、成功 Output 回执及 checkpoint 清单导出，不能以工具缓存或摘要文字替代事实来源。权限作用域见[Skills 契约](../contracts/SKILLS_CONTRACT.md#按需读取最新版)。
+
+`SkillsSession`分别拥有最新观察、最后完整目录、发现revision、已接纳目录revision和Turn授权generation。发现结果带Session/revision标记，旧结果不能覆盖新状态；同Session刷新以独立扫描许可合并，许可随实际worker及结果保留至退出/接纳。来源不完整保留last-good并标未核实，当前禁用仍即时过滤；模型目录的身份优先预算、omitted和来源可信度由session渲染，不混进world_state纯比较模块。普通请求不再重投影旧使用清单的可用性，也不因目录元信息变化重注入正文。
+
+`skills/watch.rs`复用notify原生后端，以约200ms窗口合并失效信号；只标记revision，不安装目录或写History。它拥有观察线程、弱回调及关闭回收，按既定来源根/包入口观察父层、缺失目标与链接替换，不拥有来源配置。纯库按需显式启动，应用SkillEnvironment/SessionFactory为普通、恢复及子方装配；监控失败只诊断，手动刷新和每Turn核对补偿仍可用。Agent在新Turn、失效Step、Steer及压缩安全边界安排刷新；Exclusive和共享容量不足均延期，不为补扫绕过执行域。
 
 `agent/skills.rs` 是 Agent 私有准备阶段；宿主发现和显式加载复用 `ToolExecutionRuntime` 监督，不伪造模型 Call。正文组先经完整请求容量检查，再持久化 `SkillContexts`，之后才更新 History 和选择权限。自主读取继续沿原 Call/Output 提交链。`model/history_projection` 将显式正文和使用线索映射为带标签的方法文本，保持原生 Provider 事实与调用身份。
 
@@ -35,6 +39,8 @@ Skills 本地基础层拥有来源根推导、有界发现、包身份与元信�
 SkillCatalog 不拥有 History、Turn 生命周期或工具调度；取消检查只拒绝接纳迟到读取，不声称可以中断宿主阻塞文件 I/O。应用入口与完整交付验证进度见 STATUS。
 
 TUI 的 `InputEditor` 持有文字、光标、选择区及按字节范围绑定的 Skill 引用；候选框只持查询和当前候选，不拥有下一次输入的独立选择。提交先保存编辑器快照，再向 `TurnInput` 投影结构化身份；快照只服务提交失败及待发输入恢复，不是 History 或持久事实。`skill_popup` 拥有 token 识别、过滤及紧凑渲染，`skills_interaction` 协调入口与管理。领域层不依赖 TUI，已绑定名称不再次按名称解析。
+
+`skills_interaction::SkillsRefreshUi`持有当前UI绑定的runtime和单个可取消Future，空闲tick只轮询revision/任务，不每tick扫描。活动Turn交Agent安排，切换/重绑定/提交取消旧UI等待，runtime继续拥有实际worker；不持有Agent或History。排队、后台执行、实际接纳完成及未就绪/未核实反馈由三语消息资源表达，失败同revision不自动反复提交。管理和popup使用last-good展示，读取权限仍由领域校验。
 
 `SkillPackage` 持有可选 display_name/short_description，沿既有 openai.yaml 有界读取与刷新取得；访问器提供基础字段回退。TUI 候选单独持有展示字段并支持按显示名或真实名搜索；`SkillSelection`、模型目录和历史事实继续使用基础名称/描述，展示更新不构成身份变更。宿主只读取配置，不拥有作者文件的生成或同步生命周期。
 

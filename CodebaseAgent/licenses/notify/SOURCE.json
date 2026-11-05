@@ -1,0 +1,10 @@
+{
+  "crate": "notify",
+  "version": "8.2.1",
+  "source": "https://crates.io/crates/notify/8.2.1",
+  "repository": "https://github.com/notify-rs/notify",
+  "license": "CC0-1.0",
+  "rust_version": "1.85",
+  "license_file": "LICENSE-CC0",
+  "reuse": "Cargo dependency only; CodebaseAgent's watcher wrapper is an independent implementation. No Codex watcher source is copied."
+}

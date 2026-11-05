@@ -1,41 +1,33 @@
 //! Local discovery controls. Selection is an input intent, never proof of a body read.
 use super::*;
-use codebase_agent::skills::SkillSelection;
+use codebase_agent::ToolExecutionRuntime;
+use codebase_agent::skills::{SkillError, SkillRefreshOutcome, SkillSelection};
+use std::{future::Future, pin::Pin};
 
-pub(super) async fn refresh_workspace_skills(state: &mut TuiState, preferences: &TuiPreferences) {
-    let Some((session, runtime)) = &preferences.workspace_skills else {
-        return;
-    };
-    if !session.take_refresh_request() {
-        return;
+type RefreshFuture = Pin<Box<dyn Future<Output = Result<SkillRefreshOutcome, SkillError>> + Send>>;
+
+struct RefreshJob {
+    cancellation: TurnCancellation,
+    future: RefreshFuture,
+    revision: u64,
+    manual: bool,
+}
+
+impl Drop for RefreshJob {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
     }
-    let worker_session = session.clone();
-    let cancellation = TurnCancellation::new();
-    let result = runtime
-        .run_host_job("skills-ui", &cancellation, move |token| {
-            worker_session.discover(token)
-        })
-        .await;
-    match result {
-        Ok(Ok(catalog)) => {
-            if state.skill_management_open {
-                state.skill_list = catalog.entries().to_vec();
-                state.skill_management_selection = state
-                    .skill_management_selection
-                    .min(state.skill_list.len().saturating_sub(1));
-            }
-            session.install_catalog(catalog);
-        }
-        _ => {
-            session.request_refresh();
-            let error = messages::skills_config_unavailable().into();
-            if state.skill_management_open {
-                state.skill_management_feedback = Some(error);
-            } else {
-                state.notify_local(LocalNotice::UrgentError(error));
-            }
-        }
-    }
+}
+
+#[derive(Default)]
+pub(super) struct SkillsRefreshUi {
+    runtime: Option<ToolExecutionRuntime>,
+    job: Option<RefreshJob>,
+    force_requested: bool,
+    attempted_revision: Option<u64>,
+    catalog_revision: Option<u64>,
+    view_ready: bool,
+    view_unverified: bool,
 }
 
 enum SkillsCommandFailure {
@@ -49,11 +41,150 @@ impl From<Text> for SkillsCommandFailure {
 }
 
 impl TuiState {
+    pub(super) fn bind_skill_refresh(&mut self, runtime: ToolExecutionRuntime) {
+        // Reconstructed Sessions must never receive feedback from an old owner.
+        self.skill_refresh = SkillsRefreshUi {
+            runtime: Some(runtime),
+            ..SkillsRefreshUi::default()
+        };
+    }
+
+    pub(super) fn cancel_skill_refresh(&mut self) {
+        if let Some(job) = self.skill_refresh.job.take() {
+            self.skill_refresh.force_requested |= job.manual;
+        }
+    }
+
+    fn skill_refresh_feedback(&mut self, text: Text, error: bool) {
+        if self.skill_management_open {
+            self.skill_management_feedback = Some(text);
+        } else {
+            self.notify_local(if error {
+                LocalNotice::UrgentError(text)
+            } else {
+                LocalNotice::Notice(text)
+            });
+        }
+    }
+
+    pub(super) fn service_skill_refresh(&mut self) -> bool {
+        let Some(session) = self.skills.clone() else {
+            return false;
+        };
+        let Some(runtime) = self.skill_refresh.runtime.clone() else {
+            return false;
+        };
+        let mut changed = false;
+        if self.running {
+            // Agent owns refresh admission at active Step boundaries. The runtime
+            // continues supervising any cancelled worker until its actual exit.
+            self.cancel_skill_refresh();
+        } else if let Some(job) = &mut self.skill_refresh.job {
+            if let Some(result) = job.future.as_mut().now_or_never() {
+                let job = self.skill_refresh.job.take().unwrap();
+                self.skill_refresh.attempted_revision = Some(job.revision);
+                match result {
+                    Ok(SkillRefreshOutcome::Installed | SkillRefreshOutcome::Unchanged) => {
+                        if job.manual {
+                            self.skill_refresh_feedback(messages::skills_refreshed().into(), false);
+                        }
+                    }
+                    Ok(SkillRefreshOutcome::Incomplete) => {
+                        self.skill_refresh.attempted_revision = Some(session.discovery_revision());
+                        if job.manual || self.skill_management_open {
+                            self.skill_refresh_feedback(
+                                messages::skills_refresh_incomplete().into(),
+                                false,
+                            );
+                        }
+                    }
+                    Ok(SkillRefreshOutcome::Deferred | SkillRefreshOutcome::Superseded) => {
+                        self.skill_refresh.attempted_revision = None;
+                        self.skill_refresh.force_requested |= job.manual;
+                    }
+                    Err(error) => {
+                        self.skill_refresh.attempted_revision = Some(session.discovery_revision());
+                        self.skill_refresh_feedback(
+                            messages::skills_refresh_failed(error.to_string()).into(),
+                            true,
+                        );
+                    }
+                }
+                changed = true;
+            }
+        }
+
+        let catalog_revision = session.catalog_revision();
+        if self.skill_refresh.catalog_revision != Some(catalog_revision) {
+            self.skill_refresh.catalog_revision = Some(catalog_revision);
+            if self.skill_management_open {
+                if let Some(catalog) = session.display_catalog() {
+                    self.skill_list = catalog.entries().to_vec();
+                    self.skill_management_selection = self
+                        .skill_management_selection
+                        .min(self.skill_list.len().saturating_sub(1));
+                }
+            }
+            self.sync_skill_popup();
+            if self.skill_refresh.view_unverified {
+                self.skill_refresh.attempted_revision = Some(session.discovery_revision());
+                if std::mem::take(&mut self.skill_refresh.force_requested) {
+                    self.skill_refresh_feedback(
+                        messages::skills_refresh_incomplete().into(),
+                        false,
+                    );
+                }
+            }
+            changed = true;
+        }
+
+        if self.skill_refresh.force_requested && !session.needs_refresh() {
+            // An active Agent may have accepted the explicitly requested refresh.
+            self.skill_refresh.force_requested = false;
+            self.skill_refresh_feedback(messages::skills_refreshed().into(), false);
+            changed = true;
+        }
+        let revision = session.discovery_revision();
+        if !self.running
+            && self.skill_refresh.job.is_none()
+            && session.needs_refresh()
+            && self.skill_refresh.attempted_revision != Some(revision)
+            && runtime.snapshot().running == 0
+            && !runtime.has_exclusive_work()
+        {
+            let manual = std::mem::take(&mut self.skill_refresh.force_requested);
+            let cancellation = TurnCancellation::new();
+            let worker_cancellation = cancellation.clone();
+            self.skill_refresh.job = Some(RefreshJob {
+                cancellation,
+                future: Box::pin(async move {
+                    session
+                        .refresh(&runtime, "skills-ui", &worker_cancellation, manual)
+                        .await
+                }),
+                revision,
+                manual,
+            });
+            if manual {
+                self.skill_refresh_feedback(messages::skills_refreshing().into(), false);
+            }
+            changed = true;
+        }
+        changed
+    }
+
     pub(super) fn sync_skill_popup(&mut self) {
-        let entries = self
+        let catalog = self
+            .skills
+            .as_ref()
+            .and_then(|session| session.display_catalog());
+        self.skill_refresh.view_ready = catalog.is_some();
+        self.skill_refresh.view_unverified = self
             .skills
             .as_ref()
             .and_then(|session| session.catalog())
+            .is_some_and(|catalog| !catalog.is_complete());
+        let entries = catalog
             .map(|catalog| catalog.entries().to_vec())
             .unwrap_or_default();
         let mut protected_ranges = self.input.mention_ranges();
@@ -64,6 +195,22 @@ impl TuiState {
             &protected_ranges,
             entries,
         );
+    }
+
+    pub(super) fn skill_popup_title_text(&self) -> Text {
+        if self.skill_refresh.view_unverified {
+            messages::skills_popup_unverified().into()
+        } else {
+            messages::skills_popup_title().into()
+        }
+    }
+
+    pub(super) fn skill_popup_empty_text(&self) -> Text {
+        if !self.skill_refresh.view_ready {
+            messages::skills_not_ready().into()
+        } else {
+            messages::skills_popup_empty().into()
+        }
     }
 
     pub(super) fn handle_skill_popup_key(&mut self, key: KeyEvent) -> Option<UiAction> {
@@ -98,7 +245,7 @@ impl TuiState {
                         self.skill_management_selection + 1
                     )))
                 }
-                KeyCode::Char('r') => Some(UiAction::Skills("/skills refresh".into())),
+                KeyCode::Char('r' | 'R') => Some(UiAction::Skills("/skills refresh".into())),
                 _ => Some(UiAction::Continue),
             };
         }
@@ -154,7 +301,9 @@ impl TuiState {
         let result = self.apply_skills_command(command, managed);
         match result {
             Ok(text) => {
-                if command != "/skills" && command != "/skills manage" {
+                if command == "/skills refresh" && self.skill_management_open {
+                    self.skill_management_feedback = Some(text);
+                } else if command != "/skills" && command != "/skills manage" {
                     self.notify_local(LocalNotice::Notice(text));
                 }
             }
@@ -189,6 +338,8 @@ impl TuiState {
         let tokens: Vec<_> = command.split_whitespace().collect();
         if tokens == ["/skills", "refresh"] {
             session.request_refresh();
+            self.skill_refresh.force_requested = true;
+            self.skill_refresh.attempted_revision = None;
             return Ok(messages::skills_refresh().into());
         }
         if tokens == ["/skills", "clear"] {
@@ -197,8 +348,8 @@ impl TuiState {
             return Ok(messages::skills_cleared().into());
         }
         let catalog = session
-            .catalog()
-            .ok_or_else(|| Text::from(messages::skills_refresh()))?;
+            .display_catalog()
+            .ok_or_else(|| Text::from(messages::skills_not_ready()))?;
         if tokens == ["/skills", "manage"] {
             self.skill_list = catalog.entries().to_vec();
             self.skill_management_selection = 0;
@@ -300,6 +451,176 @@ mod tests {
         let mut state = TuiState::new(super::super::tests::metadata());
         state.skills = Some(session);
         (state, root)
+    }
+
+    #[tokio::test]
+    async fn refresh_polls_in_background_and_only_announces_an_accepted_result() {
+        let (mut state, root) = composer_fixture();
+        state.locale = LocaleSnapshot::new("en").unwrap();
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.skills_command("/skills manage", None);
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        std::fs::write(
+            root.join("new/SKILL.md"),
+            "---\nname: added\ndescription: Added method\n---\nbody",
+        )
+        .unwrap();
+        state.skills_command("/skills refresh", None);
+        assert!(state.skill_refresh.force_requested);
+        assert!(state.service_skill_refresh());
+        assert!(state.skill_refresh.job.is_some());
+        state.input.insert("draft remains editable");
+        assert_eq!(state.input.text, "draft remains editable");
+        assert!(
+            !state
+                .locale
+                .text(state.skill_management_feedback.as_ref().unwrap())
+                .contains("completed")
+        );
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while state.skill_refresh.job.is_some() {
+                state.service_skill_refresh();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(state.skill_list.len(), 2);
+        assert!(
+            state
+                .locale
+                .text(state.skill_management_feedback.as_ref().unwrap())
+                .contains("completed")
+        );
+        for _ in 0..3 {
+            assert!(!state.service_skill_refresh());
+            assert!(state.skill_refresh.job.is_none());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn running_turn_queues_refresh_without_starting_a_ui_scan() {
+        let (mut state, root) = composer_fixture();
+        let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+        state.bind_skill_refresh(runtime.clone());
+        state.running = true;
+        state.skills_command("/skills refresh", None);
+        for _ in 0..3 {
+            state.service_skill_refresh();
+            assert!(state.skill_refresh.job.is_none());
+        }
+        let session = state.skills.as_ref().unwrap().clone();
+        session
+            .refresh(&runtime, "agent-test", &TurnCancellation::new(), false)
+            .await
+            .unwrap();
+        state.service_skill_refresh();
+        assert!(!state.skill_refresh.force_requested);
+        assert!(state.skill_refresh.job.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn occupied_runtime_keeps_one_queued_refresh_without_repeated_attempts() {
+        let (mut state, root) = composer_fixture();
+        let runtime = codebase_agent::ToolExecutionRuntime::new(1);
+        let worker_runtime = runtime.clone();
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let worker = tokio::spawn(async move {
+            worker_runtime
+                .run_host_job("busy-test", &TurnCancellation::new(), move |_| {
+                    let _ = entered.send(());
+                    let _ = wait.recv();
+                })
+                .await
+                .unwrap();
+        });
+        ready.await.unwrap();
+        state.bind_skill_refresh(runtime);
+        state.skills_command("/skills refresh", None);
+        let revision = state.skills.as_ref().unwrap().discovery_revision();
+        for _ in 0..20 {
+            state.service_skill_refresh();
+            assert!(state.skill_refresh.job.is_none());
+            assert!(state.skill_refresh.force_requested);
+            assert_eq!(
+                state.skills.as_ref().unwrap().discovery_revision(),
+                revision
+            );
+        }
+        release.send(()).unwrap();
+        worker.await.unwrap();
+        state.service_skill_refresh();
+        assert!(state.skill_refresh.job.is_some());
+        state.cancel_skill_refresh();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rebinding_session_cancels_old_refresh_without_polling_its_result() {
+        let (mut state, root) = composer_fixture();
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.skills_command("/skills refresh", None);
+        state.service_skill_refresh();
+        let token = state
+            .skill_refresh
+            .job
+            .as_ref()
+            .unwrap()
+            .cancellation
+            .clone();
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        assert!(token.is_cancelled());
+        assert!(state.skill_refresh.job.is_none());
+        assert!(!state.skill_refresh.force_requested);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn incomplete_refresh_waits_for_a_new_revision_or_explicit_force() {
+        let (mut state, root) = composer_fixture();
+        state.bind_skill_refresh(codebase_agent::ToolExecutionRuntime::new(1));
+        state.skills_command("/skills manage", None);
+        std::fs::remove_dir_all(&root).unwrap();
+        state.skills_command("/skills refresh", None);
+        state.service_skill_refresh();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while state.skill_refresh.job.is_some() {
+                state.service_skill_refresh();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(state.skills.as_ref().unwrap().catalog().is_some());
+        assert_eq!(state.skill_list.len(), 1);
+        assert!(state.skill_refresh.view_unverified);
+        for _ in 0..3 {
+            state.service_skill_refresh();
+            assert!(state.skill_refresh.job.is_none());
+        }
+        state.skills_command("/skills refresh", None);
+        state.service_skill_refresh();
+        assert!(state.skill_refresh.job.is_some());
+    }
+
+    #[test]
+    fn missing_first_complete_view_is_not_presented_as_an_empty_catalog() {
+        let mut state = TuiState::new(super::super::tests::metadata());
+        state.locale = LocaleSnapshot::new("en").unwrap();
+        state.skills = Some(SkillsSession::new(vec![], vec![], Default::default()).unwrap());
+        state.input.insert("$");
+        state.sync_skill_popup();
+        assert!(state.skill_popup.is_open());
+        assert!(
+            state
+                .locale
+                .text(&state.skill_popup_empty_text())
+                .contains("not ready")
+        );
+        assert!(state.skill_popup.selected().is_none());
     }
 
     #[tokio::test]

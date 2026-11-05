@@ -1,4 +1,5 @@
 use codebase_agent::skills::{SkillError, SkillLimits, SkillRoot, SkillSource, SkillsSession};
+use codebase_agent::world_state::WorldStateSectionId;
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, JsonlThreadStore, ModelResponse, RepositoryBinding,
     SessionIdentity, ToolCallIntent, ToolRegistry, TurnCancellation, TurnError, TurnInput,
@@ -61,7 +62,9 @@ impl Drop for Fixture {
 }
 
 fn is_catalog(entry: &HistoryEntry) -> bool {
-    matches!(entry, HistoryEntry::UserMessage(text) if text.starts_with("Current Skill catalog (environment metadata"))
+    matches!(entry, HistoryEntry::WorldState(update)
+        if update.changed.contains(&WorldStateSectionId::SkillCatalog)
+            && update.snapshot.sections.contains_key(&WorldStateSectionId::SkillCatalog))
 }
 
 #[tokio::test]
@@ -87,7 +90,9 @@ async fn unchanged_catalog_keeps_request_prefix_across_tools_turns_and_reopen() 
     let requests = model.received_requests();
     assert_eq!(requests.len(), 3);
     for request in requests {
-        assert!(is_catalog(&request.history()[0]));
+        assert!(
+            matches!(&request.history()[0], HistoryEntry::UserMessage(text) if text == "review the repository")
+        );
         assert_eq!(
             request
                 .history()
@@ -100,11 +105,21 @@ async fn unchanged_catalog_keeps_request_prefix_across_tools_turns_and_reopen() 
     for pair in requests.windows(2) {
         assert!(pair[1].history().starts_with(pair[0].history()));
     }
-    assert!(!history.entries().iter().any(is_catalog));
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(|entry| is_catalog(entry))
+            .count(),
+        1
+    );
     assert!(
-        !fs::read_to_string(&path)
+        fs::read_to_string(&path)
             .unwrap()
-            .contains("Current Skill catalog")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .any(|record| record["event"] == "world_state"
+                && record["update"]["snapshot"]["sections"]["skill_catalog"].is_string())
     );
     let mut restored = fixture
         .agent(ScriptedModel::respond_with("recovered"))
@@ -120,7 +135,7 @@ async fn unchanged_catalog_keeps_request_prefix_across_tools_turns_and_reopen() 
 }
 
 #[tokio::test]
-async fn changed_catalog_updates_the_environment_prefix_without_rewriting_durable_history() {
+async fn changed_catalog_appends_world_state_without_rewriting_the_previous_prefix() {
     let fixture = Fixture::new();
     let mut agent = fixture.agent(ScriptedModel::from_responses([
         ModelResponse::final_text("first"),
@@ -135,13 +150,33 @@ async fn changed_catalog_updates_the_environment_prefix_without_rewriting_durabl
     agent.run_turn("second turn").await.unwrap();
     let (model, _, history) = agent.into_parts();
     let requests = model.received_requests();
-    assert_ne!(requests[0].history()[0], requests[1].history()[0]);
-    assert!(is_catalog(&requests[1].history()[0]));
     assert!(
-        matches!(&requests[1].history()[0], HistoryEntry::UserMessage(text) if text.contains("Updated review description"))
+        matches!(&requests[0].history()[0], HistoryEntry::UserMessage(text) if text == "first turn")
     );
-    assert!(requests[1].history()[1..].starts_with(&requests[0].history()[1..]));
-    assert!(!history.entries().iter().any(is_catalog));
+    assert!(requests[1].history().starts_with(requests[0].history()));
+    let catalog_updates = requests[1]
+        .history()
+        .iter()
+        .filter(|entry| is_catalog(entry))
+        .collect::<Vec<_>>();
+    assert_eq!(catalog_updates.len(), 2);
+    assert!(
+        matches!(catalog_updates[0], HistoryEntry::WorldState(update)
+        if update.snapshot.sections[&WorldStateSectionId::SkillCatalog].contains("Review code"))
+    );
+    assert!(
+        matches!(catalog_updates[1], HistoryEntry::WorldState(update)
+            if update.snapshot.sections[&WorldStateSectionId::SkillCatalog].contains("Updated review description")
+                && !update.render().contains("METHOD_V2"))
+    );
+    assert_eq!(
+        history
+            .entries()
+            .iter()
+            .filter(|entry| is_catalog(entry))
+            .count(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -440,7 +475,7 @@ async fn cancelled_host_read_keeps_capacity_until_worker_exits_and_never_deliver
 }
 
 #[tokio::test]
-async fn restored_compacted_clue_is_revalidated_without_loading_historical_body() {
+async fn restored_compacted_clue_stays_historical_while_current_catalog_updates() {
     let fixture = Fixture::new();
     let repo = RepositoryBinding::new(fixture.0.join("repo")).unwrap();
     let path = fixture.0.join("restore.jsonl");
@@ -453,6 +488,8 @@ async fn restored_compacted_clue_is_revalidated_without_loading_historical_body(
     drop(first);
     let mut store = JsonlThreadStore::open(&path).unwrap();
     store.compact("task summary").unwrap();
+    let historical_manifest = store.restored_history().skill_usage_manifest();
+    assert_eq!(historical_manifest.items.len(), 1);
     drop(store);
     fs::remove_file(fixture.0.join("packages/review/SKILL.md")).unwrap();
     let mut restored = fixture
@@ -462,7 +499,19 @@ async fn restored_compacted_clue_is_revalidated_without_loading_historical_body(
     restored.run_turn("continue").await.unwrap();
     let model = restored.into_model();
     let request = &model.received_requests()[0];
-    assert!(!request.history().iter().any(|entry| matches!(entry, HistoryEntry::SkillUsageManifest(manifest) if !manifest.items.is_empty())));
+    assert!(request.history().iter().any(|entry| matches!(entry, HistoryEntry::SkillUsageManifest(manifest) if manifest == &historical_manifest)));
+    assert!(matches!(
+        request.history().first(),
+        Some(HistoryEntry::CompactionSummary(_))
+    ));
+    let latest_catalog = request
+        .history()
+        .iter()
+        .rev()
+        .find(|entry| is_catalog(entry))
+        .unwrap();
+    assert!(matches!(latest_catalog, HistoryEntry::WorldState(update)
+        if !update.snapshot.sections[&WorldStateSectionId::SkillCatalog].contains("Review code")));
     assert!(
         !request
             .history()

@@ -10,6 +10,7 @@ pub enum WorldStateSectionId {
     Environment,
     Permissions,
     Capabilities,
+    SkillCatalog,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | S14 | Skill监控与刷新（合并到S22-D统一核对和实施） | 保留原编号作为索引；手动刷新、自动监控及目录发送不再分开规划或验收，统一见下文S22-D完整专题 | 用户启动S22-D时共同完成；不独立宣称本项或整个Skills同步闭环已完成 |
 | S18 | 子 Agent 按角色覆盖 Skill 启用/隐式策略 | 本次处理已有父子配置继承、独立发现和内容背景；当前没有独立角色配置体系 | 出现需要不同角色隔离方法集的具体任务，明确配置所有者和继承/覆盖语义 |
-| S22-D | Skills环境同步全盘核对与改造：Skill监控、目录发送与World State接入 | 2026-11-05用户明确启动，已转入[STATUS](STATUS.md)与[调查草案](research/2026-11-05-skills-sync.md)；此处保留原范围交接，不再作为待启动队列 | 完成下述全链路验收，不以机制交付、调查完成或单项优化代替S22-D闭环 |
+| S22-D | Skills环境同步全盘核对与改造：Skill监控、目录发送与World State接入 | 2026-11-05用户明确启动，已转入[STATUS](STATUS.md)与[渐进实施](practice/skills-sync-plan.md)；源码接线与回归进行中，此处保留原范围交接，不再作为待启动队列 | 完成下述全链路验收，不以机制交付、调查完成或单项优化代替S22-D闭环 |
 | S23 | AdditionalTools增量工具声明及其他提示缓存增强 | Skill监控、目录发送和目录增量统一归S22-D；World State的能力文本不是ToolSpec增量，当前仍发送完整工具集，通用工具声明增量与Provider缓存增强独立保留本项 | 基于[缓存专题](archive/2026-11-05-recent-delivery-history.md#缓存命中检测与-usage)实际结果、真实动态工具需求及Provider支持逐项启动；若S22-D确有依赖，明确协同范围和各自验收，不能默认扩大到所有协议 |
 | S24-D | agents/openai.yaml 的剩余 UI、依赖及宿主元数据兼容 | 2026-10-27 display_name / short_description 最小子集已实现验证，见[交付](archive/2026-10-27-skills-display-metadata.md)；剩余图标、品牌色、default_prompt、工具依赖及产品限制继续延期，不把文件当 Subagent 创建开关 | 出现明确的视觉/输入引导消费者或宿主/依赖需求时按字段启动；依赖安装和执行还须遵守 S25，不能整体宣称兼容 |
 | S25 | Skill 脚本执行、依赖安装、写入与权限审批 | 应用已有[受限命令](capabilities/restricted-commands.md)和[受控编辑](capabilities/coding-edits.md)，通用执行、安装和写入可在宿主有效权限内处理；Skill读取本身仍不授予这些权限。Skill专属依赖/执行集成或审批机制尚未提供，不将通用编码能力重复列为缺口 | 用户明确启动本专题并提出具体Skill脚本、依赖或写入场景时，复用现有工具，确定Skills专属联动、权限、审批、副作用及失败恢复；不再以前置code agent转型作为启动条件，也不重复建设通用执行系统 |

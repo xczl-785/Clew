@@ -8,7 +8,7 @@
 | `web-retrieval` | 公开搜索、URL正文、Session内存续读/定位与来源 | web_search、web_open、web_find；库显式注入 | 复用权限、受监督执行、History与Session装配 | [网页检索](web-retrieval.md) |
 | `restricted-commands` | 宿主权限、Windows MXC / Mac Seatbelt命令、同Session长命令续接与停止、增量输出及回收 | `run_command`、`poll_command`、`stop_command` | 复用Worker/Coordination/History；活动命令保留Exclusive | [受限命令与权限](restricted-commands.md) |
 | `coding-edits` | 受控Add/Update/Delete/Move多文件Patch、实际部分结果及有界Turn净差异 | 应用会话 `apply_patch`、`get_turn_diff`；库显式 `with_file_editing` | 复用权限、Worker/Exclusive、Call/Output与恢复；界面投影原结果 | [文件编辑与差异](coding-edits.md) |
-| `skills-local-packages` | 有界发现与读取、选择权限、使用事实持久化及跨协议/祖先背景投影 | `SkillCatalog`、`SkillsSession`、History/Thread store | 复用受监督执行、请求容量与恢复边界；能力正文路由到具名测试及交付证据 | [本地 Skills 包](skills-local-packages.md) |
+| `skills-local-packages` | 有界发现/读取、原生监控与刷新接纳、宿主目录同步、选择权限及使用事实 | `SkillCatalog`、`SkillsSession`、UI/Agent安全边界 | 复用WorldState、受监督执行、容量与持久恢复；具名证据见正文 | [本地 Skills 包](skills-local-packages.md) |
 | `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language` | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
 | `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭及显式恢复 | 普通受管会话七个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
