@@ -2,6 +2,10 @@
 
 本文件保存实践组织方式、专题推进顺序和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
+## World State机制与Skills后续接入
+
+来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。参考核对见[机制问题简述](research/2026-11-05-world-state-mechanism.md)，渐进阶段、架构处置及Deferred落点见[实施计划](practice/world-state-plan.md)，当前阶段只看[STATUS](STATUS.md)。用户已接受整体行为并要求先处理脏基线，允许完成后直接替换；按计划推进不自动启动S22-D监控/刷新等全部功能。
+
 ## 已结束的公开资料搜索与网页读取
 
 来源为用户要求补齐编码Agent的公开资料研究能力，用户已确认验证通过并收口，见[验收盘点](archive/closed/2026-11-05-web-retrieval.md)。原[P0–P3计划](archive/web-retrieval/implementation-plan.md)及[固定版本比较](archive/web-retrieval/2026-11-05-web-retrieval-comparison.md)保留来源与取舍，不作为待执行队列。现行行为见[契约](contracts/WEB_RETRIEVAL_CONTRACT.md)；未来增强和验证由[Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)独立维护，Skills S22-D及网络治理未随本专题启动。

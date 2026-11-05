@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Public web retrieval accepted and closed` |
-| Active | 网络专题用户确认验证通过，范围内无活动切片或阻塞；既有用量持久化等兄弟主题待验收独立保留 |
-| Recommended action | 网络按本轮范围收口，不继续扩功能或重复验证；后续专题由用户选择，Skills S22-D尚未启动 |
-| Delivery constraint | 不把公开资料能力扩大为浏览器/登录/网络治理平台；完整页缓存只在Session内存，普通摘录照常持久化；兄弟主题验收不随本次关闭 |
+| State | `World State phased implementation planning` |
+| Active | 用户已接受追加式World State整体方案，要求首阶段处理脏基线，完成后登记Deferred及启动条件并安装直接替换，再由用户验收；渐进计划已制定，尚未改生产代码 |
+| Recommended action | 按[实施计划](practice/world-state-plan.md)第一阶段核对工作区与语义基线、验证入口及旧路径继任关系，再连续推进状态接纳、完整生命周期和交付；Skills随后接入 |
+| Delivery constraint | World State不接管Agent/History所有权，不改变权限来源；CBA既有持久fail-stop和Step重试快照保持。Skills监控/包发现不混入机制阶段；网络仍已收口 |
 | Open verification | 网络无本轮验收阻塞；服务质量/额度/完整性、跨环境专项验证和后续能力扩展已分别登记为[新Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)，未启动。用量重启显示及此前待验收边界仍独立存在 |
 
 ## Active
+
+### World State机制优先（2026-11-05）
+
+用户最新决定覆盖原先以S22-D包裹全链路的推进顺序：先独立梳理并推进World State机制，Skills本身随后接入。问题简述、CBA现状及参考证据见[机制核对](research/2026-11-05-world-state-mechanism.md)。两位subagent已分别完成Codex和DSH只读核对；参考仓测试未运行。用户已接受追加式更新及缓存前缀方案，[渐进实施计划](practice/world-state-plan.md)规定脏基线、架构继任、阶段验证、直接替换和Deferred落点。当前完成计划文档及一次聚焦旧路径审查，未改生产代码，未重跑代码测试；计划制定不代表实现或验收完成。
 
 ### 对话用量持久化与重启恢复（2026-11-05）
 

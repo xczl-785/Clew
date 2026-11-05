@@ -179,7 +179,7 @@ S14、S18、S22-D、S23、S24-D、S25、S27 已按用户确认范围记录于 [S
 
 ## 缓存增强的范围归属
 
-检测、`/usage`、Skill 固定请求前缀及 Thread 用量持久化已交付；当前待验收范围见 [STATUS](STATUS.md#前序交付仍保留的验收边界)，前缀修复的实际样本与历史统计口径见[交付记录](archive/2026-11-05-recent-delivery-history.md#缓存命中排查与最小skill前缀修复2026-11-04)。本节只路由仍延期的增强：Skill 监控、目录发送、持久基线/变化追加及增量 world state 统一归 [S22-D 完整专题](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)，通用 AdditionalTools 与其他提示缓存增强归 S23。不得把一次接入的命中改善当作上述完整机制已经交付。
+检测、`/usage`、Skill固定请求前缀及Thread用量持久化已交付；当前待验收见[STATUS](STATUS.md#前序交付仍保留的验收边界)，前缀修复样本和统计口径见[交付记录](archive/2026-11-05-recent-delivery-history.md#缓存命中排查与最小skill前缀修复2026-11-04)。用户2026-11-05改为World State机制先独立梳理/推进，活动范围见STATUS；[S22-D](SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)保留Skill监控、目录发送及机制接入的后续完整闭环。通用AdditionalTools与其他提示缓存增强仍归S23，不自动纳入机制阶段。不得把固定前缀、机制基础或一次接入的命中改善当作Skills完整同步已交付。
 
 ## GPT账号偶发Responses未知事件拒绝
 
