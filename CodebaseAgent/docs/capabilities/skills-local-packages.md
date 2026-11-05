@@ -32,7 +32,7 @@ Agent每Turn补扫、失效后的Step边界刷新及压缩最终核对服从同�
 
 `$`补全与`/skills`保留精确身份；Tab/Enter只插入，Esc不丢草稿，Queue/Steer保留结构化选择。`/skills manage`管理启停，r/R及命令提示可发现强制刷新。
 
-`SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。
+`SkillsRefreshUi`持有单个可取消Future，空闲tick轮询而不await扫描；活动Turn交Agent处理，忙时排队。只有实际接纳后提示完成，不完整/失败同revision不反复提交；切换、重绑定及开始Turn取消旧UI任务，runtime继续监督worker。last-good、not-ready和unverified状态及刷新反馈有简繁英文案。新会话自动首条与队列启动在首次目录扫描完成后再预检，已有目录的后台刷新不阻塞自动提交；不完整扫描仍按原错误处理。
 
 ## 证据入口与限制
 

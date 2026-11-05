@@ -4,7 +4,7 @@
 
 ## 权威边界
 
-Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现能力](capabilities/skills-local-packages.md)、[延期登记](SKILLS_DEFERRED.md)。固定 Codex 比较、原方案与压缩取舍归[历史包](archive/skills/README.md)，不再承担推进入口；当前动作仍只看 STATUS。
+Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现能力](capabilities/skills-local-packages.md)、[延期登记](SKILLS_DEFERRED.md)。S14/S22-D已由用户验收关闭，结果见[交付收口](archive/2026-11-05-skills-sync-delivery.md#用户验收与收口)；固定 Codex 比较、已完成的同步计划/调研与压缩取舍归[历史包](archive/skills/README.md)，不再承担推进入口；当前动作仍只看 STATUS。
 
 网页检索现行入口：[行为契约](contracts/WEB_RETRIEVAL_CONTRACT.md)、[已实现能力](capabilities/web-retrieval.md)。已验收范围及固定证据见[收口记录](archive/closed/2026-11-05-web-retrieval.md)，原计划和调研归[历史包](archive/web-retrieval/README.md)；后续增强、专项验证与能力扩展由[Deferred](DEFERRED.md#网络服务质量额度与来源完整性增强)维护，不从旧计划重新开工。
 

@@ -1,9 +1,11 @@
 # Skills 实践历史材料
 
-本包保留 2026-10-26 至 2026-10-27 实践的调研、原方案与选型样例。用户已结束本次实践；下列原“本次”“待定”“推进”仅表示当时决定，不是活动队列。现行规则见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，实现与入口见[能力文档](../../capabilities/skills-local-packages.md)，仍有效的增强见[延期登记](../../SKILLS_DEFERRED.md)。
+本包保留初版Skills实践与2026-11-05同步专题的调研、已完成计划和选型样例。初版已结束，S14/S22-D同步专题亦已由用户验收关闭；下列原“本次”“待定”“推进”仅表示当时决定，不是活动队列。现行规则见 [Skills 契约](../../contracts/SKILLS_CONTRACT.md)，实现与入口见[能力文档](../../capabilities/skills-local-packages.md)，仍有效的增强见[延期登记](../../SKILLS_DEFERRED.md)。
 
 | 材料 | 保留用途 |
 | --- | --- |
+| [同步专题调查](2026-11-05-skills-sync.md) | Codex/DSH方案证据、原行为草案与取舍；不作为待实施方案 |
+| [同步专题渐进计划](skills-sync-plan.md) | 已完成阶段、原完整范围及验收依据；实际结果见[交付收口](../2026-11-05-skills-sync-delivery.md#用户验收与收口) |
 | [固定版本功能面比较](skills-scope-comparison.md) | Codex `235e145d4` 的源码证据、原范围及本实践不做项；不代表最新上游行为 |
 | [原行为与阶段方案](skills-behavior-plan.md) | 集中纠偏、实施顺序和验收场景；后续输入交互及元数据改变以现行契约为准 |
 | [压缩研究](skills-compaction-research.md) | 保留使用清单、按需读最新版的选择理由，以及已否决方案 |

@@ -90,7 +90,7 @@
 | 已实现能力及证据入口 | 新建`capabilities/world-state.md`并更新能力索引；不把仍分散投影的规则/Skills列为已迁入 |
 | 当前版本、待验收与下一动作 | `STATUS.md`；用户确认后才关闭本专题，Skills未自动关闭或启动 |
 | 后续顺序 | `PRACTICE_PLAN.md`指向本专题结果及Skills下一专题，不复制当前进度 |
-| Skills接入、目录与监控 | `SKILLS_DEFERRED.md`的S22-D：前置改为机制已交付，余项仍需完整方案和外部调查；`DEFERRED.md`只维护其索引，不新增重复任务 |
+| Skills接入、目录与监控 | `SKILLS_DEFERRED.md`的S22-D：Skills完整接入已实施并验收，历史计划和调查归档，不再作为待启动依赖；`DEFERRED.md`只维护其索引，不新增重复任务 |
 | 项目规则迁入、规则刷新/替换与子方传播 | `DEFERRED.md`既有“项目规则对齐后续”条目：记录首轮保留原路径；机制完成后可进入接入审查，热刷新/传播仍需各自需求与方案 |
 | 字段级更新与持久快照存储优化 | `DEFERRED.md`新增World State优化条目，分别写token浪费与体积/恢复成本的实测触发条件；不能把二者当完成机制的欠项 |
 | 动态工具声明 | `SKILLS_DEFERRED.md`既有S23，更新与World State的关系；触发仍是实际动态工具/协议与缓存需求，不随本轮启动 |

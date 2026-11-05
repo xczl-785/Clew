@@ -2,9 +2,9 @@
 
 本文件保存实践组织方式、专题推进顺序和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
-## World State机制与Skills后续接入
+## World State机制与已完成的Skills接入
 
-来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。机制参考见[问题简述](research/2026-11-05-world-state-mechanism.md)，原渐进阶段见[实施计划](practice/world-state-plan.md)。World State技术交付后用户已明确启动Skills，参考对照及完整行为见[Skills同步调查](research/2026-11-05-skills-sync.md)，用户已接受后的架构边界与四阶段实施见[渐进计划](practice/skills-sync-plan.md)；当前动作与各主题验收仍只看[STATUS](STATUS.md)。Skills按完整S22-D范围推进，不自动启动其他Skills延期项。
+来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。机制参考见[问题简述](research/2026-11-05-world-state-mechanism.md)，原渐进阶段见[实施计划](practice/world-state-plan.md)。World State技术交付后用户已明确启动Skills，参考对照及完整行为见[Skills同步调查](archive/skills/2026-11-05-skills-sync.md)，用户已接受后的架构边界与四阶段实施见[渐进计划](archive/skills/skills-sync-plan.md)；当前动作与各主题验收仍只看[STATUS](STATUS.md)。Skills完整S22-D范围已实施并于2026-11-05经用户验收关闭，原调查与计划归档；不自动启动其他Skills延期项，也不扩大为World State独立专题全部验收。
 
 ## 已结束的公开资料搜索与网页读取
 

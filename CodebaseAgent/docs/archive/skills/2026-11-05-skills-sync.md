@@ -1,6 +1,6 @@
 # S22-D Skills同步：参考核对与行为草案
 
-本记录保留S22-D形成方案时的问题简述、固定源码证据、比较和建议，不作为现行实现状态。用户已接受方案并授权按[渐进计划](../practice/skills-sync-plan.md)实施，现行行为归[Skills契约](../contracts/SKILLS_CONTRACT.md)。当前阶段归[STATUS](../STATUS.md)；原完整范围归[Skills S22-D](../SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)。用户2026-11-05明确启动本专题调查与方案；World State已技术交付，其用户体验验收仍单独保留。
+本记录保留S22-D形成方案时的问题简述、固定源码证据、比较和建议，不作为现行实现状态。用户已接受方案并授权按[渐进计划](../../archive/skills/skills-sync-plan.md)实施，现行行为归[Skills契约](../../contracts/SKILLS_CONTRACT.md)。当前阶段归[STATUS](../../STATUS.md)；原完整范围归[Skills S22-D](../../SKILLS_DEFERRED.md#s22-dskills环境同步全盘核对与改造)。用户2026-11-05明确启动本专题调查与方案；World State已技术交付，其用户体验验收仍单独保留。
 
 ## 问题与完成条件
 
@@ -71,7 +71,7 @@
 
 已实际读取[notify官方文档](https://docs.rs/notify/8.2.1/notify/)与[Event::need_rescan](https://docs.rs/notify/8.2.1/notify/struct.Event.html#method.need_rescan)，当前文档版本8.2.1。编辑器可用替换方式保存，目录删除需要观察父层；大目录和某些文件系统可能漏事件。库提供原生后端与PollWatcher，不负责CBA扫描接纳与模型发布语义。
 
-[notify-debouncer-mini](https://docs.rs/notify-debouncer-mini/latest/notify_debouncer_mini/)适合合并重复事件，[full](https://docs.rs/notify-debouncer-full/latest/notify_debouncer_full/)提供更完整rename关联。CBA需要的是失效后重扫，不需要自己复原逐文件操作历史；首选notify原生事件加现有调度中的合并标志，是否采用额外debouncer在架构切片时按实际所需核定，不先引入完整重命名状态机。调查时以上为组件候选；实施后已采纳notify 8.2.1（见[来源与许可](../../licenses/notify/SOURCE.json)），未引入额外debouncer库。
+[notify-debouncer-mini](https://docs.rs/notify-debouncer-mini/latest/notify_debouncer_mini/)适合合并重复事件，[full](https://docs.rs/notify-debouncer-full/latest/notify_debouncer_full/)提供更完整rename关联。CBA需要的是失效后重扫，不需要自己复原逐文件操作历史；首选notify原生事件加现有调度中的合并标志，是否采用额外debouncer在架构切片时按实际所需核定，不先引入完整重命名状态机。调查时以上为组件候选；实施后已采纳notify 8.2.1（见[来源与许可](../../../licenses/notify/SOURCE.json)），未引入额外debouncer库。
 
 ## 推荐行为草案
 

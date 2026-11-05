@@ -1,6 +1,21 @@
 # S22-D Skills同步交付记录（2026-11-05）
 
-本记录保存实施基线、固定验证及交付限制，不拥有当前阶段；状态只看[STATUS](../STATUS.md)，现行语义归[Skills契约](../contracts/SKILLS_CONTRACT.md)。原[调查](../research/2026-11-05-skills-sync.md)与[渐进计划](../practice/skills-sync-plan.md)保留决策来源。技术完成不自动表示用户验收。
+本记录保存实施基线、固定验证及交付限制，不拥有当前阶段；状态只看[STATUS](../STATUS.md)，现行语义归[Skills契约](../contracts/SKILLS_CONTRACT.md)。原[调查](../archive/skills/2026-11-05-skills-sync.md)与[渐进计划](../archive/skills/skills-sync-plan.md)保留决策来源。本专题已由用户明确验收，收口证据如下。
+
+## 用户验收与收口
+
+2026-11-05用户在两轮实际测试后明确确认“skill部分算是通过了”，S14与S22-D共同关闭。实现`65f0d4d`、新会话首次预检修复`ffe0c98`均已推送并替换本机；旧“待验收”描述仅表示下文各次交付当时的状态。原计划及固定调查归入[Skills历史包](skills/README.md)，不再作为活动队列。
+
+人工证据来自`thread-17004-1793868201005324400-4.jsonl`：
+
+| 轮次 | 持久事实与模型反馈 | 用量观察 |
+| --- | --- | --- |
+| 1 | seq5记录problem-framing完整正文；seq6首次完整目录3项；回答确认实际收到正文，Turn完成 | input4798，cache-read0，cache-write3442 |
+| 2 | seq12记录fresh-analysis与external-exploration完整正文；seq13只变更skill_catalog分区，目录新增external-exploration；回答确认两份正文，Turn完成 | input7323，cache-read3442，cache-write3303 |
+
+fresh-analysis的agents/openai.yaml明确`allow_implicit_invocation: false`。模型自动发现目录按契约不列仅显式包，UI仍可精确选择，显式正文已经送达；“目录未列出”与“未读取”不同，此处不是漏扫描或缺少工具。第二轮有实际缓存读取，但该样本不证明所有Provider或长对话缓存收益，也不能单凭跨Turn目录更新区分watcher与每Turn补扫；原生watcher独立路径证据沿下文确定性测试保留。用户验收不被扩大为所有平台/文件系统无遗漏。
+
+本轮原监控/刷新、目录发布和World State接入没有剩余Deferred欠项。S18、S23、S24-D、S25、S27、S30、S31仍属明确排除的后续增强，范围和启动条件唯一归[Skills Deferred](../SKILLS_DEFERRED.md)。World State字段级更新和持久存储优化亦保留独立条件；不因本次验收自动启动或关闭。文档收口只做静态检查，未重跑Cargo或调用模型。
 
 ## 基线与渐进执行
 
