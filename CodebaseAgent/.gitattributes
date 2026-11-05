@@ -1,3 +1,6 @@
+# Preserve bytes used by the external MXC consumer dependency inventory.
+/Cargo.lock -text
+
 # This UTF-8 fixture intentionally mixes CRLF, lone CR and LF for character offsets.
 # Preserve the exact bytes on every platform and avoid text-diff whitespace normalization.
 tests/fixtures/web/mixed-page.txt -text -diff
