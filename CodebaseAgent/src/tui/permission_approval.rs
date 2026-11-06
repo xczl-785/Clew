@@ -179,6 +179,101 @@ impl PermissionApprovalPanel {
         true
     }
 
+    fn approval_content(&self, locale: &LocaleSnapshot, request: &ApprovalRequest) -> String {
+        let mut sections = Vec::new();
+        if self.requests.len() > 1 || self.details {
+            let index = self
+                .requests
+                .iter()
+                .position(|r| r.request_id == request.request_id)
+                .unwrap();
+            sections.push(locale.format(&messages::approval_request(
+                self.requests.len() as u64,
+                index as u64 + 1,
+            )));
+        }
+        let action = &request.action;
+        if self.details {
+            sections.push(
+                [
+                    locale.format(&messages::approval_origin(
+                        &request.identity.session_id,
+                        &request.identity.thread_id,
+                    )),
+                    locale.format(&messages::approval_causality(
+                        request.identity.call_id,
+                        request.identity.step,
+                        request.identity.turn,
+                    )),
+                    locale.format(&messages::approval_action(action.tool_name())),
+                ]
+                .join("\n"),
+            );
+            if let Some(reason) = action.command_policy_reason() {
+                sections.push(locale.format(&messages::approval_command_policy_reason(reason)));
+            }
+            if let Some(reason) = action.reason() {
+                sections.push(locale.format(&messages::approval_reason(reason)));
+            }
+            sections.push(
+                serde_json::to_string_pretty(action.arguments()).expect("JSON value serializes"),
+            );
+        } else {
+            let mut resources = Vec::new();
+            if let Some(scope) = action.permission_scope() {
+                if scope.unrestricted {
+                    resources.push(locale.format(&messages::approval_summary_escalated()));
+                } else {
+                    for path in &scope.readwrite {
+                        resources.push(locale.format(&messages::approval_summary_write_location(
+                            &path.display().to_string(),
+                        )));
+                    }
+                    if scope.network {
+                        resources.push(locale.format(&messages::approval_summary_network()));
+                    }
+                }
+            }
+            let explicit_scope = !resources.is_empty();
+            if !explicit_scope {
+                resources.push(locale.format(&if action.additional_permissions() {
+                    messages::approval_summary_extra_scope()
+                } else {
+                    messages::approval_summary_generic()
+                }));
+            }
+            sections.push(resources.join("\n"));
+            let risk = action.command_policy_reason();
+            let mut command = Vec::new();
+            if let Some(reason) = risk {
+                command.push(locale.format(&messages::approval_command_policy_reason(reason)));
+            }
+            if (risk.is_some() || !explicit_scope)
+                && let Some(script) = action
+                    .arguments()
+                    .get("command")
+                    .and_then(serde_json::Value::as_str)
+            {
+                command.push(script.to_owned());
+            }
+            if !command.is_empty() {
+                sections.push(command.join("\n"));
+            }
+            if let Some(reason) = action
+                .arguments()
+                .get("justification")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| action.reason())
+            {
+                sections.push(locale.format(&messages::approval_reason(reason)));
+            }
+        }
+        if let Some(error) = &self.error {
+            sections.push(locale.format(error));
+        }
+        display_text(&sections.join("\n\n"))
+    }
+
     fn draw_compact(
         &mut self,
         frame: &mut Frame<'_>,
@@ -186,97 +281,7 @@ impl PermissionApprovalPanel {
         request: &ApprovalRequest,
     ) {
         let width = compact_body_width(frame.area());
-        let index = self
-            .requests
-            .iter()
-            .position(|r| r.request_id == request.request_id)
-            .unwrap();
-        let mut content = Vec::new();
-        if self.requests.len() > 1 || self.details {
-            content.push(locale.format(&messages::approval_request(
-                self.requests.len() as u64,
-                index as u64 + 1,
-            )));
-        }
-        content.push(locale.format(&messages::approval_origin(
-            &request.identity.session_id,
-            &request.identity.thread_id,
-        )));
-        if self.details {
-            content.push(locale.format(&messages::approval_causality(
-                request.identity.call_id,
-                request.identity.step,
-                request.identity.turn,
-            )));
-        }
-        content.push(locale.format(&messages::approval_action(request.action.tool_name())));
-        if request.action.additional_permissions() {
-            content.push(locale.format(&messages::approval_extra_permissions()));
-        }
-        if self.details {
-            if let Some(reason) = request.action.reason() {
-                content.push(locale.format(&messages::approval_reason(reason)));
-            }
-            content.push(
-                serde_json::to_string_pretty(request.action.arguments())
-                    .expect("JSON value serializes"),
-            );
-        } else {
-            if let Some(command) = request
-                .action
-                .arguments()
-                .get("command")
-                .and_then(serde_json::Value::as_str)
-            {
-                content.push(command.to_owned());
-                let mut remainder = request.action.arguments().clone();
-                if let Some(object) = remainder.as_object_mut() {
-                    object.remove("command");
-                    object.remove("justification");
-                    if let Some(cwd) = object.remove("cwd") {
-                        content.push(
-                            serde_json::to_string(&serde_json::json!({"cwd":cwd}))
-                                .expect("JSON value serializes"),
-                        );
-                    }
-                    if let Some(permissions) = object.remove("additional_permissions") {
-                        content.push(
-                            serde_json::to_string(
-                                &serde_json::json!({"additional_permissions":permissions}),
-                            )
-                            .expect("JSON value serializes"),
-                        );
-                    }
-                    if let Some(reason) = request.action.reason() {
-                        content.push(locale.format(&messages::approval_reason(reason)));
-                    }
-                    if !object.is_empty() {
-                        content.push(
-                            serde_json::to_string(&remainder).expect("JSON value serializes"),
-                        );
-                    }
-                }
-            } else {
-                content.push(
-                    serde_json::to_string(request.action.arguments())
-                        .expect("JSON value serializes"),
-                );
-            }
-            if request
-                .action
-                .arguments()
-                .get("command")
-                .and_then(serde_json::Value::as_str)
-                .is_none()
-                && let Some(reason) = request.action.reason()
-            {
-                content.push(locale.format(&messages::approval_reason(reason)));
-            }
-        }
-        if let Some(error) = &self.error {
-            content.push(locale.format(error));
-        }
-        let content = wrap_conversation(&display_text(&content.join("\n")), width);
+        let content = wrap_conversation(&self.approval_content(locale, request), width);
         let help = wrap_conversation(
             &locale.format(&if self.details {
                 messages::approval_details_help()
@@ -286,6 +291,7 @@ impl PermissionApprovalPanel {
             width,
         );
         let toggle = wrap_conversation(&locale.format(&messages::approval_details_toggle()), width);
+        let more = wrap_conversation(&locale.format(&messages::approval_summary_more()), width);
         let choices = (0..4)
             .map(|index| {
                 wrap_conversation(
@@ -298,17 +304,24 @@ impl PermissionApprovalPanel {
                 )
             })
             .collect::<Vec<_>>();
-        let choice_height = choices.iter().map(Vec::len).sum::<usize>();
-        let body_height = if self.details {
-            content.len().min(22) + 1 + help.len()
+        let all_choices = choices.iter().map(Vec::len).sum::<usize>();
+        let visible_content = content.len().min(if self.details { 22 } else { 9 });
+        let desired = if self.details {
+            visible_content + 1 + help.len()
         } else {
-            content.len().min(9) + 1 + choice_height + 1 + toggle.len() + help.len()
+            visible_content
+                + usize::from(content.len() > visible_content)
+                + 1
+                + all_choices
+                + 1
+                + toggle.len()
+                + help.len()
         };
         modal::dim(frame);
         let area = modal::area(
             frame.area(),
             66,
-            (body_height + 4).min(u16::MAX as usize) as u16,
+            (desired + 4).min(u16::MAX as usize) as u16,
         );
         let inner = modal::panel(
             frame,
@@ -322,54 +335,91 @@ impl PermissionApprovalPanel {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
-        let reserved = if self.details { 1 } else { 2 };
-        let help_height =
-            help.len()
-                .min(usize::from(inner.height.saturating_sub(reserved))) as u16;
-        let toggle_height = if self.details {
-            0
+
+        let (
+            text_height,
+            more_height,
+            option_height,
+            gap_before,
+            gap_after,
+            toggle_height,
+            help_height,
+            show_all,
+        ) = if self.details {
+            let help_height = help.len().min(usize::from(inner.height.saturating_sub(1))) as u16;
+            let gap = u16::from(inner.height > help_height + 1);
+            (
+                inner.height.saturating_sub(help_height + gap),
+                0,
+                0,
+                gap,
+                0,
+                0,
+                help_height,
+                false,
+            )
         } else {
-            toggle
-                .len()
-                .min(usize::from(inner.height.saturating_sub(help_height + 2))) as u16
+            let footer_desired = toggle.len() + help.len();
+            let show_all = usize::from(inner.height) >= all_choices + footer_desired.min(3) + 5;
+            let option_height = if show_all {
+                all_choices
+            } else {
+                choices[self.selected].len()
+            }
+            .min(usize::from(
+                inner.height.saturating_sub(u16::from(inner.height > 1)),
+            )) as u16;
+            let remaining = inner.height.saturating_sub(option_height);
+            let footer = footer_desired.min(usize::from(remaining.saturating_sub(1))) as u16;
+            let space = remaining.saturating_sub(footer);
+            let gap_before = u16::from(space > 1);
+            let gap_after = u16::from(space > 2);
+            let content_height = space.saturating_sub(gap_before + gap_after);
+            let more_height =
+                u16::from(content.len() > usize::from(content_height) && content_height > 1);
+            let toggle_height = toggle.len().min(usize::from(footer)) as u16;
+            (
+                content_height.saturating_sub(more_height),
+                more_height,
+                option_height,
+                gap_before,
+                gap_after,
+                toggle_height,
+                footer.saturating_sub(toggle_height),
+                show_all,
+            )
         };
-        let remaining = inner.height.saturating_sub(help_height + toggle_height);
-        let show_all = !self.details && usize::from(remaining) >= choice_height + 2;
-        let option_height = if self.details {
-            0
-        } else if show_all {
-            choice_height
-        } else {
-            choices[self.selected].len()
-        }
-        .min(usize::from(
-            remaining.saturating_sub(u16::from(remaining > 1)),
-        )) as u16;
-        let detail_height = remaining.saturating_sub(option_height);
-        let detail = Rect::new(inner.x, inner.y, inner.width, detail_height);
-        self.last_detail_height = usize::from(detail_height).max(1);
-        self.last_max_scroll = content.len().saturating_sub(usize::from(detail_height));
+        let text_area = Rect::new(inner.x, inner.y, inner.width, text_height);
+        self.last_detail_height = usize::from(text_height).max(1);
+        self.last_max_scroll = content.len().saturating_sub(usize::from(text_height));
         self.scroll = self.scroll.min(self.last_max_scroll);
         paint_lines(
             frame,
-            detail,
-            content
-                .into_iter()
-                .skip(self.scroll)
-                .take(usize::from(detail_height)),
+            text_area,
+            content.into_iter().skip(self.scroll),
             Style::default().fg(theme::TEXT),
         );
+        if more_height > 0 {
+            paint_lines(
+                frame,
+                Rect::new(inner.x, text_area.bottom(), inner.width, more_height),
+                more.into_iter(),
+                Style::default().fg(theme::MUTED),
+            );
+        }
+        let options_y = text_area.bottom() + more_height + gap_before;
         if !self.details {
-            let mut y = detail.bottom();
-            let range = if show_all {
+            let mut y = options_y;
+            let indices = if show_all {
                 0..4
             } else {
                 self.selected..self.selected + 1
             };
-            for index in range {
-                let height = choices[index].len().min(usize::from(
-                    (detail.bottom() + option_height).saturating_sub(y),
-                )) as u16;
+            for index in indices {
+                let height = choices[index]
+                    .len()
+                    .min(usize::from((options_y + option_height).saturating_sub(y)))
+                    as u16;
                 if height == 0 {
                     break;
                 }
@@ -385,7 +435,7 @@ impl PermissionApprovalPanel {
             }
             self.detail_toggle = Rect::new(
                 inner.x,
-                inner.bottom().saturating_sub(help_height + toggle_height),
+                options_y + option_height + gap_after,
                 inner.width,
                 toggle_height,
             );
@@ -396,14 +446,14 @@ impl PermissionApprovalPanel {
                 Style::default().fg(theme::MUTED),
             );
         }
+        let help_y = if self.details {
+            text_area.bottom() + gap_before
+        } else {
+            self.detail_toggle.bottom()
+        };
         paint_lines(
             frame,
-            Rect::new(
-                inner.x,
-                inner.bottom().saturating_sub(help_height),
-                inner.width,
-                help_height,
-            ),
+            Rect::new(inner.x, help_y, inner.width, help_height),
             help.into_iter(),
             Style::default().fg(theme::MUTED),
         );
@@ -1127,15 +1177,23 @@ mod tests {
         identity: Identity,
         arguments: serde_json::Value,
     ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
+        request_action_for_identity(
+            broker,
+            identity,
+            Action::new("run_command", arguments, Some("Test request".into()), true),
+        )
+        .await
+    }
+
+    async fn request_action_for_identity(
+        broker: &ApprovalBroker,
+        identity: Identity,
+        action: Action,
+    ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
         let session = broker.session(identity.thread_id.clone(), identity.session_id.clone());
         let task = tokio::spawn(async move {
             session
-                .authorize(
-                    identity,
-                    Action::new("run_command", arguments, Some("Test request".into()), true),
-                    true,
-                    &TurnCancellation::new(),
-                )
+                .authorize(identity, action, true, &TurnCancellation::new())
                 .await
                 .map(|_| ())
         });
@@ -1183,7 +1241,7 @@ mod tests {
             std::fs::write(directory.join(format!("{name}.json")), serde_json::to_vec(&serde_json::json!({"source":"Ratatui TestBackend production permission panel", "locale":"zh-Hans", "screen_width":buffer.area.width,"screen_height":buffer.area.height,"x":area.x,"y":area.y,"width":area.width,"height":area.height,"cells":cells})).unwrap()).unwrap();
         };
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
-        let pending = request_with_arguments(&broker, "fixture-thread", serde_json::json!({"command":"Remove-Item .\\build-cache -Recurse -Force","cwd":".","justification":"fixture request"})).await;
+        let pending = request_action_for_identity(&broker, Identity {thread_id:"fixture-thread".into(),session_id:"fixture-session".into(),turn:1,step:1,call_id:1}, Action::new("run_command",serde_json::json!({"command":"Remove-Item .\\build-cache -Recurse -Force","cwd":".","justification":"清理本次构建生成的缓存"}),Some("fixture request".into()),false).with_command_policy_reason("递归强制删除目录及其内容")).await;
         let locale = LocaleSnapshot::new("zh-Hans").unwrap();
         for (width, height, suffix) in [(100, 32, "wide"), (40, 24, "narrow")] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1209,6 +1267,169 @@ mod tests {
             .cancel_request(broker.pending()[0].request_id)
             .unwrap();
         assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+        let pending = request_action_for_identity(&broker, Identity {thread_id:"long-fixture-thread-0a09a0000b0000cccc0000dddd0000eeee".into(),session_id:"long-fixture-session-0a09a0000b0000cccc0000dddd0000eeee".into(),turn:3,step:2,call_id:7}, Action::new("run_command",serde_json::json!({"command":format!("$report = @'\n{}\n'@; Set-Content D:\\Exports\\report.txt $report","public report fixture\n".repeat(40)),"cwd":".","additional_permissions":{"readwrite":["D:\\Exports\\permission-report"]},"justification":"将本轮验证报告保存到工作区之外的导出位置"}),None,true).with_permission_scope(codebase_agent::approvals::PermissionRequestScope{readwrite:vec!["D:\\Exports\\permission-report".into()],network:false,unrestricted:false})).await;
+        for (width, height, suffix) in [(100, 32, "wide"), (40, 24, "narrow")] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut approval = PermissionApprovalPanel::new(broker.clone());
+            approval.sync();
+            terminal
+                .draw(|frame| approval.draw(frame, &locale))
+                .unwrap();
+            save(&format!("write-scope-{suffix}"), &terminal);
+        }
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn permission_scope_summary_hides_script_and_ids_and_separates_choices() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let thread = "long-thread-identity-0a09a0000b0000cccc0000dddd0000eeee";
+        let script = format!(
+            "$report = @'\n{}\n'@; Set-Content D:\\Exports\\report.txt $report",
+            "raw-script-proof\n".repeat(80)
+        );
+        let path = "D:\\Exports\\permission-report";
+        let args = serde_json::json!({"command":script,"cwd":".","additional_permissions":{"readwrite":[path]},"justification":"将报告保存到工作区之外的导出位置"});
+        let action = Action::new("run_command", args, Some("Test request".into()), true)
+            .with_permission_scope(codebase_agent::approvals::PermissionRequestScope {
+                readwrite: vec![path.into()],
+                network: false,
+                unrestricted: false,
+            });
+        let pending = request_action_for_identity(
+            &broker,
+            Identity {
+                thread_id: thread.into(),
+                session_id: format!("session-{thread}"),
+                turn: 1,
+                step: 1,
+                call_id: 1,
+            },
+            action,
+        )
+        .await;
+        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        panel.sync();
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let text = screen(&terminal);
+        assert!(!text.contains("raw-script-proof"), "{text}");
+        assert!(!text.contains(thread), "{text}");
+        assert!(!text.contains("run_command"), "{text}");
+        assert!(!text.contains("\"readwrite\""), "{text}");
+        assert!(text.contains(path), "{text}");
+        assert!(text.contains("将报告保存到工作区之外的导出位置"), "{text}");
+        let before_choices = panel.rows[0].0.y - 1;
+        let buffer = terminal.backend().buffer();
+        assert!(
+            (panel.rows[0].0.x..panel.rows[0].0.right())
+                .all(|x| buffer[(x, before_choices)].symbol().trim().is_empty())
+        );
+        let last_choice_bottom = panel.rows.last().unwrap().0.bottom();
+        assert!(panel.detail_toggle.y > last_choice_bottom);
+        panel.handle_key(key(KeyCode::Char('d')));
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(
+            screen(&terminal)
+                .split_whitespace()
+                .collect::<String>()
+                .contains(thread)
+        );
+        assert!(screen(&terminal).contains("run_command"));
+        panel.handle_key(key(KeyCode::End));
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(screen(&terminal).contains("readwrite"));
+        panel.handle_key(key(KeyCode::Esc));
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Abort));
+    }
+
+    #[tokio::test]
+    async fn trusted_scope_and_host_risk_define_summary_even_for_escalated_arguments() {
+        use codebase_agent::approvals::PermissionRequestScope;
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let cases = [
+            (Action::new("run_command",serde_json::json!({"command":"echo sandbox-stays-enabled","sandbox_permissions":"require_escalated","justification":"连接网络下载依赖"}),None,true).with_permission_scope(PermissionRequestScope{readwrite:vec![],network:true,unrestricted:false}), false),
+            (Action::new("run_command",serde_json::json!({"command":"Remove-Item .\\cache -Recurse -Force","additional_permissions":{"readwrite":["D:\\Exports"]},"justification":"只创建文件"}),None,true).with_permission_scope(PermissionRequestScope{readwrite:vec!["D:\\Exports".into()],network:false,unrestricted:false}).with_command_policy_reason("host-force-delete-proof"), true),
+        ];
+        for (action, dangerous) in cases {
+            let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+            let pending = request_action_for_identity(
+                &broker,
+                Identity {
+                    thread_id: "scope-thread".into(),
+                    session_id: "scope-session".into(),
+                    turn: 1,
+                    step: 1,
+                    call_id: 1,
+                },
+                action,
+            )
+            .await;
+            let mut panel = PermissionApprovalPanel::new(broker.clone());
+            panel.sync();
+            let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+            terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+            let text = screen(&terminal);
+            assert!(!text.contains("完整命令权限"), "{text}");
+            if dangerous {
+                assert!(
+                    text.contains("Remove-Item .\\cache -Recurse -Force"),
+                    "{text}"
+                );
+                assert!(text.contains("host-force-delete-proof"), "{text}");
+                assert!(text.contains("申请理由：只创建文件"), "{text}");
+                assert!(text.contains("申请写入位置"), "{text}");
+            } else {
+                assert!(text.contains("申请网络访问（不限特定域名）"), "{text}");
+                assert!(!text.contains("echo sandbox-stays-enabled"), "{text}");
+            }
+            panel.handle_key(key(KeyCode::Esc));
+            assert_eq!(pending.await.unwrap(), Err(ApprovalError::Abort));
+        }
+    }
+
+    #[tokio::test]
+    async fn long_summary_has_scroll_notice_and_blank_rows_before_choices_and_help() {
+        use codebase_agent::approvals::PermissionRequestScope;
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let action = Action::new("run_command",serde_json::json!({"command":"long-script-hidden","justification":format!("{}summary-tail-proof","需要将导出结果保存到工作区外的位置。".repeat(40))}),None,true).with_permission_scope(PermissionRequestScope{readwrite:vec!["D:\\Exports".into()],network:false,unrestricted:false});
+        let pending = request_action_for_identity(
+            &broker,
+            Identity {
+                thread_id: "long-summary".into(),
+                session_id: "long-summary-session".into(),
+                turn: 1,
+                step: 1,
+                call_id: 1,
+            },
+            action,
+        )
+        .await;
+        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        panel.sync();
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(panel.last_max_scroll > 0);
+        assert!(screen(&terminal).contains("PgUp/PgDn"));
+        let before = panel.rows[0].0.y - 1;
+        assert!((panel.rows[0].0.x..panel.rows[0].0.right()).all(|x| {
+            terminal.backend().buffer()[(x, before)]
+                .symbol()
+                .trim()
+                .is_empty()
+        }));
+        assert!(panel.detail_toggle.y > panel.rows.last().unwrap().0.bottom());
+        panel.handle_key(key(KeyCode::End));
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(screen(&terminal).contains("summary-tail-proof"));
+        assert!(screen(&terminal).contains("拒绝此操作"));
+        panel.handle_key(key(KeyCode::Esc));
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Abort));
     }
 
     #[tokio::test]
@@ -1228,13 +1449,7 @@ mod tests {
         terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
         let text = screen(&terminal);
         assert!(text.contains("echo constrained-review"));
-        assert!(text.contains("workspace/subdir"));
-        assert!(
-            text.split_whitespace()
-                .collect::<String>()
-                .contains("D:\\\\Exports\\\\approved"),
-            "{text}"
-        );
+        assert!(!text.contains("workspace/subdir"));
         let click = panel.detail_toggle;
         assert!(click.height > 0);
         panel.handle_mouse(MouseEvent {
@@ -1247,6 +1462,7 @@ mod tests {
         terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
         assert!(screen(&terminal).contains("first-origin"));
         assert!(screen(&terminal).contains("轮次：1"));
+        assert!(screen(&terminal).contains("workspace/subdir"));
         panel.handle_key(key(KeyCode::End));
         terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
         assert!(screen(&terminal).contains("tail-proof"));
@@ -1372,13 +1588,16 @@ mod tests {
             let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
             terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
             let text = screen(&terminal);
-            assert!(text.contains("child-origin"), "{language}: {text}");
+            assert!(!text.contains("child-origin"), "{language}: {text}");
             assert!(text.contains("echo review-target"));
             assert!(
                 text.contains(&locale.format(&messages::approval_allow_once())),
                 "{language}: {text}"
             );
             assert!(text.contains(&locale.format(&messages::approval_deny())));
+            panel.handle_key(key(KeyCode::Char('d')));
+            terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+            assert!(screen(&terminal).contains("child-origin"));
         }
         broker
             .cancel_request(broker.pending()[0].request_id)
@@ -1665,7 +1884,14 @@ mod tests {
         terminal
             .draw(|frame| super::super::draw_with_permissions(frame, &mut state))
             .unwrap();
+        assert!(!screen(&terminal).contains("child-modal"));
+        state.handle_key(key(KeyCode::Char('d')));
+        terminal
+            .draw(|frame| super::super::draw_with_permissions(frame, &mut state))
+            .unwrap();
         assert!(screen(&terminal).contains("child-modal"));
+        state.handle_key(key(KeyCode::Enter));
+        assert_eq!(broker.pending().len(), 1);
         assert!(matches!(
             state.handle_key(key(KeyCode::Enter)),
             UiAction::Continue

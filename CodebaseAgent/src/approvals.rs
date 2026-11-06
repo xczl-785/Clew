@@ -96,6 +96,15 @@ pub struct Identity {
     pub call_id: u64,
 }
 
+/// Host-computed additional resource scope for approval presentation.
+/// This is not a grant; admission still uses the original action and policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionRequestScope {
+    pub readwrite: Vec<std::path::PathBuf>,
+    pub network: bool,
+    pub unrestricted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
     tool_name: String,
@@ -104,6 +113,8 @@ pub struct Action {
     additional_permissions: bool,
     context: String,
     prepared_policy_version: Option<u64>,
+    command_policy_reason: Option<String>,
+    permission_scope: Option<PermissionRequestScope>,
 }
 
 impl Action {
@@ -120,6 +131,8 @@ impl Action {
             additional_permissions,
             context: String::new(),
             prepared_policy_version: None,
+            command_policy_reason: None,
+            permission_scope: None,
         }
     }
 
@@ -134,6 +147,24 @@ impl Action {
     }
     pub fn additional_permissions(&self) -> bool {
         self.additional_permissions
+    }
+
+    pub fn command_policy_reason(&self) -> Option<&str> {
+        self.command_policy_reason.as_deref()
+    }
+
+    pub fn with_command_policy_reason(mut self, reason: impl Into<String>) -> Self {
+        self.command_policy_reason = Some(reason.into());
+        self
+    }
+
+    pub fn permission_scope(&self) -> Option<&PermissionRequestScope> {
+        self.permission_scope.as_ref()
+    }
+
+    pub fn with_permission_scope(mut self, scope: PermissionRequestScope) -> Self {
+        self.permission_scope = Some(scope);
+        self
     }
 
     pub fn with_context(mut self, context: impl Into<String>) -> Self {

@@ -369,6 +369,11 @@ async fn ordinary_registry_call_with_network_metadata_still_requires_exact_actio
         .expect("resource approval must become pending");
         assert_eq!(request.action.arguments(), &args);
         assert!(request.action.additional_permissions());
+        let scope = request.action.permission_scope().unwrap();
+        assert!(scope.network);
+        assert!(!scope.unrestricted);
+        assert!(scope.readwrite.is_empty());
+        assert!(request.action.command_policy_reason().is_none());
         assert_eq!(
             request.action.reason(),
             Some("Allow network only for this exact fixture action")
@@ -441,6 +446,11 @@ async fn dangerous_registry_call_uses_user_in_ask_and_reviewer_in_auto() {
                 assert_eq!(request.action.arguments(), &args);
                 let reason = request.action.reason().expect("host policy reason");
                 assert!(reason.contains("Host command policy:"));
+                assert!(request.action.command_policy_reason().is_some());
+                let scope = request.action.permission_scope().unwrap();
+                assert!(scope.readwrite.is_empty());
+                assert!(!scope.network);
+                assert!(!scope.unrestricted);
                 assert!(reason.contains(justification));
                 assert_ne!(reason, justification);
                 assert_eq!(runtime.snapshot().running, 0);

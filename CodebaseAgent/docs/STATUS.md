@@ -6,15 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Permission UI and nonmodal automatic review technically delivered; user verification pending` |
-| Active | 三项顺序完成：紧凑权限选择/人工审批、Auto工具节点非模态显示、策略禁止直接返回具体调用；已构建替换最终安装版 |
-| Recommended action | 重启安装版体验/permissions与人工d详情；核对Auto不弹层、Esc普通取消及策略禁止在工具节点呈现，不重新启动已完成切片 |
-| Delivery constraint | 主界面结构与审批授权规则未改；Ask及预算超限转人工继续弹层，后台审查不伪装成执行开始；真实模型/跨平台覆盖不由离线TUI结果替代 |
+| State | `Approval summary refinement technically delivered; user verification pending` |
+| Active | 结构化权限摘要、分区空行和显式滚动提示已实现；普通扩权技术信息收进详情，危险命令/风险仍默认可见，已构建替换安装版 |
+| Recommended action | 重启体验工作区外写入申请，核对默认只显示实际范围与理由、d能查看原命令、长内容可滚动且不贴住决策；不重开已完成自动审批切片 |
+| Delivery constraint | 摘要消费宿主已计算的实际额外权限，不猜脚本用途或把require_escalated请求一律宣称完整权限；未改授权或自动审批规则，真实终端体验待用户核验 |
 | Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
 
 ### 权限界面改造（2026-11-06）
+
+用户在fcb9a42实测后提供长脚本/长身份/额外写入申请截图，确认进一步压缩摘要并反馈正文遮挡、希望增加空行。该人工申请页修订已技术交付：实际写入/网络/非沙箱范围与独立危险原因同源于宿主执行准备，摘要隐藏普通扩权脚本、身份与JSON；危险命令（含同时扩权）仍显示命令/风险，完整原文进详情。分区空行在正常尺寸保留，小窗先保决策，长正文有滚动提示。权限UI31项、全应用671项、库460项、Registry集成4项通过，导出另1项显式通过；10组实际缓冲已更新并查看宽/窄申请插图，一次独立复核通过，已构建替换安装版。详情见[反馈修正证据](archive/2026-11-06-permission-ui-delivery.md#用户反馈修正资源摘要与分区空行)。此次未重做已完成选档、Auto非模态或策略拒绝机制，未调用真实模型。
 
 用户已确认命令策略实测通过，随后确认基于现有主界面和TUI样式的修订H5，并授权按项推进。第一项在d9874ca完成并推送/安装：紧凑选档、Full确认及人工审批摘要/详情，8组真实缓冲与独立复核/跟进通过。后续已完成Auto退出模态层、工具节点临时审查状态及基于receipt的拒绝/失败/超时/策略禁止标签；Ask/转人工继续保留前台归属，普通Esc不因后台审查误拦或误停子方。最终权限UI28项、活动11项、全应用668项、本地化8项及Forbidden真实Agent集成1项通过，20条件忽略中导出已单独运行；一次行为复核通过并构建替换最终安装版。完整范围见[计划](practice/permission-ui-plan.md)，证据见[分项交付](archive/2026-11-06-permission-ui-delivery.md)。真实终端体验待用户核验，不扩大为真实reviewer质量或Mac覆盖。
 

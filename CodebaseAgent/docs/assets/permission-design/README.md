@@ -1,6 +1,6 @@
 # 权限界面设计预览
 
-2026-11-06，用户先要求通过 H5 探索权限切换与审批界面，随后确认修订方向并授权分项实施。打开 [index.html](index.html) 可独立预览；[permission-preview.html](permission-preview.html) 是会话内展示的可编辑片段。[实际生产绘制](implemented/index.html) 保存第一项实现的字符缓冲及插图，当前交付状态看 [STATUS](../../STATUS.md)。原型不接生产权限、模型或命令执行，不代替实现测试。
+2026-11-06，用户先要求通过 H5 探索权限切换与审批界面，随后确认修订方向并授权分项实施。打开 [index.html](index.html) 可追溯原方向稿；[permission-preview.html](permission-preview.html) 是当时会话内展示的可编辑片段。[实际生产绘制](implemented/index.html) 已更新为真实用户反馈后的摘要/空行版本，当前交付状态看 [STATUS](../../STATUS.md)。原型不接生产权限、模型或命令执行，不代替实现测试；当前布局以生产绘制及契约为准。
 
 首稿因脱离现有界面被用户否决，现已重做。主界面按用户新提供的空白页截图还原：正文留空、工程名与模型信息在输入区上方、底部输入和快捷提示。配色来自 `src/tui.rs::theme`，无边框深色弹层、标题/esc、青色 `›` 与纵向列表来自 `src/tui/modal.rs` 和 `src/tui/permission_approval.rs`。不增加顶部品牌栏、网页卡片或横向审批按钮。
 
@@ -12,7 +12,7 @@
 
 来源字段和命令参数为合成样例；没有实现请求队列、多语言或生产状态同步。主界面输入区域仅可点击重新打开演示，不提交消息。
 
-H5制作时做过片段结构与JavaScript语法检查；内置浏览器不可用，没有浏览器视觉验收。第一项实现另以生产TestBackend验证三语、小窗口、详情返回/切请求及Full确认，并导出8组缓冲。插图使用Pillow和Windows字体，Reset色在原JSON保留null；插图空白默认格采用面板底色，不是原生终端截图。
+H5制作时做过片段结构与JavaScript语法检查；内置浏览器不可用，没有浏览器视觉验收。生产TestBackend验证三语、小窗口、详情返回/切请求及Full确认；本轮更新为10组缓冲，新增接近用户截图的长身份、长脚本、写入权限申请。普通写入摘要只显示真实范围与申请理由，危险样例仍显示命令与风险；两者均有分区空行。插图使用Pillow和Windows字体，Reset色在原JSON保留null；插图空白默认格采用面板底色，不是原生终端截图。
 
 实际缓冲复现：
 
@@ -21,7 +21,7 @@ cargo test --locked --bin codebase-agent export_permission_ui_buffers -- --ignor
 python docs/assets/permission-design/render-buffers.py
 ```
 
-宽屏实际弹层为选择66×12、Full确认66×11、人工审批66×18、详情66×17；40列终端分别为36×14、36×16、36×21、36×21。真实终端体验仍由用户核验。
+普通写入申请摘要宽/窄为66×15、36×18；新增[宽屏样例](implemented/write-scope-wide.png)和[窄屏样例](implemented/write-scope-narrow.png)可核对实际文字。权限选择和Full确认维持原布局，完整尺寸及原字符/颜色见每份JSON；真实终端体验仍由用户核验。
 
 更新片段后可生成独立页：
 

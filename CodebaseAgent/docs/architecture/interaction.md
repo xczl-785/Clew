@@ -4,6 +4,8 @@
 
 ## Client inputs and application ownership
 
+人工审批资源摘要只消费 `Action::permission_scope`，由ToolRegistry在实际ResourceDecision计算处附加 `PermissionRequestScope`；独立 `command_policy_reason` 来自同一次宿主CommandRisk分析。原始参数与理由保持原样，显示层不重复计算资源准入、不从脚本或英文原因字符串猜权限。这些临时呈现字段不进入持久schema或替代批准/最终启动门禁；显式require_escalated但仍需保留deny时，摘要仍以实际计算出的沙箱/额外资源为准。
+
 权限显示由 `tui/permission_approval.rs` 拥有选档和人工请求的局部页面状态，不拥有执行权。`PermissionApprovalPanel` 只消费 `ApprovalBroker::pending` 中的Ask请求；Auto转人工沿同一入口。`TuiState::sync_tool_reviews` 将完整待审事实按当前Thread/Session/Turn/Call投影到活动组的 `ToolNode.reviewing`，只有Queued节点可显示审查中；实际开始、结果或组终态清除此临时显示。它不新增Trace、History或持久schema，也不为子方调用制造根对话节点。工具结果的细分标签消费独立审批receipt，不从错误正文猜测来源。EventReader的人工请求保护和普通Esc路由对应这一前台边界，资源授权和最终启动门禁仍留在broker/执行域。
 
 文件路径补全按[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)划分责任：`file_search::FileSearchSource`由绑定仓库和有效权限构造，拥有通过`RepositoryAccess`执行的有界路径扫描及根内`.gitignore`过滤；`FileIndex`持有有界路径缓存并提供纯内存模糊匹配。应用组合根注入当前工作区的source和共享执行域；`tui/file_search_interaction.rs::FileSearchUi`拥有扫描与后台CPU匹配、结果接纳、取消和专属任务收尾，`tui/file_popup.rs`拥有当前查询片段、候选、选择与绘制。扫描只在Turn空闲且执行域当前无任务时通过`run_host_job` Shared启动，不直接从按键入口遍历文件系统，也不占用模型Call身份。

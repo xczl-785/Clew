@@ -3,6 +3,7 @@ use super::command_policy::{self, CommandPlatform, CommandRisk};
 use super::*;
 use crate::approvals::{
     Action, AdmissionDecision, ApprovalError, ApprovalMode, Authorization, Identity,
+    PermissionRequestScope,
 };
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use coding_patch::Hunk;
@@ -301,12 +302,18 @@ impl ToolRegistry {
                 }),
                 CommandRisk::Ordinary => request.reason,
             };
-            Ok((
-                Action::new(name, request.original, reason, resources.additional)
-                    .with_context(action_context(context.history))
-                    .with_policy_version(version),
-                admission,
-            ))
+            let mut action = Action::new(name, request.original, reason, resources.additional)
+                .with_context(action_context(context.history))
+                .with_policy_version(version)
+                .with_permission_scope(PermissionRequestScope {
+                    readwrite: resources.writable,
+                    network: resources.network,
+                    unrestricted: resources.unrestricted,
+                });
+            if let CommandRisk::Dangerous(policy_reason) = risk {
+                action = action.with_command_policy_reason(policy_reason);
+            }
+            Ok((action, admission))
         })();
         Some(Box::pin(async move {
             let (action, admission) = prepared?;
