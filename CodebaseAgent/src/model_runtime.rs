@@ -783,6 +783,36 @@ mod tests {
     }
 
     #[test]
+    fn blank_initial_permission_choice_applies_to_created_session_without_replacing_baseline() {
+        use codebase_agent::approvals::ApprovalMode;
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let factory = fixture
+            .factory
+            .clone()
+            .with_initial_approval_mode(Some(ApprovalMode::FullAccess));
+        let prepared = factory
+            .assemble(fixture.catalog.create("blank-selected").unwrap(), &snapshot)
+            .unwrap();
+        assert_eq!(
+            prepared.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::FullAccess
+        );
+        assert!(
+            prepared
+                .agent
+                .effective_permissions_snapshot()
+                .unwrap()
+                .is_unrestricted()
+        );
+        assert!(!prepared.permissions.unwrap().is_unrestricted());
+        assert_eq!(
+            fixture.factory.startup_settings.permissions().mode,
+            ApprovalMode::Ask
+        );
+    }
+
+    #[test]
     fn repository_configuration_cannot_grant_session_permissions() {
         let fixture = Fixture::new();
         let config_path = fixture.factory.repository.root().join("config.json");
@@ -1968,6 +1998,7 @@ pub(crate) struct SessionFactory {
     skill_environment: Option<SkillEnvironment>,
     inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     inherited_approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
+    initial_approval_mode: Option<codebase_agent::approvals::ApprovalMode>,
     global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
     cache_root_thread_id: Option<String>,
     #[cfg(test)]
@@ -2049,6 +2080,7 @@ impl SessionFactory {
             skill_environment: None,
             inherited_permissions: None,
             inherited_approval_broker: None,
+            initial_approval_mode: None,
             global_instruction_source: Default::default(),
             cache_root_thread_id: None,
             #[cfg(test)]
@@ -2058,6 +2090,14 @@ impl SessionFactory {
 
     pub fn with_skill_environment(mut self, environment: SkillEnvironment) -> Self {
         self.skill_environment = Some(environment);
+        self
+    }
+
+    pub fn with_initial_approval_mode(
+        mut self,
+        mode: Option<codebase_agent::approvals::ApprovalMode>,
+    ) -> Self {
+        self.initial_approval_mode = mode;
         self
     }
 
@@ -2211,7 +2251,9 @@ impl SessionFactory {
             protected.push(directory.to_path_buf());
         }
         let mut permission_settings = settings.permissions().clone();
-        let mode = permission_settings.mode;
+        let mode = self
+            .initial_approval_mode
+            .unwrap_or(permission_settings.mode);
         permission_settings.mode = codebase_agent::approvals::ApprovalMode::Ask;
         permission_settings
             .resolve(self.repository.root(), &protected)

@@ -33,3 +33,6 @@ permission-mode-confirm-help = Enter啟用所有權限 · Esc返回 · PgUp/PgDn
 permission-mode-full-warning = 所有權限會關閉命令沙箱並允許連網。原有檔案限制（包括應用程式檔案保護）不再生效。命令仍受作業系統帳號本身的權限約束。
 permission-mode-auto-unavailable = 自動審查無法使用，請先設定可用的審查模型，再選擇此模式。
 permission-mode-next-session = 此預設值適用於新建或重新開啟的對話，目前對話仍使用原有權限。
+permission-mode-initial-title = 新對話權限
+permission-mode-initial = 初始權限：{ $mode }
+permission-mode-initial-save-failed = 新對話的權限選擇已保留，但未能儲存預設設定：{ $reason }

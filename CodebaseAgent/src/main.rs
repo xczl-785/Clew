@@ -716,7 +716,11 @@ async fn run_managed_tui(
                         management.poll();
                         management.can_submit()
                     };
-                    match admission.and_then(|_| runtime.start_question(&factory, &catalog)) {
+                    let initial_factory = factory
+                        .clone()
+                        .with_initial_approval_mode(preferences.initial_permission_mode());
+                    match admission.and_then(|_| runtime.start_question(&initial_factory, &catalog))
+                    {
                         Ok(()) => initial_question = Some(question),
                         Err(error) => {
                             preferences.submission_failed(question, error);

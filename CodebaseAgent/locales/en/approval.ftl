@@ -33,3 +33,6 @@ permission-mode-confirm-help = Enter enable Full Access · Esc go back · PgUp/P
 permission-mode-full-warning = Full Access disables the command sandbox and allows network access. Existing file restrictions, including protection of application files, no longer apply. Commands still run with your operating-system account permissions.
 permission-mode-auto-unavailable = Automatic review is unavailable. Configure a usable reviewer before selecting this mode.
 permission-mode-next-session = This default applies to new or reopened sessions. The current session keeps its existing permissions.
+permission-mode-initial-title = New conversation permissions
+permission-mode-initial = Initial permissions: { $mode }
+permission-mode-initial-save-failed = The new conversation's permission choice is retained, but the default could not be saved: { $reason }

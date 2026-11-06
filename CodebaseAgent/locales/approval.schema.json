@@ -33,5 +33,8 @@
   "permission-mode-confirm-help": { "args": {}, "context": "Full Access warning controls; explicit confirmation required", "max_columns": null },
   "permission-mode-full-warning": { "args": {}, "context": "Full Access confirmation; complete resource boundary must remain visible", "max_columns": null },
   "permission-mode-auto-unavailable": { "args": {}, "context": "Auto review mode disabled because reviewer is unavailable", "max_columns": null },
-  "permission-mode-next-session": { "args": {}, "context": "Saved default only affects new or reopened sessions", "max_columns": null }
+  "permission-mode-next-session": { "args": {}, "context": "Saved default only affects new or reopened sessions", "max_columns": null },
+  "permission-mode-initial-title": { "args": {}, "context": "Permissions chosen before a conversation Session exists", "max_columns": null },
+  "permission-mode-initial": { "args": { "mode": "text" }, "context": "Explicit initial choice for the conversation about to be created", "max_columns": null },
+  "permission-mode-initial-save-failed": { "args": { "reason": "text" }, "context": "Initial conversation choice is retained but saving the global default failed", "max_columns": null }
 }

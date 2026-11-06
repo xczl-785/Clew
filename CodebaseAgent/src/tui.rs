@@ -263,6 +263,11 @@ enum SavedSessionList {
 }
 
 impl TuiPreferences {
+    pub fn initial_permission_mode(&self) -> Option<codebase_agent::approvals::ApprovalMode> {
+        self.model_switch_view
+            .as_ref()
+            .and_then(|state| state.permission_initial_override)
+    }
     pub fn set_file_search(
         &mut self,
         source: Option<codebase_agent::file_search::FileSearchSource>,
@@ -918,7 +923,12 @@ fn service_permission_save(state: &mut TuiState, managed: Option<&ManagedTuiCont
             messages::permission_mode_default_saved().into(),
         )),
         Err(reason) => state.notify_local(LocalNotice::UrgentError(
-            messages::permission_mode_default_save_failed(reason).into(),
+            if state.approval_broker.is_some() {
+                messages::permission_mode_default_save_failed(reason)
+            } else {
+                messages::permission_mode_initial_save_failed(reason)
+            }
+            .into(),
         )),
     }
     true
@@ -1103,7 +1113,7 @@ async fn run_blank_loop(
         language,
         ..
     } = host;
-    let mut state = TuiState::with_preferences(metadata, preferences);
+    let mut state = blank_state(metadata, preferences, managed);
     initialize_language(&mut state, language.as_ref());
     state.managed_commands = true;
     if managed.current_path.is_none() {
@@ -1130,6 +1140,7 @@ async fn run_blank_loop(
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
+        redraw |= service_permission_save(&mut state, Some(managed));
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
@@ -1242,6 +1253,21 @@ async fn run_blank_loop(
     }
 }
 
+fn blank_state(
+    metadata: TuiMetadata,
+    preferences: &mut TuiPreferences,
+    managed: &ManagedTuiContext,
+) -> TuiState {
+    let mut state = TuiState::with_preferences(metadata, preferences);
+    state.approval_broker = None;
+    state.permission_approval = None;
+    state.permission_modes = None;
+    state.managed_commands = true;
+    state.management_available = managed.model_management.is_some();
+    refresh_configuration(&mut state, Some(managed), false);
+    state
+}
+
 fn open_configuration(state: &mut TuiState, managed: Option<&ManagedTuiContext>) {
     if let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) {
         state.management = Some(model_management::ManagementState::configuration(
@@ -1276,6 +1302,12 @@ fn refresh_configuration(
     }
     let view = controller.view();
     state.model_presentation = view.current_presentation.clone();
+    if state.approval_broker.is_none() {
+        state.permission_defaults = view.document.as_ref().map(|document| PermissionDefaults {
+            mode: document.permissions.mode,
+            auto_available: controller.can_submit().is_ok() && !view.current_invalid,
+        });
+    }
     state.submission_blocked = controller.can_submit().err().or_else(|| {
         view.session_error
             .as_ref()
@@ -1783,6 +1815,12 @@ enum ComposerFeedback {
     ExitWhileRunning,
 }
 
+#[derive(Clone, Copy)]
+struct PermissionDefaults {
+    mode: codebase_agent::approvals::ApprovalMode,
+    auto_available: bool,
+}
+
 struct TuiState {
     locale: LocaleSnapshot,
     language_preference: String,
@@ -1792,6 +1830,8 @@ struct TuiState {
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
     permission_save_pending: Option<codebase_agent::approvals::ApprovalMode>,
+    permission_defaults: Option<PermissionDefaults>,
+    permission_initial_override: Option<codebase_agent::approvals::ApprovalMode>,
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
@@ -1853,6 +1893,8 @@ struct TuiState {
 
 impl TuiState {
     fn bind_permissions(&mut self, broker: Option<codebase_agent::approvals::ApprovalBroker>) {
+        self.permission_defaults = None;
+        self.permission_initial_override = None;
         self.permission_approval = broker
             .clone()
             .map(permission_approval::PermissionApprovalPanel::new);
@@ -1868,6 +1910,14 @@ impl TuiState {
                 .into(),
             ));
         }
+    }
+
+    fn selected_permission_mode(&self) -> Option<codebase_agent::approvals::ApprovalMode> {
+        self.approval_broker
+            .as_ref()
+            .map(|broker| broker.mode_snapshot().0)
+            .or(self.permission_initial_override)
+            .or_else(|| self.permission_defaults.map(|defaults| defaults.mode))
     }
 
     fn permissions_modal_open(&self) -> bool {
@@ -1912,6 +1962,13 @@ impl TuiState {
                     self.permission_save_pending = Some(mode);
                     self.notify_local(LocalNotice::Notice(
                         messages::permission_mode_active(permission_approval::mode_label(mode))
+                            .into(),
+                    ));
+                } else if self.permission_defaults.is_some() {
+                    self.permission_initial_override = Some(mode);
+                    self.permission_save_pending = Some(mode);
+                    self.notify_local(LocalNotice::Notice(
+                        messages::permission_mode_initial(permission_approval::mode_label(mode))
                             .into(),
                     ));
                 }
@@ -2310,6 +2367,8 @@ impl TuiState {
             permission_approval: None,
             permission_modes: None,
             permission_save_pending: None,
+            permission_defaults: None,
+            permission_initial_override: None,
             activity: RunActivity::default(),
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
@@ -2461,6 +2520,13 @@ impl TuiState {
                             Some(permission_approval::PermissionModePanel::new(
                                 broker.mode_snapshot().0,
                                 broker.has_reviewer(),
+                            ));
+                        self.reset_selection_for_view();
+                    } else if let Some(defaults) = self.permission_defaults {
+                        self.permission_modes =
+                            Some(permission_approval::PermissionModePanel::for_new_session(
+                                self.permission_initial_override.unwrap_or(defaults.mode),
+                                defaults.auto_available,
                             ));
                         self.reset_selection_for_view();
                     } else {

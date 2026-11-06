@@ -7,14 +7,16 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | `Permission approval technically delivered; P5 user acceptance pending` |
-| Active | 三档权限／审批技术实现、两次轻量复核、回归及Windows日常安装完成；P5保留用户体验与理解复核，前序独立验收边界不变 |
+| Active | P5体验发现空白对话权限入口遗漏，已修复并通过651项应用回归、本地替换；全局默认与会话选择的Codex差异已查明，用户决定稍后处理 |
 | Recommended action | 重启安装版后通过`/permissions`集中体验三档及父子／取消场景，按[操作指南](guides/permission-approval.md)核对；不按旧阶段重复实施 |
-| Delivery constraint | 源码与[交付证据](archive/2026-11-06-permission-approval-delivery.md)一致；未自动调用真实模型或推送远端；技术交付不等于用户验收 |
+| Delivery constraint | 三档初版3757567已推送；本轮按用户要求推送并替换空白入口修复；未自动调用真实模型，技术交付不等于用户验收 |
 | Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
 
 ### 三级权限与审批技术交付（2026-11-06）
+
+用户体验发现新启动／空白对话没有broker时`/permissions`错误显示“不支持切换”。本轮从真实空白初始化入口补回归（先红后绿），以宿主设置提供初始权限选择，不创建假Session；首条消息装配显式接收选择，配置保存失败也不丢失。应用651通过、19项条件忽略，三语资源7项通过。与此同时，[Codex默认值核对](research/2026-11-06-permission-defaults.md)确认普通picker不顺带保存全局默认、同进程新任务可继承runtime override、Thread恢复另有设置。CBA现有自动保存默认／重开按默认的语义尚未调整，不宣称本轮已对齐这部分。
 
 用户确认[渐进计划](practice/permission-approval-plan.md)后按P0–P5技术范围连续实施，三档、动作准入／最终门禁、父子缓存隔离、独立只读reviewer及实时／恢复receipt已接。库全量443项及后续审批／工具定向23／28项通过，应用647项通过（19项条件忽略）；新增真实Full Access及获批MXC仍保留deny的隔离验证通过。日常脚本构建安装完成，主程序／helper指纹一致。来源、实际Codex裁剪、两次复核修正和完整证据见[交付记录](archive/2026-11-06-permission-approval-delivery.md)。P5用户体验、理解复核与Mac原生仍未确认，不提前关闭专题；范围外增强继续见[Deferred](DEFERRED.md#三级权限审批的范围外增强)。
 

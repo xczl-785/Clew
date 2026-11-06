@@ -698,8 +698,7 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
             Rect::new(area.x + 2, area.y, available, 1),
         );
     }
-    let permission = state.approval_broker.as_ref().map(|broker| {
-        let mode = broker.mode_snapshot().0;
+    let permission = state.selected_permission_mode().map(|mode| {
         let mut label = state.locale.format(&permission_approval::mode_label(mode));
         if label.width() + 2 > usize::from(available) {
             label = state

@@ -373,6 +373,7 @@ pub(super) enum PermissionModeAction {
 
 /// Only selects an intention; the application owns saving and the actual switch.
 pub(super) struct PermissionModePanel {
+    new_session: bool,
     current: ApprovalMode,
     selected: usize,
     auto_available: bool,
@@ -390,6 +391,7 @@ impl PermissionModePanel {
             ApprovalMode::FullAccess => 2,
         };
         Self {
+            new_session: false,
             current,
             selected,
             auto_available,
@@ -397,6 +399,13 @@ impl PermissionModePanel {
             scroll: 0,
             max_scroll: 0,
             error: None,
+        }
+    }
+
+    pub(super) fn for_new_session(current: ApprovalMode, auto_available: bool) -> Self {
+        Self {
+            new_session: true,
+            ..Self::new(current, auto_available)
         }
     }
 
@@ -453,7 +462,11 @@ impl PermissionModePanel {
         let body = modal::panel(
             frame,
             area,
-            &locale.format(&messages::permission_mode_title()),
+            &locale.format(&if self.new_session {
+                messages::permission_mode_initial_title()
+            } else {
+                messages::permission_mode_title()
+            }),
         );
         if body.width == 0 || body.height == 0 {
             return;
@@ -493,8 +506,11 @@ impl PermissionModePanel {
                 content,
             );
         } else {
-            let current =
-                locale.format(&messages::permission_mode_active(mode_label(self.current)));
+            let current = locale.format(&if self.new_session {
+                messages::permission_mode_initial(mode_label(self.current))
+            } else {
+                messages::permission_mode_active(mode_label(self.current))
+            });
             let current_lines = wrap_conversation(&current, content.width);
             let current_height = current_lines
                 .len()
@@ -574,6 +590,125 @@ impl PermissionModePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct BlankFixture {
+        root: std::path::PathBuf,
+        managed: super::super::ManagedTuiContext,
+    }
+    impl BlankFixture {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(crate::new_runtime_id("blank-permissions"));
+            std::fs::create_dir_all(root.join("repo")).unwrap();
+            let path = root.join("config.json");
+            std::fs::write(&path, r#"{"permissions":{"mode":"ask"}}"#).unwrap();
+            let store =
+                crate::config_store::ConfigStore::new(&path, Some(&root.join("repo"))).unwrap();
+            let snapshot = store.load().unwrap();
+            let management = crate::model_management::ModelManagement::new(store, snapshot);
+            let binding = codebase_agent::RepositoryBinding::new(root.join("repo")).unwrap();
+            let catalog =
+                codebase_agent::ConversationCatalog::at(root.join("data"), binding).unwrap();
+            Self {
+                root,
+                managed: super::super::ManagedTuiContext {
+                    catalog,
+                    current_path: None,
+                    model_management: Some(std::sync::Arc::new(std::sync::Mutex::new(management))),
+                },
+            }
+        }
+        fn state(&self) -> super::super::TuiState {
+            let mut metadata = super::super::tests::metadata();
+            metadata.thread_id = "new".into();
+            metadata.session_id = "not-started".into();
+            metadata.repository_root = self.root.join("repo").display().to_string();
+            super::super::blank_state(
+                metadata,
+                &mut super::super::TuiPreferences::default(),
+                &self.managed,
+            )
+        }
+    }
+    impl Drop for BlankFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn blank_startup_opens_permissions_without_an_agent_or_approval_broker() {
+        let fixture = BlankFixture::new();
+        let mut state = fixture.state();
+        assert!(state.approval_broker.is_none());
+        state.input = "/permissions".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        assert!(
+            state.permission_modes.is_some(),
+            "empty conversation must allow permission selection"
+        );
+        assert!(state.permission_modes.as_ref().unwrap().new_session);
+    }
+
+    fn select_full_in_blank(state: &mut super::super::TuiState) {
+        state.input = "/permissions".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Enter] {
+            state.handle_key(key(code));
+        }
+        assert!(state.approval_broker.is_none());
+        assert_eq!(
+            state.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+    }
+
+    #[test]
+    fn blank_permission_choice_saves_without_creating_a_session_and_reaches_first_question() {
+        let fixture = BlankFixture::new();
+        let mut state = fixture.state();
+        select_full_in_blank(&mut state);
+        assert!(super::super::service_permission_save(
+            &mut state,
+            Some(&fixture.managed)
+        ));
+        let saved: crate::app_config::ConfigFile = serde_json::from_str(
+            &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.permissions.mode, ApprovalMode::FullAccess);
+        let mut preferences = super::super::TuiPreferences::default();
+        preferences.model_switch_view = Some(Box::new(state));
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+    }
+
+    #[test]
+    fn blank_save_conflict_retains_initial_choice_without_claiming_current_session_changed() {
+        let fixture = BlankFixture::new();
+        let mut state = fixture.state();
+        std::fs::write(
+            fixture.root.join("config.json"),
+            r#"{"permissions":{"mode":"ask"},"tools":{"parallel_limit":3}}"#,
+        )
+        .unwrap();
+        select_full_in_blank(&mut state);
+        super::super::service_permission_save(&mut state, Some(&fixture.managed));
+        assert!(state.public_feedback().contains("权限选择已保留"));
+        let saved: crate::app_config::ConfigFile = serde_json::from_str(
+            &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.permissions.mode, ApprovalMode::Ask);
+        assert_eq!(saved.tools.parallel_limit, 3);
+        let mut preferences = super::super::TuiPreferences::default();
+        preferences.model_switch_view = Some(Box::new(state));
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+    }
     use codebase_agent::{
         TurnCancellation,
         approvals::{Action, ApprovalError, Identity},
