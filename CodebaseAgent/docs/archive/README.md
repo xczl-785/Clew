@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-06 命令执行策略交付](2026-11-06-command-execution-policy-delivery.md) | 三态准入、有限危险分析、普通沙箱直跑、两次复核及Windows原生资源证据；用户验收见STATUS |
 | [2026-11-06 三级权限与审批技术交付](2026-11-06-permission-approval-delivery.md) | 三档、最终启动门禁、人工／独立reviewer、父子／缓存／receipt、两次轻量复核、Windows原生及安装指纹；用户验收只看STATUS |
 | [2026-11-05 Skills同步交付](2026-11-05-skills-sync-delivery.md) | S14/S22-D已验收收口；监控/目录World State、UI与生命周期、首条预检修复、离线/真实模型及两轮人工证据 |
 | [2026-11-05 World State交付](2026-11-05-world-state-delivery.md) | 脏基线处置、追加式宿主状态、持久/压缩/恢复与子方验证、安装及保留边界；用户验收只看STATUS |

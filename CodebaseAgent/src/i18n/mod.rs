@@ -258,6 +258,17 @@ include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_message_arguments_have_stable_named_meanings() {
+        let locale = LocaleSnapshot::new("en").unwrap();
+        let rendered = locale.format(&messages::approval_origin(
+            "session-marker",
+            "thread-marker",
+        ));
+        assert!(rendered.contains("Thread: thread-marker"));
+        assert!(rendered.contains("Session: session-marker"));
+    }
     #[test]
     fn locale_matching_respects_script_and_common_system_tags() {
         for (input, expected) in [

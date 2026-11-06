@@ -1,6 +1,9 @@
 //! Action-local resource views. The approval token never changes the Session baseline.
+use super::command_policy::{self, CommandPlatform, CommandRisk};
 use super::*;
-use crate::approvals::{Action, ApprovalError, ApprovalMode, Authorization, Identity};
+use crate::approvals::{
+    Action, AdmissionDecision, ApprovalError, ApprovalMode, Authorization, Identity,
+};
 use crate::permissions::{EffectivePermissions, NetworkPermission};
 use coding_patch::Hunk;
 use std::path::Component;
@@ -74,13 +77,6 @@ fn request(arguments: &str) -> Result<Request, ApprovalError> {
         additional,
         reason,
     })
-}
-
-fn command_is_literal_safe(command: &str) -> bool {
-    matches!(
-        command.trim(),
-        "pwd" | "Get-Location" | "git status --short" | "git diff --stat" | "git diff --check"
-    )
 }
 
 fn patch_paths(
@@ -166,7 +162,12 @@ fn resources(
             .get("command")
             .and_then(Value::as_str)
             .ok_or(ApprovalError::Denied)?;
-        needs_approval |= !command_is_literal_safe(command);
+        if command.trim().is_empty()
+            || command.len() > super::MAXIMUM_COMMAND_BYTES
+            || command.contains('\0')
+        {
+            return Err(ApprovalError::Denied);
+        }
     } else if name == "apply_patch" {
         for path in patch_paths(request, base)? {
             if !base.can_write_declared(&path) {
@@ -265,11 +266,46 @@ impl ToolRegistry {
                 self.repository.permissions().clone()
             };
             let resources = resources(name, &request, &base)?;
+            let risk = if name == "run_command" {
+                let command = request
+                    .clean
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .ok_or(ApprovalError::Denied)?;
+                let platform = if cfg!(windows) {
+                    CommandPlatform::PowerShell
+                } else {
+                    CommandPlatform::Posix
+                };
+                command_policy::assess(command, platform)
+            } else {
+                CommandRisk::Ordinary
+            };
+            let admission = match risk {
+                CommandRisk::Dangerous(reason) if mode == ApprovalMode::FullAccess => {
+                    AdmissionDecision::Forbidden {
+                        reason: format!(
+                            "Command policy forbids execution in Full Access: {reason}"
+                        ),
+                    }
+                }
+                CommandRisk::Dangerous(_) => AdmissionDecision::NeedsApproval,
+                CommandRisk::Ordinary => AdmissionDecision::from(resources.needs_approval),
+            };
+            let reason = match risk {
+                CommandRisk::Dangerous(policy_reason) => Some(match request.reason.as_deref() {
+                    Some(justification) => format!(
+                        "Host command policy: {policy_reason}.\nRequested justification: {justification}"
+                    ),
+                    None => format!("Host command policy: {policy_reason}."),
+                }),
+                CommandRisk::Ordinary => request.reason,
+            };
             Ok((
-                Action::new(name, request.original, request.reason, resources.additional)
+                Action::new(name, request.original, reason, resources.additional)
                     .with_context(action_context(context.history))
                     .with_policy_version(version),
-                crate::approvals::AdmissionDecision::from(resources.needs_approval),
+                admission,
             ))
         })();
         Some(Box::pin(async move {
@@ -378,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn command_policy_requires_the_entire_literal_not_a_safe_prefix() {
+    fn ordinary_commands_do_not_request_additional_resources() {
         let fixture = Fixture::new();
         for command in [
             "pwd",
@@ -405,8 +441,21 @@ mod tests {
         ] {
             let input = request(&json!({"command":command}).to_string()).unwrap();
             let result = resources("run_command", &input, &fixture.base()).unwrap();
-            assert!(result.needs_approval, "{command}");
+            assert!(!result.needs_approval, "{command}");
             assert!(!result.unrestricted);
+        }
+    }
+
+    #[test]
+    fn invalid_command_text_is_rejected_before_policy_analysis() {
+        let fixture = Fixture::new();
+        for command in [
+            " ".to_owned(),
+            "x\0y".to_owned(),
+            "x".repeat(super::super::MAXIMUM_COMMAND_BYTES + 1),
+        ] {
+            let input = request(&json!({"command":command}).to_string()).unwrap();
+            assert!(resources("run_command", &input, &fixture.base()).is_err());
         }
     }
 

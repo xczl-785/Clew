@@ -132,7 +132,9 @@ Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` c
 
 Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式携带`reclamation_scope=process_group`；Windows仍为`job_tree`。不以重用统一bool抹掉平台差异，也不将Mac的原进程组机制宣称完整后代树监督。
 
-`src/permissions.rs`拥有后端无关配置、路径解析、不可变有效权限和动作grant计算。`tools/approval.rs`解释完整工具申请、保守命令准入、patch目标和单次联网；授权后克隆动作视图，复用原编辑差异和命令身份，不修改受限基线。`tools/run_command.rs`取得已授权cwd并组合shell准备与平台请求。`src/windows_powershell.rs`单独拥有绝对解释器、白名单环境、非交互argv、UTF-8与cwd兼容，不拥有审批。Windows卷发现和对象归一化仍归内置MXC。
+`src/permissions.rs`拥有后端无关配置、路径解析、不可变有效权限和动作grant计算。`tools/approval.rs`解释完整工具申请、合并命令准入与资源审批、patch目标和单次联网；授权后克隆动作视图，复用原编辑差异和命令身份，不修改受限基线。`tools/run_command.rs`取得已授权cwd并组合shell准备与平台请求。`src/windows_powershell.rs`单独拥有绝对解释器、白名单环境、非交互argv、UTF-8与cwd兼容，不拥有审批。Windows卷发现和对象归一化仍归内置MXC。
+
+`tools/command_policy.rs`是无状态纯命令分析器，按实际PowerShell／POSIX语法用内置tree-sitter grammar定位命令、复合和有限包装形式，产出普通或需处理的危险原因；未知语法不作为安全证明，分析不改写实际执行脚本。工具准备将其与资源需求合并为`AdmissionDecision`，原Action另携带宿主捕获的策略版本；broker锁内先核此版本，再处理Forbidden、Full和缓存。Forbidden产生未启动的`policy_deny`回执，不冒充人工／模型决定。分析器不持缓存、不调用reviewer或进程，既有最终`commit_start`仍负责实际启动线性化。
 
 `src/approvals.rs`拥有宿主broker、父子共享策略版本、Session独立的有界缓存／失败证据、不可变动作和一次性Authorization。`agent/tool_batch`在真实Worker准入前等待决定；取得执行域许可后，Worker入口的`commit_start`与切档使用同一短锁，所有Allow／Full Access动作也经过门禁。旧决定不能错投到新Call，不以RunObserver或聊天文本回传授权。人工通过专用句柄响应；`approvals/model_reviewer`复用Model／Agent循环和四只读ToolRegistry，具有独立指令、上下文、期限与失败分类，不拥有真实动作执行权。政策选择、审查结果和启动事实分开，类型化receipt可随Output持久但不可重放。
 

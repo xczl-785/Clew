@@ -157,7 +157,12 @@ fn main() {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
             "invalid message key {key}"
         );
-        let args = metadata["args"].as_object().expect("argument contract");
+        // Function argument order is an API contract, independent of serde_json features.
+        let args: BTreeMap<_, _> = metadata["args"]
+            .as_object()
+            .expect("argument contract")
+            .iter()
+            .collect();
         let mut parameters = Vec::new();
         let mut values = Vec::new();
         for (name, kind) in args {

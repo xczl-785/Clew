@@ -6,17 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Command execution policy planning; permission acceptance pending` |
-| Active | 用户要求以Codex为主要参照梳理命令执行策略缺口；本轮仅形成行为／架构与渐进计划，普通沙箱直跑、危险判定及Full禁止等新语义尚待集中确认 |
-| Recommended action | 集中确认[命令执行策略计划](practice/command-execution-policy-plan.md)的行为矩阵与做／不做范围，再按P1–P4连续实施；现行命令规则保持不变 |
-| Delivery constraint | 本轮只读源码及文档规划，未修改执行代码、未运行Cargo或真实模型；ffb39f1权限临时默认已交付，既有技术完成与用户验收分别保留 |
+| State | `Command execution policy technically delivered; user acceptance pending` |
+| Active | 命令策略P1–P4已接通：普通Ask／Auto命令沙箱直跑、危险审批／Full禁止、政策回执及版本门禁；460库、658应用及Windows原生夹具通过，已构建替换安装版 |
+| Recommended action | 重启安装版后集中体验普通命令、危险审批及Full禁止；核对未知fallback与沙箱失败仍需显式申请扩权，不重新启动已完成P1–P4 |
+| Delivery constraint | 两次轻量复核及必要测试已完成；已构建替换并纳入本轮Git交付，未调用真实模型；Mac原生／TUI体验及理解验收独立保留 |
 | Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
 
-### 命令执行策略规划（2026-11-06）
+### 命令执行策略实施中（2026-11-06）
 
-用户要求结合understand-behavior与software-architecture、沿已确认工作节奏，以本地Codex为主要参照盘点缺失内容并制定渐进计划。已完成两仓主干静态核对，现有沙箱／审批／缓存／启动门禁可复用；缺口是五条字面免审之外的完整命令决策。行为草案、证据、架构边界及P0–P4均归[本轮计划](practice/command-execution-policy-plan.md)，其中普通命令沙箱直跑、已知危险前置处理、Full＋Never危险拒绝及opaque完整调用fallback是待用户集中确认的推荐行为，不是现状。当前不修改五条字面准入或既有审批方式，不从计划推导实现授权。原[命令调查](research/2026-11-06-command-allow-rules.md)的只读清单属于早期候选，不再作为这轮推荐实施路线；持久DSL／prefix及其他外围平台继续Deferred。
+用户确认计划与Full危险拒绝语义后，按P1–P4连续完成：明确三态准入、实际shell有限危险分析、普通沙箱直跑及整链路收口。P1提交6458bcf；当前已完成两次轻量复核并修正三个PS解析边界。库460项、应用658项通过（19项条件忽略）；新增命令集成4项、既有审批集成5项、权限边界4项通过，另显式执行两个Windows原生夹具通过。新依赖触发的本地化参数顺序问题在生成器源头修正，完整回归通过。本地安装版已替换，证据与保留限制归[交付记录](archive/2026-11-06-command-execution-policy-delivery.md)，现行行为归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，已实现入口见[命令能力](capabilities/restricted-commands.md)。原五条白名单职责已移除，不扩成规则配置平台；持久DSL／prefix等仍Deferred。技术完成不等于用户验收，真实reviewer质量／成本和Mac原生限制不从本轮Windows结果推断。
 
 ### 进程临时权限默认（2026-11-06）
 

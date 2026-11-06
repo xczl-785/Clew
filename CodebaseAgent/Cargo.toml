@@ -39,6 +39,9 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util", "time", "net", "io-util", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
+tree-sitter = "=0.25.10"
+tree-sitter-bash = "=0.25.1"
+tree-sitter-powershell = "=0.26.4"
 url = "2.5"
 unicode-width = "0.2"
 unicode-segmentation = "1.12"

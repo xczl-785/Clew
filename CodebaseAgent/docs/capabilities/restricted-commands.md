@@ -2,6 +2,10 @@
 
 Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
 
+## 命令准入
+
+Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分别交人工／独立模型，Full Access对它们返回政策禁止。显式额外写根／联网等请求仍走资源审批，命令免审不等于无沙箱。PowerShell／POSIX常见复合与包装按有限规则分析，未知程序或无法完整解析的脚本保持完整调用fallback；可识别包装超过8层保守进入审批／Full拒绝。不提供持久前缀规则、规则绕沙箱或失败自动提权。政策原因与实际启动可在工具详情回执核对，已有会话批准不能覆盖Forbidden。验证记录见[本次交付](../archive/2026-11-06-command-execution-policy-delivery.md)，规则权威仍为[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
+
 ## 使用与配置
 
 `run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../guides/permission-approval.md)，稳定规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。

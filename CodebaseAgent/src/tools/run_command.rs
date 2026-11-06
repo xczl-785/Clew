@@ -177,7 +177,7 @@ impl CommandExecution {
         let args: Arguments = serde_json::from_str(arguments).map_err(|_| "InvalidArguments")?;
         let seconds = args.timeout.unwrap_or(30);
         if args.command.trim().is_empty()
-            || args.command.len() > 32_768
+            || args.command.len() > super::MAXIMUM_COMMAND_BYTES
             || args.command.contains('\0')
             || !(1..=86_400).contains(&seconds)
             || args
