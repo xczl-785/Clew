@@ -237,6 +237,8 @@ pub struct ManagedTuiContext {
 
 #[derive(Default)]
 pub struct TuiPreferences {
+    /// Explicit choices for new conversations in this run, never restored from a Thread.
+    runtime_permission_mode: Arc<Mutex<Option<codebase_agent::approvals::ApprovalMode>>>,
     file_search: Option<(
         codebase_agent::file_search::FileSearchSource,
         codebase_agent::ToolExecutionRuntime,
@@ -267,6 +269,7 @@ impl TuiPreferences {
         self.model_switch_view
             .as_ref()
             .and_then(|state| state.permission_initial_override)
+            .or_else(|| *self.runtime_permission_mode.lock().unwrap())
     }
     pub fn set_file_search(
         &mut self,
@@ -1802,6 +1805,7 @@ struct TuiState {
     permission_modes: Option<permission_approval::PermissionModePanel>,
     permission_defaults: Option<PermissionDefaults>,
     permission_initial_override: Option<codebase_agent::approvals::ApprovalMode>,
+    runtime_permission_mode: Arc<Mutex<Option<codebase_agent::approvals::ApprovalMode>>>,
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
@@ -1886,6 +1890,7 @@ impl TuiState {
             .as_ref()
             .map(|broker| broker.mode_snapshot().0)
             .or(self.permission_initial_override)
+            .or_else(|| *self.runtime_permission_mode.lock().unwrap())
             .or_else(|| self.permission_defaults.map(|defaults| defaults.mode))
     }
 
@@ -1944,6 +1949,13 @@ impl TuiState {
                             .into(),
                     ));
                 }
+                *self.runtime_permission_mode.lock().unwrap() = Some(mode);
+                self.notify_local(LocalNotice::Notice(
+                    messages::permission_mode_runtime_default(permission_approval::mode_label(
+                        mode,
+                    ))
+                    .into(),
+                ));
                 self.permission_modes = None;
                 self.sync_permissions();
             }
@@ -2101,6 +2113,7 @@ impl TuiState {
         state.file_search =
             file_search_interaction::FileSearchUi::new(preferences.file_search.clone());
         state.skill_refresh = skills_interaction::SkillsRefreshUi::default();
+        state.runtime_permission_mode = preferences.runtime_permission_mode.clone();
         state
     }
 
@@ -2340,6 +2353,7 @@ impl TuiState {
             permission_modes: None,
             permission_defaults: None,
             permission_initial_override: None,
+            runtime_permission_mode: Arc::default(),
             activity: RunActivity::default(),
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
@@ -2496,7 +2510,7 @@ impl TuiState {
                     } else if let Some(defaults) = self.permission_defaults {
                         self.permission_modes =
                             Some(permission_approval::PermissionModePanel::for_new_session(
-                                self.permission_initial_override.unwrap_or(defaults.mode),
+                                self.selected_permission_mode().unwrap_or(defaults.mode),
                                 defaults.auto_available,
                             ));
                         self.reset_selection_for_view();

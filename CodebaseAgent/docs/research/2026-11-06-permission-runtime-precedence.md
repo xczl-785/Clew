@@ -1,6 +1,6 @@
 # Codex同进程审批与权限选择的判定规则
 
-本页回答新建、切换、冷恢复时，临时选择、配置默认和Thread自有设置如何竞争。依据本地Codex干净提交`013972416711fafcc05fee618d42d22d1a4e3c7c`的源码与已有测试，未编译、未运行测试、未调用模型。下述行为是该版本Codex事实，不直接成为CBA实现要求；CBA已确认的行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，同进程默认仍见[Deferred](../DEFERRED.md#同进程的新对话权限运行默认值)。
+本页回答新建、切换、冷恢复时，临时选择、配置默认和Thread自有设置如何竞争。依据本地Codex干净提交`013972416711fafcc05fee618d42d22d1a4e3c7c`的源码与已有测试，未编译、未运行测试、未调用模型。下述行为是该版本Codex事实，不直接成为CBA实现要求；CBA已确认的行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，同进程临时默认已转入[当前切片](../STATUS.md#进程临时权限默认2026-11-06)。
 
 ## 结论
 
@@ -59,4 +59,4 @@ Codex没有一条适用于所有入口的“临时 > 会话 > 全局”规则。
 
 远程app-server恢复会省略本地权限覆盖，显式要求覆盖的路径可以直接拒绝；不把本地冷恢复规则泛化到远程。只读查看其他写入者占用的对话还会保留原主动选择，不把只读快照视为切换默认的授权。命名profile需目标定义、工作区根及网络设置相容；要求不满足时明确失败，不静默升降档。见[config_persistence.rs](../../../../codex/codex-rs/tui/src/app/config_persistence.rs) L1140–1172及[agents_overview.rs](../../../../codex/codex-rs/tui/src/app/agents_overview.rs) L752、987–1016。
 
-CBA已确认“已有对话始终用自己的模式”。后续进程内默认可以只作用于新建，保留该规则；不必复制Codex允许临时选择覆盖冷恢复Thread的行为。需要另定的是：通过什么操作更新运行默认、切换对话是否改变该默认、如何清除并回到配置默认。这些仍属Deferred，本轮不修改实现。
+CBA在本次调查后已明确自己的实现范围：通过`/permissions`主动选档成功更新独立进程临时默认，只用于新建；切换／恢复已有Thread不更新或应用该临时默认，退出进程清空，不写全局配置。已有Thread仍始终使用自己的模式，不复制Codex的冷恢复覆盖行为。当前交付见[STATUS](../STATUS.md#进程临时权限默认2026-11-06)，本页的Codex源码调查不作为CBA现状说明。

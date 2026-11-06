@@ -6,17 +6,21 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Thread permissions technically delivered; user acceptance pending` |
-| Active | 用户已明确权限随Thread保存／恢复、全局配置仅作新建初值；当前正在替换picker写全局和重开取默认的旧路径，缺权限元数据的旧根Thread不做执行恢复迁移 |
-| Recommended action | 重启安装版后新建对话体验：切档、切换对话及重启恢复；同进程默认和全局设置入口按Deferred稍后安排 |
-| Delivery constraint | 本轮确定性测试及格式／差异检查已通过，已按授权构建安装并纳入本轮Git交付；未调用真实模型，技术交付与用户验收分开 |
+| State | `Runtime permission defaults technically delivered; user acceptance pending` |
+| Active | 用户已授权通过/permissions主动选档更新独立进程临时默认；已有Thread先持久成功再更新，新建按空白显式→进程临时→全局，切换／恢复不更新临时 |
+| Recommended action | 重启安装版后集中体验/permissions→新建继承、切换旧对话不改临时默认及退出重启；命令放行规则保持现状，全局设置入口仍Deferred |
+| Delivery constraint | 本切片应用658项通过（19项条件忽略）、三语资源7项通过，格式／差异检查通过，已构建替换安装版并纳入本轮Git交付；未调用真实模型，技术交付与用户验收分开 |
 | Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
 
+### 进程临时权限默认（2026-11-06）
+
+用户已确认：通过`/permissions`主动选档成功（含空白页）更新独立进程临时默认；已有Thread先持久保存成功，失败则Thread模式及临时默认均不变。新建初值按空白显式选择→进程临时默认→全局，`/new`、`new_thread`和删除当前对话后的新建一致；切换／恢复／模型重建只读Thread自身档位，不更新临时默认；退出进程清空且不写全局，子方继续继承父方。当前正按[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)、[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)和[指南](guides/permission-approval.md)完成接线；应用658项通过（19项条件忽略）、三语资源7项通过，已覆盖临时默认跨新建／删除／模型选择与提交失败保留、恢复Ask不改临时Full、保存失败不更新临时，以及组合根仅Create应用初值且Saved侧文件不变。宿主TuiPreferences独立内存字段共享给活动界面，不把视图备份或Thread恢复当临时来源；已构建安装，证据归[交付记录](archive/2026-11-06-permission-approval-delivery.md#进程临时默认交付)。原Deferred入口已转入当前切片，全局设置入口仍保留[延期](DEFERRED.md#全局权限初值的设置入口)。
+
 ### Thread权限归属与持久恢复交付（2026-11-06）
 
-用户已授权快速推进新的明确范围：权限模式随Thread的独立`.permissions.json`元数据保存／恢复，全局`permissions.mode`只提供新建初值，`/permissions`不再写全局；空白页选择只用于待开始的这一个对话。JSONL schema及只读解析保留，缺少有效权限元数据的旧根Thread不允许执行恢复，不自动补ask或迁移。父子共享根Thread的持久owner；子方恢复继承父当时模式。现行目标分别归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)、[持久契约](contracts/PERSISTENCE_CONTRACT.md#thread权限模式)及[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)；操作见[指南](guides/permission-approval.md)。本轮库450项及应用654项通过（19项条件忽略），包括空白和当前对话选择不写全局、保存失败保持mode／version、模式跨重开不受全局改动影响、另一新对话仍读默认、旧根Thread拒绝及旁路元数据清理。两处既有历史投影测试夹具补齐了新元数据，没有生产兼容回退；格式和差异检查通过。交付详情归[交付记录](archive/2026-11-06-permission-approval-delivery.md#thread权限归属修正)。同进程运行默认值是用户已确定后续要做、具体行为待定的事项，和全局设置入口分别登记在[Deferred](DEFERRED.md#同进程的新对话权限运行默认值)，不顺带实现。
+用户已授权快速推进新的明确范围：权限模式随Thread的独立`.permissions.json`元数据保存／恢复，全局`permissions.mode`只提供新建初值，`/permissions`不再写全局；当时空白页选择只用于待开始的这一个对话，现由上方进程临时默认决定扩展。JSONL schema及只读解析保留，缺少有效权限元数据的旧根Thread不允许执行恢复，不自动补ask或迁移。父子共享根Thread的持久owner；子方恢复继承父当时模式。现行目标分别归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)、[持久契约](contracts/PERSISTENCE_CONTRACT.md#thread权限模式)及[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)；操作见[指南](guides/permission-approval.md)。本轮库450项及应用654项通过（19项条件忽略），包括空白和当前对话选择不写全局、保存失败保持mode／version、模式跨重开不受全局改动影响、另一新对话仍读默认、旧根Thread拒绝及旁路元数据清理。两处既有历史投影测试夹具补齐了新元数据，没有生产兼容回退；格式和差异检查通过。交付详情归[交付记录](archive/2026-11-06-permission-approval-delivery.md#thread权限归属修正)。同进程运行默认值随后已获明确授权，现转入上方活动切片；全局设置入口继续延期。
 
 此前空白入口遗漏已从真实初始化路径修复，当时应用651项及三语7项通过并本地替换；这些是权限持久化改造前的证据，不替代本轮验证。[Codex默认值核对](research/2026-11-06-permission-defaults.md)保留来源与旧实现差异，当前行为以以上新决定为准。
 

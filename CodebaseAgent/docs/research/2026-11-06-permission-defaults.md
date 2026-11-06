@@ -2,7 +2,7 @@
 
 本次为用户质疑CBA“切当前同时保存默认”后的只读调查。参考本地Codex干净版本`013972416711fafcc05fee618d42d22d1a4e3c7c`，未构建／调用真实模型；跨仓路径依赖两仓同处`D:\Program`布局，仅作证据。当前修复／待决状态归[STATUS](../STATUS.md)，本页不授权修改默认值语义。
 
-本文保留`0e1e7bd`阶段的调查与实施边界；后续`39f0ffc`已按用户决定分离CBA会话模式与全局初值，当前行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。Codex的主动／恢复来源、已加载切换与冷恢复优先级现已补充[定向核对](2026-11-06-permission-runtime-precedence.md)，不能把下文的初步分层当成统一覆盖公式。
+本文保留`0e1e7bd`阶段的调查与实施边界；后续`39f0ffc`已按用户决定分离CBA会话模式与全局初值，当前行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，其后的进程临时默认实施见[STATUS](../STATUS.md#进程临时权限默认2026-11-06)。Codex的主动／恢复来源、已加载切换与冷恢复优先级现已补充[定向核对](2026-11-06-permission-runtime-precedence.md)，不能把下文的初步分层当成统一覆盖公式。
 
 ## 三类状态不能合并
 

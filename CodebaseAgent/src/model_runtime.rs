@@ -896,6 +896,68 @@ mod tests {
     }
 
     #[test]
+    fn initial_permission_override_only_applies_to_new_threads() {
+        use codebase_agent::approvals::ApprovalMode;
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("saved-ask-before-override").unwrap();
+        let path = store.path().to_owned();
+        let prepared = fixture.factory.assemble(store, &snapshot).unwrap();
+        assert_eq!(
+            prepared.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::Ask
+        );
+        drop(prepared);
+        let sidecar_path = path.with_extension("permissions.json");
+        let saved_before = fs::read(&sidecar_path).unwrap();
+
+        let temporary = fixture
+            .factory
+            .clone()
+            .with_initial_approval_mode(Some(ApprovalMode::FullAccess));
+        let reopened = temporary.open(&path, &snapshot).unwrap();
+        assert_eq!(
+            reopened.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::Ask
+        );
+        drop(reopened);
+        assert_eq!(fs::read(&sidecar_path).unwrap(), saved_before);
+
+        let temporary_thread = temporary
+            .assemble(
+                fixture.catalog.create("temporary-default-full").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(
+            temporary_thread
+                .agent
+                .approval_broker()
+                .unwrap()
+                .mode_snapshot()
+                .0,
+            ApprovalMode::FullAccess
+        );
+        let ordinary_thread = fixture
+            .factory
+            .assemble(
+                fixture.catalog.create("original-default-ask").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(
+            ordinary_thread
+                .agent
+                .approval_broker()
+                .unwrap()
+                .mode_snapshot()
+                .0,
+            ApprovalMode::Ask
+        );
+        assert_eq!(fs::read(&sidecar_path).unwrap(), saved_before);
+    }
+
+    #[test]
     fn reopening_thread_without_permission_metadata_is_rejected() {
         let fixture = Fixture::new();
         let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();

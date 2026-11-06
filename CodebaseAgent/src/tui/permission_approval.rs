@@ -618,15 +618,17 @@ mod tests {
             }
         }
         fn state(&self) -> super::super::TuiState {
+            self.state_with_preferences(&mut super::super::TuiPreferences::default())
+        }
+        fn state_with_preferences(
+            &self,
+            preferences: &mut super::super::TuiPreferences,
+        ) -> super::super::TuiState {
             let mut metadata = super::super::tests::metadata();
             metadata.thread_id = "new".into();
             metadata.session_id = "not-started".into();
             metadata.repository_root = self.root.join("repo").display().to_string();
-            super::super::blank_state(
-                metadata,
-                &mut super::super::TuiPreferences::default(),
-                &self.managed,
-            )
+            super::super::blank_state(metadata, preferences, &self.managed)
         }
     }
     impl Drop for BlankFixture {
@@ -659,6 +661,104 @@ mod tests {
         assert_eq!(
             state.selected_permission_mode(),
             Some(ApprovalMode::FullAccess)
+        );
+    }
+
+    #[test]
+    fn runtime_permission_choice_reaches_next_blank_without_changing_global_default() {
+        let fixture = BlankFixture::new();
+        let mut preferences = super::super::TuiPreferences::default();
+        let mut state = fixture.state_with_preferences(&mut preferences);
+        select_full_in_blank(&mut state);
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        drop(state);
+        let mut next = fixture.state_with_preferences(&mut preferences);
+        assert_eq!(
+            next.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        next.input = "/permissions".to_owned().into();
+        next.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            next.permission_modes.as_ref().unwrap().current,
+            ApprovalMode::FullAccess
+        );
+        let global: crate::app_config::ConfigFile = serde_json::from_str(
+            &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(global.permissions.mode, ApprovalMode::Ask);
+    }
+
+    #[test]
+    fn runtime_permission_choice_is_not_overwritten_by_restored_conversation_mode() {
+        let fixture = BlankFixture::new();
+        let mut preferences = super::super::TuiPreferences::default();
+        let mut blank = fixture.state_with_preferences(&mut preferences);
+        select_full_in_blank(&mut blank);
+        let thread = fixture.managed.catalog.create("restored-ask").unwrap();
+        let saved =
+            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        broker.bind_mode_store(saved);
+        let mut restored = fixture.state_with_preferences(&mut preferences);
+        restored.bind_permissions(Some(broker));
+        assert_eq!(restored.selected_permission_mode(), Some(ApprovalMode::Ask));
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        let next = fixture.state_with_preferences(&mut preferences);
+        assert_eq!(
+            next.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+    }
+
+    #[test]
+    fn runtime_permission_choice_survives_submission_failure_new_and_deleted_conversations() {
+        let fixture = BlankFixture::new();
+        let mut preferences = super::super::TuiPreferences::default();
+        let mut state = fixture.state_with_preferences(&mut preferences);
+        select_full_in_blank(&mut state);
+        preferences.model_switch_view = Some(Box::new(state));
+        preferences.submission_failed("first question".into(), "submission failed".into());
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        preferences.new_selection_conversation();
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        let next = fixture.state_with_preferences(&mut preferences);
+        assert_eq!(
+            next.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        preferences.model_switch_view = Some(Box::new(next));
+        preferences.deleted_current_conversation();
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        assert_eq!(
+            fixture
+                .state_with_preferences(&mut preferences)
+                .selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        let mut fresh = super::super::TuiPreferences::default();
+        assert_eq!(fresh.initial_permission_mode(), None);
+        assert_eq!(
+            fixture
+                .state_with_preferences(&mut fresh)
+                .selected_permission_mode(),
+            Some(ApprovalMode::Ask)
         );
     }
 
@@ -723,6 +823,10 @@ mod tests {
         assert_eq!(saved.mode(), ApprovalMode::FullAccess);
         assert_eq!(broker.mode_snapshot().0, ApprovalMode::FullAccess);
         assert_eq!(
+            *state.runtime_permission_mode.lock().unwrap(),
+            Some(ApprovalMode::FullAccess)
+        );
+        assert_eq!(
             codebase_agent::ThreadPermissionStore::open(&thread)
                 .unwrap()
                 .mode(),
@@ -748,6 +852,7 @@ mod tests {
         let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
         broker.bind_mode_store(saved.clone());
         let mut state = fixture.state();
+        *state.runtime_permission_mode.lock().unwrap() = Some(ApprovalMode::Auto);
         state.bind_permissions(Some(broker.clone()));
         let before = broker.mode_snapshot();
         std::fs::remove_file(saved.path()).unwrap();
@@ -759,6 +864,10 @@ mod tests {
         }
         assert_eq!(broker.mode_snapshot(), before);
         assert_eq!(saved.mode(), ApprovalMode::Ask);
+        assert_eq!(
+            *state.runtime_permission_mode.lock().unwrap(),
+            Some(ApprovalMode::Auto)
+        );
         assert!(state.public_feedback().contains("权限未切换"));
     }
     use codebase_agent::{

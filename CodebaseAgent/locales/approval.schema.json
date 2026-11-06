@@ -26,6 +26,7 @@
   "permission-mode-command": { "args": {}, "context": "Slash command description for current session permissions", "max_columns": null },
   "permission-mode-unavailable": { "args": {}, "context": "No approval broker was installed for this session", "max_columns": null },
   "permission-mode-active": { "args": { "mode": "text" }, "context": "Actual current session permission mode after an accepted switch", "max_columns": null },
+  "permission-mode-runtime-default": { "args": { "mode": "text" }, "context": "Independent notice after a successful explicit choice updates the in-process default for new conversations; never emitted by restore", "max_columns": null },
   "permission-mode-help": { "args": {}, "context": "Permission mode selection controls", "max_columns": null },
   "permission-mode-confirm-help": { "args": {}, "context": "Full Access warning controls; explicit confirmation required", "max_columns": null },
   "permission-mode-full-warning": { "args": {}, "context": "Full Access confirmation; complete resource boundary must remain visible", "max_columns": null },
