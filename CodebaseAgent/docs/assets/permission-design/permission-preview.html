@@ -1,0 +1,151 @@
+<div id="cba-tui-permissions">
+  <div class="viz-controls">
+    <label class="form-label">演示场景
+      <select class="form-select" id="tui-scene">
+        <option value="blank">新对话权限</option><option value="current">当前对话权限</option>
+        <option value="danger">危险命令审批</option><option value="expand">扩大权限申请</option>
+        <option value="auto">自动审查中</option><option value="denied">命令策略拒绝</option>
+      </select>
+    </label>
+    <button type="button" class="btn" id="tui-open">重新打开</button>
+  </div>
+  <div class="tui-screen" aria-label="CodebaseAgent 当前主界面与权限弹层设计">
+    <div class="tui-body">
+      <section class="tui-popup" id="tui-popup" aria-label="权限弹层"></section>
+      <div class="tui-feedback" id="tui-feedback" role="status" aria-live="polite"></div>
+    </div>
+    <div class="tui-model"><span>tempcode</span><span>gpt-6.1-sol · 思考medium · <span class="tui-mode" id="tui-mode">[所有权限]</span></span></div>
+    <button class="tui-composer cursor-interaction" type="button" id="tui-composer" aria-label="打开权限选择演示"><span class="tui-cyan">› </span>描述问题，或输入 / 查看命令…</button>
+    <div class="tui-hints">Enter 提交 · Ctrl+J 换行 · Ctrl+Q 退出</div>
+  </div>
+</div>
+<style>
+#cba-tui-permissions{display:grid;gap:12px}
+#cba-tui-permissions .tui-screen{--t-bg:#0c0c0c;--t-panel:#121417;--t-text:#d6dfe7;--t-muted:#7e8b99;--t-accent:#83d4ed;--t-warning:#e3c686;--t-error:#ee9f9f;--t-cell:9.6px;--t-row:22px;background:var(--t-bg);color:var(--t-text);font:16px/22px Consolas,"Cascadia Mono","Microsoft YaHei",monospace;display:grid;grid-template-rows:minmax(330px,1fr) auto auto auto;min-height:510px;padding:0 16px 22px;box-sizing:border-box;min-width:0}
+#cba-tui-permissions .tui-body{display:grid;align-content:center;justify-items:center;position:relative;padding:22px 0;min-width:0}
+#cba-tui-permissions .tui-popup{background:var(--t-panel);padding:22px 28.8px;box-sizing:border-box;max-width:100%;color:var(--t-text)}
+#cba-tui-permissions .tui-popup[hidden]{display:none}
+#cba-tui-permissions .tui-row{display:block;height:var(--t-row);line-height:var(--t-row);white-space:nowrap;font:inherit;position:relative}
+#cba-tui-permissions .tui-glyph{display:inline-block;white-space:pre;text-align:left;vertical-align:top}
+#cba-tui-permissions .tui-screen button{font:inherit;color:inherit;border:0;background:transparent;border-radius:0;padding:0;margin:0;cursor:default;box-shadow:none;text-align:left}
+#cba-tui-permissions .tui-screen button.tui-row{width:100%}
+#cba-tui-permissions .tui-screen button:focus-visible{outline:1px solid var(--t-accent);outline-offset:2px}
+#cba-tui-permissions .tui-screen .tui-muted{color:var(--t-muted)}
+#cba-tui-permissions .tui-screen .tui-cyan{color:var(--t-accent)}
+#cba-tui-permissions .tui-screen .tui-warning{color:var(--t-warning)}
+#cba-tui-permissions .tui-screen .tui-error{color:var(--t-error)}
+#cba-tui-permissions .tui-screen .tui-title,#cba-tui-permissions .tui-screen .tui-selected{font-weight:700}
+#cba-tui-permissions .tui-model{display:flex;justify-content:space-between;gap:0 16px;flex-wrap:wrap;color:var(--t-muted);padding:0 9.6px;font-weight:700}
+#cba-tui-permissions .tui-mode{color:var(--t-warning);font-weight:400}
+#cba-tui-permissions .tui-screen .tui-composer{display:block;background:#16191d;color:var(--t-muted);padding:16px 9.6px;width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
+#cba-tui-permissions .tui-hints{color:var(--t-muted);padding:0 9.6px;overflow-wrap:anywhere}
+#cba-tui-permissions .tui-feedback{color:var(--t-muted);padding:0 9.6px;overflow-wrap:anywhere;justify-self:start;align-self:end}
+#cba-tui-permissions .tui-feedback:empty{display:none}
+@media(max-width:480px){#cba-tui-permissions .tui-screen{padding:0 8px 16px}#cba-tui-permissions .tui-popup{padding:22px 9.6px}#cba-tui-permissions .tui-model{padding:0}#cba-tui-permissions .tui-hints{padding:0}}
+</style>
+<script>
+(() => {
+  const root=document.getElementById('cba-tui-permissions');
+  const scene=root.querySelector('#tui-scene'),popup=root.querySelector('#tui-popup');
+  const feedback=root.querySelector('#tui-feedback'),mode=root.querySelector('#tui-mode');
+  const screen=root.querySelector('.tui-screen');
+  const modes=['向我申请','替我审批','所有权限'];
+  const choices=['仅允许本次','本会话内允许此操作','拒绝此操作','停止本轮'];
+  const descriptions=['普通命令走沙盒，需要审批时向你申请。','普通命令走沙盒，需要审批时由模型审查。','命令可访问沙盒外资源；已知危险命令仍禁止。'];
+  let selected=2,active=2,decision=2,confirming=false,detail=false,closed=false,columns=60;
+  const width=ch=>/[^\u0000-\u00ff]/u.test(ch)&&!['›','·','↑','↓'].includes(ch)?2:1;
+  const cells=text=>Array.from(text).reduce((n,ch)=>n+width(ch),0);
+  function wrap(text,limit=columns){
+    const lines=[];let line='',count=0;
+    for(const ch of text){if(ch==='\n'){lines.push(line);line='';count=0;continue;}const w=width(ch);if(count+w>limit){lines.push(line);line='';count=0;}line+=ch;count+=w;}
+    lines.push(line);return lines;
+  }
+  function row(text='',style='',action){
+    const el=document.createElement(action?'button':'div');el.className='tui-row '+style;
+    if(action){el.type='button';el.classList.add('cursor-interaction');el.dataset.action=action;}
+    el.setAttribute('aria-label',text||'空行');
+    for(const ch of text){const span=document.createElement('span');span.className='tui-glyph';span.style.width=(width(ch)*9.6)+'px';span.textContent=ch;span.setAttribute('aria-hidden','true');el.append(span);}
+    popup.append(el);return el;
+  }
+  function text(value,style=''){wrap(value).forEach(line=>row(line,style));}
+  function heading(label,hint='esc'){
+    const pad=Math.max(1,columns-cells(label)-cells(hint));
+    const el=row(label+' '.repeat(pad)+hint,'tui-title','escape');
+    let n=0;for(const glyph of el.children){n+=cells(glyph.textContent);if(n>columns-cells(hint))glyph.classList.add('tui-muted');}row();
+  }
+  function selectedRow(label,index,current,kind){
+    const button=row((index===current?'› ':'  ')+label,index===current?'tui-cyan tui-selected':'',kind+index);
+    button.setAttribute('aria-pressed',String(index===current));return button;
+  }
+  const requestCommand=()=>scene.value==='expand'?'Set-Content D:\\Exports\\report.txt "report"':'Remove-Item .\\build-cache -Recurse -Force';
+  function requestDetails(){
+    text('来源：主对话 · Thread demo-thread');text('Session demo-session · Turn 3 · Step 2 · Call 7','tui-muted');
+    row();text('工具：run_command');
+    const args={command:requestCommand(),cwd:'.',justification:scene.value==='expand'?'将报告保存到导出目录':'清理临时构建文件'};
+    if(scene.value==='expand')args.additional_permissions={file_system:{write:['D:\\Exports']}};
+    text(JSON.stringify(args,null,2));row();text('Enter 返回 · Esc '+(scene.value==='denied'?'返回对话':'停止本轮'),'tui-muted');
+  }
+  function render(){
+    const hadFocus=popup.contains(document.activeElement);popup.replaceChildren();popup.hidden=closed;if(closed)return;
+    popup.style.width=((columns+6)*9.6)+'px';
+    const s=scene.value,picker=s==='blank'||s==='current';
+    if(detail){heading('审批详情');requestDetails();}
+    else if(picker&&confirming){
+      heading('启用所有权限');
+      text('命令不再受文件系统沙盒限制，并允许联网。','tui-warning');
+      text('readonly、deny 和应用文件保护不再由命令沙盒保证。','tui-warning');
+      text('操作系统账户权限仍有效；受控文件工具保留自身范围。');text('已识别危险命令仍禁止执行。');
+      row();text('也用于本次运行的新对话；不改其他已有对话或全局配置。','tui-muted');
+      row();row('› 确认启用','tui-cyan tui-selected','confirm');row('  返回权限选择','','back');row();text('Enter 确认 · Esc 返回','tui-muted');
+    }else if(picker){
+      heading(s==='blank'?'新对话权限':'当前对话权限');
+      modes.forEach((label,i)=>selectedRow(label+(i===active?'  （当前）':''),i,selected,'mode-'));
+      row();text(descriptions[selected],'tui-muted');text('也用于本次运行的新对话；退出后清除临时默认。','tui-muted');
+      row();text('↑↓选择 · Enter选用 · Esc关闭','tui-muted');
+    }else if(s==='denied'){
+      heading('操作已阻止');text(requestCommand());row();text('所有权限模式禁止已识别危险命令；本次未执行。','tui-error');
+      row();row('d 查看详情','tui-muted','detail');text('Enter / Esc 返回对话','tui-muted');
+    }else{
+      heading(s==='auto'?'权限审批 · 审查中':'权限审批');text('主对话 · '+(s==='expand'?'申请扩大写入权限':'识别到危险命令'),'tui-muted');
+      row();text(requestCommand());
+      if(s==='expand'){text('申请写入：D:\\Exports');text('理由：将报告保存到工作区外的导出目录。','tui-muted');}
+      else{text('风险：递归强制删除目录及其内容。','tui-warning');text('理由：清理临时构建文件。','tui-muted');}
+      row();if(s==='auto'){text('正在由独立审查器判断…','tui-cyan');row();}else{choices.forEach((label,i)=>selectedRow(label,i,decision,'decision-'));row();}
+      row('d 查看完整参数与请求来源','tui-muted','detail');text(s==='auto'?'Esc 停止所属轮次':'↑↓选择 · Enter确认 · Esc停止本轮','tui-muted');
+    }
+    if(hadFocus)popup.querySelector('.tui-selected,button')?.focus({preventScroll:true});
+  }
+  function finish(message){closed=true;popup.hidden=true;feedback.textContent=message;}
+  function apply(){if(selected===2&&!confirming){confirming=true;render();return;}active=selected;mode.textContent='['+modes[active]+']';finish('权限已设为「'+modes[active]+'」，并用于本次运行中新建的对话。');}
+  function respond(i){finish(['本次动作已批准，等待执行结果。','已批准本 Session 内完全相同的动作；不向其他会话或子方转授。','已拒绝此操作。','已停止该请求所属轮次。'][i]);}
+  function escape(){if(confirming){confirming=false;render();return;}if(scene.value==='blank'||scene.value==='current'||scene.value==='denied')finish('');else respond(3);}
+  function reset(){active=scene.value==='auto'?1:scene.value==='blank'?2:0;if(scene.value==='denied')active=2;selected=active;decision=2;confirming=false;detail=false;closed=false;mode.textContent='['+modes[active]+']';feedback.textContent='';render();}
+  root.addEventListener('click',event=>{
+    const button=event.target.closest('button');if(!button)return;
+    if(button.id==='tui-open'||button.id==='tui-composer'){reset();popup.querySelector('.tui-selected,button')?.focus();return;}
+    const action=button.dataset.action||'';
+    if(action.startsWith('mode-')){selected=Number(action.slice(5));apply();}
+    else if(action.startsWith('decision-'))respond(Number(action.slice(9)));
+    else if(action==='confirm')apply();else if(action==='back'){confirming=false;render();}
+    else if(action==='detail'){detail=true;render();}else if(action==='escape')escape();
+  });
+  root.addEventListener('keydown',event=>{
+    if(closed||!popup.contains(event.target)||event.repeat)return;
+    const s=scene.value,picker=s==='blank'||s==='current';
+    if(event.key==='Escape'){event.preventDefault();escape();return;}
+    if(event.key==='d'&&!picker){event.preventDefault();detail=!detail;render();return;}
+    if(detail){if(event.key==='Enter'){event.preventDefault();detail=false;render();}return;}
+    if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+      event.preventDefault();const delta=event.key==='ArrowDown'?1:-1;
+      if(picker&&!confirming)selected=Math.max(0,Math.min(2,selected+delta));else if(s==='danger'||s==='expand')decision=Math.max(0,Math.min(3,decision+delta));render();return;
+    }
+    if(event.key==='Enter'){event.preventDefault();if(picker)apply();else if(s==='danger'||s==='expand')respond(decision);else if(s==='denied')finish('');}
+  });
+  scene.addEventListener('change',reset);
+  new ResizeObserver(entries=>{
+    const w=entries[0].contentRect.width;const padding=w<=480?4:6;
+    const next=Math.max(20,Math.min(60,Math.floor(w/9.6)-padding));if(columns!==next){columns=next;render();}
+  }).observe(screen);
+  reset();
+})();
+</script>

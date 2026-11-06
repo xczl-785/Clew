@@ -6,15 +6,19 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Command execution policy technically delivered; user acceptance pending` |
-| Active | 命令策略P1–P4已接通：普通Ask／Auto命令沙箱直跑、危险审批／Full禁止、政策回执及版本门禁；460库、658应用及Windows原生夹具通过，已构建替换安装版 |
-| Recommended action | 重启安装版后集中体验普通命令、危险审批及Full禁止；核对未知fallback与沙箱失败仍需显式申请扩权，不重新启动已完成P1–P4 |
-| Delivery constraint | 两次轻量复核及必要测试已完成；已构建替换并纳入本轮Git交付，未调用真实模型；Mac原生／TUI体验及理解验收独立保留 |
+| State | `Permission UI slice 1 delivered; automatic review presentation next` |
+| Active | 第一项紧凑权限选择/人工审批及完整详情已验证、构建替换；下一项自动审查退出模态层，随后核对策略拒绝只走工具调用结果 |
+| Recommended action | 按[权限界面计划](practice/permission-ui-plan.md)进入第二项：Auto只投影工具节点，Ask及预算超限转人工继续弹层 |
+| Delivery constraint | 不改主界面结构或审批授权规则；第一项仍保留自动审批模态层，后续单独验证交付，不将H5合成参数作为生产数据 |
 | Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
 
-### 命令执行策略实施中（2026-11-06）
+### 权限界面改造（2026-11-06）
+
+用户已确认命令策略实测通过，随后确认基于现有主界面和TUI样式的修订H5，并授权按项推进。第一项已完成：权限UI23项、应用662项及本地化8项通过，20条件忽略中新增导出已单独执行；8组实际缓冲与一次独立复核/跟进通过，已构建替换安装版。第二项将自动审查移至工具节点、保留具体调用取消和结果；第三项核对策略拒绝无确认弹层、具体调用直接拒绝。完整范围见[计划](practice/permission-ui-plan.md)，第一项证据见[交付记录](archive/2026-11-06-permission-ui-delivery.md)。当前转入第二项，不取消Ask/转人工请求的前台归属。
+
+### 命令执行策略用户验收通过（2026-11-06）
 
 用户确认计划与Full危险拒绝语义后，按P1–P4连续完成：明确三态准入、实际shell有限危险分析、普通沙箱直跑及整链路收口。P1提交6458bcf；当前已完成两次轻量复核并修正三个PS解析边界。库460项、应用658项通过（19项条件忽略）；新增命令集成4项、既有审批集成5项、权限边界4项通过，另显式执行两个Windows原生夹具通过。新依赖触发的本地化参数顺序问题在生成器源头修正，完整回归通过。本地安装版已替换，证据与保留限制归[交付记录](archive/2026-11-06-command-execution-policy-delivery.md)，现行行为归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，已实现入口见[命令能力](capabilities/restricted-commands.md)。原五条白名单职责已移除，不扩成规则配置平台；持久DSL／prefix等仍Deferred。技术完成不等于用户验收，真实reviewer质量／成本和Mac原生限制不从本轮Windows结果推断。
 

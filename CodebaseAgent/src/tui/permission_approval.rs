@@ -23,6 +23,8 @@ pub(super) struct PermissionApprovalPanel {
     last_max_scroll: usize,
     error: Option<Message>,
     rows: Vec<(Rect, usize)>,
+    details: bool,
+    detail_toggle: Rect,
 }
 
 impl PermissionApprovalPanel {
@@ -37,6 +39,8 @@ impl PermissionApprovalPanel {
             last_max_scroll: 0,
             error: None,
             rows: Vec::new(),
+            details: false,
+            detail_toggle: Rect::default(),
         }
     }
 
@@ -65,6 +69,8 @@ impl PermissionApprovalPanel {
         self.scroll = 0;
         self.error = None;
         self.rows.clear();
+        self.details = false;
+        self.detail_toggle = Rect::default();
     }
 
     fn request(&self) -> Option<&ApprovalRequest> {
@@ -127,8 +133,19 @@ impl PermissionApprovalPanel {
             }
             KeyCode::Home => self.scroll = 0,
             KeyCode::End => self.scroll = self.last_max_scroll,
-            KeyCode::Up if manual => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down if manual => self.selected = (self.selected + 1).min(3),
+            KeyCode::Char('d') => {
+                self.details = !self.details;
+                self.scroll = 0;
+                self.rows.clear();
+            }
+            KeyCode::Enter if self.details => {
+                self.details = false;
+                self.scroll = 0;
+            }
+            KeyCode::Up if manual && !self.details => {
+                self.selected = self.selected.saturating_sub(1)
+            }
+            KeyCode::Down if manual && !self.details => self.selected = (self.selected + 1).min(3),
             KeyCode::Enter if manual => self.respond(selection_decision(self.selected)),
             _ => {}
         }
@@ -146,6 +163,18 @@ impl PermissionApprovalPanel {
                 self.scroll = self.scroll.saturating_add(2).min(self.last_max_scroll)
             }
             MouseEventKind::Down(MouseButton::Left) => {
+                if self
+                    .detail_toggle
+                    .contains((event.column, event.row).into())
+                {
+                    self.details = !self.details;
+                    self.scroll = 0;
+                    self.rows.clear();
+                    return true;
+                }
+                if self.details {
+                    return true;
+                }
                 if let Some((_, index)) = self.rows.iter().find(|(rect, _)| {
                     rect.contains(ratatui::layout::Position::new(event.column, event.row))
                 }) {
@@ -158,10 +187,246 @@ impl PermissionApprovalPanel {
         true
     }
 
+    fn draw_compact(
+        &mut self,
+        frame: &mut Frame<'_>,
+        locale: &LocaleSnapshot,
+        request: &ApprovalRequest,
+    ) {
+        let width = compact_body_width(frame.area());
+        let index = self
+            .requests
+            .iter()
+            .position(|r| r.request_id == request.request_id)
+            .unwrap();
+        let mut content = Vec::new();
+        if self.requests.len() > 1 || self.details {
+            content.push(locale.format(&messages::approval_request(
+                self.requests.len() as u64,
+                index as u64 + 1,
+            )));
+        }
+        content.push(locale.format(&messages::approval_origin(
+            &request.identity.session_id,
+            &request.identity.thread_id,
+        )));
+        if self.details {
+            content.push(locale.format(&messages::approval_causality(
+                request.identity.call_id,
+                request.identity.step,
+                request.identity.turn,
+            )));
+        }
+        content.push(locale.format(&messages::approval_action(request.action.tool_name())));
+        if request.action.additional_permissions() {
+            content.push(locale.format(&messages::approval_extra_permissions()));
+        }
+        if self.details {
+            if let Some(reason) = request.action.reason() {
+                content.push(locale.format(&messages::approval_reason(reason)));
+            }
+            content.push(
+                serde_json::to_string_pretty(request.action.arguments())
+                    .expect("JSON value serializes"),
+            );
+        } else {
+            if let Some(command) = request
+                .action
+                .arguments()
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+            {
+                content.push(command.to_owned());
+                let mut remainder = request.action.arguments().clone();
+                if let Some(object) = remainder.as_object_mut() {
+                    object.remove("command");
+                    object.remove("justification");
+                    if let Some(cwd) = object.remove("cwd") {
+                        content.push(
+                            serde_json::to_string(&serde_json::json!({"cwd":cwd}))
+                                .expect("JSON value serializes"),
+                        );
+                    }
+                    if let Some(permissions) = object.remove("additional_permissions") {
+                        content.push(
+                            serde_json::to_string(
+                                &serde_json::json!({"additional_permissions":permissions}),
+                            )
+                            .expect("JSON value serializes"),
+                        );
+                    }
+                    if let Some(reason) = request.action.reason() {
+                        content.push(locale.format(&messages::approval_reason(reason)));
+                    }
+                    if !object.is_empty() {
+                        content.push(
+                            serde_json::to_string(&remainder).expect("JSON value serializes"),
+                        );
+                    }
+                }
+            } else {
+                content.push(
+                    serde_json::to_string(request.action.arguments())
+                        .expect("JSON value serializes"),
+                );
+            }
+            if request
+                .action
+                .arguments()
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .is_none()
+                && let Some(reason) = request.action.reason()
+            {
+                content.push(locale.format(&messages::approval_reason(reason)));
+            }
+        }
+        if let Some(error) = &self.error {
+            content.push(locale.format(error));
+        }
+        let content = wrap_conversation(&display_text(&content.join("\n")), width);
+        let help = wrap_conversation(
+            &locale.format(&if self.details {
+                messages::approval_details_help()
+            } else {
+                messages::approval_help()
+            }),
+            width,
+        );
+        let toggle = wrap_conversation(&locale.format(&messages::approval_details_toggle()), width);
+        let choices = (0..4)
+            .map(|index| {
+                wrap_conversation(
+                    &format!(
+                        "{} {}",
+                        if index == self.selected { "›" } else { " " },
+                        locale.format(&choice_label(index))
+                    ),
+                    width,
+                )
+            })
+            .collect::<Vec<_>>();
+        let choice_height = choices.iter().map(Vec::len).sum::<usize>();
+        let body_height = if self.details {
+            content.len().min(22) + 1 + help.len()
+        } else {
+            content.len().min(9) + 1 + choice_height + 1 + toggle.len() + help.len()
+        };
+        modal::dim(frame);
+        let area = modal::area(
+            frame.area(),
+            66,
+            (body_height + 4).min(u16::MAX as usize) as u16,
+        );
+        let inner = modal::panel(
+            frame,
+            area,
+            &locale.format(&if self.details {
+                messages::approval_details_title()
+            } else {
+                messages::approval_title()
+            }),
+        );
+        if inner.width == 0 || inner.height == 0 {
+            return;
+        }
+        let reserved = if self.details { 1 } else { 2 };
+        let help_height =
+            help.len()
+                .min(usize::from(inner.height.saturating_sub(reserved))) as u16;
+        let toggle_height = if self.details {
+            0
+        } else {
+            toggle
+                .len()
+                .min(usize::from(inner.height.saturating_sub(help_height + 2))) as u16
+        };
+        let remaining = inner.height.saturating_sub(help_height + toggle_height);
+        let show_all = !self.details && usize::from(remaining) >= choice_height + 2;
+        let option_height = if self.details {
+            0
+        } else if show_all {
+            choice_height
+        } else {
+            choices[self.selected].len()
+        }
+        .min(usize::from(
+            remaining.saturating_sub(u16::from(remaining > 1)),
+        )) as u16;
+        let detail_height = remaining.saturating_sub(option_height);
+        let detail = Rect::new(inner.x, inner.y, inner.width, detail_height);
+        self.last_detail_height = usize::from(detail_height).max(1);
+        self.last_max_scroll = content.len().saturating_sub(usize::from(detail_height));
+        self.scroll = self.scroll.min(self.last_max_scroll);
+        paint_lines(
+            frame,
+            detail,
+            content
+                .into_iter()
+                .skip(self.scroll)
+                .take(usize::from(detail_height)),
+            Style::default().fg(theme::TEXT),
+        );
+        if !self.details {
+            let mut y = detail.bottom();
+            let range = if show_all {
+                0..4
+            } else {
+                self.selected..self.selected + 1
+            };
+            for index in range {
+                let height = choices[index].len().min(usize::from(
+                    (detail.bottom() + option_height).saturating_sub(y),
+                )) as u16;
+                if height == 0 {
+                    break;
+                }
+                let rect = Rect::new(inner.x, y, inner.width, height);
+                paint_lines(
+                    frame,
+                    rect,
+                    choices[index].iter().cloned(),
+                    selection_style(index == self.selected),
+                );
+                self.rows.push((rect, index));
+                y += height;
+            }
+            self.detail_toggle = Rect::new(
+                inner.x,
+                inner.bottom().saturating_sub(help_height + toggle_height),
+                inner.width,
+                toggle_height,
+            );
+            paint_lines(
+                frame,
+                self.detail_toggle,
+                toggle.into_iter(),
+                Style::default().fg(theme::MUTED),
+            );
+        }
+        paint_lines(
+            frame,
+            Rect::new(
+                inner.x,
+                inner.bottom().saturating_sub(help_height),
+                inner.width,
+                help_height,
+            ),
+            help.into_iter(),
+            Style::default().fg(theme::MUTED),
+        );
+    }
+
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>, locale: &LocaleSnapshot) {
         let Some(request) = self.request().cloned() else {
             return;
         };
+        self.rows.clear();
+        self.detail_toggle = Rect::default();
+        if request.mode == ApprovalMode::Ask || self.details {
+            self.draw_compact(frame, locale, &request);
+            return;
+        }
         modal::dim(frame);
         let area = modal::area(frame.area(), 94, 28);
         let inner = modal::panel(frame, area, &locale.format(&messages::approval_title()));
@@ -330,6 +595,51 @@ impl PermissionApprovalPanel {
     }
 }
 
+fn compact_body_width(screen: Rect) -> u16 {
+    let width = modal::area(screen, 66, 1).width;
+    width.saturating_sub(if width > 30 { 6 } else { 2 })
+}
+
+fn display_text(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            if ch == '\n' || ch == '\t' || !ch.is_control() {
+                ch
+            } else {
+                '�'
+            }
+        })
+        .collect()
+}
+
+fn selection_style(selected: bool) -> Style {
+    if selected {
+        Style::default()
+            .fg(theme::ACCENT)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme::TEXT)
+    }
+}
+
+fn paint_lines(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    lines: impl Iterator<Item = String>,
+    style: Style,
+) {
+    frame.render_widget(
+        Paragraph::new(
+            lines
+                .take(usize::from(area.height))
+                .map(Line::from)
+                .collect::<Vec<_>>(),
+        )
+        .style(style),
+        area,
+    );
+}
+
 fn selection_decision(index: usize) -> Decision {
     match index {
         0 => Decision::Approved,
@@ -435,11 +745,17 @@ impl PermissionModePanel {
             KeyCode::Up => {
                 self.selected = self.selected.saturating_sub(1);
                 self.error = None;
+                self.scroll = 0;
             }
             KeyCode::Down => {
                 self.selected = (self.selected + 1).min(2);
                 self.error = None;
+                self.scroll = 0;
             }
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(3).min(self.max_scroll),
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(3),
+            KeyCode::Home => self.scroll = 0,
+            KeyCode::End => self.scroll = self.max_scroll,
             KeyCode::Enter => match self.selected {
                 0 => return PermissionModeAction::Select(ApprovalMode::Ask),
                 1 if self.auto_available => {
@@ -457,8 +773,78 @@ impl PermissionModePanel {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame<'_>, locale: &LocaleSnapshot) {
+        let width = compact_body_width(frame.area());
+        let help = wrap_conversation(
+            &locale.format(&if self.confirming_full {
+                messages::permission_mode_confirm_help()
+            } else {
+                messages::permission_mode_help()
+            }),
+            width,
+        );
+        let modes = [
+            ApprovalMode::Ask,
+            ApprovalMode::Auto,
+            ApprovalMode::FullAccess,
+        ];
+        let choices = modes
+            .iter()
+            .enumerate()
+            .map(|(index, mode)| {
+                let marker = if *mode == self.current {
+                    format!(
+                        "  {}",
+                        locale.format(&messages::permission_mode_current_marker())
+                    )
+                } else {
+                    String::new()
+                };
+                wrap_conversation(
+                    &format!(
+                        "{} {}{}",
+                        if index == self.selected { "›" } else { " " },
+                        locale.format(&mode_label(*mode)),
+                        marker
+                    ),
+                    width,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut content = if self.confirming_full {
+            wrap_conversation(
+                &locale.format(&messages::permission_mode_full_warning()),
+                width,
+            )
+        } else {
+            let description = match self.selected {
+                0 => messages::permission_mode_ask_description(),
+                1 => messages::permission_mode_auto_description(),
+                _ => messages::permission_mode_full_description(),
+            };
+            let mut lines = Vec::new();
+            if let Some(error) = &self.error {
+                lines.extend(wrap_conversation(&locale.format(error), width));
+            }
+            lines.extend(wrap_conversation(&locale.format(&description), width));
+            lines.extend(wrap_conversation(
+                &locale.format(&messages::permission_mode_runtime_hint()),
+                width,
+            ));
+            lines
+        };
+        let choice_height = if self.confirming_full {
+            0
+        } else {
+            choices.iter().map(Vec::len).sum::<usize>()
+        };
+        let desired =
+            content.len() + choice_height + help.len() + if self.confirming_full { 1 } else { 2 };
         modal::dim(frame);
-        let area = modal::area(frame.area(), 78, if self.confirming_full { 18 } else { 15 });
+        let area = modal::area(
+            frame.area(),
+            66,
+            (desired + 4).min(u16::MAX as usize) as u16,
+        );
         let body = modal::panel(
             frame,
             area,
@@ -471,118 +857,66 @@ impl PermissionModePanel {
         if body.width == 0 || body.height == 0 {
             return;
         }
-        let help = locale.format(&if self.confirming_full {
-            messages::permission_mode_confirm_help()
-        } else {
-            messages::permission_mode_help()
-        });
-        let help = wrap_conversation(&help, body.width);
+        let reserved = if self.confirming_full { 1 } else { 2 };
         let help_height =
             help.len()
-                .min(usize::from(body.height.saturating_sub(1).max(1))) as u16;
-        let content = Rect::new(
-            body.x,
-            body.y,
-            body.width,
-            body.height.saturating_sub(help_height),
-        );
-        if self.confirming_full {
-            let warning = wrap_conversation(
-                &locale.format(&messages::permission_mode_full_warning()),
-                body.width,
-            );
-            self.max_scroll = warning.len().saturating_sub(usize::from(content.height));
-            self.scroll = self.scroll.min(self.max_scroll);
-            frame.render_widget(
-                Paragraph::new(
-                    warning
-                        .into_iter()
-                        .skip(self.scroll)
-                        .take(usize::from(content.height))
-                        .map(Line::from)
-                        .collect::<Vec<_>>(),
-                )
-                .style(Style::default().fg(theme::WARNING)),
-                content,
-            );
-        } else {
-            let current = locale.format(&if self.new_session {
-                messages::permission_mode_initial(mode_label(self.current))
-            } else {
-                messages::permission_mode_active(mode_label(self.current))
-            });
-            let current_lines = wrap_conversation(&current, content.width);
-            let current_height = current_lines
-                .len()
-                .min(usize::from(content.height.saturating_sub(1)))
-                as u16;
-            frame.render_widget(
-                Paragraph::new(
-                    current_lines
-                        .into_iter()
-                        .map(Line::from)
-                        .collect::<Vec<_>>(),
-                )
-                .style(Style::default().fg(theme::MUTED)),
-                Rect::new(content.x, content.y, content.width, current_height),
-            );
-            let modes = [
-                ApprovalMode::Ask,
-                ApprovalMode::Auto,
-                ApprovalMode::FullAccess,
-            ];
-            let visible = if content.height.saturating_sub(current_height) >= 3 {
+                .min(usize::from(body.height.saturating_sub(reserved))) as u16;
+        let mut available = body.height.saturating_sub(help_height);
+        let mut y = body.y;
+        if !self.confirming_full {
+            let show_all = usize::from(available) >= choice_height + 2;
+            let range = if show_all {
                 0..3
             } else {
                 self.selected..self.selected + 1
             };
-            let mut row = content.y + current_height;
-            for index in visible {
-                if row >= content.bottom() {
+            for index in range {
+                let height = choices[index]
+                    .len()
+                    .min(usize::from(available.saturating_sub(1)))
+                    as u16;
+                if height == 0 {
                     break;
                 }
-                let selected = index == self.selected;
-                let style = if selected {
-                    Style::default()
-                        .fg(theme::ACCENT)
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(theme::TEXT)
-                };
-                frame.render_widget(
-                    Paragraph::new(format!(
-                        "{} {}",
-                        if selected { "›" } else { " " },
-                        locale.format(&mode_label(modes[index]))
-                    ))
-                    .style(style),
-                    Rect::new(content.x, row, content.width, 1),
+                paint_lines(
+                    frame,
+                    Rect::new(body.x, y, body.width, height),
+                    choices[index].iter().cloned(),
+                    selection_style(index == self.selected),
                 );
-                row += 1;
+                y += height;
+                available -= height;
             }
-            if let Some(error) = &self.error {
-                let error = wrap_conversation(&locale.format(error), content.width);
-                frame.render_widget(
-                    Paragraph::new(error.into_iter().map(Line::from).collect::<Vec<_>>())
-                        .style(Style::default().fg(theme::ERROR)),
-                    Rect::new(
-                        content.x,
-                        row,
-                        content.width,
-                        content.bottom().saturating_sub(row),
-                    ),
-                );
+            if available > 1 {
+                y += 1;
+                available -= 1;
             }
         }
-        frame.render_widget(
-            Paragraph::new(help.into_iter().map(Line::from).collect::<Vec<_>>())
-                .style(Style::default().fg(theme::MUTED)),
+        self.max_scroll = content.len().saturating_sub(usize::from(available));
+        self.scroll = self.scroll.min(self.max_scroll);
+        let style = if self.confirming_full {
+            Style::default().fg(theme::WARNING)
+        } else if self.error.is_some() {
+            Style::default().fg(theme::ERROR)
+        } else {
+            Style::default().fg(theme::MUTED)
+        };
+        paint_lines(
+            frame,
+            Rect::new(body.x, y, body.width, available),
+            content.drain(..).skip(self.scroll),
+            style,
+        );
+        paint_lines(
+            frame,
             Rect::new(
                 body.x,
                 body.bottom().saturating_sub(help_height),
                 body.width,
                 help_height,
             ),
+            help.into_iter(),
+            Style::default().fg(theme::MUTED),
         );
     }
 }
@@ -590,6 +924,62 @@ impl PermissionModePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn panel_bounds(terminal: &Terminal<TestBackend>) -> Rect {
+        let buffer = terminal.backend().buffer();
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                if buffer[(x, y)].bg == theme::PANEL {
+                    xs.push(x);
+                    ys.push(y);
+                }
+            }
+        }
+        Rect::new(
+            *xs.iter().min().unwrap(),
+            *ys.iter().min().unwrap(),
+            xs.iter().max().unwrap() - xs.iter().min().unwrap() + 1,
+            ys.iter().max().unwrap() - ys.iter().min().unwrap() + 1,
+        )
+    }
+
+    #[test]
+    fn compact_permission_selection_follows_content_instead_of_fixed_canvas() {
+        let mut panel = PermissionModePanel::for_new_session(ApprovalMode::FullAccess, true);
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let area = panel_bounds(&terminal);
+        assert!(area.width <= 66, "{area:?}");
+        assert!(area.height <= 12, "{area:?}");
+        assert!(screen(&terminal).contains("（当前）"));
+        assert!(!screen(&terminal).contains("初始权限："));
+    }
+
+    #[tokio::test]
+    async fn compact_approval_details_return_does_not_submit_a_decision() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let pending = request(&broker, "detail-origin").await;
+        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        panel.sync();
+        panel.handle_key(key(KeyCode::Char('d')));
+        panel.handle_key(key(KeyCode::Enter));
+        assert_eq!(
+            broker.pending().len(),
+            1,
+            "returning from details must not deny or approve"
+        );
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let area = panel_bounds(&terminal);
+        assert!(area.width <= 66, "{area:?}");
+        assert!(area.height < 28, "{area:?}");
+        panel.handle_key(key(KeyCode::Esc));
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Abort));
+    }
 
     struct BlankFixture {
         root: std::path::PathBuf,
@@ -885,6 +1275,19 @@ mod tests {
         broker: &ApprovalBroker,
         thread: &str,
     ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
+        request_with_arguments(
+            broker,
+            thread,
+            serde_json::json!({"command":"echo review-target"}),
+        )
+        .await
+    }
+
+    async fn request_with_arguments(
+        broker: &ApprovalBroker,
+        thread: &str,
+        arguments: serde_json::Value,
+    ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
         let session = broker.session(thread, format!("session-{thread}"));
         let identity = Identity {
             thread_id: thread.into(),
@@ -897,12 +1300,7 @@ mod tests {
             session
                 .authorize(
                     identity,
-                    Action::new(
-                        "run_command",
-                        serde_json::json!({"command":"echo review-target"}),
-                        Some("Test request".into()),
-                        true,
-                    ),
+                    Action::new("run_command", arguments, Some("Test request".into()), true),
                     true,
                     &TurnCancellation::new(),
                 )
@@ -926,6 +1324,179 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    #[tokio::test]
+    #[ignore = "Exports production TestBackend buffers for the permission UI design review"]
+    async fn export_permission_ui_buffers() {
+        use ratatui::style::Color;
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs/assets/permission-design/implemented");
+        std::fs::create_dir_all(&directory).unwrap();
+        let color = |color: Color| match color {
+            Color::Rgb(r, g, b) => Some([r, g, b]),
+            Color::Reset => None,
+            _ => panic!("unexpected fixture color {color:?}"),
+        };
+        let save = |name: &str, terminal: &Terminal<TestBackend>| {
+            let buffer = terminal.backend().buffer();
+            let area = panel_bounds(terminal);
+            let mut cells = Vec::new();
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    let cell = &buffer[(x, y)];
+                    cells.push(serde_json::json!({"text":cell.symbol(), "fg":color(cell.fg), "bg":color(cell.bg), "bold":cell.modifier.contains(Modifier::BOLD)}));
+                }
+            }
+            std::fs::write(directory.join(format!("{name}.json")), serde_json::to_vec(&serde_json::json!({"source":"Ratatui TestBackend production permission panel", "locale":"zh-Hans", "screen_width":buffer.area.width,"screen_height":buffer.area.height,"x":area.x,"y":area.y,"width":area.width,"height":area.height,"cells":cells})).unwrap()).unwrap();
+        };
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let pending = request_with_arguments(&broker, "fixture-thread", serde_json::json!({"command":"Remove-Item .\\build-cache -Recurse -Force","cwd":".","justification":"fixture request"})).await;
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        for (width, height, suffix) in [(100, 32, "wide"), (40, 24, "narrow")] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            let mut modes = PermissionModePanel::for_new_session(ApprovalMode::FullAccess, true);
+            terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+            save(&format!("new-permissions-{suffix}"), &terminal);
+            modes.handle_key(key(KeyCode::Enter));
+            terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+            save(&format!("full-confirmation-{suffix}"), &terminal);
+            let mut approval = PermissionApprovalPanel::new(broker.clone());
+            approval.sync();
+            terminal
+                .draw(|frame| approval.draw(frame, &locale))
+                .unwrap();
+            save(&format!("manual-approval-{suffix}"), &terminal);
+            approval.handle_key(key(KeyCode::Char('d')));
+            terminal
+                .draw(|frame| approval.draw(frame, &locale))
+                .unwrap();
+            save(&format!("approval-details-{suffix}"), &terminal);
+        }
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn compact_approval_preserves_complete_arguments_and_request_navigation() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let args = serde_json::json!({
+            "command":"echo constrained-review", "cwd":"workspace/subdir",
+            "additional_permissions":{"file_system":{"write":["D:\\Exports\\approved"]}},
+            "note":format!("{}tail-proof", "long-argument ".repeat(100))
+        });
+        let first = request_with_arguments(&broker, "first-origin", args).await;
+        let second = request(&broker, "second-origin").await;
+        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        let locale = LocaleSnapshot::new("zh-Hans").unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+        panel.sync();
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        let text = screen(&terminal);
+        assert!(text.contains("echo constrained-review"));
+        assert!(text.contains("workspace/subdir"));
+        assert!(
+            text.split_whitespace()
+                .collect::<String>()
+                .contains("D:\\\\Exports\\\\approved"),
+            "{text}"
+        );
+        let click = panel.detail_toggle;
+        assert!(click.height > 0);
+        panel.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: click.x,
+            row: click.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(panel.details);
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(screen(&terminal).contains("first-origin"));
+        assert!(screen(&terminal).contains("轮次：1"));
+        panel.handle_key(key(KeyCode::End));
+        terminal.draw(|frame| panel.draw(frame, &locale)).unwrap();
+        assert!(screen(&terminal).contains("tail-proof"));
+        assert!(panel.rows.is_empty());
+        panel.handle_key(key(KeyCode::Tab));
+        assert!(!panel.details);
+        assert_eq!(panel.selected, 2);
+        assert_eq!(panel.scroll, 0);
+        assert_eq!(panel.request().unwrap().identity.thread_id, "second-origin");
+        panel.handle_key(key(KeyCode::Char('d')));
+        panel.handle_key(key(KeyCode::Esc));
+        assert_eq!(second.await.unwrap(), Err(ApprovalError::Abort));
+        assert_eq!(broker.pending().len(), 1);
+        panel.handle_key(key(KeyCode::Esc));
+        assert_eq!(first.await.unwrap(), Err(ApprovalError::Abort));
+    }
+
+    #[tokio::test]
+    async fn compact_panels_preserve_selection_and_scroll_in_small_localized_screens() {
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        let pending = request(&broker, "small-origin").await;
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            for (width, height) in [(12, 6), (12, 9), (22, 9), (40, 24), (100, 32)] {
+                let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+                let mut modes = PermissionModePanel::new(ApprovalMode::Ask, false);
+                terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+                assert!(
+                    screen(&terminal).contains('›'),
+                    "{language} {width}x{height}: {}",
+                    screen(&terminal)
+                );
+                modes.handle_key(key(KeyCode::Down));
+                modes.handle_key(key(KeyCode::Enter));
+                terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+                assert!(modes.error.is_some());
+                assert_eq!(modes.current, ApprovalMode::Ask);
+                modes.handle_key(key(KeyCode::Down));
+                modes.handle_key(key(KeyCode::Enter));
+                terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+                let max_scroll = modes.max_scroll;
+                modes.handle_key(key(KeyCode::End));
+                terminal.draw(|frame| modes.draw(frame, &locale)).unwrap();
+                assert_eq!(modes.scroll, max_scroll);
+                if width <= 22 {
+                    assert!(max_scroll > 0);
+                }
+                let mut approval = PermissionApprovalPanel::new(broker.clone());
+                approval.sync();
+                terminal
+                    .draw(|frame| approval.draw(frame, &locale))
+                    .unwrap();
+                assert_eq!(approval.selected, 2);
+                assert!(
+                    screen(&terminal).contains('›'),
+                    "{language} {width}x{height}: {}",
+                    screen(&terminal)
+                );
+                if language == "zh-Hans" {
+                    assert!(
+                        screen(&terminal).contains("拒绝"),
+                        "{width}x{height}: {}",
+                        screen(&terminal)
+                    );
+                }
+                approval.handle_key(key(KeyCode::Char('d')));
+                terminal
+                    .draw(|frame| approval.draw(frame, &locale))
+                    .unwrap();
+                approval.handle_key(key(KeyCode::End));
+                terminal
+                    .draw(|frame| approval.draw(frame, &locale))
+                    .unwrap();
+                assert_eq!(approval.scroll, approval.last_max_scroll);
+                approval.handle_key(key(KeyCode::Enter));
+                assert_eq!(broker.pending().len(), 1);
+            }
+        }
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
     }
 
     #[tokio::test]
