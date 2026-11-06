@@ -267,14 +267,15 @@ impl ToolRegistry {
             let resources = resources(name, &request, &base)?;
             Ok((
                 Action::new(name, request.original, request.reason, resources.additional)
-                    .with_context(action_context(context.history)),
-                resources.needs_approval,
+                    .with_context(action_context(context.history))
+                    .with_policy_version(version),
+                crate::approvals::AdmissionDecision::from(resources.needs_approval),
             ))
         })();
         Some(Box::pin(async move {
-            let (action, needs_approval) = prepared?;
+            let (action, admission) = prepared?;
             let authorization = session
-                .authorize(identity, action, needs_approval, &cancellation)
+                .authorize(identity, action, admission, &cancellation)
                 .await?;
             if authorization.version() != version {
                 return Err(ApprovalError::Stale);

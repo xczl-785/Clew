@@ -22,6 +22,189 @@ fn action(command: &str) -> Action {
 }
 
 #[tokio::test]
+async fn admission_forbidden_precedes_all_modes_without_pending_or_token() {
+    for mode in [
+        ApprovalMode::Ask,
+        ApprovalMode::Auto,
+        ApprovalMode::FullAccess,
+    ] {
+        let broker = ApprovalBroker::new(mode, 1);
+        let session = broker.session("thread", "session");
+        let cancellation = TurnCancellation::new();
+        let result = session
+            .authorize(
+                identity(1),
+                action("blocked"),
+                AdmissionDecision::Forbidden {
+                    reason: "command policy forbids this action".into(),
+                },
+                &cancellation,
+            )
+            .now_or_never();
+        assert!(
+            matches!(result, Some(Err(ApprovalError::Forbidden))),
+            "{mode:?}"
+        );
+        assert!(broker.pending().is_empty(), "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn admission_forbidden_cannot_be_overridden_by_existing_session_grant() {
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 1);
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    let mut waiting = Box::pin(session.authorize(
+        identity(1),
+        action("same command"),
+        AdmissionDecision::NeedsApproval,
+        &cancellation,
+    ));
+    assert!(waiting.as_mut().now_or_never().is_none());
+    broker
+        .respond(broker.pending()[0].request_id, Decision::ApprovedForSession)
+        .unwrap();
+    waiting.await.unwrap().commit_start().unwrap();
+
+    let mut cached = session
+        .authorize(
+            identity(2),
+            action("same command"),
+            AdmissionDecision::NeedsApproval,
+            &cancellation,
+        )
+        .now_or_never()
+        .expect("the original action must actually have a session grant")
+        .unwrap();
+    assert_eq!(cached.receipt().source, ApprovalSource::SessionCache);
+    cached.commit_start().unwrap();
+
+    let result = session
+        .authorize(
+            identity(3),
+            action("same command"),
+            AdmissionDecision::Forbidden {
+                reason: "policy denial overrides prior approval".into(),
+            },
+            &cancellation,
+        )
+        .now_or_never();
+    assert!(matches!(result, Some(Err(ApprovalError::Forbidden))));
+    assert!(broker.pending().is_empty());
+    let receipt = session.receipt_for(&identity(3)).unwrap();
+    assert_eq!(receipt.source, ApprovalSource::PolicyDeny);
+    assert!(!receipt.start_admitted);
+}
+
+#[tokio::test]
+async fn admission_allow_in_auto_does_not_call_reviewer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct CountingReviewer(Arc<AtomicUsize>);
+    impl ApprovalReviewer for CountingReviewer {
+        fn review<'a>(
+            &'a self,
+            _: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> BoxFuture<'a, Decision> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Decision::Denied })
+        }
+    }
+
+    let broker = ApprovalBroker::new(ApprovalMode::Auto, 1);
+    let calls = Arc::new(AtomicUsize::new(0));
+    broker.set_reviewer(Some(Arc::new(CountingReviewer(calls.clone()))));
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    let original = action("ordinary unknown executable");
+    let mut token = session
+        .authorize(
+            identity(1),
+            original.clone(),
+            AdmissionDecision::Allow,
+            &cancellation,
+        )
+        .now_or_never()
+        .expect("policy allow must not wait for review")
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(broker.pending().is_empty());
+    assert_eq!(token.action(), &original);
+    assert_eq!(token.receipt().source, ApprovalSource::PolicyAllow);
+    assert!(!token.receipt().start_admitted);
+    token.commit_start().unwrap();
+    assert!(token.receipt().start_admitted);
+}
+
+#[tokio::test]
+async fn admission_forbidden_receipt_is_policy_owned_bounded_and_not_started() {
+    let broker = ApprovalBroker::new(ApprovalMode::Auto, 1);
+    let session = broker.session("thread", "session");
+    let cancellation = TurnCancellation::new();
+    let reason = "政策拒绝".repeat(1024);
+    let result = session
+        .authorize(
+            identity(7),
+            action("ACTION_BODY_MUST_NOT_BE_COPIED"),
+            AdmissionDecision::Forbidden {
+                reason: reason.clone(),
+            },
+            &cancellation,
+        )
+        .now_or_never();
+    assert!(matches!(result, Some(Err(ApprovalError::Forbidden))));
+    let receipt = session.receipt_for(&identity(7)).unwrap();
+    assert_eq!(receipt.mode, ApprovalMode::Auto);
+    assert_eq!(receipt.version, broker.mode_snapshot().1);
+    assert_eq!(receipt.source, ApprovalSource::PolicyDeny);
+    assert_eq!(receipt.failure, Some(ApprovalError::Forbidden));
+    assert_eq!(receipt.decision, None);
+    assert!(!receipt.start_admitted);
+    let explanation = receipt.rationale.as_ref().unwrap();
+    assert!(!explanation.is_empty());
+    assert!(explanation.len() <= receipt::MAX_RATIONALE_BYTES);
+    assert!(reason.starts_with(explanation));
+    assert!(receipt.is_valid());
+    let persisted = serde_json::to_value(&receipt).unwrap();
+    assert!(
+        !persisted
+            .to_string()
+            .contains("ACTION_BODY_MUST_NOT_BE_COPIED")
+    );
+    assert!(persisted.get("action").is_none());
+    assert!(persisted.get("token").is_none());
+    assert_eq!(
+        serde_json::from_value::<Receipt>(persisted).unwrap(),
+        receipt
+    );
+}
+
+#[tokio::test]
+async fn admission_prepared_under_old_policy_is_stale_before_any_decision() {
+    for admission in [
+        AdmissionDecision::Allow,
+        AdmissionDecision::NeedsApproval,
+        AdmissionDecision::Forbidden {
+            reason: "dangerous under the previous Full Access policy".into(),
+        },
+    ] {
+        let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 1);
+        let session = broker.session("thread", "session");
+        let cancellation = TurnCancellation::new();
+        let (_, version) = broker.mode_snapshot();
+        let original = action("same original command").with_policy_version(version);
+        broker.set_mode(ApprovalMode::Ask).unwrap();
+
+        let result = session
+            .authorize(identity(1), original, admission, &cancellation)
+            .now_or_never();
+        assert!(matches!(result, Some(Err(ApprovalError::Stale))));
+        assert!(broker.pending().is_empty());
+        assert!(session.receipt_for(&identity(1)).is_none());
+    }
+}
+
+#[tokio::test]
 async fn manual_approval_is_pending_then_consumable_exactly_once() {
     let broker = ApprovalBroker::new(ApprovalMode::Ask, 2);
     let session = broker.session("thread", "session");

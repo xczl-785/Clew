@@ -12,6 +12,7 @@ pub enum ApprovalSource {
     #[default]
     Unknown,
     PolicyAllow,
+    PolicyDeny,
     FullAccess,
     User,
     Automatic,
@@ -67,6 +68,10 @@ impl Receipt {
     ) -> Self {
         self.risk = risk;
         self.authorization = authorization;
+        self.with_rationale(rationale)
+    }
+
+    pub fn with_rationale(mut self, rationale: impl Into<String>) -> Self {
         let mut rationale = rationale.into();
         if rationale.len() > MAX_RATIONALE_BYTES {
             let mut end = MAX_RATIONALE_BYTES;

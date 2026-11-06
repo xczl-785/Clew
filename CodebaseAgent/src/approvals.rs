@@ -42,6 +42,7 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalError {
+    Forbidden,
     Denied,
     Abort,
     TimedOut,
@@ -54,6 +55,24 @@ pub enum ApprovalError {
     WrongReviewer,
     IdentityMismatch,
     SessionClosed,
+}
+
+/// Host policy admission, separate from the eventual human or model decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionDecision {
+    Allow,
+    NeedsApproval,
+    Forbidden { reason: String },
+}
+
+impl From<bool> for AdmissionDecision {
+    fn from(needs_approval: bool) -> Self {
+        if needs_approval {
+            Self::NeedsApproval
+        } else {
+            Self::Allow
+        }
+    }
 }
 
 impl ApprovalError {
@@ -84,6 +103,7 @@ pub struct Action {
     reason: Option<String>,
     additional_permissions: bool,
     context: String,
+    prepared_policy_version: Option<u64>,
 }
 
 impl Action {
@@ -99,6 +119,7 @@ impl Action {
             reason,
             additional_permissions,
             context: String::new(),
+            prepared_policy_version: None,
         }
     }
 
@@ -117,6 +138,11 @@ impl Action {
 
     pub fn with_context(mut self, context: impl Into<String>) -> Self {
         self.context = context.into();
+        self
+    }
+
+    pub fn with_policy_version(mut self, version: u64) -> Self {
+        self.prepared_policy_version = Some(version);
         self
     }
 
@@ -474,9 +500,11 @@ impl ApprovalSession {
         &self,
         identity: Identity,
         action: Action,
-        needs_approval: bool,
+        admission: impl Into<AdmissionDecision>,
         cancellation: &TurnCancellation,
     ) -> Result<Authorization, ApprovalError> {
+        let admission = admission.into();
+        let needs_approval = !matches!(admission, AdmissionDecision::Allow);
         if identity.thread_id != self.inner.thread_id
             || identity.session_id != self.inner.session_id
         {
@@ -507,6 +535,20 @@ impl ApprovalSession {
                 .ok_or(ApprovalError::SessionClosed)?;
             let mode = state.mode;
             let version = state.version;
+            if action
+                .prepared_policy_version
+                .is_some_and(|prepared| prepared != version)
+            {
+                return Err(ApprovalError::Stale);
+            }
+            if let AdmissionDecision::Forbidden { reason } = &admission {
+                let mut receipt = Receipt::from_error(mode, version, ApprovalError::Forbidden)
+                    .with_rationale(reason.as_str());
+                receipt.source = ApprovalSource::PolicyDeny;
+                drop(state);
+                self.record_failure(&identity, receipt);
+                return Err(ApprovalError::Forbidden);
+            }
             let immediate = if mode == ApprovalMode::FullAccess || !needs_approval {
                 Some(Decision::Approved)
             } else if session.cache.contains(&cache_key) {
