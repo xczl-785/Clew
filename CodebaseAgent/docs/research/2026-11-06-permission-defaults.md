@@ -2,6 +2,8 @@
 
 本次为用户质疑CBA“切当前同时保存默认”后的只读调查。参考本地Codex干净版本`013972416711fafcc05fee618d42d22d1a4e3c7c`，未构建／调用真实模型；跨仓路径依赖两仓同处`D:\Program`布局，仅作证据。当前修复／待决状态归[STATUS](../STATUS.md)，本页不授权修改默认值语义。
 
+本文保留`0e1e7bd`阶段的调查与实施边界；后续`39f0ffc`已按用户决定分离CBA会话模式与全局初值，当前行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。Codex的主动／恢复来源、已加载切换与冷恢复优先级现已补充[定向核对](2026-11-06-permission-runtime-precedence.md)，不能把下文的初步分层当成统一覆盖公式。
+
 ## 三类状态不能合并
 
 | 范围 | Codex固定版本事实 | 证据 |
@@ -21,7 +23,7 @@ legacy／pre-thread预设动作会触发`UpdateApprovalsReviewer`，处理器可
 
 ## CBA实际差异与本轮边界
 
-CBA当前`handle_permission_key`先更新broker，再由`service_permission_save`调用配置owner保存`permissions.mode`。这属于本地实现语义，不能称为Codex正常picker的对应行为；CBA也没有实现Codex的Thread独立权限设置恢复。之前将其简化成“当前／默认两级”的说明不够准确。
+在`0e1e7bd`阶段，CBA的`handle_permission_key`先更新broker，再由`service_permission_save`调用配置owner保存`permissions.mode`。这是当时的本地实现语义，不能称为Codex正常picker的对应行为；当时CBA也没有实现Thread独立权限设置恢复。之前将其简化成“当前／默认两级”的说明不够准确。
 
 本轮用户要求先修空白对话入口并推送替换，已有会话的自动默认保存暂不改变。空白页不创建假broker：使用宿主配置和可用模型形成初始选择；首条消息创建真实Session时应用该选择。默认保存失败仍保留初始选择，并明确提示；不声称一个尚不存在的Session已经切换。
 
