@@ -158,6 +158,7 @@ struct Shared {
 
 struct State {
     mode: ApprovalMode,
+    mode_store: Option<crate::ThreadPermissionStore>,
     version: u64,
     pending_limit: usize,
     next_request: u64,
@@ -230,6 +231,7 @@ impl ApprovalBroker {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
                     mode,
+                    mode_store: None,
                     version: 0,
                     pending_limit,
                     next_request: 0,
@@ -248,8 +250,31 @@ impl ApprovalBroker {
         (state.mode, state.version)
     }
 
-    pub fn set_mode(&self, mode: ApprovalMode) {
-        self.update_policy(Some(mode), None);
+    pub fn bind_mode_store(&self, store: crate::ThreadPermissionStore) {
+        let mut state = self.shared.state.lock().unwrap();
+        assert_eq!(state.mode, store.mode());
+        state.mode_store = Some(store);
+    }
+
+    pub fn mode_store_thread_id(&self) -> Option<String> {
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .mode_store
+            .as_ref()
+            .map(|store| store.thread_id().to_owned())
+    }
+
+    pub fn set_mode(&self, mode: ApprovalMode) -> Result<(), String> {
+        let mut state = self.shared.state.lock().unwrap();
+        if let Some(store) = &state.mode_store {
+            store.set_mode(mode).map_err(|error| format!("{error:?}"))?;
+        }
+        Self::update_state_policy(&mut state, Some(mode), None);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
     }
 
     pub fn invalidate(&self) {
@@ -270,6 +295,16 @@ impl ApprovalBroker {
         reviewer: Option<Option<Arc<dyn ApprovalReviewer>>>,
     ) {
         let mut state = self.shared.state.lock().unwrap();
+        Self::update_state_policy(&mut state, mode, reviewer);
+        drop(state);
+        self.shared.changed.notify_waiters();
+    }
+
+    fn update_state_policy(
+        state: &mut State,
+        mode: Option<ApprovalMode>,
+        reviewer: Option<Option<Arc<dyn ApprovalReviewer>>>,
+    ) {
         if let Some(mode) = mode {
             state.mode = mode;
         }
@@ -283,8 +318,6 @@ impl ApprovalBroker {
         for pending in std::mem::take(&mut state.pending).into_values() {
             let _ = pending.response.send(Err(ApprovalError::Stale));
         }
-        drop(state);
-        self.shared.changed.notify_waiters();
     }
 
     pub fn session(

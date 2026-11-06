@@ -2,6 +2,10 @@
 mod approval_tests;
 #[cfg(test)]
 pub(crate) mod fault_injection;
+mod permissions;
+pub use permissions::ThreadPermissionStore;
+#[cfg(test)]
+mod permission_tests;
 mod projection;
 #[cfg(test)]
 mod skills_tests;

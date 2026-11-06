@@ -427,9 +427,12 @@ async fn run_resumed_tui(
         arguments.debug_compact,
     )
     .with_skill_environment(environment);
-    let (permissions, approval_mode) = factory
+    let (permissions, _) = factory
         .session_policy(store.path())
         .map_err(|error| locale.text(&error.message()))?;
+    let mode_store = codebase_agent::ThreadPermissionStore::open(&store)
+        .map_err(|error| format!("thread permission settings unavailable: {error:?}"))?;
+    let approval_mode = mode_store.mode();
     let mut preferences = tui::TuiPreferences::default();
     preferences.set_file_search(
         factory.file_search_source(permissions.clone()).ok(),
@@ -458,8 +461,14 @@ async fn run_resumed_tui(
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
-    let tools =
-        factory.install_approvals(tools, &identity, approval_mode, &model_config, &permissions);
+    let tools = factory.install_approvals(
+        tools,
+        &identity,
+        approval_mode,
+        &model_config,
+        &permissions,
+        mode_store,
+    );
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
         .with_usage_model_identity(codebase_agent::usage::UsageModelIdentity {
             service: selected_model.service_id.clone(),
@@ -590,11 +599,20 @@ async fn run_managed_tui(
                     .retain_permissions(prepared.permissions.as_ref())
                     .await;
                 if let Some(broker) = collaboration.approval_broker(&prepared.thread_id) {
-                    prepared = factory.reuse_approval_broker(
-                        prepared,
-                        broker,
-                        &runtime.snapshot().expect("prepared model").config,
-                    );
+                    prepared = factory
+                        .reuse_approval_broker(
+                            prepared,
+                            broker,
+                            &runtime.snapshot().expect("prepared model").config,
+                        )
+                        .map_err(|error| {
+                            language
+                                .lock()
+                                .unwrap()
+                                .selection
+                                .locale
+                                .text(&error.message())
+                        })?;
                 }
                 let child_factory = factory
                     .clone()

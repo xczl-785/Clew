@@ -57,3 +57,13 @@ P4复核发现缓存满时授权从ApprovedForSession降为Approved，但Worker�
 - `mxc/0.1.0/mxc-helper.exe`：`A6D5441CF986F9E1EA30A9E272474489C757A65C57EC71AE77E6F4B33912CC39`。
 
 Mac新增无沙箱启动仅静态核对／rustfmt解析，本机没有Mac target或原生执行环境；不把Windows测试或Mac crate在Windows的零测试当作Mac证据。真实模型审查的接入质量／成本、用户实际TUI体验与机制理解仍待集中复核；reviewer用量保留在其进程内有界report，不纳入主`/usage`或跨重启持久累计。之前已收口主题及独立待验收项不被本轮代为关闭。
+
+## Thread权限归属修正
+
+用户明确将产品行为收敛为两层：全局配置仅决定新对话初值，当前对话的模式独立保存，恢复、重新打开与模型切换保持该模式。命令只修改当前对话；空白选择只供待开始的这一个对话，不写全局。旧对话不迁移，同进程的新对话运行默认及全局设置入口分别进入[Deferred](../DEFERRED.md#同进程的新对话权限运行默认值)。
+
+实现沿既有broker控制面：`ThreadPermissionStore`持有独立`.permissions.json`，避免活动Turn期间与Agent争写JSONL；策略锁内先原子保存，成功后更新mode／version并失效旧请求和cache，失败维持原档。创建与重开显式分源，文件resume同步接线，子方保留共享父策略、根持久owner不被重绑。删除Thread同步清理元数据。
+
+先红测试分别复现空白选择写全局、保存后重开仍读全局，以及setter未持久化；修正后库450项、应用654项通过，19项既有条件忽略。两处历史投影测试的三份新建Thread夹具显式初始化权限元数据，生产路径没有旧对话默认回退。`cargo fmt --all -- --check`、差异及文档链接检查通过；未调用真实模型，仍待用户TUI体验。
+
+本轮使用`scripts/dev-install.ps1 -NoPathUpdate`完成debug构建与本地替换。主程序构建／安装SHA-256一致：`E6D3DDACFD99E49412ECECAB81AFA2285A5286766F78F5791253051AE449DBDE`。用户已退出旧进程后完成替换；未修改helper实现，未更改PATH。

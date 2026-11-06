@@ -4,15 +4,23 @@
 
 ## Persistence and recovery
 
+### Thread权限模式
+
+权限模式由独立`ThreadPermissionStore`保存在按Thread身份关联的`.permissions.json`旁路元数据中，与普通用户消息、模型History及具体动作审批记录分开，不新增JSONL事件或并发写Agent日志。新建根Thread时保存宿主选定的初始模式；已有根Thread通过`/permissions`修改后保存该Thread的选择。broker在策略锁内先原子保存成功，再更新mode／version、使旧请求和缓存失效并发布成功提示；保存失败拒绝本次切换，保持原mode／version，不伪造已切档或JSONL失败事实。重新打开或重启恢复根Thread时使用自身保存的模式，不读取全局默认覆盖，也不从工具receipt猜测。
+
+全局`permissions.mode`只提供新建Thread的初值；空白页选择仅供待开始的这一个Thread，尚未开始时不创建持久记录。父子会话组共享父broker，其持久owner仍是根Thread，不得被子方装配改成子路径；子方继续／恢复继承父方当时的模式，不恢复旧子副本来覆盖当前父策略。恢复模式不恢复旧Session、待审批请求、批准缓存、活动命令句柄或可重放授权；资源基线和新Session仍由宿主重新装配。父子策略与切档的执行边界见[权限契约](PERMISSION_EXECUTION_CONTRACT.md)。
+
+JSONL的schema不因本次改变，日志读取与只读历史展示继续使用原解析。本次不兼容缺少权限旁路元数据的旧根Thread执行恢复，不提供自动迁移或静默默认补齐；元数据缺失、无效或无法可靠还原模式时明确拒绝建立可执行根Session，不能用全局配置、历史描述或默认ask猜测。不自动删除旧文件，也不为旧对话补建权限元数据。下文关于schema／事件兼容的规则只覆盖日志自身，不能绕过根Thread权限元数据的执行恢复前置条件。
+
 ### 子方来源与格式兼容
 
-普通 Thread 保持 schema 1；带祖先背景的子 Thread 使用 schema 2，在创建记录保存父身份、子名称与过滤背景。背景不是子方已执行的 Turn，不伪造用户提交或压缩事件；checkpoint 替换模型历史时保留来源元数据。新实现继续读取旧普通日志；旧二进制须拒绝 schema 2，不能忽略背景后继续执行。关系记录可恢复不等于协作运行体已恢复。
+普通Thread保持JSONL schema 1；带祖先背景的子Thread使用schema 2，在创建记录保存父身份、子名称与过滤背景。背景不是子方已执行的Turn，不伪造用户提交或压缩事件；checkpoint替换模型历史时保留来源元数据。旧二进制须拒绝schema 2，不能忽略背景后继续执行。schema编号有效不等于根Thread可恢复，还须满足上方权限元数据前置条件；关系记录可恢复也不等于协作运行体已恢复。
 
 接收方提交协作消息时使用明确的CollaborationMessage事实，保留发送Thread/Session/Turn、消息类型和身份；不冒充真人UserMessageSubmitted。邮箱接收不等于持久记录，尚未消费邮箱没有跨重启承诺。旧读取器不能识别的新事件应明确拒绝，不能静默丢来源。
 
 自动压缩遇到已记录但尚未采样的协作输入时，原文和来源必须保留在摘要之外，并一并参与容量及有效缩减检查。专用CollaborationCompactionCheckpoint保存摘要及保留尾部；恢复投影与运行态替换一致，不追加第二条消息事实。普通checkpoint与手动compact保持原规则，不补造模型已读证据。
 
-M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。发现仅inspect，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可恢复；旧子日志保留可读性，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent契约](SUBAGENT_CONTRACT.md)。
+M4使用独立版本化`<子Thread ID>.lifecycle.json`保存模型身份与永久关闭意图；它属于协作元数据，不是对话事实，不与Agent争写JSONL。发现仅inspect，不补写恢复事实。仅显式继续取得Thread独占锁后，沿用已有Interrupted与CallOutcomeUnknown修复规则，修复幂等且不重放旧执行。缺失或损坏的生命周期信息不能视为可继续执行；旧子日志仍可只读解析，但缺少关闭证据时拒绝继续。永久关闭先持久化，退出卸载不写关闭；精确语义见[Subagent契约](SUBAGENT_CONTRACT.md)。
 
 ### 宿主状态与checkpoint
 
@@ -20,7 +28,7 @@ WorldState事件在当前活动Turn范围内保存一次已接纳更新，更新
 
 WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、待采样协作输入及完整宿主快照；恢复以full_update重建新上下文的宿主状态，包含skill_catalog分区。自动压缩的compactor可读取prepared候选，但最终Skills清单刷新/核对后才单次捕获current_world_state；replacement容量、checkpoint和运行态安装共同使用该快照。显式管理式compact及重复checkpoint保留最近已接纳状态，不读取现场来源。写入失败不安装replacement，沿用fail-stop；恢复继续验证全量旧事实。目录同步与旧使用事实的边界见[Skills契约](SKILLS_CONTRACT.md#两份清单与实际可见性)。
 
-新实现继续读取受支持schema 1/2及旧checkpoint，旧日志缺少状态时保持无基线，下一真实请求建立完整状态；不批量迁移旧日志。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
+日志读取继续支持schema 1／2及已有checkpoint；缺少宿主上下文基线时，下一真实请求建立完整状态，不从旧描述推导当前权限。此日志兼容不包括为缺少权限旁路元数据的旧根Thread自动补齐或迁移。旧读取器遇到world_state、world_state_compaction_checkpoint等未知事件必须明确拒绝。同步与身份规则唯一见[World State契约](WORLD_STATE_CONTRACT.md)。
 
 ### 过程回复的持久来源
 
@@ -38,7 +46,7 @@ WorldStateCompactionCheckpoint在一条记录内保存摘要、Skills清单、�
 
 新已提交助手消息在后续 Turn 失败、取消或崩溃中断时仍可回放并显示为已交付；极晚用户输入已记录而未采样时保留用户事实，不伪造完成回答。`TurnCompleted` 仍是整个 Turn 成功终态。
 
-旧 `UserMessage`/`AssistantMessage` 和旧 schema 1 日志保持原解释，不批量迁移、不补造提交身份或将旧未提交回答提升为新 committed 消息。下面关于未提交 AssistantMessage 的规则指旧事件，不适用于明确的 `AssistantMessageCommitted`；旧 Failed/Cancelled 分支的既有恢复投影不借本次改变。格式兼容保证为新实现读取旧日志，不承诺旧二进制识别新事件。客户端展示回执去重不等同跨进程 exactly-once 执行。
+`UserMessage`／`AssistantMessage`继续按各自提交语义解释，不补造提交身份或将未提交回答提升为committed消息。下面关于未提交AssistantMessage的规则不适用于明确的`AssistantMessageCommitted`；Failed／Cancelled分支的既有恢复投影不借本次改变。事件兼容不提供缺少权限元数据的旧根Thread迁移，也不承诺旧二进制识别新事件。客户端展示回执去重不等同跨进程exactly-once执行。
 
 以下内容是已经接受的稳定行为语义。当前实现证据和验证入口由 [Capability Index](../capabilities/README.md) 路由，不能用能力文档反向改写本契约：
 

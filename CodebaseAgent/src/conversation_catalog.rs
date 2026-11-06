@@ -377,9 +377,13 @@ impl ConversationCatalog {
         fs::remove_file(&canonical_path)
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
         // Deletion already succeeded: a metadata cleanup error must not revive the session.
-        let warning = remove_title(&title_path).err().map(|error| error.kind());
+        let warning = remove_metadata(&title_path).err().map(|error| error.kind());
+        let permission_warning =
+            remove_metadata(&canonical_path.with_extension("permissions.json"))
+                .err()
+                .map(|error| error.kind());
         drop(lock);
-        Ok(warning)
+        Ok(warning.or(permission_warning))
     }
 }
 
@@ -411,7 +415,7 @@ fn read_title_metadata(path: &Path) -> Option<TitleMetadata> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn remove_title(path: &Path) -> std::io::Result<()> {
+fn remove_metadata(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         result => result,

@@ -5,7 +5,7 @@ use crate::app_config::{AppConfig, ResolvedModel};
 use codebase_agent::{
     Agent, ConversationCatalog, JsonlThreadStore, ModelCompactor, ModelRetryPolicy,
     ProductionModel, ProductionModelConfig, RepositoryBinding, SessionIdentity,
-    ToolExecutionRuntime, ToolExecutor, ToolRegistry,
+    ThreadPermissionStore, ToolExecutionRuntime, ToolExecutor, ToolRegistry,
 };
 use std::path::{Path, PathBuf};
 
@@ -752,7 +752,7 @@ mod tests {
                 .unwrap()
                 .is_unrestricted()
         );
-        broker.set_mode(ApprovalMode::FullAccess);
+        broker.set_mode(ApprovalMode::FullAccess).unwrap();
         assert!(
             parent
                 .agent
@@ -767,7 +767,7 @@ mod tests {
                 .unwrap()
                 .is_unrestricted()
         );
-        broker.set_mode(ApprovalMode::Ask);
+        broker.set_mode(ApprovalMode::Ask).unwrap();
         assert!(
             !child
                 .agent
@@ -810,6 +810,99 @@ mod tests {
             fixture.factory.startup_settings.permissions().mode,
             ApprovalMode::Ask
         );
+    }
+
+    #[test]
+    fn thread_permission_mode_survives_reopen_and_global_default_changes() {
+        use codebase_agent::approvals::ApprovalMode;
+        let fixture = Fixture::new();
+        let config_path = fixture.root.join("permission-config.json");
+        fs::write(&config_path, r#"{"permissions":{"mode":"full_access"}}"#).unwrap();
+        let factory = fixture
+            .factory
+            .clone()
+            .with_skill_environment(SkillEnvironment {
+                application: codebase_agent::local_data_root::LocalDataRoot::new(
+                    fixture.root.join("app"),
+                ),
+                home: fixture.root.join("home"),
+                discovery_directory: fixture.factory.repository.root().to_path_buf(),
+                config_path: config_path.clone(),
+            });
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("saved-permission").unwrap();
+        let path = store.path().to_owned();
+        let prepared = factory.assemble(store, &snapshot).unwrap();
+        assert_eq!(
+            prepared.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::FullAccess
+        );
+        drop(prepared);
+        fs::write(&config_path, r#"{"permissions":{"mode":"ask"}}"#).unwrap();
+        let reopened = factory.open(&path, &snapshot).unwrap();
+        assert_eq!(
+            reopened.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::FullAccess
+        );
+        drop(reopened);
+        let another = factory
+            .assemble(
+                fixture.catalog.create("other-permission").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(
+            another.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::Ask
+        );
+        assert_eq!(
+            fs::read_to_string(&config_path).unwrap(),
+            r#"{"permissions":{"mode":"ask"}}"#
+        );
+    }
+
+    #[test]
+    fn changing_thread_permission_persists_without_changing_new_thread_default() {
+        use codebase_agent::approvals::ApprovalMode;
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("changed-permission").unwrap();
+        let path = store.path().to_owned();
+        let prepared = fixture.factory.assemble(store, &snapshot).unwrap();
+        prepared
+            .agent
+            .approval_broker()
+            .unwrap()
+            .set_mode(ApprovalMode::FullAccess)
+            .unwrap();
+        drop(prepared);
+        let reopened = fixture.factory.open(&path, &snapshot).unwrap();
+        assert_eq!(
+            reopened.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::FullAccess
+        );
+        drop(reopened);
+        let next = fixture
+            .factory
+            .assemble(
+                fixture.catalog.create("unchanged-default").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        assert_eq!(
+            next.agent.approval_broker().unwrap().mode_snapshot().0,
+            ApprovalMode::Ask
+        );
+    }
+
+    #[test]
+    fn reopening_thread_without_permission_metadata_is_rejected() {
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("old-permission-format").unwrap();
+        let path = store.path().to_owned();
+        drop(store);
+        assert!(fixture.factory.open(&path, &snapshot).is_err());
     }
 
     #[test]
@@ -1578,6 +1671,8 @@ mod tests {
         }
         let fixture = Fixture::new();
         let store = fixture.catalog.create("reasoning-thread").unwrap();
+        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
+            .unwrap();
         let path = store.path().to_path_buf();
         let mut agent = codebase_agent::Agent::new(
             Reasoned,
@@ -1637,6 +1732,8 @@ mod tests {
         drop(runtime.take_prepared());
         assert_eq!(fs::read(&path).unwrap(), before);
         let store = fixture.catalog.create("old-thread").unwrap();
+        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
+            .unwrap();
         let old_path = store.path().to_path_buf();
         struct Plain(std::collections::VecDeque<codebase_agent::ModelResponse>);
         impl codebase_agent::Model for Plain {
@@ -1693,6 +1790,8 @@ mod tests {
         }
         let fixture = Fixture::new();
         let store = fixture.catalog.create("native-history").unwrap();
+        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
+            .unwrap();
         let path = store.path().to_owned();
         let mut agent = codebase_agent::Agent::new(
             NativeReply,
@@ -2065,6 +2164,12 @@ enum BuildFault {
     Assemble,
 }
 
+#[derive(Clone, Copy)]
+enum ThreadPermissionSource {
+    Create,
+    Saved,
+}
+
 impl SessionFactory {
     pub fn new(
         repository: RepositoryBinding,
@@ -2145,7 +2250,12 @@ impl SessionFactory {
         mut prepared: PreparedSession,
         broker: codebase_agent::approvals::ApprovalBroker,
         config: &codebase_agent::ProductionModelConfig,
-    ) -> PreparedSession {
+    ) -> Result<PreparedSession, SessionPreparationError> {
+        if broker.mode_store_thread_id().as_deref() != Some(prepared.thread_id.as_str()) {
+            return Err("approval permission owner does not match the active thread"
+                .to_owned()
+                .into());
+        }
         if let Some(permissions) = &prepared.permissions {
             broker.set_reviewer(Some(std::sync::Arc::new(
                 codebase_agent::approvals::model_reviewer::ModelReviewer::new(
@@ -2161,7 +2271,7 @@ impl SessionFactory {
         prepared.agent = prepared
             .agent
             .map_tool_executor(|tools| tools.with_approvals(session));
-        prepared
+        Ok(prepared)
     }
 
     pub(crate) fn install_approvals(
@@ -2171,9 +2281,11 @@ impl SessionFactory {
         mode: codebase_agent::approvals::ApprovalMode,
         config: &codebase_agent::ProductionModelConfig,
         permissions: &codebase_agent::permissions::EffectivePermissions,
+        mode_store: ThreadPermissionStore,
     ) -> ToolRegistry {
         let broker = self.inherited_approval_broker.clone().unwrap_or_else(|| {
             let broker = codebase_agent::approvals::ApprovalBroker::new(mode, 32);
+            broker.bind_mode_store(mode_store);
             broker.set_reviewer(Some(std::sync::Arc::new(
                 codebase_agent::approvals::model_reviewer::ModelReviewer::new(
                     config.clone(),
@@ -2324,7 +2436,9 @@ impl SessionFactory {
         if matches!(fault, Some(BuildFault::Assemble)) {
             return Err("injected session assembly failure".to_owned().into());
         }
-        self.assemble(store, snapshot)
+        let identity = SessionIdentity::new(store.thread_id(), crate::new_runtime_id("session"))
+            .expect("generated session identity");
+        self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Saved)
     }
 
     /// The application keeps this owner across parent Turns and model changes.
@@ -2404,7 +2518,8 @@ impl SessionFactory {
         .map_err(|error| format!("subagent thread creation failed: {error:?}"))?;
         // A later assembly failure releases the store lock; its durable creation
         // record remains truthful rather than being deleted as if it never existed.
-        let prepared = self.assemble_with_identity(store, snapshot, identity)?;
+        let prepared =
+            self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Create)?;
         codebase_agent::subagent_catalog::SubagentCatalog::new(catalog).register(
             origin.parent_thread_id(),
             &prepared.thread_id,
@@ -2446,7 +2561,7 @@ impl SessionFactory {
                 .to_owned()
                 .into());
         }
-        self.assemble_with_identity(store, snapshot, identity)
+        self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Saved)
     }
 
     fn assemble(
@@ -2456,7 +2571,7 @@ impl SessionFactory {
     ) -> Result<PreparedSession, SessionPreparationError> {
         let identity = SessionIdentity::new(store.thread_id(), crate::new_runtime_id("session"))
             .expect("generated session identity");
-        self.assemble_with_identity(store, snapshot, identity)
+        self.assemble_with_identity(store, snapshot, identity, ThreadPermissionSource::Create)
     }
 
     fn assemble_with_identity(
@@ -2464,6 +2579,7 @@ impl SessionFactory {
         mut store: JsonlThreadStore,
         snapshot: &ModelSnapshot,
         identity: SessionIdentity,
+        permission_source: ThreadPermissionSource,
     ) -> Result<PreparedSession, SessionPreparationError> {
         if store.repository().root() != self.repository.root() {
             return Err("thread repository binding changed".to_owned().into());
@@ -2495,7 +2611,19 @@ impl SessionFactory {
         } else {
             ToolRegistry::new(self.repository.clone())
         };
-        let (permissions, approval_mode) = self.session_policy(store.path())?;
+        let (permissions, initial_mode) = self.session_policy(store.path())?;
+        let mode_store = match permission_source {
+            ThreadPermissionSource::Create => ThreadPermissionStore::create(&store, initial_mode),
+            ThreadPermissionSource::Saved => ThreadPermissionStore::open(&store),
+        }
+        .map_err(|error| format!("thread permission settings unavailable: {error:?}"))?;
+        // Children remain governed by their live parent's upper bound. Their own
+        // metadata is checked on reopen, but never replaces the root broker's owner.
+        let approval_mode = self
+            .inherited_approval_broker
+            .as_ref()
+            .map(|broker| broker.mode_snapshot().0)
+            .unwrap_or_else(|| mode_store.mode());
         let tools = tools
             .with_permissions(permissions.clone())
             .map_err(|_| "repository permissions unavailable".to_owned())?
@@ -2528,6 +2656,7 @@ impl SessionFactory {
             approval_mode,
             &snapshot.config,
             &permissions,
+            mode_store,
         );
         let cache_root_thread_id = self
             .cache_root_thread_id

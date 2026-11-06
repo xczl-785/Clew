@@ -60,7 +60,7 @@ async fn allow_and_full_access_tokens_are_invalidated_before_start() {
             .authorize(identity(1), action("build"), needs_approval, &cancellation)
             .await
             .unwrap();
-        broker.set_mode(ApprovalMode::Ask);
+        broker.set_mode(ApprovalMode::Ask).unwrap();
         assert_eq!(token.commit_start(), Err(ApprovalError::Stale));
         assert!(broker.pending().is_empty());
     }
@@ -103,9 +103,9 @@ async fn switch_invalidates_waiting_and_approved_but_not_started() {
     let mut waiting =
         Box::pin(session.authorize(identity(1), action("build"), true, &cancellation));
     assert!(waiting.as_mut().now_or_never().is_none());
-    broker.set_mode(ApprovalMode::FullAccess);
+    broker.set_mode(ApprovalMode::FullAccess).unwrap();
     assert!(matches!(waiting.await, Err(ApprovalError::Stale)));
-    broker.set_mode(ApprovalMode::Ask);
+    broker.set_mode(ApprovalMode::Ask).unwrap();
     let mut waiting =
         Box::pin(session.authorize(identity(2), action("build"), true, &cancellation));
     assert!(waiting.as_mut().now_or_never().is_none());
@@ -260,7 +260,7 @@ async fn policy_update_cancels_auto_review_without_applying_its_result() {
     let mut waiting =
         Box::pin(session.authorize(identity(1), action("build"), true, &cancellation));
     assert!(waiting.as_mut().now_or_never().is_none());
-    broker.set_mode(ApprovalMode::Ask);
+    broker.set_mode(ApprovalMode::Ask).unwrap();
     assert!(matches!(waiting.await, Err(ApprovalError::Stale)));
     assert!(broker.pending().is_empty());
 }

@@ -607,7 +607,6 @@ where
     let mut redraw = true;
     loop {
         redraw |= state.sync_permissions();
-        redraw |= service_permission_save(&mut state, managed);
         input.update_cancel_route(state.escape_cancels_turn());
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
@@ -805,7 +804,6 @@ where
                 redraw = true;
                 loop {
                     redraw |= state.sync_permissions();
-                    redraw |= service_permission_save(&mut state, managed);
                     input.update_cancel_route(state.escape_cancels_turn());
                     // Bound each ready batch so input and completion remain eligible
                     // in the select below; every observation still reaches the timeline.
@@ -906,32 +904,6 @@ impl Drop for ApprovalSessionGuard {
             session.close();
         }
     }
-}
-
-fn service_permission_save(state: &mut TuiState, managed: Option<&ManagedTuiContext>) -> bool {
-    let Some(mode) = state.permission_save_pending.take() else {
-        return false;
-    };
-    let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
-        state.notify_local(LocalNotice::Notice(
-            messages::permission_mode_session_only().into(),
-        ));
-        return true;
-    };
-    match controller.lock().unwrap().set_permission_mode(mode) {
-        Ok(()) => state.notify_local(LocalNotice::Notice(
-            messages::permission_mode_default_saved().into(),
-        )),
-        Err(reason) => state.notify_local(LocalNotice::UrgentError(
-            if state.approval_broker.is_some() {
-                messages::permission_mode_default_save_failed(reason)
-            } else {
-                messages::permission_mode_initial_save_failed(reason)
-            }
-            .into(),
-        )),
-    }
-    true
 }
 
 fn initialize_language(state: &mut TuiState, language: Option<&SharedLanguage>) {
@@ -1140,7 +1112,6 @@ async fn run_blank_loop(
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
-        redraw |= service_permission_save(&mut state, Some(managed));
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
@@ -1829,7 +1800,6 @@ struct TuiState {
     approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
-    permission_save_pending: Option<codebase_agent::approvals::ApprovalMode>,
     permission_defaults: Option<PermissionDefaults>,
     permission_initial_override: Option<codebase_agent::approvals::ApprovalMode>,
     access_context: crate::access_diagnostics::AccessContext,
@@ -1899,7 +1869,6 @@ impl TuiState {
             .clone()
             .map(permission_approval::PermissionApprovalPanel::new);
         self.permission_modes = None;
-        self.permission_save_pending = None;
         self.approval_broker = broker;
         self.sync_permissions();
         if let Some(broker) = &self.approval_broker {
@@ -1958,15 +1927,18 @@ impl TuiState {
             permission_approval::PermissionModeAction::Close => self.permission_modes = None,
             permission_approval::PermissionModeAction::Select(mode) => {
                 if let Some(broker) = &self.approval_broker {
-                    broker.set_mode(mode);
-                    self.permission_save_pending = Some(mode);
+                    if let Err(reason) = broker.set_mode(mode) {
+                        self.notify_local(LocalNotice::UrgentError(
+                            messages::permission_mode_save_failed(reason).into(),
+                        ));
+                        return true;
+                    }
                     self.notify_local(LocalNotice::Notice(
                         messages::permission_mode_active(permission_approval::mode_label(mode))
                             .into(),
                     ));
                 } else if self.permission_defaults.is_some() {
                     self.permission_initial_override = Some(mode);
-                    self.permission_save_pending = Some(mode);
                     self.notify_local(LocalNotice::Notice(
                         messages::permission_mode_initial(permission_approval::mode_label(mode))
                             .into(),
@@ -2366,7 +2338,6 @@ impl TuiState {
             approval_broker: None,
             permission_approval: None,
             permission_modes: None,
-            permission_save_pending: None,
             permission_defaults: None,
             permission_initial_override: None,
             activity: RunActivity::default(),

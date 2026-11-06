@@ -26,7 +26,7 @@ Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`�
 
 路径列表只接受绝对字面路径，不支持glob。受限基线默认广泛读取、工作区和系统临时目录可写，元数据和应用文件受写保护；额外write/read/deny按优先级计算，不能保真表达的嵌套规则拒绝。`network`由宿主设为deny／allow，模型只能申请动作级批准。模式为ask／auto／full_access，旧配置缺mode默认ask。Full Access不保留原文件系统沙箱限制，不能用基线只读规则描述其真实边界。
 
-配置须位于目标工作区之外，新建／重新打开读取当前配置；模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。删除配置后新会话使用默认权限，不复用旧授权。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。History和审批receipt都不是授权来源。
+配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。本轮Thread权限持久化的实施／验证状态见[STATUS](../STATUS.md)。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
 
 Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动快照”指生成授权集合的时点，不构成新目录拒读承诺。只读、deny 与写范围分别由后端限制。只读目录不是保密目录；需要拒读时使用显式 deny。
 

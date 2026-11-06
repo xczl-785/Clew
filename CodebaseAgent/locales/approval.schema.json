@@ -26,15 +26,11 @@
   "permission-mode-command": { "args": {}, "context": "Slash command description for current session permissions", "max_columns": null },
   "permission-mode-unavailable": { "args": {}, "context": "No approval broker was installed for this session", "max_columns": null },
   "permission-mode-active": { "args": { "mode": "text" }, "context": "Actual current session permission mode after an accepted switch", "max_columns": null },
-  "permission-mode-default-saved": { "args": {}, "context": "Current permission mode also saved as the default", "max_columns": null },
-  "permission-mode-default-save-failed": { "args": { "reason": "text" }, "context": "Current mode changed but saving its default failed; preserve error details", "max_columns": null },
-  "permission-mode-session-only": { "args": {}, "context": "Detached or file-resume session has no default configuration owner", "max_columns": null },
   "permission-mode-help": { "args": {}, "context": "Permission mode selection controls", "max_columns": null },
   "permission-mode-confirm-help": { "args": {}, "context": "Full Access warning controls; explicit confirmation required", "max_columns": null },
   "permission-mode-full-warning": { "args": {}, "context": "Full Access confirmation; complete resource boundary must remain visible", "max_columns": null },
   "permission-mode-auto-unavailable": { "args": {}, "context": "Auto review mode disabled because reviewer is unavailable", "max_columns": null },
-  "permission-mode-next-session": { "args": {}, "context": "Saved default only affects new or reopened sessions", "max_columns": null },
   "permission-mode-initial-title": { "args": {}, "context": "Permissions chosen before a conversation Session exists", "max_columns": null },
   "permission-mode-initial": { "args": { "mode": "text" }, "context": "Explicit initial choice for the conversation about to be created", "max_columns": null },
-  "permission-mode-initial-save-failed": { "args": { "reason": "text" }, "context": "Initial conversation choice is retained but saving the global default failed", "max_columns": null }
+  "permission-mode-save-failed": { "args": { "reason": "text" }, "context": "Conversation permission persistence failed; current mode remains unchanged", "max_columns": null }
 }

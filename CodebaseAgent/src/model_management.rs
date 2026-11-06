@@ -1663,15 +1663,6 @@ impl ModelManagement {
         self.save_document(&document)
     }
 
-    pub fn set_permission_mode(
-        &mut self,
-        mode: codebase_agent::approvals::ApprovalMode,
-    ) -> Result<(), Text> {
-        let mut document = self.document()?;
-        document.permissions.mode = mode;
-        self.save_document(&document)
-    }
-
     fn document(&self) -> Result<ConfigFile, Text> {
         self.accepted
             .clone()
@@ -2184,33 +2175,6 @@ fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn permission_mode_save_preserves_resource_rules_and_reports_conflict() {
-        use codebase_agent::approvals::ApprovalMode;
-        let fixture = Fixture::new(Some(
-            r#"{"tools":{"parallel_limit":3},"permissions":{"network":"deny","include_temp":false}}"#,
-        ));
-        let mut manager = fixture.management();
-        manager
-            .set_permission_mode(ApprovalMode::FullAccess)
-            .unwrap();
-        let saved: ConfigFile =
-            serde_json::from_str(&fs::read_to_string(&fixture.path).unwrap()).unwrap();
-        assert_eq!(saved.permissions.mode, ApprovalMode::FullAccess);
-        assert_eq!(
-            saved.permissions.network,
-            codebase_agent::permissions::NetworkPermission::Deny
-        );
-        assert!(!saved.permissions.include_temp);
-        assert_eq!(saved.tools.parallel_limit, 3);
-        fs::write(&fixture.path, r#"{"tools":{"parallel_limit":4}}"#).unwrap();
-        assert!(manager.set_permission_mode(ApprovalMode::Auto).is_err());
-        let external: ConfigFile =
-            serde_json::from_str(&fs::read_to_string(&fixture.path).unwrap()).unwrap();
-        assert_eq!(external.tools.parallel_limit, 4);
-        assert_eq!(external.permissions.mode, ApprovalMode::Ask);
-    }
-
     #[test]
     fn skill_policy_is_persisted_by_identity_without_changing_other_settings() {
         let fixture = Fixture::new(Some(

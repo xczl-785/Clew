@@ -663,19 +663,15 @@ mod tests {
     }
 
     #[test]
-    fn blank_permission_choice_saves_without_creating_a_session_and_reaches_first_question() {
+    fn blank_permission_choice_keeps_global_default_and_reaches_first_question() {
         let fixture = BlankFixture::new();
         let mut state = fixture.state();
         select_full_in_blank(&mut state);
-        assert!(super::super::service_permission_save(
-            &mut state,
-            Some(&fixture.managed)
-        ));
         let saved: crate::app_config::ConfigFile = serde_json::from_str(
             &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(saved.permissions.mode, ApprovalMode::FullAccess);
+        assert_eq!(saved.permissions.mode, ApprovalMode::Ask);
         let mut preferences = super::super::TuiPreferences::default();
         preferences.model_switch_view = Some(Box::new(state));
         assert_eq!(
@@ -685,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn blank_save_conflict_retains_initial_choice_without_claiming_current_session_changed() {
+    fn blank_choice_does_not_write_or_conflict_with_global_configuration() {
         let fixture = BlankFixture::new();
         let mut state = fixture.state();
         std::fs::write(
@@ -694,8 +690,7 @@ mod tests {
         )
         .unwrap();
         select_full_in_blank(&mut state);
-        super::super::service_permission_save(&mut state, Some(&fixture.managed));
-        assert!(state.public_feedback().contains("权限选择已保留"));
+        assert!(state.public_feedback().contains("初始权限"));
         let saved: crate::app_config::ConfigFile = serde_json::from_str(
             &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
         )
@@ -708,6 +703,63 @@ mod tests {
             preferences.initial_permission_mode(),
             Some(ApprovalMode::FullAccess)
         );
+    }
+
+    #[test]
+    fn conversation_mode_is_saved_without_changing_global_default() {
+        let fixture = BlankFixture::new();
+        let thread = fixture.managed.catalog.create("permissions-owned").unwrap();
+        let saved =
+            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        broker.bind_mode_store(saved.clone());
+        let mut state = fixture.state();
+        state.bind_permissions(Some(broker.clone()));
+        state.input = "/permissions".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Enter] {
+            state.handle_key(key(code));
+        }
+        assert_eq!(saved.mode(), ApprovalMode::FullAccess);
+        assert_eq!(broker.mode_snapshot().0, ApprovalMode::FullAccess);
+        assert_eq!(
+            codebase_agent::ThreadPermissionStore::open(&thread)
+                .unwrap()
+                .mode(),
+            ApprovalMode::FullAccess
+        );
+        let global: crate::app_config::ConfigFile = serde_json::from_str(
+            &std::fs::read_to_string(fixture.root.join("config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(global.permissions.mode, ApprovalMode::Ask);
+    }
+
+    #[test]
+    fn conversation_permission_save_failure_keeps_mode_and_policy_version() {
+        let fixture = BlankFixture::new();
+        let thread = fixture
+            .managed
+            .catalog
+            .create("permissions-failure")
+            .unwrap();
+        let saved =
+            codebase_agent::ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
+        let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+        broker.bind_mode_store(saved.clone());
+        let mut state = fixture.state();
+        state.bind_permissions(Some(broker.clone()));
+        let before = broker.mode_snapshot();
+        std::fs::remove_file(saved.path()).unwrap();
+        std::fs::create_dir(saved.path()).unwrap();
+        state.input = "/permissions".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Enter] {
+            state.handle_key(key(code));
+        }
+        assert_eq!(broker.mode_snapshot(), before);
+        assert_eq!(saved.mode(), ApprovalMode::Ask);
+        assert!(state.public_feedback().contains("权限未切换"));
     }
     use codebase_agent::{
         TurnCancellation,
@@ -791,7 +843,7 @@ mod tests {
         let pending = request(&broker, "old-thread").await;
         let mut panel = PermissionApprovalPanel::new(broker.clone());
         panel.sync();
-        broker.set_mode(ApprovalMode::FullAccess);
+        broker.set_mode(ApprovalMode::FullAccess).unwrap();
         assert!(!panel.handle_key(key(KeyCode::Enter)));
         assert!(!panel.is_open());
         assert_eq!(pending.await.unwrap(), Err(ApprovalError::Stale));
@@ -986,24 +1038,6 @@ mod tests {
     }
 
     #[test]
-    fn detached_mode_change_reports_session_only_without_reverting_live_mode() {
-        let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
-        let mut state = super::super::TuiState::new(super::super::tests::metadata());
-        state.bind_permissions(Some(broker.clone()));
-        state.permission_save_pending = Some(ApprovalMode::FullAccess);
-        assert!(super::super::service_permission_save(&mut state, None));
-        assert!(state.permission_save_pending.is_none());
-        assert_eq!(broker.mode_snapshot().0, ApprovalMode::FullAccess);
-        assert!(
-            state.public_feedback().contains(
-                &state
-                    .locale
-                    .format(&messages::permission_mode_session_only())
-            )
-        );
-    }
-
-    #[test]
     fn restored_receipt_is_visible_as_evidence_without_changing_raw_result() {
         use codebase_agent::{RestoredConversationEntry, RestoredSessionView, ThreadToolCall};
         let mut receipt =
@@ -1066,7 +1100,7 @@ mod tests {
                     ApprovalMode::FullAccess,
                     ApprovalMode::Auto,
                 ] {
-                    broker.set_mode(mode);
+                    broker.set_mode(mode).unwrap();
                     terminal
                         .draw(|frame| {
                             let area = frame.area();
