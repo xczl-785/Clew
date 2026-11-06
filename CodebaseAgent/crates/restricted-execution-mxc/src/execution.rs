@@ -15,13 +15,13 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-use windows_sys::Win32::System::Threading::WaitForSingleObject;
+use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const INCREMENTAL_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// Launch failure facts, independent of OS error text or transport details.
-/// Only Unconfirmed permits a helper to have been created; callers must retain
+/// Only Unconfirmed permits a process to have been created; callers must retain
 /// their execution-domain quarantine in that case.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StartError {
@@ -29,9 +29,9 @@ pub enum StartError {
     InvalidRequest,
     #[error("helper is unavailable")]
     HelperUnavailable,
-    #[error("helper was not started")]
+    #[error("execution process was not started")]
     NotStarted,
-    #[error("helper execution and cleanup are unconfirmed")]
+    #[error("execution and cleanup are unconfirmed")]
     Unconfirmed,
 }
 
@@ -147,6 +147,7 @@ enum Control {
 pub struct Execution {
     job: ExecutionJob,
     process: OwnedHandle,
+    unrestricted: bool,
     observer: Option<Observer>,
     fact: ExecutionFact,
     control: mpsc::Receiver<Control>,
@@ -175,6 +176,63 @@ fn drain(mut reader: impl Read, limit: usize, output: Arc<Mutex<OutputCapture>>)
 }
 
 impl Execution {
+    /// No policy is silently discarded: callers must explicitly supply an
+    /// unrestricted resource request and a host-filtered environment.
+    pub fn start_unrestricted(
+        request: &ExecutionRequest,
+        output_limit: usize,
+    ) -> Result<Self, StartError> {
+        use crate::request::{Environment, NetworkMode};
+        request.validate().map_err(|_| StartError::InvalidRequest)?;
+        if !Path::new(&request.argv[0]).is_absolute()
+            || !matches!(request.environment, Environment::Explicit(_))
+            || request.network != NetworkMode::Allow
+            || !request.filesystem.readwrite.is_empty()
+            || !request.filesystem.readonly.is_empty()
+            || !request.filesystem.denied.is_empty()
+            || request.filesystem.readonly_volume_snapshot.is_some()
+            || serde_json::to_vec(request)
+                .map_err(|_| StartError::InvalidRequest)?
+                .len()
+                > MAX_REQUEST_BYTES
+        {
+            return Err(StartError::InvalidRequest);
+        }
+        let workload = launcher::spawn_unrestricted(request).map_err(|error| match error {
+            launcher::SpawnError::NotCreated(_) => StartError::NotStarted,
+            launcher::SpawnError::Unconfirmed(_) => StartError::Unconfirmed,
+        })?;
+        let stdout = Arc::new(Mutex::new(OutputCapture::default()));
+        let stderr = Arc::new(Mutex::new(OutputCapture::default()));
+        let (_sender, control) = mpsc::channel();
+        let mut execution = Self {
+            job: workload.job,
+            process: workload.process,
+            unrestricted: true,
+            observer: None,
+            fact: ExecutionFact::Unknown {
+                started_observed: true,
+            },
+            control,
+            workers: Vec::new(),
+            stdout: stdout.clone(),
+            stderr: stderr.clone(),
+            stop_reason: None,
+            reclaimed: false,
+        };
+        for (name, pipe, output) in [
+            ("full-access-stdout", workload.stdout, stdout),
+            ("full-access-stderr", workload.stderr, stderr),
+        ] {
+            let worker = thread::Builder::new()
+                .name(name.into())
+                .spawn(move || drain(pipe, output_limit, output))
+                .map_err(|_| StartError::Unconfirmed)?;
+            execution.workers.push(worker);
+        }
+        Ok(execution)
+    }
+
     pub fn start(
         helper: &Path,
         request: &ExecutionRequest,
@@ -231,6 +289,7 @@ impl Execution {
         Ok(Self {
             job: helper.job,
             process: helper.process,
+            unrestricted: false,
             observer: Some(Observer::default()),
             fact: ExecutionFact::Unknown {
                 started_observed: false,
@@ -325,6 +384,16 @@ impl Execution {
             // Helper exit requests cleanup, but terminal facts are classified only
             // after all channel events have arrived. Never race stderr or EOF.
             if unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } == WAIT_OBJECT_0 {
+                if self.unrestricted && !matches!(self.fact, ExecutionFact::RootExited(_)) {
+                    let mut code = 0;
+                    // SAFETY: This owner retains the exact process handle; no
+                    // PID lookup or reuse is involved in observing its result.
+                    if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    self.fact = ExecutionFact::RootExited(code as i32);
+                    self.stop_reason.get_or_insert(StopReason::Completed);
+                }
                 self.job.terminate(u32::MAX)?;
             }
             if self.job.wait_empty(Duration::ZERO)? == DrainStatus::Empty
@@ -357,6 +426,159 @@ impl Execution {
             }
             thread::sleep(Duration::from_millis(5).min(budget.saturating_sub(start.elapsed())));
         }
+    }
+}
+
+#[cfg(test)]
+mod unrestricted_tests {
+    use super::*;
+    use crate::request::{Environment, FileSystemPolicy, NetworkMode};
+
+    fn request(kind: &str, target: &Path) -> ExecutionRequest {
+        ExecutionRequest {
+            argv: vec![
+                std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "--exact".into(),
+                "execution::unrestricted_tests::native_child".into(),
+                "--nocapture".into(),
+                "--skip".into(),
+                "space \"quote\" slash\\ emoji😀".into(),
+            ],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            environment: Environment::Explicit(vec![
+                format!("CBA_FULL_CHILD={kind}"),
+                format!("CBA_FULL_TARGET={}", target.display()),
+                "CBA_FULL_EXPECT_ARG=space \"quote\" slash\\ emoji😀".into(),
+            ]),
+            filesystem: FileSystemPolicy::default(),
+            network: NetworkMode::Allow,
+        }
+    }
+
+    #[test]
+    fn native_child() {
+        let Ok(kind) = std::env::var("CBA_FULL_CHILD") else {
+            return;
+        };
+        if let Ok(expected) = std::env::var("CBA_FULL_EXPECT_ARG") {
+            assert_eq!(std::env::args().last().unwrap(), expected);
+        }
+        if kind == "write" {
+            std::fs::write(
+                std::env::var_os("CBA_FULL_TARGET").unwrap(),
+                b"unrestricted",
+            )
+            .unwrap();
+            println!("full-access-output");
+            assert!(std::env::var_os("USERPROFILE").is_none());
+            std::process::exit(7);
+        }
+        if kind == "descendant" {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "execution::unrestricted_tests::native_child",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env("CBA_FULL_CHILD", "sleep")
+                .spawn()
+                .unwrap();
+            println!("full-access-descendant={}", child.id());
+            // Ownership is deliberately left to the execution Job, not Child.
+            drop(child);
+        }
+        println!("full-access-running");
+        loop {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn unrestricted_native_write_output_and_exit_are_observed_without_helper() {
+        let target = std::env::temp_dir().join(format!(
+            "cba-full-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut execution =
+            Execution::start_unrestricted(&request("write", &target), 2048).unwrap();
+        let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+        assert!(snapshot.resources_reclaimed);
+        assert_eq!(snapshot.fact, ExecutionFact::RootExited(7));
+        assert!(String::from_utf8_lossy(&snapshot.stdout.bytes).contains("full-access-output"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"unrestricted");
+        std::fs::remove_file(target).unwrap();
+    }
+
+    #[test]
+    fn unrestricted_timeout_retains_job_ownership_until_reclaimed() {
+        let mut execution =
+            Execution::start_unrestricted(&request("sleep", Path::new("unused")), 2048).unwrap();
+        assert!(
+            !execution
+                .observe(Duration::from_millis(30))
+                .unwrap()
+                .resources_reclaimed
+        );
+        execution.timeout().unwrap();
+        let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+        assert!(snapshot.resources_reclaimed);
+        assert_eq!(snapshot.stop_reason, Some(StopReason::TimedOut));
+    }
+
+    #[test]
+    fn unrestricted_cancel_reclaims_descendant_in_same_job() {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+        let mut execution =
+            Execution::start_unrestricted(&request("descendant", Path::new("unused")), 2048)
+                .unwrap();
+        let started = Instant::now();
+        let pid = loop {
+            let snapshot = execution.observe(Duration::from_millis(20)).unwrap();
+            let output = String::from_utf8_lossy(&snapshot.stdout.bytes);
+            if let Some(pid) = output.lines().find_map(|line| {
+                line.strip_prefix("full-access-descendant=")
+                    .and_then(|pid| pid.parse::<u32>().ok())
+            }) {
+                break pid;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5));
+        };
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        assert!(!raw.is_null());
+        let descendant = unsafe { OwnedHandle::from_raw_handle(raw) };
+        execution.cancel().unwrap();
+        let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+        assert!(snapshot.resources_reclaimed);
+        assert_eq!(snapshot.stop_reason, Some(StopReason::Cancelled));
+        assert_eq!(
+            unsafe { WaitForSingleObject(descendant.as_raw_handle(), 0) },
+            WAIT_OBJECT_0
+        );
+    }
+
+    #[test]
+    fn unrestricted_rejects_resource_restrictions_instead_of_ignoring_them() {
+        let mut request = request("write", Path::new("unused"));
+        request.network = NetworkMode::Deny;
+        assert!(matches!(
+            Execution::start_unrestricted(&request, 2048),
+            Err(StartError::InvalidRequest)
+        ));
+        request.network = NetworkMode::Allow;
+        request.filesystem.denied.push(request.cwd.clone());
+        assert!(matches!(
+            Execution::start_unrestricted(&request, 2048),
+            Err(StartError::InvalidRequest)
+        ));
     }
 }
 

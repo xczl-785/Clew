@@ -23,6 +23,7 @@ pub enum NetworkPermission {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PermissionSettings {
+    pub mode: crate::approvals::ApprovalMode,
     pub profile: PermissionProfile,
     pub readonly: Vec<PathBuf>,
     pub readwrite: Vec<PathBuf>,
@@ -34,6 +35,7 @@ pub struct PermissionSettings {
 impl Default for PermissionSettings {
     fn default() -> Self {
         Self {
+            mode: crate::approvals::ApprovalMode::Ask,
             profile: PermissionProfile::WorkspaceWrite,
             readonly: Vec::new(),
             readwrite: Vec::new(),
@@ -79,6 +81,7 @@ pub struct EffectivePermissions {
     denied: Vec<PathBuf>,
     network: NetworkPermission,
     include_temp: bool,
+    unrestricted: bool,
 }
 
 /// Per-operation read-only materialization. Windows preserves its existing
@@ -93,6 +96,9 @@ impl WritePermissions {
     pub fn can_write(&self, path: &Path) -> bool {
         if !self.permissions.can_read(path) {
             return false;
+        }
+        if self.permissions.unrestricted {
+            return true;
         }
         #[cfg(windows)]
         let path = dunce::simplified(path);
@@ -154,6 +160,9 @@ impl PermissionSettings {
             std::fs::canonicalize(workspace).map_err(|_| PermissionError::InvalidWorkspace)?;
         if !workspace.is_dir() || workspace.parent().is_none() {
             return Err(PermissionError::InvalidWorkspace);
+        }
+        if self.mode == crate::approvals::ApprovalMode::FullAccess {
+            return Ok(EffectivePermissions::unrestricted(workspace));
         }
         let mut rules = Vec::new();
         add_rule(&mut rules, workspace.clone(), Access::Write)?;
@@ -236,11 +245,74 @@ impl PermissionSettings {
             denied: paths(Access::Deny),
             network: self.network,
             include_temp: self.include_temp,
+            unrestricted: false,
         })
     }
 }
 
 impl EffectivePermissions {
+    /// Conservative admission check; execution materializes platform existence rules.
+    pub fn can_write_declared(&self, path: &Path) -> bool {
+        WritePermissions {
+            permissions: self.clone(),
+            readonly_existing: self.readonly.clone(),
+        }
+        .can_write(path)
+    }
+    pub fn unrestricted(workspace: PathBuf) -> Self {
+        Self {
+            workspace,
+            readonly: Vec::new(),
+            readwrite: Vec::new(),
+            denied: Vec::new(),
+            network: NetworkPermission::Allow,
+            include_temp: false,
+            unrestricted: true,
+        }
+    }
+
+    pub fn is_unrestricted(&self) -> bool {
+        self.unrestricted
+    }
+
+    pub fn read_only_view(&self) -> Self {
+        Self {
+            workspace: self.workspace.clone(),
+            readonly: vec![self.workspace.clone()],
+            readwrite: Vec::new(),
+            denied: self.denied.clone(),
+            network: NetworkPermission::Deny,
+            include_temp: false,
+            unrestricted: false,
+        }
+    }
+
+    /// Explicit, action-local grants never remove denied-read restrictions.
+    pub fn with_action_grants(
+        &self,
+        writable: &[PathBuf],
+        network: bool,
+    ) -> Result<Self, PermissionError> {
+        let mut permissions = self.clone();
+        for path in writable {
+            validate_literal(path)?;
+            let path = resolve_path(path)?;
+            if !self.can_read(&path) {
+                return Err(PermissionError::UnsupportedRule);
+            }
+            permissions
+                .readonly
+                .retain(|readonly| !same_path(readonly, &path));
+            if !permissions.readwrite.contains(&path) {
+                permissions.readwrite.push(path);
+            }
+        }
+        if network {
+            permissions.network = NetworkPermission::Allow;
+        }
+        Ok(permissions)
+    }
+
     pub fn write_snapshot(&self) -> Result<WritePermissions, PermissionError> {
         let mut readonly_existing = Vec::new();
         for path in &self.readonly {
@@ -270,6 +342,7 @@ impl EffectivePermissions {
             denied: Vec::new(),
             network: NetworkPermission::Deny,
             include_temp: false,
+            unrestricted: false,
         }
     }
 
@@ -336,6 +409,12 @@ impl EffectivePermissions {
         Ok(path)
     }
     pub fn summary(&self) -> String {
+        if self.unrestricted {
+            return format!(
+                "Full Access at {}: filesystem sandbox disabled; network enabled. Commands still use supervised execution, timeouts and cancellation. Repository tools retain their bound workspace and supported operation limits.",
+                self.workspace.display()
+            );
+        }
         #[cfg(windows)]
         let reading = "broad reading uses a fresh Windows volume snapshot per command";
         #[cfg(target_os = "macos")]
@@ -344,7 +423,7 @@ impl EffectivePermissions {
         let reading =
             "repository access uses the host permission snapshot; no native command backend";
         format!(
-            "Restricted commands: workspace-write at {}; {reading}; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. No approval, elevation or unsandboxed fallback.",
+            "Restricted commands: workspace-write at {}; {reading}; {} writable roots, {} read-only exceptions, {} denied paths; network {}. Changing cwd does not grant permissions. Repository file tools use the same effective read/deny rules within their read-only repository scope. Additional permissions require an explicitly installed host authorization service; no automatic unsandboxed fallback.",
             self.workspace.display(),
             self.readwrite.len(),
             self.readonly.len(),
@@ -615,6 +694,39 @@ mod tests {
             fixture.0.join("external")
         );
         assert_eq!(permissions.readwrite(), [fixture.workspace()]);
+    }
+
+    #[test]
+    fn full_access_is_explicit_and_readonly_reviewer_keeps_read_denials() {
+        let fixture = Fixture::new();
+        let denied = fixture.workspace().join("private");
+        let settings = PermissionSettings {
+            denied: vec![denied.clone()],
+            include_temp: false,
+            ..Default::default()
+        };
+        let base = settings.resolve(&fixture.workspace(), &[]).unwrap();
+        assert!(!base.read_only_view().can_read(&denied));
+        assert!(
+            !base
+                .read_only_view()
+                .can_write_declared(&fixture.workspace().join("ordinary.txt"))
+        );
+        let full = PermissionSettings {
+            mode: crate::approvals::ApprovalMode::FullAccess,
+            ..settings
+        }
+        .resolve(&fixture.workspace(), &[])
+        .unwrap();
+        assert!(full.is_unrestricted());
+        assert!(full.can_read(&denied));
+        assert!(full.can_write_declared(&fixture.0.join("external.txt")));
+        assert_eq!(full.network(), NetworkPermission::Allow);
+        assert!(
+            !full
+                .read_only_view()
+                .can_write_declared(&fixture.workspace().join("ordinary.txt"))
+        );
     }
 
     #[test]

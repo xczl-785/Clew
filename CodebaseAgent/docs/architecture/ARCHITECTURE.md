@@ -122,19 +122,21 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 ### `src/tools/`
 
-`src/web/cache.rs`拥有每Session不可变网页正文、唯一引用、LRU与字符续读/find；`web/parallel.rs`只消费匿名Parallel MCP，使用官方rmcp和有界HTTP adapter，不拥有模型循环或History。`tools/web.rs`负责schema、冻结network权限、取消接纳与32KiB结果投影。SessionFactory实际重建时创建独立缓存，父子不共享；ToolRegistry克隆仅共享同Session资源。完整正文不持久，普通工具摘录沿既有Call/Output提交。只读仓库工具不读取网页缓存路径。稳定行为见[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)。
+`src/web/cache.rs`拥有每Session不可变网页正文、唯一引用、LRU与字符续读/find；`web/parallel.rs`只消费匿名Parallel MCP，使用官方rmcp和有界HTTP adapter，不拥有模型循环或History。`tools/web.rs`负责schema、该动作已批准network快照、取消接纳与32KiB结果投影。SessionFactory实际重建时创建独立缓存，父子不共享；授权视图只共享同Session资源，不重建缓存。完整正文不持久，普通工具摘录沿既有Call/Output提交。只读仓库工具不读取网页缓存路径。稳定行为见[网页契约](../contracts/WEB_RETRIEVAL_CONTRACT.md)。
 
 长命令沿同一ManagedWorker保留实际Execution与Exclusive，`restricted_execution/command_sessions.rs`只增加宿主身份、有界输出、停止请求及通知。初始Call可先发布running，poll/stop各自通过Coordination返回新Output。最后宿主丢弃请求停止，worker不持有宿主guard；真实回收后worker退出，supervisor才释放permit。主入口退出有界等待回收。共享域独占时已有Skills目录延迟自动发现，父子协调仍可达；不为续接引入另一份权限或History。
 
 Windows 的 `src/restricted_execution.rs` 是内置 `restricted-execution-mxc` crate 的薄消费适配，不另建审批或 History。`ManagedToolJob` 在现有执行域内持有进程 owner；一次结果通道和资源回收分开，supervisor 确认退出后才释放 permit，未确认异常保留 quarantine。普通 `ToolRegistry::new` 保持只读；应用组合根显式注入 `with_command_execution` 后注册 `run_command`。模块维护与详细接入说明见[内置 MXC crate](../../crates/restricted-execution-mxc/docs/codebase-agent-integration.md)。
 
-`restricted_execution::ExecutionAdapter`按编译平台消费后端；Windows保留`MxcExecutionAdapter`兼容类型名，Mac消费独立`restricted-execution-seatbelt` crate。Mac模块拥有从固定Codex提取的策略算法/嵌入SBPL与严格posix_spawn进程执行，不依赖Codex或MXC运行时；CBA的Worker/续接/History继续拥有产品流程。`src/macos_shell.rs`仅准备固定`/bin/sh -c`和环境白名单。正常、恢复及子方均由原装配入口注入，库默认构造不自动授予命令能力。
+`restricted_execution::ExecutionAdapter`按编译平台和明确选择的受限／无沙箱模式消费后端；Windows保留`MxcExecutionAdapter`兼容类型名，Mac消费独立`restricted-execution-seatbelt` crate。无沙箱启动复用Windows Job或Mac进程组的Execution owner，不是沙箱失败回退。Mac模块拥有固定来源策略算法／嵌入SBPL与posix_spawn，不依赖Codex或MXC运行时；CBA的Worker／续接／History继续拥有产品流程。`src/macos_shell.rs`仅准备固定`/bin/sh -c`和环境白名单。正常、恢复及子方由原装配入口注入，库默认构造不自动授予命令能力。
 
 Mac回收确认只覆盖原进程组、直接child和输出reader，输出显式携带`reclamation_scope=process_group`；Windows仍为`job_tree`。不以重用统一bool抹掉平台差异，也不将Mac的原进程组机制宣称完整后代树监督。
 
-`src/permissions.rs` 只拥有后端无关配置、路径解析和不可变有效权限。`tools/run_command.rs` 解析工具参数、取得已授权 cwd，并组合 shell 准备结果与权限形成平台后端请求。`src/windows_powershell.rs` 单独拥有系统绝对解释器、环境白名单、非交互 argv、UTF-8 初始化及 shell 工作目录表示：只对已授权 cwd 使用 `dunce::simplified`，不改权限规范路径，不解析模型命令中的 flags 来判断是否初始化。Windows 卷发现和原生对象归一化由内置 MXC crate 实现，不进入产品权限模型。
+`src/permissions.rs`拥有后端无关配置、路径解析、不可变有效权限和动作grant计算。`tools/approval.rs`解释完整工具申请、保守命令准入、patch目标和单次联网；授权后克隆动作视图，复用原编辑差异和命令身份，不修改受限基线。`tools/run_command.rs`取得已授权cwd并组合shell准备与平台请求。`src/windows_powershell.rs`单独拥有绝对解释器、白名单环境、非交互argv、UTF-8与cwd兼容，不拥有审批。Windows卷发现和对象归一化仍归内置MXC。
 
-`src/restricted_execution.rs` 在应用结果边界依据结构化后端事实生成 `diagnostic` 与启动错误的 `error.message`，不改变 `fact`、`rejection`、退出码或资源回收事实，不根据 stderr 关键词猜测沙箱拒绝。shell 兼容准备不进入权限或 MXC 模块，结果说明也不进入 shell 准备层。`SessionFactory` 在会话创建/恢复时读取宿主配置并加入应用文件写保护，子方 factory 继承父快照；父会话权限变化时先关闭旧协作组。History 不保存可重放授权。TUI 权限提示是本地展示，不进入模型历史；模型通过工具上下文获知限制。详细行为见[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，本次修正的验证事实见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
+`src/approvals.rs`拥有宿主broker、父子共享策略版本、Session独立的有界缓存／失败证据、不可变动作和一次性Authorization。`agent/tool_batch`在真实Worker准入前等待决定；取得执行域许可后，Worker入口的`commit_start`与切档使用同一短锁，所有Allow／Full Access动作也经过门禁。旧决定不能错投到新Call，不以RunObserver或聊天文本回传授权。人工通过专用句柄响应；`approvals/model_reviewer`复用Model／Agent循环和四只读ToolRegistry，具有独立指令、上下文、期限与失败分类，不拥有真实动作执行权。政策选择、审查结果和启动事实分开，类型化receipt可随Output持久但不可重放。
+
+`src/restricted_execution.rs`依据结构化后端事实生成diagnostic和启动error.message，不改变fact、rejection、退出码或回收事实，不按stderr猜沙箱拒绝。SessionFactory创建／恢复时读取宿主配置并生成受限基线，再装配模式／reviewer与审批Session；子方共享父broker但创建独立缓存。父模型重建保留同父协作组及其broker，更新reviewer；基线资源权限改变仍先关闭旧协作组。父TUI作用域退出、子Tools销毁关闭各自审批Session，旧token即失效。History不保存可重放授权；模型经World State获取实际模式和资源快照。详细行为见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 本地`ToolExecutionKind`区分Worker与Coordination：Worker沿原监督线程/共享容量执行；Coordination Future由Agent批次持有并直接轮询，不占仓库工作槽，不启动失管后台任务。两者继续服从批次并发、取消和唯一Output规则，取消drop协调等待不撤销已交给协作运行时的子方。具体工具名不进入通用执行循环。
 

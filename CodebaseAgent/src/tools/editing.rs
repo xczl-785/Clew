@@ -103,6 +103,13 @@ pub(super) struct EditingTools {
     current: Arc<Mutex<Option<CurrentTurn>>>,
 }
 impl EditingTools {
+    pub(super) fn with_repository(&self, repository: RepositoryAccess) -> Self {
+        Self {
+            repository,
+            current: self.current.clone(),
+        }
+    }
+
     pub fn new(repository: RepositoryAccess) -> Self {
         Self {
             repository,

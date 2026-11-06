@@ -2,6 +2,10 @@
 
 本文件保存实践组织方式、专题推进顺序和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
+## 三级权限与审批
+
+用户已接受Codex对照后的三档核心范围并明确确认开工；架构、分包依赖、P0–P5阶段及验收见[渐进计划](practice/permission-approval-plan.md)。本专题基于已收口的0009权限／执行和0008编码能力演进，不重开旧实践。当前阶段与验收只看STATUS；原实践“审批后置”不是本专题的新门禁。
+
 ## World State机制与已完成的Skills接入
 
 来源为用户对S22-D的机制层重定向：先独立梳理World State真实职责、上下文基线与生命周期，再做Skills接入。机制参考见[问题简述](research/2026-11-05-world-state-mechanism.md)，原渐进阶段见[实施计划](practice/world-state-plan.md)。World State技术交付后用户已明确启动Skills，参考对照及完整行为见[Skills同步调查](archive/skills/2026-11-05-skills-sync.md)，用户已接受后的架构边界与四阶段实施见[渐进计划](archive/skills/skills-sync-plan.md)；当前动作与各主题验收仍只看[STATUS](STATUS.md)。Skills完整S22-D范围已实施并于2026-11-05经用户验收关闭，原调查与计划归档；不自动启动其他Skills延期项，也不扩大为World State独立专题全部验收。
@@ -12,13 +16,13 @@
 
 ## 已结束的权限与受限执行（0009）
 
-本地已确认范围的闭环、权限一致性迁移及生命周期验收已收口，见[回顾与边界](archive/2026-11-02-permission-practice-closure.md)。原[实施计划](archive/2026-10-29-permission-implementation-plan.md)和[固定版本提案](archive/2026-10-29-permission-execution-proposal.md)仅保留来源与取舍，不再按旧切片启动工作。现行行为见[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前能力见[受限命令](capabilities/restricted-commands.md)。审批仍按本地已确认范围后置。
+本地已确认范围的闭环、权限一致性迁移及生命周期验收已收口，见[回顾与边界](archive/2026-11-02-permission-practice-closure.md)。原[实施计划](archive/2026-10-29-permission-implementation-plan.md)和[固定版本提案](archive/2026-10-29-permission-execution-proposal.md)仅保留来源与取舍，不再按旧切片启动工作。现行行为见[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前能力见[受限命令](capabilities/restricted-commands.md)。原实践不包含审批；新增范围按上方三级权限专题组织。
 
 ## 已结束的编码能力实践（0008）
 
 来源为关联Codex的[0008任务书](../../../codex/docs/learning/practice/0008-coding-agent-integration.md)。任务是将读取理解能力扩展到局部修改代码、运行检查和解释结果；主线顺序为009验收后进入008，编号不表示执行顺序。
 
-本地008已收口，见[实践结果](archive/2026-11-02-coding-practice-closure.md)。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，实现入口见[编辑能力](capabilities/coding-edits.md)；[008原计划](archive/coding-integration-plan.md)保留复用apply_patch、单Call多文件和Turn累计差异的来源与渐进依据。后续Delete/Move、长命令续接和多Agent编码分别有独立交付记录；尚未交付的范围及重开条件由[DEFERRED](DEFERRED.md)拥有，不按原计划重新开工。审批继续后置，不作为隐含前置。
+本地008已收口，见[实践结果](archive/2026-11-02-coding-practice-closure.md)。现行行为归[编辑契约](contracts/EDITING_CONTRACT.md)，实现入口见[编辑能力](capabilities/coding-edits.md)；[008原计划](archive/coding-integration-plan.md)保留复用apply_patch、单Call多文件和Turn累计差异的来源与渐进依据。后续Delete/Move、长命令续接和多Agent编码分别有独立交付记录；尚未交付的范围及重开条件由[DEFERRED](DEFERRED.md)拥有，不按原计划重新开工。审批不是原008的完成前置，后续接入由上方三级权限专题承担。
 
 ## 已结束的 Skills 实践（0007）
 

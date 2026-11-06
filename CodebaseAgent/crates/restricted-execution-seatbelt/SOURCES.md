@@ -64,6 +64,19 @@ by explicit deny/readonly restrictions. These controls are not model parameters.
 
 ## Evidence and update discipline
 
+### Explicit Full Access adaptation (2026-11-06)
+
+Locally authored `execution::Execution::start_unrestricted` supplies a host-selected
+absolute executable to the same `process::Process` owner used by Seatbelt execution.
+`process.rs` now checks an absolute executable rather than requiring sandbox-exec
+at that low-level boundary; the restricted `Execution::start` entry still requires
+the fixed `/usr/bin/sandbox-exec` and lowers the policy before launch. Both paths
+share the original-session/group identity, output readers, cancellation, delayed
+leader reap and no-PGID-reuse handling. Unrestricted requests reject leftover
+resource restrictions. This is explicit selection, never sandbox-error fallback.
+No additional upstream code was copied. Added native tests require macOS;
+Windows syntax/format checks are not evidence of Mac process behavior.
+
 Keep source-derived conclusions, deterministic tests, Mac native fixture observations,
 Windows regression and user acceptance separate. Native tests use new temporary paths and
 controlled commands; no ACL mutation, privileged installation, ordinary execution fallback,

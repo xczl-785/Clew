@@ -693,6 +693,7 @@ pub enum RunObservation {
         call_id: CallId,
         content: String,
         is_error: bool,
+        approval: Option<crate::approvals::Receipt>,
     },
 }
 
@@ -873,6 +874,22 @@ where
             token_anchor: self.token_anchor,
             persistence_failed: self.persistence_failed,
         }
+    }
+
+    pub fn approval_broker(&self) -> Option<crate::approvals::ApprovalBroker> {
+        self.tool_executor
+            .approval_session()
+            .map(|session| session.broker().clone())
+    }
+
+    pub fn approval_session(&self) -> Option<crate::approvals::ApprovalSession> {
+        self.tool_executor.approval_session().cloned()
+    }
+
+    pub fn effective_permissions_snapshot(
+        &self,
+    ) -> Option<crate::permissions::EffectivePermissions> {
+        self.tool_executor.effective_permissions_snapshot()
     }
     pub fn with_collaboration_inbox(
         mut self,
@@ -1731,12 +1748,14 @@ where
                     call_id: call_id.value(),
                     content: output.content().to_owned(),
                     usage: usage.clone(),
+                    approval: output.approval().cloned(),
                 }
             } else {
                 ThreadEvent::FunctionCallOutput {
                     call_id: call_id.value(),
                     content: output.content().to_owned(),
                     is_error: output.is_error(),
+                    approval: output.approval().cloned(),
                 }
             },
         )?;

@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `world-state` | 分区宿主状态、追加式上下文、持久恢复与压缩重建；验证状态见STATUS | ToolExecutor::world_state、Agent请求准备 | 复用History/model/Thread store；子方隔离父状态 | [宿主状态](world-state.md) |
 | `web-retrieval` | 公开搜索、URL正文、Session内存续读/定位与来源 | web_search、web_open、web_find；库显式注入 | 复用权限、受监督执行、History与Session装配 | [网页检索](web-retrieval.md) |
-| `restricted-commands` | 宿主权限、Windows MXC / Mac Seatbelt命令、同Session长命令续接与停止、增量输出及回收 | `run_command`、`poll_command`、`stop_command` | 复用Worker/Coordination/History；活动命令保留Exclusive | [受限命令与权限](restricted-commands.md) |
+| `restricted-commands` | 三档权限、人工／模型审批、Windows MXC／Mac Seatbelt及显式无沙箱命令、续接／停止与回收 | `/permissions`、`run_command`、`poll_command`、`stop_command` | 审批先于Worker；活动命令保留Exclusive，receipt不恢复授权 | [命令与权限审批](restricted-commands.md) |
 | `coding-edits` | 受控Add/Update/Delete/Move多文件Patch、实际部分结果及有界Turn净差异 | 应用会话 `apply_patch`、`get_turn_diff`；库显式 `with_file_editing` | 复用权限、Worker/Exclusive、Call/Output与恢复；界面投影原结果 | [文件编辑与差异](coding-edits.md) |
 | `skills-local-packages` | 有界发现/读取、原生监控与刷新接纳、宿主目录同步、选择权限及使用事实 | `SkillCatalog`、`SkillsSession`、UI/Agent安全边界 | 复用WorldState、受监督执行、容量与持久恢复；具名证据见正文 | [本地 Skills 包](skills-local-packages.md) |
 | `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language` | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |

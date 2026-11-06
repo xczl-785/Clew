@@ -1,10 +1,10 @@
 # 受限命令与权限
 
-Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`。权限由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；纯库默认仍只读，须显式注入命令能力。
+Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`及三档权限审批。受限路径由宿主配置和绑定工作区决定，Windows经MXC helper、Mac经Seatbelt执行；Full Access明确使用无沙箱启动但保留执行监管。纯库默认仍只读，须显式注入命令与审批能力；平台实测限制只看STATUS和交付证据。
 
 ## 使用与配置
 
-`run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入后可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，也不在重启后恢复。Windows PowerShell仍为非交互模式，无审批、提权或裸跑回退。
+`run_command`接收command、可选cwd、timeout（总执行秒数，默认30，上限86400）及yield_time_ms（单次观察1–30000毫秒）。未传yield保持同步；传入可返回process_id，后续poll/stop接收该身份及yield_time_ms（默认1000）。身份绑定Thread/Session，同Session跨Turn可续接，不是系统PID，不在重启后恢复。应用装配后的权限申请参数及`/permissions`操作见[审批指南](../guides/permission-approval.md)，稳定规则见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 长检查示例：`{"command":"cargo test","timeout":1800,"yield_time_ms":1000}`。取得process_id后以poll_command续取输出/终态，或stop_command请求停止。活动命令保留执行域独占，仓库读写Worker在回收后执行；poll/stop不占第二个Worker槽。三语活动摘要区分工具调用完成和进程仍在运行，详情保留原结果。
 
@@ -13,6 +13,7 @@ Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`�
 ```json
 {
   "permissions": {
+    "mode": "ask",
     "profile": "workspace_write",
     "include_temp": true,
     "network": "deny",
@@ -23,9 +24,9 @@ Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`�
 }
 ```
 
-路径列表只接受绝对字面路径，不支持 glob。默认广泛读取、工作区和系统临时目录可写；默认元数据和应用自身文件受写保护。额外 write/read/deny 按约定优先级计算，不能保真表达的嵌套规则会拒绝。`network` 可由宿主设为 `deny` 或 `allow`，模型不能改动；此配置不是全权限模式。
+路径列表只接受绝对字面路径，不支持glob。受限基线默认广泛读取、工作区和系统临时目录可写，元数据和应用文件受写保护；额外write/read/deny按优先级计算，不能保真表达的嵌套规则拒绝。`network`由宿主设为deny／allow，模型只能申请动作级批准。模式为ask／auto／full_access，旧配置缺mode默认ask。Full Access不保留原文件系统沙箱限制，不能用基线只读规则描述其真实边界。
 
-配置须位于目标工作区之外。新建/重新打开会话读取当前配置；当前会话和其子 Agent 保持冻结权限。删除配置后新会话使用默认权限，不复用旧授权。父会话重建后权限不同，会先关闭旧协作组。模型服务切换不会将 History 变成权限来源。
+配置须位于目标工作区之外，新建／重新打开读取当前配置；模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。删除配置后新会话使用默认权限，不复用旧授权。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。History和审批receipt都不是授权来源。
 
 Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动快照”指生成授权集合的时点，不构成新目录拒读承诺。只读、deny 与写范围分别由后端限制。只读目录不是保密目录；需要拒读时使用显式 deny。
 
@@ -39,11 +40,13 @@ Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/RE
 - 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲64KiB，溢出明确报告gap。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
-- 后端支持Windows MXC和macOS Seatbelt；无PTY、交互输入、跨应用后台恢复、授权复用和自动审批。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
+- 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立同步模型reviewer；无PTY、交互输入、持久规则或跨应用后台／审批恢复。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
 
 ## 责任与验证入口
+
+审批控制面为`src/approvals.rs`，工具资源计划为`src/tools/approval.rs`，实际启动门禁为`src/tools/execution.rs`；模型reviewer复用Agent／Model／四只读工具，父子包装器转发授权准备。验证入口包括`approvals::tests`、`approvals::model_reviewer::tests`、`tools::approval::tests`、`tests/approval_admission.rs`、`thread_store::approval_tests`及TUI `permission_approval::tests`。这些分别证明取消／版本／缓存、审查失败、动作视图、真实Worker、持久恢复和UI归属，不能替代用户验收或所有Provider真实判断质量。
 
 人工/Agent 试用按[0009 命令测试清单](../guides/permission-command-checklist.md)记录。cwd 表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，后续修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)，当前进度只看 STATUS；前次基本闭环通过不能代替此次修复验收。
 

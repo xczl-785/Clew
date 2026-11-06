@@ -712,6 +712,77 @@ mod tests {
     }
 
     #[test]
+    fn child_approval_group_observes_parent_mode_without_inheriting_action_grants() {
+        use codebase_agent::approvals::ApprovalMode;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let parent = fixture
+            .factory
+            .assemble(
+                fixture.catalog.create("approval-parent").unwrap(),
+                &snapshot,
+            )
+            .unwrap();
+        let broker = parent.agent.approval_broker().unwrap();
+        let child_factory = fixture
+            .factory
+            .clone()
+            .with_parent_permissions(parent.permissions.clone())
+            .with_parent_approval_broker(Some(broker.clone()));
+        let origin = SubagentOrigin::from_history(
+            "approval-parent",
+            "approval-child",
+            ForkHistory::None,
+            &[],
+        )
+        .unwrap();
+        let child = child_factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("approval-child", "child-session").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        assert!(
+            !child
+                .agent
+                .effective_permissions_snapshot()
+                .unwrap()
+                .is_unrestricted()
+        );
+        broker.set_mode(ApprovalMode::FullAccess);
+        assert!(
+            parent
+                .agent
+                .effective_permissions_snapshot()
+                .unwrap()
+                .is_unrestricted()
+        );
+        assert!(
+            child
+                .agent
+                .effective_permissions_snapshot()
+                .unwrap()
+                .is_unrestricted()
+        );
+        broker.set_mode(ApprovalMode::Ask);
+        assert!(
+            !child
+                .agent
+                .effective_permissions_snapshot()
+                .unwrap()
+                .is_unrestricted()
+        );
+        assert!(broker.pending().is_empty());
+        assert_ne!(
+            parent.agent.approval_session().unwrap().session_id(),
+            child.agent.approval_session().unwrap().session_id()
+        );
+    }
+
+    #[test]
     fn repository_configuration_cannot_grant_session_permissions() {
         let fixture = Fixture::new();
         let config_path = fixture.factory.repository.root().join("config.json");
@@ -1896,6 +1967,7 @@ pub(crate) struct SessionFactory {
     debug_compact: bool,
     skill_environment: Option<SkillEnvironment>,
     inherited_permissions: Option<codebase_agent::permissions::EffectivePermissions>,
+    inherited_approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
     global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
     cache_root_thread_id: Option<String>,
     #[cfg(test)]
@@ -1976,6 +2048,7 @@ impl SessionFactory {
             debug_compact,
             skill_environment: None,
             inherited_permissions: None,
+            inherited_approval_broker: None,
             global_instruction_source: Default::default(),
             cache_root_thread_id: None,
             #[cfg(test)]
@@ -2015,12 +2088,94 @@ impl SessionFactory {
         self.inherited_permissions.as_ref()
     }
 
+    pub fn with_parent_approval_broker(
+        mut self,
+        broker: Option<codebase_agent::approvals::ApprovalBroker>,
+    ) -> Self {
+        self.inherited_approval_broker = broker;
+        self
+    }
+
+    pub fn parent_approval_broker(&self) -> Option<codebase_agent::approvals::ApprovalBroker> {
+        self.inherited_approval_broker.clone()
+    }
+
+    pub fn reuse_approval_broker(
+        &self,
+        mut prepared: PreparedSession,
+        broker: codebase_agent::approvals::ApprovalBroker,
+        config: &codebase_agent::ProductionModelConfig,
+    ) -> PreparedSession {
+        if let Some(permissions) = &prepared.permissions {
+            broker.set_reviewer(Some(std::sync::Arc::new(
+                codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                    config.clone(),
+                    self.repository.clone(),
+                    permissions.read_only_view(),
+                    self.tool_runtime.clone(),
+                    96 * 1024,
+                ),
+            )));
+        }
+        let session = broker.session(&prepared.thread_id, &prepared.session_id);
+        prepared.agent = prepared
+            .agent
+            .map_tool_executor(|tools| tools.with_approvals(session));
+        prepared
+    }
+
+    pub(crate) fn install_approvals(
+        &self,
+        tools: ToolRegistry,
+        identity: &SessionIdentity,
+        mode: codebase_agent::approvals::ApprovalMode,
+        config: &codebase_agent::ProductionModelConfig,
+        permissions: &codebase_agent::permissions::EffectivePermissions,
+    ) -> ToolRegistry {
+        let broker = self.inherited_approval_broker.clone().unwrap_or_else(|| {
+            let broker = codebase_agent::approvals::ApprovalBroker::new(mode, 32);
+            broker.set_reviewer(Some(std::sync::Arc::new(
+                codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                    config.clone(),
+                    self.repository.clone(),
+                    permissions.read_only_view(),
+                    self.tool_runtime.clone(),
+                    96 * 1024,
+                ),
+            )));
+            broker
+        });
+        tools.with_approvals(broker.session(
+            identity.thread_id().as_str(),
+            identity.session_id().as_str(),
+        ))
+    }
+
     pub(crate) fn session_permissions(
         &self,
         history_path: &Path,
     ) -> Result<codebase_agent::permissions::EffectivePermissions, SessionPreparationError> {
+        self.session_policy(history_path)
+            .map(|(permissions, _)| permissions)
+    }
+
+    pub(crate) fn session_policy(
+        &self,
+        history_path: &Path,
+    ) -> Result<
+        (
+            codebase_agent::permissions::EffectivePermissions,
+            codebase_agent::approvals::ApprovalMode,
+        ),
+        SessionPreparationError,
+    > {
         if let Some(permissions) = &self.inherited_permissions {
-            return Ok(permissions.clone());
+            let mode = self
+                .inherited_approval_broker
+                .as_ref()
+                .map(|broker| broker.mode_snapshot().0)
+                .unwrap_or(self.startup_settings.permissions().mode);
+            return Ok((permissions.clone(), mode));
         }
         let mut protected = Vec::new();
         let settings = if let Some(environment) = &self.skill_environment {
@@ -2055,9 +2210,12 @@ impl SessionFactory {
         if let Some(directory) = executable.parent() {
             protected.push(directory.to_path_buf());
         }
-        settings
-            .permissions()
+        let mut permission_settings = settings.permissions().clone();
+        let mode = permission_settings.mode;
+        permission_settings.mode = codebase_agent::approvals::ApprovalMode::Ask;
+        permission_settings
             .resolve(self.repository.root(), &protected)
+            .map(|permissions| (permissions, mode))
             .map_err(|error| error.to_string().into())
     }
 
@@ -2295,7 +2453,7 @@ impl SessionFactory {
         } else {
             ToolRegistry::new(self.repository.clone())
         };
-        let permissions = self.session_permissions(store.path())?;
+        let (permissions, approval_mode) = self.session_policy(store.path())?;
         let tools = tools
             .with_permissions(permissions.clone())
             .map_err(|_| "repository permissions unavailable".to_owned())?
@@ -2322,6 +2480,13 @@ impl SessionFactory {
             .project_instructions()
             .map(|snapshot| snapshot.global_documents())
             .unwrap_or_default();
+        let tools = self.install_approvals(
+            tools,
+            &identity,
+            approval_mode,
+            &snapshot.config,
+            &permissions,
+        );
         let cache_root_thread_id = self
             .cache_root_thread_id
             .clone()

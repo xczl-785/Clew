@@ -1,4 +1,4 @@
-//! Host-owned Mac execution through a fixed Seatbelt launcher.
+//! Host-owned Mac execution with an explicit restricted or Full Access launch.
 //!
 //! Output capture is reused from CodebaseAgent's locally authored Windows owner.
 //! Mac process ownership delegates to the limited Codex-derived process module.
@@ -139,7 +139,7 @@ impl std::fmt::Display for StartError {
         f.write_str(match self {
             Self::InvalidRequest => "invalid or unsupported execution request",
             Self::HelperUnavailable => "fixed Seatbelt launcher unavailable",
-            Self::NotStarted => "Seatbelt launcher was not started",
+            Self::NotStarted => "execution process was not started",
             Self::Unconfirmed => "execution cleanup is unconfirmed",
         })
     }
@@ -159,6 +159,38 @@ pub struct Execution {
 }
 
 impl Execution {
+    /// Explicit Full Access, with the same process-group and output ownership.
+    /// Resource restrictions are rejected rather than silently discarded.
+    pub fn start_unrestricted(
+        request: &ExecutionRequest,
+        output_limit: usize,
+    ) -> Result<Self, StartError> {
+        use crate::request::{Environment, NetworkMode};
+        request.validate().map_err(|_| StartError::InvalidRequest)?;
+        if request.network != NetworkMode::Allow
+            || !request.filesystem.readwrite.is_empty()
+            || !request.filesystem.readonly.is_empty()
+            || !request.filesystem.denied.is_empty()
+            || serde_json::to_vec(request)
+                .map_err(|_| StartError::InvalidRequest)?
+                .len()
+                > MAX_REQUEST_BYTES
+        {
+            return Err(StartError::InvalidRequest);
+        }
+        let Environment::Explicit(environment) = &request.environment else {
+            return Err(StartError::InvalidRequest);
+        };
+        Self::start_prepared(
+            policy::PreparedCommand {
+                argv: request.argv.clone(),
+                cwd: request.cwd.clone(),
+                environment: environment.clone(),
+            },
+            output_limit,
+        )
+    }
+
     pub fn start(
         helper: &Path,
         request: &ExecutionRequest,
@@ -172,6 +204,13 @@ impl Execution {
             return Err(StartError::InvalidRequest);
         }
         let prepared = policy::prepare(request).map_err(|_| StartError::InvalidRequest)?;
+        Self::start_prepared(prepared, output_limit)
+    }
+
+    fn start_prepared(
+        prepared: policy::PreparedCommand,
+        output_limit: usize,
+    ) -> Result<Self, StartError> {
         let (process, stdout_pipe, stderr_pipe) =
             process::Process::spawn(&prepared.argv, &prepared.cwd, &prepared.environment)
                 .map_err(|_| StartError::NotStarted)?;
@@ -328,6 +367,64 @@ fn drain(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod unrestricted_tests {
+    use super::*;
+    use crate::request::{Environment, FileSystemPolicy, NetworkMode};
+
+    fn request(command: &str) -> ExecutionRequest {
+        ExecutionRequest {
+            argv: vec!["/bin/sh".into(), "-c".into(), command.into()],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            environment: Environment::Explicit(vec!["CBA_FULL_ENV=isolated".into()]),
+            filesystem: FileSystemPolicy::default(),
+            network: NetworkMode::Allow,
+        }
+    }
+
+    #[test]
+    fn unrestricted_output_and_exit_without_seatbelt() {
+        let mut execution =
+            Execution::start_unrestricted(&request("printf '%s' \"$CBA_FULL_ENV\"; exit 7"), 2048)
+                .unwrap();
+        let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+        assert!(snapshot.resources_reclaimed);
+        assert_eq!(snapshot.fact, ExecutionFact::RootExited(7));
+        assert_eq!(snapshot.stdout.bytes, b"isolated");
+    }
+
+    #[test]
+    fn unrestricted_timeout_still_reclaims_original_process_group() {
+        let mut execution = Execution::start_unrestricted(&request("/bin/sleep 10"), 2048).unwrap();
+        assert!(
+            !execution
+                .observe(Duration::from_millis(30))
+                .unwrap()
+                .resources_reclaimed
+        );
+        execution.timeout().unwrap();
+        let snapshot = execution.observe(Duration::from_secs(5)).unwrap();
+        assert!(snapshot.resources_reclaimed);
+        assert_eq!(snapshot.stop_reason, Some(StopReason::TimedOut));
+    }
+
+    #[test]
+    fn unrestricted_rejects_remaining_restrictions() {
+        let mut request = request("exit 0");
+        request.network = NetworkMode::Deny;
+        assert!(matches!(
+            Execution::start_unrestricted(&request, 2048),
+            Err(StartError::InvalidRequest)
+        ));
+        request.network = NetworkMode::Allow;
+        request.filesystem.readonly.push(request.cwd.clone());
+        assert!(matches!(
+            Execution::start_unrestricted(&request, 2048),
+            Err(StartError::InvalidRequest)
+        ));
     }
 }
 

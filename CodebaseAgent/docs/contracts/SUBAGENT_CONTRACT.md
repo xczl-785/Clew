@@ -21,7 +21,7 @@
 - 子 Agent 是独立 Thread，拥有自己的 Session、Turn、History，复用公共 Agent 循环。首轮只开放父方与多个直接子方，不开放递归创建与兄弟自由派工。
 - 创建包含初始触发输入。成功表示必要的子身份、关系和初始输入记录完成，执行已交给运行时负责；不表示模型已读或业务完成。创建 Call 只有一个 Output，终结结果通过后续协作通知返回。
 - 创建期间预留容量，初始化失败清理资源，不留下可调度半成品。已形成的持久事实不伪装为未发生；尚未建立持久创建协议的内部增量不得作为生产入口开放。
-- 子方沿用父方规范化 Repository Binding；仓库读取工具保持只读，受限命令继承父会话有效权限，见[权限执行契约](PERMISSION_EXECUTION_CONTRACT.md)。父子共享工具执行域，不得扩大权限或绕过底层执行容量。父会话重建后权限变化时，先关闭旧协作组，避免旧子方保留更宽权限。
+- 子方沿用父方规范化Repository Binding，仓库工具保持只读职责，命令继承父宿主的版本化权限策略，见[权限契约](PERMISSION_EXECUTION_CONTRACT.md)。父子共享执行域和审批broker，具体批准／缓存仍属各自Session，不能绕过底层容量。运行中切档使子方后续动作同步重审；父会话重建且资源基线变化时先关闭旧协作组，避免旧子方保留更宽权限。
 - 应用子方也装配受控apply_patch/get_turn_diff，遵守[编辑契约](EDITING_CONTRACT.md)。包装器须转交真实ToolCallContext，编辑回执与累计差异使用子方自己的Thread/Session/Turn；新Turn重新累计，不能退化为直接库调用scope。父方累计差异不自动合并子方变化；子方修改仍保留在共享磁盘。
 
 ## 背景与模型
@@ -64,7 +64,7 @@
 
 - `list_agents`合并当前驻留与同仓库、同父Thread的历史关系。有效未加载子方显示`Unloaded`及`loaded: false`，不占容量；发现不修复历史、不启动模型、不重投结果。永久关闭身份不列出；已知关系的损坏历史显示`Unavailable`。
 - `followup_task`恢复前重新准入容量，沿用子Thread、创建新Session，再提交本次带父方来源的触发输入，不重放旧工作。`send_message`对未加载子方返回`SubagentUnloaded`；`interrupt_agent`不加载，返回未请求中断；`close_agent`可以直接关闭未加载子方。
-- 创建时保存profile、service、model、protocol及实际生效的reasoning，不保存凭据。恢复从当前配置解析原profile；缺失返回`SubagentModelUnavailable`，service/model/protocol变化返回`SubagentModelChanged`。reasoning沿用子方保存值，重新按当前服务规则校验；不可用则拒绝，不套用基础profile默认值、后来界面偏好或父方设置，不回退到父方模型。
+- 创建时保存profile、service、model、protocol及实际生效的reasoning，不保存凭据。恢复从当前配置解析原profile；缺失返回`SubagentModelUnavailable`，service/model/protocol变化返回`SubagentModelChanged`。reasoning沿用子方保存值，重新按当前服务规则校验；不可用则拒绝，不套用基础profile默认值、后来界面偏好或父方设置，不回退到父方模型。审批由父宿主broker管理，恢复创建独立审批Session，不恢复具体动作批准或缓存；正在运行的子方下一动作消费父策略版本，关闭子方撤销其待审请求，不能误取消父Turn。
 - 生命周期sidecar先持久保存永久关闭意图，再停止驻留驱动。持久化失败不得报告关闭成功。关闭未加载子方先取得独占Thread锁；切换父会话与退出只卸载，不写永久关闭。关闭身份后续派工返回`SubagentClosed`。
 - M1至M3日志缺少可信关闭事实，标为`LegacyLifecycleUnknown`，可读历史但不可恢复；M4元数据缺失或损坏也不推定为开放身份。
 - 名称对应多个可发现子方时返回`AmbiguousSubagentUseId`，调用方须使用明确子Thread ID。

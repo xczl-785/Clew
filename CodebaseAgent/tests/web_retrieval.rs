@@ -101,6 +101,42 @@ impl WebRetrieval for Service {
     }
 }
 
+#[tokio::test]
+async fn denied_network_is_not_used_until_the_exact_search_is_approved() {
+    use codebase_agent::approvals::{ApprovalBroker, ApprovalMode, Decision};
+    let fixture = Fixture::new();
+    let service = Arc::new(Service::default());
+    let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+    let tools = fixture
+        .registry(service.clone(), NetworkPermission::Deny)
+        .with_approvals(broker.session("web-approval", "session"));
+    let model = ScriptedModel::from_responses([
+        call("web_search", json!({"query":"public documentation"})),
+        ModelResponse::final_text("done"),
+    ]);
+    let mut agent = Agent::with_tool_executor(
+        model,
+        tools,
+        AgentLimits::new(1, 65536).unwrap(),
+        SessionIdentity::new("web-approval", "session").unwrap(),
+    );
+    let run = agent.run_turn("search public documentation");
+    tokio::pin!(run);
+    let wait = async {
+        loop {
+            if let Some(request) = broker.pending().first() {
+                break request.request_id;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let id = tokio::select! { _=&mut run=>panic!("unapproved search ran"),id=tokio::time::timeout(std::time::Duration::from_secs(3),wait)=>id.unwrap() };
+    assert_eq!(service.searches.load(Ordering::Relaxed), 0);
+    broker.respond(id, Decision::Approved).unwrap();
+    run.await.unwrap();
+    assert_eq!(service.searches.load(Ordering::Relaxed), 1);
+}
+
 fn call(name: &str, arguments: Value) -> ModelResponse {
     ModelResponse::tool_call(ToolCallIntent::new(
         ProviderCallId::new("web-call"),

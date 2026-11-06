@@ -12,11 +12,16 @@ pub struct ToolResultPublisher {
     id: u64,
     supervisor: std::sync::mpsc::Sender<WorkerEvent>,
     published: bool,
+    approval: Option<crate::approvals::Receipt>,
 }
 
 impl ToolResultPublisher {
     /// Publish only after the worker has returned and its permit is released.
     pub fn complete(&mut self, result: ToolResult) -> bool {
+        let result = match &self.approval {
+            Some(receipt) => result.with_approval(receipt.clone()),
+            None => result,
+        };
         if self.published {
             return false;
         }
@@ -35,6 +40,10 @@ impl ToolResultPublisher {
 
     /// At most one result enters the existing Call/Output path.
     pub fn publish(&mut self, result: ToolResult) -> bool {
+        let result = match &self.approval {
+            Some(receipt) => result.with_approval(receipt.clone()),
+            None => result,
+        };
         if self.published {
             return false;
         }
@@ -375,6 +384,50 @@ impl ToolExecutionRuntime {
         cancellation: TurnCancellation,
         context: Option<super::ToolCallContext<'_>>,
     ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
+        self.start_authorized_in_context(
+            executor,
+            thread_id,
+            tool_name,
+            arguments,
+            concurrency,
+            cancellation,
+            context,
+            None,
+        )
+    }
+
+    pub(crate) fn start_authorized_in_context<T: ToolExecutor>(
+        &self,
+        executor: &mut T,
+        thread_id: &str,
+        tool_name: &str,
+        arguments: &str,
+        concurrency: ToolConcurrency,
+        cancellation: TurnCancellation,
+        context: Option<super::ToolCallContext<'_>>,
+        mut authorization: Option<crate::approvals::Authorization>,
+    ) -> Result<oneshot::Receiver<ToolResult>, ToolResult> {
+        if let Some(authorization) = &authorization {
+            let identity = authorization.identity();
+            let matches = context.as_ref().is_some_and(|context| {
+                identity.thread_id == context.identity.thread_id().as_str()
+                    && identity.session_id == context.identity.session_id().as_str()
+                    && identity.turn == context.turn_id.value()
+                    && identity.step == context.step_id.value()
+                    && identity.call_id == context.call_id.value()
+            });
+            if !matches
+                || authorization.action().tool_name() != tool_name
+                || serde_json::from_str::<serde_json::Value>(arguments)
+                    .ok()
+                    .as_ref()
+                    != Some(authorization.action().arguments())
+            {
+                return Err(super::approval_failure(
+                    crate::approvals::ApprovalError::IdentityMismatch,
+                ));
+            }
+        }
         let id = {
             let mut state = self.state.lock().expect("execution state lock poisoned");
             if state.shutting_down {
@@ -424,27 +477,50 @@ impl ToolExecutionRuntime {
             concurrency,
             id,
         };
-        let managed_job = executor.prepare_managed(tool_name, arguments, context.as_ref());
+        let managed_job = match authorization.as_ref() {
+            Some(authorization) => executor.prepare_authorized_managed(
+                tool_name,
+                arguments,
+                context.as_ref(),
+                authorization,
+            ),
+            None => executor.prepare_managed(tool_name, arguments, context.as_ref()),
+        };
         let managed = managed_job.is_some();
-        let job = match managed_job {
+        let job: Box<
+            dyn FnOnce(TurnCancellation, Option<crate::approvals::Receipt>) -> ToolResult + Send,
+        > = match managed_job {
             Some(job) => {
-                let publisher = ToolResultPublisher {
-                    id,
-                    supervisor: self.supervisor.clone(),
-                    published: false,
-                };
-                Box::new(move |token| {
+                let supervisor = self.supervisor.clone();
+                Box::new(move |token, receipt| {
+                    let publisher = ToolResultPublisher {
+                        id,
+                        supervisor,
+                        published: false,
+                        approval: receipt,
+                    };
                     job(token, publisher);
                     failure(
                         "ManagedToolResultMissing",
                         "managed worker returned without a result",
                     )
-                }) as super::ToolJob
+                })
             }
-            None => match context {
-                Some(context) => executor.prepare_in_context(tool_name, arguments, context),
-                None => executor.prepare(tool_name, arguments),
-            },
+            None => {
+                let job = match context {
+                    Some(context) => match authorization.as_ref() {
+                        Some(authorization) => executor.prepare_authorized_in_context(
+                            tool_name,
+                            arguments,
+                            context,
+                            authorization,
+                        ),
+                        None => executor.prepare_in_context(tool_name, arguments, context),
+                    },
+                    None => executor.prepare(tool_name, arguments),
+                };
+                Box::new(move |token, _| job(token))
+            }
         };
         let (sender, receiver) = oneshot::channel();
         let (begin, ready) = std::sync::mpsc::channel();
@@ -463,8 +539,37 @@ impl ToolExecutionRuntime {
                 let _notification = ExitNotification { id, supervisor };
                 tracing::dispatcher::with_default(&worker_dispatch, || {
                     worker_span.in_scope(|| {
+                        if cancellation.is_cancelled() {
+                            return match authorization.as_ref() {
+                                Some(authorization) => super::cancelled().with_approval(
+                                    crate::approvals::Receipt::from_error(
+                                        authorization.mode(),
+                                        authorization.version(),
+                                        crate::approvals::ApprovalError::Cancelled,
+                                    ),
+                                ),
+                                None => super::cancelled(),
+                            };
+                        }
+                        if let Some(authorization) = authorization.as_mut()
+                            && let Err(error) = authorization.commit_start()
+                        {
+                            let receipt = crate::approvals::Receipt::from_error(
+                                authorization.mode(),
+                                authorization.version(),
+                                error.clone(),
+                            );
+                            return super::approval_failure(error).with_approval(receipt);
+                        }
                         tracing::info!(event = "tool_worker_started");
-                        job(cancellation)
+                        let receipt = authorization
+                            .as_ref()
+                            .map(|authorization| authorization.receipt());
+                        let result = job(cancellation, receipt.clone());
+                        match receipt {
+                            Some(receipt) => result.with_approval(receipt),
+                            None => result,
+                        }
                     })
                 })
             });

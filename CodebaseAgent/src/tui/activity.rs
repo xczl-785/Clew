@@ -521,9 +521,18 @@ impl ActivityGroup {
                                 .clone()
                                 .unwrap_or_else(|| locale.format(&messages::tool_no_result())),
                         ));
-                        let content = super::patch_details::formatted(detail, locale)
+                        let mut content = super::patch_details::formatted(detail, locale)
                             .map(|formatted| format!("{formatted}\n\n{raw_content}"))
                             .unwrap_or(raw_content);
+                        if let Some(receipt) = &detail.approval {
+                            content.push_str("\n\n");
+                            content.push_str(&locale.format(&messages::approval_record()));
+                            content.push('\n');
+                            content.push_str(
+                                &serde_json::to_string_pretty(receipt)
+                                    .expect("approval receipt serializes"),
+                            );
+                        }
                         lines.extend(indented_rows(
                             entry,
                             part,
@@ -1079,6 +1088,7 @@ mod tests {
                 arguments: Some(serde_json::json!({"patch": "*** Begin Patch\n*** Update File: 中文/main.rs\n@@\n-old\n+new\n*** End Patch"}).to_string()),
                 output: Some(output.to_string()),
                 is_error: true,
+                approval: None,
             },
         )]);
         (group, tools)
@@ -1227,6 +1237,7 @@ mod tests {
                         arguments: Some(r#"{"path":"src/main.rs"}"#.into()),
                         output: Some("raw output".into()),
                         is_error: status == ToolStatus::Failure,
+                        approval: None,
                     },
                 )]);
                 let lines = group.lines_localized(0, 100, &tools, None, false, &locale);

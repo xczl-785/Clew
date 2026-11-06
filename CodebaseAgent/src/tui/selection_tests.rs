@@ -395,6 +395,7 @@ fn tool_summary_drag_selects_but_stationary_click_toggles_disclosure() {
             tool_name: "read_file".into(),
             arguments: Some("{\"path\":\"sample.rs\"}".into()),
             output: Some("contents".into()),
+            approval: None,
             is_error: false,
         },
     );

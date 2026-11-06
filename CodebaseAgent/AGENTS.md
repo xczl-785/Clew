@@ -31,7 +31,7 @@ Codex 只作为架构参考和后期大型测试目标。本项目不得成为 C
 
 ## 不可越过的边界
 
-- 仓库读取工具保持只读边界；受限命令可在宿主有效权限允许的范围内读写，遵守[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不得裸跑或自动扩权。
+- 仓库读取工具保持只读边界；命令在宿主有效权限及具体批准范围内执行，遵守[权限执行契约](docs/contracts/PERMISSION_EXECUTION_CONTRACT.md)，不得绕过准入、自动扩权或因沙箱失败静默普通执行；显式Full Access仍受统一执行监管。
 - 仓库访问、工具输出、Call/Output 因果关系和证据要求以 `BEHAVIOR_CONTRACT.md` 路由的主题契约为准，不能用实现便利弱化。
 - 当前允许做什么、何时可以进入代码里程碑，只以 `STATUS.md` 为准；延期主题的重开条件见 `DEFERRED.md`。
 - 只推进已确认范围，不批量生成无当前需求的实现骨架，不引入另一套高层 Agent 编排框架替代本工程控制面。

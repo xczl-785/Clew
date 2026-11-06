@@ -27,6 +27,15 @@ pub(crate) struct CollaborationOwner {
     session: Option<Arc<SubagentSession>>,
 }
 impl CollaborationOwner {
+    pub fn approval_broker(
+        &self,
+        parent: &str,
+    ) -> Option<codebase_agent::approvals::ApprovalBroker> {
+        self.session
+            .as_ref()
+            .filter(|session| session.parent() == parent)
+            .and_then(|session| session.factory.lock().unwrap().parent_approval_broker())
+    }
     /// Rebuilt parent sessions cannot leave children running with older, broader grants.
     pub async fn retain_permissions(
         &mut self,
@@ -144,6 +153,14 @@ pub(crate) struct ChildTools {
     parent: String,
     parent_inbox: CollaborationInbox,
     inbox: CollaborationInbox,
+}
+
+impl Drop for ChildTools {
+    fn drop(&mut self) {
+        if let Some(session) = self.repository_tools.approval_session() {
+            session.close();
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -294,6 +311,45 @@ fn wait(
     })
 }
 impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
+    fn approval_session(&self) -> Option<&codebase_agent::approvals::ApprovalSession> {
+        self.repository_tools.approval_session()
+    }
+    fn effective_permissions_snapshot(
+        &self,
+    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+        self.repository_tools.effective_permissions_snapshot()
+    }
+    fn prepare_authorization(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> Option<codebase_agent::ToolAuthorizationFuture> {
+        self.repository_tools
+            .prepare_authorization(name, args, context, cancellation)
+    }
+    fn prepare_authorized_managed(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: Option<&ToolCallContext<'_>>,
+        authorization: &codebase_agent::approvals::Authorization,
+    ) -> Option<codebase_agent::ManagedToolJob> {
+        self.repository_tools
+            .prepare_authorized_managed(name, args, context, authorization)
+    }
+    fn prepare_authorized_in_context(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: ToolCallContext<'_>,
+        authorization: &codebase_agent::approvals::Authorization,
+    ) -> ToolJob {
+        self.repository_tools
+            .prepare_authorized_in_context(name, args, context, authorization)
+    }
+
     fn effective_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions()
     }
@@ -640,6 +696,45 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
     }
 }
 impl ToolExecutor for ChildTools {
+    fn approval_session(&self) -> Option<&codebase_agent::approvals::ApprovalSession> {
+        self.repository_tools.approval_session()
+    }
+    fn effective_permissions_snapshot(
+        &self,
+    ) -> Option<codebase_agent::permissions::EffectivePermissions> {
+        self.repository_tools.effective_permissions_snapshot()
+    }
+    fn prepare_authorization(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> Option<codebase_agent::ToolAuthorizationFuture> {
+        self.repository_tools
+            .prepare_authorization(name, args, context, cancellation)
+    }
+    fn prepare_authorized_managed(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: Option<&ToolCallContext<'_>>,
+        authorization: &codebase_agent::approvals::Authorization,
+    ) -> Option<codebase_agent::ManagedToolJob> {
+        self.repository_tools
+            .prepare_authorized_managed(name, args, context, authorization)
+    }
+    fn prepare_authorized_in_context(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: ToolCallContext<'_>,
+        authorization: &codebase_agent::approvals::Authorization,
+    ) -> ToolJob {
+        self.repository_tools
+            .prepare_authorized_in_context(name, args, context, authorization)
+    }
+
     fn effective_permissions(&self) -> Option<&codebase_agent::permissions::EffectivePermissions> {
         self.repository_tools.effective_permissions()
     }

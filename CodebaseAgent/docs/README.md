@@ -19,6 +19,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [PERSISTENCE_CONTRACT.md](contracts/PERSISTENCE_CONTRACT.md) | Thread 持久事实、恢复与自动压缩 | 修改持久或上下文恢复行为时 | 相应行为经确认后变化时 |
 | [SUBAGENT_CONTRACT.md](contracts/SUBAGENT_CONTRACT.md) | 子方创建、背景、容量、通信与生命周期目标 | 规划或实现协作阶段时 | 已确认协作行为改变时 |
 | [PERMISSION_EXECUTION_CONTRACT.md](contracts/PERMISSION_EXECUTION_CONTRACT.md) | 会话有效权限、命令沙盒及执行事实边界 | 修改权限、受限命令或权限生命周期时 | 已确认行为改变时 |
+| [permission-approval.md](guides/permission-approval.md) | 三档选择、父子审批、默认保存与结果查看 | 操作或体验权限审批时 | 权限交互入口变化时 |
 | [REPOSITORY_CONTRACT.md](contracts/REPOSITORY_CONTRACT.md) | 只读工具与仓库安全边界 | 修改仓库工具或安全规则时 | 相应行为经确认后变化时 |
 | [WEB_RETRIEVAL_CONTRACT.md](contracts/WEB_RETRIEVAL_CONTRACT.md) | 公开搜索、网页正文、Session内存续读/定位及来源 | 修改网页工具、检索服务或页面生命周期时 | 相应行为经确认后变化时 |
 | [EDITING_CONTRACT.md](contracts/EDITING_CONTRACT.md) | apply_patch受控写入、多文件实际结果及Turn累计差异 | 修改编辑、差异或对应生命周期时 | 相应行为改变时；当前入口与回归见编辑能力 |

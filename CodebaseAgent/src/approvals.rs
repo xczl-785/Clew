@@ -1,0 +1,691 @@
+//! Host-owned approval requests and single-use execution admission.
+
+pub mod model_reviewer;
+pub mod receipt;
+pub use receipt::{ApprovalSource, Receipt};
+#[cfg(test)]
+mod tests;
+
+use crate::TurnCancellation;
+use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{Notify, oneshot};
+
+const MAX_SESSION_APPROVALS: usize = 64;
+const MAX_RECENT_FAILURES: usize = 32;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode {
+    #[default]
+    Ask,
+    Auto,
+    FullAccess,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    Approved,
+    ApprovedForSession,
+    Denied,
+    Abort,
+    TimedOut,
+    ReviewFailed,
+    /// Only the reviewer input-budget path may request manual fallback.
+    FallbackToUser,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalError {
+    Denied,
+    Abort,
+    TimedOut,
+    ReviewFailed,
+    Cancelled,
+    Stale,
+    AlreadyConsumed,
+    QueueFull,
+    UnknownRequest,
+    WrongReviewer,
+    IdentityMismatch,
+    SessionClosed,
+}
+
+impl ApprovalError {
+    pub fn decision(&self) -> Option<Decision> {
+        match self {
+            Self::Denied => Some(Decision::Denied),
+            Self::Abort => Some(Decision::Abort),
+            Self::TimedOut => Some(Decision::TimedOut),
+            Self::ReviewFailed => Some(Decision::ReviewFailed),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub thread_id: String,
+    pub session_id: String,
+    pub turn: u64,
+    pub step: u64,
+    pub call_id: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    tool_name: String,
+    arguments: Value,
+    reason: Option<String>,
+    additional_permissions: bool,
+    context: String,
+}
+
+impl Action {
+    pub fn new(
+        tool_name: impl Into<String>,
+        arguments: Value,
+        reason: Option<String>,
+        additional_permissions: bool,
+    ) -> Self {
+        Self {
+            tool_name: tool_name.into(),
+            arguments,
+            reason,
+            additional_permissions,
+            context: String::new(),
+        }
+    }
+
+    pub fn tool_name(&self) -> &str {
+        &self.tool_name
+    }
+    pub fn arguments(&self) -> &Value {
+        &self.arguments
+    }
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+    pub fn additional_permissions(&self) -> bool {
+        self.additional_permissions
+    }
+
+    pub fn with_context(mut self, context: impl Into<String>) -> Self {
+        self.context = context.into();
+        self
+    }
+
+    pub fn context(&self) -> &str {
+        &self.context
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalRequest {
+    pub request_id: u64,
+    pub identity: Identity,
+    pub action: Action,
+    pub mode: ApprovalMode,
+    pub version: u64,
+}
+
+pub trait ApprovalReviewer: Send + Sync {
+    fn review<'a>(
+        &'a self,
+        request: &'a ApprovalRequest,
+        cancellation: &'a TurnCancellation,
+    ) -> BoxFuture<'a, Decision>;
+
+    fn receipt(&self, _request_id: u64) -> Option<Receipt> {
+        None
+    }
+}
+
+#[derive(Clone)]
+pub struct ApprovalBroker {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    changed: Notify,
+}
+
+struct State {
+    mode: ApprovalMode,
+    version: u64,
+    pending_limit: usize,
+    next_request: u64,
+    next_session: u64,
+    pending: BTreeMap<u64, Pending>,
+    sessions: BTreeMap<u64, SessionState>,
+    reviewer: Option<Arc<dyn ApprovalReviewer>>,
+}
+
+struct Pending {
+    request: ApprovalRequest,
+    session_key: u64,
+    response: oneshot::Sender<Result<Decision, ApprovalError>>,
+    cancellation: TurnCancellation,
+}
+
+struct SessionState {
+    cache: HashSet<[u8; 32]>,
+    failures: VecDeque<(Identity, Receipt)>,
+}
+
+#[derive(Clone)]
+pub struct ApprovalSession {
+    inner: Arc<SessionInner>,
+}
+
+struct SessionInner {
+    broker: ApprovalBroker,
+    key: u64,
+    thread_id: String,
+    session_id: String,
+}
+
+pub struct Authorization {
+    session: ApprovalSession,
+    identity: Identity,
+    action: Action,
+    mode: ApprovalMode,
+    version: u64,
+    decision: Decision,
+    cancellation: TurnCancellation,
+    consumed: bool,
+    cache_key: [u8; 32],
+    receipt: Receipt,
+}
+
+struct PendingGuard {
+    broker: ApprovalBroker,
+    request_id: u64,
+    review_cancellation: TurnCancellation,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        self.review_cancellation.cancel();
+        self.broker
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .remove(&self.request_id);
+        self.broker.shared.changed.notify_waiters();
+    }
+}
+
+impl ApprovalBroker {
+    pub fn new(mode: ApprovalMode, pending_limit: usize) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State {
+                    mode,
+                    version: 0,
+                    pending_limit,
+                    next_request: 0,
+                    next_session: 0,
+                    pending: BTreeMap::new(),
+                    sessions: BTreeMap::new(),
+                    reviewer: None,
+                }),
+                changed: Notify::new(),
+            }),
+        }
+    }
+
+    pub fn mode_snapshot(&self) -> (ApprovalMode, u64) {
+        let state = self.shared.state.lock().unwrap();
+        (state.mode, state.version)
+    }
+
+    pub fn set_mode(&self, mode: ApprovalMode) {
+        self.update_policy(Some(mode), None);
+    }
+
+    pub fn invalidate(&self) {
+        self.update_policy(None, None);
+    }
+
+    pub fn set_reviewer(&self, reviewer: Option<Arc<dyn ApprovalReviewer>>) {
+        self.update_policy(None, Some(reviewer));
+    }
+
+    pub fn has_reviewer(&self) -> bool {
+        self.shared.state.lock().unwrap().reviewer.is_some()
+    }
+
+    fn update_policy(
+        &self,
+        mode: Option<ApprovalMode>,
+        reviewer: Option<Option<Arc<dyn ApprovalReviewer>>>,
+    ) {
+        let mut state = self.shared.state.lock().unwrap();
+        if let Some(mode) = mode {
+            state.mode = mode;
+        }
+        if let Some(reviewer) = reviewer {
+            state.reviewer = reviewer;
+        }
+        state.version += 1;
+        for session in state.sessions.values_mut() {
+            session.cache.clear();
+        }
+        for pending in std::mem::take(&mut state.pending).into_values() {
+            let _ = pending.response.send(Err(ApprovalError::Stale));
+        }
+        drop(state);
+        self.shared.changed.notify_waiters();
+    }
+
+    pub fn session(
+        &self,
+        thread_id: impl Into<String>,
+        session_id: impl Into<String>,
+    ) -> ApprovalSession {
+        let mut state = self.shared.state.lock().unwrap();
+        let key = state.next_session;
+        state.next_session += 1;
+        state.sessions.insert(
+            key,
+            SessionState {
+                cache: HashSet::new(),
+                failures: VecDeque::new(),
+            },
+        );
+        ApprovalSession {
+            inner: Arc::new(SessionInner {
+                broker: self.clone(),
+                key,
+                thread_id: thread_id.into(),
+                session_id: session_id.into(),
+            }),
+        }
+    }
+
+    pub fn pending(&self) -> Vec<ApprovalRequest> {
+        self.shared
+            .state
+            .lock()
+            .unwrap()
+            .pending
+            .values()
+            .filter(|p| !p.cancellation.is_cancelled())
+            .map(|p| p.request.clone())
+            .collect()
+    }
+
+    pub async fn changed(&self) {
+        self.shared.changed.notified().await;
+    }
+
+    pub fn respond(&self, request_id: u64, decision: Decision) -> Result<(), ApprovalError> {
+        let mut state = self.shared.state.lock().unwrap();
+        let pending = state
+            .pending
+            .get(&request_id)
+            .ok_or(ApprovalError::UnknownRequest)?;
+        if pending.cancellation.is_cancelled() {
+            state.pending.remove(&request_id);
+            return Err(ApprovalError::Cancelled);
+        }
+        if pending.request.mode != ApprovalMode::Ask {
+            return Err(ApprovalError::WrongReviewer);
+        }
+        let pending = state.pending.remove(&request_id).unwrap();
+        let result = pending
+            .response
+            .send(Ok(decision))
+            .map_err(|_| ApprovalError::UnknownRequest);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        result
+    }
+
+    /// Cancels the issuing turn, including a model-reviewed request. This never grants authority.
+    pub fn cancel_request(&self, request_id: u64) -> Result<(), ApprovalError> {
+        let mut state = self.shared.state.lock().unwrap();
+        let pending = state
+            .pending
+            .remove(&request_id)
+            .ok_or(ApprovalError::UnknownRequest)?;
+        pending.cancellation.cancel();
+        let _ = pending.response.send(Err(ApprovalError::Cancelled));
+        drop(state);
+        self.shared.changed.notify_waiters();
+        Ok(())
+    }
+}
+
+impl ApprovalSession {
+    pub fn receipt_for(&self, identity: &Identity) -> Option<Receipt> {
+        let state = self.inner.broker.shared.state.lock().unwrap();
+        state
+            .sessions
+            .get(&self.inner.key)?
+            .failures
+            .iter()
+            .rev()
+            .find(|(saved, _)| saved == identity)
+            .map(|(_, receipt)| receipt.clone())
+    }
+
+    fn record_failure(&self, identity: &Identity, receipt: Receipt) {
+        let mut state = self.inner.broker.shared.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(&self.inner.key) {
+            if session.failures.len() == MAX_RECENT_FAILURES {
+                session.failures.pop_front();
+            }
+            session.failures.push_back((identity.clone(), receipt));
+        }
+    }
+
+    fn rejected(
+        &self,
+        identity: &Identity,
+        request: &ApprovalRequest,
+        source: ApprovalSource,
+        review: Option<Receipt>,
+        error: ApprovalError,
+    ) -> ApprovalError {
+        let mut receipt = review
+            .unwrap_or_else(|| Receipt::from_error(request.mode, request.version, error.clone()));
+        receipt.mode = request.mode;
+        receipt.version = request.version;
+        receipt.source = source;
+        receipt.decision = error.decision();
+        receipt.start_admitted = false;
+        receipt.failure = Some(error.clone());
+        self.record_failure(identity, receipt);
+        error
+    }
+    pub fn broker(&self) -> ApprovalBroker {
+        self.inner.broker.clone()
+    }
+    pub fn thread_id(&self) -> &str {
+        &self.inner.thread_id
+    }
+    pub fn session_id(&self) -> &str {
+        &self.inner.session_id
+    }
+
+    pub fn close(&self) {
+        let broker = &self.inner.broker;
+        let mut state = broker.shared.state.lock().unwrap();
+        state.sessions.remove(&self.inner.key);
+        let ids: Vec<_> = state
+            .pending
+            .iter()
+            .filter(|(_, p)| p.session_key == self.inner.key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(pending) = state.pending.remove(&id) {
+                let _ = pending.response.send(Err(ApprovalError::SessionClosed));
+            }
+        }
+        drop(state);
+        broker.shared.changed.notify_waiters();
+    }
+
+    pub async fn authorize(
+        &self,
+        identity: Identity,
+        action: Action,
+        needs_approval: bool,
+        cancellation: &TurnCancellation,
+    ) -> Result<Authorization, ApprovalError> {
+        if identity.thread_id != self.inner.thread_id
+            || identity.session_id != self.inner.session_id
+        {
+            return Err(ApprovalError::IdentityMismatch);
+        }
+        if cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        // Store only a canonical action digest, never large command or patch bodies.
+        // Conversation evidence and explanation text do not widen the approved scope.
+        let mut key_data = json!({
+            "tool": action.tool_name,
+            "arguments": action.arguments,
+            "additional_permissions": action.additional_permissions,
+        });
+        key_data.sort_all_objects();
+        let encoded = serde_json::to_vec(&key_data).expect("JSON action is serializable");
+        let cache_key: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, &encoded)
+            .as_ref()
+            .try_into()
+            .expect("SHA-256 digest length");
+        let broker = &self.inner.broker;
+        let (request, receiver, reviewer, immediate) = {
+            let mut state = broker.shared.state.lock().unwrap();
+            let session = state
+                .sessions
+                .get(&self.inner.key)
+                .ok_or(ApprovalError::SessionClosed)?;
+            let mode = state.mode;
+            let version = state.version;
+            let immediate = if mode == ApprovalMode::FullAccess || !needs_approval {
+                Some(Decision::Approved)
+            } else if session.cache.contains(&cache_key) {
+                Some(Decision::ApprovedForSession)
+            } else {
+                None
+            };
+            let request = ApprovalRequest {
+                request_id: state.next_request,
+                identity: identity.clone(),
+                action: action.clone(),
+                mode,
+                version,
+            };
+            if immediate.is_some() {
+                (request, None, None, immediate)
+            } else {
+                state
+                    .pending
+                    .retain(|_, pending| !pending.cancellation.is_cancelled());
+                if state.pending.len() >= state.pending_limit {
+                    return Err(ApprovalError::QueueFull);
+                }
+                let reviewer = state.reviewer.clone();
+                if mode == ApprovalMode::Auto && reviewer.is_none() {
+                    return Err(ApprovalError::ReviewFailed);
+                }
+                state.next_request += 1;
+                let (sender, receiver) = oneshot::channel();
+                state.pending.insert(
+                    request.request_id,
+                    Pending {
+                        request: request.clone(),
+                        session_key: self.inner.key,
+                        response: sender,
+                        cancellation: cancellation.clone(),
+                    },
+                );
+                (request, Some(receiver), reviewer, None)
+            }
+        };
+        let mut source = if request.mode == ApprovalMode::FullAccess {
+            ApprovalSource::FullAccess
+        } else if immediate == Some(Decision::ApprovedForSession) {
+            ApprovalSource::SessionCache
+        } else if immediate.is_some() {
+            ApprovalSource::PolicyAllow
+        } else if request.mode == ApprovalMode::Auto {
+            ApprovalSource::Automatic
+        } else {
+            ApprovalSource::User
+        };
+        let mut review_receipt = None;
+        let decision = if let Some(decision) = immediate {
+            decision
+        } else {
+            let guard = PendingGuard {
+                broker: broker.clone(),
+                request_id: request.request_id,
+                review_cancellation: TurnCancellation::new(),
+            };
+            broker.shared.changed.notify_waiters();
+            let mut receiver = receiver.expect("pending request has a response channel");
+            let decision = if request.mode == ApprovalMode::Auto {
+                let reviewer = reviewer
+                    .as_ref()
+                    .expect("automatic review requires an installed reviewer");
+                let decision = tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => Err(ApprovalError::Cancelled),
+                    result = &mut receiver => result.unwrap_or(Err(ApprovalError::SessionClosed)),
+                    decision = reviewer.review(&request, &guard.review_cancellation) => Ok(decision),
+                };
+                review_receipt = reviewer.receipt(request.request_id);
+                decision
+            } else {
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => Err(ApprovalError::Cancelled),
+                    result = &mut receiver => result.unwrap_or(Err(ApprovalError::SessionClosed)),
+                }
+            };
+            let decision = if decision == Ok(Decision::FallbackToUser) {
+                source = ApprovalSource::User;
+                {
+                    let mut state = broker.shared.state.lock().unwrap();
+                    let pending = state
+                        .pending
+                        .get_mut(&request.request_id)
+                        .ok_or(ApprovalError::Stale)?;
+                    pending.request.mode = ApprovalMode::Ask;
+                }
+                broker.shared.changed.notify_waiters();
+                tokio::select! {
+                    biased;
+                    _ = cancellation.cancelled() => Err(ApprovalError::Cancelled),
+                    result = &mut receiver => result.unwrap_or(Err(ApprovalError::SessionClosed)),
+                }
+            } else {
+                decision
+            };
+            drop(guard);
+            match decision {
+                Ok(decision) => decision,
+                Err(error) => {
+                    return Err(self.rejected(&identity, &request, source, review_receipt, error));
+                }
+            }
+        };
+        let error = match decision {
+            Decision::Approved | Decision::ApprovedForSession => None,
+            Decision::Denied => Some(ApprovalError::Denied),
+            Decision::Abort => Some(ApprovalError::Abort),
+            Decision::TimedOut => Some(ApprovalError::TimedOut),
+            Decision::ReviewFailed | Decision::FallbackToUser => Some(ApprovalError::ReviewFailed),
+        };
+        if let Some(error) = error {
+            return Err(self.rejected(&identity, &request, source, review_receipt, error));
+        }
+        if cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        let state = broker.shared.state.lock().unwrap();
+        if state.version != request.version {
+            return Err(ApprovalError::Stale);
+        }
+        if !state.sessions.contains_key(&self.inner.key) {
+            return Err(ApprovalError::SessionClosed);
+        }
+        let mut receipt = review_receipt
+            .unwrap_or_else(|| Receipt::new(request.mode, request.version, decision.clone()));
+        receipt.mode = request.mode;
+        receipt.version = request.version;
+        receipt.decision = Some(decision.clone());
+        receipt.source = source;
+        receipt.failure = None;
+        receipt.start_admitted = false;
+        Ok(Authorization {
+            session: self.clone(),
+            identity,
+            action,
+            mode: request.mode,
+            version: request.version,
+            decision,
+            cancellation: cancellation.clone(),
+            consumed: false,
+            cache_key,
+            receipt,
+        })
+    }
+}
+
+impl Authorization {
+    pub fn receipt(&self) -> Receipt {
+        let mut receipt = self.receipt.clone();
+        receipt.start_admitted = self.consumed;
+        receipt
+    }
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+    pub fn action(&self) -> &Action {
+        &self.action
+    }
+    pub fn mode(&self) -> ApprovalMode {
+        self.mode
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+    pub fn decision(&self) -> &Decision {
+        &self.decision
+    }
+    pub fn commit_start(&mut self) -> Result<(), ApprovalError> {
+        let mut state = self.session.inner.broker.shared.state.lock().unwrap();
+        if self.consumed {
+            return Err(ApprovalError::AlreadyConsumed);
+        }
+        if self.cancellation.is_cancelled() {
+            return Err(ApprovalError::Cancelled);
+        }
+        if state.version != self.version {
+            return Err(ApprovalError::Stale);
+        }
+        let session = state
+            .sessions
+            .get_mut(&self.session.inner.key)
+            .ok_or(ApprovalError::SessionClosed)?;
+        if self.decision == Decision::ApprovedForSession {
+            if session.cache.len() < MAX_SESSION_APPROVALS
+                || session.cache.contains(&self.cache_key)
+            {
+                session.cache.insert(self.cache_key);
+            } else {
+                // This action is approved once; existing session grants remain intact.
+                self.decision = Decision::Approved;
+                self.receipt.decision = Some(Decision::Approved);
+            }
+        }
+        self.consumed = true;
+        Ok(())
+    }
+}
+
+impl Drop for SessionInner {
+    fn drop(&mut self) {
+        self.broker
+            .shared
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .remove(&self.key);
+    }
+}

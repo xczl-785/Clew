@@ -91,6 +91,19 @@ CodebaseAgent resolves the host-only adapter with `default-features = false`. Th
 
 ## Inventory freshness
 
+### Explicit Full Access adaptation (2026-11-06)
+
+Locally authored `execution::Execution::start_unrestricted` and
+`launcher::spawn_unrestricted` add an explicitly selected, helper-free launch.
+They reuse the existing atomic Job attribute assignment, private kill-on-close
+Job, output capture, root-result observation and descendant cleanup owner.
+The normal `start(helper, request, limit)` path still uses MXC without an ordinary
+execution fallback. The unrestricted entry rejects leftover filesystem/network
+restrictions and non-explicit environments instead of silently discarding them.
+No additional upstream code or third-party dependency was copied. Native fixture
+coverage includes argv quoting/Unicode, environment filtering, isolated writing,
+timeouts, same-Job descendant cancellation and CBA long-command continuation.
+
 The retained Windows host/helper inventories are snapshots of shared lock SHA-256
 `ea762462f6e63c0038a7d6c8c93087a3f7a6bffd10fc9cf593735ef1fd9b10dc`.
 The current shared lock differs. This documentation review did not regenerate Cargo metadata

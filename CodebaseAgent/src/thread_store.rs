@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod approval_tests;
+#[cfg(test)]
 pub(crate) mod fault_injection;
 mod projection;
 #[cfg(test)]
@@ -150,6 +152,7 @@ pub struct ThreadToolCall {
     pub output: Option<String>,
     pub is_error: bool,
     pub outcome_unknown: bool,
+    pub approval: Option<crate::approvals::Receipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +284,8 @@ pub(crate) enum ThreadEvent {
         call_id: u64,
         content: String,
         usage: crate::skills::SkillUse,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<crate::approvals::Receipt>,
     },
     SkillsCompactionCheckpoint {
         compacted_through_sequence: u64,
@@ -315,6 +320,8 @@ pub(crate) enum ThreadEvent {
         call_id: u64,
         content: String,
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<crate::approvals::Receipt>,
     },
     AssistantMessage {
         content: String,
@@ -1068,6 +1075,16 @@ impl JsonlThreadStore {
                 }
             }
             ThreadEvent::SkillFunctionCallOutput { usage, .. } if !usage.is_valid() => {
+                return Err(ThreadStoreError::InvalidRecord);
+            }
+            ThreadEvent::SkillFunctionCallOutput {
+                approval: Some(approval),
+                ..
+            }
+            | ThreadEvent::FunctionCallOutput {
+                approval: Some(approval),
+                ..
+            } if !approval.is_valid() => {
                 return Err(ThreadStoreError::InvalidRecord);
             }
             ThreadEvent::WorldState { update } => {

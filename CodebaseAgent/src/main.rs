@@ -411,7 +411,7 @@ async fn run_resumed_tui(
     let repository_root = repository.root().display().to_string();
     let timing = selected_model.timing();
     let model = ProductionModel::new(model_config.clone());
-    let compactor = ModelCompactor::new(ProductionModel::new(model_config));
+    let compactor = ModelCompactor::new(ProductionModel::new(model_config.clone()));
     let environment = skill_environment(data_root, config_store.path())?;
     let global_instruction_root = environment.application.path().to_owned();
     let tools = ToolRegistry::new(repository.clone()).with_skills(
@@ -427,8 +427,8 @@ async fn run_resumed_tui(
         arguments.debug_compact,
     )
     .with_skill_environment(environment);
-    let permissions = factory
-        .session_permissions(store.path())
+    let (permissions, approval_mode) = factory
+        .session_policy(store.path())
         .map_err(|error| locale.text(&error.message()))?;
     let mut preferences = tui::TuiPreferences::default();
     preferences.set_file_search(
@@ -443,7 +443,7 @@ async fn run_resumed_tui(
     let tools = {
         tools
             .with_command_execution(
-                permissions,
+                permissions.clone(),
                 codebase_agent::restricted_execution::ExecutionAdapter::installed()
                     .map_err(|error| error.to_string())?,
             )
@@ -458,6 +458,8 @@ async fn run_resumed_tui(
     let session_id = new_runtime_id("session");
     let identity = SessionIdentity::new(thread_id.clone(), session_id.clone())
         .expect("the CLI lifecycle identity must be valid");
+    let tools =
+        factory.install_approvals(tools, &identity, approval_mode, &model_config, &permissions);
     let mut agent = Agent::with_tool_executor(model, tools, limits, identity)
         .with_usage_model_identity(codebase_agent::usage::UsageModelIdentity {
             service: selected_model.service_id.clone(),
@@ -576,7 +578,7 @@ async fn run_managed_tui(
                     }
                 }
             }
-            let outcome = if let Some(prepared) = runtime.take_prepared() {
+            let outcome = if let Some(mut prepared) = runtime.take_prepared() {
                 preferences.set_file_search(
                     prepared
                         .permissions
@@ -587,9 +589,17 @@ async fn run_managed_tui(
                 collaboration
                     .retain_permissions(prepared.permissions.as_ref())
                     .await;
+                if let Some(broker) = collaboration.approval_broker(&prepared.thread_id) {
+                    prepared = factory.reuse_approval_broker(
+                        prepared,
+                        broker,
+                        &runtime.snapshot().expect("prepared model").config,
+                    );
+                }
                 let child_factory = factory
                     .clone()
                     .with_parent_permissions(prepared.permissions.clone())
+                    .with_parent_approval_broker(prepared.agent.approval_broker())
                     .with_cache_root_thread_id(prepared.thread_id.clone())
                     .with_global_instruction_source(GlobalInstructionSource::Inherited(
                         prepared.global_instructions.clone(),

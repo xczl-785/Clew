@@ -154,6 +154,7 @@ async fn steer_segments_share_disclosure_and_keep_late_tool_output_in_its_origin
         call_id,
         content: "late-result".into(),
         is_error: false,
+        approval: None,
     });
     ui.toggle_activity(tool_anchor);
     ordered(&text(&mut ui), &["late-result", "supplement-one"]);
@@ -301,6 +302,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
                 output: Some("saved-result".into()),
                 is_error: false,
                 outcome_unknown: false,
+                approval: None,
             }),
             RestoredConversationEntry::UserMessage("supplement".into()),
             RestoredConversationEntry::AssistantProcessMessage {

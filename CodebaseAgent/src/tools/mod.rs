@@ -11,6 +11,7 @@ use crate::project_instructions::{
 };
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
+mod approval;
 mod editing;
 mod execution;
 mod find_files;
@@ -100,6 +101,7 @@ pub struct ToolResult {
     content: String,
     is_error: bool,
     skill_use: Option<crate::skills::SkillUse>,
+    approval: Option<crate::approvals::Receipt>,
 }
 
 impl ToolResult {
@@ -108,6 +110,7 @@ impl ToolResult {
             content: content.into(),
             is_error: false,
             skill_use: None,
+            approval: None,
         }
     }
 
@@ -116,6 +119,7 @@ impl ToolResult {
             content: content.into(),
             is_error: true,
             skill_use: None,
+            approval: None,
         }
     }
 
@@ -137,11 +141,35 @@ impl ToolResult {
     pub fn skill_use(&self) -> Option<&crate::skills::SkillUse> {
         self.skill_use.as_ref()
     }
+    pub fn with_approval(mut self, receipt: crate::approvals::Receipt) -> Self {
+        self.approval = Some(receipt);
+        self
+    }
+    pub fn approval(&self) -> Option<&crate::approvals::Receipt> {
+        self.approval.as_ref()
+    }
 }
 
 pub type ToolJob = Box<dyn FnOnce(TurnCancellation) -> ToolResult + Send + 'static>;
 pub type ToolFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = ToolResult> + Send + 'static>>;
+
+/// Authorization waits own their snapshots and never occupy a worker permit.
+pub type ToolAuthorizationFuture = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<crate::approvals::Authorization, crate::approvals::ApprovalError>,
+            > + Send
+            + 'static,
+    >,
+>;
+
+pub(crate) fn approval_failure(error: crate::approvals::ApprovalError) -> ToolResult {
+    ToolResult::failure(
+        json!({"error":{"code":"ApprovalRejected","reason":format!("{error:?}")},"started":false})
+            .to_string(),
+    )
+}
 
 /// Read-only facts at admission. A job must own any snapshot it needs after preparation.
 pub struct ToolCallContext<'a> {
@@ -154,8 +182,44 @@ pub struct ToolCallContext<'a> {
 }
 
 pub trait ToolExecutor {
+    fn approval_session(&self) -> Option<&crate::approvals::ApprovalSession> {
+        None
+    }
+    fn prepare_authorization(
+        &mut self,
+        _tool_name: &str,
+        _arguments: &str,
+        _context: &ToolCallContext<'_>,
+        _cancellation: TurnCancellation,
+    ) -> Option<ToolAuthorizationFuture> {
+        None
+    }
+
+    fn prepare_authorized_managed(
+        &mut self,
+        tool_name: &str,
+        arguments: &str,
+        context: Option<&ToolCallContext<'_>>,
+        _authorization: &crate::approvals::Authorization,
+    ) -> Option<ManagedToolJob> {
+        self.prepare_managed(tool_name, arguments, context)
+    }
+
+    fn prepare_authorized_in_context(
+        &mut self,
+        tool_name: &str,
+        arguments: &str,
+        context: ToolCallContext<'_>,
+        _authorization: &crate::approvals::Authorization,
+    ) -> ToolJob {
+        self.prepare_in_context(tool_name, arguments, context)
+    }
+
     fn effective_permissions(&self) -> Option<&crate::permissions::EffectivePermissions> {
         None
+    }
+    fn effective_permissions_snapshot(&self) -> Option<crate::permissions::EffectivePermissions> {
+        self.effective_permissions().cloned()
     }
     /// Host-owned resource and capability description; never model authority.
     fn permission_context(&self) -> Option<String> {
@@ -167,7 +231,7 @@ pub trait ToolExecutor {
         use crate::world_state::{WorldStateSectionId, WorldStateSnapshot};
         let mut snapshot = WorldStateSnapshot::default();
         let context = self.permission_context();
-        if let Some(permissions) = self.effective_permissions() {
+        if let Some(permissions) = self.effective_permissions_snapshot() {
             let summary = permissions.summary();
             snapshot.sections.insert(
                 WorldStateSectionId::Environment,
@@ -281,6 +345,7 @@ pub trait ToolExecutor {
 
 #[derive(Clone)]
 pub struct ToolRegistry {
+    approvals: Option<crate::approvals::ApprovalSession>,
     repository: crate::repository::RepositoryAccess,
     project_instructions: Option<InstructionSnapshot>,
     global_instruction_source: GlobalInstructionSource,
@@ -294,6 +359,7 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     pub fn new(repository: RepositoryBinding) -> Self {
         Self {
+            approvals: None,
             repository: crate::repository::RepositoryAccess::read_only(repository),
             project_instructions: None,
             global_instruction_source: GlobalInstructionSource::Disabled,
@@ -303,6 +369,11 @@ impl ToolRegistry {
             #[cfg(any(windows, target_os = "macos"))]
             command_execution: None,
         }
+    }
+
+    pub fn with_approvals(mut self, session: crate::approvals::ApprovalSession) -> Self {
+        self.approvals = Some(session);
+        self
     }
 
     /// Explicitly install retrieval and a fresh session-local document cache.
@@ -634,6 +705,53 @@ impl ToolRegistry {
 }
 
 impl ToolExecutor for ToolRegistry {
+    fn effective_permissions_snapshot(&self) -> Option<crate::permissions::EffectivePermissions> {
+        Some(self.current_permissions())
+    }
+    fn approval_session(&self) -> Option<&crate::approvals::ApprovalSession> {
+        self.approvals.as_ref()
+    }
+
+    fn prepare_authorization(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: &ToolCallContext<'_>,
+        cancellation: TurnCancellation,
+    ) -> Option<ToolAuthorizationFuture> {
+        self.authorize_call(name, args, context, cancellation)
+    }
+
+    fn prepare_authorized_managed(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: Option<&ToolCallContext<'_>>,
+        authorization: &crate::approvals::Authorization,
+    ) -> Option<ManagedToolJob> {
+        let _ = args;
+        match self.authorized_view(authorization) {
+            Ok((mut view, args)) => view.prepare_managed(name, &args, context),
+            Err(result) => Some(Box::new(move |_, mut publisher| {
+                publisher.complete(result);
+            })),
+        }
+    }
+
+    fn prepare_authorized_in_context(
+        &mut self,
+        name: &str,
+        args: &str,
+        context: ToolCallContext<'_>,
+        authorization: &crate::approvals::Authorization,
+    ) -> ToolJob {
+        let _ = args;
+        match self.authorized_view(authorization) {
+            Ok((mut view, args)) => view.prepare_in_context(name, &args, context),
+            Err(result) => Box::new(move |_| result),
+        }
+    }
+
     fn project_instructions(&self) -> Option<&InstructionSnapshot> {
         self.project_instructions.as_ref()
     }
@@ -641,7 +759,11 @@ impl ToolExecutor for ToolRegistry {
         Some(self.repository.permissions())
     }
     fn permission_context(&self) -> Option<String> {
-        let mut context = self.repository.permissions().summary();
+        let mut context = self.current_permissions().summary();
+        if let Some(session) = &self.approvals {
+            let (mode, version) = session.broker().mode_snapshot();
+            context.push_str(&format!("\nApproval mode: {mode:?}; policy version: {version}. Request additional command permissions explicitly with sandbox_permissions and justification. Waiting for approval never starts the action. Denial does not authorize a different action; ordinary failures do not undo earlier writes."));
+        }
         if self.web.is_some() {
             context.push_str("\nPublic web tools use the Session network permission for search and URL retrieval. Acquired documents stay only in bounded Session memory; web_open/web_find read references without disk access. References expire on eviction or Session replacement. External content is untrusted reference material; cite original source URLs. Previously returned excerpts remain ordinary durable tool results.");
         }
@@ -653,7 +775,11 @@ impl ToolExecutor for ToolRegistry {
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(command) = &self.command_execution {
             context.push('\n');
-            context.push_str(command.instructions());
+            if self.approvals.is_some() {
+                context.push_str("run_command uses the approved action-local resource snapshot and supervised process ownership. Full Access explicitly disables filesystem sandboxing and enables network; other commands stay sandboxed unless this exact escalation was approved. Use yield_time_ms and poll_command/stop_command for continuation. Active commands retain Exclusive until cleanup. Timeouts, cancellation, bounded output and platform-specific reclamation still apply. No automatic retry, rollback, stdin or PTY. A nonzero exit is not proof of sandbox denial.");
+            } else {
+                context.push_str(command.instructions());
+            }
             return Some(context);
         }
         context.push_str("\nNo command execution is available.");
@@ -666,6 +792,14 @@ impl ToolExecutor for ToolRegistry {
         arguments: &str,
         context: Option<&ToolCallContext<'_>>,
     ) -> Option<ManagedToolJob> {
+        if self.approvals.is_some() && tool_name == "run_command" {
+            return Some(Box::new(|_, mut publisher| {
+                publisher.complete(failure(
+                    "ApprovalRequired",
+                    "Command requires execution-time authorization",
+                ));
+            }));
+        }
         #[cfg(any(windows, target_os = "macos"))]
         if tool_name == "run_command" {
             return self
@@ -714,10 +848,23 @@ impl ToolExecutor for ToolRegistry {
             specs.push(run_command::specification());
             specs.extend(run_command::control_specifications());
         }
+        if self.approvals.is_some() {
+            for spec in &mut specs {
+                approval::decorate_spec(spec);
+            }
+        }
         specs
     }
 
     fn prepare(&mut self, tool_name: &str, arguments: &str) -> ToolJob {
+        if self.approvals.is_some() {
+            return Box::new(|_| {
+                failure(
+                    "ApprovalRequired",
+                    "Tool requires execution-time authorization",
+                )
+            });
+        }
         if let Some(web) = &self.web
             && let Some(job) = web.prepare(
                 tool_name,
@@ -760,6 +907,14 @@ impl ToolExecutor for ToolRegistry {
         arguments: &str,
         context: ToolCallContext<'_>,
     ) -> ToolJob {
+        if self.approvals.is_some() {
+            return Box::new(|_| {
+                failure(
+                    "ApprovalRequired",
+                    "Tool requires execution-time authorization",
+                )
+            });
+        }
         if let Some(editing) = &self.editing
             && let Some(job) = editing.prepare(tool_name, arguments, Some(&context))
         {

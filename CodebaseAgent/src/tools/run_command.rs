@@ -59,6 +59,20 @@ fn owner(context: Option<&ToolCallContext<'_>>) -> String {
 }
 
 impl CommandExecution {
+    pub(super) fn with_permissions(&self, permissions: EffectivePermissions) -> Self {
+        let adapter = if permissions.is_unrestricted() {
+            self.adapter.clone().with_unrestricted()
+        } else {
+            self.adapter.clone()
+        };
+        Self {
+            permissions,
+            adapter,
+            shell: self.shell.clone(),
+            sessions: self.sessions.clone(),
+        }
+    }
+
     pub(super) fn permissions(&self) -> &EffectivePermissions {
         &self.permissions
     }
@@ -66,6 +80,11 @@ impl CommandExecution {
         permissions: EffectivePermissions,
         adapter: ExecutionAdapter,
     ) -> io::Result<Self> {
+        let adapter = if permissions.is_unrestricted() {
+            adapter.with_unrestricted()
+        } else {
+            adapter
+        };
         Ok(Self {
             permissions,
             adapter,
@@ -76,9 +95,9 @@ impl CommandExecution {
 
     pub(super) fn instructions(&self) -> &'static str {
         #[cfg(windows)]
-        return "run_command uses this host-owned permission snapshot in Windows MXC. Changing cwd does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No approval, escalation, unsandboxed fallback, automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools use the same effective read/deny rules while remaining read-only and limited to repository-relative paths.";
+        return "run_command executes host-authorized Windows PowerShell. The current host mode determines sandbox and approval behavior; permission metadata requests a decision, never grants access itself. Full Access is explicitly unsandboxed, not a fallback after sandbox failure. Changing cwd alone does not grant access. Supply yield_time_ms for a short observation and process_id continuation with poll_command/stop_command; timeout remains the total execution limit. While a process is active, repository workers remain exclusive. Commands may remain active across Turns in the same Session; stop them when no longer needed. Session replacement and application shutdown request cleanup. No automatic retry, rollback or PTY is available. Completed writes may remain after a later failure. Repository tools remain limited to their bound repository.";
         #[cfg(target_os = "macos")]
-        "run_command uses this host-owned permission snapshot in macOS Seatbelt through /bin/sh -c. Changing cwd does not grant access. Supply yield_time_ms for short observations and poll_command/stop_command for continuation; timeout is the total execution limit. Active commands retain repository exclusivity. Commands may span Turns in the same Session. Stop them when no longer needed. No approval, escalation, unsandboxed fallback, automatic retry, rollback, stdin or PTY is available. Reclamation covers the original process group and captured streams; descendants that deliberately detach and host hard-exit cleanup are not guaranteed. Inspect reclamation_scope. Completed writes remain after failure. Repository tools keep their repository scope and effective read/deny rules."
+        "run_command executes host-authorized /bin/sh -c on macOS. The current host mode determines Seatbelt and approval behavior; permission metadata only requests authorization. Full Access explicitly omits Seatbelt and is not a sandbox-error fallback. Changing cwd alone does not grant access. Supply yield_time_ms for short observations and poll_command/stop_command for continuation; timeout is the total execution limit. Active commands retain repository exclusivity. Commands may span Turns in the same Session. Stop them when no longer needed. No automatic retry, rollback, stdin or PTY is available. Reclamation covers the original process group and captured streams; detached descendants and host hard-exit cleanup are not guaranteed. Inspect reclamation_scope. Completed writes remain after failure. Repository tools retain their repository scope."
     }
 
     pub(super) fn prepare(
@@ -176,7 +195,9 @@ impl CommandExecution {
             readwrite: paths(self.permissions.readwrite())?,
             readonly: paths(self.permissions.readonly())?,
             denied: paths(self.permissions.denied())?,
-            readonly_volume_snapshot: if self.permissions.broad_read() {
+            readonly_volume_snapshot: if self.permissions.broad_read()
+                && !self.permissions.is_unrestricted()
+            {
                 Some(ReadOnlyVolumeSnapshot {
                     policy_cwd: path_text(self.permissions.workspace())?,
                 })
@@ -229,11 +250,11 @@ fn paths(paths: &[PathBuf]) -> Result<Vec<String>, &'static str> {
 
 pub(super) fn specification() -> ToolSpec {
     #[cfg(windows)]
-    let platform = "Windows PowerShell command in MXC";
+    let platform = "Windows PowerShell command";
     #[cfg(target_os = "macos")]
-    let platform = "/bin/sh command in macOS Seatbelt";
+    let platform = "/bin/sh command on macOS";
     let description = format!(
-        "Run a non-interactive {platform} with host-configured permissions. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. Active commands retain exclusive repository execution until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd never grants access. No escalation or automatic retry. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
+        "Run a non-interactive {platform} with host-authorized permissions and sandbox mode. Optional yield_time_ms returns after a short observation, with a process_id if ongoing; continue with poll_command or stop_command. Without yield_time_ms, wait for completion. timeout is the total execution limit, not the observation budget. Active commands retain exclusive repository execution until cleanup. Same-Session continuation survives Turn completion; replacing the Session requests cleanup. The host prepares cwd and a filtered environment; cwd alone never grants access. No automatic retry or implicit unsandboxed fallback. Output is bounded; inspect byte offsets, gaps, diagnostic, reclamation_scope and resource facts. A nonzero exit is not proof of sandbox denial. A failure does not undo completed writes."
     );
     ToolSpec::new(
         "run_command",
@@ -263,6 +284,26 @@ pub(super) fn control_specifications() -> Vec<ToolSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_access_request_has_no_leftover_sandbox_policy_or_inherited_environment() {
+        let workspace = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let command = CommandExecution::new(
+            EffectivePermissions::unrestricted(workspace),
+            ExecutionAdapter::unrestricted(),
+        )
+        .unwrap();
+        let (request, _) = command
+            .request(&json!({"command":"exit 0"}).to_string())
+            .unwrap();
+        assert_eq!(request.network, NetworkMode::Allow);
+        assert!(request.filesystem.readwrite.is_empty());
+        assert!(request.filesystem.readonly.is_empty());
+        assert!(request.filesystem.denied.is_empty());
+        #[cfg(windows)]
+        assert!(request.filesystem.readonly_volume_snapshot.is_none());
+        assert!(matches!(request.environment, Environment::Explicit(_)));
+    }
 
     #[test]
     fn long_execution_budget_and_short_observation_are_independent() {

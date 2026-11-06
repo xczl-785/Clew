@@ -74,6 +74,7 @@ fn explicit_context_and_tool_receipt_survive_recovery_and_checkpoint() {
                 call_id: 9,
                 content: "new body v2".into(),
                 usage: usage(),
+                approval: None,
             },
         )
         .unwrap();
@@ -236,6 +237,7 @@ fn new_events_reject_in_legacy_event_decoder_instead_of_losing_metadata() {
         call_id: 1,
         content: "body".into(),
         usage: usage(),
+        approval: None,
     })
     .unwrap();
     assert!(serde_json::from_value::<Legacy>(new).is_err());

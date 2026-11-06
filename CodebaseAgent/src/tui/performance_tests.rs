@@ -68,6 +68,7 @@ fn large_history_tui_benchmark() {
                         output: Some("fn example() -> usize { 42 }".into()),
                         is_error: false,
                         outcome_unknown: false,
+                        approval: None,
                     },
                 ));
             }

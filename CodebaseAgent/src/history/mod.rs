@@ -189,6 +189,7 @@ pub struct FunctionCallOutput {
     content: String,
     is_error: bool,
     skill_use: Option<SkillUse>,
+    approval: Option<crate::approvals::Receipt>,
 }
 
 impl FunctionCallOutput {
@@ -198,6 +199,7 @@ impl FunctionCallOutput {
             content: content.into(),
             is_error: false,
             skill_use: None,
+            approval: None,
         }
     }
 
@@ -207,6 +209,7 @@ impl FunctionCallOutput {
             content: content.into(),
             is_error: true,
             skill_use: None,
+            approval: None,
         }
     }
 
@@ -219,6 +222,15 @@ impl FunctionCallOutput {
     }
     pub fn skill_use(&self) -> Option<&SkillUse> {
         self.skill_use.as_ref()
+    }
+
+    pub fn with_approval(mut self, approval: crate::approvals::Receipt) -> Self {
+        self.approval = Some(approval);
+        self
+    }
+
+    pub fn approval(&self) -> Option<&crate::approvals::Receipt> {
+        self.approval.as_ref()
     }
 
     pub fn call_id(&self) -> CallId {

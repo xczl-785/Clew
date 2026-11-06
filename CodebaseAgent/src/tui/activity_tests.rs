@@ -129,6 +129,7 @@ fn tools(state: &mut TuiState) -> usize {
                         .join("\n"),
                 ),
                 is_error: false,
+                approval: None,
             },
         );
     }
@@ -379,6 +380,7 @@ fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_inter
                     output: Some("found".into()),
                     is_error: false,
                     outcome_unknown: false,
+                    approval: None,
                 }),
                 RestoredConversationEntry::AssistantProcessMessage {
                     session_id: "old".into(),
@@ -680,6 +682,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
                 output: Some(session.into()),
                 is_error: !completed,
                 outcome_unknown: !completed,
+                approval: None,
             }),
             RestoredConversationEntry::CompactionBoundary { sequence: Some(8) },
         ]);
@@ -1120,6 +1123,7 @@ fn export_conversation_design() {
                                     arguments: Some(format!(r#"{{"path":"src/{name}.rs"}}"#)),
                                     output: None,
                                     is_error: status == ToolStatus::Failure,
+                                    approval: None,
                                 },
                             );
                         }
@@ -1168,6 +1172,7 @@ fn export_conversation_design() {
                                     .into(),
                                 ),
                                 is_error: failed,
+                                approval: None,
                             },
                         );
                     }

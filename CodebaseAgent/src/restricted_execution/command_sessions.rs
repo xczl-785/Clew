@@ -114,7 +114,7 @@ impl CommandSessions {
         owner: String,
     ) -> ManagedToolJob {
         let admission = self.reserve(owner);
-        let helper = adapter.helper.clone();
+        let adapter = adapter.clone();
         Box::new(move |cancel, mut publisher| {
             let (id, command) = match admission {
                 Ok(value) => value,
@@ -129,7 +129,7 @@ impl CommandSessions {
                 return;
             }
             let started = Instant::now();
-            match Execution::start(&helper, &request, STREAM_BYTES) {
+            match adapter.start(&request) {
                 Ok(mut execution) => run_session(
                     &id,
                     &command,
@@ -396,6 +396,83 @@ fn run_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn unrestricted_native_child() {
+        if std::env::var_os("CBA_FULL_SESSION_CHILD").is_none() {
+            return;
+        }
+        println!("full-session-running");
+        loop {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn unrestricted_session_continues_and_stops_under_same_worker_owner() {
+        use crate::{ToolConcurrency, ToolExecutionRuntime};
+        let sessions = CommandSessions::default();
+        let request = ExecutionRequest {
+            argv: vec![
+                std::env::current_exe()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                "--exact".into(),
+                "restricted_execution::command_sessions::tests::unrestricted_native_child".into(),
+                "--nocapture".into(),
+            ],
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            environment: Environment::Explicit(vec!["CBA_FULL_SESSION_CHILD=1".into()]),
+            filesystem: FileSystemPolicy::default(),
+            network: NetworkMode::Allow,
+        };
+        let job = sessions.start_job(
+            &ExecutionAdapter::unrestricted(),
+            request,
+            ExecutionOptions::default(),
+            Duration::from_millis(20),
+            "owner".into(),
+        );
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut executor = Managed(Some(job));
+        let receiver = runtime
+            .start(
+                &mut executor,
+                "thread",
+                "fixture",
+                "{}",
+                ToolConcurrency::Exclusive,
+                TurnCancellation::new(),
+            )
+            .unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), receiver)
+            .await
+            .unwrap()
+            .unwrap();
+        let value: Value = serde_json::from_str(first.content()).unwrap();
+        assert_eq!(value["state"], "running");
+        assert_eq!(runtime.snapshot().running, 1);
+        assert!(runtime.has_exclusive_work());
+        let id = value["process_id"].as_str().unwrap();
+        let stopped = sessions
+            .control(
+                id,
+                "owner",
+                true,
+                Duration::from_secs(2),
+                TurnCancellation::new(),
+            )
+            .await;
+        let value: Value = serde_json::from_str(stopped.content()).unwrap();
+        assert_eq!(value["state"], "exited");
+        assert_eq!(value["resources_reclaimed"], true);
+        assert!(runtime.shutdown_and_wait(Duration::from_secs(2)).await);
+        assert_eq!(runtime.snapshot().running, 0);
+        assert!(!runtime.has_exclusive_work());
+    }
 
     #[test]
     fn output_keeps_utf8_tail_and_reports_bounded_buffer_gaps() {

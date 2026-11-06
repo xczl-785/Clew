@@ -4,6 +4,8 @@
 //! Changes: macOS only; synchronous explicit absolute launcher, null stdin and
 //! two pipes; fixed new session and CLOEXEC descriptor policy. No PATH search,
 //! compatibility spawn fallback, PTY, inherited FDs, Linux helper or Tokio types.
+//! Explicit Full Access can also launch a host-selected absolute program through
+//! the same process-group owner; restricted execution still prepares sandbox-exec.
 //! Spawn-action RAII retains the upstream pattern. Local lifecycle correction:
 //! waitid(WNOWAIT) pins the group leader until other group members disappear;
 //! retirement permanently forbids group signaling before waitpid releases its PID.
@@ -43,11 +45,11 @@ impl Process {
     ) -> io::Result<(Self, File, File)> {
         if argv
             .first()
-            .is_none_or(|program| program != "/usr/bin/sandbox-exec")
+            .is_none_or(|program| !std::path::Path::new(program).is_absolute())
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "fixed Seatbelt launcher required",
+                "absolute host-selected executable required",
             ));
         }
         let args = argv

@@ -38,6 +38,7 @@ impl Default for ExecutionOptions {
 #[derive(Clone)]
 pub struct ExecutionAdapter {
     helper: PathBuf,
+    unrestricted: bool,
 }
 
 impl ExecutionAdapter {
@@ -63,14 +64,39 @@ impl ExecutionAdapter {
                 "helper path must be absolute",
             ));
         }
-        Ok(Self { helper })
+        Ok(Self {
+            helper,
+            unrestricted: false,
+        })
+    }
+
+    /// Explicit host-approved Full Access. This does not depend on an installed
+    /// sandbox helper and is never selected as an error fallback.
+    pub fn unrestricted() -> Self {
+        Self {
+            helper: PathBuf::new(),
+            unrestricted: true,
+        }
+    }
+
+    pub fn with_unrestricted(mut self) -> Self {
+        self.unrestricted = true;
+        self
+    }
+
+    fn start(&self, request: &ExecutionRequest) -> Result<Execution, StartError> {
+        if self.unrestricted {
+            Execution::start_unrestricted(request, STREAM_BYTES)
+        } else {
+            Execution::start(&self.helper, request, STREAM_BYTES)
+        }
     }
 
     /// The caller owns the authorization decision and immutable request snapshot.
     /// Only a supervised Worker may invoke this job; ordinary ToolRegistry does
     /// not expose it to the model.
     pub fn job(&self, request: ExecutionRequest, options: ExecutionOptions) -> ManagedToolJob {
-        let helper = self.helper.clone();
+        let adapter = self.clone();
         Box::new(move |cancellation, mut publisher| {
             if cancellation.is_cancelled() {
                 publisher.complete(failure("RestrictedExecutionSkipped", true));
@@ -81,7 +107,7 @@ impl ExecutionAdapter {
                 return;
             }
             let started = Instant::now();
-            match Execution::start(&helper, &request, STREAM_BYTES) {
+            match adapter.start(&request) {
                 Ok(mut execution) => run_owned(
                     &mut execution,
                     &cancellation,
@@ -149,7 +175,7 @@ fn failure(code: &str, reclaimed: bool) -> ToolResult {
         "RestrictedExecutionHelperUnavailable" => {
             "The restricted execution helper is unavailable; execution was not started."
         }
-        "RestrictedExecutionStartFailed" => "The restricted execution helper could not be started.",
+        "RestrictedExecutionStartFailed" => "The execution process could not be started.",
         "RestrictedExecutionStartFailedUnconfirmed" => {
             "Launch failed and process cleanup is unconfirmed; execution capacity remains quarantined."
         }

@@ -68,6 +68,7 @@ mod config_files;
 mod conversation;
 mod elapsed;
 mod patch_details;
+mod permission_approval;
 mod text_animation;
 use activity::{ActivityGroup, ActivityNode, GroupOutcome, RunActivity, RunPhase, ToolStatus};
 mod markdown;
@@ -113,13 +114,25 @@ struct EventReader {
 }
 
 impl EventReader {
-    fn new(active_cancellation: Arc<Mutex<Option<TurnCancellation>>>) -> Self {
-        Self::from_stream(EventStream::new(), active_cancellation)
+    fn new(
+        active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
+        approvals: Option<codebase_agent::approvals::ApprovalBroker>,
+    ) -> Self {
+        Self::from_stream_with_approvals(EventStream::new(), active_cancellation, approvals)
     }
 
-    fn from_stream<S>(
+    #[cfg(test)]
+    fn from_stream<S>(source: S, active_cancellation: Arc<Mutex<Option<TurnCancellation>>>) -> Self
+    where
+        S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
+    {
+        Self::from_stream_with_approvals(source, active_cancellation, None)
+    }
+
+    fn from_stream_with_approvals<S>(
         mut source: S,
         active_cancellation: Arc<Mutex<Option<TurnCancellation>>>,
+        approvals: Option<codebase_agent::approvals::ApprovalBroker>,
     ) -> Self
     where
         S: Stream<Item = io::Result<Event>> + Unpin + Send + 'static,
@@ -134,6 +147,9 @@ impl EventReader {
                 if let Ok(Event::Key(key)) = &event
                     && is_cancel_key(*key)
                     && cancel_route.load(std::sync::atomic::Ordering::Acquire)
+                    && !approvals
+                        .as_ref()
+                        .is_some_and(|broker| !broker.pending().is_empty())
                     && let Some(cancellation) = active_cancellation.lock().unwrap().as_ref()
                 {
                     cancellation.cancel();
@@ -345,6 +361,7 @@ impl SlashCommand {
             "/language" => messages::ui_command_language(),
             "/skills" => messages::skills_command(),
             "/usage" => messages::ui_command_usage(),
+            "/permissions" => messages::permission_mode_command(),
             _ => unreachable!("registered command"),
         }
     }
@@ -396,6 +413,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/usage",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/permissions",
         aliases: &[],
     },
 ];
@@ -529,6 +550,7 @@ where
     T: ToolExecutor,
     C: Compactor,
 {
+    let _approval_scope = ApprovalSessionGuard(agent.approval_session());
     let TerminalHost {
         terminal,
         search_cursor,
@@ -542,10 +564,11 @@ where
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    state.bind_permissions(agent.approval_broker());
     state.skills = agent.skills_session();
     state.bind_skill_refresh(agent.tool_execution_runtime());
     initialize_language(&mut state, language.as_ref());
-    if let Some(permissions) = agent.effective_permissions() {
+    if let Some(permissions) = agent.effective_permissions_snapshot() {
         state.notify_local(LocalNotice::Notice(
             messages::session_command_permissions(
                 permissions.denied().len() as u64,
@@ -563,7 +586,7 @@ where
     state.managed_commands = managed.is_some();
     state.management_available = managed.is_some_and(|context| context.model_management.is_some());
     let active_cancellation = Arc::new(Mutex::new(None));
-    let mut input = EventReader::new(active_cancellation.clone());
+    let mut input = EventReader::new(active_cancellation.clone(), state.approval_broker.clone());
     let mut activity_tick = tokio::time::interval(Duration::from_millis(50));
     activity_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut configuration_tick = tokio::time::interval(Duration::from_millis(750));
@@ -578,6 +601,9 @@ where
     interaction_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut redraw = true;
     loop {
+        redraw |= state.sync_permissions();
+        redraw |= service_permission_save(&mut state, managed);
+        input.update_cancel_route(state.escape_cancels_turn());
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
@@ -594,10 +620,15 @@ where
             draw_terminal(terminal, &mut state)?;
             redraw = false;
         }
-        let queued_start = state.next_queued_start();
+        let queued_start = if state.permissions_modal_open() {
+            None
+        } else {
+            state.next_queued_start()
+        };
         let action = if let Some(input) = &queued_start {
             UiAction::Submit(input.content().to_owned())
         } else if !state.skill_initialization_pending()
+            && !state.permissions_modal_open()
             && let Some(question) = initial_question.take()
         {
             UiAction::Submit(question)
@@ -611,7 +642,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
+                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -768,6 +799,9 @@ where
                 });
                 redraw = true;
                 loop {
+                    redraw |= state.sync_permissions();
+                    redraw |= service_permission_save(&mut state, managed);
+                    input.update_cancel_route(state.escape_cancels_turn());
                     // Bound each ready batch so input and completion remain eligible
                     // in the select below; every observation still reaches the timeline.
                     redraw |= drain_ready_observations(&mut state, observations, 128) > 0;
@@ -787,7 +821,7 @@ where
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
+                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -803,7 +837,7 @@ where
                             if matches!(&event, Event::Key(key) if is_exit_key(*key)) && !state.has_copy_selection() {
                                 return Ok(TuiOutcome::Exit);
                             }
-                            if matches!(&event, Event::Key(key) if is_cancel_key(*key)) {
+                            if matches!(&event, Event::Key(key) if is_cancel_key(*key)) && !state.permissions_modal_open() {
                                 state.observe_cancellation(&cancellation);
                             }
                             let action = state.handle_event(event);
@@ -857,6 +891,37 @@ where
             }
         }
     }
+}
+
+struct ApprovalSessionGuard(Option<codebase_agent::approvals::ApprovalSession>);
+
+impl Drop for ApprovalSessionGuard {
+    fn drop(&mut self) {
+        if let Some(session) = &self.0 {
+            session.close();
+        }
+    }
+}
+
+fn service_permission_save(state: &mut TuiState, managed: Option<&ManagedTuiContext>) -> bool {
+    let Some(mode) = state.permission_save_pending.take() else {
+        return false;
+    };
+    let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
+        state.notify_local(LocalNotice::Notice(
+            messages::permission_mode_session_only().into(),
+        ));
+        return true;
+    };
+    match controller.lock().unwrap().set_permission_mode(mode) {
+        Ok(()) => state.notify_local(LocalNotice::Notice(
+            messages::permission_mode_default_saved().into(),
+        )),
+        Err(reason) => state.notify_local(LocalNotice::UrgentError(
+            messages::permission_mode_default_save_failed(reason).into(),
+        )),
+    }
+    true
 }
 
 fn initialize_language(state: &mut TuiState, language: Option<&SharedLanguage>) {
@@ -916,11 +981,25 @@ fn drain_ready_observations<R: futures::Stream<Item = RunObservation> + Unpin>(
 type TuiTerminal = Terminal<CursorBackend<CrosstermBackend<io::Stdout>>>;
 
 fn draw_terminal(terminal: &mut TuiTerminal, state: &mut TuiState) -> Result<(), String> {
-    cursor_backend::draw_synchronized(terminal, |frame| draw(frame, state)).map_err(|error| {
-        state
-            .locale
-            .format(&messages::terminal_draw(error.to_string()))
-    })
+    cursor_backend::draw_synchronized(terminal, |frame| draw_with_permissions(frame, state))
+        .map_err(|error| {
+            state
+                .locale
+                .format(&messages::terminal_draw(error.to_string()))
+        })
+}
+
+fn draw_with_permissions(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
+    draw(frame, state);
+    if let Some(panel) = state
+        .permission_approval
+        .as_mut()
+        .filter(|panel| panel.is_open())
+    {
+        panel.draw(frame, &state.locale);
+    } else if let Some(panel) = &mut state.permission_modes {
+        panel.draw(frame, &state.locale);
+    }
 }
 
 fn update_search_cursor(terminal: &mut TuiTerminal, state: &TuiState, active: &mut bool) {
@@ -1504,6 +1583,7 @@ struct ToolDetail {
     tool_name: String,
     arguments: Option<String>,
     output: Option<String>,
+    approval: Option<codebase_agent::approvals::Receipt>,
     is_error: bool,
 }
 
@@ -1708,6 +1788,10 @@ struct TuiState {
     language_preference: String,
     language_source: LanguageSource,
     app_settings: Option<settings_panel::SettingsPanel>,
+    approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
+    permission_approval: Option<permission_approval::PermissionApprovalPanel>,
+    permission_modes: Option<permission_approval::PermissionModePanel>,
+    permission_save_pending: Option<codebase_agent::approvals::ApprovalMode>,
     access_context: crate::access_diagnostics::AccessContext,
     activity: RunActivity,
     thread_id: String,
@@ -1768,13 +1852,85 @@ struct TuiState {
 }
 
 impl TuiState {
+    fn bind_permissions(&mut self, broker: Option<codebase_agent::approvals::ApprovalBroker>) {
+        self.permission_approval = broker
+            .clone()
+            .map(permission_approval::PermissionApprovalPanel::new);
+        self.permission_modes = None;
+        self.permission_save_pending = None;
+        self.approval_broker = broker;
+        self.sync_permissions();
+        if let Some(broker) = &self.approval_broker {
+            self.notify_local(LocalNotice::Notice(
+                messages::permission_mode_active(permission_approval::mode_label(
+                    broker.mode_snapshot().0,
+                ))
+                .into(),
+            ));
+        }
+    }
+
+    fn permissions_modal_open(&self) -> bool {
+        self.permission_modes.is_some()
+            || self
+                .permission_approval
+                .as_ref()
+                .is_some_and(|panel| panel.is_open())
+    }
+
+    fn sync_permissions(&mut self) -> bool {
+        let was_open = self.permissions_modal_open();
+        let changed = self
+            .permission_approval
+            .as_mut()
+            .is_some_and(|panel| panel.sync());
+        if !was_open && self.permissions_modal_open() {
+            self.reset_selection_for_view();
+            self.scroll_drag = None;
+        }
+        changed
+    }
+
+    fn handle_permission_key(&mut self, key: KeyEvent) -> bool {
+        self.sync_permissions();
+        if self
+            .permission_approval
+            .as_mut()
+            .is_some_and(|panel| panel.handle_key(key))
+        {
+            return true;
+        }
+        let Some(panel) = &mut self.permission_modes else {
+            return false;
+        };
+        match panel.handle_key(key) {
+            permission_approval::PermissionModeAction::Continue => {}
+            permission_approval::PermissionModeAction::Close => self.permission_modes = None,
+            permission_approval::PermissionModeAction::Select(mode) => {
+                if let Some(broker) = &self.approval_broker {
+                    broker.set_mode(mode);
+                    self.permission_save_pending = Some(mode);
+                    self.notify_local(LocalNotice::Notice(
+                        messages::permission_mode_active(permission_approval::mode_label(mode))
+                            .into(),
+                    ));
+                }
+                self.permission_modes = None;
+                self.sync_permissions();
+            }
+        }
+        true
+    }
+
     /// Publish foreground ownership before EventReader accepts the next key.
     /// Synchronize completion here too: a typed '$' must protect a rapid Esc
     /// even when no frame has been drawn between the two input events.
     fn escape_cancels_turn(&mut self) -> bool {
         self.sync_skill_popup();
         self.sync_file_popup();
-        self.app_settings.is_none()
+        self.sync_permissions();
+        !self.permissions_modal_open()
+            && self.app_settings.is_none()
             && !self.paste_burst.is_active()
             && self.management.is_none()
             && self.models.is_none()
@@ -1798,6 +1954,7 @@ impl TuiState {
     fn activity_animation_visible(&self) -> bool {
         let content = self.regions.conversation_content();
         if self.selection_snapshot.is_some()
+            || self.permissions_modal_open()
             || self.management.is_some()
             || self.models.is_some()
             || self.sessions.is_some()
@@ -2024,6 +2181,7 @@ impl TuiState {
                                 tool_name: tool.tool_name.clone(),
                                 arguments: Some(tool.arguments.clone()),
                                 output: tool.output.clone(),
+                                approval: tool.approval.clone(),
                                 is_error: tool.is_error,
                             },
                         );
@@ -2148,6 +2306,10 @@ impl TuiState {
             language_preference: "zh-Hans".into(),
             language_source: LanguageSource::Selection,
             app_settings: None,
+            approval_broker: None,
+            permission_approval: None,
+            permission_modes: None,
+            permission_save_pending: None,
             activity: RunActivity::default(),
             thread_id: metadata.thread_id,
             session_id: metadata.session_id,
@@ -2266,7 +2428,10 @@ impl TuiState {
         let name = exact.map_or(question.as_str(), |command| command.name);
         let skills = question == "/skills" || question.starts_with("/skills ");
         let local = skills
-            || matches!(name, "/models" | "/settings" | "/language" | "/usage")
+            || matches!(
+                name,
+                "/models" | "/settings" | "/language" | "/usage" | "/permissions"
+            )
             || self.managed_commands && slash_command_token(&question).is_some();
         if !local {
             return None;
@@ -2279,7 +2444,10 @@ impl TuiState {
             ));
             return Some(UiAction::Continue);
         }
-        if self.running && !skills && !matches!(name, "/settings" | "/language" | "/usage") {
+        if self.running
+            && !skills
+            && !matches!(name, "/settings" | "/language" | "/usage" | "/permissions")
+        {
             self.report_input_feedback(ComposerFeedback::CommandWhileRunning(name.to_owned()));
             return Some(UiAction::Continue);
         }
@@ -2287,6 +2455,21 @@ impl TuiState {
             UiAction::Skills(question)
         } else {
             match name {
+                "/permissions" => {
+                    if let Some(broker) = &self.approval_broker {
+                        self.permission_modes =
+                            Some(permission_approval::PermissionModePanel::new(
+                                broker.mode_snapshot().0,
+                                broker.has_reviewer(),
+                            ));
+                        self.reset_selection_for_view();
+                    } else {
+                        self.notify_local(LocalNotice::UrgentError(
+                            messages::permission_mode_unavailable().into(),
+                        ));
+                    }
+                    UiAction::Continue
+                }
                 "/settings" | "/language" => {
                     self.app_settings = Some(settings_panel::SettingsPanel::new(
                         name == "/language",
@@ -2421,6 +2604,9 @@ impl TuiState {
 
     fn handle_key_at(&mut self, key: KeyEvent, now: Instant) -> UiAction {
         if key.kind != KeyEventKind::Press {
+            return UiAction::Continue;
+        }
+        if !is_exit_key(key) && self.handle_permission_key(key) {
             return UiAction::Continue;
         }
         if self.composer_accepts_paste() {
@@ -2654,6 +2840,19 @@ impl TuiState {
     }
 
     fn handle_event(&mut self, event: Event) -> UiAction {
+        self.sync_permissions();
+        if self.permissions_modal_open() {
+            return match event {
+                Event::Key(key) => self.handle_key(key),
+                Event::Mouse(mouse) => {
+                    if let Some(panel) = &mut self.permission_approval {
+                        panel.handle_mouse(mouse);
+                    }
+                    UiAction::Continue
+                }
+                _ => UiAction::Continue,
+            };
+        }
         // Commit buffered text to its current editor before selection, cursor, or view changes.
         if !matches!(event, Event::Key(_))
             || matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press
@@ -3393,6 +3592,7 @@ impl TuiState {
                 call_id,
                 content,
                 is_error,
+                approval,
                 ..
             } => {
                 if let Some(id) = self.active_group {
@@ -3410,6 +3610,7 @@ impl TuiState {
                     .or_default();
                 detail.output = Some(content);
                 detail.is_error = is_error;
+                detail.approval = approval;
             }
         }
     }
@@ -6537,6 +6738,7 @@ mod tests {
                 output: Some(output.to_owned()),
                 is_error: unknown,
                 outcome_unknown: unknown,
+                approval: None,
             })
         };
         metadata.restored_session = Some(RestoredSessionView {
@@ -7418,7 +7620,8 @@ mod tests {
                 "/settings",
                 "/language",
                 "/skills",
-                "/usage"
+                "/usage",
+                "/permissions"
             ]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {
@@ -7434,6 +7637,22 @@ mod tests {
         }
         state.input = "/r".to_owned().into();
         assert_eq!(state.slash_suggestions()[0].name, "/sessions");
+        state.input = "/permissions".to_owned().into();
+        let permissions = state.slash_suggestions()[0];
+        assert_eq!(permissions.name, "/permissions");
+        for (language, expected) in [
+            ("en", "Change this session's permission mode"),
+            ("zh-Hans", "切换当前会话的权限模式"),
+            ("zh-Hant", "切換目前對話的權限模式"),
+        ] {
+            assert_eq!(
+                permissions.description_localized(
+                    "/permissions",
+                    &codebase_agent::i18n::LocaleSnapshot::new(language).unwrap()
+                ),
+                expected
+            );
+        }
         for width in [24, 40, 80] {
             state.input = "/".to_owned().into();
             state.reset_slash_completion();

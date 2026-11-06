@@ -346,11 +346,15 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                         output: None,
                         is_error: false,
                         outcome_unknown: false,
+                        approval: None,
                     }));
                 }
             }
             ThreadEvent::SkillFunctionCallOutput {
-                call_id, content, ..
+                call_id,
+                content,
+                approval,
+                ..
             } => {
                 if let Some(index) =
                     tool_entries.get(&(record.session_id.clone().unwrap_or_default(), *call_id))
@@ -358,12 +362,14 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 {
                     tool.output = Some(content.clone());
                     tool.is_error = false;
+                    tool.approval = approval.clone();
                 }
             }
             ThreadEvent::FunctionCallOutput {
                 call_id,
                 content,
                 is_error,
+                approval,
             } => {
                 if let Some(index) =
                     tool_entries.get(&(record.session_id.clone().unwrap_or_default(), *call_id))
@@ -371,6 +377,7 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
                 {
                     tool.output = Some(content.clone());
                     tool.is_error = *is_error;
+                    tool.approval = approval.clone();
                 }
             }
             ThreadEvent::CallOutcomeUnknown {
@@ -497,6 +504,7 @@ fn replay_turn(
                 call_id,
                 content,
                 usage,
+                approval,
             } => {
                 if !usage.is_valid() {
                     return Err(ThreadStoreError::InvalidRecord);
@@ -509,11 +517,13 @@ fn replay_turn(
                     .get(&(session.clone(), *call_id))
                     .copied()
                     .ok_or(ThreadStoreError::InvalidRecord)?;
+                let mut output =
+                    FunctionCallOutput::success(id, content.clone()).with_skill_use(usage.clone());
+                if let Some(approval) = approval {
+                    output = output.with_approval(approval.clone());
+                }
                 history
-                    .append_output(
-                        FunctionCallOutput::success(id, content.clone())
-                            .with_skill_use(usage.clone()),
-                    )
+                    .append_output(output)
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
             ThreadEvent::FunctionCallBatch {
@@ -551,6 +561,7 @@ fn replay_turn(
                 call_id,
                 content,
                 is_error,
+                approval,
             } => {
                 let session_id = record
                     .session_id
@@ -560,11 +571,14 @@ fn replay_turn(
                     .get(&(session_id.clone(), *call_id))
                     .copied()
                     .ok_or(ThreadStoreError::InvalidRecord)?;
-                let output = if *is_error {
+                let mut output = if *is_error {
                     FunctionCallOutput::failure(runtime_id, content.clone())
                 } else {
                     FunctionCallOutput::success(runtime_id, content.clone())
                 };
+                if let Some(approval) = approval {
+                    output = output.with_approval(approval.clone());
+                }
                 history
                     .append_output(output)
                     .map_err(ThreadStoreError::InvalidHistory)?;

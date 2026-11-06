@@ -2,6 +2,7 @@
 
 mod agent;
 pub mod application_settings;
+pub mod approvals;
 pub mod collaboration_input;
 mod compaction;
 mod conversation_catalog;
@@ -72,7 +73,7 @@ pub use thread_store::{
     ThreadStoreError, ThreadToolCall,
 };
 pub use tools::{
-    ManagedToolJob, NoTools, ScriptedTool, ToolCallContext, ToolConcurrency, ToolExecutionKind,
-    ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor, ToolFuture, ToolInvocation, ToolJob,
-    ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
+    ManagedToolJob, NoTools, ScriptedTool, ToolAuthorizationFuture, ToolCallContext,
+    ToolConcurrency, ToolExecutionKind, ToolExecutionRuntime, ToolExecutionSnapshot, ToolExecutor,
+    ToolFuture, ToolInvocation, ToolJob, ToolRegistry, ToolResult, ToolResultPublisher, ToolSpec,
 };

@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Skills S14/S22-D accepted and closed` |
-| Active | 当前没有已授权的新实施切片；World State独立体验与前序交付的剩余验收边界如下保留 |
-| Recommended action | 按用户下一任务选择专题；Skills七项增强及通用World State优化不自动启动，条件见Deferred |
-| Delivery constraint | Skills现行行为归契约与能力文档；本轮验收不扩大为所有平台/文件系统或Provider缓存收益已验证 |
-| Open verification | Skills的实际长任务、跨平台监控与缓存收益仍保留证据限制；World State独立验收及前序用量/网络专项不随本轮关闭 |
+| State | `Permission approval technically delivered; P5 user acceptance pending` |
+| Active | 三档权限／审批技术实现、两次轻量复核、回归及Windows日常安装完成；P5保留用户体验与理解复核，前序独立验收边界不变 |
+| Recommended action | 重启安装版后通过`/permissions`集中体验三档及父子／取消场景，按[操作指南](guides/permission-approval.md)核对；不按旧阶段重复实施 |
+| Delivery constraint | 源码与[交付证据](archive/2026-11-06-permission-approval-delivery.md)一致；未自动调用真实模型或推送远端；技术交付不等于用户验收 |
+| Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
 
 ## Active
+
+### 三级权限与审批技术交付（2026-11-06）
+
+用户确认[渐进计划](practice/permission-approval-plan.md)后按P0–P5技术范围连续实施，三档、动作准入／最终门禁、父子缓存隔离、独立只读reviewer及实时／恢复receipt已接。库全量443项及后续审批／工具定向23／28项通过，应用647项通过（19项条件忽略）；新增真实Full Access及获批MXC仍保留deny的隔离验证通过。日常脚本构建安装完成，主程序／helper指纹一致。来源、实际Codex裁剪、两次复核修正和完整证据见[交付记录](archive/2026-11-06-permission-approval-delivery.md)。P5用户体验、理解复核与Mac原生仍未确认，不提前关闭专题；范围外增强继续见[Deferred](DEFERRED.md#三级权限审批的范围外增强)。
 
 ### Skills已验收收口（2026-11-05）
 

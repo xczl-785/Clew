@@ -118,6 +118,77 @@ where
                     break;
                 }
                 let call = &calls[next];
+                let approval_snapshot = self
+                    .tool_executor
+                    .approval_session()
+                    .map(|session| session.broker().mode_snapshot());
+                let authorization = self.tool_executor.prepare_authorization(
+                    call.tool_name(),
+                    call.arguments(),
+                    &crate::tools::ToolCallContext {
+                        identity: &self.identity,
+                        turn_id,
+                        step_id,
+                        call_id: call.id(),
+                        history: self.history.entries(),
+                        turn_input: self.turn_input.clone(),
+                    },
+                    cancellation.clone(),
+                );
+                let authorization = if let Some(future) = authorization {
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => break,
+                        result = future => result,
+                    };
+                    match result {
+                        Ok(authorization) => Some(authorization),
+                        Err(error) => {
+                            if error == crate::approvals::ApprovalError::Abort {
+                                cancellation.cancel();
+                            }
+                            let receipt = self
+                                .tool_executor
+                                .approval_session()
+                                .and_then(|session| {
+                                    session.receipt_for(&crate::approvals::Identity {
+                                        thread_id: self.identity.thread_id().as_str().to_owned(),
+                                        session_id: self.identity.session_id().as_str().to_owned(),
+                                        turn: turn_id.value(),
+                                        step: step_id.value(),
+                                        call_id: call.id().value(),
+                                    })
+                                })
+                                .or_else(|| {
+                                    approval_snapshot.map(|(mode, version)| {
+                                        crate::approvals::Receipt::from_error(
+                                            mode,
+                                            version,
+                                            error.clone(),
+                                        )
+                                    })
+                                });
+                            let mut result = crate::tools::approval_failure(error);
+                            if let Some(receipt) = receipt {
+                                result = result.with_approval(receipt);
+                            }
+                            self.record_trace(
+                                turn_id,
+                                Some(step_id),
+                                TraceEvent::ToolRejected { call_id: call.id() },
+                            );
+                            self.observe_batch_output(turn_id, step_id, call.id(), &result);
+                            states[next] = CallState::Finished(result);
+                            if limit == 1 {
+                                self.commit_batch_slot(turn_id, step_id, call, &mut states[next])?;
+                            }
+                            next += 1;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let worker_span = tracing::info_span!(
                     "tool_worker",
                     thread_id = self.identity.thread_id.as_str(),
@@ -155,7 +226,7 @@ where
                         return Ok(guarded);
                     }
                     self.tool_runner
-                        .start_in_context(
+                        .start_authorized_in_context(
                             &mut self.tool_executor,
                             self.identity.thread_id().as_str(),
                             call.tool_name(),
@@ -163,6 +234,7 @@ where
                             capabilities[next],
                             cancellation.clone(),
                             Some(context),
+                            authorization,
                         )
                         .map(worker_result)
                 });
@@ -272,6 +344,7 @@ where
             call_id,
             content: result.content().to_owned(),
             is_error: result.is_error(),
+            approval: result.approval().cloned(),
         });
     }
 
@@ -296,6 +369,10 @@ where
         };
         let output = match result.skill_use() {
             Some(usage) => output.with_skill_use(usage.clone()),
+            None => output,
+        };
+        let output = match result.approval() {
+            Some(receipt) => output.with_approval(receipt.clone()),
             None => output,
         };
         self.commit_tool_output(turn_id, step_id, output)

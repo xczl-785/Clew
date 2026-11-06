@@ -20,7 +20,7 @@
 
 ## Constraints
 
-- 应用按[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)使用宿主权限内的受限命令与工作区写入，不允许裸跑、自动扩权或通过换包装绕过拒绝。
+- 应用按[权限执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)使用宿主权限及具体批准范围内的命令和工作区写入；显式Full Access允许无沙箱执行，但必须保留统一监督、取消与回收。禁止绕过准入、自动扩权或通过换包装绕过拒绝。
 - 文件编辑和Turn差异遵守[编辑契约](contracts/EDITING_CONTRACT.md)；读取工具保留读取职责，库默认只读构造不代表产品模式，也不授予写入权限。
 - 默认工作方式以[编码行为契约](contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；不以提示词代替工具权限、执行生命周期或验证证据。
 - 关键控制面的权限、生命周期和事实语义由本工程拥有并验证；现成补丁解析、匹配和差异算法优先复用，理解概念不要求从头实现。

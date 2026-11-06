@@ -27,7 +27,7 @@
 
 ## 权限、执行与失败
 
-- search及URL open在联网前检查冻结的network权限，deny不能被宿主MCP client绕过。ref读取/find不联网，只访问当前资源引用。
+- search及URL open在联网前消费当前动作的有效network快照，受限基线deny时由统一审批申请本次联网；没有批准不能借宿主MCP client绕过。Full Access允许网络；ref读取/find不联网，只访问当前资源引用，不因此产生联网审批。
 - 沿现有Shared Worker、执行域容量及Call/Output顺序，不走Coordination绕Exclusive；惰性连接，每次调用拥有客户端运行体，不在启动/子方创建时自动联网或创建永久后台服务。
 - 原始HTTP/SSE每响应8MiB，在JSON/事件解析前累计流式字节，不只看Content-Length。连接15秒，操作115秒加最多5秒关闭；实际资源退出后才释放Worker容量。
 - 未接纳的取消迟到结果不安装、不淘汰旧页、不发布第二Output。参数、deny、过期、网络/服务/提取、容量和超时错误形成普通可恢复Output；不复制远端私有诊断，不增加自动重试/换服务/命令抓取回退。

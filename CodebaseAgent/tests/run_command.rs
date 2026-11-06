@@ -393,9 +393,10 @@ fn editing_and_command_instructions_are_both_visible() {
     let tools = fixture.registry().with_file_editing();
     let context = tools.permission_context().unwrap();
     assert!(context.contains("apply_patch supports Add/Update/Delete/Move"));
-    assert!(context.contains("run_command uses this host-owned permission snapshot"));
+    assert!(context.contains("run_command executes host-authorized"));
     assert!(context.contains("poll_command/stop_command"));
-    assert!(context.contains("No approval, escalation, unsandboxed fallback"));
+    assert!(context.contains("No automatic retry"));
+    assert!(context.contains("not a fallback after sandbox failure"));
 }
 
 #[test]
@@ -491,7 +492,7 @@ async fn invalid_parameters_and_missing_helper_return_one_output_without_fallbac
         assert_eq!(model.received_requests().len(), 2);
         assert!(model.received_requests()[0].history().iter().any(|entry| {
             matches!(entry, HistoryEntry::WorldState(update)
-                    if update.render().contains("host-owned permission snapshot"))
+                    if update.render().contains("host-authorized"))
         }));
         assert!(
             !model.received_requests()[0]

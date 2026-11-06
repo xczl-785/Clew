@@ -698,24 +698,47 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
             Rect::new(area.x + 2, area.y, available, 1),
         );
     }
-    let project_width = (available / 4).min(24);
+    let permission = state.approval_broker.as_ref().map(|broker| {
+        let mode = broker.mode_snapshot().0;
+        let mut label = state.locale.format(&permission_approval::mode_label(mode));
+        if label.width() + 2 > usize::from(available) {
+            label = state
+                .locale
+                .format(&permission_approval::compact_mode_label(mode));
+        }
+        (format!("[{label}]"), mode)
+    });
+    let permission_width = permission
+        .as_ref()
+        .map_or(0, |(label, _)| label.width() as u16);
+    let project_width = (available / 4).min(24).min(if permission.is_some() {
+        available.saturating_sub(permission_width + 2)
+    } else {
+        available
+    });
     let project = truncate_columns(
         window_title::project_name(&state.repository_root),
         project_width,
     );
-    let right_width = available.saturating_sub(project_width + 2);
-    let full_model = compact_model_label_localized(
-        state.model_presentation.as_ref(),
-        right_width,
-        &state.locale,
+    let right_width =
+        available.saturating_sub(project_width + if project_width > 0 { 2 } else { 0 });
+    let info_width = right_width.saturating_sub(
+        permission_width
+            + if permission.is_some() && right_width > permission_width {
+                3
+            } else {
+                0
+            },
     );
-    let context_width = right_width.saturating_sub(full_model.width() as u16 + 3);
+    let full_model =
+        compact_model_label_localized(state.model_presentation.as_ref(), info_width, &state.locale);
+    let context_width = info_width.saturating_sub(full_model.width() as u16 + 3);
     let context = context_summary(state, context_width);
-    let context = truncate_columns(&context, right_width);
+    let context = truncate_columns(&context, info_width);
     let model_width = if context.is_empty() {
-        right_width
+        info_width
     } else {
-        right_width.saturating_sub(context.width() as u16 + 3)
+        info_width.saturating_sub(context.width() as u16 + 3)
     };
     let model = compact_model_label_localized(
         state.model_presentation.as_ref(),
@@ -739,6 +762,17 @@ pub(super) fn draw_model_summary(frame: &mut ratatui::Frame<'_>, area: Rect, sta
             theme::MUTED
         };
         spans.push(Span::styled(context, Style::default().fg(color)));
+    }
+    if let Some((label, mode)) = permission {
+        if spans.iter().any(|span| !span.content.is_empty()) {
+            spans.push(Span::raw(" · "));
+        }
+        let color = if mode == codebase_agent::approvals::ApprovalMode::FullAccess {
+            theme::WARNING
+        } else {
+            theme::ACCENT
+        };
+        spans.push(Span::styled(label, Style::default().fg(color)));
     }
     let row = area.bottom().saturating_sub(1);
     frame.render_widget(

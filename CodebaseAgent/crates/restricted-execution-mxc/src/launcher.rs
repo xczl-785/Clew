@@ -1,4 +1,4 @@
-//! Private helper launch glue using Codex-derived process attributes.
+//! Private helper and explicitly unrestricted launch glue using process attributes.
 //! The attribute list binds the Job atomically; no uncontained retry.
 
 use std::ffi::OsStr;
@@ -24,6 +24,138 @@ pub(crate) struct Helper {
     pub stdout: File,
     pub stderr: File,
     pub control: File,
+}
+
+pub(crate) struct Workload {
+    pub job: Job,
+    pub process: OwnedHandle,
+    pub stdout: File,
+    pub stderr: File,
+}
+
+// Windows CRT argument encoding. The executable is passed separately to
+// CreateProcessW; this never introduces a shell or searches PATH.
+fn command_line(argv: &[String]) -> io::Result<Vec<u16>> {
+    let mut command = String::new();
+    for argument in argv {
+        if !command.is_empty() {
+            command.push(' ');
+        }
+        command.push('"');
+        let mut slashes = 0;
+        for character in argument.chars() {
+            if character == '\\' {
+                slashes += 1;
+                continue;
+            }
+            command.extend(std::iter::repeat_n(
+                '\\',
+                if character == '"' {
+                    slashes * 2 + 1
+                } else {
+                    slashes
+                },
+            ));
+            slashes = 0;
+            command.push(character);
+        }
+        command.extend(std::iter::repeat_n('\\', slashes * 2));
+        command.push('"');
+    }
+    let encoded = wide(OsStr::new(&command))?;
+    if encoded.len() > 32_767 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "command line too long",
+        ));
+    }
+    Ok(encoded)
+}
+
+/// Explicit host-authorized unsandboxed launch. The private non-breakaway Job
+/// remains atomically assigned before the first child instruction executes.
+pub(crate) fn spawn_unrestricted(
+    request: &crate::request::ExecutionRequest,
+) -> Result<Workload, SpawnError> {
+    let create = || -> io::Result<(Workload, OwnedHandle)> {
+        let executable = wide(OsStr::new(&request.argv[0]))?;
+        let mut command = command_line(&request.argv)?;
+        let cwd = wide(OsStr::new(&request.cwd))?;
+        let crate::request::Environment::Explicit(entries) = &request.environment else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "explicit environment required",
+            ));
+        };
+        let mut entries = entries.iter().collect::<Vec<_>>();
+        entries.sort_by_key(|entry| entry.to_ascii_uppercase());
+        let mut environment = Vec::<u16>::new();
+        for entry in entries {
+            environment.extend(OsStr::new(entry).encode_wide());
+            environment.push(0);
+        }
+        environment.push(0);
+        let job = Job::new()?;
+        let (input, child_input) = pipe(false)?;
+        drop(input); // No interactive input; the workload observes EOF.
+        let (stdout, child_stdout) = pipe(true)?;
+        let (stderr, child_stderr) = pipe(true)?;
+        let mut attributes = ProcThreadAttributeList::new(2)?;
+        attributes.set_handle_list(vec![
+            child_input.as_raw_handle(),
+            child_stdout.as_raw_handle(),
+            child_stderr.as_raw_handle(),
+        ])?;
+        attributes.set_job(job.raw_handle())?;
+        let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
+        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = child_input.as_raw_handle();
+        startup.StartupInfo.hStdOutput = child_stdout.as_raw_handle();
+        startup.StartupInfo.hStdError = child_stderr.as_raw_handle();
+        startup.lpAttributeList = attributes.as_mut_ptr();
+        let mut info: PROCESS_INFORMATION = unsafe { zeroed() };
+        // SAFETY: Every buffer/attribute/handle remains live through the call;
+        // the returned process and thread handles are adopted immediately.
+        let created = unsafe {
+            CreateProcessW(
+                executable.as_ptr(),
+                command.as_mut_ptr(),
+                null(),
+                null(),
+                1,
+                CREATE_SUSPENDED
+                    | CREATE_NO_WINDOW
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | EXTENDED_STARTUPINFO_PRESENT,
+                environment.as_ptr().cast(),
+                cwd.as_ptr(),
+                &startup.StartupInfo,
+                &mut info,
+            )
+        };
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+        let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
+        Ok((
+            Workload {
+                job,
+                process,
+                stdout,
+                stderr,
+            },
+            thread,
+        ))
+    };
+    let (workload, thread) = create().map_err(SpawnError::NotCreated)?;
+    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+        let error = io::Error::last_os_error();
+        let _ = workload.job.terminate(u32::MAX);
+        return Err(SpawnError::Unconfirmed(error));
+    }
+    Ok(workload)
 }
 
 fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
