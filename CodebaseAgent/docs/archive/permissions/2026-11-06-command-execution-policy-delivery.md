@@ -1,6 +1,8 @@
 # 命令执行策略交付记录（2026-11-06）
 
-本页只记录本轮实际实现、验证与限制，不承担当前门禁。当前状态见[STATUS](../STATUS.md)，行为权威见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#审批与三档)，已确认范围和Codex裁剪见[渐进计划](../practice/command-execution-policy-plan.md)。用户在解释Full危险拒绝后确认按工作节奏推进；未重新改变三档或命令资源权限模型。
+历史说明：分批交付证据，保留当时测试、限制与安装指纹；其中“待体验/尚未验收”是对应交付时点，不是当前待办。后续用户体验通过与未覆盖范围见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。本次文档整理未重跑这些代码测试。
+
+本页只记录本轮实际实现、验证与限制，不承担当前门禁。当前状态见[STATUS](../../STATUS.md)，行为权威见[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md#审批与三档)，已确认范围和Codex裁剪见[渐进计划](command-execution-policy-plan.md)。用户在解释Full危险拒绝后确认按工作节奏推进；未重新改变三档或命令资源权限模型。
 
 ## 实际交付
 
@@ -39,7 +41,7 @@ P4保留取消、迟到决定、父子／Session批准隔离、原始参数核�
 
 ## 保留边界
 
-本机验证Windows；POSIX分析矩阵虽已运行，不据此宣称macOS原生shell／Seatbelt或TUI验收。未调用真实模型，独立reviewer实际接入质量／成本仍待体验。危险判定是有限规则，不证明任意脚本／程序安全；普通程序失败不是自动扩权理由。技术交付不替代用户实际对话与理解验收，范围外能力仍由[Deferred](../DEFERRED.md#三级权限审批的范围外增强)维护。
+本机验证Windows；POSIX分析矩阵虽已运行，不据此宣称macOS原生shell／Seatbelt或TUI验收。未调用真实模型，独立reviewer实际接入质量／成本仍待体验。危险判定是有限规则，不证明任意脚本／程序安全；普通程序失败不是自动扩权理由。技术交付不替代用户实际对话与理解验收，范围外能力仍由[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)维护。
 
 ## 安装指纹
 

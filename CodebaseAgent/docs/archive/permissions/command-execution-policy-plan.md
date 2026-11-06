@@ -1,6 +1,8 @@
 # 命令执行策略的行为与渐进计划
 
-本计划拥有本轮命令策略的已确认范围、Codex裁剪、职责映射与实施顺序。用户已批准本计划并授权按既定节奏连续实施；当前动作与门禁只看[STATUS](../STATUS.md)。已确认语义归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，实施证据归[交付记录](../archive/2026-11-06-command-execution-policy-delivery.md)，当前验证限制与验收状态看STATUS，不从阶段表重启已完成切片。
+历史说明：历史实施计划，阶段已结束，不再拥有推进入口。现行规则见[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)和[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，体验验收及独立保留项见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。下文“当前/本轮/待实施”均为原规划时点；初版最小命令策略及默认保存假设已由后续计划/交付替代。
+
+本计划拥有本轮命令策略的已确认范围、Codex裁剪、职责映射与实施顺序。用户已批准本计划并授权按既定节奏连续实施；当前动作与门禁只看[STATUS](../../STATUS.md)。已确认语义归[权限执行契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)，实施证据归[交付记录](2026-11-06-command-execution-policy-delivery.md)，当前验证限制与验收状态看STATUS，不从阶段表重启已完成切片。
 
 ## 目标与证据边界
 
@@ -12,12 +14,12 @@ CBA基线`ffb39f1a85249d8b66778177dd0984872ef5c7db`；本地Codex固定干净提
 
 | 主题 | 当前事实及证据 | 对本轮的含义 |
 | --- | --- | --- |
-| 命令准入 | [tools/approval.rs](../../src/tools/approval.rs) L79、162–180：五条整串字面免审，其余折叠为`needs_approval` | 已有策略雏形，缺完整可解释的命令决策；不能说整个权限层缺失 |
-| 模式与缓存 | [approvals.rs](../../src/approvals.rs) L473–534：先FullAccess／无需审批，再查会话缓存 | 单纯把Forbidden标为“需要审批”会被快捷路径绕过，必须明确承接禁止结果 |
-| 动作与资源 | [tools/approval.rs](../../src/tools/approval.rs) L244–322：捕获模式／版本，保留原Action，按批准构造局部资源视图 | 复用请求元数据和资源授权；普通免审不能暗中扩大权限 |
-| 启动门禁 | [tools/execution.rs](../../src/tools/execution.rs) L410、554；[approvals.rs](../../src/approvals.rs) L683：参数身份核对及最终`commit_start` | 复用一次性授权、模式版本、取消与启动串行化，不新建第二套门禁 |
-| Worker与进程 | [agent/tool_batch.rs](../../src/agent/tool_batch.rs) L111–138；[run_command.rs](../../src/tools/run_command.rs) L173–226 | 审批等待不占目标Worker；执行继续携带文件／网络策略并受监管 |
-| Codex主干 | [exec_policy.rs](../../../../codex/codex-rs/core/src/exec_policy.rs) L777–922 | OnRequest对未命中规则、非已知危险、无扩权的命令通常Allow；未知程序不因不在清单中就审批 |
+| 命令准入 | [tools/approval.rs](../../../src/tools/approval.rs) L79、162–180：五条整串字面免审，其余折叠为`needs_approval` | 已有策略雏形，缺完整可解释的命令决策；不能说整个权限层缺失 |
+| 模式与缓存 | [approvals.rs](../../../src/approvals.rs) L473–534：先FullAccess／无需审批，再查会话缓存 | 单纯把Forbidden标为“需要审批”会被快捷路径绕过，必须明确承接禁止结果 |
+| 动作与资源 | [tools/approval.rs](../../../src/tools/approval.rs) L244–322：捕获模式／版本，保留原Action，按批准构造局部资源视图 | 复用请求元数据和资源授权；普通免审不能暗中扩大权限 |
+| 启动门禁 | [tools/execution.rs](../../../src/tools/execution.rs) L410、554；[approvals.rs](../../../src/approvals.rs) L683：参数身份核对及最终`commit_start` | 复用一次性授权、模式版本、取消与启动串行化，不新建第二套门禁 |
+| Worker与进程 | [agent/tool_batch.rs](../../../src/agent/tool_batch.rs) L111–138；[run_command.rs](../../../src/tools/run_command.rs) L173–226 | 审批等待不占目标Worker；执行继续携带文件／网络策略并受监管 |
+| Codex主干 | [exec_policy.rs](../../../../../codex/codex-rs/core/src/exec_policy.rs) L777–922 | OnRequest对未命中规则、非已知危险、无扩权的命令通常Allow；未知程序不因不在清单中就审批 |
 
 “普通命令”不是证明只读或安全后的分类。它是执行规则和有限危险检查没有要求前置处理、也没有申请扩权后的默认路径。沙箱限制资源影响范围，不保证工作区内所有修改都正确。
 
@@ -52,11 +54,11 @@ Full对已知危险命令拒绝是相对CBA现状的显式变化，应与普通�
 - 不实现完整shell解释器，不承诺识别任意动态生成／编码隐藏／解释器内部程序的危险语义。该限制与沙箱直跑的设计一并说明；不能以“全部动态脚本都已审查”验收。
 - 保留现有非法参数、命令长度、cwd、环境和资源验证。真实后端不可用时保持原失败方式，不以普通执行替代沙箱。
 
-Codex证据：[危险入口](../../../../codex/codex-rs/shell-command/src/command_safety/is_dangerous_command.rs) L50–79；[Windows危险规则](../../../../codex/codex-rs/shell-command/src/command_safety/windows_dangerous_commands.rs)；[Bash语法](../../../../codex/codex-rs/shell-command/src/bash.rs) L24–97；[PowerShell降低](../../../../codex/codex-rs/shell-command/src/command_safety/powershell_tree_sitter.rs) L4–14、143–168；[规则决策](../../../../codex/codex-rs/execpolicy/src/policy.rs) L305–331、402–405。
+Codex证据：[危险入口](../../../../../codex/codex-rs/shell-command/src/command_safety/is_dangerous_command.rs) L50–79；[Windows危险规则](../../../../../codex/codex-rs/shell-command/src/command_safety/windows_dangerous_commands.rs)；[Bash语法](../../../../../codex/codex-rs/shell-command/src/bash.rs) L24–97；[PowerShell降低](../../../../../codex/codex-rs/shell-command/src/command_safety/powershell_tree_sitter.rs) L4–14、143–168；[规则决策](../../../../../codex/codex-rs/execpolicy/src/policy.rs) L305–331、402–405。
 
 ### 失败与竞争路径
 
-普通非零退出、stderr包含“拒绝访问”等文字，都不自动升级为结构化沙箱拒绝。对齐OnRequest主路径：沙箱拒绝后先返回原失败，由模型决定是否另提扩权；不做通用失败自动重试或自动解除沙箱。[Codex orchestrator](../../../../codex/codex-rs/core/src/tools/orchestrator.rs) L394–472及[sandboxing](../../../../codex/codex-rs/core/src/tools/sandboxing.rs) L345–350还含其他策略和受管网络分支，本次不复制这些外围路径。
+普通非零退出、stderr包含“拒绝访问”等文字，都不自动升级为结构化沙箱拒绝。对齐OnRequest主路径：沙箱拒绝后先返回原失败，由模型决定是否另提扩权；不做通用失败自动重试或自动解除沙箱。[Codex orchestrator](../../../../../codex/codex-rs/core/src/tools/orchestrator.rs) L394–472及[sandboxing](../../../../../codex/codex-rs/core/src/tools/sandboxing.rs) L345–350还含其他策略和受管网络分支，本次不复制这些外围路径。
 
 命令判定、资源分析与原始动作绑定同一模式／策略版本。准备期间切档，旧判定不能获得新模式下可启动的授权；批准后尚未Starting时切档，由原版本核对和`commit_start`拒绝旧令牌。先Starting再切档，原进程沿已接纳快照运行，停止仍走取消／stop，不伪称撤回已有副作用。
 
@@ -127,4 +129,4 @@ Codex的危险检查实际位于**未匹配显式规则时的fallback**，显式
 | 获准后尚未启动时切档／取消，或迟到批准 | 原版本／取消门禁拒绝；每Call一个真实Output，父子不串用批准 |
 | 进程已启动后切档、poll或stop | 不重解释为未执行；沿原监管和回收事实处理 |
 
-本计划已获批准，新语义写入唯一契约并从P1开始实施；实施进度由STATUS承接，P2危险主干复核通过后才接P3普通命令默认路径，完成后同步能力与证据。既有[Deferred](../DEFERRED.md#三级权限审批的范围外增强)继续拥有范围外平台。实施授权不等于用户已验收新行为。
+本计划已获批准，新语义写入唯一契约并从P1开始实施；实施进度由STATUS承接，P2危险主干复核通过后才接P3普通命令默认路径，完成后同步能力与证据。既有[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)继续拥有范围外平台。实施授权不等于用户已验收新行为。

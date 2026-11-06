@@ -2,6 +2,18 @@
 
 本页按[能力正文](../tui-conversation.md)的稳定规则定位当前实现和具名回归；列出测试不表示已执行。执行批次、诊断演进和验收记录见[历史记录](../../archive/2026-10-23-tui-capability-evidence-history.md)。
 
+## 权限选择与审批呈现
+
+实现：`src/tui/permission_approval.rs`的`PermissionModePanel`拥有选档/Full确认，`PermissionApprovalPanel::approval_content`和`draw_compact`拥有人工摘要、完整详情与分区布局；`src/tui.rs::TuiState::sync_tool_reviews`按当前完整调用身份投影Auto pending，`EventReader`区分人工前台和普通取消；`src/tui/activity.rs::ToolNode`只将reviewing作为临时呈现，并由结构化receipt派生结果标签。宿主范围和危险原因来源见[权限证据](restricted-commands.md#审批呈现与执行来源)。
+
+摘要与布局：`permission_scope_summary_hides_script_and_ids_and_separates_choices`核对普通扩权隐藏脚本/长ID/JSON而保留范围与理由、详情完整及实际空行；`trusted_scope_and_host_risk_define_summary_even_for_escalated_arguments`核对有限扩权不误报完整权限、危险+扩权不隐藏命令风险；`long_summary_has_scroll_notice_and_blank_rows_before_choices_and_help`核对滚动提示、长尾可达与决策分区。窄高/三语定位`compact_panels_preserve_selection_and_scroll_in_small_localized_screens`。
+
+详情和决定隔离：`compact_approval_details_return_does_not_submit_a_decision`、`compact_approval_preserves_complete_arguments_and_request_navigation`、`request_navigation_responds_only_to_displayed_child`、`foreground_approval_preserves_draft_and_underlying_settings`。Full及动态模式标签定位`full_access_requires_a_separate_explicit_confirmation`和`running_status_reads_current_mode_directly_and_keeps_it_visible_in_narrow_windows`。
+
+Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_foreground_keys`、`automatic_review_projects_tool_state_and_preserves_composer_input`、`automatic_review_projection_requires_the_current_full_identity`、`automatic_review_projection_does_not_override_started_or_terminal_tools`、`automatic_fallback_to_user_keeps_the_manual_modal`、`reader_cancels_current_turn_during_background_review_without_cancelling_child`及`reader_does_not_cancel_parent_when_child_request_arrives_before_ui_refresh`。回执结果显示定位`src/tui/activity.rs::tests::approval_result_labels_use_receipt_facts_and_keep_review_distinct_from_execution`；持久回执的显示定位`restored_receipt_is_visible_as_evidence_without_changing_raw_result`。
+
+`export_permission_ui_buffers`显式导出生产TestBackend离线夹具，配合[绘制样例说明](../../assets/permission-design/README.md)检查真实字符/颜色和几何；插图不是原生终端截图。实际运行批次与用户验收记录从STATUS进入，不从上述测试名推导真实reviewer质量或全平台覆盖。
+
 ## 文件路径引用
 
 实现：`src/file_search.rs`的`FileSearchSource::new`／`scan`和`FileIndex::search`拥有受权限的扫描、根内忽略规则和模糊匹配；`src/tui/file_popup.rs::FilePopup`拥有查询范围、过期结果拒绝及候选绘制；`src/tui/file_search_interaction.rs::FileSearchUi`与`TuiState::handle_file_popup_key`负责Shared任务、缓存、空闲准入、取消收尾和键盘分发。`src/tui/input_editor.rs::insert_file_path`只插入普通路径文字；组合入口为`src/model_runtime.rs::SessionFactory::file_search_source`及`src/main.rs`注入。

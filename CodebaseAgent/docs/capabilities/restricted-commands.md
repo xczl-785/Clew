@@ -4,7 +4,7 @@ Windows和Mac应用会话提供`run_command`、`poll_command`、`stop_command`�
 
 ## 命令准入
 
-Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分别交人工／独立模型，Full Access对它们返回政策禁止。显式额外写根／联网等请求仍走资源审批，命令免审不等于无沙箱。PowerShell／POSIX常见复合与包装按有限规则分析，未知程序或无法完整解析的脚本保持完整调用fallback；可识别包装超过8层保守进入审批／Full拒绝。不提供持久前缀规则、规则绕沙箱或失败自动提权。政策原因与实际启动可在工具详情回执核对，已有会话批准不能覆盖Forbidden。验证记录见[本次交付](../archive/2026-11-06-command-execution-policy-delivery.md)，规则权威仍为[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
+Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分别交人工／独立模型，Full Access对它们返回政策禁止。显式额外写根／联网等请求仍走资源审批，命令免审不等于无沙箱。PowerShell／POSIX常见复合与包装按有限规则分析，未知程序或无法完整解析的脚本保持完整调用fallback；可识别包装超过8层保守进入审批／Full拒绝。不提供持久前缀规则、规则绕沙箱或失败自动提权。政策原因与实际启动可在工具详情回执核对，已有会话批准不能覆盖Forbidden。当前具名验证入口见[准入证据](evidence/restricted-commands.md#命令准入与资源申请)，规则权威仍为[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)。
 
 ## 使用与配置
 
@@ -30,7 +30,9 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 
 路径列表只接受绝对字面路径，不支持glob。受限基线默认广泛读取、工作区和系统临时目录可写，元数据和应用文件受写保护；额外write/read/deny按优先级计算，不能保真表达的嵌套规则拒绝。`network`由宿主设为deny／allow，模型只能申请动作级批准。模式为ask／auto／full_access，旧配置缺mode默认ask。Full Access不保留原文件系统沙箱限制，不能用基线只读规则描述其真实边界。
 
-配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。本轮Thread权限持久化的实施／验证状态见[STATUS](../STATUS.md)。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
+配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。`/permissions`保存Thread自身选择并更新进程临时默认，退出不写全局配置；恢复已有Thread不改临时默认。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
+
+选档、人工审批摘要/详情、Auto工具节点审查状态及回执细分标签由[TUI权限呈现](tui-conversation.md#权限选择与审批呈现)提供，操作见[审批指南](../guides/permission-approval.md)。ToolRegistry把与执行准备同源的`PermissionRequestScope`和宿主命令风险附给显示层；这些呈现数据不产生授权，不能以脚本用途或原始扩权字段代替实际资源范围。实现与回归见[审批呈现来源](evidence/restricted-commands.md#审批呈现与执行来源)。
 
 Windows 原生读取实际范围可能涵盖启动后新建的目录；“启动快照”指生成授权集合的时点，不构成新目录拒读承诺。只读、deny 与写范围分别由后端限制。只读目录不是保密目录；需要拒读时使用显式 deny。
 
@@ -44,15 +46,15 @@ Mac后端为[独立Seatbelt crate](../../crates/restricted-execution-seatbelt/RE
 - 同步输出保持每流2048字节头部；续接每次每流最多2048字节，stdout_chunk/stderr_chunk提供起止offset、available_end_offset和dropped区间，output_pending提示继续取。每层每流缓冲64KiB，溢出明确报告gap。退出与回收分开，停止不回滚副作用；最多保留32个身份，未取完终态不驱逐，满额需先排空输出。
 - UTF-8 初始化先于用户脚本解析，中文 ParserError 也纳入回归；末语句退出状态先保存，待对象格式化管线排空后才退出，避免命令退出0却仅有换行。截断显示省略末尾半个 UTF-8 字符，其他非法字节不隐藏。编码与截断的历史证据见[解析与截断修复](../archive/2026-10-29-parser-output-fix.md)。
 - 取消、超时、helper 丢失沿既有执行域监管；清理未确认保留占位。恢复不重放旧命令。
-- 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立同步模型reviewer；无PTY、交互输入、持久规则或跨应用后台／审批恢复。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
+- 后端支持Windows MXC和macOS Seatbelt及同生命周期的显式无沙箱启动。支持严格Session授权复用及独立只读模型reviewer；无PTY、交互输入、持久规则或跨应用后台／审批恢复。Session替换请求停止，应用退出有界等待回收；取消续接观察不等于停止进程。独立编辑入口见[文件编辑与差异](coding-edits.md)。
 - 畸形/无法安全解析的 gitdir 指针会拒绝建立权限，而非忽略保护。deny 子树内重新开放，以及不能证明同对象的歧义大小写规则不支持。
 - UNC、断开映射盘及新挂载卷未获完整原生验收；不把普通路径测试推广成这些环境已验证。
 
 ## 责任与验证入口
 
-审批控制面为`src/approvals.rs`，工具资源计划为`src/tools/approval.rs`，实际启动门禁为`src/tools/execution.rs`；模型reviewer复用Agent／Model／四只读工具，父子包装器转发授权准备。验证入口包括`approvals::tests`、`approvals::model_reviewer::tests`、`tools::approval::tests`、`tests/approval_admission.rs`、`thread_store::approval_tests`及TUI `permission_approval::tests`。这些分别证明取消／版本／缓存、审查失败、动作视图、真实Worker、持久恢复和UI归属，不能替代用户验收或所有Provider真实判断质量。
+审批控制面为`src/approvals.rs`，工具资源计划为`src/tools/approval.rs`，实际启动门禁为`src/tools/execution.rs`；模型reviewer复用Agent／Model／四只读工具，父子包装器转发授权准备。按主题定位的[实现与具名回归](evidence/restricted-commands.md)覆盖准入、资源申请、最终门禁、模式持久与呈现来源；测试入口存在不表示本轮执行，也不能代替所有Provider真实判断质量或跨平台原生验证。
 
-人工/Agent 试用按[0009 命令测试清单](../guides/permission-command-checklist.md)记录。cwd 表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，后续修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)，当前进度只看 STATUS；前次基本闭环通过不能代替此次修复验收。
+受限资源基线的人工/Agent试用按[0009命令测试清单](../guides/permission-command-checklist.md)记录；三档与审批交互另见[审批指南](../guides/permission-approval.md)。cwd表示与中文异常编码的历史复现见[反馈分析](../archive/2026-10-29-command-feedback-diagnosis.md)，对应修复及验证见[兼容修复记录](../archive/2026-10-29-command-compatibility-fix.md)。
 
 permissions负责规则，SessionFactory负责配置/继承，tools/run_command负责参数与请求，windows_powershell负责解释器/环境/UTF-8与cwd兼容。restricted_execution复用Worker；其command_sessions子模块拥有宿主身份、有界输出和续接通知，worker继续唯一持有底层Execution。内置MXC crate拥有进程及增量捕获，helper协议不变。共享执行域独占时，Skills已有目录的自动重新发现延至回收后，确保父子后续Turn协调入口可达；显式读包仍受Worker限制。
 
@@ -60,7 +62,7 @@ permissions负责规则，SessionFactory负责配置/继承，tools/run_command�
 
 Mac验证入口：`cargo test --locked -p restricted-execution-seatbelt`（含原生临时夹具）、`cargo test --locked --test run_command_macos`（实际Agent工具续接与停止）、`permissions::tests::macos_missing_readonly_is_protected_before_first_creation`。应用接入回归还包括`model_runtime::tests::macos_commands_are_injected_for_parent_child_and_reopened_sessions`及`subagent_tools::macos_coding_tests`（实际spawn子方→Seatbelt命令→父wait，历史打开不重放）。Mac使用固定`/bin/sh -c`，平台策略嵌入应用，无需独立helper安装；Unix安装同时交付来源和许可。
 
-确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。测试入口存在不代表此次修复已经通过验证，具体结果见修复记录。
+确定性测试入口：`permissions::tests`、`windows_powershell::tests`、`restricted_execution::tests` 的结果诊断测试、`tests/permission_boundaries.rs`、`tests/run_command.rs` 普通测试、`model_runtime::tests::session_permissions_reload_for_new_session_but_children_inherit_parent`、`repository_configuration_cannot_grant_session_permissions`。原生测试：设 `MXC_TEST_HELPER` 后显式运行 `tests/run_command.rs` 的 ignored 用例；需支持 MXC 的宿主环境，嵌套沙箱可能返回 backend_unavailable。实际执行批次及覆盖限制见交付记录，不从测试入口存在推导已通过。
 
 长命令回归入口：`restricted_execution::command_sessions::tests`（身份、保留上限、增量/UTF-8、停止/取消/超时/宿主丢弃、观察异常与结果容量）、`tools::execution::managed_tests::shutdown_waits_for_the_real_worker_exit`、`tests/command_skill_continuation.rs`（跨Turn、另一registry共享独占、压缩及回收后重新发现）、TUI activity两项command测试。原生`native_long_command_continuation_stop_and_incremental_output`包括125秒跨Turn、两段输出、真实停止、非零退出、活动期间仓库拒绝及回收后读取。
 

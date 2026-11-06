@@ -1,6 +1,8 @@
 # 三级权限与审批渐进计划
 
-本计划拥有已确认范围、架构、阶段依赖与验收方式；当前进度、授权和下一动作只看[STATUS](../STATUS.md)。用户已接受Codex对照后的目标范围，随后明确确认本计划并授权按工作节奏开工。下文的模型选择、生效边界等纳入本次实施基线；计划不代表能力已交付。
+历史说明：历史实施计划，阶段已结束，不再拥有推进入口。现行规则见[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)和[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，体验验收及独立保留项见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。下文“当前/本轮/待实施”均为原规划时点；初版最小命令策略及默认保存假设已由后续计划/交付替代。
+
+本计划拥有已确认范围、架构、阶段依赖与验收方式；当前进度、授权和下一动作只看[STATUS](../../STATUS.md)。用户已接受Codex对照后的目标范围，随后明确确认本计划并授权按工作节奏开工。下文的模型选择、生效边界等纳入本次实施基线；计划不代表能力已交付。
 
 ## 目标与参考范围
 
@@ -10,14 +12,14 @@ Codex参考为本地`D:\Program\codex`的`013972416711fafcc05fee618d42d22d1a4e3c
 
 | 主题 | Codex固定版本证据 | 本次边界 |
 | --- | --- | --- |
-| 三档与预设 | [权限菜单](../../../../codex/codex-rs/tui/src/chatwidget/permissions_menu.rs)、[预设组合](../../../../codex/codex-rs/utils/approval-presets/src/lib.rs) | 三档及生效方式；不增加Read Only产品模式或任意命名profile平台 |
-| 资源范围 | [Profile](../../../../codex/codex-rs/protocol/src/models.rs)、[提权与沙箱](../../../../codex/codex-rs/core/src/tools/sandboxing.rs) | Full Access真实改变资源配置；受限档单次扩权保留应保留的deny，无法落实则拒绝 |
-| 命令准入 | [ExecPolicy](../../../../codex/codex-rs/core/src/exec_policy.rs)、[执行编排](../../../../codex/codex-rs/core/src/tools/orchestrator.rs) | Allow／NeedsApproval／Forbidden；可执行前申请，普通非零退出不自动提权或重跑 |
-| 决策与复用 | [决策类型](../../../../codex/codex-rs/protocol/src/protocol.rs)、[ApprovalStore](../../../../codex/codex-rs/core/src/tools/sandboxing.rs) | 本次批准、会话批准、拒绝、终止；严格会话缓存，不建设持久规则平台 |
-| 自动审查 | [reviewer](../../../../codex/codex-rs/ext/guardian-reviewer/src/lib.rs)、[失败处理](../../../../codex/codex-rs/ext/guardian-reviewer/src/completion.rs)、[政策](../../../../codex/codex-rs/prompts/templates/guardian/policy_template.md) | 独立受限同步审查、结构化判断、政策与失败分类；使用CBA已有接入 |
-| 父子归属 | [子方配置](../../../../codex/codex-rs/core/src/agent/child_config.rs)、[审批路由](../../../../codex/codex-rs/tui/src/app/app_server_events.rs) | 继承父配置，审批汇入父宿主；祖先具体动作批准不转授 |
+| 三档与预设 | [权限菜单](../../../../../codex/codex-rs/tui/src/chatwidget/permissions_menu.rs)、[预设组合](../../../../../codex/codex-rs/utils/approval-presets/src/lib.rs) | 三档及生效方式；不增加Read Only产品模式或任意命名profile平台 |
+| 资源范围 | [Profile](../../../../../codex/codex-rs/protocol/src/models.rs)、[提权与沙箱](../../../../../codex/codex-rs/core/src/tools/sandboxing.rs) | Full Access真实改变资源配置；受限档单次扩权保留应保留的deny，无法落实则拒绝 |
+| 命令准入 | [ExecPolicy](../../../../../codex/codex-rs/core/src/exec_policy.rs)、[执行编排](../../../../../codex/codex-rs/core/src/tools/orchestrator.rs) | Allow／NeedsApproval／Forbidden；可执行前申请，普通非零退出不自动提权或重跑 |
+| 决策与复用 | [决策类型](../../../../../codex/codex-rs/protocol/src/protocol.rs)、[ApprovalStore](../../../../../codex/codex-rs/core/src/tools/sandboxing.rs) | 本次批准、会话批准、拒绝、终止；严格会话缓存，不建设持久规则平台 |
+| 自动审查 | [reviewer](../../../../../codex/codex-rs/ext/guardian-reviewer/src/lib.rs)、[失败处理](../../../../../codex/codex-rs/ext/guardian-reviewer/src/completion.rs)、[政策](../../../../../codex/codex-rs/prompts/templates/guardian/policy_template.md) | 独立受限同步审查、结构化判断、政策与失败分类；使用CBA已有接入 |
+| 父子归属 | [子方配置](../../../../../codex/codex-rs/core/src/agent/child_config.rs)、[审批路由](../../../../../codex/codex-rs/tui/src/app/app_server_events.rs) | 继承父配置，审批汇入父宿主；祖先具体动作批准不转授 |
 
-还包括现有apply_patch／网页联网的统一准入、取消与迟到决定、恢复、World State权限说明及三语交互。仓库读取和apply_patch保留绑定仓库与文本工具限制，Full Access的shell范围不自动扩大它们的路径能力。Skills读取不授予脚本、安装或写入权限，S25专属集成仍独立。持续延期项由[Deferred](../DEFERRED.md#三级权限审批的范围外增强)维护，不构成本次完成欠项。
+还包括现有apply_patch／网页联网的统一准入、取消与迟到决定、恢复、World State权限说明及三语交互。仓库读取和apply_patch保留绑定仓库与文本工具限制，Full Access的shell范围不自动扩大它们的路径能力。Skills读取不授予脚本、安装或写入权限，S25专属集成仍独立。持续延期项由[Deferred](../../DEFERRED.md#三级权限审批的范围外增强)维护，不构成本次完成欠项。
 
 ## 拆分与工作节奏
 
@@ -29,7 +31,7 @@ Codex参考为本地`D:\Program\codex`的`013972416711fafcc05fee618d42d22d1a4e3c
 | B：工具与协作一致性 | P3 | 编辑、联网、父子审批、会话复用、切档闭环 | A的公共协议和执行稳定 |
 | C：自动审查与整体收口 | P4–P5 | 受限模型reviewer、三档完整闭环及验收 | A/B的生命周期和准入 |
 
-- 沿用[工作区WORKFLOW](../../../WORKFLOW.md)及用户本轮要求的《工作节奏偏好》：集中对齐后连续推进；P1最小人工闭环可先试用，不等整包结束。实施获得授权后，阶段通过不自动增加用户审批关卡；只有新证据改变行为、范围或重要取舍时集中讨论。
+- 沿用[工作区WORKFLOW](../../../../WORKFLOW.md)及用户本轮要求的《工作节奏偏好》：集中对齐后连续推进；P1最小人工闭环可先试用，不等整包结束。实施获得授权后，阶段通过不自动增加用户审批关卡；只有新证据改变行为、范围或重要取舍时集中讨论。
 - 固定P2后、P4后各一次轻量复核，P5完整核验。必要测试随实现执行；权限、身份、输入丢失、事实和执行安全问题立即处理，局部命名整理集中收尾。
 - 主Agent拥有公共协议、策略生效语义、批次／执行域、状态、集成和交付。按工作量使用1–2个subagent：协议固定后UI与工具接入可并行，平台适配／独立样本／定向审查可分工。SessionFactory、公共权限类型和Agent批次由同一负责人串行改动。
 - 每个阶段可分小提交，但不递归创建子计划，也不固定每阶段的subagent数量。P1、P2、P4风险较高，按验证结果拆增量，不预估没有证据的工时。

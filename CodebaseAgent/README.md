@@ -192,6 +192,7 @@ codebase-agent --repo D:\path\to\repository --profile strata
 | 提问或补充当前执行 | Enter；运行中为 Steer，Tab 排到下一轮，Ctrl+J / Shift+Enter 换行 |
 | 取消与取回未发送输入 | Esc 请求取消并等待收尾；空闲时 Ctrl+U 取回保留项。Queue 与未确认 Steer 的取消处理不同，见[输入交付规则](docs/capabilities/tui-conversation.md#cv-011-queuesteer-client-projection-and-serial-delivery) |
 | 阅读对话与工作过程 | PageUp / PageDown，Ctrl+Home / Ctrl+End；鼠标点击工作组或工具摘要展开/收起，工具详情独立展开 |
+| 权限选择与审批 | `/permissions`选择当前/待开始对话权限；人工申请可按d查看完整详情，Auto审查在工具节点显示，见[权限指南](docs/guides/permission-approval.md) |
 | 管理会话 | `/sessions` 搜索与选择，Enter 打开，Ctrl+R 改名，连续两次 Ctrl+D 确认删除；`/new` 进入空白会话 |
 | 查看运行与诊断 | 主对话查看工作过程与工具详情，主界面保留模型和容量；日志入口见[日志指南](docs/guides/LOGGING.md) |
 | 选择与剪贴板 | 鼠标拖选、双击词、三击逻辑行；有选区时 Ctrl+C / Ctrl+Insert / 右键复制纯文本（Windows）；无选区时右键粘贴到当前可编辑的对话输入框，不自动发送，见[选择规则](docs/capabilities/tui-conversation.md#选择与纯文本复制) |

@@ -1,10 +1,12 @@
 # 2026-11-06 三级权限与审批技术交付
 
-本文是本轮实现、验证和安装的固定快照，不决定后续工作或用户验收。当前状态见[STATUS](../STATUS.md)，现行语义见[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，操作见[权限指南](../guides/permission-approval.md)。本轮未调用真实模型，未将离线测试或安装成功记为用户体验／理解复核通过。
+历史说明：分批交付证据，保留当时测试、限制与安装指纹；其中“待体验/尚未验收”是对应交付时点，不是当前待办。后续用户体验通过与未覆盖范围见[收口记录](../closed/2026-11-06-permission-approval-ui.md)。本次文档整理未重跑这些代码测试。
+
+本文是本轮实现、验证和安装的固定快照，不决定后续工作或用户验收。当前状态见[STATUS](../../STATUS.md)，现行语义见[权限契约](../../contracts/PERMISSION_EXECUTION_CONTRACT.md)，操作见[权限指南](../../guides/permission-approval.md)。本轮未调用真实模型，未将离线测试或安装成功记为用户体验／理解复核通过。
 
 ## 实施与职责
 
-用户确认[渐进计划](../practice/permission-approval-plan.md)后连续实施P0–P5技术范围。主方负责批次授权等待、实际启动门禁、SessionFactory／父子包装器、真实接线和集成；三个subagent分别承担审批域／独立reviewer／持久receipt、平台无沙箱执行／动作资源视图、TUI／三语与操作指南。各包连续集成后统一构建安装，没有将内部阶段变为等待用户回复的关卡。
+用户确认[渐进计划](permission-approval-plan.md)后连续实施P0–P5技术范围。主方负责批次授权等待、实际启动门禁、SessionFactory／父子包装器、真实接线和集成；三个subagent分别承担审批域／独立reviewer／持久receipt、平台无沙箱执行／动作资源视图、TUI／三语与操作指南。各包连续集成后统一构建安装，没有将内部阶段变为等待用户回复的关卡。
 
 - 公共准入在持久Call之后、实际Worker之前等待，不占目标Exclusive。所有Worker动作含Allow／Full Access都通过版本化的一次性启动门禁；同批次顺序、取消和唯一Output保留。
 - 宿主资源基线与动作权限视图分开；命令、patch、联网使用原受监督执行域，授权视图复用原差异跟踪、命令身份和网页缓存。
@@ -60,7 +62,7 @@ Mac新增无沙箱启动仅静态核对／rustfmt解析，本机没有Mac target
 
 ## Thread权限归属修正
 
-用户明确将产品行为收敛为两层：全局配置仅决定新对话初值，当前对话的模式独立保存，恢复、重新打开与模型切换保持该模式。命令只修改当前对话；空白选择只供待开始的这一个对话，不写全局。旧对话不迁移。当时同进程的新对话运行默认及全局设置入口分别延期；前者随后已获授权并转入[当前切片](../STATUS.md#进程临时权限默认2026-11-06)，后者仍见[Deferred](../DEFERRED.md#全局权限初值的设置入口)。
+用户明确将产品行为收敛为两层：全局配置仅决定新对话初值，当前对话的模式独立保存，恢复、重新打开与模型切换保持该模式。命令只修改当前对话；空白选择只供待开始的这一个对话，不写全局。旧对话不迁移。当时同进程的新对话运行默认及全局设置入口分别延期；前者随后已获授权并转入[现行权限来源](../../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)，后者仍见[Deferred](../../DEFERRED.md#全局权限初值的设置入口)。
 
 实现沿既有broker控制面：`ThreadPermissionStore`持有独立`.permissions.json`，避免活动Turn期间与Agent争写JSONL；策略锁内先原子保存，成功后更新mode／version并失效旧请求和cache，失败维持原档。创建与重开显式分源，文件resume同步接线，子方保留共享父策略、根持久owner不被重绑。删除Thread同步清理元数据。
 

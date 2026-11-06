@@ -10,9 +10,9 @@
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。
 - **scope**: 对话投影、输入状态和本地管理外壳；模型接入弹窗与选择能力归 [model-services](model-services.md)。不生成运行时或持久化事实。
-- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令
+- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令及`/permissions`
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
-- **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback。
+- **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback；权限弹层/工具审查状态见[权限选择与审批呈现](#权限选择与审批呈现)。
 - **evidence**: [实现与具名回归](evidence/tui-conversation.md)；执行和体验记录见文末历史入口。
 
 CV 编号沿用原 cli-views 的稳定引用，不重新编号。
@@ -25,12 +25,21 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
 | `tui` 中 `Ctrl+C` | 有选区复制，无选区退出 TUI | `src/tui/selection.rs` — `selection_copy_key`；`src/tui.rs` — `TuiState::handle_key`, `run_loop` | 复制不提交输入；退出不伪造取消终态，持久 Thread 下次按中断恢复 |
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
+| `/permissions`与人工审批的`d` | 主动选档，或查看当前申请的完整参数/来源 | `src/tui/permission_approval.rs` — `PermissionModePanel`、`PermissionApprovalPanel` | 选档不发送模型消息；详情返回不提交审批决定，操作见[审批指南](../guides/permission-approval.md) |
 
 `EventReader` 的合成输入测试验证了 UI 主循环尚未消费事件时，取消信号已经送达；真实终端按键和 Provider 远端停止没有被这项测试宣称覆盖。
 
 界面语言、产品文案与语言设置归[国际化能力](internationalization.md)；本页示例中文不限定当前语言。
 
 ## Current Rules
+
+### 权限选择与审批呈现
+
+`/permissions`在空白页和当前对话均提供紧凑选档；当前标记与待选光标分开，Full使用独立确认。人工申请默认显示宿主实际资源范围和申请理由，危险命令保留原命令及独立宿主风险；完整技术参数和精确来源在d详情中查看。摘要、决策与帮助分区留空行，长正文有滚动提示，小窗优先保留选中决策。布局和键鼠归属的唯一规则见[界面契约](../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，模式/资源授权归[命令与权限能力](restricted-commands.md)，操作见[审批指南](../guides/permission-approval.md)。
+
+Auto审查以对应工具节点的临时“审查中”呈现，不进入人工模态层；转Ask请求仍使用人工界面。正常拒绝、审查失败、超时及策略禁止的显示消费结构化receipt，不改变原始结果或启动事实。当前根TUI不因此新增子方工具实时视图；身份投影及取消边界仍遵守上述界面契约。
+
+[证据：权限选择与审批呈现](evidence/tui-conversation.md#权限选择与审批呈现)。
 
 ### 文件路径引用
 

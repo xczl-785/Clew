@@ -4,7 +4,7 @@
 
 ## 当前范围与责任
 
-`src/world_state.rs`拥有environment、permissions、capabilities、skill_catalog四分区快照、差异判断、确定性渲染及合法性检查，不读盘或安排采样。`ToolExecutor::world_state`从原有效权限/工具上下文提供来源：environment只含bound workspace/platform，permissions含摘要及完整有效路径规则，capabilities保留原能力说明；`Agent::current_world_state`组合Skills目录。没有完整shell/cwd/date采集，也没有权限热加载。
+`src/world_state.rs`拥有environment、permissions、capabilities、skill_catalog四分区快照、差异判断、确定性渲染及合法性检查，不读盘或安排采样。`ToolExecutor::world_state`从原有效权限/工具上下文提供来源：environment只含bound workspace/platform，permissions含摘要及完整有效路径规则，capabilities保留原能力说明；`Agent::current_world_state`组合Skills目录。没有完整shell/cwd/date采集，也不热加载权限配置文件；`/permissions`模式变更仍由审批宿主生效并在后续快照反映，见[权限来源](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)。
 
 `Agent::project_world_state`准备候选，`accept_prepared_world_state`在容量与取消检查后持久接纳再安装。基线来自保留History完整快照，不单独维护“模型已读”标志。同Step重试冻结；新Step重新比较；不变无新增。`model/history_projection`及Chat适配器保留宿主身份与原历史位置，实际正文参与容量计量；固定instructions不再拼权限，ToolSpec与原生调用身份不因状态变化改写。
 

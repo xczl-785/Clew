@@ -1,30 +1,26 @@
-# 权限界面设计预览
+# 权限界面实际绘制样例
 
-2026-11-06，用户先要求通过 H5 探索权限切换与审批界面，随后确认修订方向并授权分项实施。打开 [index.html](index.html) 可追溯原方向稿；[permission-preview.html](permission-preview.html) 是当时会话内展示的可编辑片段。[实际生产绘制](implemented/index.html) 已更新为真实用户反馈后的摘要/空行版本，当前交付状态看 [STATUS](../../STATUS.md)。原型不接生产权限、模型或命令执行，不代替实现测试；当前布局以生产绘制及契约为准。
+[实际生产绘制](implemented/index.html)展示人工审批、详情、权限选择和Full确认的TestBackend字符缓冲；当前规则见[界面契约](../../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，操作见[审批指南](../../guides/permission-approval.md)。本轮体验已通过，来源与覆盖边界见[收口记录](../../archive/closed/2026-11-06-permission-approval-ui.md)。
 
-首稿因脱离现有界面被用户否决，现已重做。主界面按用户新提供的空白页截图还原：正文留空、工程名与模型信息在输入区上方、底部输入和快捷提示。配色来自 `src/tui.rs::theme`，无边框深色弹层、标题/esc、青色 `›` 与纵向列表来自 `src/tui/modal.rs` 和 `src/tui/permission_approval.rs`。不增加顶部品牌栏、网页卡片或横向审批按钮。
+## 目录与证据边界
 
-沿用之前 [H5 原型](../../../interaction-redesign/prototype/README.md) 的终端表达约定：等宽字、统一字号和整行间距；演示场景控制位于产品画框之外。H5主界面为基于源码/截图的 HTML 重建，不是真实 Ratatui 缓冲导出或原生终端截图；`implemented` 才是实际生产draw的离线夹具。历史消息区展示方式见 [设计与真实 TUI 对照说明](../conversation-design/README.md)。旧独立原型没有修改。
+- `implemented/*.json`：生产draw的实际单元格文字、颜色、粗体、裁剪位置及终端尺寸，使用离线合成请求，不读取真实会话或调用模型。
+- `implemented/*.png`和`implemented/index.html`：由上述缓冲生成的可浏览插图；浏览器/Pillow字体不等于原生终端截图，Reset色在JSON保留null，空白默认格的插图使用面板底色。
+- `render-buffers.py`：文档渲染器，使用Pillow和Windows字体；不是产品依赖。
 
-包含空白/已有对话权限切换、Full 二次确认、人工危险命令/扩权申请、自动审查与政策拒绝。保留当前权限与待选项区分，完整参数及请求归属可展开；Session 相同动作授权不写成整个持久对话放行。审批默认拒绝，批准与执行结果分开。键盘操作在产品区域的控件取得焦点后生效；页面外场景控件不属于目标终端界面。
+10组样例包含接近用户反馈的长身份/长脚本写入申请。普通写入摘要为66×15、36×18，分别见[宽屏](implemented/write-scope-wide.png)与[窄屏](implemented/write-scope-narrow.png)；默认显示宿主实际写入位置与申请理由。危险样例保留命令和独立宿主风险，详情保存原始参数与精确身份。原生终端体验结论按用户实际反馈记录，不从插图推导全部平台覆盖。
 
-权限弹层从固定 15 行改为内容高度，人工审批从固定 28 行改为内容高度；保留上下键与Enter操作和人工审批的鼠标选用。选档只显示当前选项说明，完整审批参数和精确请求归属由d进入详情页，Enter返回；审批Esc始终停止所属轮次。Full二次确认保留完整边界。这些已进入第一项产品实现；H5鼠标选档只是模拟，生产权限选档仍沿原键盘入口。自动审查/策略拒绝的旧H5弹层场景不属于产品目标；后续已实现工具节点呈现，产品无对应弹层，见[分项交付](../../archive/2026-11-06-permission-ui-delivery.md)。H5保留方案讨论时的原样，不据此重开旧弹层。
+## 复现
 
-来源字段和命令参数为合成样例；没有实现请求队列、多语言或生产状态同步。主界面输入区域仅可点击重新打开演示，不提交消息。
-
-H5制作时做过片段结构与JavaScript语法检查；内置浏览器不可用，没有浏览器视觉验收。生产TestBackend验证三语、小窗口、详情返回/切请求及Full确认；本轮更新为10组缓冲，新增接近用户截图的长身份、长脚本、写入权限申请。普通写入摘要只显示真实范围与申请理由，危险样例仍显示命令与风险；两者均有分区空行。插图使用Pillow和Windows字体，Reset色在原JSON保留null；插图空白默认格采用面板底色，不是原生终端截图。
-
-实际缓冲复现：
+在工程根目录执行（导出用例为显式忽略项）：
 
 ```text
 cargo test --locked --bin codebase-agent export_permission_ui_buffers -- --ignored
 python docs/assets/permission-design/render-buffers.py
 ```
 
-普通写入申请摘要宽/窄为66×15、36×18；新增[宽屏样例](implemented/write-scope-wide.png)和[窄屏样例](implemented/write-scope-narrow.png)可核对实际文字。权限选择和Full确认维持原布局，完整尺寸及原字符/颜色见每份JSON；真实终端体验仍由用户核验。
+重新导出会覆盖本目录保存样例；比较旧结果前先保留基线。本次文档整理未重新运行导出或Cargo。
 
-更新片段后可生成独立页：
+## 历史方向稿
 
-```text
-python <visualize-skill>/scripts/render.py <this-directory>/permission-preview.html <this-directory>/index.html
-```
+旧[H5页面](../../archive/permissions/ui-prototype/index.html)与[源片段](../../archive/permissions/ui-prototype/permission-preview.html)归档到[权限历史包](../../archive/permissions/README.md)，仅保留方案讨论过程。其中Auto/策略拒绝弹层和早期技术信息摘要已不属于产品目标；当前布局看本目录实际生产绘制，不从旧H5恢复已退役界面。

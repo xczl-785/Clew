@@ -1,6 +1,6 @@
 # 权限选择与审批操作
 
-本文说明TUI中的权限选择、审批和结果查看。资源与授权规则归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前交付和验证状态看[STATUS](../STATUS.md)，本次实现范围及Codex裁剪见[渐进计划](../practice/permission-approval-plan.md)。本页不是人工验收、真实模型质量或跨平台验证报告。
+本文说明TUI中的权限选择、审批和结果查看。资源与授权规则归[权限执行契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md)，当前工作看[STATUS](../STATUS.md)；本轮体验验收和覆盖边界见[收口记录](../archive/closed/2026-11-06-permission-approval-ui.md)，固定Codex来源与演进取舍见[历史包](../archive/permissions/README.md)。本页不是模型质量评测或跨平台验证报告。
 
 ## 选择权限模式
 

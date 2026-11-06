@@ -6,35 +6,15 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Approval summary refinement technically delivered; user verification pending` |
-| Active | 结构化权限摘要、分区空行和显式滚动提示已实现；普通扩权技术信息收进详情，危险命令/风险仍默认可见，已构建替换安装版 |
-| Recommended action | 重启体验工作区外写入申请，核对默认只显示实际范围与理由、d能查看原命令、长内容可滚动且不贴住决策；不重开已完成自动审批切片 |
-| Delivery constraint | 摘要消费宿主已计算的实际额外权限，不猜脚本用途或把require_escalated请求一律宣称完整权限；未改授权或自动审批规则，真实终端体验待用户核验 |
-| Open verification | 新自动审查的真实模型质量／成本、实际TUI体验与Mac无沙箱原生验证待补；前序Skills／World State／用量等独立验证限制继续保留 |
+| State | `Permission UI user accepted; no new implementation selected` |
+| Active | 本轮权限/审批界面体验已通过并完成文档收口；没有新选定的实施切片 |
+| Recommended action | 等待用户选择下一主题；权限日常使用看指南，后续候选按Deferred条件单独选择，不重开原计划 |
+| Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
+| Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
 
-### 权限界面改造（2026-11-06）
-
-用户在fcb9a42实测后提供长脚本/长身份/额外写入申请截图，确认进一步压缩摘要并反馈正文遮挡、希望增加空行。该人工申请页修订已技术交付：实际写入/网络/非沙箱范围与独立危险原因同源于宿主执行准备，摘要隐藏普通扩权脚本、身份与JSON；危险命令（含同时扩权）仍显示命令/风险，完整原文进详情。分区空行在正常尺寸保留，小窗先保决策，长正文有滚动提示。权限UI31项、全应用671项、库460项、Registry集成4项通过，导出另1项显式通过；10组实际缓冲已更新并查看宽/窄申请插图，一次独立复核通过，已构建替换安装版。详情见[反馈修正证据](archive/2026-11-06-permission-ui-delivery.md#用户反馈修正资源摘要与分区空行)。此次未重做已完成选档、Auto非模态或策略拒绝机制，未调用真实模型。
-
-用户已确认命令策略实测通过，随后确认基于现有主界面和TUI样式的修订H5，并授权按项推进。第一项在d9874ca完成并推送/安装：紧凑选档、Full确认及人工审批摘要/详情，8组真实缓冲与独立复核/跟进通过。后续已完成Auto退出模态层、工具节点临时审查状态及基于receipt的拒绝/失败/超时/策略禁止标签；Ask/转人工继续保留前台归属，普通Esc不因后台审查误拦或误停子方。最终权限UI28项、活动11项、全应用668项、本地化8项及Forbidden真实Agent集成1项通过，20条件忽略中导出已单独运行；一次行为复核通过并构建替换最终安装版。完整范围见[计划](practice/permission-ui-plan.md)，证据见[分项交付](archive/2026-11-06-permission-ui-delivery.md)。真实终端体验待用户核验，不扩大为真实reviewer质量或Mac覆盖。
-
-### 命令执行策略用户验收通过（2026-11-06）
-
-用户确认计划与Full危险拒绝语义后，按P1–P4连续完成：明确三态准入、实际shell有限危险分析、普通沙箱直跑及整链路收口。P1提交6458bcf；当前已完成两次轻量复核并修正三个PS解析边界。库460项、应用658项通过（19项条件忽略）；新增命令集成4项、既有审批集成5项、权限边界4项通过，另显式执行两个Windows原生夹具通过。新依赖触发的本地化参数顺序问题在生成器源头修正，完整回归通过。本地安装版已替换，证据与保留限制归[交付记录](archive/2026-11-06-command-execution-policy-delivery.md)，现行行为归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)，已实现入口见[命令能力](capabilities/restricted-commands.md)。原五条白名单职责已移除，不扩成规则配置平台；持久DSL／prefix等仍Deferred。用户已明确确认本轮测试通过；真实reviewer质量／成本与Mac原生覆盖仍仅以实际证据为准。
-
-### 进程临时权限默认（2026-11-06）
-
-用户已确认：通过`/permissions`主动选档成功（含空白页）更新独立进程临时默认；已有Thread先持久保存成功，失败则Thread模式及临时默认均不变。新建初值按空白显式选择→进程临时默认→全局，`/new`、`new_thread`和删除当前对话后的新建一致；切换／恢复／模型重建只读Thread自身档位，不更新临时默认；退出进程清空且不写全局，子方继续继承父方。当前正按[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)、[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)和[指南](guides/permission-approval.md)完成接线；应用658项通过（19项条件忽略）、三语资源7项通过，已覆盖临时默认跨新建／删除／模型选择与提交失败保留、恢复Ask不改临时Full、保存失败不更新临时，以及组合根仅Create应用初值且Saved侧文件不变。宿主TuiPreferences独立内存字段共享给活动界面，不把视图备份或Thread恢复当临时来源；已构建安装，证据归[交付记录](archive/2026-11-06-permission-approval-delivery.md#进程临时默认交付)。原Deferred入口已转入当前切片，全局设置入口仍保留[延期](DEFERRED.md#全局权限初值的设置入口)。
-
-### Thread权限归属与持久恢复交付（2026-11-06）
-
-用户已授权快速推进新的明确范围：权限模式随Thread的独立`.permissions.json`元数据保存／恢复，全局`permissions.mode`只提供新建初值，`/permissions`不再写全局；当时空白页选择只用于待开始的这一个对话，现由上方进程临时默认决定扩展。JSONL schema及只读解析保留，缺少有效权限元数据的旧根Thread不允许执行恢复，不自动补ask或迁移。父子共享根Thread的持久owner；子方恢复继承父当时模式。现行目标分别归[权限契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)、[持久契约](contracts/PERSISTENCE_CONTRACT.md#thread权限模式)及[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)；操作见[指南](guides/permission-approval.md)。本轮库450项及应用654项通过（19项条件忽略），包括空白和当前对话选择不写全局、保存失败保持mode／version、模式跨重开不受全局改动影响、另一新对话仍读默认、旧根Thread拒绝及旁路元数据清理。两处既有历史投影测试夹具补齐了新元数据，没有生产兼容回退；格式和差异检查通过。交付详情归[交付记录](archive/2026-11-06-permission-approval-delivery.md#thread权限归属修正)。同进程运行默认值随后已获明确授权，现转入上方活动切片；全局设置入口继续延期。
-
-此前空白入口遗漏已从真实初始化路径修复，当时应用651项及三语7项通过并本地替换；这些是权限持久化改造前的证据，不替代本轮验证。[Codex默认值核对](research/2026-11-06-permission-defaults.md)保留来源与旧实现差异，当前行为以以上新决定为准。
-
-用户确认[渐进计划](practice/permission-approval-plan.md)后按P0–P5技术范围连续实施，三档、动作准入／最终门禁、父子缓存隔离、独立只读reviewer及实时／恢复receipt已接。库全量443项及后续审批／工具定向23／28项通过，应用647项通过（19项条件忽略）；新增真实Full Access及获批MXC仍保留deny的隔离验证通过。日常脚本构建安装完成，主程序／helper指纹一致。来源、实际Codex裁剪、两次复核修正和完整证据见[交付记录](archive/2026-11-06-permission-approval-delivery.md)。P5用户体验、理解复核与Mac原生仍未确认，不提前关闭专题；范围外增强继续见[Deferred](DEFERRED.md#三级权限审批的范围外增强)。
+本轮权限专题已移至下方Closed。以下保留其他独立主题的既有状态，不因本次权限验收自动收口。
 
 ### Skills已验收收口（2026-11-05）
 
@@ -71,6 +51,8 @@
 延期主题的内容、延期理由与重新启动条件统一见 [DEFERRED.md](DEFERRED.md)；Skills 的明细见 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。满足启动条件只表示可以提议启动，不自动构成实施授权。
 
 ## Closed
+
+2026-11-06用户确认`951690c`申请摘要、滚动提示和空行修订通过，权限界面体验收口；此前命令策略也已确认通过。现行入口见[操作指南](guides/permission-approval.md)、[命令能力](capabilities/restricted-commands.md)和[TUI能力](capabilities/tui-conversation.md)。验收范围、分批证据与保留边界见[收口记录](archive/closed/2026-11-06-permission-approval-ui.md)，原计划/调查/交付归[权限历史包](archive/permissions/README.md)。原生平台、reviewer质量/成本及原P5理解复核不从本次体验通过推断。
 
 2026-11-05用户确认网络验证通过，按公开资料研究范围收口，见[网络与网页检索验收盘点](archive/closed/2026-11-05-web-retrieval.md)。命令出网、搜索/正文/续读/定位/引用及内存/权限边界通过；现行规则和入口保留在[网页契约](contracts/WEB_RETRIEVAL_CONTRACT.md)与[能力页](capabilities/web-retrieval.md)。原计划/调研已归档，不再作为活动队列。随后登记的[服务增强](DEFERRED.md#网络服务质量额度与来源完整性增强)、[专项验证](DEFERRED.md#网络跨平台跨模型与异常专项验证)及[能力扩展](DEFERRED.md#网络后续能力扩展)是未来候选，不取消本次验收，也不认定为原交付欠项。
 

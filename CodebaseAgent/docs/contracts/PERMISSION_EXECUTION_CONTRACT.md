@@ -1,6 +1,6 @@
 # 权限与受限命令契约
 
-本契约拥有宿主权限、三档审批与命令执行的已确认行为；实施进度与验证缺口只看 [STATUS](../STATUS.md)。仓库读取工具通过独立访问层消费同一有效权限，具体入口限制遵守 [仓库契约](REPOSITORY_CONTRACT.md)。三级范围与固定Codex来源见[渐进计划](../practice/permission-approval-plan.md)。
+本契约拥有宿主权限、三档审批与命令执行的已确认行为；当前工作与独立验证边界只看[STATUS](../STATUS.md)。仓库读取工具通过独立访问层消费同一有效权限，具体入口限制遵守[仓库契约](REPOSITORY_CONTRACT.md)。固定Codex来源、原阶段取舍与演进证据见[权限历史包](../archive/permissions/README.md)，原计划不覆盖本契约的现行语义。
 
 Windows沿用用户确认的 Codex/MXC 实测边界：启动时不存在的 readonly 目标允许首次创建并写入；启动前已存在的目标受只读限制。权限层保留只读规则，后端不额外将缺失 readonly 转成 deny，不承诺首次创建保护。显式 deny 另行生效。对照与决定见[调查记录](../archive/2026-10-29-permission-migration-native-gap.md)。
 

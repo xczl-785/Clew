@@ -108,7 +108,7 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 
 RepositoryBinding 保存可持久化的仓库身份和根内路径边界；RepositoryAccess 组合绑定与当前会话的 EffectivePermissions，集中执行读取、枚举和别名目标的权限检查。权限规则及 read 判定归 `permissions`，访问层不得复制规则优先级；各工具不得自行实现根目录判断或独立名称黑名单。访问层在条目返回前过滤拒绝目标，工具负责查询、分页、文件格式和输出上限。
 
-ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。权限不写入 RepositoryBinding 或 History；恢复重新计算、子方继承，命令与仓库访问消费同一会话快照。
+ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；普通库构造使用只读默认快照，应用通过 SessionFactory 在各平台注入宿主权限。命令可用性不决定是否执行读取权限。可执行授权不从RepositoryBinding或History恢复；World State可以保存权限描述，receipt可以保存审批事实，两者都不能重建具体动作授权。资源基线恢复时重新计算，Thread模式读独立元数据，子方继承父上界；命令与仓库访问消费相应有效权限快照。
 
 `RepositoryEditAccess`是每次编辑Call的受控文件视图，不改变四个读取工具的职责。它复用绑定与有效权限，在实际文本读写、元信息查询及目录创建处检查路径和对象；`permissions::WritePermissions`拥有本Call的readonly存在性物化及写规则判定。补丁语法不进入repository，链接/硬链接及文本边界不分散到各个hunk处理器。当前访问仍有非对抗性TOCTOU假设，不因引入写接口宣称跨进程原子读改写。
 
