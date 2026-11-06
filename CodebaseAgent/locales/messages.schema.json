@@ -310,6 +310,18 @@
     "context": "Tool call is executing; distinct from accepted but queued",
     "max_columns": null
   },
+  "tool-reviewing": {
+    "args": {}, "context": "Tool action is awaiting automatic approval, not started", "max_columns": null
+  },
+  "tool-approval-review-failed": {
+    "args": {}, "context": "Approval review failed; no safety judgment or execution", "max_columns": null
+  },
+  "tool-approval-review-timed-out": {
+    "args": {}, "context": "Approval request timed out; tool execution did not start", "max_columns": null
+  },
+  "tool-policy-denied": {
+    "args": {}, "context": "Host command policy forbids this tool action; no manual or model approval", "max_columns": null
+  },
   "tool-queued": {
     "args": {},
     "context": "Conversation activity; preserve lifecycle meaning and source content",

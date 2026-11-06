@@ -53,6 +53,10 @@ tool-not-recorded = Not recorded
 
 tool-no-result = No result yet
 
+tool-reviewing = Reviewing
+tool-approval-review-failed = Not run: review failed
+tool-approval-review-timed-out = Not run: approval timed out
+tool-policy-denied = Not run: policy blocked
 tool-queued = Queued
 
 tool-running = Running

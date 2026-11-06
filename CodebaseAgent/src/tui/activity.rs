@@ -75,6 +75,7 @@ pub(super) struct ToolNode {
     pub call_id: u64,
     pub status: ToolStatus,
     pub expanded: bool,
+    pub reviewing: bool,
 }
 impl ToolNode {
     pub fn new(call_id: u64) -> Self {
@@ -82,6 +83,7 @@ impl ToolNode {
             call_id,
             status: ToolStatus::Queued,
             expanded: false,
+            reviewing: false,
         }
     }
     pub fn observe(&mut self, event: &TraceEvent) {
@@ -99,9 +101,54 @@ impl ToolNode {
             TraceEvent::ToolAborted { .. } => ToolStatus::Aborted,
             _ => return,
         };
+        self.reviewing = false;
         if matches!(self.status, ToolStatus::Queued | ToolStatus::Running) {
             self.status = state;
         }
+    }
+
+    fn display_status(&self, detail: Option<&ToolDetail>) -> ToolStatus {
+        use codebase_agent::approvals::ApprovalError;
+        if matches!(self.status, ToolStatus::Rejected | ToolStatus::Failure) {
+            match detail
+                .and_then(|detail| detail.approval.as_ref())
+                .and_then(|receipt| receipt.failure.as_ref())
+            {
+                Some(ApprovalError::ReviewFailed | ApprovalError::TimedOut) => {
+                    return ToolStatus::Failure;
+                }
+                Some(ApprovalError::Forbidden | ApprovalError::Denied) => {
+                    return ToolStatus::Rejected;
+                }
+                _ => {}
+            }
+        }
+        self.status
+    }
+
+    fn display_label(&self, detail: Option<&ToolDetail>, locale: &LocaleSnapshot) -> String {
+        use codebase_agent::approvals::ApprovalError;
+        if self.status == ToolStatus::Queued && self.reviewing {
+            return locale.format(&messages::tool_reviewing());
+        }
+        if matches!(self.status, ToolStatus::Rejected | ToolStatus::Failure) {
+            match detail
+                .and_then(|detail| detail.approval.as_ref())
+                .and_then(|receipt| receipt.failure.as_ref())
+            {
+                Some(ApprovalError::ReviewFailed) => {
+                    return locale.format(&messages::tool_approval_review_failed());
+                }
+                Some(ApprovalError::TimedOut) => {
+                    return locale.format(&messages::tool_approval_review_timed_out());
+                }
+                Some(ApprovalError::Forbidden) => {
+                    return locale.format(&messages::tool_policy_denied());
+                }
+                _ => {}
+            }
+        }
+        self.display_status(detail).label(locale)
     }
 }
 #[derive(Clone)]
@@ -317,10 +364,11 @@ impl ActivityGroup {
     pub fn finish(&mut self, outcome: GroupOutcome, reading: bool) {
         self.outcome = outcome;
         for node in &mut self.nodes {
-            if let ActivityNode::Tool(tool) = &mut node.content
-                && matches!(tool.status, ToolStatus::Queued | ToolStatus::Running)
-            {
-                tool.status = ToolStatus::Unknown;
+            if let ActivityNode::Tool(tool) = &mut node.content {
+                tool.reviewing = false;
+                if matches!(tool.status, ToolStatus::Queued | ToolStatus::Running) {
+                    tool.status = ToolStatus::Unknown;
+                }
             }
         }
         if !self.manual && !reading {
@@ -480,6 +528,8 @@ impl ActivityGroup {
                         },
                         |detail| describe(detail, locale),
                     );
+                    let display_status = tool.display_status(detail);
+                    let display_label = tool.display_label(detail, locale);
                     let mut spans = vec![
                         Span::styled(
                             if tool.expanded {
@@ -490,8 +540,8 @@ impl ActivityGroup {
                             Style::default().fg(Color::Rgb(90, 96, 104)),
                         ),
                         Span::styled(
-                            format!("{} ", tool.status.marker()),
-                            Style::default().fg(tool.status.marker_color()),
+                            format!("{} ", display_status.marker()),
+                            Style::default().fg(display_status.marker_color()),
                         ),
                         Span::styled(name, Style::default().fg(theme::TEXT)),
                     ];
@@ -501,9 +551,9 @@ impl ActivityGroup {
                             Style::default().fg(theme::TEXT),
                         ));
                     }
-                    if !tool.status.label(locale).is_empty() {
+                    if !display_label.is_empty() {
                         spans.push(Span::styled(
-                            format!(" · {}", tool.status.label(locale)),
+                            format!(" · {display_label}"),
                             Style::default().fg(theme::TEXT),
                         ));
                     }
@@ -1073,6 +1123,75 @@ impl RunActivity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_result_labels_use_receipt_facts_and_keep_review_distinct_from_execution() {
+        use codebase_agent::approvals::{ApprovalError, ApprovalMode, ApprovalSource, Receipt};
+        for language in ["zh-Hans", "zh-Hant", "en"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let mut node = ToolNode::new(1);
+            node.reviewing = true;
+            assert_eq!(node.status, ToolStatus::Queued);
+            assert_eq!(
+                node.display_label(None, &locale),
+                locale.format(&messages::tool_reviewing())
+            );
+            assert_eq!(node.display_status(None), ToolStatus::Queued);
+            node.status = ToolStatus::Running;
+            assert_eq!(
+                node.display_label(None, &locale),
+                locale.format(&messages::tool_running())
+            );
+            for (failure, status, message) in [
+                (
+                    ApprovalError::Denied,
+                    ToolStatus::Rejected,
+                    messages::tool_rejected(),
+                ),
+                (
+                    ApprovalError::ReviewFailed,
+                    ToolStatus::Failure,
+                    messages::tool_approval_review_failed(),
+                ),
+                (
+                    ApprovalError::TimedOut,
+                    ToolStatus::Failure,
+                    messages::tool_approval_review_timed_out(),
+                ),
+                (
+                    ApprovalError::Forbidden,
+                    ToolStatus::Rejected,
+                    messages::tool_policy_denied(),
+                ),
+            ] {
+                let mut receipt = Receipt::from_error(ApprovalMode::Auto, 1, failure);
+                receipt.source = ApprovalSource::Automatic;
+                let detail = ToolDetail {
+                    approval: Some(receipt),
+                    output: Some("ORIGINAL OUTPUT".into()),
+                    ..Default::default()
+                };
+                for recorded_status in [ToolStatus::Rejected, ToolStatus::Failure] {
+                    node.status = recorded_status;
+                    assert_eq!(node.display_status(Some(&detail)), status);
+                    assert_eq!(
+                        node.display_label(Some(&detail), &locale),
+                        locale.format(&message)
+                    );
+                }
+                assert_eq!(detail.output.as_deref(), Some("ORIGINAL OUTPUT"));
+            }
+            let detail = ToolDetail {
+                output: Some("Forbidden ReviewFailed".into()),
+                ..Default::default()
+            };
+            node.status = ToolStatus::Rejected;
+            assert_eq!(
+                node.display_label(Some(&detail), &locale),
+                locale.format(&messages::tool_rejected())
+            );
+        }
+    }
 
     fn patch_fixture(
         output: serde_json::Value,

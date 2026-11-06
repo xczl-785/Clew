@@ -49,6 +49,10 @@ tool-not-recorded = 未记录
 
 tool-no-result = 尚无结果
 
+tool-reviewing = 审查中
+tool-approval-review-failed = 未执行：审查失败
+tool-approval-review-timed-out = 未执行：审批超时
+tool-policy-denied = 未执行：策略禁止
 tool-queued = 等待执行
 
 tool-running = 执行中

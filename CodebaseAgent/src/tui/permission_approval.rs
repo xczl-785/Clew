@@ -46,7 +46,12 @@ impl PermissionApprovalPanel {
 
     /// Refresh before routing input so an expired request cannot consume a response.
     pub(super) fn sync(&mut self) -> bool {
-        let next = self.broker.pending();
+        let next = self
+            .broker
+            .pending()
+            .into_iter()
+            .filter(|request| request.mode == ApprovalMode::Ask)
+            .collect::<Vec<_>>();
         let changed = next != self.requests;
         self.requests = next;
         if !self
@@ -90,30 +95,19 @@ impl PermissionApprovalPanel {
     /// True means the modal consumed the key; none of its text enters the composer.
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
         self.sync();
-        let Some(request) = self.request() else {
+        let Some(_) = self.request() else {
             return false;
         };
-        let manual = request.mode == ApprovalMode::Ask;
-        let id = request.request_id;
         if key.kind != KeyEventKind::Press {
             return true;
         }
         match key.code {
-            KeyCode::Esc => {
-                if manual {
-                    self.respond(Decision::Abort);
-                } else {
-                    if self.broker.cancel_request(id).is_err() {
-                        self.error = Some(messages::approval_response_stale());
-                    }
-                    self.sync();
-                }
-            }
+            KeyCode::Esc => self.respond(Decision::Abort),
             KeyCode::Tab | KeyCode::BackTab => {
                 let index = self
                     .requests
                     .iter()
-                    .position(|r| r.request_id == id)
+                    .position(|r| Some(r.request_id) == self.current)
                     .unwrap();
                 let len = self.requests.len();
                 let next = if key.code == KeyCode::BackTab {
@@ -142,11 +136,9 @@ impl PermissionApprovalPanel {
                 self.details = false;
                 self.scroll = 0;
             }
-            KeyCode::Up if manual && !self.details => {
-                self.selected = self.selected.saturating_sub(1)
-            }
-            KeyCode::Down if manual && !self.details => self.selected = (self.selected + 1).min(3),
-            KeyCode::Enter if manual => self.respond(selection_decision(self.selected)),
+            KeyCode::Up if !self.details => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down if !self.details => self.selected = (self.selected + 1).min(3),
+            KeyCode::Enter => self.respond(selection_decision(self.selected)),
             _ => {}
         }
         true
@@ -423,175 +415,7 @@ impl PermissionApprovalPanel {
         };
         self.rows.clear();
         self.detail_toggle = Rect::default();
-        if request.mode == ApprovalMode::Ask || self.details {
-            self.draw_compact(frame, locale, &request);
-            return;
-        }
-        modal::dim(frame);
-        let area = modal::area(frame.area(), 94, 28);
-        let inner = modal::panel(frame, area, &locale.format(&messages::approval_title()));
-        if inner.width == 0 || inner.height == 0 {
-            return;
-        }
-        let manual = request.mode == ApprovalMode::Ask;
-        let help = locale.format(&if manual {
-            messages::approval_help()
-        } else {
-            messages::approval_review_help()
-        });
-        let help_lines = wrap_conversation(&help, inner.width);
-        let help_height = help_lines
-            .len()
-            .min(usize::from(inner.height.saturating_sub(2).max(1)))
-            as u16;
-        let choice_lines = (0..4)
-            .map(|index| {
-                wrap_conversation(
-                    &format!(
-                        "{} {}",
-                        if index == self.selected { "›" } else { " " },
-                        locale.format(&choice_label(index))
-                    ),
-                    inner.width,
-                )
-            })
-            .collect::<Vec<_>>();
-        let review_lines =
-            wrap_conversation(&locale.format(&messages::approval_reviewing()), inner.width);
-        let all_choice_height = choice_lines.iter().map(Vec::len).sum::<usize>();
-        let show_all_choices = manual
-            && usize::from(inner.height.saturating_sub(help_height)) >= all_choice_height + 3;
-        let desired_options = if manual {
-            if show_all_choices {
-                all_choice_height
-            } else {
-                choice_lines[self.selected].len()
-            }
-        } else {
-            review_lines.len()
-        };
-        let option_height =
-            desired_options.min(usize::from(inner.height.saturating_sub(help_height + 1))) as u16;
-        let detail_height = inner.height.saturating_sub(help_height + option_height);
-        let detail = Rect::new(inner.x, inner.y, inner.width, detail_height);
-        let index = self
-            .requests
-            .iter()
-            .position(|r| r.request_id == request.request_id)
-            .unwrap();
-        let mut content = vec![
-            locale.format(&messages::approval_request(
-                self.requests.len() as u64,
-                index as u64 + 1,
-            )),
-            locale.format(&messages::approval_origin(
-                &request.identity.session_id,
-                &request.identity.thread_id,
-            )),
-            locale.format(&messages::approval_causality(
-                request.identity.call_id,
-                request.identity.step,
-                request.identity.turn,
-            )),
-            locale.format(&messages::approval_action(request.action.tool_name())),
-        ];
-        if request.action.additional_permissions() {
-            content.push(locale.format(&messages::approval_extra_permissions()));
-        }
-        if let Some(reason) = request.action.reason() {
-            content.push(locale.format(&messages::approval_reason(reason)));
-        }
-        content.push(
-            serde_json::to_string_pretty(request.action.arguments())
-                .expect("JSON value serializes"),
-        );
-        if let Some(error) = &self.error {
-            content.push(locale.format(error));
-        }
-        let text = content
-            .join("\n")
-            .chars()
-            .map(|ch| {
-                if ch == '\n' || ch == '\t' || !ch.is_control() {
-                    ch
-                } else {
-                    '�'
-                }
-            })
-            .collect::<String>();
-        let wrapped = wrap_conversation(&text, detail.width);
-        self.last_detail_height = usize::from(detail_height).max(1);
-        self.last_max_scroll = wrapped.len().saturating_sub(usize::from(detail_height));
-        self.scroll = self.scroll.min(self.last_max_scroll);
-        frame.render_widget(
-            Paragraph::new(
-                wrapped
-                    .into_iter()
-                    .skip(self.scroll)
-                    .take(usize::from(detail_height))
-                    .map(Line::from)
-                    .collect::<Vec<_>>(),
-            )
-            .style(Style::default().fg(theme::TEXT)),
-            detail,
-        );
-        self.rows.clear();
-        let options_top = inner.y + detail_height;
-        if manual {
-            let mut row = options_top;
-            let options_end = options_top + option_height;
-            let choices = if show_all_choices {
-                0..4
-            } else {
-                self.selected..self.selected + 1
-            };
-            for index in choices {
-                let height = choice_lines[index]
-                    .len()
-                    .min(usize::from(options_end.saturating_sub(row)))
-                    as u16;
-                if height == 0 {
-                    break;
-                }
-                let rect = Rect::new(inner.x, row, inner.width, height);
-                let selected = index == self.selected;
-                frame.render_widget(
-                    Paragraph::new(
-                        choice_lines[index]
-                            .iter()
-                            .cloned()
-                            .map(Line::from)
-                            .collect::<Vec<_>>(),
-                    )
-                    .style(if selected {
-                        Style::default()
-                            .fg(theme::ACCENT)
-                            .add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::default().fg(theme::TEXT)
-                    }),
-                    rect,
-                );
-                self.rows.push((rect, index));
-                row += height;
-            }
-        } else if option_height > 0 {
-            frame.render_widget(
-                Paragraph::new(review_lines.into_iter().map(Line::from).collect::<Vec<_>>())
-                    .style(Style::default().fg(theme::ACCENT)),
-                Rect::new(inner.x, options_top, inner.width, option_height),
-            );
-        }
-        frame.render_widget(
-            Paragraph::new(help_lines.into_iter().map(Line::from).collect::<Vec<_>>())
-                .style(Style::default().fg(theme::MUTED)),
-            Rect::new(
-                inner.x,
-                inner.bottom().saturating_sub(help_height),
-                inner.width,
-                help_height,
-            ),
-        );
+        self.draw_compact(frame, locale, &request);
     }
 }
 
@@ -1288,7 +1112,6 @@ mod tests {
         thread: &str,
         arguments: serde_json::Value,
     ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
-        let session = broker.session(thread, format!("session-{thread}"));
         let identity = Identity {
             thread_id: thread.into(),
             session_id: format!("session-{thread}"),
@@ -1296,6 +1119,15 @@ mod tests {
             step: 1,
             call_id: 1,
         };
+        request_for_identity(broker, identity, arguments).await
+    }
+
+    async fn request_for_identity(
+        broker: &ApprovalBroker,
+        identity: Identity,
+        arguments: serde_json::Value,
+    ) -> tokio::task::JoinHandle<Result<(), ApprovalError>> {
+        let session = broker.session(identity.thread_id.clone(), identity.session_id.clone());
         let task = tokio::spawn(async move {
             session
                 .authorize(
@@ -1567,24 +1399,199 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn automatic_review_cannot_be_manually_approved_and_cancel_targets_its_child() {
+    async fn automatic_review_is_nonmodal_and_does_not_consume_foreground_keys() {
         let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
         broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
         let first = request(&broker, "review-child-one").await;
         let second = request(&broker, "review-child-two").await;
         let mut panel = PermissionApprovalPanel::new(broker.clone());
         panel.sync();
-        panel.handle_key(key(KeyCode::Tab));
-        panel.handle_key(key(KeyCode::Up));
-        panel.handle_key(key(KeyCode::Enter));
+        assert!(!panel.is_open());
+        assert!(!panel.handle_key(key(KeyCode::Tab)));
+        assert!(!panel.handle_key(key(KeyCode::Enter)));
+        assert!(!panel.handle_key(key(KeyCode::Esc)));
         assert_eq!(broker.pending().len(), 2);
-        panel.handle_key(key(KeyCode::Esc));
+        broker
+            .cancel_request(broker.pending()[1].request_id)
+            .unwrap();
         assert_eq!(second.await.unwrap(), Err(ApprovalError::Cancelled));
         assert_eq!(broker.pending()[0].identity.thread_id, "review-child-one");
         broker
             .cancel_request(broker.pending()[0].request_id)
             .unwrap();
         assert_eq!(first.await.unwrap(), Err(ApprovalError::Cancelled));
+    }
+
+    fn review_state(broker: &ApprovalBroker) -> super::super::TuiState {
+        let mut metadata = super::super::tests::metadata();
+        metadata.thread_id = "review-root".into();
+        metadata.session_id = "session-review-root".into();
+        let mut state = super::super::TuiState::new(metadata);
+        state.bind_permissions(Some(broker.clone()));
+        state.begin_turn("question".into());
+        let id = state.active_group.unwrap();
+        let group = state.conversation.group_mut(id).unwrap();
+        group.turn_id = Some(1);
+        group.add_tool(1);
+        state
+    }
+
+    fn review_tool_text(state: &super::super::TuiState) -> String {
+        let group = state
+            .conversation
+            .group(state.active_group.unwrap())
+            .unwrap();
+        group
+            .lines_localized(
+                group.segment,
+                120,
+                &state.conversation.tools,
+                None,
+                false,
+                &LocaleSnapshot::new("zh-Hans").unwrap(),
+            )
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[tokio::test]
+    async fn automatic_review_projects_tool_state_and_preserves_composer_input() {
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+        broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
+        let mut state = review_state(&broker);
+        let pending = request(&broker, "review-root").await;
+        state.sync_permissions();
+        assert!(!state.permissions_modal_open());
+        assert!(review_tool_text(&state).contains("审查中"));
+        state.input = "draft".to_owned().into();
+        state.delivery.steering_enabled = true;
+        state.handle_event(crossterm::event::Event::Paste(" appended".into()));
+        assert_eq!(state.input.text, "draft appended");
+        assert!(state.escape_cancels_turn());
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+        state.sync_permissions();
+        assert!(!review_tool_text(&state).contains("审查中"));
+    }
+
+    #[tokio::test]
+    async fn automatic_review_projection_requires_the_current_full_identity() {
+        for (thread, session, turn, call) in [
+            ("other-thread", "session-review-root", 1, 1),
+            ("review-root", "other-session", 1, 1),
+            ("review-root", "session-review-root", 2, 1),
+            ("review-root", "session-review-root", 1, 2),
+        ] {
+            let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+            broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
+            let mut state = review_state(&broker);
+            let pending = request_for_identity(
+                &broker,
+                Identity {
+                    thread_id: thread.into(),
+                    session_id: session.into(),
+                    turn,
+                    step: 1,
+                    call_id: call,
+                },
+                serde_json::json!({"command":"echo identity"}),
+            )
+            .await;
+            state.sync_permissions();
+            assert!(
+                !review_tool_text(&state).contains("审查中"),
+                "{thread}/{session}/{turn}/{call}"
+            );
+            assert!(!state.permissions_modal_open());
+            broker
+                .cancel_request(broker.pending()[0].request_id)
+                .unwrap();
+            assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+        }
+    }
+
+    #[tokio::test]
+    async fn automatic_review_projection_does_not_override_started_or_terminal_tools() {
+        use super::super::{ActivityNode, ToolStatus};
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+        broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
+        let mut state = review_state(&broker);
+        let pending = request(&broker, "review-root").await;
+        state.sync_permissions();
+        assert!(review_tool_text(&state).contains("审查中"));
+        let id = state.active_group.unwrap();
+        let tool = state.conversation.group_mut(id).unwrap().add_tool(1);
+        tool.status = ToolStatus::Running;
+        state.sync_permissions();
+        let node = &state.conversation.group(id).unwrap().nodes[0].content;
+        assert!(
+            matches!(node, ActivityNode::Tool(tool) if !tool.reviewing && tool.status == ToolStatus::Running)
+        );
+        assert!(!review_tool_text(&state).contains("审查中"));
+        state
+            .conversation
+            .group_mut(id)
+            .unwrap()
+            .finish(super::super::GroupOutcome::Cancelled, false);
+        state.sync_permissions();
+        assert!(!review_tool_text(&state).contains("审查中"));
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Cancelled));
+    }
+
+    struct ManualFallbackReviewer;
+    impl codebase_agent::approvals::ApprovalReviewer for ManualFallbackReviewer {
+        fn review<'a>(
+            &'a self,
+            _: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> futures::future::BoxFuture<'a, Decision> {
+            Box::pin(async { Decision::FallbackToUser })
+        }
+    }
+
+    #[tokio::test]
+    async fn automatic_fallback_to_user_keeps_the_manual_modal() {
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+        broker.set_reviewer(Some(std::sync::Arc::new(ManualFallbackReviewer)));
+        let pending = request(&broker, "fallback-child").await;
+        let mut panel = PermissionApprovalPanel::new(broker.clone());
+        panel.sync();
+        assert!(panel.is_open());
+        assert_eq!(panel.request().unwrap().mode, ApprovalMode::Ask);
+        panel.handle_key(key(KeyCode::Enter));
+        assert_eq!(pending.await.unwrap(), Err(ApprovalError::Denied));
+    }
+
+    #[tokio::test]
+    async fn reader_cancels_current_turn_during_background_review_without_cancelling_child() {
+        use super::super::EventReader;
+        use futures::{StreamExt, channel::mpsc::unbounded};
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 8);
+        broker.set_reviewer(Some(std::sync::Arc::new(WaitingReviewer)));
+        let child = request(&broker, "background-child").await;
+        let parent_cancel = TurnCancellation::new();
+        let active = std::sync::Arc::new(std::sync::Mutex::new(Some(parent_cancel.clone())));
+        let (sender, source) = unbounded();
+        let mut reader =
+            EventReader::from_stream_with_approvals(source, active, Some(broker.clone()));
+        sender
+            .unbounded_send(Ok(crossterm::event::Event::Key(key(KeyCode::Esc))))
+            .unwrap();
+        reader.events.next().await.unwrap().unwrap();
+        assert!(parent_cancel.is_cancelled());
+        assert_eq!(broker.pending().len(), 1);
+        broker
+            .cancel_request(broker.pending()[0].request_id)
+            .unwrap();
+        assert_eq!(child.await.unwrap(), Err(ApprovalError::Cancelled));
+        reader.acknowledge(false);
     }
 
     #[test]

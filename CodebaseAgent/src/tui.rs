@@ -147,9 +147,11 @@ impl EventReader {
                 if let Ok(Event::Key(key)) = &event
                     && is_cancel_key(*key)
                     && cancel_route.load(std::sync::atomic::Ordering::Acquire)
-                    && !approvals
-                        .as_ref()
-                        .is_some_and(|broker| !broker.pending().is_empty())
+                    && !approvals.as_ref().is_some_and(|broker| {
+                        broker.pending().iter().any(|request| {
+                            request.mode == codebase_agent::approvals::ApprovalMode::Ask
+                        })
+                    })
                     && let Some(cancellation) = active_cancellation.lock().unwrap().as_ref()
                 {
                     cancellation.cancel();
@@ -1912,7 +1914,58 @@ impl TuiState {
             self.reset_selection_for_view();
             self.scroll_drag = None;
         }
-        changed
+        self.sync_tool_reviews() || changed
+    }
+
+    /// Pending approval is display-only; it is never a ToolStarted fact.
+    fn sync_tool_reviews(&mut self) -> bool {
+        let Some(id) = self.active_group else {
+            return false;
+        };
+        let Some(group) = self.conversation.group(id) else {
+            return false;
+        };
+        let pending = self
+            .approval_broker
+            .as_ref()
+            .map(|broker| broker.pending())
+            .unwrap_or_default();
+        let reviewing = |call_id| {
+            self.running
+                && group.outcome == GroupOutcome::Running
+                && group.session_id == self.session_id
+                && pending.iter().any(|request| {
+                    request.mode == codebase_agent::approvals::ApprovalMode::Auto
+                        && request.identity.thread_id == self.thread_id
+                        && request.identity.session_id == self.session_id
+                        && group.turn_id == Some(request.identity.turn)
+                        && request.identity.call_id == call_id
+                })
+        };
+        let changes = group
+            .nodes
+            .iter()
+            .filter_map(|node| match &node.content {
+                ActivityNode::Tool(tool) => {
+                    let next = tool.status == ToolStatus::Queued && reviewing(tool.call_id);
+                    (tool.reviewing != next).then_some((tool.call_id, next))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if changes.is_empty() {
+            return false;
+        }
+        let group = self.conversation.group_mut(id).unwrap();
+        for node in &mut group.nodes {
+            if let ActivityNode::Tool(tool) = &mut node.content
+                && let Some((_, next)) =
+                    changes.iter().find(|(call_id, _)| *call_id == tool.call_id)
+            {
+                tool.reviewing = *next;
+            }
+        }
+        true
     }
 
     fn handle_permission_key(&mut self, key: KeyEvent) -> bool {
