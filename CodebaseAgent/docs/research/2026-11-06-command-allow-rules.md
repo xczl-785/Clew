@@ -2,6 +2,8 @@
 
 本页是用户要求的只读调查与推荐，不是已实现规则或实施授权。CBA基线为`39f0ffc2d9e8a9041550e0e7b32a5732dd4db1b7`；本地Codex为`013972416711fafcc05fee618d42d22d1a4e3c7c`，DeepSeek Harness为`619162c7f8a7f028e2e23f559ceef11822770f2d`。后二者是用户本地学习分支，对外链接使用其实际fork remote，不将这些SHA冒作官方发行版。OpenCode本地无仓库，调查官方源码固定提交`2658ec02c848ce7e5bd618ee2e18256c5c0992db`。本轮未构建、未运行参考项目测试、未调用真实模型；测试仅作为静态证据。
 
+用户随后将关注点明确到“普通命令沙箱直跑与完整命令策略判定”，当前推荐路线已归[命令执行策略计划](../practice/command-execution-policy-plan.md)。本页保留固定版本事实及当时的只读清单候选，不再将扩充字面白名单作为当前实施目标。
+
 ## 主要差异
 
 免审批、允许执行与关闭沙箱是三个决定。不能把任一项目的“可运行命令”全部列成安全命令白名单，也不能因某条命令免审而自动提升资源权限。
@@ -24,7 +26,7 @@
 - Explore的shell只读要求来自prompt，许可配置仍允许shell，不能把它作为只读命令强制检查的先例。[内置Agent](https://github.com/anomalyco/opencode/blob/2658ec02c848ce7e5bd618ee2e18256c5c0992db/packages/core/src/plugin/agent.ts#L74-L93)。
 - 同SHA的[permissions文档](https://github.com/anomalyco/opencode/blob/2658ec02c848ce7e5bd618ee2e18256c5c0992db/packages/web/src/content/docs/permissions.mdx#L172-L187)仍含v1 bash配置及doom_loop／external_directory默认ask描述，与当前v2 schema有衔接差异。本页主表按固定源码，不把这份旧描述混入v2结论，也不泛化到其他发行版本。
 
-## 推荐清单
+## 初次推荐清单（后续路线见本轮计划）
 
 以下推荐是在保持CBA现有Ask审批语义、文件／网络沙箱和最终启动门禁的前提下，减少纯读操作审批；不扩权、不改变Full Access，也不增加持久规则DSL。
 
