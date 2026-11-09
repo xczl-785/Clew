@@ -61,6 +61,7 @@ fn thinking() -> ReasoningOptions {
 fn instruction_snapshot() -> crate::project_instructions::InstructionSnapshot {
     use crate::project_instructions::{InstructionDocument, InstructionScope, InstructionSnapshot};
     InstructionSnapshot {
+        discovery: Default::default(),
         documents: vec![InstructionDocument {
             source: "/fixture/AGENTS.md".into(),
             scope: InstructionScope::Directory("/fixture".into()),

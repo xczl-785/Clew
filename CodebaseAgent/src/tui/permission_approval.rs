@@ -555,9 +555,16 @@ pub(super) enum PermissionModeAction {
     Select(ApprovalMode),
 }
 
+#[derive(Clone, Copy)]
+enum PermissionModeScope {
+    Conversation,
+    NewConversation,
+    GlobalDefault,
+}
+
 /// Only selects an intention; the application owns saving and the actual switch.
 pub(super) struct PermissionModePanel {
-    new_session: bool,
+    scope: PermissionModeScope,
     current: ApprovalMode,
     selected: usize,
     auto_available: bool,
@@ -575,7 +582,7 @@ impl PermissionModePanel {
             ApprovalMode::FullAccess => 2,
         };
         Self {
-            new_session: false,
+            scope: PermissionModeScope::Conversation,
             current,
             selected,
             auto_available,
@@ -588,8 +595,15 @@ impl PermissionModePanel {
 
     pub(super) fn for_new_session(current: ApprovalMode, auto_available: bool) -> Self {
         Self {
-            new_session: true,
+            scope: PermissionModeScope::NewConversation,
             ..Self::new(current, auto_available)
+        }
+    }
+
+    pub(super) fn for_global_default(current: ApprovalMode) -> Self {
+        Self {
+            scope: PermissionModeScope::GlobalDefault,
+            ..Self::new(current, true)
         }
     }
 
@@ -686,7 +700,12 @@ impl PermissionModePanel {
             .collect::<Vec<_>>();
         let mut content = if self.confirming_full {
             wrap_conversation(
-                &locale.format(&messages::permission_mode_full_warning()),
+                &locale.format(&match self.scope {
+                    PermissionModeScope::GlobalDefault => {
+                        messages::settings_permission_full_warning()
+                    }
+                    _ => messages::permission_mode_full_warning(),
+                }),
                 width,
             )
         } else {
@@ -701,7 +720,10 @@ impl PermissionModePanel {
             }
             lines.extend(wrap_conversation(&locale.format(&description), width));
             lines.extend(wrap_conversation(
-                &locale.format(&messages::permission_mode_runtime_hint()),
+                &locale.format(&match self.scope {
+                    PermissionModeScope::GlobalDefault => messages::settings_permission_hint(),
+                    _ => messages::permission_mode_runtime_hint(),
+                }),
                 width,
             ));
             lines
@@ -722,10 +744,10 @@ impl PermissionModePanel {
         let body = modal::panel(
             frame,
             area,
-            &locale.format(&if self.new_session {
-                messages::permission_mode_initial_title()
-            } else {
-                messages::permission_mode_title()
+            &locale.format(&match self.scope {
+                PermissionModeScope::Conversation => messages::permission_mode_title(),
+                PermissionModeScope::NewConversation => messages::permission_mode_initial_title(),
+                PermissionModeScope::GlobalDefault => messages::settings_permission_title(),
             }),
         );
         if body.width == 0 || body.height == 0 {
@@ -912,7 +934,10 @@ mod tests {
             state.permission_modes.is_some(),
             "empty conversation must allow permission selection"
         );
-        assert!(state.permission_modes.as_ref().unwrap().new_session);
+        assert!(matches!(
+            state.permission_modes.as_ref().unwrap().scope,
+            PermissionModeScope::NewConversation
+        ));
     }
 
     fn select_full_in_blank(state: &mut super::super::TuiState) {
@@ -955,6 +980,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(global.permissions.mode, ApprovalMode::Ask);
+    }
+
+    #[test]
+    fn global_permission_setting_preserves_thread_blank_and_runtime_choices() {
+        let fixture = BlankFixture::new();
+        let mut preferences = super::super::TuiPreferences::default();
+        let mut state = fixture.state_with_preferences(&mut preferences);
+        select_full_in_blank(&mut state);
+        *state.runtime_permission_mode.lock().unwrap() = Some(ApprovalMode::Auto);
+        state.input = "/settings".to_owned().into();
+        state.handle_key(key(KeyCode::Enter));
+        state.handle_key(key(KeyCode::Down));
+        state.handle_key(key(KeyCode::Enter));
+        assert!(state.app_settings.is_some());
+        // The selector starts at the global Ask, not the blank Full override.
+        let action = state.handle_key(key(KeyCode::Enter));
+        assert!(matches!(
+            action,
+            super::super::UiAction::ChangeGlobalPermission(ApprovalMode::Ask)
+        ));
+        super::super::settings_action(action, &mut state, None, Some(&fixture.managed));
+        assert_eq!(
+            state.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::Auto)
+        );
+        assert!(state.app_settings.as_ref().unwrap().error.is_none());
+
+        let broker = ApprovalBroker::new(ApprovalMode::FullAccess, 8);
+        state.bind_permissions(Some(broker));
+        super::super::settings_action(
+            super::super::UiAction::ChangeGlobalPermission(ApprovalMode::Auto),
+            &mut state,
+            None,
+            Some(&fixture.managed),
+        );
+        assert_eq!(
+            state.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::Auto)
+        );
+        assert_eq!(
+            fixture.state().selected_permission_mode(),
+            Some(ApprovalMode::Auto)
+        );
+
+        std::fs::write(fixture.root.join("config.json"), "external change").unwrap();
+        super::super::settings_action(
+            super::super::UiAction::ChangeGlobalPermission(ApprovalMode::Ask),
+            &mut state,
+            None,
+            Some(&fixture.managed),
+        );
+        assert!(state.app_settings.as_ref().unwrap().error.is_some());
+        assert_eq!(state.global_permission_default, Some(ApprovalMode::Auto));
+        assert_eq!(
+            state.selected_permission_mode(),
+            Some(ApprovalMode::FullAccess)
+        );
+        assert_eq!(
+            preferences.initial_permission_mode(),
+            Some(ApprovalMode::Auto)
+        );
     }
 
     #[test]

@@ -16,11 +16,13 @@ Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_fore
 
 ## 文件路径引用
 
-实现：`src/file_search.rs`的`FileSearchSource::new`／`scan`和`FileIndex::search`拥有受权限的扫描、根内忽略规则和模糊匹配；`src/tui/file_popup.rs::FilePopup`拥有查询范围、过期结果拒绝及候选绘制；`src/tui/file_search_interaction.rs::FileSearchUi`与`TuiState::handle_file_popup_key`负责Shared任务、缓存、空闲准入、取消收尾和键盘分发。`src/tui/input_editor.rs::insert_file_path`只插入普通路径文字；组合入口为`src/model_runtime.rs::SessionFactory::file_search_source`及`src/main.rs`注入。
+实现：`src/file_search.rs`的`FileSearchSource::new`／`scan`／`scan_with_ignored`和`FileIndex::search`拥有受权限的扫描、根内忽略规则和模糊匹配；`src/tui/file_popup.rs::FilePopup`拥有查询范围、当前打开的忽略项模式、过期结果拒绝及候选绘制；`src/tui/file_search_interaction.rs::FileSearchUi`与`TuiState::handle_file_popup_key`负责Shared任务、模式关联缓存、空闲准入、取消收尾和键盘分发。`src/tui/input_editor.rs::insert_file_path`只插入普通路径文字；组合入口为`src/model_runtime.rs::SessionFactory::file_search_source`及`src/main.rs`注入。
 
 搜索回归：`discovers_files_directories_hidden_names_and_nested_ignore_rules`、`fuzzy_matches_case_and_unicode_with_byte_indices_and_stable_ranking`、`permissions_filter_names_and_denied_ignore_files_are_not_read`、`cancellation_and_root_failure_are_explicit`、`excessive_ignore_files_and_directory_depth_are_reported`、`directory_listing_caps_visited_entries_and_temporary_path_storage`。链接／控制字符路径另由平台适用的`skips_links_and_control_character_paths`定位，不将某一平台的执行结果推广为所有平台。
 
 弹窗回归：`token_uses_full_suffix_and_unicode_byte_range`、`changing_query_invalidates_rows_and_old_results`、`equal_query_at_another_occurrence_reuses_rows_with_current_range`、`dismissal_lasts_until_token_changes_or_cursor_leaves`、`candidate_count_navigation_and_narrow_rendering_are_bounded`、`restricted_and_limited_empty_results_remain_distinguishable`。
+
+忽略项切换回归：`including_ignored_paths_keeps_permissions_and_git_exclusions_without_reading_rules`覆盖主动包含、权限／`.git`边界、忽略文件不读及深度上限；`ignored_mode_clears_candidates_and_resets_when_popup_closes`、`ignored_mode_remains_visible_in_a_short_popup`覆盖复位和短窗口；`ignored_files_toggle_discards_candidates_without_editing_or_submitting`、`mode_toggle_rebuilds_index_and_reopening_does_not_reuse_included_paths`、`mode_toggle_rejects_old_scan_and_matching_results_for_the_same_query`覆盖F9、活动Turn不新扫、缓存和迟到结果隔离。三语模式文案归`localized_popup_preserves_translations_and_keyboard_symbols`。
 
 编辑与交付回归：`file_completion_quotes_spaces_and_preserves_following_text`、`file_completion_keeps_paste_payload_and_separates_line_break`、`file_completion_preserves_an_existing_skill_identity`、`completion_confirms_before_submit_queue_or_steer_and_keeps_plain_text`、`escape_dismisses_before_turn_cancellation_and_no_match_enter_submits`、`supervised_scan_matches_latest_query_and_running_turn_uses_cache`、`running_turn_defers_new_scan_and_quiesce_waits_for_real_worker_exit`。执行批次与安装结果由[STATUS](../../STATUS.md)记录；本页只定位测试，不声称覆盖真实终端使用或全部恢复环境。
 

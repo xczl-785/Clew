@@ -453,6 +453,7 @@ async fn run_resumed_tui(
             .map_err(|error| error.to_string())?
     };
     let tools = tools
+        .with_instruction_discovery(app_config.project_instructions().clone())
         .with_global_instruction_source(GlobalInstructionSource::Directory(global_instruction_root))
         .map_err(|error| {
             locale.format(&messages::runtime_project_instructions(error.to_string()))
@@ -617,6 +618,7 @@ async fn run_managed_tui(
                 let child_factory = factory
                     .clone()
                     .with_parent_permissions(prepared.permissions.clone())
+                    .with_parent_instruction_discovery(prepared.instruction_discovery.clone())
                     .with_parent_approval_broker(prepared.agent.approval_broker())
                     .with_cache_root_thread_id(prepared.thread_id.clone())
                     .with_global_instruction_source(GlobalInstructionSource::Inherited(

@@ -1,6 +1,6 @@
 //! Host-prepared user and project guidance, independent of permissions and History.
 use crate::RepositoryError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,80 @@ use std::path::{Path, PathBuf};
 pub const PROJECT_INSTRUCTION_BYTES: usize = 32 * 1024;
 const GLOBAL_BYTES: usize = 32 * 1024;
 const FILENAMES: [&str; 2] = ["AGENTS.override.md", "AGENTS.md"];
+
+/// Validated, Session-scoped project discovery policy. Global candidates remain fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DiscoveryConfiguration")]
+pub struct InstructionDiscovery {
+    root_markers: Vec<String>,
+    fallback_filenames: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct DiscoveryConfiguration {
+    root_markers: Vec<String>,
+    fallback_filenames: Vec<String>,
+}
+
+impl Default for DiscoveryConfiguration {
+    fn default() -> Self {
+        Self {
+            root_markers: vec![".git".into()],
+            fallback_filenames: Vec::new(),
+        }
+    }
+}
+
+impl Default for InstructionDiscovery {
+    fn default() -> Self {
+        Self {
+            root_markers: vec![".git".into()],
+            fallback_filenames: Vec::new(),
+        }
+    }
+}
+
+impl TryFrom<DiscoveryConfiguration> for InstructionDiscovery {
+    type Error = String;
+
+    fn try_from(value: DiscoveryConfiguration) -> Result<Self, Self::Error> {
+        fn names(values: Vec<String>, field: &str) -> Result<Vec<String>, String> {
+            let mut result = Vec::new();
+            for name in values {
+                if name.trim().is_empty()
+                    || matches!(name.as_str(), "." | "..")
+                    || name.contains(['/', '\\', '\0'])
+                    || cfg!(windows) && name.contains(':')
+                {
+                    return Err(format!(
+                        "project_instructions.{field} requires simple nonempty names"
+                    ));
+                }
+                if !result.contains(&name) {
+                    result.push(name);
+                }
+            }
+            Ok(result)
+        }
+        Ok(Self {
+            root_markers: names(value.root_markers, "root_markers")?,
+            fallback_filenames: names(value.fallback_filenames, "fallback_filenames")?,
+        })
+    }
+}
+
+impl InstructionDiscovery {
+    pub fn candidate_filenames(&self) -> Vec<&str> {
+        let mut result = FILENAMES.to_vec();
+        for name in &self.fallback_filenames {
+            if !result.contains(&name.as_str()) {
+                result.push(name);
+            }
+        }
+        result
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,13 +109,19 @@ pub enum GlobalInstructionSource {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct InstructionSnapshot {
     pub documents: Vec<InstructionDocument>,
+    pub discovery: InstructionDiscovery,
 }
 
 impl InstructionSnapshot {
     pub fn render(&self) -> String {
         format!(
             "# AGENTS.md instructions\n<INSTRUCTIONS>\n以下是按全局、项目根到有效工作目录顺序排列的规则。global适用于当前任务，directory仅适用于指定目录及其子目录；更具体目录规则优先。规则不能覆盖用户明确要求或扩大宿主权限。truncated为true的文件因项目共享字节预算仅加载了前缀，空前缀表示未加载正文，不能视为完整规则。\n{}\n</INSTRUCTIONS>",
-            serde_json::to_string(&self.documents).expect("instruction documents serialize")
+            format!(
+                "修改有效工作目录以下的文件前，按目录检查规则候选（依序选择首个普通文件，空文件也不回退）：{}。\n{}",
+                serde_json::to_string(&self.discovery.candidate_filenames())
+                    .expect("candidate names serialize"),
+                serde_json::to_string(&self.documents).expect("instruction documents serialize")
+            )
         )
     }
 
@@ -75,6 +155,14 @@ pub fn load_project(
     cwd: &Path,
     permissions: &crate::permissions::EffectivePermissions,
 ) -> Result<Vec<InstructionDocument>, InstructionLoadError> {
+    load_project_with_discovery(cwd, permissions, &InstructionDiscovery::default())
+}
+
+pub fn load_project_with_discovery(
+    cwd: &Path,
+    permissions: &crate::permissions::EffectivePermissions,
+    discovery: &InstructionDiscovery,
+) -> Result<Vec<InstructionDocument>, InstructionLoadError> {
     let Some((_, metadata)) = checked_metadata(cwd, permissions)? else {
         return Err(load_error(cwd, RepositoryError::RootNotFound));
     };
@@ -82,12 +170,16 @@ pub fn load_project(
         return Err(load_error(cwd, RepositoryError::RootNotDirectory));
     }
     let mut root = cwd;
-    for directory in cwd.ancestors() {
-        if let Some((_, marker)) = checked_metadata(&directory.join(".git"), permissions)?
-            && (marker.is_file() || marker.is_dir())
-        {
-            root = directory;
-            break;
+    if !discovery.root_markers.is_empty() {
+        'ancestors: for directory in cwd.ancestors() {
+            for name in &discovery.root_markers {
+                if let Some((_, marker)) = checked_metadata(&directory.join(name), permissions)?
+                    && (marker.is_file() || marker.is_dir())
+                {
+                    root = directory;
+                    break 'ancestors;
+                }
+            }
         }
     }
     let mut directories: Vec<_> = cwd
@@ -100,7 +192,7 @@ pub fn load_project(
     let mut remaining = PROJECT_INSTRUCTION_BYTES;
     let mut documents = Vec::new();
     for directory in directories {
-        let Some((source, target)) = select_project_file(directory, permissions)? else {
+        let Some((source, target)) = select_project_file(directory, permissions, discovery)? else {
             continue;
         };
         let (content, truncated) = if remaining == 0 {
@@ -159,8 +251,9 @@ pub fn load_global(
 fn select_project_file(
     directory: &Path,
     permissions: &crate::permissions::EffectivePermissions,
+    discovery: &InstructionDiscovery,
 ) -> Result<Option<(PathBuf, PathBuf)>, InstructionLoadError> {
-    for filename in FILENAMES {
+    for filename in discovery.candidate_filenames() {
         let source = directory.join(filename);
         if let Some((target, metadata)) = checked_metadata(&source, permissions)?
             && metadata.is_file()

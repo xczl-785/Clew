@@ -9,6 +9,28 @@ mod support;
 use support::ScriptedModel;
 
 #[test]
+fn custom_candidates_reach_empty_session_context_and_survive_permission_reinstallation() {
+    let fixture = Fixture::new();
+    let discovery =
+        serde_json::from_str(r#"{"root_markers":[],"fallback_filenames":["TEAM.md"]}"#).unwrap();
+    let tools = fixture
+        .registry()
+        .with_instruction_discovery(discovery)
+        .with_project_instructions()
+        .unwrap();
+    let snapshot = tools.project_instructions().unwrap();
+    assert!(snapshot.documents.is_empty());
+    assert!(snapshot.render().contains("TEAM.md"));
+    fs::write(fixture.0.join("repo/TEAM.md"), "CUSTOM_RULE").unwrap();
+    let permissions = tools.effective_permissions_snapshot().unwrap();
+    let tools = tools.with_permissions(permissions).unwrap();
+    assert_eq!(
+        tools.project_instructions().unwrap().documents[0].content,
+        "CUSTOM_RULE"
+    );
+}
+
+#[test]
 fn global_rules_precede_project_rules_and_children_inherit_the_applied_global_snapshot() {
     use codebase_agent::project_instructions::{GlobalInstructionSource, InstructionScope};
     let fixture = Fixture::new();

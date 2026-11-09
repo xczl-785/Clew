@@ -81,7 +81,9 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
 
-规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。Windows全局目录默认为`%LOCALAPPDATA%/CodebaseAgent`；项目从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
+规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。Windows全局目录默认为`%LOCALAPPDATA%/CodebaseAgent`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
+
+用户级配置可通过 `project_instructions.root_markers` 定义项目规则发现根标记（默认 `[".git"]`，显式列表替换默认，空列表只检查绑定工作区根），通过 `project_instructions.fallback_filenames` 定义标准规则文件之后的备用名称（默认空）。每目录只选 `AGENTS.override.md`、`AGENTS.md`、备用列表中的首个普通文件，空文件也遮蔽后续候选；全局规则仍只使用两种标准名。名称只允许简单文件名，配置错误明确失败；发现根不扩大工具权限。示例见 [config.example.json](config.example.json)，完整边界见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。新Session捕获当前配置，子Agent继承父方已应用的发现策略。
 
 规则以Session快照作为独立user角色上下文发送，不混入基础系统提示或持久对话历史。已有Session不热更新；新建、重新打开、恢复或切换模型重建Session后读取新版，子Agent继承父方已应用的全局快照并重新加载项目规则。项目规则共享32 KiB读取预算，未完整加载的来源会在主会话启动提示、子方创建/恢复工具结果及模型上下文中标明；全局规则独立限32 KiB，超限或读取/文本错误明确报错。有效工作目录以下不全仓扫描，修改更深目录前仍需模型按路径查阅适用规则。
 

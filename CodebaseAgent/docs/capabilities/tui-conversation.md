@@ -25,6 +25,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
 | `tui` 中 `Ctrl+C` | 有选区复制，无选区退出 TUI | `src/tui/selection.rs` — `selection_copy_key`；`src/tui.rs` — `TuiState::handle_key`, `run_loop` | 复制不提交输入；退出不伪造取消终态，持久 Thread 下次按中断恢复 |
 | 无参数启动 | 用户进入当前目录的托管会话外壳 | `src/main.rs` — `run_managed_tui`；`src/conversation_catalog.rs` | 空白退出不创建 Thread；本地命令列出、新建、切换或确认删除当前 workspace 会话 |
+| `/settings` → 新对话默认权限 | 保存全局新建初值 | `src/tui/settings_panel.rs`、`ModelManagement::set_permission_default` | 三档选择、Full确认及保存反馈；不改当前Thread或进程临时默认 |
 | `/permissions`与人工审批的`d` | 主动选档，或查看当前申请的完整参数/来源 | `src/tui/permission_approval.rs` — `PermissionModePanel`、`PermissionApprovalPanel` | 选档不发送模型消息；详情返回不提交审批决定，操作见[审批指南](../guides/permission-approval.md) |
 
 `EventReader` 的合成输入测试验证了 UI 主循环尚未消费事件时，取消信号已经送达；真实终端按键和 Provider 远端停止没有被这项测试宣称覆盖。
@@ -43,7 +44,7 @@ Auto审查以对应工具节点的临时“审查中”呈现，不进入人工�
 
 ### 文件路径引用
 
-输入框支持`@路径片段`的文件／目录候选；选择后插入普通相对路径文字，继续沿现有提交、Queue／Steer、草稿及会话恢复链路，不自动读取文件正文。搜索通过当前绑定工作区的受权限访问视图执行，不授予额外读取能力。候选过滤、资源上限、空闲扫描和运行期缓存、键盘确认及错误反馈的唯一规则见[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)。本轮确定性回归不替代用户终端体验，实际交付与体验状态见STATUS。
+输入框支持`@路径片段`的文件／目录候选；选择后插入普通相对路径文字，继续沿现有提交、Queue／Steer、草稿及会话恢复链路，不自动读取文件正文。候选首行显示忽略项模式，F9可在本次打开中包含被忽略文件，关闭恢复默认；切换清空旧候选、按新模式重扫，活动Turn仍暂缓新扫描。搜索通过当前绑定工作区的受权限访问视图执行，不授予额外读取能力。候选过滤、资源上限、空闲扫描和运行期缓存、键盘确认及错误反馈的唯一规则见[文件引用契约](../contracts/FILE_REFERENCES_CONTRACT.md)。本轮确定性回归不替代用户终端体验，实际交付与体验状态见STATUS。
 
 [证据：文件路径引用](evidence/tui-conversation.md#文件路径引用)。
 

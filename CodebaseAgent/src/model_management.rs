@@ -1654,6 +1654,15 @@ impl ModelManagement {
         }
         view
     }
+    pub fn set_permission_default(
+        &mut self,
+        mode: codebase_agent::approvals::ApprovalMode,
+    ) -> Result<(), Text> {
+        let mut document = self.document()?;
+        document.permissions.mode = mode;
+        self.save_document(&document)
+    }
+
     pub fn set_skill_enabled(&mut self, identity: PathBuf, enabled: bool) -> Result<(), Text> {
         let mut document = self.document()?;
         document.skills.disabled.retain(|path| path != &identity);
@@ -4934,6 +4943,38 @@ mod tests {
                 assert!(!fixture.path.exists());
             }
         }
+    }
+
+    #[test]
+    fn global_permission_default_save_preserves_configuration_and_rejects_external_changes() {
+        use codebase_agent::approvals::ApprovalMode;
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.set_current(Some("strata".to_owned()));
+        let before = manager.document().unwrap();
+        manager.set_permission_default(ApprovalMode::Auto).unwrap();
+        let saved = fixture.management().document().unwrap();
+        let mut expected = before;
+        expected.permissions.mode = ApprovalMode::Auto;
+        assert_eq!(
+            serde_json::to_value(saved).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+        assert_eq!(manager.current_id.as_deref(), Some("strata"));
+        fs::write(&fixture.path, "external change").unwrap();
+        assert!(
+            manager
+                .set_permission_default(ApprovalMode::FullAccess)
+                .is_err()
+        );
+        assert_eq!(
+            manager.document().unwrap().permissions.mode,
+            ApprovalMode::Auto
+        );
+        assert_eq!(
+            fs::read_to_string(&fixture.path).unwrap(),
+            "external change"
+        );
     }
 
     #[test]

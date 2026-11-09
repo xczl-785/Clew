@@ -1,5 +1,10 @@
 settings-title = Settings
 
+settings-permission-title = New conversation permissions
+settings-permission-hint = Saves the global default. Explicit choices and this run's temporary default take precedence; existing conversations keep their permissions.
+settings-permission-saved = Global default saved: { $mode }. Explicit choices and this run's temporary default still take precedence; existing conversations are unchanged.
+settings-permission-full-warning = Save Full Access as the global default for new conversations? It disables the command sandbox and allows network access. Commands lose sandbox file restrictions, including application-file protection; controlled file tools retain their scope and command policy prohibitions still apply. Operating-system account permissions still apply. Existing conversations, explicit choices and this run's temporary default are unchanged.
+
 settings-language-title = Language
 
 settings-follow-system = System default

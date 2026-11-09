@@ -71,6 +71,7 @@ pub(super) struct FilePopup {
     rows: Vec<FileMatch>,
     selected: usize,
     status: FilePopupStatus,
+    include_ignored: bool,
 }
 
 impl FilePopup {
@@ -99,6 +100,9 @@ impl FilePopup {
             };
         }
         self.token = token;
+        if !self.is_open() {
+            self.include_ignored = false;
+        }
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -149,6 +153,21 @@ impl FilePopup {
 
     pub(super) fn dismiss(&mut self) {
         self.dismissed = self.token.clone();
+        self.include_ignored = false;
+        self.set_status(FilePopupStatus::Empty);
+    }
+
+    pub(super) fn includes_ignored(&self) -> bool {
+        self.include_ignored
+    }
+
+    pub(super) fn toggle_ignored(&mut self) {
+        self.include_ignored = !self.include_ignored;
+        self.set_status(if self.query().is_some() {
+            FilePopupStatus::Searching
+        } else {
+            FilePopupStatus::Empty
+        });
     }
 
     pub(super) fn previous(&mut self) {
@@ -165,7 +184,7 @@ impl FilePopup {
 
     pub(super) fn height(&self) -> u16 {
         if self.is_open() {
-            self.rows.len().max(1) as u16 + 4
+            self.rows.len().max(1) as u16 + 5
         } else {
             0
         }
@@ -186,9 +205,17 @@ impl FilePopup {
         if inner.width == 0 || inner.height == 0 {
             return;
         }
-        let count = usize::from(inner.height.saturating_sub(2).max(1));
+        let count = usize::from(inner.height.saturating_sub(3).max(1));
         let start = self.selected.saturating_add(1).saturating_sub(count);
-        let mut lines = Vec::new();
+        let mode = locale.format(&if self.include_ignored {
+            messages::file_reference_ignored_included()
+        } else {
+            messages::file_reference_ignored_excluded()
+        });
+        let mut lines = vec![Line::styled(
+            truncate_columns(&mode, inner.width),
+            Style::default().fg(theme::MUTED),
+        )];
         for (index, row) in self.rows.iter().enumerate().skip(start).take(count) {
             let style = Style::default()
                 .fg(theme::TEXT)
@@ -261,7 +288,7 @@ impl FilePopup {
             ),
         );
         if inner.height >= 2 {
-            let hint = if !self.rows.is_empty() && self.status != FilePopupStatus::Ready {
+            let hint = if !matches!(self.status, FilePopupStatus::Empty | FilePopupStatus::Ready) {
                 status
             } else {
                 locale.format(&messages::file_reference_hint())
@@ -311,6 +338,27 @@ mod tests {
     }
 
     #[test]
+    fn ignored_mode_clears_candidates_and_resets_when_popup_closes() {
+        let mut popup = FilePopup::default();
+        popup.update("@sr", 3, &[]);
+        popup.set_results("sr", vec![row("src/main.rs")], FilePopupStatus::Ready);
+        popup.toggle_ignored();
+        assert!(popup.includes_ignored());
+        assert!(popup.selected().is_none());
+        popup.update("@src", 4, &[]);
+        assert!(popup.includes_ignored());
+        popup.dismiss();
+        assert!(!popup.includes_ignored());
+        popup.update("text", 4, &[]);
+        popup.update("@src", 4, &[]);
+        assert!(!popup.includes_ignored());
+        assert!(popup.selected().is_none());
+        popup.toggle_ignored();
+        popup.update("text", 4, &[]);
+        assert!(!popup.includes_ignored());
+    }
+
+    #[test]
     fn equal_query_at_another_occurrence_reuses_rows_with_current_range() {
         let mut popup = FilePopup::default();
         let text = "@src then @src";
@@ -350,7 +398,7 @@ mod tests {
         assert_eq!(popup.selected().unwrap().1, "src/file-7.rs");
         popup.next();
         assert_eq!(popup.selected().unwrap().1, "src/file-0.rs");
-        assert_eq!(popup.height(), 12);
+        assert_eq!(popup.height(), 13);
         let locale = LocaleSnapshot::new("en").unwrap();
         for (width, height) in [(80, 12), (24, 6), (5, 3), (1, 1)] {
             let mut terminal =
@@ -358,6 +406,38 @@ mod tests {
             terminal
                 .draw(|frame| popup.draw(frame, frame.area(), &locale))
                 .unwrap();
+        }
+    }
+
+    #[test]
+    fn ignored_mode_remains_visible_in_a_short_popup() {
+        let locale = LocaleSnapshot::new("en").unwrap();
+        let mut popup = FilePopup::default();
+        popup.update("@main", 5, &[]);
+        for included in [false, true] {
+            if included {
+                popup.toggle_ignored();
+            }
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(32, 3)).unwrap();
+            terminal
+                .draw(|frame| popup.draw(frame, frame.area(), &locale))
+                .unwrap();
+            let text = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(
+                text.contains(if included {
+                    "F9 ignored files: included"
+                } else {
+                    "F9 ignored files: excluded"
+                }),
+                "{text}"
+            );
         }
     }
 
@@ -403,7 +483,7 @@ mod tests {
             let mut popup = FilePopup::default();
             popup.update("@", 1, &[]);
             let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 5)).unwrap();
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 6)).unwrap();
             terminal
                 .draw(|frame| popup.draw(frame, frame.area(), &locale))
                 .unwrap();
@@ -411,7 +491,7 @@ mod tests {
             // of wide characters, as the existing TUI rendering checks do.
             let buffer = terminal.backend().buffer();
             let mut text = String::new();
-            for y in 0..5 {
+            for y in 0..6 {
                 let mut x = 0;
                 while x < 100 {
                     let symbol = buffer[(x, y)].symbol();
@@ -440,6 +520,8 @@ mod tests {
                 messages::file_reference_failed(),
                 messages::file_reference_file(),
                 messages::file_reference_directory(),
+                messages::file_reference_ignored_excluded(),
+                messages::file_reference_ignored_included(),
             ] {
                 let value = locale.format(&message);
                 assert!(!value.contains(['?', '\u{fffd}']), "{id}: {value}");

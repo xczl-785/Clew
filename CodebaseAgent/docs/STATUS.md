@@ -6,15 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Permission UI user accepted; no new implementation selected` |
-| Active | 本轮权限/审批界面体验已通过并完成文档收口；没有新选定的实施切片 |
-| Recommended action | 等待用户选择下一主题；权限日常使用看指南，后续候选按Deferred条件单独选择，不重开原计划 |
+| State | `Project rule discovery and file search ignore toggle delivered; user experience pending` |
+| Active | 根标记/fallback配置与@候选F9包含忽略文件已技术交付并安装，待用户体验；全局权限初值入口保留已交付边界 |
+| Recommended action | 体验自定义规则配置及@候选F9切换；未选定其他实施主题，Auto审批仅完成源码讲解、未调整策略 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
 
-本轮权限专题已移至下方Closed。以下保留其他独立主题的既有状态，不因本次权限验收自动收口。
+### 项目规则发现与文件候选增强（2026-11-09）
+
+用户选择的[根标记/fallback方案](research/2026-11-09-project-rule-discovery.md)和[@文件候选方案C](research/2026-11-09-at-file-ignore-policy.md)均已实现。前者增加用户级发现配置，保持权限/预算/Session快照，子方继承已捕获策略；后者在候选框按F9显式包含忽略项，关闭恢复默认，旧结果失效且活动Turn不新扫描。60项相关测试通过，格式和差异检查通过，Windows日常构建安装成功且SHA-256一致；未调用真实模型、未做完整平台验收，用户体验待确认。不增加trust、全局fallback、路径直达或非Git默认变化。交付与验证见[本轮记录](archive/2026-11-09-rule-discovery-and-file-search.md)。
+
+### 全局权限初值设置与Deferred核查（2026-11-09）
+
+`/settings` → “新对话默认权限”已保存到全局`permissions.mode`；空白页显式选择、本进程临时默认及已有Thread档位均保持原语义。48项独立相关回归通过，另1项既有导出测试忽略；格式与差异检查通过，Windows日常安装成功。用户体验尚未确认，未调用真实模型。验证及安装指纹见[本轮记录](archive/2026-11-09-deferred-review.md)。恢复详情候选经核查无独立需求已移除；随后选定的根标记/fallback与@候选增强见上节，剩余延期统一见DEFERRED。
+
+此前权限专题已移至下方Closed。以下保留其他独立主题的既有状态，不因本次交付自动收口。
 
 ### Skills已验收收口（2026-11-05）
 

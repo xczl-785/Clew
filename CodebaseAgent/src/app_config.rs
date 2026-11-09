@@ -22,6 +22,7 @@ pub(crate) struct AppConfig {
     models: ModelSettings,
     skills: SkillSettings,
     permissions: codebase_agent::permissions::PermissionSettings,
+    project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -32,6 +33,7 @@ pub(crate) struct ConfigFile {
     pub models: ModelSettings,
     pub skills: SkillSettings,
     pub permissions: codebase_agent::permissions::PermissionSettings,
+    pub project_instructions: codebase_agent::project_instructions::InstructionDiscovery,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -471,6 +473,49 @@ impl Default for ToolSettings {
 
 impl AppConfig {
     #[cfg(test)]
+    fn assert_project_instruction_configuration_contract() {
+        assert!(Self::parse(r#"{"project_instructions":{"root_markers":[".project-root"],"fallback_filenames":["TEAM_GUIDE.md"]}}"#).is_ok());
+        assert!(
+            Self::parse(r#"{"project_instructions":{"root_markers":[],"fallback_filenames":[]}}"#)
+                .is_ok()
+        );
+        let mut document: ConfigFile = serde_json::from_str(
+            r#"{"project_instructions":{"root_markers":[],"fallback_filenames":["TEAM.md"]}}"#,
+        )
+        .unwrap();
+        document.permissions.mode = codebase_agent::approvals::ApprovalMode::Auto;
+        let saved = serde_json::to_value(&document).unwrap();
+        assert_eq!(
+            saved["project_instructions"]["root_markers"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            saved["project_instructions"]["fallback_filenames"],
+            serde_json::json!(["TEAM.md"])
+        );
+        for name in ["", ".", "..", "../rules", "/rules", "nested/rules"] {
+            for field in ["root_markers", "fallback_filenames"] {
+                let config = serde_json::json!({"project_instructions":{field:[name]}});
+                assert!(Self::parse(&config.to_string()).is_err(), "{config}");
+            }
+        }
+        #[cfg(windows)]
+        for name in [
+            r"nested\rules",
+            r"\\server\share",
+            "C:rules",
+            "rules:stream",
+        ] {
+            assert!(
+                Self::parse(
+                    &serde_json::json!({"project_instructions":{"fallback_filenames":[name]}})
+                        .to_string()
+                )
+                .is_err()
+            );
+        }
+    }
+    #[cfg(test)]
     fn assert_skill_configuration_contract() {
         let path = std::env::temp_dir().join("skill-config-fixture");
         let document =
@@ -749,11 +794,18 @@ impl AppConfig {
             models: file.models,
             skills: file.skills,
             permissions: file.permissions,
+            project_instructions: file.project_instructions,
         })
     }
 
     pub(crate) fn skills(&self) -> &SkillSettings {
         &self.skills
+    }
+
+    pub(crate) fn project_instructions(
+        &self,
+    ) -> &codebase_agent::project_instructions::InstructionDiscovery {
+        &self.project_instructions
     }
 
     pub(crate) fn permissions(&self) -> &codebase_agent::permissions::PermissionSettings {
@@ -848,6 +900,10 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_instruction_configuration_contract() {
+        super::AppConfig::assert_project_instruction_configuration_contract();
+    }
     #[test]
     fn permission_config_is_preserved_and_invalid_or_escalation_fields_are_rejected() {
         let json = r#"{"permissions":{"profile":"workspace_write","include_temp":false,"network":"deny","readonly":[],"readwrite":[],"denied":[]}}"#;

@@ -546,6 +546,72 @@ mod tests {
     }
 
     #[test]
+    fn instruction_discovery_is_applied_and_inherited_independently_of_global_text() {
+        use codebase_agent::ToolExecutor;
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let mut factory = fixture.factory.clone();
+        factory.startup_settings = AppConfig::parse(
+            r#"{"project_instructions":{"root_markers":[],"fallback_filenames":["TEAM.md"]}}"#,
+        )
+        .unwrap();
+        fs::write(factory.repository.root().join("TEAM.md"), "TEAM_RULE").unwrap();
+        fs::write(factory.repository.root().join("OTHER.md"), "OTHER_RULE").unwrap();
+        let snapshot = ModelSnapshot::prepare(fixture.model.clone()).unwrap();
+        let store = fixture.catalog.create("discovery-parent").unwrap();
+        let path = store.path().to_path_buf();
+        let parent = factory.assemble(store, &snapshot).unwrap();
+        let child_factory = factory
+            .clone()
+            .with_parent_permissions(parent.permissions.clone())
+            .with_parent_instruction_discovery(parent.instruction_discovery.clone());
+        let (_, tools, _) = parent.agent.into_parts();
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[0].content,
+            "TEAM_RULE"
+        );
+        assert!(
+            tools
+                .project_instructions()
+                .unwrap()
+                .render()
+                .contains("TEAM.md")
+        );
+        let mut child_factory = child_factory;
+        child_factory.startup_settings = AppConfig::parse(
+            r#"{"project_instructions":{"root_markers":[],"fallback_filenames":["OTHER.md"]}}"#,
+        )
+        .unwrap();
+        let origin = SubagentOrigin::from_history(
+            "discovery-parent",
+            "discovery-child",
+            ForkHistory::None,
+            &[],
+        )
+        .unwrap();
+        let child = child_factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("discovery-child", "first").unwrap(),
+                &snapshot,
+                origin,
+            )
+            .unwrap();
+        let (_, tools, _) = child.agent.into_parts();
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[0].content,
+            "TEAM_RULE"
+        );
+        factory.startup_settings = child_factory.startup_settings;
+        let reopened = factory.open(&path, &snapshot).unwrap();
+        let (_, tools, _) = reopened.agent.into_parts();
+        assert_eq!(
+            tools.project_instructions().unwrap().documents[0].content,
+            "OTHER_RULE"
+        );
+    }
+
+    #[test]
     fn instruction_sources_truncation_has_a_localized_visible_notice() {
         let fixture = Fixture::new();
         fs::write(
@@ -2135,6 +2201,7 @@ pub(crate) struct PreparedSession {
     pub permissions: Option<codebase_agent::permissions::EffectivePermissions>,
     pub instruction_notice: Option<Text>,
     pub global_instructions: Vec<codebase_agent::project_instructions::InstructionDocument>,
+    pub instruction_discovery: codebase_agent::project_instructions::InstructionDiscovery,
 }
 
 pub(crate) fn instruction_notice(
@@ -2161,6 +2228,8 @@ pub(crate) struct SessionFactory {
     inherited_approval_broker: Option<codebase_agent::approvals::ApprovalBroker>,
     initial_approval_mode: Option<codebase_agent::approvals::ApprovalMode>,
     global_instruction_source: codebase_agent::project_instructions::GlobalInstructionSource,
+    inherited_instruction_discovery:
+        Option<codebase_agent::project_instructions::InstructionDiscovery>,
     cache_root_thread_id: Option<String>,
     #[cfg(test)]
     faults: std::cell::RefCell<std::collections::VecDeque<BuildFault>>,
@@ -2249,6 +2318,7 @@ impl SessionFactory {
             inherited_approval_broker: None,
             initial_approval_mode: None,
             global_instruction_source: Default::default(),
+            inherited_instruction_discovery: None,
             cache_root_thread_id: None,
             #[cfg(test)]
             faults: Default::default(),
@@ -2273,6 +2343,32 @@ impl SessionFactory {
         source: codebase_agent::project_instructions::GlobalInstructionSource,
     ) -> Self {
         self.global_instruction_source = source;
+        self
+    }
+
+    pub(crate) fn instruction_discovery(
+        &self,
+    ) -> Result<codebase_agent::project_instructions::InstructionDiscovery, Text> {
+        if let Some(discovery) = &self.inherited_instruction_discovery {
+            return Ok(discovery.clone());
+        }
+        let Some(environment) = &self.skill_environment else {
+            return Ok(self.startup_settings.project_instructions().clone());
+        };
+        match std::fs::read_to_string(&environment.config_path) {
+            Ok(text) => Ok(AppConfig::parse_text(&text)?.project_instructions().clone()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(_) => Err("project instruction configuration unavailable"
+                .to_owned()
+                .into()),
+        }
+    }
+
+    pub(crate) fn with_parent_instruction_discovery(
+        mut self,
+        discovery: codebase_agent::project_instructions::InstructionDiscovery,
+    ) -> Self {
+        self.inherited_instruction_discovery = Some(discovery);
         self
     }
 
@@ -2702,7 +2798,9 @@ impl SessionFactory {
                     .map_err(|_| "restricted execution backend location unavailable".to_owned())?,
             )
             .map_err(|_| "command execution environment unavailable".to_owned())?;
+        let instruction_discovery = self.instruction_discovery()?;
         let tools = tools
+            .with_instruction_discovery(instruction_discovery.clone())
             .with_global_instruction_source(self.global_instruction_source.clone())
             .map_err(|error| {
                 Text::from(messages::runtime_project_instructions(error.to_string()))
@@ -2752,6 +2850,7 @@ impl SessionFactory {
             permissions: Some(permissions),
             instruction_notice,
             global_instructions,
+            instruction_discovery,
         })
     }
 }

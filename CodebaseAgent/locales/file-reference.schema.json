@@ -1,4 +1,14 @@
 {
+  "file-reference-ignored-excluded": {
+    "args": {},
+    "context": "File completion mode: F9 toggles ignored paths for this popup only",
+    "max_columns": null
+  },
+  "file-reference-ignored-included": {
+    "args": {},
+    "context": "File completion mode: ignored paths included, F9 toggles",
+    "max_columns": null
+  },
   "file-reference-title": {
     "args": {},
     "context": "Workspace file path completion",

@@ -38,6 +38,7 @@ pub(super) struct FileSearchUi {
     query: Option<String>,
     matched: Option<String>,
     failed: bool,
+    include_ignored: bool,
 }
 
 impl FileSearchUi {
@@ -68,7 +69,16 @@ impl FileSearchUi {
 
     fn service(&mut self, popup: &mut file_popup::FilePopup, allow_scan: bool) -> bool {
         let query = popup.query().map(str::to_owned);
-        let mut changed = query != self.query;
+        let mode_changed = popup.includes_ignored() != self.include_ignored;
+        let mut changed = query != self.query || mode_changed;
+        if mode_changed {
+            if let Some(scan) = &self.scan {
+                scan.cancellation.cancel();
+            }
+            self.include_ignored = popup.includes_ignored();
+            self.index = None;
+            self.matching = None;
+        }
         if changed {
             if query.is_none() {
                 if let Some(scan) = &self.scan {
@@ -97,7 +107,9 @@ impl FileSearchUi {
         }
         if let Some(scan) = &mut self.scan {
             match scan.receiver.try_recv() {
-                Ok(Ok(_)) | Ok(Err(_)) if scan.cancellation.is_cancelled() => {
+                Ok(_) | Err(oneshot::error::TryRecvError::Closed)
+                    if scan.cancellation.is_cancelled() =>
+                {
                     self.scan = None;
                     changed = true;
                 }
@@ -164,13 +176,14 @@ impl FileSearchUi {
                 popup.set_status(FilePopupStatus::Deferred);
             } else {
                 let (source, runtime) = self.source.as_ref().unwrap().clone();
+                let include_ignored = self.include_ignored;
                 let cancellation = TurnCancellation::new();
                 let worker_cancellation = cancellation.clone();
                 let (sender, receiver) = oneshot::channel();
                 tokio::spawn(async move {
                     let result = runtime
                         .run_host_job(SEARCH_OWNER, &worker_cancellation, move |token| {
-                            source.scan(token)
+                            source.scan_with_ignored(token, include_ignored)
                         })
                         .await;
                     let result = match result {
@@ -227,6 +240,20 @@ mod tests {
             }],
             FilePopupStatus::Ready,
         );
+    }
+
+    #[test]
+    fn ignored_files_toggle_discards_candidates_without_editing_or_submitting() {
+        let mut ui = ui("inspect @sr");
+        select(&mut ui, "src/main.rs");
+        assert!(ui.file_popup.selected().is_some());
+        assert!(matches!(
+            ui.handle_key(KeyEvent::new(KeyCode::F(9), KeyModifiers::NONE)),
+            UiAction::Continue
+        ));
+        assert!(ui.file_popup.selected().is_none());
+        assert_eq!(ui.input.expanded_text(), "inspect @sr");
+        assert!(ui.delivery.pending_inputs.queued().is_empty());
     }
 
     #[test]
@@ -339,6 +366,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mode_toggle_rebuilds_index_and_reopening_does_not_reuse_included_paths() {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.0.join("build")).unwrap();
+        std::fs::write(fixture.0.join(".gitignore"), "build/\n").unwrap();
+        std::fs::write(fixture.0.join("build/error.log"), "not loaded").unwrap();
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut search = FileSearchUi::new(Some((fixture.source(), runtime.clone())));
+        let mut popup = file_popup::FilePopup::default();
+        popup.update("@error", 6, &[]);
+        async fn finish(search: &mut FileSearchUi, popup: &mut file_popup::FilePopup) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while search.matched.as_deref() != popup.query() {
+                    search.service(popup, true);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        finish(&mut search, &mut popup).await;
+        assert!(popup.selected().is_none());
+        popup.toggle_ignored();
+        search.service(&mut popup, false);
+        assert!(search.scan.is_none());
+        assert!(search.index.is_none());
+        assert!(!runtime.has_running_thread(SEARCH_OWNER));
+        finish(&mut search, &mut popup).await;
+        assert_eq!(popup.selected().unwrap().1, "build/error.log");
+        popup.dismiss();
+        search.service(&mut popup, true);
+        popup.update("", 0, &[]);
+        popup.update("@error", 6, &[]);
+        finish(&mut search, &mut popup).await;
+        assert!(!popup.includes_ignored());
+        assert!(popup.selected().is_none());
+        search.quiesce().await;
+    }
+
+    #[tokio::test]
+    async fn mode_toggle_rejects_old_scan_and_matching_results_for_the_same_query() {
+        let fixture = Fixture::new();
+        let runtime = ToolExecutionRuntime::new(1);
+        let mut search = FileSearchUi::new(Some((fixture.source(), runtime)));
+        let mut popup = file_popup::FilePopup::default();
+        popup.update("@main", 5, &[]);
+        search.query = Some("main".into());
+        let (scan_sender, scan_receiver) = oneshot::channel();
+        let cancellation = TurnCancellation::new();
+        search.scan = Some(Scan {
+            cancellation: cancellation.clone(),
+            receiver: scan_receiver,
+        });
+        let (matching_sender, matching_receiver) = oneshot::channel();
+        search.matching = Some(Matching {
+            query: "main".into(),
+            receiver: matching_receiver,
+        });
+        popup.toggle_ignored();
+        search.service(&mut popup, false);
+        assert!(cancellation.is_cancelled());
+        assert!(
+            matching_sender
+                .send(vec![FileMatch {
+                    path: "old.rs".into(),
+                    is_directory: false,
+                    indices: vec![]
+                }])
+                .is_err()
+        );
+        scan_sender
+            .send(Ok(fixture.source().scan(&TurnCancellation::new()).unwrap()))
+            .ok()
+            .unwrap();
+        search.service(&mut popup, false);
+        assert!(search.index.is_none());
+        assert!(search.scan.is_none());
+        assert!(popup.selected().is_none());
+    }
+
+    #[tokio::test]
     async fn running_turn_defers_new_scan_and_quiesce_waits_for_real_worker_exit() {
         let fixture = Fixture::new();
         let runtime = ToolExecutionRuntime::new(1);
@@ -409,6 +516,11 @@ impl TuiState {
                 self.file_popup.previous()
             }
             KeyCode::Char('n') if key.modifiers == KeyModifiers::CONTROL => self.file_popup.next(),
+            KeyCode::F(9) if key.modifiers.is_empty() => {
+                self.file_popup.toggle_ignored();
+                self.file_search
+                    .service(&mut self.file_popup, !self.running);
+            }
             KeyCode::Esc => self.file_popup.dismiss(),
             KeyCode::Tab | KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some((range, path)) = self.file_popup.selected() {

@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::project_instructions::{
-    GlobalInstructionSource, InstructionLoadError, InstructionSnapshot, load_global, load_project,
+    GlobalInstructionSource, InstructionDiscovery, InstructionLoadError, InstructionSnapshot,
+    load_global, load_project_with_discovery,
 };
 use crate::{RepositoryBinding, RepositoryEntryKind, RepositoryError};
 
@@ -350,6 +351,7 @@ pub struct ToolRegistry {
     approvals: Option<crate::approvals::ApprovalSession>,
     repository: crate::repository::RepositoryAccess,
     project_instructions: Option<InstructionSnapshot>,
+    instruction_discovery: InstructionDiscovery,
     global_instruction_source: GlobalInstructionSource,
     skills: Option<crate::skills::SkillsSession>,
     editing: Option<editing::EditingTools>,
@@ -364,6 +366,7 @@ impl ToolRegistry {
             approvals: None,
             repository: crate::repository::RepositoryAccess::read_only(repository),
             project_instructions: None,
+            instruction_discovery: Default::default(),
             global_instruction_source: GlobalInstructionSource::Disabled,
             skills: None,
             editing: None,
@@ -437,6 +440,12 @@ impl ToolRegistry {
     }
 
     /// Discover project guidance without changing the bound workspace or its permissions.
+    pub fn with_instruction_discovery(mut self, discovery: InstructionDiscovery) -> Self {
+        self.instruction_discovery = discovery;
+        self
+    }
+
+    /// Discover project guidance without changing the bound workspace or its permissions.
     pub fn with_project_instructions(mut self) -> Result<Self, InstructionLoadError> {
         let permissions = self.repository.permissions();
         let mut documents = match &self.global_instruction_source {
@@ -454,9 +463,17 @@ impl ToolRegistry {
                 documents.clone()
             }
         };
-        documents.extend(load_project(self.repository.root(), permissions)?);
-        self.project_instructions =
-            (!documents.is_empty()).then_some(InstructionSnapshot { documents });
+        documents.extend(load_project_with_discovery(
+            self.repository.root(),
+            permissions,
+            &self.instruction_discovery,
+        )?);
+        self.project_instructions = (!documents.is_empty()
+            || self.instruction_discovery != InstructionDiscovery::default())
+        .then_some(InstructionSnapshot {
+            documents,
+            discovery: self.instruction_discovery.clone(),
+        });
         Ok(self)
     }
 

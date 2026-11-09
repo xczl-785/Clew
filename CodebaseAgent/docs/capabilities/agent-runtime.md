@@ -128,7 +128,7 @@ AgentLimits 接受正数并发上限；Shared 调用可以真实重叠，空位�
 
 Agent的`model_instructions`仅返回编译时嵌入的`src/prompts/coding.md`；宿主能力/权限说明改由[World State](world-state.md)历史事实承接。当前`InstructionSnapshot`仍经独立`ModelRequest.instruction_context`携带。模型适配器将规则投影为对话History之前的user角色消息，保留来源、作用域和截断状态，不拼入基础system正文。普通采样、Skills准备、压缩候选、压缩器及恢复容量投影使用同一完整请求来源，计量不能省略规则或实际宿主状态正文。
 
-应用在Session装配时加载CBA全局规则与项目祖先链，ToolRegistry持有固定快照，`ToolExecutor::project_instructions`与权限上下文分离，父子工具包装转发同一接口。子方继承父方全局快照，项目部分按自己的环境重新读取；发现、候选、预算及生效时机只由[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)定义。主会话截断经本地Session元数据提供启动提示，该提示不写入History或Thread。子方创建或从Unloaded恢复时，成功工具结果的可选`instruction_truncation`携带有界来源诊断，沿现有Output和工具详情展示，不额外保证独立UI通知；无截断或已加载子方的普通followup结果保持原样。
+应用在Session装配时加载CBA全局规则与项目祖先链，ToolRegistry持有固定快照，`ToolExecutor::project_instructions`与权限上下文分离，父子工具包装转发同一接口。用户级`project_instructions.root_markers`和`fallback_filenames`分别配置项目发现根与备用规则文件名，候选顺序随快照提供给模型；全局候选仍固定。子方继承父方全局快照及发现策略，项目部分按自己的环境重新读取；发现、候选、预算及生效时机只由[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)定义。主会话截断经本地Session元数据提供启动提示，该提示不写入History或Thread。子方创建或从Unloaded恢复时，成功工具结果的可选`instruction_truncation`携带有界来源诊断，沿现有Output和工具详情展示，不额外保证独立UI通知；无截断或已加载子方的普通followup结果保持原样。
 
 History不保存基础instructions、规则快照或渲染后的user规则消息；显式checkpoint摘要作为非对话型替代上下文进入投影，而不是伪装成用户或助手消息。默认编码行为以[行为契约](../contracts/BEHAVIOR_CONTRACT.md#default-coding-behavior)为准；投影及确定性测试不等于真实模型已经遵守项目规则或完成任务验收。
 

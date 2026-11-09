@@ -655,10 +655,12 @@ where
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
-        let action = language_action(action, &mut state, language.as_ref());
+        let action = settings_action(action, &mut state, language.as_ref(), managed);
         match action {
-            UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage => {
-                unreachable!("local language action handled")
+            UiAction::ChangeLanguage(_)
+            | UiAction::ReloadLanguage
+            | UiAction::ChangeGlobalPermission(_) => {
+                unreachable!("local settings action handled")
             }
             UiAction::Continue => {}
             UiAction::Skills(command) => {
@@ -849,7 +851,7 @@ where
                                 state.observe_cancellation(&cancellation);
                             }
                             let action = state.handle_event(event);
-                            let action = language_action(action,&mut state,language.as_ref());
+                            let action = settings_action(action,&mut state,language.as_ref(),managed);
                             if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
                             input.acknowledge(state.escape_cancels_turn());
                             if let UiAction::Submit(content) = action
@@ -874,7 +876,7 @@ where
                                     return Ok(TuiOutcome::Exit);
                                 }
                                 let action = state.handle_event(event);
-                                let action = language_action(action,&mut state,language.as_ref());
+                                let action = settings_action(action,&mut state,language.as_ref(),managed);
                                 if let UiAction::Skills(command) = &action { state.skills_command(command, managed); }
                                 input.acknowledge(state.escape_cancels_turn());
                                 if let UiAction::Submit(content) = action
@@ -919,11 +921,25 @@ fn initialize_language(state: &mut TuiState, language: Option<&SharedLanguage>) 
     }
 }
 
-fn language_action(
+fn settings_action(
     action: UiAction,
     state: &mut TuiState,
     language: Option<&SharedLanguage>,
+    managed: Option<&ManagedTuiContext>,
 ) -> UiAction {
+    if let UiAction::ChangeGlobalPermission(mode) = action {
+        let result = managed
+            .and_then(|context| context.model_management.as_ref())
+            .ok_or_else(|| messages::permission_mode_unavailable().into())
+            .and_then(|controller| controller.lock().unwrap().set_permission_default(mode));
+        if result.is_ok() {
+            refresh_configuration(state, managed, false);
+        }
+        if let Some(panel) = state.app_settings.as_mut() {
+            panel.permission_saved(mode, result, &state.locale);
+        }
+        return UiAction::Continue;
+    }
     if !matches!(
         action,
         UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage
@@ -1140,10 +1156,12 @@ async fn run_blank_loop(
         };
         redraw = true;
         let action = state.handle_event(event);
-        let action = language_action(action, &mut state, language.as_ref());
+        let action = settings_action(action, &mut state, language.as_ref(), Some(managed));
         match action {
-            UiAction::ChangeLanguage(_) | UiAction::ReloadLanguage => {
-                unreachable!("local language action handled")
+            UiAction::ChangeLanguage(_)
+            | UiAction::ReloadLanguage
+            | UiAction::ChangeGlobalPermission(_) => {
+                unreachable!("local settings action handled")
             }
             UiAction::Continue => {}
             UiAction::Skills(command) => {
@@ -1278,6 +1296,10 @@ fn refresh_configuration(
     }
     let view = controller.view();
     state.model_presentation = view.current_presentation.clone();
+    state.global_permission_default = view
+        .document
+        .as_ref()
+        .map(|document| document.permissions.mode);
     if state.approval_broker.is_none() {
         state.permission_defaults = view.document.as_ref().map(|document| PermissionDefaults {
             mode: document.permissions.mode,
@@ -1541,6 +1563,7 @@ enum UiAction {
     Skills(String),
     ChangeLanguage(String),
     ReloadLanguage,
+    ChangeGlobalPermission(codebase_agent::approvals::ApprovalMode),
     Submit(String),
     OpenSessions,
     NewConversation,
@@ -1806,6 +1829,7 @@ struct TuiState {
     permission_approval: Option<permission_approval::PermissionApprovalPanel>,
     permission_modes: Option<permission_approval::PermissionModePanel>,
     permission_defaults: Option<PermissionDefaults>,
+    global_permission_default: Option<codebase_agent::approvals::ApprovalMode>,
     permission_initial_override: Option<codebase_agent::approvals::ApprovalMode>,
     runtime_permission_mode: Arc<Mutex<Option<codebase_agent::approvals::ApprovalMode>>>,
     access_context: crate::access_diagnostics::AccessContext,
@@ -2405,6 +2429,7 @@ impl TuiState {
             permission_approval: None,
             permission_modes: None,
             permission_defaults: None,
+            global_permission_default: None,
             permission_initial_override: None,
             runtime_permission_mode: Arc::default(),
             activity: RunActivity::default(),
@@ -2575,10 +2600,13 @@ impl TuiState {
                     UiAction::Continue
                 }
                 "/settings" | "/language" => {
-                    self.app_settings = Some(settings_panel::SettingsPanel::new(
-                        name == "/language",
-                        &self.language_preference,
-                    ));
+                    self.app_settings = Some(
+                        settings_panel::SettingsPanel::new(
+                            name == "/language",
+                            &self.language_preference,
+                        )
+                        .with_permission_default(self.global_permission_default),
+                    );
                     UiAction::Continue
                 }
                 "/models" => self.open_models(),

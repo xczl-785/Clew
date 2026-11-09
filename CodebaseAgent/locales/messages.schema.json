@@ -1,4 +1,8 @@
 {
+  "settings-permission-title": { "args": {}, "context": "Global initial permission setting for new conversations", "max_columns": null },
+  "settings-permission-hint": { "args": {}, "context": "Global permission default scope and precedence", "max_columns": null },
+  "settings-permission-saved": { "args": { "mode": "text" }, "context": "Global permission default was saved successfully", "max_columns": null },
+  "settings-permission-full-warning": { "args": {}, "context": "Confirm persistent Full Access default, without changing current conversation or runtime override", "max_columns": null },
   "diagnostics-service-error": {
     "args": {},
     "context": "Unclassified SIWC stream service error; detailed error codes may be absent or redacted in safe diagnostic logs",

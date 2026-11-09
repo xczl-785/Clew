@@ -71,6 +71,16 @@ impl FileSearchSource {
     }
 
     pub fn scan(&self, cancellation: &TurnCancellation) -> Result<FileIndex, FileSearchError> {
+        self.scan_with_ignored(cancellation, false)
+    }
+
+    /// Including ignored paths changes discovery only; repository permissions,
+    /// link handling, Git administrative exclusions, and scan limits still apply.
+    pub fn scan_with_ignored(
+        &self,
+        cancellation: &TurnCancellation,
+        include_ignored: bool,
+    ) -> Result<FileIndex, FileSearchError> {
         let mut index = FileIndex::default();
         let mut visited = 0usize;
         let mut path_bytes = 0usize;
@@ -105,53 +115,58 @@ impl FileSearchSource {
             visited += count;
             index.truncated |= truncated;
             index.skipped_entries += listing.skipped_entries;
-            // Denied entries are intentionally unnamed. They may include ignore
-            // files, so a filtered listing cannot prove every rule was available.
-            index.ignore_rules_incomplete |= listing.skipped_entries > 0;
-            index.ignore_rules_incomplete |= listing.entries.iter().any(|entry| {
-                entry.kind() != RepositoryEntryKind::File
-                    && entry
-                        .relative_path()
-                        .file_name()
-                        .is_some_and(|name| name == ".gitignore")
-            });
-            if listing.entries.iter().any(|entry| {
-                entry.kind() == RepositoryEntryKind::File
-                    && entry
-                        .relative_path()
-                        .file_name()
-                        .is_some_and(|name| name == ".gitignore")
-            }) {
-                let ignore_path = directory.join(".gitignore");
-                let remaining = MAXIMUM_IGNORE_TOTAL_BYTES.saturating_sub(ignore_bytes);
-                if remaining == 0 {
-                    index.ignore_rules_incomplete = true;
-                } else {
-                    match self.repository.read_text(
-                        &ignore_path,
-                        remaining.min(MAXIMUM_IGNORE_FILE_BYTES) as u64,
-                    ) {
-                        Ok(file) => {
-                            ignore_bytes += file.text().len();
-                            let mut builder =
-                                GitignoreBuilder::new(self.repository.root().join(&directory));
-                            for line in file.text().lines() {
-                                if cancellation.is_cancelled() {
-                                    return Err(FileSearchError::Cancelled);
+            if !include_ignored {
+                // Denied entries are intentionally unnamed. They may include ignore
+                // files, so a filtered listing cannot prove every rule was available.
+                index.ignore_rules_incomplete |= listing.skipped_entries > 0;
+                index.ignore_rules_incomplete |= listing.entries.iter().any(|entry| {
+                    entry.kind() != RepositoryEntryKind::File
+                        && entry
+                            .relative_path()
+                            .file_name()
+                            .is_some_and(|name| name == ".gitignore")
+                });
+                if listing.entries.iter().any(|entry| {
+                    entry.kind() == RepositoryEntryKind::File
+                        && entry
+                            .relative_path()
+                            .file_name()
+                            .is_some_and(|name| name == ".gitignore")
+                }) {
+                    let ignore_path = directory.join(".gitignore");
+                    let remaining = MAXIMUM_IGNORE_TOTAL_BYTES.saturating_sub(ignore_bytes);
+                    if remaining == 0 {
+                        index.ignore_rules_incomplete = true;
+                    } else {
+                        match self.repository.read_text(
+                            &ignore_path,
+                            remaining.min(MAXIMUM_IGNORE_FILE_BYTES) as u64,
+                        ) {
+                            Ok(file) => {
+                                ignore_bytes += file.text().len();
+                                let mut builder =
+                                    GitignoreBuilder::new(self.repository.root().join(&directory));
+                                for line in file.text().lines() {
+                                    if cancellation.is_cancelled() {
+                                        return Err(FileSearchError::Cancelled);
+                                    }
+                                    if builder
+                                        .add_line(
+                                            Some(self.repository.root().join(&ignore_path)),
+                                            line,
+                                        )
+                                        .is_err()
+                                    {
+                                        index.ignore_rules_incomplete = true;
+                                    }
                                 }
-                                if builder
-                                    .add_line(Some(self.repository.root().join(&ignore_path)), line)
-                                    .is_err()
-                                {
-                                    index.ignore_rules_incomplete = true;
+                                match builder.build() {
+                                    Ok(rule) => rules.push(Arc::new(rule)),
+                                    Err(_) => index.ignore_rules_incomplete = true,
                                 }
                             }
-                            match builder.build() {
-                                Ok(rule) => rules.push(Arc::new(rule)),
-                                Err(_) => index.ignore_rules_incomplete = true,
-                            }
+                            Err(_) => index.ignore_rules_incomplete = true,
                         }
-                        Err(_) => index.ignore_rules_incomplete = true,
                     }
                 }
             }
@@ -352,6 +367,49 @@ mod tests {
         assert!(!paths.iter().any(|path| path.starts_with(".git/")));
         assert!(!index.truncated);
         assert!(!index.ignore_rules_incomplete);
+    }
+
+    #[test]
+    fn including_ignored_paths_keeps_permissions_and_git_exclusions_without_reading_rules() {
+        let fixture = Fixture::new();
+        fixture.write(".gitignore", "target/\n*.log\nsecret/\n");
+        fixture.write("target/build.log", "not loaded");
+        fixture.write("secret/private.log", "not loaded");
+        fixture.write(".git/config", "not loaded");
+        let source = fixture.source(vec![fixture.0.join("secret")]);
+        assert!(
+            source
+                .scan(&TurnCancellation::new())
+                .unwrap()
+                .search("build", 20)
+                .is_empty()
+        );
+        let included = source
+            .scan_with_ignored(&TurnCancellation::new(), true)
+            .unwrap();
+        assert_eq!(included.search("build", 20)[0].path, "target/build.log");
+        assert!(
+            !included
+                .entries
+                .iter()
+                .any(|entry| entry.path.starts_with("secret") || entry.path.starts_with(".git/"))
+        );
+        assert!(included.skipped_entries > 0);
+        assert!(!included.ignore_rules_incomplete);
+
+        fixture.write(".gitignore", &"#".repeat(MAXIMUM_IGNORE_FILE_BYTES + 1));
+        let included = source
+            .scan_with_ignored(&TurnCancellation::new(), true)
+            .unwrap();
+        assert!(!included.ignore_rules_incomplete);
+        let deep = "d/".repeat(MAXIMUM_DIRECTORY_DEPTH + 1);
+        fixture.write(&format!("{deep}leaf.rs"), "");
+        assert!(
+            source
+                .scan_with_ignored(&TurnCancellation::new(), true)
+                .unwrap()
+                .truncated
+        );
     }
 
     #[test]

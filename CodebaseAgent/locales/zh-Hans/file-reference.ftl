@@ -1,4 +1,6 @@
 file-reference-title = 文件与目录
+file-reference-ignored-excluded = F9 忽略项：隐藏
+file-reference-ignored-included = F9 忽略项：包含
 file-reference-hint = ↑↓ 选择 · Tab/Enter 插入 · Esc 关闭
 file-reference-empty = 在 @ 后输入路径片段
 file-reference-searching = 正在搜索…

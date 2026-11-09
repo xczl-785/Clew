@@ -1,5 +1,10 @@
 settings-title = 設定
 
+settings-permission-title = 新對話預設權限
+settings-permission-hint = 儲存全域初始值。明確選擇及本次執行的暫時預設優先；既有對話保留自身權限。
+settings-permission-saved = 已儲存全域初始值：{ $mode }。明確選擇及本次執行的暫時預設仍優先；既有對話不變。
+settings-permission-full-warning = 將所有權限儲存為新對話的全域初始值？此模式會關閉命令沙箱並允許連網，命令不再受沙箱檔案限制（包括應用程式檔案保護）；受控檔案工具保留自身範圍，命令策略禁令及作業系統帳號權限仍然有效。既有對話、明確選擇及本次執行的暫時預設維持不變。
+
 settings-language-title = 介面語言
 
 settings-follow-system = 跟隨系統

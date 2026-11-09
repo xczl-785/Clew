@@ -30,7 +30,7 @@ Ask／Auto对普通命令直接在当前沙箱执行；已识别危险操作分�
 
 路径列表只接受绝对字面路径，不支持glob。受限基线默认广泛读取、工作区和系统临时目录可写，元数据和应用文件受写保护；额外write/read/deny按优先级计算，不能保真表达的嵌套规则拒绝。`network`由宿主设为deny／allow，模型只能申请动作级批准。模式为ask／auto／full_access，旧配置缺mode默认ask。Full Access不保留原文件系统沙箱限制，不能用基线只读规则描述其真实边界。
 
-配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。`/permissions`保存Thread自身选择并更新进程临时默认，退出不写全局配置；恢复已有Thread不改临时默认。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
+配置须位于目标工作区之外，宿主资源基线仍由配置与绑定工作区生成；模式归属和恢复以[权限契约](../contracts/PERMISSION_EXECUTION_CONTRACT.md#权限来源与范围)为准，不将全局新建初值或审批receipt当作已有Thread的模式来源。`/permissions`保存Thread自身选择并更新进程临时默认，退出不写全局配置；恢复已有Thread不改临时默认。`/settings` → “新对话默认权限”独立保存全局`permissions.mode`，不覆盖临时默认、空白页显式选择或已有Thread档位；Full仍需确认，保存失败不发布新值。模式切换使用同父子broker的版本化快照，旧待审请求和缓存失效，已接纳启动沿原快照运行。父会话重建后资源基线不同，先关闭旧协作组；仅同父模型切换可保留broker并更新reviewer。普通History和审批receipt不恢复具体动作授权。
 
 选档、人工审批摘要/详情、Auto工具节点审查状态及回执细分标签由[TUI权限呈现](tui-conversation.md#权限选择与审批呈现)提供，操作见[审批指南](../guides/permission-approval.md)。ToolRegistry把与执行准备同源的`PermissionRequestScope`和宿主命令风险附给显示层；这些呈现数据不产生授权，不能以脚本用途或原始扩权字段代替实际资源范围。实现与回归见[审批呈现来源](evidence/restricted-commands.md#审批呈现与执行来源)。
 

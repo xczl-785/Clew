@@ -12,6 +12,8 @@
 
 Turn运行或Exclusive期间复用缓存或延后读盘，原命令观察／停止链路保持可达。新Turn、模型／会话切换和离开视图前，取消当前搜索并等待本UI专属owner的宿主任务真实退出，不等共享域中其他任务。目录／规则读取保留权限复验；纯CPU匹配不访问文件系统。切换工作区或权限视图不复用旧source／缓存，旧查询结果不能安装到新输入。
 
+`FilePopup`拥有本次打开的忽略项模式，F9切换时立即清空可确认候选，关闭复位；`FileSearchUi`将模式绑定到索引，切换释放旧匹配接收端、取消旧扫描并拒绝其迟到结果，下一次扫描仍由空闲和共享执行域门禁决定。包含模式只改变`FileSearchSource`的ignore读取／过滤，不改变RepositoryAccess权限、链接及容量边界，不成为全局偏好或持久输入元数据。
+
 托管会话与旧文件级resume入口均通过`SessionFactory::file_search_source`装配，并共享factory的`ToolExecutionRuntime`，避免恢复入口产生不可见的第二个执行域。
 
 选择仅修改`InputEditor`的普通路径文字，Skill身份和粘贴块仍由原所有者维护。TUI结果不成为另一份History或文件快照；Queue／Steer、容量及恢复继续消费既有文字提交链。资源限制、迟到结果与用户反馈归搜索生命周期，不转移到模型适配器或Thread store。

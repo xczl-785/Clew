@@ -1,5 +1,10 @@
 settings-title = 设置
 
+settings-permission-title = 新对话默认权限
+settings-permission-hint = 保存全局初值。显式选择和本进程临时默认优先；已有对话保持自身权限。
+settings-permission-saved = 已保存全局初值：{ $mode }。显式选择和本进程临时默认仍优先；已有对话不变。
+settings-permission-full-warning = 将所有权限保存为新对话的全局初值？此模式关闭命令沙箱并允许联网，命令不再受沙箱文件限制（包括应用文件保护）；受控文件工具保留自身范围，命令策略禁令仍然适用，操作系统账户权限仍然有效。已有对话、显式选择和本进程临时默认保持不变。
+
 settings-language-title = 界面语言
 
 settings-follow-system = 跟随系统

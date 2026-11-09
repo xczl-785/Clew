@@ -87,6 +87,7 @@ fn instruction_context_is_a_separate_user_message_for_native_responses() {
     let request = base
         .clone()
         .with_instruction_context(Some(InstructionSnapshot {
+            discovery: Default::default(),
             documents: vec![InstructionDocument {
                 source: "/fixture/AGENTS.md".into(),
                 scope: InstructionScope::Directory("/fixture".into()),

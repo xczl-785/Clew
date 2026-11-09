@@ -1,4 +1,8 @@
 {
+  "project_instructions": {
+    "root_markers": [".git"],
+    "fallback_filenames": []
+  },
   "permissions": {
     "mode": "ask",
     "profile": "workspace_write",

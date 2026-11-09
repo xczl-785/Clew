@@ -110,6 +110,7 @@ mod tests {
     #[tokio::test]
     async fn instruction_context_survives_tool_free_compactor_request() {
         let snapshot = InstructionSnapshot {
+            discovery: Default::default(),
             documents: vec![InstructionDocument {
                 source: "/fixture/AGENTS.md".into(),
                 scope: InstructionScope::Directory("/fixture".into()),

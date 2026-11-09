@@ -66,6 +66,7 @@ fn instruction_truncation_sources_are_bounded_and_preserve_order() {
         }
     }
     let mut tools = SnapshotTools(InstructionSnapshot {
+        discovery: Default::default(),
         documents: (0..64)
             .map(|index| InstructionDocument {
                 source: format!("/fixture/{index}/{}AGENTS.md", "路径\\\"".repeat(400)).into(),

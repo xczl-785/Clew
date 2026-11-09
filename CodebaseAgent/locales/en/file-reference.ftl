@@ -1,4 +1,6 @@
 file-reference-title = Files and directories
+file-reference-ignored-excluded = F9 ignored files: excluded
+file-reference-ignored-included = F9 ignored files: included
 file-reference-hint = ↑↓ choose · Tab/Enter insert · Esc close
 file-reference-empty = Type a path after @
 file-reference-searching = Searching…

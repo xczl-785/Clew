@@ -8,6 +8,60 @@ use std::{
 
 const PROJECT_BUDGET: usize = 32 * 1024;
 
+#[test]
+fn custom_markers_replace_defaults_and_use_the_nearest_root() {
+    use codebase_agent::project_instructions::{InstructionDiscovery, load_project_with_discovery};
+    let f = Fixture::new();
+    f.write("repo/.project-root", "");
+    f.git("repo/src");
+    f.write("repo/AGENTS.md", "ROOT");
+    f.write("repo/src/AGENTS.md", "SOURCE");
+    let cwd = f.path("repo/src/feature");
+    let custom: InstructionDiscovery =
+        serde_json::from_str(r#"{"root_markers":[".project-root"]}"#).unwrap();
+    let load = |discovery: &InstructionDiscovery| {
+        load_project_with_discovery(&cwd, &f.permissions(&cwd), discovery)
+            .unwrap()
+            .into_iter()
+            .map(|doc| doc.content)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(load(&custom), ["ROOT", "SOURCE"]);
+    let both = serde_json::from_str(r#"{"root_markers":[".project-root",".git"]}"#).unwrap();
+    assert_eq!(load(&both), ["SOURCE"]);
+    let empty = serde_json::from_str(r#"{"root_markers":[]}"#).unwrap();
+    assert!(load(&empty).is_empty());
+}
+
+#[test]
+fn fallback_selection_preserves_standard_precedence_empty_shadowing_and_global_rules() {
+    use codebase_agent::project_instructions::{InstructionDiscovery, load_project_with_discovery};
+    let f = Fixture::new();
+    let discovery: InstructionDiscovery = serde_json::from_str(
+        r#"{"root_markers":[],"fallback_filenames":["TEAM.md","TEAM.md","OTHER.md","AGENTS.md"]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        discovery.candidate_filenames(),
+        ["AGENTS.override.md", "AGENTS.md", "TEAM.md", "OTHER.md"]
+    );
+    let cwd = f.path("repo");
+    let load = || load_project_with_discovery(&cwd, &f.permissions(&cwd), &discovery).unwrap();
+    f.write("repo/TEAM.md", "TEAM");
+    f.write("repo/OTHER.md", "OTHER");
+    assert_eq!(load()[0].content, "TEAM");
+    f.write("repo/AGENTS.md", "STANDARD");
+    assert_eq!(load()[0].content, "STANDARD");
+    f.write("repo/AGENTS.override.md", " ");
+    assert_eq!(load()[0].content, " ");
+    f.write("application/TEAM.md", "NOT_GLOBAL");
+    assert!(
+        load_global(&f.path("application"), &f.permissions(&cwd))
+            .unwrap()
+            .is_empty()
+    );
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
