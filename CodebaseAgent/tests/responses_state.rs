@@ -665,3 +665,49 @@ fn existing_chat_custom_responses_and_openai_sdk_estimate_native_history_without
             .is_some()
     );
 }
+
+#[test]
+fn content_only_reasoning_is_preserved_without_fabricating_summary() {
+    let output = json!([
+        {"type":"reasoning","id":"plain","content":[{"type":"reasoning_text","text":"private reasoning"}]},
+        {"type":"message","id":"answer","role":"assistant","content":[{"type":"output_text","text":"answer"}]}
+    ]);
+    let accepted = accept_responses_reply(
+        scope(),
+        json!({"id":"reply","status":"completed","output":output}),
+    )
+    .unwrap();
+    let (reply, state) = accepted.into_assistant_parts();
+    let ModelResponse::FinalText(content) = reply else {
+        panic!("final answer")
+    };
+    let saved = serde_json::to_value(&state).unwrap();
+    assert!(saved["responses"]["output"][0].get("summary").is_none());
+    let restored: AssistantState = serde_json::from_value(saved).unwrap();
+    let history = [HistoryEntry::AssistantMessageWithState {
+        content,
+        state: restored,
+    }];
+    assert_eq!(
+        replay_responses_history(&scope(), &history).unwrap(),
+        output.as_array().unwrap().clone()
+    );
+}
+
+#[test]
+fn content_only_reasoning_does_not_admit_missing_or_malformed_facts() {
+    for item in [
+        json!({"type":"reasoning","id":"r"}),
+        json!({"type":"reasoning","id":"r","content":null}),
+        json!({"type":"reasoning","id":"r","content":[{"type":"summary_text","text":"wrong"}]}),
+        json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":7}]}),
+        json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"ok","unknown":true}]}),
+        json!({"type":"reasoning","id":"r","summary":null,"content":[]}),
+        json!({"type":"reasoning","id":"r","content":[],"unknown":true}),
+    ] {
+        assert!(
+            ResponsesReplyState::new(scope(), "reply".into(), vec![item.clone()]).is_err(),
+            "{item}"
+        );
+    }
+}

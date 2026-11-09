@@ -2,16 +2,24 @@
 //! protocol owners validate complete facts before returning a ModelSample.
 use super::{
     ConfiguredModelConfig, ModelAuth, ModelError, ModelErrorKind, ModelProtocol, ModelRequest,
+    SdkProvider,
 };
 use serde_json::{Value, json};
 
 pub(super) fn request_body(
     request: &ModelRequest,
     config: &ConfiguredModelConfig,
+    provider: SdkProvider,
 ) -> Result<Value, ModelError> {
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
-    let (suffix_effort, wire_name) = genai::chat::ReasoningEffort::from_model_name(name);
+    let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
+    let wire_name =
+        if provider == SdkProvider::DeepSeek && config.protocol == ModelProtocol::Responses {
+            config.model_name.as_str()
+        } else {
+            parsed_name
+        };
     let mut body = match config.protocol {
         ModelProtocol::ChatCompletions => super::chat_wire::request_body(
             request,
@@ -21,7 +29,7 @@ pub(super) fn request_body(
             &config.reasoning,
         )?,
         ModelProtocol::Responses => {
-            super::responses::configured_request_body(request, config, wire_name)?
+            super::responses::fixed_request_body(request, config, wire_name, provider)?
         }
     };
     match config.protocol {

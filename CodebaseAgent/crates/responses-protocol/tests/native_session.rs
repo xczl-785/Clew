@@ -268,3 +268,25 @@ fn response_metadata_does_not_relax_identity_or_finalized_output_checks() {
             .is_err()
     );
 }
+
+#[test]
+fn content_only_reasoning_keeps_stream_and_terminal_facts_strict() {
+    let reasoning = json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"private reasoning"}]});
+    let data = vec![
+        json!({"type":"response.reasoning_text.delta","output_index":0,"item_id":"r","content_index":0,"delta":"private "}),
+        json!({"type":"response.reasoning_text.done","output_index":0,"item_id":"r","content_index":0,"text":"private reasoning"}),
+        json!({"type":"response.output_item.done","output_index":0,"item":reasoning}),
+        json!({"type":"response.completed","response":{"id":"reply","status":"completed","output":[reasoning]}}),
+    ];
+    assert_eq!(run(&data).unwrap()["output"], json!([reasoning]));
+    assert!(run(&data[..3]).is_err());
+    for terminal in [
+        json!({"type":"reasoning","id":"r","content":[{"type":"reasoning_text","text":"changed"}]}),
+        json!({"type":"reasoning","id":"r","content":reasoning["content"],"summary":[]}),
+        json!({"type":"reasoning","id":"different","content":reasoning["content"]}),
+    ] {
+        let mut changed = data.clone();
+        changed[3]["response"]["output"] = json!([terminal]);
+        assert!(run(&changed).is_err());
+    }
+}

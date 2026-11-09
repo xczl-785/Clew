@@ -707,6 +707,7 @@ impl ModelManagement {
                             service.backend,
                             crate::app_config::ServiceBackend::ChatgptSiwc
                                 | crate::app_config::ServiceBackend::OpenaiSdk
+                                | crate::app_config::ServiceBackend::DeepseekSdk
                         ));
                 let policy = self
                     .remembered_policy(id, credentials)
@@ -1619,6 +1620,28 @@ impl ModelManagement {
         {
             view.default_level = None;
         }
+        if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
+            && profile.protocol == "responses"
+            && view.available
+        {
+            view.levels
+                .retain(|level| matches!(level.as_str(), "none" | "low" | "high" | "max"));
+            if crate::access_diagnostics::AccessContext::new(
+                service.backend,
+                service.effective_url(),
+            ) == crate::access_diagnostics::AccessContext::Deepseek
+                && !view.levels.iter().any(|level| level == "none")
+            {
+                view.levels.insert(0, "none".to_owned());
+            }
+            if view
+                .default_level
+                .as_ref()
+                .is_some_and(|level| !view.levels.contains(level))
+            {
+                view.default_level = None;
+            }
+        }
         if service.backend == crate::app_config::ServiceBackend::Custom
             && profile.protocol == "responses"
         {
@@ -2060,22 +2083,36 @@ impl ModelManagement {
         let mut document = self.document()?;
         let before = document.models.profiles.clone();
         for model in models {
+            let settings = &document.models.services[service];
+            let protocol = settings.backend.provider().map_or(
+                if settings.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    codebase_agent::ModelProtocol::Responses
+                } else {
+                    codebase_agent::ModelProtocol::ChatCompletions
+                },
+                |provider| {
+                    if provider == codebase_agent::SdkProvider::DeepSeek
+                        && crate::access_diagnostics::AccessContext::new(
+                            settings.backend,
+                            settings.effective_url(),
+                        ) != crate::access_diagnostics::AccessContext::Deepseek
+                    {
+                        provider.protocol()
+                    } else {
+                        provider.recommended_protocol(&model.id)
+                    }
+                },
+            );
+            let protocol = match protocol {
+                codebase_agent::ModelProtocol::Responses => "responses",
+                codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
+            };
             if crate::model_metadata::project(
                 &document.models.services[service],
                 &model.id,
                 Some(model),
             )
-            .refusal_for(
-                if document.models.services[service].backend
-                    == crate::app_config::ServiceBackend::OpenaiSdk
-                    || document.models.services[service].backend
-                        == crate::app_config::ServiceBackend::ChatgptSiwc
-                {
-                    "responses"
-                } else {
-                    "chat_completions"
-                },
-            )
+            .refusal_for(protocol)
             .is_some()
             {
                 continue;
@@ -2112,15 +2149,7 @@ impl ModelManagement {
                 display_name: Some(model.label.clone()),
                 service: service.to_owned(),
                 model: model.id.clone(),
-                protocol: if document.models.services[service].backend
-                    == crate::app_config::ServiceBackend::OpenaiSdk
-                    || document.models.services[service].backend
-                        == crate::app_config::ServiceBackend::ChatgptSiwc
-                {
-                    "responses".to_owned()
-                } else {
-                    "chat_completions".to_owned()
-                },
+                protocol: protocol.to_owned(),
                 reasoning: if matches!(
                     document.models.services[service].backend,
                     crate::app_config::ServiceBackend::ChatgptSiwc
@@ -3728,6 +3757,110 @@ mod tests {
             codebase_agent::ReasoningPolicy::ServiceDefault
         );
         assert!(view.capabilities["deepseek"].levels.is_empty());
+    }
+
+    #[test]
+    fn deepseek_responses_new_profiles_preserve_explicit_chat_and_unknown_defaults() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        service.auth = Authentication::LocalCredential {
+            reference: "deepseek-responses-fixture".into(),
+        };
+        document.models.profiles.get_mut("deepseek").unwrap().model = "deepseek-v4-pro".into();
+        manager.save_document(&document).unwrap();
+        let before = manager.document().unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"deepseek-v4-pro"}, {"id":"deepseek-flash"}, {"id":"unknown-deepseek-model"}
+        ]}))
+        .unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &models, "test-scope")
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
+        let profile = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.model == "deepseek-flash")
+            .unwrap();
+        assert_eq!(profile.protocol, "responses");
+        assert_eq!(profile.reasoning, codebase_agent::ReasoningPolicy::Off);
+        assert_eq!(
+            after
+                .models
+                .profiles
+                .values()
+                .find(|p| p.model == "unknown-deepseek-model")
+                .unwrap()
+                .protocol,
+            "chat_completions"
+        );
+        let capability =
+            ModelManagement::capability_for(&after.models.services["deepseek"], profile, None);
+        assert_eq!(capability.levels, ["none", "low", "high", "max"]);
+        let reported = crate::model_catalog::parse(&serde_json::json!({"data":[{
+            "id":"deepseek-flash", "effort":{"supported_levels":["medium","high"],"default_level":"medium"}
+        }]})).unwrap();
+        let capability = ModelManagement::capability_for(
+            &after.models.services["deepseek"],
+            profile,
+            Some(&reported[0]),
+        );
+        assert_eq!(capability.levels, ["none", "high"]);
+        assert!(capability.default_level.is_none());
+        let mut chat = profile.clone();
+        chat.protocol = "chat_completions".into();
+        assert_eq!(
+            ModelManagement::capability_for(&after.models.services["deepseek"], &chat, None,)
+                .levels,
+            ["low", "high", "max"]
+        );
+        let credentials = FakeCredentials::default();
+        credentials.0.borrow_mut().insert(
+            "deepseek-responses-fixture".into(),
+            "fake-deepseek-key".into(),
+        );
+        let view = manager.view_with_credentials(&credentials);
+        assert!(
+            view.rows
+                .iter()
+                .find(|row| row.label == "deepseek-flash")
+                .unwrap()
+                .reasoning_available
+        );
+
+        let mut document = after;
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .base_url = "https://example.org/v1".into();
+        document
+            .models
+            .profiles
+            .retain(|_, profile| profile.model != "deepseek-flash");
+        manager.save_document(&document).unwrap();
+        manager
+            .populate_sdk_profiles("deepseek", &models, "other-scope")
+            .unwrap();
+        assert_eq!(
+            manager
+                .document()
+                .unwrap()
+                .models
+                .profiles
+                .values()
+                .find(|p| p.model == "deepseek-flash")
+                .unwrap()
+                .protocol,
+            "chat_completions"
+        );
     }
 
     #[test]

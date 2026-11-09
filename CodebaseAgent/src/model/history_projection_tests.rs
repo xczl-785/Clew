@@ -122,7 +122,8 @@ fn world_state_wire_bodies(request: &ModelRequest) -> Vec<(Value, &'static str, 
         };
         bodies.push((custom, array, start));
         bodies.push((
-            crate::model::sdk_stream::request_body(request, &config).unwrap(),
+            crate::model::sdk_stream::request_body(request, &config, crate::SdkProvider::OpenAI)
+                .unwrap(),
             array,
             start,
         ));
@@ -273,7 +274,8 @@ fn instruction_context_is_a_user_message_before_history_in_custom_and_sdk_reques
             }
         }
         .unwrap();
-        let sdk = crate::model::sdk_stream::request_body(&req, &config).unwrap();
+        let sdk = crate::model::sdk_stream::request_body(&req, &config, crate::SdkProvider::OpenAI)
+            .unwrap();
         for body in [custom, sdk] {
             let (messages, offset) = match protocol {
                 ModelProtocol::ChatCompletions => {
@@ -682,7 +684,7 @@ fn fixed_sdk_and_custom_share_target_encoding_and_capacity_counts_projection() {
         .with_protocol(protocol);
         let mut transport = config;
         transport.reasoning.dialect = provider.reasoning_dialect();
-        let sdk_body = crate::model::sdk_stream::request_body(&req, &transport).unwrap();
+        let sdk_body = crate::model::sdk_stream::request_body(&req, &transport, provider).unwrap();
         let config = SdkModelConfig::new(provider, transport).unwrap();
         let sdk = ProductionModelConfig::Sdk(config);
         sdk.validate_history(req.history(), false).unwrap();

@@ -1,0 +1,198 @@
+use super::*;
+use crate::model::configured::wire_tests::{mock_sse_sequence, sse};
+use crate::{
+    CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry, ProviderCallId,
+    ReasoningOptions, ReasoningPolicy,
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+fn config(url: &str, policy: ReasoningPolicy) -> SdkModelConfig {
+    SdkModelConfig::new(
+        SdkProvider::DeepSeek,
+        ConfiguredModelConfig::new(
+            "deepseek-flash",
+            url,
+            ModelAuth::Bearer("fixture-key".into()),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            json!({}),
+        )
+        .unwrap()
+        .with_protocol(ModelProtocol::Responses)
+        .with_reasoning(ReasoningOptions {
+            dialect: None,
+            policy,
+        })
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn terminal(id: &str, output: Value) -> String {
+    sse(
+        json!({"type":"response.completed", "response":{"id":id,"status":"completed","output":output,"usage":{"input_tokens":123,"output_tokens":7,"input_tokens_details":{"cached_tokens":100}}}}),
+    )
+}
+
+#[test]
+fn deepseek_responses_config_accepts_off_default_and_real_effort_only() {
+    for policy in [
+        ReasoningPolicy::Off,
+        ReasoningPolicy::ServiceDefault,
+        ReasoningPolicy::Enabled {
+            effort: Some("high".into()),
+        },
+    ] {
+        let frozen = config("https://api.deepseek.com/v1/", policy.clone());
+        assert_eq!(frozen.transport.protocol(), ModelProtocol::Responses);
+        assert_eq!(frozen.transport.reasoning.policy, policy);
+        assert_eq!(frozen.transport.base_url, "https://api.deepseek.com/");
+        let request = ModelRequest::new(
+            "host policy".into(),
+            vec![HistoryEntry::UserMessage("hello".into())],
+            vec![],
+        )
+        .with_cache_root_thread_id(Some("cache-root".into()));
+        let body = crate::model::sdk_stream::request_body(
+            &request,
+            &frozen.transport,
+            SdkProvider::DeepSeek,
+        )
+        .unwrap();
+        assert!(
+            body.get("include").is_none()
+                && body.get("prompt_cache_key").is_none()
+                && body.get("store").is_none()
+        );
+        match policy {
+            ReasoningPolicy::Off => assert_eq!(body["reasoning"]["effort"], "none"),
+            ReasoningPolicy::ServiceDefault => assert!(body.get("reasoning").is_none()),
+            ReasoningPolicy::Enabled { .. } => assert_eq!(body["reasoning"]["effort"], "high"),
+        }
+    }
+    let mut invalid = config("http://127.0.0.1/v1/", ReasoningPolicy::Off).transport;
+    invalid.reasoning.policy = ReasoningPolicy::Enabled {
+        effort: Some("medium".into()),
+    };
+    assert!(SdkModelConfig::new(SdkProvider::DeepSeek, invalid).is_err());
+}
+
+#[tokio::test]
+async fn deepseek_responses_tools_replay_exact_plaintext_state_and_host_roles() {
+    let reasoning = json!({"type":"reasoning","id":"reason-1","content":[{"type":"reasoning_text","text":"private continuation"}]});
+    let calls = json!([
+        reasoning.clone(),
+        {"type":"function_call","id":"item-a","call_id":"call-a","name":"read_file","arguments":"{}"},
+        {"type":"function_call","id":"item-b","call_id":"call-b","name":"read_file","arguments":"{}"}
+    ]);
+    let final_output = json!([{ "type":"message","id":"answer","role":"assistant","content":[{"type":"output_text","text":"done"}]}]);
+    let (url, worker) = mock_sse_sequence(vec![
+        terminal("reply-1", calls),
+        terminal("reply-2", final_output),
+    ]);
+    let mut model = ProductionModel::new(ProductionModelConfig::Sdk(config(
+        &url,
+        ReasoningPolicy::Enabled {
+            effort: Some("high".into()),
+        },
+    )));
+    let update = crate::world_state::WorldStateSnapshot {
+        sections: std::collections::BTreeMap::from([(
+            crate::world_state::WorldStateSectionId::Permissions,
+            "new host policy".into(),
+        )]),
+    }
+    .full_update();
+    let host_update = update.render();
+    let history = vec![
+        HistoryEntry::CompactionSummary("previous facts".into()),
+        HistoryEntry::UserMessage("inspect".into()),
+        HistoryEntry::WorldState(update),
+    ];
+    let tools = vec![crate::ToolSpec::new(
+        "read_file",
+        "read source",
+        json!({"type":"object","properties":{}}),
+    )];
+    let req = ModelRequest::new("host policy".into(), history.clone(), tools.clone())
+        .with_cache_root_thread_id(Some("thread-root".into()));
+    let sample = model.sample_with_usage(req).await.unwrap();
+    assert_eq!(sample.usage.unwrap().input_tokens(), 123);
+    let (reply, state) = sample.response.into_assistant_parts();
+    let ModelResponse::ToolCalls(batch) = reply else {
+        panic!("complete batch")
+    };
+    assert_eq!(batch.len(), 2);
+    assert!(state.responses.is_some());
+    let restored: crate::AssistantState =
+        serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    let mut next = history;
+    next.push(HistoryEntry::FunctionCallBatch(
+        FunctionCallBatch::new(vec![
+            FunctionCall::new(
+                CallId::new(1),
+                ProviderCallId::new("call-a"),
+                "read_file",
+                "{}",
+            ),
+            FunctionCall::new(
+                CallId::new(2),
+                ProviderCallId::new("call-b"),
+                "read_file",
+                "{}",
+            ),
+        ])
+        .with_state(restored),
+    ));
+    next.push(HistoryEntry::FunctionCallOutput(
+        FunctionCallOutput::success(CallId::new(1), "first"),
+    ));
+    next.push(HistoryEntry::FunctionCallOutput(
+        FunctionCallOutput::success(CallId::new(2), "second"),
+    ));
+    let final_reply = model
+        .sample(ModelRequest::new("host policy".into(), next, tools))
+        .await
+        .unwrap();
+    assert_eq!(
+        final_reply.into_assistant_parts().0,
+        ModelResponse::final_text("done")
+    );
+    let requests = worker.join().unwrap();
+    for (headers, body) in &requests {
+        assert!(headers.starts_with("POST /custom/v1/responses "));
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-key")
+        );
+        assert!(body.get("prompt_cache_key").is_none());
+        assert!(body.get("include").is_none());
+        assert!(body.get("store").is_none());
+        assert_eq!(body["reasoning"]["effort"], "high");
+        assert_eq!(body["input"][0]["role"], "system");
+        assert_eq!(body["input"][0]["content"], "previous facts");
+        assert_eq!(body["input"][1]["role"], "user");
+        assert_eq!(body["input"][2]["role"], "system");
+        assert_eq!(body["input"][2]["content"], host_update);
+        assert_eq!(body["tools"][0]["name"], "read_file");
+    }
+    let input = requests[1].1["input"].as_array().unwrap();
+    assert!(input.contains(&reasoning));
+    assert_eq!(
+        input
+            .iter()
+            .filter(|v| v["type"] == "function_call")
+            .count(),
+        2
+    );
+    assert_eq!(
+        input
+            .iter()
+            .filter(|v| v["type"] == "function_call_output")
+            .count(),
+        2
+    );
+}

@@ -145,7 +145,9 @@ pub(crate) fn project(
         _ => None,
     };
     if let Some((states, url)) = reference {
-        let reviewed = if id == "gpt-6.1-sol" {
+        let reviewed = if context == AccessContext::Deepseek {
+            "2026-11-09"
+        } else if id == "gpt-6.1-sol" {
             "2026-11-04"
         } else {
             "2026-10-13"
@@ -216,6 +218,21 @@ pub(crate) fn project(
                 );
             }
         }
+    }
+    // Responses is separately documented; Chat support does not imply it.
+    if context == AccessContext::Deepseek
+        && matches!(id, "deepseek-flash" | "deepseek-v4-pro")
+        && result.responses.state == Support::Unknown
+    {
+        let url = "https://api-docs.deepseek.com/guides/responses_api/";
+        result.responses = Evidence::new(
+            Supported,
+            format!("官方文档回退（非实时API；核对2026-11-09）：{url}"),
+        )
+        .with_origin(EvidenceOrigin::OfficialReference {
+            url: url.to_owned(),
+            reviewed: "2026-11-09".to_owned(),
+        });
     }
     // Effort is current endpoint evidence, including previously unknown model IDs.
     if let Some(model) = actual
@@ -341,6 +358,53 @@ pub(crate) fn field_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deepseek_responses_evidence_is_exact_endpoint_scoped_and_preserves_catalog_facts() {
+        let config: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models.services["deepseek"].clone();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.base_url.clear();
+        for id in ["deepseek-flash", "deepseek-v4-pro"] {
+            let metadata = project(&service, id, None);
+            assert_eq!(metadata.applicability_for("responses"), Support::Supported);
+            assert_eq!(
+                metadata.applicability_for("chat_completions"),
+                Support::Supported
+            );
+            assert!(matches!(
+                metadata.responses.origin,
+                Some(EvidenceOrigin::OfficialReference { url, reviewed })
+                    if url == "https://api-docs.deepseek.com/guides/responses_api/"
+                        && reviewed == "2026-11-09"
+            ));
+            let effort = reference_effort(&service, id).unwrap();
+            assert_eq!(effort.levels, ["low", "high", "max"]);
+            assert_eq!(effort.default_level.as_deref(), Some("high"));
+        }
+        let catalog = crate::model_catalog::parse(&serde_json::json!({"data":[{
+            "id":"deepseek-flash"
+        }]}))
+        .unwrap();
+        let mut actual = catalog[0].clone();
+        actual.metadata.responses = Evidence::new(Support::Unsupported, "actual catalog");
+        assert_eq!(
+            project(&service, "deepseek-flash", Some(&actual))
+                .responses
+                .state,
+            Support::Unsupported
+        );
+        assert_eq!(
+            project(&service, "deepseek-future", None).responses.state,
+            Support::Unknown
+        );
+        service.base_url = "https://proxy.example/v1".to_owned();
+        assert_eq!(
+            project(&service, "deepseek-flash", None).responses.state,
+            Support::Unknown
+        );
+    }
+
     #[test]
     fn damaged_fields_block_only_their_own_official_fallback_and_valid_fields_stay_actual() {
         use crate::model_catalog::{CatalogField, FieldIssueKind};

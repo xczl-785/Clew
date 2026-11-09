@@ -16,6 +16,8 @@
 
 ### MS-001: 启动配置决定服务和模型
 
+DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录profile自动采用Responses，旧Chat不迁移；支持关闭/服务默认/low/high/max及明文思考、工具状态保存回放。技术验证使用本地HTTP/SSE与状态夹具，真实服务体验仍待验证。
+
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 
 [证据：配置与启动](evidence/model-services.md#配置与启动)。

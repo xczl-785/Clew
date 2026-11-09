@@ -1,5 +1,8 @@
 //! Production model choice. Legacy SDK configuration uses the fixed-provider raw stream adapter.
 #[cfg(test)]
+#[path = "production_deepseek_tests.rs"]
+mod deepseek_tests;
+#[cfg(test)]
 mod tests {
     use super::super::configured::wire_tests::{mock, mock_sse_sequence, sse};
     use super::*;
@@ -1064,7 +1067,8 @@ mod tests {
                 panic!()
             };
             let body =
-                super::super::sdk_stream::request_body(&request(), &config.transport).unwrap();
+                super::super::sdk_stream::request_body(&request(), &config.transport, provider)
+                    .unwrap();
             assert_eq!(body["stream"], true);
             assert!(body.get("tool_choice").is_none());
             assert!(body.get("parallel_tool_calls").is_none());
@@ -1100,6 +1104,27 @@ pub enum SdkProvider {
     MimoTokenPlan,
 }
 impl SdkProvider {
+    /// Default for a newly created profile; saved profiles keep their explicit protocol.
+    pub fn recommended_protocol(self, model: &str) -> ModelProtocol {
+        match self {
+            Self::DeepSeek if matches!(model, "deepseek-flash" | "deepseek-v4-pro") => {
+                ModelProtocol::Responses
+            }
+            _ => self.protocol(),
+        }
+    }
+
+    pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
+        match (self, protocol) {
+            (Self::OpenAI, protocol) => protocol == ModelProtocol::Responses,
+            (_, ModelProtocol::ChatCompletions) => true,
+            (Self::DeepSeek, ModelProtocol::Responses) => {
+                matches!(model, "deepseek-flash" | "deepseek-v4-pro")
+            }
+            _ => false,
+        }
+    }
+
     pub fn reasoning_dialect(self) -> Option<crate::ReasoningDialect> {
         match self {
             Self::OpenAI => None,
@@ -1130,17 +1155,12 @@ pub struct SdkModelConfig {
     transport: ConfiguredModelConfig,
 }
 impl SdkModelConfig {
-    fn into_transport(self) -> ConfiguredModelConfig {
-        debug_assert_eq!(self.transport.protocol, self.provider.protocol());
-        self.transport
-    }
-
     pub fn new(
         provider: SdkProvider,
         transport: ConfiguredModelConfig,
     ) -> Result<Self, &'static str> {
-        if transport.protocol != provider.protocol() {
-            return Err("SDK protocol does not match its provider");
+        if !provider.supports_protocol(&transport.model_name, transport.protocol) {
+            return Err("SDK protocol is not supported for this model");
         }
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
@@ -1154,14 +1174,33 @@ impl SdkModelConfig {
             return Err("SDK only supports thinking.type=disabled");
         }
         let mut transport = transport;
+        let dialect = (transport.protocol == ModelProtocol::ChatCompletions)
+            .then(|| provider.reasoning_dialect())
+            .flatten();
         if transport.reasoning.dialect.is_none() {
-            transport.reasoning.dialect = provider.reasoning_dialect();
+            transport.reasoning.dialect = dialect;
         }
-        if transport.reasoning.dialect != provider.reasoning_dialect() {
+        if transport.reasoning.dialect != dialect {
             return Err("SDK reasoning dialect mismatch");
         }
-        if provider == SdkProvider::OpenAI {
+        if transport.protocol == ModelProtocol::Responses {
             transport.reasoning.validate_responses()?;
+            if provider == SdkProvider::DeepSeek
+                && transport
+                    .reasoning
+                    .policy
+                    .effort()
+                    .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
+            {
+                return Err("DeepSeek supports low/high/max reasoning effort");
+            }
+            // DeepSeek documents /responses at its API root. Preserve custom routes
+            // and all existing Chat URLs; freeze the actual endpoint into replay scope.
+            if provider == SdkProvider::DeepSeek
+                && transport.base_url == "https://api.deepseek.com/v1/"
+            {
+                transport.base_url = "https://api.deepseek.com/".to_owned();
+            }
         } else {
             transport.reasoning.validate()?;
         }
@@ -1269,20 +1308,26 @@ impl Model for ProductionModel {
         match self {
             Self::Siwc(model) => model.estimate_request_tokens(request),
             Self::Custom(model) => model.estimate_request_tokens(request),
-            Self::Sdk(model) => super::sdk_stream::request_body(request, &model.config)
-                .ok()
-                .map(|body| super::chat::estimate_wire_tokens(&body)),
+            Self::Sdk(model) => {
+                super::sdk_stream::request_body(request, &model.config, model.provider)
+                    .ok()
+                    .map(|body| super::chat::estimate_wire_tokens(&body))
+            }
         }
     }
 }
 pub struct SdkModel {
+    provider: SdkProvider,
     client: reqwest::Client,
     endpoint: String,
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
     fn new(config: SdkModelConfig) -> Self {
-        let config = config.into_transport();
+        let SdkModelConfig {
+            provider,
+            transport: config,
+        } = config;
         let url = reqwest::Url::parse(&config.base_url).expect("validated SDK URL");
         let mut http = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
@@ -1301,6 +1346,7 @@ impl SdkModel {
             .expect("validated endpoint")
             .into();
         Self {
+            provider,
             client: http.build().expect("fixed-provider HTTP client"),
             endpoint,
             config,
@@ -1331,8 +1377,8 @@ impl SdkModel {
                     );
                 }
             })?;
-        let body =
-            super::sdk_stream::request_body(&request, &self.config).inspect_err(|error| {
+        let body = super::sdk_stream::request_body(&request, &self.config, self.provider)
+            .inspect_err(|error| {
                 if self.config.protocol == ModelProtocol::Responses {
                     super::responses_diagnostics::failure(
                         "request_projection",

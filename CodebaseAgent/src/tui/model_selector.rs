@@ -1266,6 +1266,57 @@ mod tests {
     }
 
     #[test]
+    fn deepseek_responses_selector_keeps_native_off_and_provider_efforts() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "responses".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::Off;
+        view.capabilities.get_mut("deepseek").unwrap().levels = ["none", "low", "high", "max"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking {
+            options, selected, ..
+        } = &selector.page
+        else {
+            panic!("DeepSeek Responses thinking options");
+        };
+        assert_eq!(options[*selected], ReasoningPolicy::Off);
+        assert_eq!(
+            options,
+            &[
+                ReasoningPolicy::Off,
+                ReasoningPolicy::ServiceDefault,
+                ReasoningPolicy::Enabled {
+                    effort: Some("low".into())
+                },
+                ReasoningPolicy::Enabled {
+                    effort: Some("high".into())
+                },
+                ReasoningPolicy::Enabled {
+                    effort: Some("max".into())
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn openai_responses_selector_uses_native_levels_and_preserves_unknown_policy() {
         let mut view = view();
         view.document

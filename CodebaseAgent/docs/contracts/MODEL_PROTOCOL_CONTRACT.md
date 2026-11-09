@@ -14,9 +14,16 @@
 - 服务默认或开启时请求`reasoning.encrypted_content`，复用公共Native流校验及原生History准入；思考、过程消息与工具事实完整保存，按认证摘要、端点和精确模型作用域回放。密钥变化不复用旧密文，认证本身不写入状态。关闭继续使用ResponsesOff准入；未知/不透明项不得静默丢弃。主推理、恢复与压缩采用同一冻结策略及目标投影，输出预算仍为`max_output_tokens`，缓存key与用量口径不变。
 - HTTP400仅有界读取错误JSON；只将已知reasoning参数及拒绝代码映射为固定、可操作的三语错误，保留HTTP状态及既有不重试语义，不展示或记录服务端message和未知字段值。
 
+## DeepSeek Responses接入
+
+- 固定DeepSeek接入的已核实`deepseek-flash`、`deepseek-v4-pro`支持Responses；旧显式Chat继续运行，不在加载或目录刷新时迁移。新建官方端点的已知模型优先Responses，未知模型和覆盖端点不套用官方默认保证。
+- 官方`https://api.deepseek.com/v1/`在Responses装配时规范为已文档化的根`https://api.deepseek.com/`，回放scope使用实际规范端点；旧Chat及其他显式路由保持原值。请求保留完整本地input，不依赖服务端会话，不发送不支持的store/include/prompt_cache_key。
+- 关闭发送`reasoning.effort=none`，服务默认不发送reasoning，开启可选择low/high/max；不使用Chat reasoning dialect。宿主更新和已接受压缩摘要按原历史位置编码system，避免该服务将developer视为user；独立规则上下文继续遵循上文user投影。
+- 开启或服务默认复用Native流和领域准入，保存真实明文reasoning content及完整工具事实；合法缺省summary保持缺省，禁止补造。关闭沿ResponsesOff；不完整/矛盾终态不能返回部分工具批次。认证、端点及精确模型scope继续隔离历史原生回放，异源密文不回传。
+
 ## 提示缓存亲和
 
-所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat、DeepSeek/MiMo）不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
+所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek Responses不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
 
 ## 用量计量与缓存写
 

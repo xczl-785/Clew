@@ -105,11 +105,11 @@ impl ResponsesReplyState {
             }
             match kind {
                 "reasoning" => {
-                    text_parts(
-                        item.get("summary").ok_or("missing reasoning summary")?,
-                        "summary_text",
-                        false,
-                    )?;
+                    if let Some(summary) = item.get("summary") {
+                        text_parts(summary, "summary_text", false)?;
+                    } else if item.get("content").is_none() {
+                        return Err("missing reasoning summary or content");
+                    }
                     if let Some(content) = item.get("content") {
                         text_parts(content, "reasoning_text", false)?;
                     }

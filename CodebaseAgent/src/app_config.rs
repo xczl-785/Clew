@@ -686,8 +686,14 @@ impl AppConfig {
                 )));
             }
             if let Some(provider) = file.models.services[&profile.service].backend.provider()
-                && (profile.protocol == "responses")
-                    != (provider.protocol() == codebase_agent::ModelProtocol::Responses)
+                && !provider.supports_protocol(
+                    &profile.model,
+                    if profile.protocol == "responses" {
+                        codebase_agent::ModelProtocol::Responses
+                    } else {
+                        codebase_agent::ModelProtocol::ChatCompletions
+                    },
+                )
             {
                 return Err(Text::from(messages::config_protocol_mismatch(name)));
             }
@@ -738,6 +744,17 @@ impl AppConfig {
                 options
                     .validate_responses()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
+                if service.backend == ServiceBackend::DeepseekSdk
+                    && profile
+                        .reasoning
+                        .effort()
+                        .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
+                {
+                    return Err(Text::from(messages::config_profile_error(
+                        "DeepSeek Responses supports low/high/max efforts only",
+                        name,
+                    )));
+                }
             } else {
                 options
                     .validate()
@@ -1029,6 +1046,39 @@ mod tests {
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
         assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn deepseek_responses_profiles_allow_only_verified_models_and_native_efforts() {
+        let mut document: Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["deepseek"]["backend"] = json!("deepseek_sdk");
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+        for model in ["deepseek-flash", "deepseek-v4-pro"] {
+            document["models"]["profiles"]["deepseek"]["model"] = json!(model);
+            for policy in [
+                json!({"mode":"off"}),
+                json!({"mode":"service_default"}),
+                json!({"mode":"enabled","effort":"low"}),
+                json!({"mode":"enabled","effort":"high"}),
+                json!({"mode":"enabled","effort":"max"}),
+            ] {
+                document["models"]["profiles"]["deepseek"]["reasoning"] = policy;
+                let parsed = AppConfig::parse(&document.to_string()).unwrap();
+                let resolved = parsed.resolve_model(Some("deepseek")).unwrap();
+                assert_eq!(resolved.reasoning_options().dialect, None);
+            }
+            for effort in ["medium", "xhigh", "minimal"] {
+                document["models"]["profiles"]["deepseek"]["reasoning"] =
+                    json!({"mode":"enabled","effort":effort});
+                assert!(AppConfig::parse(&document.to_string()).is_err());
+            }
+        }
+        document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
+        document["models"]["profiles"]["deepseek"]["model"] = json!("unknown-deepseek-model");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
+        assert!(AppConfig::parse(&document.to_string()).is_ok());
     }
 
     #[test]

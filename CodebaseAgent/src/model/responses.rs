@@ -62,8 +62,35 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
+    configured_request_body_for_service(request, config, model, false)
+}
+
+pub(super) fn fixed_request_body(
+    request: &ModelRequest,
+    config: &super::ConfiguredModelConfig,
+    model: &str,
+    provider: super::SdkProvider,
+) -> Result<Value, ModelError> {
+    configured_request_body_for_service(
+        request,
+        config,
+        model,
+        provider == super::SdkProvider::DeepSeek,
+    )
+}
+
+fn configured_request_body_for_service(
+    request: &ModelRequest,
+    config: &super::ConfiguredModelConfig,
+    model: &str,
+    deepseek: bool,
+) -> Result<Value, ModelError> {
     if !config.reasoning.policy.may_reason() {
-        return request_body(request, model, config.max_output_tokens, &config.extra_body);
+        let mut body = request_body(request, model, config.max_output_tokens, &config.extra_body)?;
+        if deepseek {
+            deepseek_request_fields(&mut body);
+        }
+        return Ok(body);
     }
     let scope = config.responses_scope();
     let input = super::history_projection::responses_request_input(request, Some(&scope))?;
@@ -80,9 +107,31 @@ pub(super) fn configured_request_body(
     if let Some(effort) = config.reasoning.policy.effort() {
         body["reasoning"] = json!({"effort":effort});
     }
-    body["include"] = json!(["reasoning.encrypted_content"]);
+    if deepseek {
+        deepseek_request_fields(&mut body);
+    } else {
+        body["include"] = json!(["reasoning.encrypted_content"]);
+    }
     super::history_projection::check_wire_size(request, &body)?;
     Ok(body)
+}
+
+fn deepseek_request_fields(body: &mut Value) {
+    let object = body.as_object_mut().expect("request object");
+    object.remove("prompt_cache_key");
+    object.remove("store");
+    // Host updates and accepted summaries stay at their original history position.
+    // DeepSeek treats developer as user; system retains their host instruction role.
+    for item in object
+        .get_mut("input")
+        .expect("input")
+        .as_array_mut()
+        .expect("request input")
+    {
+        if item["role"] == "developer" {
+            item["role"] = json!("system");
+        }
+    }
 }
 
 pub(super) async fn sample(
