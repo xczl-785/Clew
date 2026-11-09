@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Project rule discovery and file search ignore toggle delivered; user experience pending` |
-| Active | 根标记/fallback配置与@候选F9包含忽略文件已技术交付并安装，待用户体验；全局权限初值入口保留已交付边界 |
-| Recommended action | 体验自定义规则配置及@候选F9切换；未选定其他实施主题，Auto审批仅完成源码讲解、未调整策略 |
+| State | `SDK expansion P0 baseline verified; P1 implementation starting` |
+| Active | 用户已同意开始；P0复核仅含本专题9份文档，正在形成独立基点；随后P1协议选择与DeepSeek闭环，本批复用当前HTTP/SSE。前轮功能保持已交付待体验 |
+| Recommended action | 完成P0独立文档提交后连续实施P1协议选择＋DeepSeek闭环，按相关测试验证；随后MiMo和Go，不自动迁移旧profile |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
+
+### SDK扩展渐进计划（2026-11-09）
+
+用户已确认官方SDK按厂商/模型自动确定协议、Custom继续显示Chat/Responses；Go必须支持。[接入评估汇总](research/2026-11-09-sdk-integration-assessment.md)、[Rust客户端源码审计](research/2026-11-09-rust-client-assessment.md)及[厂商兼容矩阵](research/2026-11-09-provider-compatibility-matrix.md)已转入[架构渐进计划](practice/model-provider-expansion-plan.md)。用户要求脏基线第一：P0归档文档基线→P1协议选择与DeepSeek→P2 MiMo→P3 Go→P4新增厂商逐项→P5收口；Go稳定conversation建议每Thread独立、辅助请求沿用所属Thread，与缓存root分开，已随计划获准实施。计划开始时基点68e8ac4，3份已跟踪文档修改及6份本专题未跟踪文档，暂存区为空，无生产代码差异；执行时重新盘点，不清理或认领新增未知改动。async-openai BYOT保留为未来备选，本批复用公共HTTP/SSE及事实校验；旧显式Chat不自动改写。新增产品/区域及旧profile升级按选定切片明确。用户已确认开始；P0执行前再次核对差异归属一致，进入独立文档提交和P1实现。此前评估仅静态检查，各服务体验和客户端动态接线仍未验证；不读取凭据或默认调用真实模型。
 
 ### 项目规则发现与文件候选增强（2026-11-09）
 

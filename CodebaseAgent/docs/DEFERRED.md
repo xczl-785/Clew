@@ -6,7 +6,7 @@ Skills历史编号及剩余7项延期由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md
 
 ## 分类索引
 
-按可启动性/依赖分类，共 49 个待启动索引入口；2026-11-05关闭S14/S22-D两个历史入口，S14仍是S22-D别名，不是独立实施任务。缓存检测、固定前缀及用量持久化已经交付，待验收边界见 [STATUS](STATUS.md)。网络已按原范围验收；用户要求把其三类保留边界分别登记为下列新Deferred，不撤销既有收口。World State的字段级更新和持久快照存储优化分别登记，不构成当前机制的完成欠项。2026-11-09全局权限初值设置入口由用户选定进入实施；恢复修复详情展示经核查无独立需求且已有实际恢复动作展示，从延期队列移除，来源与理由见[核查记录](archive/2026-11-09-deferred-review.md)。同日用户选定根标记/fallback配置及@候选包含忽略项，已进入[当前实施](STATUS.md#active)，不再保留为延期入口。分类不是启动授权；每项的具体边界以正文为准。
+按可启动性/依赖分类，共 48 个待启动索引入口；2026-11-05关闭S14/S22-D两个历史入口，S14仍是S22-D别名，不是独立实施任务。缓存检测、固定前缀及用量持久化已经交付，待验收边界见 [STATUS](STATUS.md)。网络已按原范围验收；用户要求把其三类保留边界分别登记为下列新Deferred，不撤销既有收口。World State的字段级更新和持久快照存储优化分别登记，不构成当前机制的完成欠项。2026-11-09全局权限初值设置入口由用户选定进入实施；恢复修复详情展示经核查无独立需求且已有实际恢复动作展示，从延期队列移除，来源与理由见[核查记录](archive/2026-11-09-deferred-review.md)。同日用户选定根标记/fallback配置及@候选包含忽略项，已进入[当前实施](STATUS.md#active)，不再保留为延期入口。SDK专题也由用户选定，当前先进行[协议求证与渐进计划](STATUS.md#active)，不按原窄方案直接开工。分类不是启动授权；每项的具体边界以正文为准。
 
 ### 可直接启动（7）
 
@@ -53,7 +53,7 @@ Skills历史编号及剩余7项延期由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md
 - [S30 多来源Skills目录按根局部接纳](#skills-延期索引)
 - [S31 非原生/受限文件系统的持续观察增强](#skills-延期索引)
 
-### 研究/架构设计（6）
+### 研究/架构设计（5）
 
 先调研或统一设计，不能直接切实现。
 
@@ -62,7 +62,6 @@ Skills历史编号及剩余7项延期由 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md
 - [持久化故障恢复与数据一致性设计](#持久化故障恢复与数据一致性设计)
 - [模型接入生命周期与配置流程再盘点（Deferred）](#模型接入生命周期与配置流程再盘点deferred)
 - [项目trust生命周期](#项目规则对齐后续本轮不自动启动)
-- [SDK 双协议支持（调研完成，未启动）](#sdk-双协议支持调研完成未启动)
 
 ### 缺陷/验证闭环（7）
 
@@ -297,16 +296,6 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 同时梳理配置文件的组织、命名、字段说明和人工可读性，以及读取、解析、版本或引用异常的诊断与恢复流程。当前config.json中service-N/model-N等条目关系不直观，用户清理MiMo时难以判断需要删哪些条目，这是本专题的实际触发案例。启动后参考OpenCode等软件的当前设计，但先明确本工程的生命周期和状态归属，不直接照搬格式。
 
 启动条件：用户以后明确安排此专题；本轮仅记录，不开展外部调研、配置格式迁移或生命周期改造。与已完成的跨协议历史投影分属不同专题。
-
-## SDK 双协议支持（调研完成，未启动）
-
-2026-11-04 调研结论：按 SDK 同时支持 OpenAI Chat Completions 与 Responses，协议仍是 profile 级显式选择；不统一改为 Responses。默认保持：OpenAI SDK Responses、DeepSeek/MiMo Chat、SIWC Responses、Custom Chat。主要改动是放宽固定协议校验、用现有 `ModelMetadata.chat` / `responses` 三态表达模型级支持、自动创建使用 provider 默认；UI 第一阶段不改。生产代码约 150–250 行，另有测试和文档。
-
-Provider 支持：OpenAI provider 级两者，但存在 Responses-only/Chat-only 模型；DeepSeek 官方支持两者，Responses 不支持 `prompt_cache_key`；MiMo Responses 仅 v2.6 文本模型；SIWC 仅 Responses；Custom 端点决定。未来给 DeepSeek/MiMo 接入 Responses 时，Responses 请求需要 provider capability，避免发送 `prompt_cache_key`。
-
-另发现：MiMo v2.5 / v2.5-pro 已于 2026-10-21 退役，当前模型目录仍列出；`config.example.json` 的 `deepseek-v4-flash` 为旧别名。目录清理独立处理。
-
-启动条件：缓存命中测试完成后由用户确认是否推进。
 
 ## 接入验证与按需扩展候选
 
