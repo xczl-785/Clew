@@ -154,6 +154,7 @@ fn parse_kimi(body: &Value) -> Result<Vec<CatalogModel>, Text> {
 fn glm_reference_catalog(scope: &CatalogScope) -> Vec<CatalogModel> {
     let service = ServiceSettings {
         display_name: None,
+        visible: true,
         backend: scope.backend,
         base_url: scope.endpoint.clone(),
         auth: Authentication::None,

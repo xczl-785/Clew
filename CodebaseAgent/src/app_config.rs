@@ -69,6 +69,8 @@ pub(crate) struct ModelSettings {
 pub(crate) struct ServiceSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    #[serde(default = "visible_profile")]
+    pub visible: bool,
     #[serde(default, skip_serializing_if = "ServiceBackend::is_custom")]
     pub backend: ServiceBackend,
     #[serde(default)]
@@ -136,6 +138,9 @@ impl ServiceSettings {
         match &self.auth {
             Authentication::SiwcAccount { .. } => {
                 Err(messages::config_account_request_auth().into())
+            }
+            Authentication::None if self.backend.provider().is_some() => {
+                Err(messages::config_sdk_key(self.backend.label()).into())
             }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => std::env::var(variable)
@@ -271,6 +276,7 @@ pub(crate) struct ResolvedModel {
     pub model: String,
     protocol: codebase_agent::ModelProtocol,
     pub reasoning: codebase_agent::ReasoningPolicy,
+    pub(crate) configured_reasoning: codebase_agent::ReasoningPolicy,
     service: ServiceSettings,
     pub context_window_tokens: u64,
     pub max_output_tokens: u64,
@@ -366,6 +372,9 @@ impl ResolvedModel {
     ) -> Result<codebase_agent::ModelAuth, Text> {
         match &self.service.auth {
             Authentication::SiwcAccount { .. } => Err(messages::config_dynamic_auth().into()),
+            Authentication::None if self.backend().provider().is_some() => {
+                Err(messages::config_sdk_key(&self.service_id).into())
+            }
             Authentication::None => Ok(codebase_agent::ModelAuth::None),
             Authentication::BearerEnv { variable } => {
                 let key = std::env::var(variable)
@@ -642,9 +651,6 @@ impl AppConfig {
                 return Err(Text::from(messages::config_service_env(name)));
             }
             if service.backend.provider().is_some() {
-                if matches!(service.auth, Authentication::None) {
-                    return Err(Text::from(messages::config_sdk_key(name)));
-                }
                 if service.extra_body != json!({})
                     && service.extra_body != json!({"thinking":{"type":"disabled"}})
                 {
@@ -871,11 +877,13 @@ impl AppConfig {
             .get_mut(profile)
             .ok_or_else(|| Text::from(messages::config_profile_unknown(profile)))?
             .reasoning = reasoning.clone();
-        Self::from_document_text(&ConfigFile {
+        let mut resolved = Self::from_document_text(&ConfigFile {
             models,
             ..ConfigFile::default()
         })?
-        .resolve_model_text(Some(profile))
+        .resolve_model_text(Some(profile))?;
+        resolved.configured_reasoning = self.models.profiles[profile].reasoning.clone();
+        Ok(resolved)
     }
 
     pub(crate) fn resolve_model(&self, selection: Option<&str>) -> Result<ResolvedModel, String> {
@@ -907,6 +915,7 @@ impl AppConfig {
                 },
                 service: self.models.services[&profile.service].clone(),
                 reasoning: profile.reasoning.clone(),
+                configured_reasoning: profile.reasoning.clone(),
                 context_window_tokens: profile.context_window_tokens,
                 max_output_tokens: profile.max_output_tokens,
                 output_reserve_tokens: profile.output_reserve_tokens,
@@ -976,6 +985,46 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn disconnected_sdk_is_valid_configuration_but_cannot_prepare_requests() {
+        struct NoCredentials;
+        impl crate::credentials::CredentialStore for NoCredentials {
+            fn read(&self, _: &str) -> Result<Option<String>, String> {
+                panic!("disconnected SDK must not read credentials")
+            }
+            fn create(&self, _: &str) -> Result<String, String> {
+                unreachable!()
+            }
+            fn delete(&self, _: &str) -> Result<(), String> {
+                unreachable!()
+            }
+        }
+        let mut document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = ServiceBackend::DeepseekSdk;
+        service.auth = Authentication::None;
+        let config =
+            AppConfig::from_document(&document).expect("an unconnected SDK must remain editable");
+        let model = config.resolve_model(Some("deepseek")).unwrap();
+        assert!(model.model_config_with_credentials(&NoCredentials).is_err());
+    }
+
+    #[test]
+    fn hidden_service_is_configuration_not_a_runtime_restriction() {
+        let mut document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut value = serde_json::to_value(&document).unwrap();
+        value["models"]["services"]["strata"]["visible"] = json!(false);
+        document = serde_json::from_value(value).expect("service visibility must be preserved");
+        let config = AppConfig::from_document(&document).unwrap();
+        assert!(config.resolve_model(Some("strata")).is_ok());
+        assert_eq!(
+            serde_json::to_value(document).unwrap()["models"]["services"]["strata"]["visible"],
+            json!(false)
+        );
+    }
 
     #[test]
     fn subagent_limits_default_and_round_trip_without_changing_tool_limits() {
@@ -1104,7 +1153,14 @@ mod tests {
             assert!(AppConfig::parse(&document.to_string()).is_err());
             document["models"]["profiles"]["sdk"]["protocol"] = json!("chat_completions");
             document["models"]["services"]["sdk"]["auth"] = json!({"type":"none"});
-            assert!(AppConfig::parse(&document.to_string()).is_err());
+            let disconnected = AppConfig::parse(&document.to_string()).unwrap();
+            assert!(
+                disconnected
+                    .resolve_model(Some("sdk"))
+                    .unwrap()
+                    .validate_auth()
+                    .is_err()
+            );
         }
     }
 
@@ -1161,7 +1217,14 @@ mod tests {
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["go-model"]["protocol"] = json!("responses");
         document["models"]["services"]["go"]["auth"] = json!({"type":"none"});
-        assert!(AppConfig::parse(&document.to_string()).is_err());
+        let disconnected = AppConfig::parse(&document.to_string()).unwrap();
+        assert!(
+            disconnected
+                .resolve_model(Some("go-model"))
+                .unwrap()
+                .validate_auth()
+                .is_err()
+        );
         document["models"]["services"]["go"]["auth"] =
             json!({"type":"siwc_account","registration":"fixture-account"});
         assert!(AppConfig::parse(&document.to_string()).is_err());
@@ -1281,7 +1344,14 @@ mod tests {
         }
         document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
         document["models"]["services"]["deepseek"]["auth"] = json!({"type":"none"});
-        assert!(AppConfig::parse(&document.to_string()).is_err());
+        let disconnected = AppConfig::parse(&document.to_string()).unwrap();
+        assert!(
+            disconnected
+                .resolve_model(Some("deepseek"))
+                .unwrap()
+                .validate_auth()
+                .is_err()
+        );
     }
 
     #[test]

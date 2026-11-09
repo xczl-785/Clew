@@ -79,6 +79,7 @@ async fn generate<M: Model + Send>(
 #[derive(Default)]
 pub(crate) struct TitleTasks {
     pub model: Option<ProductionModelConfig>,
+    pub turn_model: Option<crate::turn_model::TurnModelState>,
     pending: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -98,7 +99,12 @@ impl TitleTasks {
         answer: &str,
     ) {
         self.poll();
-        let Some(config) = self.model.clone() else {
+        let Some(config) = self
+            .turn_model
+            .as_ref()
+            .map(|state| state.snapshot.lock().unwrap().config.clone())
+            .or_else(|| self.model.clone())
+        else {
             return;
         };
         // Bounded across rapidly created conversations. Skipping auxiliary work

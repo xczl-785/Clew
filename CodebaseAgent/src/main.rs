@@ -39,6 +39,7 @@ mod runtime_entry;
 mod siwc_management;
 mod subagent_tools;
 mod tui;
+mod turn_model;
 
 const MODEL_RETRY_ATTEMPTS: u8 = 3;
 const MODEL_RETRY_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
@@ -487,6 +488,12 @@ async fn run_resumed_tui(
     agent = agent
         .with_thread_store(store)
         .map_err(|error| locale.format(&messages::cli_thread_recovery(format!("{error:?}"))))?;
+    let snapshot = model_runtime::ModelSnapshot {
+        model: selected_model.clone(),
+        config: model_config.clone(),
+    };
+    let (refreshed, turn_model) = factory.bind_turn_model(agent, &snapshot);
+    agent = refreshed;
     let restored_session = Some(agent.restored_session_view());
     let (observer, receiver) = tui::observation_channel();
     agent = agent.with_run_observer(observer);
@@ -508,6 +515,7 @@ async fn run_resumed_tui(
         None,
         &mut preferences,
         language,
+        Some(turn_model),
     )
     .await
     .map(|_| ())
@@ -615,6 +623,7 @@ async fn run_managed_tui(
                                 .text(&error.message())
                         })?;
                 }
+                let turn_model = prepared.turn_model.clone();
                 let child_factory = factory
                     .clone()
                     .with_parent_permissions(prepared.permissions.clone())
@@ -640,6 +649,7 @@ async fn run_managed_tui(
                     .expect("prepared session has a frozen model")
                     .clone();
                 terminal.titles.model = Some(snapshot.config.clone());
+                terminal.titles.turn_model = Some(turn_model.clone());
                 let agent = prepared
                     .agent
                     .map_tool_executor(|tools| {
@@ -656,7 +666,7 @@ async fn run_managed_tui(
                     .is_none()
                     .then(|| agent.restored_session_view());
                 let (observer, receiver) = tui::observation_channel();
-                terminal
+                let outcome = terminal
                     .run_agent(
                         agent.with_run_observer(observer),
                         receiver,
@@ -678,7 +688,9 @@ async fn run_managed_tui(
                         Some(context),
                         &mut preferences,
                     )
-                    .await?
+                    .await?;
+                runtime.adopt_turn_model(turn_model.snapshot.lock().unwrap().clone());
+                outcome
             } else {
                 // Preview completion uses the same configuration and protected
                 // application-data roots as a newly assembled session.

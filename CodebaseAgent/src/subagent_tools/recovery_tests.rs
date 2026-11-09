@@ -493,7 +493,7 @@ async fn zero_capacity_rejects_recovery_without_modifying_history_and_unloaded_c
 }
 
 #[tokio::test]
-async fn changed_saved_model_identity_fails_recovery_instead_of_using_current_parent_model() {
+async fn recovered_child_uses_current_configuration_for_its_saved_profile() {
     let fixture = Fixture::new();
     let (id, listener, path) = seed(&fixture).await;
     let before = std::fs::read(&path).unwrap();
@@ -515,20 +515,21 @@ async fn changed_saved_model_identity_fails_recovery_instead_of_using_current_pa
         settings,
         fixture.0.join("accounts"),
     );
-    let (_, rejected) = call(
+    let (_, resumed) = call(
         tools,
         "followup_task",
-        json!({"target":id,"message":"must not change model"}),
+        json!({"target":id,"message":"use current configuration"}),
     )
     .await;
-    assert!(rejected.is_error(), "{}", rejected.content());
-    assert!(rejected.content().contains("SubagentModelChanged"));
-    assert!(session.children.lock().await.list().is_empty());
-    assert_eq!(std::fs::read(&path).unwrap(), before);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(30), listener.accept())
-            .await
-            .is_err()
-    );
+    assert!(!resumed.is_error(), "{}", resumed.content());
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let request = http_request(&mut stream).await;
+    assert_eq!(request["model"], "different-model");
+    http_answer(stream, json!({"content":"updated model"}), "stop").await;
+    settle(&session, &id).await;
+    assert!(std::fs::read(&path).unwrap().starts_with(&before));
     session.shutdown().await;
 }

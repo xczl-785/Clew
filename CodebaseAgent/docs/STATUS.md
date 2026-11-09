@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `SDK expansion selected P4 delivered and installed; user experience pending` |
-| Active | 已选Kimi国际、GLM国内、MiniMax国内标准API已实现、回归并标准安装；Go继续可用。百炼暂停，旧配置未迁移，真实服务体验尚未验证 |
-| Recommended action | 等待用户稍后体验Go及三家直连，按反馈修正；SDK/Custom断连/重连/删除已查明仍为独立Deferred，仅核查、不自动实施。百炼继续暂停 |
+| State | `Model access lifecycle accepted; no new implementation selected` |
+| Active | 本轮接入生命周期及列表文案已由用户确认通过，无新的实施切片；前序交付仍保留各自独立体验/验证边界 |
+| Recommended action | 本轮已收口；后续按用户选择处理Deferred或真实服务反馈，Go及前三家专项不据本次确认统一验收，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -19,7 +19,7 @@
 用户已确认官方接入自动选协议、Custom保留两格式、Go必须支持，并接受脏基线优先的[渐进计划](practice/model-provider-expansion-plan.md)。P0独立文档基点`f6ed7d9`、P1 DeepSeek `3086576`、P2 MiMo `ae96020`已归档；P3 Go已实现目录、真实嵌套资料、Responses生成及全部调用方稳定Thread Header。旧显式Chat不迁移，未知/覆盖地址不套官方默认保证。P0/P1及P2/P3轻量复核完成，Go真实生成URL回放scope及DeepSeek官方root识别问题已修正，无已知阻塞。
 
 相关模型114、状态15、配置/UI86、目录/资料/诊断26及独立上下文/标题、本地化检查通过；生产组在最后统一生成路径后再跑24项通过。一次并行日志断言波动及准确测试范围见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。Windows标准脚本构建安装成功，实际dev-install产物与安装文件SHA-256一致。未读取真实凭据或调用生成接口，公开Go目录GET不代表订阅权限或网关保真已验收。用户随后选定P4前三家，百炼暂不需要：沿推荐范围采用Kimi国际标准API、GLM国内标准API、MiniMax国内标准API，Coding Plan/其他地区不扩展。GLM没有已核实动态目录，采用明确来源的官方参考3型号；新增membership来源区分账号实测，覆盖地址不猜/models。P4已完成：模型123、目录/资料/诊断30、SDK35及配置23/表单26/选择器37、预算11、本地化8项相关组通过（存在重叠，不累加总数）；标准构建安装和实际产物指纹一致。集中复核的MiniMax目录疑问已由新的一手国内正式GET文档排除，证据见[交付记录P4](archive/2026-11-09-provider-expansion-delivery.md#p4已选kimiglmminimax)。本批技术回归/安装已完成，不迁移用户配置、不读取真实密钥或调用生成；真实体验与理解复核仍待用户，不将全部平台/模型质量或套餐支持写成已完成。
-用户另要求先核查SDK/Custom断开入口：2026-10-15首次记为延期、2026-11-04迁入Deferred；当前仅SIWC有断开操作，普通Provider尚无断连/删除入口。本轮只补来源与现状，不把查询当成生命周期实现授权；后续范围见[对应Deferred](DEFERRED.md#模型接入生命周期与配置流程再盘点deferred)。
+SDK断开、Custom编辑/删除与服务隐藏及按轮配置读取已另行交付，并于本轮经用户确认通过；现行入口见[模型服务能力](capabilities/model-services.md#ms-021-接入生命周期与按轮采用)，来源及验收见[记录](archive/2026-11-09-model-access-lifecycle-delivery.md)。
 
 ### 项目规则发现与文件候选增强（2026-11-09）
 
@@ -66,6 +66,8 @@
 延期主题的内容、延期理由与重新启动条件统一见 [DEFERRED.md](DEFERRED.md)；Skills 的明细见 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。满足启动条件只表示可以提议启动，不自动构成实施授权。
 
 ## Closed
+
+2026-11-09用户确认本轮接入生命周期及去除“未连接”文字的调整通过。SDK清认证断开、Custom编辑/删除、服务隐藏/显示和主/子Agent按轮读取已收口；现行规则见[模型服务契约](contracts/MODEL_SERVICE_CONTRACT.md#接入生命周期与按轮刷新)，操作见[接入指南](guides/model-service-testing.md#接入管理与配置生效时机)，验证/安装和范围见[验收记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)。原方案归档，不从旧切片重新启动；不扩大为其他厂商、真实模型质量、全平台或学习理解复核通过。
 
 2026-11-06用户确认`951690c`申请摘要、滚动提示和空行修订通过，权限界面体验收口；此前命令策略也已确认通过。现行入口见[操作指南](guides/permission-approval.md)、[命令能力](capabilities/restricted-commands.md)和[TUI能力](capabilities/tui-conversation.md)。验收范围、分批证据与保留边界见[收口记录](archive/closed/2026-11-06-permission-approval-ui.md)，原计划/调查/交付归[权限历史包](archive/permissions/README.md)。原生平台、reviewer质量/成本及原P5理解复核不从本次体验通过推断。
 

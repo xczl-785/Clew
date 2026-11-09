@@ -109,3 +109,11 @@
 对应规则：MS-016: ChatGPT账号授权与生产模型接入
 
 登录隔离证据：`src/siwc_auth/login.rs::tests::siwc_callback_binding_allocates_independent_loopback_listeners`、`siwc_callback_binding_falls_back_without_closing_occupied_listener`，及 `src/siwc_auth/tests.rs::siwc_cancel_closes_only_owned_callback_and_old_result_cannot_reactivate`。测试域使用独立临时端口，生产仍优先 1455、占用时回退；此变更不扩大认证或平台支持。既有并行重复验证范围见[登录测试交付](../../archive/2026-10-22-login-test-isolation.md)，本次未重跑。
+
+## 生命周期与按轮读取
+
+- `src/agent/mod.rs::PreparedTurn`、`run_turn_input`及`agent/turn_preparation_tests.rs`：每新轮一次，内部Step冻结，失败不调用旧模型或提前写问题，工具映射保留准备器。
+- `src/turn_model.rs::TurnModelSource`及测试：读取选定配置及原profile，文件相同而key值变化也更新，坏配置拒绝，修复后可继续，隐藏/默认变化不换profile。
+- `src/model_runtime.rs::SessionFactory::bind_turn_model`、`main.rs`及`subagent_tools/recovery_tests.rs`：主/子及恢复路径接入，恢复原profile采用当前模型，历史保留。
+- `src/model_management.rs`的lifecycle测试、`app_config.rs`的disconnected_sdk/hidden_service测试及`src/tui/provider_configuration.rs`：清认证、关联删除、可见性、版本确认及三语入口。
+- `src/approvals.rs::turn_reviewer_tests`：更新一个Session reviewer不改变共享策略版本、其他Session reviewer或pending请求。

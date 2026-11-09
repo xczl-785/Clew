@@ -22,6 +22,8 @@ use tracing::Instrument;
 mod skills;
 mod tool_batch;
 mod turn_input;
+#[cfg(test)]
+mod turn_preparation_tests;
 use context_limit::ContextLimit;
 pub use turn_input::{SteerError, TurnInput, TurnInputError, TurnInputHandle};
 
@@ -203,6 +205,20 @@ impl AgentLimits {
 
     pub fn max_model_request_bytes(self) -> usize {
         self.context_limit.limit_bytes()
+    }
+
+    pub fn with_auto_compact_threshold(
+        mut self,
+        threshold_bytes: usize,
+    ) -> Result<Self, AgentLimitsError> {
+        if threshold_bytes == 0 {
+            return Err(AgentLimitsError::ZeroAutoCompactThreshold);
+        }
+        if threshold_bytes > self.max_model_request_bytes() {
+            return Err(AgentLimitsError::AutoCompactThresholdExceedsRequestLimit);
+        }
+        self.auto_compact_threshold_bytes = Some(threshold_bytes);
+        Ok(self)
     }
 
     pub fn with_token_context(mut self, policy: TokenContextPolicy) -> Self {
@@ -746,6 +762,18 @@ impl From<HistoryError> for TurnError {
     }
 }
 
+/// Prepared together at a Turn boundary, without replacing history or tool ownership.
+pub struct PreparedTurn<M, C> {
+    pub model: M,
+    pub compactor: C,
+    pub limits: AgentLimits,
+    pub model_request_timing: Option<ModelRequestTiming>,
+    pub usage_model_identity: Option<crate::usage::UsageModelIdentity>,
+}
+
+type TurnPreparation<M, C> =
+    Box<dyn FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send>;
+
 pub struct Agent<M, T = NoTools, C = NoCompactor> {
     collaboration_inbox: Option<crate::collaboration_input::CollaborationInbox>,
     turn_input: TurnInputHandle,
@@ -766,6 +794,7 @@ pub struct Agent<M, T = NoTools, C = NoCompactor> {
     model_retry_policy: Option<ModelRetryPolicy>,
     thread_store: Option<JsonlThreadStore>,
     compactor: C,
+    turn_preparation: Option<TurnPreparation<M, C>>,
     token_anchor: Option<(TokenUsage, u64)>,
     persistence_failed: bool,
 }
@@ -801,6 +830,7 @@ where
             model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
+            turn_preparation: None,
             token_anchor: None,
             persistence_failed: false,
         }
@@ -838,6 +868,7 @@ where
             model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
+            turn_preparation: None,
             token_anchor: None,
             persistence_failed: false,
         }
@@ -871,6 +902,7 @@ where
             model_retry_policy: self.model_retry_policy,
             thread_store: self.thread_store,
             compactor: self.compactor,
+            turn_preparation: self.turn_preparation,
             token_anchor: self.token_anchor,
             persistence_failed: self.persistence_failed,
         }
@@ -922,14 +954,11 @@ where
         compactor: C2,
         threshold_bytes: usize,
     ) -> Result<Agent<M, T, C2>, AgentLimitsError> {
-        if threshold_bytes == 0 {
-            return Err(AgentLimitsError::ZeroAutoCompactThreshold);
-        }
-        if threshold_bytes > self.limits.max_model_request_bytes() {
-            return Err(AgentLimitsError::AutoCompactThresholdExceedsRequestLimit);
-        }
-        let mut limits = self.limits;
-        limits.auto_compact_threshold_bytes = Some(threshold_bytes);
+        assert!(
+            self.turn_preparation.is_none(),
+            "bind the Turn preparation after choosing the compactor type"
+        );
+        let limits = self.limits.with_auto_compact_threshold(threshold_bytes)?;
         Ok(Agent {
             collaboration_inbox: self.collaboration_inbox,
             turn_input: self.turn_input,
@@ -950,9 +979,21 @@ where
             model_retry_policy: self.model_retry_policy,
             thread_store: self.thread_store,
             compactor,
+            turn_preparation: None,
             token_anchor: self.token_anchor,
             persistence_failed: self.persistence_failed,
         })
+    }
+
+    /// Resolve the model once immediately before each Turn, before recording its input.
+    /// Bind this after selecting the compactor type. An error rejects this Turn;
+    /// it never falls back to sampling the previously installed model.
+    pub fn with_turn_preparation(
+        mut self,
+        preparation: impl FnMut() -> Result<Option<PreparedTurn<M, C>>, ModelError> + Send + 'static,
+    ) -> Self {
+        self.turn_preparation = Some(Box::new(preparation));
+        self
     }
 
     /// Applies to Step sampling and compaction, with a fresh deadline for each request operation.
@@ -1213,6 +1254,16 @@ where
         }
         if cancellation.is_cancelled() {
             return Err(TurnError::Cancelled);
+        }
+        if let Some(prepare) = &mut self.turn_preparation
+            && let Some(prepared) = prepare().map_err(TurnError::from)?
+        {
+            self.model = prepared.model;
+            self.compactor = prepared.compactor;
+            self.limits = prepared.limits;
+            self.model_request_timing = prepared.model_request_timing;
+            self.usage_model_identity = prepared.usage_model_identity;
+            self.token_anchor = None;
         }
         self.refresh_skills(cancellation).await?;
         if let Some(session) = self.skills_session() {
@@ -3192,6 +3243,7 @@ mod tests {
             model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
+            turn_preparation: None,
             token_anchor: None,
             persistence_failed: false,
         };
@@ -3257,6 +3309,7 @@ mod tests {
             model_retry_policy: None,
             thread_store: None,
             compactor: NoCompactor,
+            turn_preparation: None,
             token_anchor: None,
             persistence_failed: false,
         };

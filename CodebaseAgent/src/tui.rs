@@ -451,6 +451,7 @@ pub async fn run_with_preferences<M, T, C>(
     managed: Option<ManagedTuiContext>,
     preferences: &mut TuiPreferences,
     language: SharedLanguage,
+    turn_model: Option<crate::turn_model::TurnModelState>,
 ) -> Result<TuiOutcome, String>
 where
     M: Model + Send,
@@ -458,6 +459,7 @@ where
     C: Compactor,
 {
     let mut host = TerminalHost::new(language)?;
+    host.titles.turn_model = turn_model;
     let result = host
         .run_agent(agent, observations, metadata, managed, preferences)
         .await;
@@ -574,6 +576,7 @@ where
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    state.turn_model = titles.turn_model.clone();
     state.bind_permissions(agent.approval_broker());
     state.skills = agent.skills_session();
     state.bind_skill_refresh(agent.tool_execution_runtime());
@@ -1287,11 +1290,23 @@ fn refresh_configuration(
     managed: Option<&ManagedTuiContext>,
     poll: bool,
 ) -> bool {
+    let mut current_changed = false;
+    if let Some(model) = &state.turn_model {
+        let snapshot = model.snapshot.lock().unwrap();
+        current_changed = state.model_presentation.as_ref() != Some(&snapshot.model.presentation());
+        state.model_presentation = Some(snapshot.model.presentation());
+        state.access_context =
+            crate::access_diagnostics::AccessContext::from_model(&snapshot.model);
+    }
     let Some(controller) = managed.and_then(|context| context.model_management.as_ref()) else {
-        return false;
+        return current_changed;
     };
     let mut controller = controller.lock().unwrap();
-    if poll && !controller.poll() {
+    if let Some(model) = &state.turn_model {
+        let snapshot = model.snapshot.lock().unwrap();
+        controller.publish_current(Some(&snapshot.model), true, None);
+    }
+    if poll && !controller.poll() && !current_changed {
         return false;
     }
     let view = controller.view();
@@ -1839,6 +1854,7 @@ struct TuiState {
     repository_root: String,
     conversation_name: Option<String>,
     model_presentation: Option<crate::app_config::ModelPresentation>,
+    turn_model: Option<crate::turn_model::TurnModelState>,
     model_profiles: Vec<ModelListItem>,
     models: Option<ModelPopup>,
     management: Option<model_management::ManagementState>,
@@ -2439,6 +2455,7 @@ impl TuiState {
             conversation_name: None,
             access_context: metadata.access_context,
             model_presentation: metadata.model_presentation,
+            turn_model: None,
             model_profiles: metadata.model_profiles,
             models: None,
             management: None,
@@ -3414,9 +3431,16 @@ impl TuiState {
             }
             Err(error) => {
                 self.activity.finish(RunPhase::Failed);
+                let preparation_error = self
+                    .turn_model
+                    .as_ref()
+                    .and_then(|state| state.error.lock().unwrap().clone());
                 self.conversation.push_product(
                     MessagePresentation::Error,
-                    user_error_message(&error, self.access_context),
+                    preparation_error
+                        .as_ref()
+                        .map(|error| messages::ui_session_not_ready(error))
+                        .unwrap_or_else(|| user_error_message(&error, self.access_context)),
                 );
             }
         }

@@ -1274,7 +1274,7 @@ mod tests {
         assert_eq!(bytes, fs::read(&path).unwrap());
         assert!(reopened.agent.into_parts().2.entries().iter().any(|entry|matches!(entry,codebase_agent::HistoryEntry::UserMessage(text) if text.contains("ancestor"))));
         let mut changed = snapshot.clone();
-        changed.model.model = "different".into();
+        changed.model.profile_name = "different-profile".into();
         assert!(
             fixture
                 .factory
@@ -2195,6 +2195,7 @@ impl ModelSnapshot {
 
 pub(crate) struct PreparedSession {
     pub agent: ManagedAgent,
+    pub turn_model: crate::turn_model::TurnModelState,
     pub thread_id: String,
     pub session_id: String,
     pub recovery_events: Vec<codebase_agent::ThreadRecoveryEvent>,
@@ -2302,6 +2303,61 @@ enum ThreadPermissionSource {
 }
 
 impl SessionFactory {
+    pub(crate) fn current_settings(&self) -> Result<AppConfig, Text> {
+        match &self.skill_environment {
+            Some(environment) => crate::turn_model::read_settings(&environment.config_path),
+            None => Ok(self.startup_settings.clone()),
+        }
+    }
+
+    pub(crate) fn bind_turn_model<T: ToolExecutor>(
+        &self,
+        agent: Agent<ProductionModel, T, ModelCompactor<ProductionModel>>,
+        snapshot: &ModelSnapshot,
+    ) -> (
+        Agent<ProductionModel, T, ModelCompactor<ProductionModel>>,
+        crate::turn_model::TurnModelState,
+    ) {
+        let Some(environment) = &self.skill_environment else {
+            return (
+                agent,
+                crate::turn_model::TurnModelState::new(snapshot.clone()),
+            );
+        };
+        let mut source = crate::turn_model::TurnModelSource::new(
+            environment.config_path.clone(),
+            snapshot,
+            self.debug_compact,
+        );
+        let state = source.state.clone();
+        let startup = self.startup_settings.clone();
+        let approval = agent.approval_session();
+        let permissions = agent.effective_permissions_snapshot();
+        let repository = self.repository.clone();
+        let runtime = self.tool_runtime.clone();
+        let model_state = state.clone();
+        let mut first_turn = true;
+        let agent = agent.with_turn_preparation(move || {
+            let prepared = source.prepare(&startup)?;
+            if (first_turn || prepared.is_some())
+                && let (Some(session), Some(permissions)) = (&approval, &permissions)
+            {
+                let config = model_state.snapshot.lock().unwrap().config.clone();
+                session.set_turn_reviewer(std::sync::Arc::new(
+                    codebase_agent::approvals::model_reviewer::ModelReviewer::new(
+                        config,
+                        repository.clone(),
+                        permissions.read_only_view(),
+                        runtime.clone(),
+                        96 * 1024,
+                    ),
+                ));
+            }
+            first_turn = false;
+            Ok(prepared)
+        });
+        (agent, state)
+    }
     pub fn new(
         repository: RepositoryBinding,
         startup_settings: AppConfig,
@@ -2429,6 +2485,8 @@ impl SessionFactory {
         prepared.agent = prepared
             .agent
             .map_tool_executor(|tools| tools.with_approvals(session));
+        let snapshot = prepared.turn_model.snapshot.lock().unwrap().clone();
+        (prepared.agent, prepared.turn_model) = self.bind_turn_model(prepared.agent, &snapshot);
         Ok(prepared)
     }
 
@@ -2703,7 +2761,11 @@ impl SessionFactory {
         if entry.state != SubagentRecordState::Restorable {
             return Err(format!("subagent is not restorable: {:?}", entry.state).into());
         }
-        if entry.model.as_ref() != Some(&snapshot.saved_identity()) {
+        if entry
+            .model
+            .as_ref()
+            .is_none_or(|saved| saved.profile_name != snapshot.model.profile_name)
+        {
             return Err("saved child model identity changed".to_owned().into());
         }
         let store = JsonlThreadStore::open(&entry.path)
@@ -2842,8 +2904,10 @@ impl SessionFactory {
             .expect("model timing configured")
             .with_thread_store(store)
             .map_err(|error| format!("session restoration failed: {error:?}"))?;
+        let (agent, turn_model) = self.bind_turn_model(agent, snapshot);
         Ok(PreparedSession {
             agent,
+            turn_model,
             thread_id,
             session_id,
             recovery_events,
@@ -2874,6 +2938,9 @@ pub(crate) struct ModelRuntime {
 }
 
 impl ModelRuntime {
+    pub(crate) fn adopt_turn_model(&mut self, snapshot: ModelSnapshot) {
+        self.selection = Selection::Frozen(snapshot);
+    }
     pub fn new(selected: Option<ResolvedModel>) -> Self {
         Self {
             selection: selected.map_or(Selection::None, Selection::Unprepared),

@@ -37,6 +37,10 @@ enum Page {
     Siwc(Box<super::siwc_configuration::Configuration>),
     Form(Box<Form>),
     Profiles(String),
+    DeleteCustom {
+        service: String,
+        version: crate::config_store::ConfigVersion,
+    },
 }
 pub(super) struct Configuration {
     view: View,
@@ -68,6 +72,7 @@ struct Form {
     focus: usize,
     original: Vec<String>,
     confirm_shared: bool,
+    clear_key: bool,
     discard: bool,
     revision: u64,
     regions: Vec<(usize, Rect)>,
@@ -140,6 +145,12 @@ impl Configuration {
                 self.status = messages::provider_bound().into();
             }
             Ok(Effect::ProviderSaved) => self.finished = true,
+            Ok(Effect::Saved) => {
+                self.page = Page::Providers;
+                self.selected = self.selected.min(self.providers().len().saturating_sub(1));
+                self.status = messages::provider_lifecycle_saved().into();
+                self.feedback_scroll = 0;
+            }
             Err(error) => {
                 self.status = match error {
                     ManagementError::SharedConfirmation { affected } => {
@@ -303,6 +314,51 @@ impl Configuration {
             next_revision(),
         )));
     }
+    fn lifecycle_action(&mut self, visibility: bool) -> Action {
+        let Some(row) = self.providers().get(self.selected).cloned() else {
+            return Action::Continue;
+        };
+        let Some(id) = row.id else {
+            return Action::Continue;
+        };
+        if row.backend == ServiceBackend::ChatgptSiwc {
+            return Action::Continue;
+        }
+        if visibility {
+            let Some(service) = self
+                .view
+                .document
+                .as_ref()
+                .and_then(|d| d.models.services.get(&id))
+            else {
+                return Action::Continue;
+            };
+            return Action::Command(Command::SetServiceVisibility {
+                service: id,
+                visible: !service.visible,
+            });
+        }
+        if row.backend == ServiceBackend::Custom {
+            let profiles = self.profiles(&id);
+            self.status = messages::provider_delete_confirm(
+                profiles
+                    .iter()
+                    .map(|(id, name)| format!("{name} ({id})"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                profiles.len() as u64,
+            )
+            .into();
+            self.feedback_scroll = 0;
+            self.page = Page::DeleteCustom {
+                service: id,
+                version: self.view.version.clone(),
+            };
+            Action::Continue
+        } else {
+            Action::Command(Command::DisconnectSdk { service: id })
+        }
+    }
     pub fn paste(&mut self, text: &str) {
         match &mut self.page {
             Page::Providers => {
@@ -359,8 +415,37 @@ impl Configuration {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('o') {
             return Action::Files;
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.code == KeyCode::Char('k')
+            && let Page::Form(form) = &mut self.page
+            && form.custom()
+        {
+            form.fields[2].clear();
+            form.clear_key = true;
+            form.changed();
+            form.input_notice = messages::provider_key_cleared().into();
+            self.clear_modified_failure();
+            return Action::Continue;
+        }
         self.hover = None;
         match &mut self.page {
+            Page::DeleteCustom { service, version } => {
+                if key.code == KeyCode::Esc {
+                    self.page = Page::Providers;
+                    self.selected = 0;
+                    self.status.clear();
+                } else if key.code == KeyCode::Enter {
+                    if *version != self.view.version {
+                        self.page = Page::Providers;
+                        self.selected = 0;
+                        self.status = messages::provider_delete_changed().into();
+                    } else {
+                        return Action::Command(Command::DeleteCustom {
+                            service: service.clone(),
+                        });
+                    }
+                }
+            }
             Page::Siwc(page) => {
                 if key.code == KeyCode::Esc {
                     self.page = Page::Providers;
@@ -374,6 +459,8 @@ impl Configuration {
                 }
             }
             Page::Providers => match key.code {
+                KeyCode::F(4) => return self.lifecycle_action(false),
+                KeyCode::F(8) => return self.lifecycle_action(true),
                 KeyCode::Esc if !self.query.text.is_empty() => {
                     self.query.clear();
                     self.selected = 0;
@@ -592,6 +679,9 @@ impl Configuration {
                 (self.providers().len() + 12).clamp(16, 26) as u16,
             ),
             Page::Profiles(_) => (locale.format(&messages::provider_profile_title()), 76, 20),
+            Page::DeleteCustom { .. } => {
+                (locale.format(&messages::provider_delete_title()), 80, 22)
+            }
             Page::Siwc(_) => (locale.format(&messages::provider_siwc_title()), 88, 28),
             Page::Form(form) if form.custom() => {
                 (locale.format(&messages::provider_custom_title()), 88, 28)
@@ -681,8 +771,39 @@ impl Configuration {
                         ListItem::new(Line::from(vec![
                             Span::raw(format!("  {}", row.label)),
                             Span::styled(
-                                if row.id.is_some() { "  ✓" } else { "" },
+                                {
+                                    let service = row.id.as_ref().and_then(|id| {
+                                        self.view.document.as_ref()?.models.services.get(id)
+                                    });
+                                    match service {
+                                        Some(service)
+                                            if service.backend != ServiceBackend::Custom
+                                                && matches!(service.auth, Authentication::None) =>
+                                        {
+                                            String::new()
+                                        }
+                                        Some(_) => "  ✓".to_owned(),
+                                        None => String::new(),
+                                    }
+                                },
                                 Style::default().fg(theme::SUCCESS),
+                            ),
+                            Span::styled(
+                                {
+                                    if row
+                                        .id
+                                        .as_ref()
+                                        .and_then(|id| {
+                                            self.view.document.as_ref()?.models.services.get(id)
+                                        })
+                                        .is_some_and(|service| !service.visible)
+                                    {
+                                        format!("  {}", locale.format(&messages::provider_hidden()))
+                                    } else {
+                                        String::new()
+                                    }
+                                },
+                                Style::default().fg(theme::MUTED),
                             ),
                         ]))
                         .style(if self.hover == Some(index) {
@@ -728,9 +849,23 @@ impl Configuration {
                 );
             }
             Page::Form(form) => form.draw_localized(frame, body, locale),
+            Page::DeleteCustom { service, .. } => {
+                let name = self
+                    .view
+                    .document
+                    .as_ref()
+                    .and_then(|d| d.models.services.get(service))
+                    .and_then(|s| s.display_name.as_deref())
+                    .unwrap_or(service);
+                frame.render_widget(
+                    Paragraph::new(name.to_owned()).style(Style::default().fg(theme::TEXT)),
+                    body,
+                );
+            }
         }
         let hints = match &self.page {
             Page::Providers => locale.format(&messages::provider_hint()),
+            Page::DeleteCustom { .. } => locale.format(&messages::provider_delete_hint()),
             Page::Siwc(_) => locale.format(&messages::provider_siwc_hint()),
             Page::Form(form) if form.custom() => locale.format(&messages::provider_custom_hint()),
             Page::Form(_) => locale.format(&messages::provider_submit_hint()),
@@ -814,6 +949,7 @@ impl Form {
             .and_then(|id| view.document.as_ref()?.models.services.get(id))
             .cloned()
             .unwrap_or(ServiceSettings {
+                visible: true,
                 display_name: Some(backend.label().to_owned()),
                 backend,
                 base_url: String::new(),
@@ -859,6 +995,7 @@ impl Form {
             },
             original: Vec::new(),
             confirm_shared: false,
+            clear_key: false,
             discard: false,
             revision,
             regions: Vec::new(),
@@ -877,6 +1014,7 @@ impl Form {
             .iter()
             .map(|f| f.text.clone())
             .collect::<Vec<_>>();
+        values.push(self.clear_key.to_string());
         values.push(self.protocol.to_string());
         values
     }
@@ -920,6 +1058,7 @@ impl Form {
         if self.protocol.to_string() != *self.original.last().unwrap() {
             latest.protocol = self.protocol;
         }
+        latest.clear_key = self.clear_key;
         latest.focus = self.focus;
         *self = latest;
         Ok(())
@@ -985,11 +1124,13 @@ impl Form {
             service.auth = Authentication::LocalCredential {
                 reference: "pending-new-key".to_owned(),
             };
+        } else if self.custom() && self.clear_key {
+            service.auth = Authentication::None;
         } else if !self.custom() && matches!(service.auth, Authentication::None) {
             return Err(messages::provider_key_required().into());
         }
-        // Empty input retains an existing local or environment reference. It never
-        // interprets a variable name as an API key or changes authentication source.
+        // Empty input retains a saved binding unless Custom explicitly requests
+        // its removal. A variable name is never interpreted as a new API key.
         let model = if self.custom() {
             let text = |i: usize| self.fields[i].text.trim().to_owned();
             if text(0).is_empty() {
@@ -1298,6 +1439,127 @@ mod tests {
         form.fields[1] = "https://example.invalid/v1/".to_owned().into();
         form.fields[3] = "model-a".to_owned().into();
         form
+    }
+    #[test]
+    fn sdk_disconnect_and_visibility_have_provider_list_actions() {
+        let mut config = Configuration::new(view());
+        let document = config.view.document.as_mut().unwrap();
+        let service = document.models.services.values_mut().next().unwrap();
+        service.backend = ServiceBackend::OpenaiSdk;
+        service.auth = Authentication::BearerEnv {
+            variable: "TEST_KEY".into(),
+        };
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.is_some() && row.backend == ServiceBackend::OpenaiSdk)
+            .unwrap();
+        let id = config.providers()[config.selected].id.clone().unwrap();
+        assert!(
+            matches!(config.key(key(KeyCode::F(4))), Action::Command(Command::DisconnectSdk { service }) if service == id)
+        );
+        assert!(
+            matches!(config.key(key(KeyCode::F(8))), Action::Command(Command::SetServiceVisibility { service, visible: false }) if service == id)
+        );
+    }
+
+    #[test]
+    fn custom_delete_previews_affected_models_before_dispatch() {
+        let mut config = Configuration::new(view());
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.is_some() && row.backend == ServiceBackend::Custom)
+            .unwrap();
+        assert!(matches!(config.key(key(KeyCode::F(4))), Action::Continue));
+        assert!(config.feedback().contains("删除"));
+        assert!(matches!(
+            config.key(key(KeyCode::Enter)),
+            Action::Command(Command::DeleteCustom { .. })
+        ));
+    }
+
+    #[test]
+    fn deletion_confirmation_cannot_follow_a_changed_configuration_version() {
+        let mut config = Configuration::new(view());
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.is_some() && row.backend == ServiceBackend::Custom)
+            .unwrap();
+        config.key(key(KeyCode::F(4)));
+        let mut latest = config.view.clone();
+        latest.version =
+            crate::config_store::ConfigSnapshot::unreadable("fixture reload").version();
+        config.refresh(latest);
+        assert!(matches!(config.key(key(KeyCode::Enter)), Action::Continue));
+        assert!(matches!(config.page, Page::Providers));
+        assert!(config.feedback().contains("配置已变化"));
+    }
+
+    #[test]
+    fn hidden_services_stay_in_configuration_and_offer_show_action() {
+        let mut config = Configuration::new(view());
+        let document = config.view.document.as_mut().unwrap();
+        let (id, service) = document.models.services.iter_mut().next().unwrap();
+        let id = id.clone();
+        service.visible = false;
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.as_deref() == Some(&id))
+            .unwrap();
+        assert!(text(&draw(&mut config, 100, 28)).contains("已隐藏"));
+        assert!(
+            matches!(config.key(key(KeyCode::F(8))), Action::Command(Command::SetServiceVisibility { service, visible: true }) if service == id)
+        );
+    }
+
+    #[test]
+    fn lifecycle_prompts_are_localized_and_delete_cancel_keeps_the_service() {
+        let mut config = Configuration::new(view());
+        config.selected = config
+            .providers()
+            .iter()
+            .position(|row| row.id.is_some() && row.backend == ServiceBackend::Custom)
+            .unwrap();
+        config.key(key(KeyCode::F(4)));
+        for (locale_id, expected) in [
+            ("en", "Conversation history is kept"),
+            ("zh-Hans", "对话历史保留"),
+            ("zh-Hant", "對話歷史保留"),
+        ] {
+            let locale = LocaleSnapshot::new(locale_id).unwrap();
+            assert!(config.feedback_localized(&locale).contains(expected));
+        }
+        assert!(matches!(config.key(key(KeyCode::Esc)), Action::Continue));
+        assert!(matches!(config.page, Page::Providers));
+        assert!(
+            config
+                .providers()
+                .iter()
+                .any(|row| row.id.is_some() && row.backend == ServiceBackend::Custom)
+        );
+    }
+
+    #[test]
+    fn custom_can_explicitly_clear_an_existing_authentication_binding() {
+        let mut config = Configuration::new(view());
+        let mut form = custom();
+        form.service_id = Some("custom-existing".into());
+        form.service.auth = Authentication::BearerEnv {
+            variable: "TEST_KEY".into(),
+        };
+        config.page = Page::Form(Box::new(form));
+        config.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        let Page::Form(form) = &config.page else {
+            panic!("draft retained")
+        };
+        assert!(matches!(
+            form.edit().unwrap().service.service.auth,
+            Authentication::None
+        ));
+        assert!(form.dirty());
     }
     #[test]
     fn new_custom_responses_defaults_to_service_default() {

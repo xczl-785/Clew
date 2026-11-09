@@ -547,7 +547,6 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             if !message.is_valid() {
                 return ready(failed("InvalidArguments"));
             }
-            let settings = self.settings.clone();
             let accounts_root = self.accounts_root.clone();
             return Box::pin(async move {
                 let mut children = tokio::select! {
@@ -569,6 +568,10 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                         if kind != CollaborationKind::Trigger {
                             return failed("SubagentUnloaded");
                         }
+                        let settings = match session.factory.lock().unwrap().current_settings() {
+                            Ok(settings) => settings,
+                            Err(_) => return failed("SubagentModelUnavailable"),
+                        };
                         match session.restore_child(&mut children, entry, &settings, accounts_root)
                         {
                             Ok(restored) => restored,
@@ -608,22 +611,39 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             return ready(failed("InvalidInheritedContext"));
         };
         let model = self.model.clone();
-        let settings = self.settings.clone();
+        let previous_settings = self.settings.clone();
         let accounts_root = self.accounts_root.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return failed("CreationCancelled");
             }
-            let model = match args.model_profile.as_deref() {
-                None => model,
-                Some(profile) => match settings
-                    .resolve_model_text(Some(profile))
-                    .map(|model| model.with_accounts_root(accounts_root))
-                    .and_then(ModelSnapshot::prepare)
-                {
-                    Ok(model) => model,
-                    Err(_) => return failed("InvalidSubagentModel"),
-                },
+            let settings = match session.factory.lock().unwrap().current_settings() {
+                Ok(settings) => settings,
+                Err(_) => return failed("InvalidSubagentModel"),
+            };
+            let profile = args
+                .model_profile
+                .as_deref()
+                .unwrap_or(&model.model.profile_name);
+            let resolved = settings
+                .resolve_model_text(Some(profile))
+                .and_then(|current| {
+                    if args.model_profile.is_none()
+                        && previous_settings
+                            .resolve_model_text(Some(profile))
+                            .is_ok_and(|previous| previous.reasoning == current.reasoning)
+                    {
+                        settings.resolve_model_with_reasoning_text(profile, &model.model.reasoning)
+                    } else {
+                        Ok(current)
+                    }
+                });
+            let model = match resolved
+                .map(|model| model.with_accounts_root(accounts_root))
+                .and_then(ModelSnapshot::prepare)
+            {
+                Ok(model) => model,
+                Err(_) => return failed("InvalidSubagentModel"),
             };
             let mut children = tokio::select! {biased; _=cancellation.cancelled()=>return failed("CreationCancelled"), children=session.children.lock()=>children};
             if session.closed.load(Ordering::SeqCst) {

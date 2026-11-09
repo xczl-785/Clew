@@ -166,6 +166,16 @@ pub(crate) enum Command {
     },
     DiscoverService(String),
     UseAutomaticBudget(String),
+    DisconnectSdk {
+        service: String,
+    },
+    DeleteCustom {
+        service: String,
+    },
+    SetServiceVisibility {
+        service: String,
+        visible: bool,
+    },
     Reload,
     Restore,
     OpenConfig,
@@ -264,6 +274,7 @@ pub(crate) struct ModelManagement {
     session_error: Option<Text>,
     debug_compact: bool,
     startup_tool_settings: (usize, usize),
+    pending_memory_cleanup: BTreeMap<String, Vec<String>>,
 }
 
 impl ModelManagement {
@@ -319,6 +330,7 @@ impl ModelManagement {
             session_error: None,
             debug_compact: false,
             startup_tool_settings,
+            pending_memory_cleanup: BTreeMap::new(),
         }
     }
 
@@ -421,6 +433,9 @@ impl ModelManagement {
     }
 
     pub fn can_submit(&self) -> Result<(), Text> {
+        if let Some(error) = &self.file_error {
+            return Err(error.clone());
+        }
         let id = self
             .current_id
             .as_deref()
@@ -431,6 +446,12 @@ impl ModelManagement {
             .is_some_and(|document| document.models.profiles.contains_key(id))
         {
             return Err(messages::management_current_removed().into());
+        }
+        let document = self.accepted.as_ref().unwrap();
+        let profile = &document.models.profiles[id];
+        let service = &document.models.services[&profile.service];
+        if service.backend.provider().is_some() && matches!(service.auth, Authentication::None) {
+            return Err(messages::config_sdk_key(&profile.service).into());
         }
         Ok(())
     }
@@ -660,6 +681,9 @@ impl ModelManagement {
                     None => Some(messages::management_account_checking().into()),
                 }
             }
+            Authentication::None if service.backend.provider().is_some() => {
+                Some(messages::config_sdk_key(service.backend.label()).into())
+            }
             Authentication::None => None,
             Authentication::BearerEnv { variable } => std::env::var(variable)
                 .ok()
@@ -731,7 +755,7 @@ impl ModelManagement {
                     ),
                     capacity: crate::model_budget::capacity(service, &profile.model, actual),
                     id: id.clone(),
-                    visible: profile.visible,
+                    visible: profile.visible && service.visible,
                     label: profile.display_name.clone().unwrap_or_else(|| id.clone()),
                     service_label: service
                         .display_name
@@ -767,11 +791,7 @@ impl ModelManagement {
                     current: self.current_id.as_ref() == Some(id),
                     unavailable,
                     metadata,
-                    pending_update: self.current_id.as_ref() == Some(id)
-                        && self.current_model.as_ref().is_some_and(|active| {
-                            self.resolve_working(id)
-                                .is_ok_and(|saved| !active.same_runtime_settings(&saved))
-                        }),
+                    pending_update: false,
                 });
             }
         }
@@ -890,6 +910,9 @@ impl ModelManagement {
             Command::ProbeProvider { .. } => "probe_provider",
             Command::DiscoverService(_) => "discover_service",
             Command::UseAutomaticBudget(_) => "use_automatic_budget",
+            Command::DisconnectSdk { .. } => "disconnect_sdk",
+            Command::DeleteCustom { .. } => "delete_custom",
+            Command::SetServiceVisibility { .. } => "set_service_visibility",
             Command::CancelActivity => "cancel_activity",
             Command::Reload => "reload",
             Command::Restore => "restore",
@@ -921,6 +944,27 @@ impl ModelManagement {
         credentials: &impl CredentialStore,
     ) -> Result<Effect, ManagementError> {
         match command {
+            Command::DisconnectSdk { service } => self.disconnect_sdk(&service),
+            Command::DeleteCustom { service } => self.delete_custom(&service),
+            Command::SetServiceVisibility { service, visible } => {
+                let mut document = self.lifecycle_document()?;
+                let target = document.models.services.get_mut(&service).ok_or_else(|| {
+                    ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        messages::management_service_removed(),
+                    )
+                })?;
+                if target.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
+                    return Err(ManagementError::failure(
+                        ManagementErrorKind::InvalidConfiguration,
+                        messages::management_siwc_form(),
+                    ));
+                }
+                target.visible = visible;
+                let saved = self.store.save(&self.snapshot, &document)?;
+                self.accept(saved);
+                Ok(Effect::Saved)
+            }
             Command::Siwc(command) => self.execute_siwc(command, credentials),
             Command::SaveProvider(edit) => {
                 if edit.service.service.backend == crate::app_config::ServiceBackend::ChatgptSiwc {
@@ -1189,6 +1233,7 @@ impl ModelManagement {
             }
             Command::Reload => {
                 self.reload_file()?;
+                self.retry_memory_cleanup();
                 Ok(Effect::Reloaded)
             }
             Command::Restore => {
@@ -1222,6 +1267,139 @@ impl ModelManagement {
                 Ok(Effect::Opened)
             }
         }
+    }
+
+    fn lifecycle_document(&self) -> Result<ConfigFile, ManagementError> {
+        if let Some(error) = &self.file_error {
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                error.clone(),
+            ));
+        }
+        self.document().map_err(|error| {
+            ManagementError::failure(ManagementErrorKind::InvalidConfiguration, error)
+        })
+    }
+
+    fn cancel_service_jobs(&mut self, service: &str) {
+        self.cancel_draft_probe();
+        if self
+            .catalog_job
+            .as_ref()
+            .is_some_and(|job| job.service == service)
+        {
+            self.catalog_job.take().unwrap().cancellation.cancel();
+        }
+        self.background_catalogs.retain(|job| {
+            if job.service == service {
+                job.cancellation.cancel();
+                false
+            } else {
+                true
+            }
+        });
+        self.catalog_errors.remove(service);
+    }
+
+    fn disconnect_sdk(&mut self, service: &str) -> Result<Effect, ManagementError> {
+        let mut document = self.lifecycle_document()?;
+        let target = document
+            .models
+            .services
+            .get_mut(service)
+            .filter(|target| target.backend.provider().is_some())
+            .ok_or_else(|| {
+                ManagementError::failure(
+                    ManagementErrorKind::InvalidConfiguration,
+                    messages::management_service_removed(),
+                )
+            })?;
+        target.auth = Authentication::None;
+        let saved = self.store.save(&self.snapshot, &document)?;
+        self.accept(saved);
+        self.cancel_service_jobs(service);
+        Ok(Effect::Saved)
+    }
+
+    fn delete_custom(&mut self, service: &str) -> Result<Effect, ManagementError> {
+        let mut document = self.lifecycle_document()?;
+        if !document
+            .models
+            .services
+            .get(service)
+            .is_some_and(|target| target.backend.is_custom())
+        {
+            return Err(ManagementError::failure(
+                ManagementErrorKind::InvalidConfiguration,
+                messages::management_service_removed(),
+            ));
+        }
+        let profiles = document
+            .models
+            .profiles
+            .iter()
+            .filter(|(_, profile)| profile.service == service)
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        document.models.services.remove(service);
+        document
+            .models
+            .profiles
+            .retain(|id, _| !profiles.contains(id));
+        if document
+            .models
+            .default_profile
+            .as_ref()
+            .is_some_and(|id| profiles.contains(id))
+        {
+            document.models.default_profile = None;
+        }
+        let saved = self.store.save(&self.snapshot, &document)?;
+        self.accept(saved);
+        self.cancel_service_jobs(service);
+        self.pending_memory_cleanup
+            .insert(service.to_owned(), profiles);
+        self.retry_memory_cleanup();
+        Ok(Effect::Saved)
+    }
+
+    fn retry_memory_cleanup(&mut self) {
+        if self.pending_memory_cleanup.is_empty() {
+            return;
+        }
+        let result = (|| -> Result<(), Text> {
+            let bytes = self.store.load_model_memory()?;
+            if let Some(bytes) = &bytes
+                && let Ok(memory) = crate::model_memory::ModelMemory::decode(bytes)
+            {
+                self.memory = memory;
+            }
+            for (service, profiles) in &self.pending_memory_cleanup {
+                self.memory.catalogs.remove(service);
+                self.memory
+                    .preferences
+                    .retain(|id, _| !profiles.contains(id));
+                if self
+                    .memory
+                    .last_selection
+                    .as_ref()
+                    .is_some_and(|last| profiles.contains(&last.profile))
+                {
+                    self.memory.last_selection = None;
+                }
+            }
+            let updated = self.memory.encode().map_err(Text::from)?;
+            self.store
+                .save_model_memory(&self.snapshot, bytes.as_deref(), &updated)?;
+            self.memory_bytes = Some(updated);
+            Ok(())
+        })();
+        if result.is_ok() {
+            self.pending_memory_cleanup.clear();
+        }
+        self.memory_notice = result
+            .err()
+            .map(|_| messages::management_memory_unsaved().into());
     }
 
     fn save_service(
@@ -1855,6 +2033,7 @@ impl ModelManagement {
             id.clone(),
             ServiceSettings {
                 display_name: Some(label),
+                visible: true,
                 backend: crate::app_config::ServiceBackend::ChatgptSiwc,
                 base_url: String::new(),
                 auth,
@@ -2238,18 +2417,248 @@ impl Drop for ModelManagement {
 
 fn fresh_id<'a>(prefix: &str, ids: impl Iterator<Item = &'a String>) -> String {
     let ids = ids.collect::<Vec<_>>();
-    let mut index = 1;
     loop {
-        let id = format!("{prefix}-{index}");
+        let id = crate::new_runtime_id(prefix);
         if !ids.contains(&&id) {
             return id;
         }
-        index += 1;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lifecycle_disconnect_keeps_sdk_profiles_and_shared_credential() {
+        let mut document: ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        service.auth = Authentication::LocalCredential {
+            reference: "shared-key".into(),
+        };
+        let fixture = Fixture::new(Some(&serde_json::to_string(&document).unwrap()));
+        let mut manager = fixture.management();
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("shared-key".into(), "fixture-only-secret".into());
+        let active = manager.resolve("deepseek").unwrap();
+        manager.publish_current(Some(&active), true, None);
+        manager
+            .execute_with_credentials(
+                Command::DisconnectSdk {
+                    service: "deepseek".into(),
+                },
+                &credentials,
+            )
+            .unwrap();
+        let saved = manager.document().unwrap();
+        assert!(matches!(
+            saved.models.services["deepseek"].auth,
+            Authentication::None
+        ));
+        assert!(saved.models.profiles.contains_key("deepseek"));
+        assert_eq!(saved.models.default_profile.as_deref(), Some("deepseek"));
+        assert!(credentials.0.borrow().contains_key("shared-key"));
+        assert!(manager.can_submit().is_err());
+        assert!(
+            manager
+                .view_with_credentials(&credentials)
+                .rows
+                .iter()
+                .find(|row| row.id == "deepseek")
+                .unwrap()
+                .unavailable
+                .is_some()
+        );
+        assert!(
+            manager
+                .current_model
+                .as_ref()
+                .unwrap()
+                .same_runtime_settings(&active)
+        );
+    }
+
+    #[test]
+    fn lifecycle_delete_custom_removes_hidden_profiles_default_and_only_related_memory() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        document.models.default_profile = Some("strata".into());
+        document
+            .models
+            .profiles
+            .get_mut("strata-responses")
+            .unwrap()
+            .visible = false;
+        manager.save_document(&document).unwrap();
+        for id in ["strata", "strata-responses", "deepseek"] {
+            manager.memory.preferences.insert(
+                id.into(),
+                crate::model_memory::Preference {
+                    scope: id.into(),
+                    policy: codebase_agent::ReasoningPolicy::Off,
+                },
+            );
+        }
+        manager.memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: "strata".into(),
+            scope: "old".into(),
+        });
+        manager.persist_memory();
+        let salt_before = manager.memory.encode().unwrap();
+        manager
+            .execute(Command::DeleteCustom {
+                service: "strata".into(),
+            })
+            .unwrap();
+        let saved = manager.document().unwrap();
+        assert!(!saved.models.services.contains_key("strata"));
+        assert!(
+            saved
+                .models
+                .profiles
+                .keys()
+                .all(|id| !id.starts_with("strata"))
+        );
+        assert!(saved.models.default_profile.is_none());
+        assert!(saved.models.services.contains_key("deepseek"));
+        assert_eq!(
+            manager
+                .memory
+                .preferences
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["deepseek"]
+        );
+        assert!(manager.memory.last_selection.is_none());
+        let before: serde_json::Value = serde_json::from_slice(&salt_before).unwrap();
+        let after: serde_json::Value =
+            serde_json::from_slice(&manager.memory.encode().unwrap()).unwrap();
+        assert_eq!(before["salt"], after["salt"]);
+        let backup: ConfigFile =
+            serde_json::from_slice(&fs::read(fixture.path.with_extension("json.bak")).unwrap())
+                .unwrap();
+        assert!(backup.models.services.contains_key("strata"));
+        assert!(
+            !fixture
+                .management()
+                .memory
+                .preferences
+                .contains_key("strata")
+        );
+    }
+
+    #[test]
+    fn lifecycle_service_visibility_keeps_current_and_default_usable() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.set_current(Some("strata".into()));
+        for visible in [false, true] {
+            let version = manager.view().version;
+            manager
+                .execute_at(
+                    Command::SetServiceVisibility {
+                        service: "strata".into(),
+                        visible,
+                    },
+                    &version,
+                )
+                .unwrap();
+            let view = manager.view();
+            assert!(
+                view.rows
+                    .iter()
+                    .filter(|row| row.service_id == "strata")
+                    .all(|row| row.visible == visible)
+            );
+            assert!(
+                view.document
+                    .unwrap()
+                    .models
+                    .services
+                    .contains_key("strata")
+            );
+            assert!(manager.can_submit().is_ok());
+            assert!(manager.resolve("strata").is_ok());
+        }
+    }
+
+    #[test]
+    fn lifecycle_changes_reject_external_conflict_and_invalid_latest_configuration() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.set_current(Some("strata".into()));
+        let version = manager.view().version;
+        let external = include_str!("../config.example.json").replace("262144", "262145");
+        fs::write(&fixture.path, &external).unwrap();
+        let error = manager
+            .execute_at(
+                Command::DeleteCustom {
+                    service: "strata".into(),
+                },
+                &version,
+            )
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ManagementErrorKind::VersionConflict);
+        assert_eq!(fs::read_to_string(&fixture.path).unwrap(), external);
+        fs::write(&fixture.path, "invalid-json").unwrap();
+        manager.poll();
+        assert!(manager.can_submit().is_err());
+        assert!(
+            manager
+                .execute(Command::DeleteCustom {
+                    service: "strata".into()
+                })
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(&fixture.path).unwrap(), "invalid-json");
+    }
+
+    #[test]
+    fn lifecycle_delete_memory_failure_can_reload_and_preserve_new_unrelated_preferences() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let sidecar = fixture.path.with_file_name("config.json.model-memory.json");
+        fs::create_dir(&sidecar).unwrap();
+        manager
+            .execute(Command::DeleteCustom {
+                service: "strata".into(),
+            })
+            .unwrap();
+        assert!(
+            !manager
+                .document()
+                .unwrap()
+                .models
+                .services
+                .contains_key("strata")
+        );
+        assert!(manager.view().memory_notice.is_some());
+        assert!(manager.pending_memory_cleanup.contains_key("strata"));
+        fs::remove_dir(&sidecar).unwrap();
+        let mut latest = crate::model_memory::ModelMemory::empty().unwrap();
+        for id in ["strata", "deepseek"] {
+            latest.preferences.insert(
+                id.into(),
+                crate::model_memory::Preference {
+                    scope: id.into(),
+                    policy: codebase_agent::ReasoningPolicy::Off,
+                },
+            );
+        }
+        fs::write(&sidecar, latest.encode().unwrap()).unwrap();
+        manager.execute(Command::Reload).unwrap();
+        assert!(manager.pending_memory_cleanup.is_empty());
+        assert!(manager.view().memory_notice.is_none());
+        assert!(!manager.memory.preferences.contains_key("strata"));
+        assert!(manager.memory.preferences.contains_key("deepseek"));
+    }
+
     #[test]
     fn skill_policy_is_persisted_by_identity_without_changing_other_settings() {
         let fixture = Fixture::new(Some(

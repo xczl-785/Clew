@@ -30,9 +30,9 @@ DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录pro
 
 通过`/models`、`/model`本地选择profile；切换及更新语义遵循模型服务契约。日常选择按用户接入名称分组并搜索，模型/思考后Enter直接回原对话，Esc保持旧选择；偏好只在root选择成功后记忆并跨重启恢复，不改启动默认或文件原reasoning。
 
-自动检测与重载只接受配置，不自动换活跃实例；同ID运行参数更新通过选择器Enter明确应用。
+后台刷新仅更新管理展示；主/子Agent执行新Turn前读当前配置与真实认证值，同ID新设置自动采用，当前Turn保持快照。缺认证、删除或坏配置阻止新轮，不沿用旧快照。
 
-运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。
+显式模型选择由运行owner重建同Thread的新Session，失败按原冻结快照回退；双重失败保留Thread身份。按轮自动刷新失败不走旧模型回退。
 
 整个Turn共享一次解析的配置与认证；原工具执行域、草稿及历史阅读继续保留。
 
@@ -209,3 +209,9 @@ SDK新profile采用可靠模型窗口及精确官方非思考默认输出，按�
 - 用户已报告MiMo自定义测试通过，并确认共存及首项调整验收通过；此前MiMo Token Plan SDK工具与同Thread回切真实通过，严格391问答样本未通过。MiMo API SDK和DeepSeek SDK不宣称真实生成验收；本轮思考云端样本以人工测试记录为准，满窗口质量未完成。
 
 运行步骤见[人工测试流程](../guides/model-service-testing.md)，结束的真实样本见[验收归档](../archive/2026-10-10-model-access-closure.md#真实服务样本原文)，进度只看STATUS。
+
+### MS-021: 接入生命周期与按轮采用
+
+`/configure`已配置接入F4断开SDK或确认删除Custom，F8隐藏/显示。SDK断开清认证绑定并保留模型资料；Custom Ctrl+K可清空认证，删除关联全部profiles与命中默认；隐藏只影响日常列表。当前轮不取消，各主/子方新轮前自动读取；不需要手动应用或重启。SIWC登录状态保持原语义。
+
+[证据：生命周期与按轮读取](evidence/model-services.md#生命周期与按轮读取)。

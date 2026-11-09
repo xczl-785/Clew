@@ -14,7 +14,7 @@
 
 `model_management`拥有配置命令、文件接受状态、表单版本检查和服务影响校验；`SaveProvider`通过内部保存事务提交配置与凭据，SDK目录的后台取得与缺失profile补齐由该owner完成，不依赖弹窗存活。当前选择字段仅是组合入口发布的投影。`tui/model_selector`拥有日常搜索、分组、模型/思考选择及版本化候选；`tui/provider_configuration`拥有SDK/Custom分类入口、精简表单、数字默认提示、草稿测试按钮与保存关闭，并定义自己的页面动作。`tui/model_management`仅协调互斥的选择与配置视图，不持有旧管理列表、参数表单或跨入口返回状态；配置文件修复子页拥有打开、重载、恢复、新建的导航、确认与滚动，返回时保留原Provider草稿。旧服务向导和高级参数界面退役，设置文件的高级语义保留。页面调用应用命令，不直接写文件或调用凭据设施。选择与配置各自关闭回对话，普通保存不释放Session；缺配置或坏配置可用独立于Agent的修复界面。模型应用由组合入口处理，历史与共享执行域仍由既有所有者拥有。
 
-`model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。快照携带`ProductionModelConfig`及一次解析的认证，克隆给主推理与压缩实例，整个Turn保持同一快照；恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
+`model_runtime`拥有当前选择、冻结`ModelSnapshot`、同Thread候选装配及失败回退；`SessionFactory`复用Thread恢复并注入原工具执行域。快照携带`ProductionModelConfig`及一次解析的认证，克隆给主推理与压缩实例，整个Turn保持同一快照；每次新Turn前应用层turn_model按选定文件与原profile重新解析认证。核心Agent的PreparedTurn准备入口同批更新模型、压缩器、容量/时限及用量身份，不替换工具/历史/权限；准备失败不采样旧模型。恢复失败保留研究身份。管理层持有当前选择投影，不另持活跃Agent。
 
 历史准入由model产生`ModelErrorReason`，装配层以`SessionPreparationError`保留安全原因码，不把原始模型诊断交给界面。`ModelSelectionError`表达候选拒绝、恢复成功或双重失败，经过组合入口与TUI选择反馈保持类型，显示时才转换为文案；错误类型不另建模型切换状态机。
 
@@ -32,7 +32,7 @@
 
 `model_catalog`拥有无需完整profile的目录请求与严格rich/id-only解析；`model_capabilities`拥有模型effort元数据规则；管理层按接入类型、端点、模型、协议与认证快照缓存并拒绝过期结果，界面显示来源，不把SDK枚举当作厂商能力。目录缓存与工作思考偏好由管理owner持有；`model_memory`只拥有可重建序列化资料及带随机盐的SHA256作用域指纹，不持有明文认证。`config_store`读取/提交独立sidecar，复用配置锁、来源及缓存版本与路径保护，不将cache当设置文档或Thread事实。只有root选择成功分支用实际冻结快照提交偏好，普通current投影发布不写；托管启动按显式profile、显式默认、最后有效工作profile的顺序，并恢复该模型有效偏好；last与偏好同批提交，普通current发布不写。文件原reasoning更新使旧偏好失效，数据损坏/存储失败提示并降级，不改启动默认。目录不持有Agent或研究Thread。
 
-`model_metadata`拥有字段级三态证据及当前文本Agent适用性投影：实际资料留在目录，精确官方SDK端点/ID的资料只补缺，来源带URL和核对日期，不制造发现成员或账号权限。管理层用投影决定是否补缺工作profile以及拒绝新候选；当前运行实例仍归运行owner，不因资料变化强停。`model_budget`拥有服务容量资料投影、新profile初始预算及auto/manual预算同步计算；管理层协调同作用域资料、配置事务和F6明确采用。上限不直接写成输出请求预算，旧配置缺省manual，已采用auto的窗口/阈值按可靠资料同步；活动实例直到Enter明确应用才重建冻结预算。选择器只呈现预算/上限和各自来源，保留原三字段详情及错误优先级。
+`model_metadata`拥有字段级三态证据及当前文本Agent适用性投影：实际资料留在目录，精确官方SDK端点/ID的资料只补缺，来源带URL和核对日期，不制造发现成员或账号权限。管理层用投影决定是否补缺工作profile以及拒绝新候选；当前运行实例仍归运行owner，不因资料变化强停。`model_budget`拥有服务容量资料投影、新profile初始预算及auto/manual预算同步计算；管理层协调同作用域资料、配置事务和F6明确采用。上限不直接写成输出请求预算，旧配置缺省manual，已采用auto的窗口/阈值按可靠资料同步；下一Turn自动采用新预算，活动Turn不变；Enter仍可明确选择模型。选择器只呈现预算/上限和各自来源，保留原三字段详情及错误优先级。
 
 目录资料更新时间由管理owner在成功接受同作用域快照时生成，`model_memory::Catalog`以可缺失字段持久化，界面仅呈现相对时间；旧cache不补造时刻。目录完成任务在同一owned队列中接受，只有成功补profile事务可返回自己的前后版本，传播到同原版本的未完成任务；外部重载与凭据/端点变化不能产生这种推进。选择器决定SDK刷新目标，获取任务不依赖弹窗存活，同服务被新配置取代时取消旧任务。
 
@@ -43,3 +43,11 @@
 `src/model_facts.rs` 集中目录记录、字段问题、三态资料与思考档位等共同数据定义，不依赖其他应用模块。目录解析、能力判定和预算计算消费这些定义；资料投影可调用预算计算，预算不依赖目录解析或资料投影。原 `model_catalog`、`model_metadata`、`model_capabilities` 类型路径通过 re-export 兼容，serde 字段及默认行为不变。
 
 `model_management::apply_debug_model` 拥有 debug profile 的模型选择与输出上限策略，CLI 组合入口导入调用；应用服务不再反向引用 main 的策略函数。此归属不改变配置生命周期、接入身份或凭据管理。
+
+## Lifecycle management and Turn preparation
+
+Provider命令拥有SDK清认证、Custom关联删除与服务级visible；不建立停用/启用或使用者查询。管理层负责版本化确认、事务与sidecar精确清理，UI只发命令。system credential物理删除不归单个service移除。
+
+`turn_model::TurnModelSource`拥有原profile绑定、文件原reasoning与工作策略、每轮文件/认证读取及低敏感错误；`TurnModelState`向主界面与标题发布本轮实际快照。`SessionFactory::bind_turn_model`在主/子方装配后安装准备闭包；`Agent::run_turn_input`是主方、初始子方、collaboration新轮的唯一执行边界，入队/内部Step不刷新。无变化可复用模型，但每轮仍解析认证值；有变化清token anchor并更新当轮参数。共享执行域、Thread与历史由原owner持有。无效最新文件不得借last-good运行新轮。
+
+审批Session的turn_reviewer只更新自身模型并清自身批准缓存，不推进共享broker策略版本或取消其他Session pending；首轮也安装自己的reviewer。共享broker被复用后重新绑定准备闭包到实际审批Session，避免更新已经替换的旧session。

@@ -1,0 +1,200 @@
+//! Resolve an existing profile at the boundary of a new Turn, never during its Steps.
+use crate::app_config::AppConfig;
+use crate::credentials::{CredentialStore, SystemCredentials};
+use crate::model_runtime::ModelSnapshot;
+use codebase_agent::i18n::{Text, messages};
+use codebase_agent::{ModelCompactor, ModelError, ModelErrorKind, PreparedTurn, ProductionModel};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+pub(crate) struct TurnModelState {
+    pub snapshot: Arc<Mutex<ModelSnapshot>>,
+    pub error: Arc<Mutex<Option<Text>>>,
+}
+
+impl TurnModelState {
+    pub fn new(snapshot: ModelSnapshot) -> Self {
+        Self {
+            snapshot: Arc::new(Mutex::new(snapshot)),
+            error: Arc::default(),
+        }
+    }
+}
+
+pub(crate) struct TurnModelSource {
+    path: PathBuf,
+    profile: String,
+    file_reasoning: Option<codebase_agent::ReasoningPolicy>,
+    working_reasoning: codebase_agent::ReasoningPolicy,
+    debug_compact: bool,
+    pub state: TurnModelState,
+}
+
+pub(crate) fn read_settings(path: &Path) -> Result<AppConfig, Text> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| Text::from(messages::management_unreadable_draft()))?;
+    AppConfig::parse_text(&text)
+}
+
+impl TurnModelSource {
+    pub fn new(path: PathBuf, initial: &ModelSnapshot, debug_compact: bool) -> Self {
+        let file_reasoning = Some(initial.model.configured_reasoning.clone());
+        Self {
+            path,
+            profile: initial.model.profile_name.clone(),
+            file_reasoning,
+            working_reasoning: initial.model.reasoning.clone(),
+            debug_compact,
+            state: TurnModelState::new(initial.clone()),
+        }
+    }
+
+    fn resolve(&mut self, credentials: &impl CredentialStore) -> Result<ModelSnapshot, Text> {
+        let settings = read_settings(&self.path)?;
+        let saved = settings.resolve_model_text(Some(&self.profile))?;
+        let file_reasoning = saved.reasoning.clone();
+        let reasoning = if self.file_reasoning.as_ref() == Some(&file_reasoning) {
+            self.working_reasoning.clone()
+        } else {
+            file_reasoning.clone()
+        };
+        let model = settings
+            .resolve_model_with_reasoning_text(&self.profile, &reasoning)?
+            .with_accounts_root(crate::siwc_management::accounts_root(&self.path));
+        let model = crate::apply_debug_model(model, self.debug_compact);
+        let snapshot = ModelSnapshot::prepare_with_credentials(model, credentials)?;
+        self.file_reasoning = Some(file_reasoning);
+        self.working_reasoning = reasoning;
+        Ok(snapshot)
+    }
+
+    pub fn prepare(
+        &mut self,
+        startup_settings: &AppConfig,
+    ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
+    {
+        self.prepare_with_credentials(startup_settings, &SystemCredentials)
+    }
+
+    fn prepare_with_credentials(
+        &mut self,
+        startup_settings: &AppConfig,
+        credentials: &impl CredentialStore,
+    ) -> Result<Option<PreparedTurn<ProductionModel, ModelCompactor<ProductionModel>>>, ModelError>
+    {
+        let snapshot = self.resolve(credentials).map_err(|error| {
+            *self.state.error.lock().unwrap() = Some(error);
+            ModelError::new(
+                ModelErrorKind::RequestRejected,
+                "model configuration unavailable",
+            )
+        })?;
+        *self.state.error.lock().unwrap() = None;
+        let mut current = self.state.snapshot.lock().unwrap();
+        let changed = !snapshot.model.same_runtime_settings(&current.model)
+            || snapshot.config != current.config;
+        let result = changed.then(|| PreparedTurn {
+            model: ProductionModel::new(snapshot.config.clone()),
+            compactor: ModelCompactor::new(ProductionModel::new(snapshot.config.clone())),
+            limits: crate::execution_limits_for_model(
+                startup_settings,
+                self.debug_compact,
+                &snapshot.model,
+            )
+            .with_auto_compact_threshold(crate::AUTO_COMPACT_THRESHOLD_BYTES)
+            .expect("fixed compaction byte threshold"),
+            model_request_timing: Some(snapshot.model.timing()),
+            usage_model_identity: Some(codebase_agent::usage::UsageModelIdentity {
+                service: snapshot.model.service_id.clone(),
+                model: snapshot.model.model.clone(),
+            }),
+        });
+        *current = snapshot;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct Keys(Mutex<String>);
+    impl CredentialStore for Keys {
+        fn read(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(Some(self.0.lock().unwrap().clone()))
+        }
+        fn create(&self, _: &str) -> Result<String, String> {
+            unreachable!()
+        }
+        fn delete(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+    #[test]
+    fn new_turn_reads_changed_key_even_with_identical_file_and_never_falls_back_on_invalid_config()
+    {
+        let directory = std::env::temp_dir().join(crate::new_runtime_id("turn-model"));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("config.json");
+        let mut document: serde_json::Value =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        document["models"]["services"]["strata"]["auth"] =
+            json!({"type":"local_credential","reference":"test-key"});
+        std::fs::write(&path, document.to_string()).unwrap();
+        let settings = read_settings(&path).unwrap();
+        let keys = Keys(Mutex::new("first-key".into()));
+        let initial = ModelSnapshot::prepare_with_credentials(
+            settings
+                .resolve_model(Some("strata"))
+                .unwrap()
+                .with_accounts_root(crate::siwc_management::accounts_root(&path)),
+            &keys,
+        )
+        .unwrap();
+        let mut source = TurnModelSource::new(path.clone(), &initial, false);
+        assert!(
+            source
+                .prepare_with_credentials(&settings, &keys)
+                .unwrap()
+                .is_none()
+        );
+        *keys.0.lock().unwrap() = "second-key".into();
+        assert!(
+            source
+                .prepare_with_credentials(&settings, &keys)
+                .unwrap()
+                .is_some()
+        );
+        assert_ne!(initial.config, source.state.snapshot.lock().unwrap().config);
+        std::fs::write(&path, "invalid").unwrap();
+        assert!(source.prepare_with_credentials(&settings, &keys).is_err());
+        assert!(source.state.error.lock().unwrap().is_some());
+        document["models"]["services"]["strata"]["visible"] = json!(false);
+        document["models"]["profiles"]["strata"]["model"] = json!("updated-model");
+        std::fs::write(&path, document.to_string()).unwrap();
+        assert!(
+            source
+                .prepare_with_credentials(&settings, &keys)
+                .unwrap()
+                .is_some()
+        );
+        assert!(source.state.error.lock().unwrap().is_none());
+        assert_eq!(
+            source.state.snapshot.lock().unwrap().model.model,
+            "updated-model"
+        );
+        assert_eq!(
+            source.state.snapshot.lock().unwrap().model.profile_name,
+            "strata"
+        );
+        document["models"]["profiles"]
+            .as_object_mut()
+            .unwrap()
+            .remove("strata");
+        std::fs::write(&path, document.to_string()).unwrap();
+        assert!(source.prepare_with_credentials(&settings, &keys).is_err());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

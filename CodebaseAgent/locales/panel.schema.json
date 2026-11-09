@@ -828,5 +828,43 @@
     "args": {},
     "context": "Model selector budget details and actions",
     "max_columns": null
+  },
+  "provider-lifecycle-saved": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-delete-confirm": {
+    "args": {
+      "count": "number",
+      "affected": "text"
+    },
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-delete-changed": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-delete-title": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-delete-hint": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-key-cleared": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
+  },
+  "provider-hidden": {
+    "args": {},
+    "context": "Provider lifecycle configuration, preserve running Turns and apply configuration on the next Turn",
+    "max_columns": null
   }
 }

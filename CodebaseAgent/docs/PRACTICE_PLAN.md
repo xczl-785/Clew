@@ -2,6 +2,10 @@
 
 本文件保存实践组织方式、专题推进顺序和研究候选，不决定当前是否开工。当前状态与进入条件只看 [STATUS](STATUS.md)，分工与确认流程以 [工作区 WORKFLOW](../../WORKFLOW.md) 为准。
 
+## 已收口的模型接入生命周期
+
+本轮已由用户确认通过，现行操作见[接入指南](guides/model-service-testing.md#接入管理与配置生效时机)，行为归[模型服务契约](contracts/MODEL_SERVICE_CONTRACT.md#接入生命周期与按轮刷新)，当前能力见[MS-021](capabilities/model-services.md#ms-021-接入生命周期与按轮采用)。[原方案](archive/model-access-lifecycle-plan.md)只保留依据与L0–L3历史顺序，[交付记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)保存测试、安装与验收范围；不再按原切片开工。
+
 ## 官方接入与Responses扩展
 
 用户选择官方接入扩展、明确OpenCode Go必须支持，并已确认SDK自动确定协议、Custom保留Chat/Responses选择。源于[协议求证](research/2026-11-09-model-protocol-evidence.md)及[厂商候选](research/2026-11-09-provider-expansion-proposal.md)；完整选型与影响面见[接入评估](research/2026-11-09-sdk-integration-assessment.md)，行为、职责、旧逻辑处置及P0–P5退出条件见[渐进计划](practice/model-provider-expansion-plan.md)。按用户要求先P0脏基线归档，再P1协议选择与DeepSeek闭环；计划不授权清理未知改动、批量迁移旧profile或默认调用真实模型。当前是否开工仍只看STATUS。

@@ -235,6 +235,7 @@ struct Pending {
 struct SessionState {
     cache: HashSet<[u8; 32]>,
     failures: VecDeque<(Identity, Receipt)>,
+    turn_reviewer: Option<Arc<dyn ApprovalReviewer>>,
 }
 
 #[derive(Clone)]
@@ -390,6 +391,7 @@ impl ApprovalBroker {
             SessionState {
                 cache: HashSet::new(),
                 failures: VecDeque::new(),
+                turn_reviewer: None,
             },
         );
         ApprovalSession {
@@ -457,6 +459,14 @@ impl ApprovalBroker {
 }
 
 impl ApprovalSession {
+    /// Install the next Turn's reviewer without changing another live session's policy.
+    pub fn set_turn_reviewer(&self, reviewer: Arc<dyn ApprovalReviewer>) {
+        let mut state = self.inner.broker.shared.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(&self.inner.key) {
+            session.turn_reviewer = Some(reviewer);
+            session.cache.clear();
+        }
+    }
     pub fn receipt_for(&self, identity: &Identity) -> Option<Receipt> {
         let state = self.inner.broker.shared.state.lock().unwrap();
         state
@@ -564,6 +574,7 @@ impl ApprovalSession {
                 .sessions
                 .get(&self.inner.key)
                 .ok_or(ApprovalError::SessionClosed)?;
+            let turn_reviewer = session.turn_reviewer.clone();
             let mode = state.mode;
             let version = state.version;
             if action
@@ -603,7 +614,7 @@ impl ApprovalSession {
                 if state.pending.len() >= state.pending_limit {
                     return Err(ApprovalError::QueueFull);
                 }
-                let reviewer = state.reviewer.clone();
+                let reviewer = turn_reviewer.or_else(|| state.reviewer.clone());
                 if mode == ApprovalMode::Auto && reviewer.is_none() {
                     return Err(ApprovalError::ReviewFailed);
                 }
@@ -793,5 +804,123 @@ impl Drop for SessionInner {
             .unwrap()
             .sessions
             .remove(&self.key);
+    }
+}
+
+#[cfg(test)]
+mod turn_reviewer_tests {
+    use super::*;
+    use futures::FutureExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct DefaultReviewer(Arc<AtomicUsize>);
+    impl ApprovalReviewer for DefaultReviewer {
+        fn review<'a>(
+            &'a self,
+            request: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> BoxFuture<'a, Decision> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let decision = if request.action.arguments["command"] == "pending" {
+                Decision::FallbackToUser
+            } else {
+                Decision::Denied
+            };
+            Box::pin(async move { decision })
+        }
+    }
+
+    struct TurnReviewer(Arc<AtomicUsize>);
+    impl ApprovalReviewer for TurnReviewer {
+        fn review<'a>(
+            &'a self,
+            _: &'a ApprovalRequest,
+            _: &'a TurnCancellation,
+        ) -> BoxFuture<'a, Decision> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Decision::Approved })
+        }
+    }
+
+    fn identity(session: &str, call_id: u64) -> Identity {
+        Identity {
+            thread_id: "thread".into(),
+            session_id: session.into(),
+            turn: 1,
+            step: 1,
+            call_id,
+        }
+    }
+
+    fn action(command: &str) -> Action {
+        Action::new(
+            "run_command",
+            serde_json::json!({"command": command, "cwd": "/repo"}),
+            Some("review isolation test".into()),
+            true,
+        )
+    }
+
+    #[tokio::test]
+    async fn turn_reviewer_is_session_local_and_preserves_other_pending_and_policy_version() {
+        let broker = ApprovalBroker::new(ApprovalMode::Auto, 3);
+        let default_calls = Arc::new(AtomicUsize::new(0));
+        let turn_calls = Arc::new(AtomicUsize::new(0));
+        broker.set_reviewer(Some(Arc::new(DefaultReviewer(default_calls.clone()))));
+        let first = broker.session("thread", "first");
+        let second = broker.session("thread", "second");
+        let cancellation = TurnCancellation::new();
+
+        // The second session already has a review which fell back to user input.
+        let mut waiting = Box::pin(second.authorize(
+            identity("second", 1),
+            action("pending"),
+            AdmissionDecision::NeedsApproval,
+            &cancellation,
+        ));
+        assert!(waiting.as_mut().now_or_never().is_none());
+        let request_id = broker.pending()[0].request_id;
+        assert_eq!(default_calls.load(Ordering::SeqCst), 1);
+        let policy = broker.mode_snapshot();
+
+        first.set_turn_reviewer(Arc::new(TurnReviewer(turn_calls.clone())));
+        assert_eq!(broker.mode_snapshot(), policy);
+        assert_eq!(broker.pending()[0].request_id, request_id);
+        assert!(waiting.as_mut().now_or_never().is_none());
+
+        let mut approved = first
+            .authorize(
+                identity("first", 2),
+                action("first session command"),
+                AdmissionDecision::NeedsApproval,
+                &cancellation,
+            )
+            .now_or_never()
+            .expect("the first session's Turn reviewer approves immediately")
+            .unwrap();
+        assert_eq!(approved.receipt().source, ApprovalSource::Automatic);
+        approved.commit_start().unwrap();
+        assert_eq!(turn_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(default_calls.load(Ordering::SeqCst), 1);
+
+        let denied = second
+            .authorize(
+                identity("second", 3),
+                action("second session command"),
+                AdmissionDecision::NeedsApproval,
+                &cancellation,
+            )
+            .now_or_never();
+        assert!(matches!(denied, Some(Err(ApprovalError::Denied))));
+        assert_eq!(default_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(turn_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(broker.mode_snapshot(), policy);
+        assert_eq!(broker.pending().len(), 1);
+        assert_eq!(broker.pending()[0].request_id, request_id);
+        assert!(waiting.as_mut().now_or_never().is_none());
+
+        broker.respond(request_id, Decision::Approved).unwrap();
+        waiting.await.unwrap().commit_start().unwrap();
+        assert!(broker.pending().is_empty());
     }
 }
