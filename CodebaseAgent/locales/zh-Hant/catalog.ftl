@@ -25,6 +25,7 @@ catalog-issue-reference = 與官方參考不同，採用目錄
 catalog-issue-unverifiable = 缺少有效強度，預設強度尚未確認
 
 catalog-missing-models = 目錄缺少 data/models 陣列
+catalog-glm-reference-endpoint = GLM官方參考目錄僅適用於官方位址；覆寫位址可明確設定模型profile。
 
 catalog-too-many = 目錄超過 10,000 個模型
 

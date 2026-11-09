@@ -7,7 +7,8 @@
 - 单一应用配置文件保存服务、命名profile及默认profile。Windows默认位置为`LOCALAPPDATA/CodebaseAgent/config.json`；macOS为`HOME/Library/Application Support/CodebaseAgent/config.json`；其他Unix采用`XDG_DATA_HOME/codebase-agent/config.json`或`HOME/.local/share/codebase-agent/config.json`。`--config`显式选择另一文件，不隐式合并，也不从绑定目标仓库搜索。不将配置或密钥写入Thread。
 - 默认本地目录由不可变 `LocalDataRoot` 统一派生；内部可显式注入应用根，平台默认布局保持不变。路径查询不产生写入；更换注入根不自动迁移旧数据。`--config`、配置 sidecar、备份及 SIWC 账号目录继续使用选定配置文件的既有位置与身份语义，本轮不新增公开根覆盖参数。
 - 服务/profile map key是稳定标识，可选`display_name`只负责展示；改显示名不破坏服务、默认或凭据引用。服务保存API根地址、认证及受限服务选项；profile保存模型ID、显式协议、上下文预算、请求输出预算/预留、压缩阈值与等待参数。profile容量是用户运行设置，目录中的服务容量上限是独立资料，二者不能相互替代。
-- 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`、`opencode_go`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
+- 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`、`opencode_go`、`kimi_sdk`、`glm_sdk`、`minimax_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
+- P4首批固定标准API：Kimi国际`https://api.moonshot.ai/v1/`、GLM国内`https://open.bigmodel.cn/api/paas/v4/`、MiniMax国内`https://api.minimax.cn/v1/`，各自显式认证、空extra_body，默认ServiceDefault。Kimi仅装配已核实三款K3 Responses模型；GLM/MiniMax使用Chat。Coding Plan、套餐、其他地区不隐式混用，百炼本批不接入。
 - OpenCode Go为独立固定接入，base是gateway根`https://opencode.ai/inference/go/`，生成追加`openai/v1/responses`，目录追加`v1/models`；显式覆盖地址也按gateway根语义解释。只使用Responses、显式Bearer认证及空extra_body，不自动改成Zen/按量服务或其他协议。新建目录profile默认ServiceDefault，按真实资料初始化容量，不硬编码模型成员。
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
@@ -56,6 +57,8 @@ Custom Responses按协议进入同一原生思考选择页。接口实际effort�
 
 
 ## 模型目录与可见性
+
+Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三款已核实5.3型号的官方参考成员，`membership_origin`独立记录来源、核对日期和URL，并在选择器展示。参考成员不代表账号实测或权限，容量和思考字段仍按OfficialReference补缺，不伪装为Catalog事实；旧缓存缺少成员来源时保持None。GLM覆盖地址不猜GET /models，明确提示显式配置profile，保留已有服务和目录失败语义。下文“静态资料不增加目录成员”约束其他动态目录，GLM这一显式参考模式除外。
 
 - SDK与自定义按所选端点请求只读模型目录，认证与端点作用域独立，20秒期限且可取消；不运行生成请求或推断另一接入类型。目录必须有有效`id`，缺失、空、过长、控制符或重复ID及非法模型数组仍整目录失败，保留旧快照/成功时间；`name`/`display_name`只展示，不能修复身份。
 - 可选资料按字段校验，缺失/null不当损坏；显式坏字段只隔离本字段，保留其他有效成员/资料并记录有界类型问题，不保存错误原值或响应body。容量alias全部核对：有效值一致时保留，非法alias可伴问题但不抹去一致有效值；有效值冲突则上限未知。合法context=1保留事实、注明容量不足并跳过该自动工作profile，其他成员继续；全部成员容量不足时无模型入口说明原因，不兜底越过已知上限。

@@ -86,6 +86,7 @@ fn configured_request_body_for_service(
         Some(super::SdkProvider::MimoApi | super::SdkProvider::MimoTokenPlan)
     );
     let go = provider == Some(super::SdkProvider::OpenCodeGo);
+    let kimi = provider == Some(super::SdkProvider::Kimi);
     if !config.reasoning.policy.may_reason() {
         let mut body = request_body(request, model, config.max_output_tokens, &config.extra_body)?;
         if deepseek {
@@ -122,13 +123,23 @@ fn configured_request_body_for_service(
     }
     if deepseek {
         deepseek_request_fields(&mut body);
-    } else if mimo {
+    } else if mimo || kimi {
         body.as_object_mut().unwrap().remove("prompt_cache_key");
     } else {
         body["include"] = json!(["reasoning.encrypted_content"]);
     }
     if go {
         body.as_object_mut().unwrap().remove("prompt_cache_key");
+    }
+    if kimi {
+        body.as_object_mut().unwrap().remove("store");
+        for item in body["input"].as_array_mut().expect("request input") {
+            if item["type"] == "reasoning"
+                && item.get("encrypted_content").is_some_and(Value::is_null)
+            {
+                item.as_object_mut().unwrap().remove("encrypted_content");
+            }
+        }
     }
     super::history_projection::check_wire_size(request, &body)?;
     Ok(body)

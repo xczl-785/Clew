@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `SDK expansion P0-P3 delivered and installed; user experience and P4 scope pending` |
-| Active | P0基线、P1 DeepSeek、P2 MiMo及P3 Go已完成相关确定性验证并标准构建安装；新官方配置自动确定协议，旧Chat不迁移。真实体验及P4产品/地区待确定 |
-| Recommended action | 体验/configure中的OpenCode Go及已支持Responses；确定P4百炼/GLM/Kimi/MiniMax的具体产品和地区后继续，不自动调用模型或迁移旧profile |
+| State | `SDK expansion selected P4 delivered and installed; user experience pending` |
+| Active | 已选Kimi国际、GLM国内、MiniMax国内标准API已实现、回归并标准安装；Go继续可用。百炼暂停，旧配置未迁移，真实服务体验尚未验证 |
+| Recommended action | 在/configure选OpenCode Go并使用订阅workspace的个人API key体验；三家直连使用各自API key。技术交付后等待真实体验/理解复核，不扩展百炼或套餐/地区 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -18,7 +18,7 @@
 
 用户已确认官方接入自动选协议、Custom保留两格式、Go必须支持，并接受脏基线优先的[渐进计划](practice/model-provider-expansion-plan.md)。P0独立文档基点`f6ed7d9`、P1 DeepSeek `3086576`、P2 MiMo `ae96020`已归档；P3 Go已实现目录、真实嵌套资料、Responses生成及全部调用方稳定Thread Header。旧显式Chat不迁移，未知/覆盖地址不套官方默认保证。P0/P1及P2/P3轻量复核完成，Go真实生成URL回放scope及DeepSeek官方root识别问题已修正，无已知阻塞。
 
-相关模型114、状态15、配置/UI86、目录/资料/诊断26及独立上下文/标题、本地化检查通过；生产组在最后统一生成路径后再跑24项通过。一次并行日志断言波动及准确测试范围见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。Windows标准脚本构建安装成功，实际dev-install产物与安装文件SHA-256一致。未读取真实凭据或调用生成接口，公开Go目录GET不代表订阅权限或网关保真已验收。P4候选产品/地区尚待用户选择，当前批次技术交付不关闭整个专题P5或用户理解复核。
+相关模型114、状态15、配置/UI86、目录/资料/诊断26及独立上下文/标题、本地化检查通过；生产组在最后统一生成路径后再跑24项通过。一次并行日志断言波动及准确测试范围见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。Windows标准脚本构建安装成功，实际dev-install产物与安装文件SHA-256一致。未读取真实凭据或调用生成接口，公开Go目录GET不代表订阅权限或网关保真已验收。用户随后选定P4前三家，百炼暂不需要：沿推荐范围采用Kimi国际标准API、GLM国内标准API、MiniMax国内标准API，Coding Plan/其他地区不扩展。GLM没有已核实动态目录，采用明确来源的官方参考3型号；新增membership来源区分账号实测，覆盖地址不猜/models。P4已完成：模型123、目录/资料/诊断30、SDK35及配置23/表单26/选择器37、预算11、本地化8项相关组通过（存在重叠，不累加总数）；标准构建安装和实际产物指纹一致。集中复核的MiniMax目录疑问已由新的一手国内正式GET文档排除，证据见[交付记录P4](archive/2026-11-09-provider-expansion-delivery.md#p4已选kimiglmminimax)。本批技术回归/安装已完成，不迁移用户配置、不读取真实密钥或调用生成；真实体验与理解复核仍待用户，不将全部平台/模型质量或套餐支持写成已完成。
 ### 项目规则发现与文件候选增强（2026-11-09）
 
 用户选择的[根标记/fallback方案](research/2026-11-09-project-rule-discovery.md)和[@文件候选方案C](research/2026-11-09-at-file-ignore-policy.md)均已实现。前者增加用户级发现配置，保持权限/预算/Session快照，子方继承已捕获策略；后者在候选框按F9显式包含忽略项，关闭恢复默认，旧结果失效且活动Turn不新扫描。60项相关测试通过，格式和差异检查通过，Windows日常构建安装成功且SHA-256一致；未调用真实模型、未做完整平台验收，用户体验待确认。不增加trust、全局fallback、路径直达或非Git默认变化。交付与验证见[本轮记录](archive/2026-11-09-rule-discovery-and-file-search.md)。

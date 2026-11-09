@@ -190,6 +190,7 @@ pub(crate) struct ModelRow {
     pub service_id: String,
     pub uses_chatgpt_plan: bool,
     pub directory_order: Option<usize>,
+    pub membership_origin: Option<crate::model_facts::EvidenceOrigin>,
     pub protocol: String,
     pub working_reasoning: codebase_agent::ReasoningPolicy,
     pub reasoning_available: bool,
@@ -714,6 +715,7 @@ impl ModelManagement {
                                 | crate::app_config::ServiceBackend::MimoApiSdk
                                 | crate::app_config::ServiceBackend::MimoTokenPlanSdk
                                 | crate::app_config::ServiceBackend::OpencodeGo
+                                | crate::app_config::ServiceBackend::KimiSdk
                         ));
                 let policy = self
                     .remembered_policy(id, credentials)
@@ -721,6 +723,7 @@ impl ModelManagement {
                 let working_reasoning = Self::working_policy_for(service, policy, &capability);
                 capabilities.insert(id.clone(), capability);
                 rows.push(ModelRow {
+                    membership_origin: actual.and_then(|model| model.membership_origin.clone()),
                     field_issues: crate::model_metadata::field_issues(
                         service,
                         &profile.model,
@@ -2126,6 +2129,13 @@ impl ModelManagement {
                     }
                 },
             );
+            if settings
+                .backend
+                .provider()
+                .is_some_and(|provider| !provider.supports_protocol(&model.id, protocol))
+            {
+                continue;
+            }
             let protocol = match protocol {
                 codebase_agent::ModelProtocol::Responses => "responses",
                 codebase_agent::ModelProtocol::ChatCompletions => "chat_completions",
@@ -2178,6 +2188,9 @@ impl ModelManagement {
                     crate::app_config::ServiceBackend::ChatgptSiwc
                         | crate::app_config::ServiceBackend::OpenaiSdk
                         | crate::app_config::ServiceBackend::OpencodeGo
+                        | crate::app_config::ServiceBackend::KimiSdk
+                        | crate::app_config::ServiceBackend::GlmSdk
+                        | crate::app_config::ServiceBackend::MinimaxSdk
                 ) {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
@@ -3781,6 +3794,92 @@ mod tests {
             codebase_agent::ReasoningPolicy::ServiceDefault
         );
         assert!(view.capabilities["deepseek"].levels.is_empty());
+    }
+
+    #[test]
+    fn glm_minimax_sdk_profiles_default_to_service_and_keep_unknown_catalog_members() {
+        for (backend, model) in [
+            ("glm_sdk", "glm-5.3"),
+            ("minimax_sdk", "MiniMax-M3.1-Flash"),
+        ] {
+            let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+            let mut manager = fixture.management();
+            let before = manager.document().unwrap();
+            let mut document = before.clone();
+            document.models.services.insert(
+                "sdk".into(),
+                serde_json::from_value(serde_json::json!({
+                    "backend":backend,"auth":{"type":"bearer_env","variable":"SDK_FIXTURE_KEY"}
+                }))
+                .unwrap(),
+            );
+            manager.save_document(&document).unwrap();
+            let models = crate::model_catalog::parse(
+                &serde_json::json!({"data":[{"id":model},{"id":"unknown-text-id"}]}),
+            )
+            .unwrap();
+            manager
+                .populate_sdk_profiles("sdk", &models, "sdk-fixture")
+                .unwrap();
+            let after = manager.document().unwrap();
+            assert!(
+                before
+                    .models
+                    .profiles
+                    .iter()
+                    .all(|(id, p)| *p == after.models.profiles[id])
+            );
+            let profiles: Vec<_> = after
+                .models
+                .profiles
+                .values()
+                .filter(|p| p.service == "sdk")
+                .collect();
+            assert_eq!(profiles.len(), 2);
+            assert!(profiles.iter().all(|p| p.protocol == "chat_completions"
+                && p.reasoning == codebase_agent::ReasoningPolicy::ServiceDefault));
+        }
+    }
+
+    #[test]
+    fn kimi_sdk_profiles_skip_unverified_models_and_use_service_default() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        let mut document = before.clone();
+        document.models.services.insert(
+            "kimi".into(),
+            serde_json::from_value(serde_json::json!({
+                "backend":"kimi_sdk","auth":{"type":"bearer_env","variable":"KIMI_TEST_KEY"}
+            }))
+            .unwrap(),
+        );
+        manager.save_document(&document).unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"kimi-k3.1-pro"},{"id":"kimi-k3.1-pro-highspeed"},{"id":"kimi-k3"},
+            {"id":"unknown-kimi"}
+        ]}))
+        .unwrap();
+        manager
+            .populate_sdk_profiles("kimi", &models, "kimi-fixture")
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert!(
+            before
+                .models
+                .profiles
+                .iter()
+                .all(|(id, p)| *p == after.models.profiles[id])
+        );
+        let profiles: Vec<_> = after
+            .models
+            .profiles
+            .values()
+            .filter(|p| p.service == "kimi")
+            .collect();
+        assert_eq!(profiles.len(), 3);
+        assert!(profiles.iter().all(|p| p.protocol == "responses"
+            && p.reasoning == codebase_agent::ReasoningPolicy::ServiceDefault));
     }
 
     #[test]

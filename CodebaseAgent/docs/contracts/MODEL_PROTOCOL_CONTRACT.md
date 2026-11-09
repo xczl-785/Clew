@@ -27,13 +27,20 @@
 - 关闭发送none，服务默认省略reasoning，开启发送固定high以表达同一开启语义；profile不接受effort梯度，UI只有关闭/默认/开启。不发送include或prompt_cache_key，保留store=false及完整本地历史。
 - 明文content-only状态沿公共Native准入原样保存。API与Token Plan认证、端点和回放身份独立，即使显式代理地址与key相同也不跨产品复用原生item；可移植文字及工具事实仍按既有投影规则保留。
 
+## Kimi、GLM和MiniMax标准API
+
+- Kimi国际标准API只对`kimi-k3.1-pro`、`kimi-k3.1-pro-highspeed`、`kimi-k3`启用Responses。默认不发reasoning，开启可选low/high/max；这些模型不提供关闭策略。保留真实summary及工具call_id，原始null encrypted_content保存在History，目标输入不回传该null字段；不请求OpenAI include/cache/store可选参数。完整成功终态、原生scope隔离和工具原子接受继续复用公共实现。
+- GLM标准Chat使用`thinking.clear_thinking=false`，保持完整、原序reasoning_content；显式开启为enabled，effort low/high/max。已核实5.3/Flash/FlashX强制思考，SDK配置和UI共同调用provider语义校验，不提供无效Off。
+- MiniMax标准Chat显式开启使用adaptive，并发送reasoning_split=true；M3.1 Flash强制思考、支持low/medium/high/xhigh/max，M3允许关闭但不指定effort。请求预算采用max_completion_tokens，包含思考；模型名不经旧genai后缀规则改写。
+- GLM/MiniMax已存在明文思考无论当前Off或是否提供工具，均按原字段保留在下一请求中，不转为可见正文、不补造缺省空状态；策略约束生成行为，不删除既有事实。旧DeepSeek/MiMo的兼容空字段和可移植投影保持原语义。SSE终态、类型、ID、批次一致性不放宽。
+
 ## 提示缓存亲和
 
 Go会话身份与以下OpenAI缓存亲和独立：每个生成请求发送`x-opencode-session`为所属持久Thread ID；主方、该Thread压缩、reviewer及标题沿用该值，子Thread使用自身值，恢复后不变。请求上下文不写入模型正文、不新增持久格式；Agent从既有identity取值，重建请求方显式传递。Go缺少该身份时在网络前明确拒绝，生成与目录均使用CBA自己的UA；目录不制造对话身份。
 
 Go复用公共Responses终态、完整原生状态和工具批次准入，回放scope区分Go服务身份；不因网关路由或翻译承诺底层模型全部原生能力。Go不发送prompt_cache_key，以自己的稳定session Header提供亲和；既有OpenAI及Custom缓存字段不变。
 
-所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek/MiMo Responses不发送该字段。本条OpenAI缓存亲和不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式；Go会话Header遵循上文独立规则。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
+所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek/MiMo/Kimi Responses不发送该字段。本条OpenAI缓存亲和不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式；Go会话Header遵循上文独立规则。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
 
 ## 用量计量与缓存写
 
@@ -46,10 +53,10 @@ Go复用公共Responses终态、完整原生状态和工具批次准入，回放
 面向用户的过程回复与内部思考状态分开：Chat 随工具返回的正文作为过程回复，无工具的普通正文仍作为最终回答；Responses 的明确 `commentary` 与 `final_answer` 分别投影，最终回答不拼接 commentary。只有 commentary 而没有工具或有效最终回答时返回无效响应，不新增自动采样循环。完整响应的过程正文随助手状态保存；思考正文、summary 和密文不转成过程回复。系统指令鼓励简短事实说明，解析支持不保证每个模型每轮都产出。
 
 - profile的`reasoning`策略可选关闭、服务默认、开启；省略保持关闭，不能因发现服务默认开启而自动改变现有用户设置。DeepSeek开启可选择实际支持的low/high/max或不指定档位；MiMo API/Token Plan仅启停，不制造分档。策略属于模型，不用共享服务关闭参数代替它。
-- Chat SDK采用厂商兼容方言；自定义Chat须明确声明DeepSeek或MiMo兼容方言及允许的effort列表。映射为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板或token预算，未知服务不猜能力。OpenAI API按上文Responses原生路径运行；Custom Responses支持关闭、服务默认及标准effort开启；服务默认不发送effort，也不保证开启思考。关闭采用ResponsesOff，其他策略复用Native状态准入、回放及密文权威规则。SIWC另按下文原生状态边界运行。
-- 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略控制字段，含义不等于关闭。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
+- Chat SDK采用厂商兼容方言；自定义Chat须明确声明兼容方言及允许的effort列表，支持DeepSeek、MiMo以及GLM/MiniMax的明文状态表示。映射为thinking.type、可选reasoning_effort及reasoning_content，不开放任意字段模板或token预算，未知服务不猜能力。OpenAI API按上文Responses原生路径运行；Custom Responses支持关闭、服务默认及标准effort开启；服务默认不发送effort，也不保证开启思考。关闭采用ResponsesOff，其他策略复用Native状态准入、回放及密文权威规则。SIWC另按下文原生状态边界运行。
+- 明确的模型级策略在请求组装时优先于旧服务thinking/reasoning关闭项；服务默认省略生成强度字段，含义不等于关闭；GLM保留式思考及MiniMax分离思考字段遵循上文。保存不切换活跃实例，须空闲时确认应用；主推理、压缩与独立测试使用同一冻结策略，运行中的Step与重试不混用新设置。
 - 能力资料按backend、端点、模型、协议与解析认证作用域绑定。DeepSeek明确读取/models中的effort.supported_levels/default_level；不得从SDK枚举反推服务档位。资料注明API来源或官方文档回退，MiMo说明仅开关，自定义注明用户声明或未知。缺失、错误或取消不清空已有有效资料，也不变成“不支持”。
-- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
+- 同Thread恢复/回切按目标请求投影准入，不因来源协议、明文思考方言或缺少旧思考字段而拒绝整段历史。除上文GLM/MiniMax保留原字段的规则外，声明了Chat思考方言、思考可能启用且本次提供工具时，可读思考映射到reasoning_content；Off、无工具的摘要请求或没有该字段的目标，以明确标注的assistant历史资料保留文字，避免目标忽略字段造成可读信息丢失。开启或服务默认思考时，DeepSeek兼容目标的助手消息及MiMo兼容目标的工具调用消息缺少思考则仅在请求中补空字段；接收侧必需字段校验不放宽，空字段不写回旧记录。实际端点是否接受须专项验证。持久事实、原子接受与容量规则归[持久恢复契约](PERSISTENCE_CONTRACT.md)。
 - 思考正文可见性不等于实际启用；本轮不增加复杂思考正文展示，不将正文写入低敏感Trace或协议错误提示。
 
 ## Chat协议

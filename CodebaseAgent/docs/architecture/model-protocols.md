@@ -12,11 +12,17 @@
 
 ## Production adapters
 
-`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek、MiMo与OpenCode Go，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。所有采样入口统一单次原始SSE请求，完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
+`model::production`用直接枚举`ProductionModel`实现统一Model契约，分发到自定义`ConfiguredModel`或专项`SdkModel`；接入类型与协议分开，不按模型名猜厂商。`SdkProvider`限定OpenAI、DeepSeek、MiMo、OpenCode Go、Kimi、GLM与MiniMax，既有SDK配置名称保持兼容，推理HTTP由工程的sdk_stream承接。所有采样入口统一单次原始SSE请求，完整返回入口委托空正文观察者；不再调用genai客户端。共享chat转换仍使用genai消息/工具类型，固定请求映射复用其ModelName、ReasoningEffort与Usage类型；依赖版本不变。冻结认证不读厂商环境回退，Chat选择SdkStrict准入，Custom维持原兼容策略，不增加另一Harness。
 
 OpenAI固定接入复用Responses Session与project_response，对原始SSE的完整成功终态及全部output校验，不使用genai规范化视图。工具前助手文字附在同一批次的AssistantState，沿原提交/持久化/恢复路径回传。模型目录投影按profile协议分别检查Chat/Responses证据，旧cache新增字段缺失时保持未知。
 
 `ConfiguredModel`与SDK使用共享`model::history_projection`读取历史，按显式协议选择私有`model::chat_wire`或`model::responses`编码；普通Responses发送不再经过Chat中间消息。自定义Chat保留完整SSE工具批次；Responses以完整completed output为权威，检查增量一致性并拒绝不完整终态。SDK与自定义适配器都只拥有传输、协议转换和错误分类，不拥有执行、重试或历史真相，不引入远端会话状态。应用主模型、压缩与独立验证统一用ProductionModel；通用诊断示例仍直接使用ConfiguredModel。旧DeepSeek包装与CLI不恢复，专项以新接入类型存在。认证、容量和协议规则见模型服务契约。
+
+## Standard provider extensions
+
+P4继续沿显式provider枚举组合协议适配：Kimi复用Responses Native，GLM/MiniMax扩充明确Chat reasoning dialect；共享SSE与领域准入不另建状态机。`SdkProvider::validate_reasoning`拥有模型特定Off/effort规则，配置和UI复用，协议语法及历史投影仍由各自owner负责。
+
+目录membership与模型能力是不同来源：Kimi/MiniMax读取正式目录，GLM官方标准地址提供带OfficialReference的参考成员。`CatalogModel.membership_origin`只解释成员来源，旧缓存可缺省，不取代metadata字段级证据、账号权限或容量owner。model_catalog不猜GLM目录API，选择器复用既有生命周期行展示参考日期/URL。
 
 ## Go conversation context
 

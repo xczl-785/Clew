@@ -59,7 +59,7 @@ P2/P3轻量复核发现scope.endpoint原先仍为通用`/responses`，已修正�
 
 未读取真实凭据、未调用付费或真实生成接口；唯一外部运行核对是公开Go目录GET。服务账号资格、区域、真实多轮及网关翻译保真仍待用户体验。P4候选的具体产品/地区尚未确定，不能以P0–P3交付冒充整批新增厂商或整专题P5关闭。
 
-## 本批安装与收口
+## P0–P3安装与收口
 
 P0/P1及P2/P3两次集中轻量复核完成；Go生成路径由SdkProvider私有方法统一拥有，HTTP与scope共同使用，防止两个拼接点再次漂移。最后生产组24项串行回归通过；本地化8项、cargo fmt检查和diff检查通过。静态UTF-8及本批文档链接检查通过。
 
@@ -68,3 +68,31 @@ P0/P1及P2/P3两次集中轻量复核完成；Go生成路径由SdkProvider私有
 SHA-256：`BF79A00568DC49208B2E56B04D58FB5C6899177F59D47F0FC01631DD77CA32EE`。
 
 本批完成P0–P3的确定性技术交付和安装，旧用户配置没有迁移；真实服务体验、理解复核及P4具体厂商产品/地区仍保留。未把候选未开工或未覆盖平台写成已完成，也未自动请求真实生成服务。
+
+## P4：已选Kimi、GLM、MiniMax
+
+用户随后选择前三家、明确百炼暂时用不到。采用已说明的标准API范围：Kimi国际、GLM国内、MiniMax国内；不包含Coding Plan、订阅套餐或其他地区。Go在`d2d38a9`已交付安装，用户的Go订阅可直接走其专用入口，三家直连各自使用独立API key。
+
+| 接入 | 本批范围与行为 | 一手来源 |
+| --- | --- | --- |
+| Kimi | 已列三款K3模型Responses；完整summary/工具ID保存恢复，省略OpenAI include/cache/store，已返回null密文原事实保留、目标输入不回传null字段；不能Off，low/high/max | [Responses及schema](https://platform.kimi.ai/docs/api/responses)、[模型目录](https://platform.kimi.ai/docs/api/list-models) |
+| GLM | 国内标准Chat，精确5.3/Flash/FlashX官方参考成员（非账号实测）；clear_thinking=false及完整原序reasoning_content，三款强制思考、low/high/max | [快速开始](https://docs.bigmodel.cn/cn/api/introduction)、[思考](https://docs.bigmodel.cn/cn/guide/capabilities/thinking-mode)、[5.3](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3)、[Flash/FlashX](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash) |
+| MiniMax | 国内标准Chat，正式GET /v1/models；M3.1 Flash强制adaptive并有五档，M3允许关闭但不指定effort；reasoning_split=true、max_completion_tokens、完整思考回传 | [Chat兼容](https://platform.minimax.cn/docs/api-reference/text-openai-api)、[正式目录](https://platform.minimax.cn/docs/api-reference/models/openai/list-models)、[原生参数参考](https://platform.minimax.cn/docs/api-reference/text-chat) |
+
+此前研究只核对MiniMax国际资料、未建立动态目录依据；本轮国内正式目录文档提供新证据，已重新核对，不能据旧调查的“未找到”否定当前实现。GLM仍不猜目录接口：官方地址返回带来源/日期的参考成员，覆盖地址明确本地化错误且不发GET。目录成员来源采用可缺省membership_origin，旧缓存保持None；容量和effort沿官方补缺，不把参考值标为端点实测。
+
+架构继续使用显式provider及协议组合，新增GLM/MiniMax明文dialect，不增加SDK依赖、插件注册或另一个流状态机。配置、SDK及UI共用provider模型策略约束，模型名字面传递，不套旧genai后缀规则。已有思考即使无工具或当前Off也原字段保存；不补造缺失状态，原SSE终态/完整批次校验不放宽。
+
+容量与初始请求预算独立：Kimi/GLM文档1M按1,000,000保守投影并注明来源，实际目录容量优先；MiniMax明确1,000,000。Kimi输出上限1,048,576、GLM131,072、MiniMax524,288，三家初始请求131,072，均沿上下文/输出上限夹紧，不把推荐请求量称为服务上限。
+
+验证证据：
+
+- 模型组串行123项通过（包括新Kimi两轮summary/工具及GLM/MiniMax真实本地SDK wire、明文状态序列化恢复、字面模型名/预算字段）。
+- 新SDK相关35项、配置23项、Provider表单26项、模型选择器37项通过；前者与后续组重叠，不累加成总数；既有live/导出测试各1项忽略。
+- 目录14、资料10、诊断6项通过，包含GLM无HTTP参考、来源/旧缓存兼容、覆盖拒绝及Kimi实际否定优先。
+- 容量/初始预算11项、本地化8项通过。
+- 各切片先取得目标行为红证据，再实现并转绿；集中局部复核未发现未解决的阻塞。MiniMax目录疑问已由上述新增官方来源排除。
+
+本批没有读取真实密钥或调用生成接口。账号权限、地区、满窗口质量和真实工具多轮仍由用户体验，技术通过不冒充真实模型验收。百炼已移入按需候选，本轮不实施。
+
+P4最终格式及差异检查通过，Windows标准`dev-install.ps1 -NoPathUpdate`构建安装成功。实际`target/dev-install/x86_64-pc-windows-msvc/debug/codebase-agent.exe`与安装程序SHA-256相同：`6834E3219A3DEC82B738918DBCF29FB1F246D7C5388958B4F6E75C59D138F76D`。本次只读公开官方资料，没有真实模型调用；源码及文档本地提交，推送安排不自动扩大。

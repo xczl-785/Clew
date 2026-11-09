@@ -9,6 +9,8 @@ pub use responses::{ResponsesReplayScope, ResponsesReplyState};
 pub enum ReasoningDialect {
     Deepseek,
     Mimo,
+    Glm,
+    Minimax,
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

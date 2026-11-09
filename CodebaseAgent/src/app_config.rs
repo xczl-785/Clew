@@ -92,6 +92,9 @@ pub(crate) enum ServiceBackend {
     MimoApiSdk,
     MimoTokenPlanSdk,
     OpencodeGo,
+    KimiSdk,
+    GlmSdk,
+    MinimaxSdk,
 }
 impl ServiceBackend {
     pub fn is_custom(&self) -> bool {
@@ -106,6 +109,9 @@ impl ServiceBackend {
             Self::MimoApiSdk => "MiMo API SDK",
             Self::MimoTokenPlanSdk => "MiMo Token Plan SDK",
             Self::OpencodeGo => "OpenCode Go",
+            Self::KimiSdk => "Kimi SDK",
+            Self::GlmSdk => "GLM SDK",
+            Self::MinimaxSdk => "MiniMax SDK",
         }
     }
     pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
@@ -116,6 +122,9 @@ impl ServiceBackend {
             Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
             Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
             Self::OpencodeGo => Some(codebase_agent::SdkProvider::OpenCodeGo),
+            Self::KimiSdk => Some(codebase_agent::SdkProvider::Kimi),
+            Self::GlmSdk => Some(codebase_agent::SdkProvider::Glm),
+            Self::MinimaxSdk => Some(codebase_agent::SdkProvider::MiniMax),
         }
     }
 }
@@ -643,7 +652,11 @@ impl AppConfig {
                 }
                 if matches!(
                     service.backend,
-                    ServiceBackend::OpenaiSdk | ServiceBackend::OpencodeGo
+                    ServiceBackend::OpenaiSdk
+                        | ServiceBackend::OpencodeGo
+                        | ServiceBackend::KimiSdk
+                        | ServiceBackend::GlmSdk
+                        | ServiceBackend::MinimaxSdk
                 ) && service.extra_body != json!({})
                 {
                     return Err(Text::from(messages::config_sdk_options(name)));
@@ -751,30 +764,22 @@ impl AppConfig {
                 options
                     .validate_responses()
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
-                if service.backend == ServiceBackend::DeepseekSdk
-                    && profile
-                        .reasoning
-                        .effort()
-                        .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
-                {
-                    return Err(Text::from(messages::config_profile_error(
-                        "DeepSeek Responses supports low/high/max efforts only",
-                        name,
-                    )));
-                }
-                if matches!(
-                    service.backend,
-                    ServiceBackend::MimoApiSdk | ServiceBackend::MimoTokenPlanSdk
-                ) && profile.reasoning.effort().is_some()
-                {
-                    return Err(Text::from(messages::config_profile_error(
-                        "MiMo Responses reasoning is a toggle, not effort levels",
-                        name,
-                    )));
-                }
             } else {
                 options
                     .validate()
+                    .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
+            }
+            if let Some(provider) = service.backend.provider() {
+                provider
+                    .validate_reasoning(
+                        &profile.model,
+                        if profile.protocol == "responses" {
+                            codebase_agent::ModelProtocol::Responses
+                        } else {
+                            codebase_agent::ModelProtocol::ChatCompletions
+                        },
+                        &profile.reasoning,
+                    )
                     .map_err(|error| Text::from(messages::config_profile_error(error, name)))?;
             }
             if let Some(effort) = profile.reasoning.effort()
@@ -1062,6 +1067,80 @@ mod tests {
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn glm_minimax_sdk_configuration_uses_separate_chat_services() {
+        for (backend, model, endpoint, label) in [
+            (
+                "glm_sdk",
+                "glm-5.3",
+                "https://open.bigmodel.cn/api/paas/v4/",
+                "GLM SDK",
+            ),
+            (
+                "minimax_sdk",
+                "MiniMax-M3.1-Flash",
+                "https://api.minimax.cn/v1/",
+                "MiniMax SDK",
+            ),
+        ] {
+            let mut document = json!({"models":{
+                "services":{"sdk":{"backend":backend,"auth":{"type":"bearer_env","variable":"SDK_FIXTURE_KEY"}}},
+                "profiles":{"sdk":{"service":"sdk","model":model,"protocol":"chat_completions","reasoning":{"mode":"service_default"},
+                    "context_window_tokens":8192,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":6000}}
+            }});
+            let parsed = AppConfig::parse(&document.to_string()).unwrap();
+            let model = parsed.resolve_model(Some("sdk")).unwrap();
+            assert_eq!(model.service.backend.label(), label);
+            assert_eq!(model.endpoint(), endpoint);
+            assert_eq!(
+                model.protocol,
+                codebase_agent::ModelProtocol::ChatCompletions
+            );
+            assert!(model.reasoning_options().dialect.is_some());
+            document["models"]["profiles"]["sdk"]["protocol"] = json!("responses");
+            assert!(AppConfig::parse(&document.to_string()).is_err());
+            document["models"]["profiles"]["sdk"]["protocol"] = json!("chat_completions");
+            document["models"]["services"]["sdk"]["auth"] = json!({"type":"none"});
+            assert!(AppConfig::parse(&document.to_string()).is_err());
+        }
+    }
+
+    #[test]
+    fn kimi_sdk_configuration_uses_verified_responses_models() {
+        let mut document = json!({"models":{
+            "services":{"kimi":{"backend":"kimi_sdk","auth":{"type":"bearer_env","variable":"KIMI_API_KEY"}}},
+            "profiles":{"kimi":{"service":"kimi","model":"kimi-k3.1-pro","protocol":"responses","reasoning":{"mode":"service_default"},
+                "context_window_tokens":8192,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":6000}}
+        }});
+        for model in ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"] {
+            document["models"]["profiles"]["kimi"]["model"] = json!(model);
+            let parsed = AppConfig::parse(&document.to_string()).unwrap();
+            let model = parsed.resolve_model(Some("kimi")).unwrap();
+            assert_eq!(model.service.backend.label(), "Kimi SDK");
+            assert_eq!(model.endpoint(), "https://api.moonshot.ai/v1/");
+            assert_eq!(model.protocol, codebase_agent::ModelProtocol::Responses);
+            assert_eq!(model.reasoning_options().dialect, None);
+        }
+        document["models"]["profiles"]["kimi"]["model"] = json!("unknown-kimi");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["kimi"]["model"] = json!("kimi-k3");
+        for effort in ["low", "high", "max"] {
+            document["models"]["profiles"]["kimi"]["reasoning"] =
+                json!({"mode":"enabled","effort":effort});
+            assert!(AppConfig::parse(&document.to_string()).is_ok());
+        }
+        for policy in [
+            json!({"mode":"off"}),
+            json!({"mode":"enabled","effort":"medium"}),
+        ] {
+            document["models"]["profiles"]["kimi"]["reasoning"] = policy;
+            assert!(AppConfig::parse(&document.to_string()).is_err());
+        }
+        document["models"]["profiles"]["kimi"]["reasoning"] = json!({"mode":"service_default"});
+        document["models"]["profiles"]["kimi"]["protocol"] = json!("chat_completions");
         assert!(AppConfig::parse(&document.to_string()).is_err());
     }
 

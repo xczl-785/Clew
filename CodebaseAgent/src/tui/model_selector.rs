@@ -229,6 +229,9 @@ impl Selector {
         }) {
             return None;
         }
+        if let Some(origin) = selected.and_then(|row| row.membership_origin.as_ref()) {
+            return Some(locale.format(&origin.message()));
+        }
         let (id, label) = self.refresh_target()?;
         let updated = self
             .view
@@ -557,6 +560,13 @@ impl Selector {
                     };
                     let capability = self.view.capabilities.get(&row.id);
                     if row.reasoning_available {
+                        let sdk_model = self.view.document.as_ref().and_then(|document| {
+                            let profile = document.models.profiles.get(&row.id)?;
+                            let provider = document.models.services[&row.service_id]
+                                .backend
+                                .provider()?;
+                            Some((provider, profile.model.as_str()))
+                        });
                         let mimo_toggle = row.protocol == "responses"
                             && self
                                 .view
@@ -601,7 +611,7 @@ impl Selector {
                                     .levels
                                     .iter()
                                     .filter(|level| {
-                                        if native_reasoning {
+                                        if native_reasoning || sdk_model.is_some() {
                                             level.as_str() != "none"
                                         } else {
                                             matches!(level.as_str(), "low" | "high" | "max")
@@ -635,6 +645,16 @@ impl Selector {
                                     options.push(policy);
                                 }
                             }
+                        }
+                        if let Some((provider, model)) = sdk_model {
+                            let protocol = if row.protocol == "responses" {
+                                codebase_agent::ModelProtocol::Responses
+                            } else {
+                                codebase_agent::ModelProtocol::ChatCompletions
+                            };
+                            options.retain(|policy| {
+                                provider.validate_reasoning(model, protocol, policy).is_ok()
+                            });
                         }
                         let selected = options
                             .iter()
@@ -1296,6 +1316,14 @@ mod tests {
                 .get_mut("deepseek")
                 .unwrap()
                 .backend = backend;
+            view.document
+                .as_mut()
+                .unwrap()
+                .models
+                .profiles
+                .get_mut("deepseek")
+                .unwrap()
+                .model = "mimo-v2.6-pro".into();
             let row = view
                 .rows
                 .iter_mut()
@@ -1340,6 +1368,14 @@ mod tests {
             .get_mut("deepseek")
             .unwrap()
             .backend = crate::app_config::ServiceBackend::DeepseekSdk;
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .profiles
+            .get_mut("deepseek")
+            .unwrap()
+            .model = "deepseek-v4-pro".into();
         let row = view
             .rows
             .iter_mut()
@@ -1437,6 +1473,169 @@ mod tests {
             panic!("preserved selection")
         };
         assert_eq!(choice.reasoning, ReasoningPolicy::ServiceDefault);
+    }
+
+    #[test]
+    fn official_reference_membership_displays_source_instead_of_live_directory_age() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::GlmSdk;
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.membership_origin = Some(crate::model_facts::EvidenceOrigin::OfficialReference {
+            url: "https://docs.bigmodel.cn/glm-5.3".into(),
+            reviewed: "2026-11-09".into(),
+        });
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        for language in ["en", "zh-Hans", "zh-Hant"] {
+            let locale = LocaleSnapshot::new(language).unwrap();
+            let source = selector.catalog_lifecycle_localized(&locale).unwrap();
+            assert!(source.contains("2026-11-09"));
+            assert!(source.contains("https://docs.bigmodel.cn/glm-5.3"));
+        }
+    }
+
+    #[test]
+    fn glm_minimax_sdk_forced_thinking_exposes_real_efforts_without_off() {
+        for (backend, model, levels) in [
+            ("glm_sdk", "glm-5.3", vec!["low", "high", "max"]),
+            (
+                "minimax_sdk",
+                "MiniMax-M3.1-Flash",
+                vec!["low", "medium", "high", "xhigh", "max"],
+            ),
+        ] {
+            let mut view = view();
+            let document = view.document.as_mut().unwrap();
+            document
+                .models
+                .services
+                .get_mut("deepseek")
+                .unwrap()
+                .backend = serde_json::from_value(serde_json::json!(backend)).unwrap();
+            document.models.profiles.get_mut("deepseek").unwrap().model = model.into();
+            let row = view
+                .rows
+                .iter_mut()
+                .find(|row| row.id == "deepseek")
+                .unwrap();
+            row.protocol = "chat_completions".into();
+            row.reasoning_available = true;
+            row.working_reasoning = ReasoningPolicy::ServiceDefault;
+            view.capabilities.get_mut("deepseek").unwrap().levels =
+                levels.iter().map(|s| (*s).to_owned()).collect();
+            let mut selector = Selector::new(view);
+            selector.selected_id = Some("deepseek".into());
+            selector.key(key(KeyCode::Enter));
+            let Page::Thinking { options, .. } = &selector.page else {
+                panic!("SDK thinking options")
+            };
+            assert!(!options.contains(&ReasoningPolicy::Off));
+            for level in levels {
+                assert!(options.contains(&ReasoningPolicy::Enabled {
+                    effort: Some(level.into())
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn minimax_m3_sdk_keeps_toggle_without_flash_efforts() {
+        let mut view = view();
+        let document = view.document.as_mut().unwrap();
+        document
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::MinimaxSdk;
+        document.models.profiles.get_mut("deepseek").unwrap().model = "MiniMax-M3".into();
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "chat_completions".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
+        view.capabilities.get_mut("deepseek").unwrap().levels =
+            vec!["medium".into(), "xhigh".into()];
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking { options, .. } = &selector.page else {
+            panic!("MiniMax M3 thinking options")
+        };
+        assert_eq!(
+            options,
+            &[
+                ReasoningPolicy::Off,
+                ReasoningPolicy::ServiceDefault,
+                ReasoningPolicy::Enabled { effort: None }
+            ]
+        );
+    }
+
+    #[test]
+    fn kimi_sdk_forced_reasoning_uses_only_verified_efforts() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::KimiSdk;
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .profiles
+            .get_mut("deepseek")
+            .unwrap()
+            .model = "kimi-k3.1-pro".into();
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "responses".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
+        view.capabilities.get_mut("deepseek").unwrap().levels =
+            vec!["low".into(), "high".into(), "max".into()];
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking { options, .. } = &selector.page else {
+            panic!("Kimi thinking options")
+        };
+        assert_eq!(
+            options,
+            &[
+                ReasoningPolicy::ServiceDefault,
+                ReasoningPolicy::Enabled {
+                    effort: Some("low".into())
+                },
+                ReasoningPolicy::Enabled {
+                    effort: Some("high".into())
+                },
+                ReasoningPolicy::Enabled {
+                    effort: Some("max".into())
+                },
+            ]
+        );
     }
 
     #[test]

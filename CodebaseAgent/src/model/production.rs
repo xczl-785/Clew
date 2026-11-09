@@ -1,10 +1,16 @@
 //! Production model choice. Legacy SDK configuration uses the fixed-provider raw stream adapter.
 #[cfg(test)]
+#[path = "production_chat_provider_tests.rs"]
+mod chat_provider_tests;
+#[cfg(test)]
 #[path = "production_deepseek_tests.rs"]
 mod deepseek_tests;
 #[cfg(test)]
 #[path = "production_go_tests.rs"]
 mod go_tests;
+#[cfg(test)]
+#[path = "production_kimi_tests.rs"]
+mod kimi_tests;
 #[cfg(test)]
 #[path = "production_mimo_tests.rs"]
 mod mimo_tests;
@@ -1122,6 +1128,9 @@ pub enum SdkProvider {
     MimoApi,
     MimoTokenPlan,
     OpenCodeGo,
+    Kimi,
+    Glm,
+    MiniMax,
 }
 impl SdkProvider {
     /// Default for a newly created profile; saved profiles keep their explicit protocol.
@@ -1145,6 +1154,13 @@ impl SdkProvider {
     pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
         match (self, protocol) {
             (Self::OpenAI | Self::OpenCodeGo, protocol) => protocol == ModelProtocol::Responses,
+            (Self::Kimi, protocol) => {
+                protocol == ModelProtocol::Responses
+                    && matches!(
+                        model,
+                        "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3"
+                    )
+            }
             (_, ModelProtocol::ChatCompletions) => true,
             (Self::DeepSeek, ModelProtocol::Responses) => {
                 matches!(model, "deepseek-flash" | "deepseek-v4-pro")
@@ -1153,20 +1169,23 @@ impl SdkProvider {
                 model,
                 "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
             ),
+            (Self::Glm | Self::MiniMax, ModelProtocol::Responses) => false,
         }
     }
 
     pub fn reasoning_dialect(self) -> Option<crate::ReasoningDialect> {
         match self {
-            Self::OpenAI | Self::OpenCodeGo => None,
+            Self::OpenAI | Self::OpenCodeGo | Self::Kimi => None,
             Self::DeepSeek => Some(crate::ReasoningDialect::Deepseek),
             Self::MimoApi | Self::MimoTokenPlan => Some(crate::ReasoningDialect::Mimo),
+            Self::Glm => Some(crate::ReasoningDialect::Glm),
+            Self::MiniMax => Some(crate::ReasoningDialect::Minimax),
         }
     }
 
     pub fn protocol(self) -> ModelProtocol {
         match self {
-            Self::OpenAI | Self::OpenCodeGo => ModelProtocol::Responses,
+            Self::OpenAI | Self::OpenCodeGo | Self::Kimi => ModelProtocol::Responses,
             _ => ModelProtocol::ChatCompletions,
         }
     }
@@ -1178,6 +1197,9 @@ impl SdkProvider {
             Self::MimoApi => "https://api.xiaomimimo.com/v1/",
             Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
             Self::OpenCodeGo => "https://opencode.ai/inference/go/",
+            Self::Kimi => "https://api.moonshot.ai/v1/",
+            Self::Glm => "https://open.bigmodel.cn/api/paas/v4/",
+            Self::MiniMax => "https://api.minimax.cn/v1/",
         }
     }
 
@@ -1187,6 +1209,53 @@ impl SdkProvider {
             (_, ModelProtocol::ChatCompletions) => "chat/completions",
             (_, ModelProtocol::Responses) => "responses",
         }
+    }
+
+    pub fn validate_reasoning(
+        self,
+        model: &str,
+        protocol: ModelProtocol,
+        policy: &super::ReasoningPolicy,
+    ) -> Result<(), &'static str> {
+        if !self.supports_protocol(model, protocol) {
+            return Err("SDK protocol is not supported for this model");
+        }
+        if self == Self::DeepSeek
+            && protocol == ModelProtocol::Responses
+            && policy
+                .effort()
+                .is_some_and(|e| !matches!(e, "low" | "high" | "max"))
+        {
+            return Err("DeepSeek supports low/high/max reasoning effort");
+        }
+        if matches!(self, Self::MimoApi | Self::MimoTokenPlan) && policy.effort().is_some() {
+            return Err("MiMo reasoning is a toggle, not effort levels");
+        }
+        let forced = match self {
+            Self::Kimi => true,
+            Self::Glm => matches!(model, "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx"),
+            Self::MiniMax => model == "MiniMax-M3.1-Flash",
+            _ => false,
+        };
+        if forced && matches!(policy, super::ReasoningPolicy::Off) {
+            return Err("this model requires thinking; off is not supported");
+        }
+        if matches!(self, Self::Kimi | Self::Glm)
+            && policy
+                .effort()
+                .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
+        {
+            return Err("this model supports low/high/max reasoning effort");
+        }
+        if self == Self::MiniMax
+            && policy.effort().is_some_and(|effort| {
+                model != "MiniMax-M3.1-Flash"
+                    || !matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+            })
+        {
+            return Err("MiniMax effort levels are supported only by M3.1 Flash");
+        }
+        Ok(())
     }
 
     pub(super) fn responses_scope(
@@ -1199,6 +1268,7 @@ impl SdkProvider {
         match self {
             Self::MimoApi => scope.connection.push_str(":mimo-api"),
             Self::MimoTokenPlan => scope.connection.push_str(":mimo-token-plan"),
+            Self::Kimi => scope.connection.push_str(":kimi"),
             Self::OpenCodeGo => {
                 scope.connection.push_str(":opencode-go");
                 scope.endpoint = reqwest::Url::parse(&config.base_url)
@@ -1228,8 +1298,14 @@ impl SdkModelConfig {
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
         }
-        if matches!(provider, SdkProvider::OpenAI | SdkProvider::OpenCodeGo)
-            && transport.extra_body != json!({})
+        if matches!(
+            provider,
+            SdkProvider::OpenAI
+                | SdkProvider::OpenCodeGo
+                | SdkProvider::Kimi
+                | SdkProvider::Glm
+                | SdkProvider::MiniMax
+        ) && transport.extra_body != json!({})
         {
             return Err("this SDK does not accept custom service options");
         }
@@ -1248,22 +1324,13 @@ impl SdkModelConfig {
         if transport.reasoning.dialect != dialect {
             return Err("SDK reasoning dialect mismatch");
         }
+        provider.validate_reasoning(
+            &transport.model_name,
+            transport.protocol,
+            &transport.reasoning.policy,
+        )?;
         if transport.protocol == ModelProtocol::Responses {
             transport.reasoning.validate_responses()?;
-            if provider == SdkProvider::DeepSeek
-                && transport
-                    .reasoning
-                    .policy
-                    .effort()
-                    .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
-            {
-                return Err("DeepSeek supports low/high/max reasoning effort");
-            }
-            if matches!(provider, SdkProvider::MimoApi | SdkProvider::MimoTokenPlan)
-                && transport.reasoning.policy.effort().is_some()
-            {
-                return Err("MiMo reasoning is a toggle, not effort levels");
-            }
             // DeepSeek documents /responses at its API root. Preserve custom routes
             // and all existing Chat URLs; freeze the actual endpoint into replay scope.
             if provider == SdkProvider::DeepSeek

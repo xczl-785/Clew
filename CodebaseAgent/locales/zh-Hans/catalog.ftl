@@ -25,6 +25,7 @@ catalog-issue-reference = 与官网参考不同，采用目录
 catalog-issue-unverifiable = 缺少有效档位，默认档位未确认
 
 catalog-missing-models = 目录缺少data/models数组
+catalog-glm-reference-endpoint = GLM官方参考目录仅适用于官方地址；覆盖地址可显式配置模型profile。
 
 catalog-too-many = 目录超过10000个模型
 

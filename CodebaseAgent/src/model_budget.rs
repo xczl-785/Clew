@@ -78,16 +78,49 @@ pub(crate) fn capacity(
             131_072,
             "https://mimo.mi.com/docs/en-US/tokenplan/integration/opencode",
         )),
+        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3") => Some((
+            1_000_000,
+            1_048_576,
+            "https://platform.kimi.ai/docs/api/responses",
+        )),
+        (AccessContext::Glm, "glm-5.3") => Some((
+            1_000_000,
+            131_072,
+            "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3",
+        )),
+        (AccessContext::Glm, "glm-5.3-flash" | "glm-5.3-flashx") => Some((
+            1_000_000,
+            131_072,
+            "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash",
+        )),
+        (AccessContext::MiniMax, "MiniMax-M3.1-Flash" | "MiniMax-M3") => Some((
+            1_000_000,
+            524_288,
+            "https://platform.minimax.cn/docs/api-reference/text-chat",
+        )),
         _ => None,
     };
     if let Some((context, output, url)) = official {
-        let source = format!("官方参考（核对2026-10-13；非实时API）：{url}");
+        let access = AccessContext::new(service.backend, service.effective_url());
+        let reviewed = if matches!(
+            access,
+            AccessContext::Kimi | AccessContext::Glm | AccessContext::MiniMax
+        ) {
+            "2026-11-09"
+        } else {
+            "2026-10-13"
+        };
+        let source = format!("官方参考（核对{reviewed}；非实时API）：{url}");
         if facts.context.is_none()
             && !actual
                 .is_some_and(|model| model.has_issue(crate::model_facts::CatalogField::Context))
         {
             facts.context = Some(context);
-            facts.context_source = source.clone();
+            facts.context_source = if matches!(access, AccessContext::Kimi | AccessContext::Glm) {
+                format!("{source}；文档1M的保守投影1,000,000")
+            } else {
+                source.clone()
+            };
             facts.context_origin = CapacityOrigin::Official;
         }
         if facts.output.is_none()
@@ -209,8 +242,8 @@ pub(crate) fn initial_sdk_text(
     capacity: &CapacityFacts,
 ) -> Result<InitialBudget, codebase_agent::i18n::Text> {
     use crate::access_diagnostics::AccessContext;
-    // New SDK profiles start with ReasoningOff. These are documented request
-    // defaults, distinct from the capacity ceiling (verified 2026-10-13):
+    // Initial request budgets are separate from capacity ceilings and from each
+    // provider's profile reasoning default. Older references were checked 2026-10-13:
     // https://api-docs.deepseek.com/api/create-chat-completion/
     // https://mimo.mi.com/docs/en-US/api/chat/openai-api
     let output_default = match (
@@ -223,6 +256,9 @@ pub(crate) fn initial_sdk_text(
             "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed" | "mimo-v2.5-pro",
         ) => 131_072,
         (AccessContext::MimoApi | AccessContext::MimoTokenPlan, "mimo-v2.5") => 32_768,
+        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3")
+        | (AccessContext::Glm, "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx")
+        | (AccessContext::MiniMax, "MiniMax-M3.1-Flash" | "MiniMax-M3") => 131_072,
         _ => SDK_FALLBACK_OUTPUT_TOKENS,
     };
     let context = capacity.context.unwrap_or(SDK_FALLBACK_CONTEXT_TOKENS);
@@ -289,6 +325,54 @@ pub(crate) fn synchronize(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glm_minimax_initial_request_budgets_do_not_claim_maximum_output() {
+        for (backend, model, ceiling) in [
+            (
+                crate::app_config::ServiceBackend::GlmSdk,
+                "glm-5.3",
+                131_072,
+            ),
+            (
+                crate::app_config::ServiceBackend::MinimaxSdk,
+                "MiniMax-M3.1-Flash",
+                524_288,
+            ),
+        ] {
+            let service = sdk_service(backend);
+            let facts = capacity(&service, model, None);
+            assert_eq!(facts.context_origin, CapacityOrigin::Official);
+            assert_eq!(facts.output, Some(ceiling));
+            let initial = initial_sdk(&service, model, &facts).unwrap();
+            assert_eq!(initial.output, 131_072);
+            assert_eq!(
+                initial.compact_threshold,
+                (initial.context - initial.output) * 4 / 5
+            );
+        }
+    }
+    #[test]
+    fn kimi_budget_keeps_request_default_distinct_from_capacity_and_uses_actual_context_first() {
+        let mut service = sdk_service(crate::app_config::ServiceBackend::KimiSdk);
+        let facts = capacity(&service, "kimi-k3.1-pro", None);
+        assert_eq!(
+            (facts.context, facts.output),
+            (Some(1_000_000), Some(1_048_576))
+        );
+        assert_eq!(facts.context_origin, CapacityOrigin::Official);
+        assert!(facts.context_source.contains("1M"));
+        let budget = initial_sdk(&service, "kimi-k3.1-pro", &facts).unwrap();
+        assert_eq!((budget.context, budget.output), (1_000_000, 131_072));
+        let actual = crate::model_catalog::parse(
+            &serde_json::json!({"data":[{"id":"kimi-k3.1-pro","context_length":1_048_576}]}),
+        )
+        .unwrap();
+        let facts = capacity(&service, "kimi-k3.1-pro", Some(&actual[0]));
+        assert_eq!(facts.context, Some(1_048_576));
+        assert_eq!(facts.context_origin, CapacityOrigin::Catalog);
+        service.base_url = "https://proxy.invalid/v1/".into();
+        assert!(capacity(&service, "kimi-k3.1-pro", None).context.is_none());
+    }
     fn sdk_service(
         backend: crate::app_config::ServiceBackend,
     ) -> crate::app_config::ServiceSettings {

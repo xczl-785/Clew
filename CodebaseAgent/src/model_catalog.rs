@@ -120,6 +120,7 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         );
         models.push(CatalogModel {
             id: id.to_owned(),
+            membership_origin: None,
             label: display_name.or(name).unwrap_or(id).to_owned(),
             context,
             output,
@@ -135,6 +136,50 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
         });
     }
     Ok(models)
+}
+
+fn parse_kimi(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    let mut models = parse(body)?;
+    let items = body
+        .get("data")
+        .or_else(|| body.get("models"))
+        .and_then(Value::as_array)
+        .expect("validated catalog");
+    for (model, item) in models.iter_mut().zip(items) {
+        model.metadata.thinking = catalog_support(item, "/supports_reasoning");
+    }
+    Ok(models)
+}
+
+fn glm_reference_catalog(scope: &CatalogScope) -> Vec<CatalogModel> {
+    let service = ServiceSettings {
+        display_name: None,
+        backend: scope.backend,
+        base_url: scope.endpoint.clone(),
+        auth: Authentication::None,
+        extra_body: serde_json::json!({}),
+        reasoning: None,
+    };
+    ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"]
+        .into_iter()
+        .map(|id| {
+            let metadata = crate::model_metadata::project(&service, id, None);
+            CatalogModel {
+                id: id.to_owned(),
+                label: id.to_owned(),
+                membership_origin: metadata.chat.origin.clone(),
+                // Capacity and effort remain official-reference projections downstream,
+                // rather than being relabeled as endpoint facts by catalog consumers.
+                context: None,
+                output: None,
+                effort: None,
+                context_source: String::new(),
+                output_source: String::new(),
+                metadata,
+                issues: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
@@ -198,8 +243,8 @@ pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
             CatalogField::OutputModalities,
             &mut model.issues,
         );
-        model.metadata.tools = go_support(item, "/capabilities/tools/supported");
-        model.metadata.thinking = go_support(item, "/capabilities/reasoning/supported");
+        model.metadata.tools = catalog_support(item, "/capabilities/tools/supported");
+        model.metadata.thinking = catalog_support(item, "/capabilities/reasoning/supported");
         if let Some(effort) = item
             .pointer("/capabilities/reasoning/effort")
             .filter(|value| !value.is_null())
@@ -214,7 +259,7 @@ pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     Ok(models)
 }
 
-fn go_support(item: &Value, path: &str) -> crate::model_facts::Evidence {
+fn catalog_support(item: &Value, path: &str) -> crate::model_facts::Evidence {
     use crate::model_facts::{Evidence, EvidenceOrigin, Support};
     let Some(value) = item.pointer(path).filter(|value| !value.is_null()) else {
         return Evidence::default();
@@ -453,6 +498,13 @@ async fn fetch_inner(
     cancellation: TurnCancellation,
 ) -> Result<Vec<CatalogModel>, Text> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
+    if scope.backend == ServiceBackend::GlmSdk {
+        return if context == AccessContext::Glm {
+            Ok(glm_reference_catalog(&scope))
+        } else {
+            Err(messages::catalog_glm_reference_endpoint().into())
+        };
+    }
     let failure = |kind, facts| -> Text {
         messages::catalog_failure_retained(failure_message(
             kind,
@@ -554,6 +606,8 @@ async fn fetch_inner(
         })?;
         if scope.backend == ServiceBackend::ChatgptSiwc {
             parse_siwc(&body)
+        } else if scope.backend == ServiceBackend::KimiSdk {
+            parse_kimi(&body)
         } else if scope.backend == ServiceBackend::OpencodeGo {
             parse_go(&body)
         } else {
@@ -566,6 +620,104 @@ async fn fetch_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn glm_override_catalog_is_a_localized_error_without_guessing_a_route() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let scope = CatalogScope {
+            backend: ServiceBackend::GlmSdk,
+            endpoint: format!("http://{}/custom/", listener.local_addr().unwrap()),
+            auth_source: Authentication::None,
+            auth: ModelAuth::None,
+            accounts_root: None,
+        };
+        let error = tokio::time::timeout(
+            Duration::from_secs(1),
+            fetch(scope, TurnCancellation::new()),
+        )
+        .await
+        .unwrap()
+        .err()
+        .unwrap();
+        for (language, expected) in [
+            ("en", "official endpoint"),
+            ("zh-Hans", "官方参考目录"),
+            ("zh-Hant", "官方參考目錄"),
+        ] {
+            let rendered = codebase_agent::i18n::LocaleSnapshot::new(language)
+                .unwrap()
+                .text(&error);
+            assert!(rendered.contains(expected), "{rendered}");
+        }
+        assert!(
+            matches!(listener.accept(),Err(error) if error.kind()==std::io::ErrorKind::WouldBlock)
+        );
+    }
+    #[test]
+    fn glm_documented_membership_is_explicit_and_legacy_membership_stays_unknown() {
+        use crate::model_facts::{EvidenceOrigin, Support};
+        let scope = CatalogScope {
+            backend: ServiceBackend::GlmSdk,
+            endpoint: "https://open.bigmodel.cn/api/paas/v4/".to_owned(),
+            auth_source: Authentication::None,
+            auth: ModelAuth::None,
+            accounts_root: None,
+        };
+        let models = glm_reference_catalog(&scope);
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            ["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"]
+        );
+        for model in models {
+            assert!(matches!(
+                model.membership_origin,
+                Some(EvidenceOrigin::OfficialReference { .. })
+            ));
+            assert_eq!(
+                model.metadata.applicability_for("chat_completions"),
+                Support::Supported
+            );
+            assert!(
+                model.context.is_none() && model.output.is_none() && model.effort.is_none(),
+                "reference capacities/levels use official fallback, not endpoint facts"
+            );
+        }
+        let parsed = parse(&serde_json::json!({"data":[{"id":"legacy-member"}]})).unwrap();
+        let mut cached = serde_json::to_value(&parsed[0]).unwrap();
+        cached.as_object_mut().unwrap().remove("membership_origin");
+        let old: CatalogModel = serde_json::from_value(cached).unwrap();
+        assert!(old.membership_origin.is_none());
+    }
+    #[test]
+    fn kimi_directory_reasoning_flag_is_actual_evidence_without_inferred_modalities() {
+        use crate::model_facts::{EvidenceOrigin, Support};
+        let body = serde_json::json!({"data":[
+            {"id":"kimi-k3.1-pro","context_length":1048576,"supports_image_in":true,"supports_reasoning":false},
+            {"id":"future-model","supports_reasoning":true},
+            {"id":"invalid","supports_reasoning":"yes"}
+        ]});
+        let models = parse_kimi(&body).unwrap();
+        assert_eq!(models[0].context, Some(1048576));
+        assert_eq!(models[0].metadata.thinking.state, Support::Unsupported);
+        assert!(
+            matches!(&models[0].metadata.thinking.origin, Some(EvidenceOrigin::Catalog {path,valid:true}) if path == "/supports_reasoning")
+        );
+        assert_eq!(models[1].metadata.thinking.state, Support::Supported);
+        assert_eq!(models[1].metadata.text_input.state, Support::Unknown);
+        assert_eq!(models[1].metadata.tools.state, Support::Unknown);
+        assert_eq!(models[2].metadata.thinking.state, Support::Unknown);
+        assert!(matches!(
+            &models[2].metadata.thinking.origin,
+            Some(EvidenceOrigin::Catalog { valid: false, .. })
+        ));
+        assert_eq!(
+            parse(&body).unwrap()[0].metadata.thinking.state,
+            Support::Unknown
+        );
+    }
     #[tokio::test]
     async fn go_catalog_uses_gateway_root_route_and_own_ua_without_conversation() {
         use std::io::{Read, Write};

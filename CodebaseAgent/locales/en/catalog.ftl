@@ -25,6 +25,7 @@ catalog-issue-reference = Differs from official reference; using catalog
 catalog-issue-unverifiable = No valid levels; default level unconfirmed
 
 catalog-missing-models = Catalog is missing the data/models array.
+catalog-glm-reference-endpoint = GLM reference models are available only for the official endpoint. For an override URL, configure an explicit model profile.
 
 catalog-too-many = Catalog exceeds 10,000 models.
 

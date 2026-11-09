@@ -121,6 +121,22 @@ pub(crate) fn project(
             [Supported, Supported, Supported, Supported, Supported],
             "https://api-docs.deepseek.com/quick_start/pricing/",
         )),
+        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://platform.kimi.ai/docs/api/chat",
+        )),
+        (AccessContext::Glm, "glm-5.3") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3",
+        )),
+        (AccessContext::Glm, "glm-5.3-flash" | "glm-5.3-flashx") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash",
+        )),
+        (AccessContext::MiniMax, "MiniMax-M3.1-Flash" | "MiniMax-M3") => Some((
+            [Supported, Supported, Supported, Supported, Supported],
+            "https://platform.minimax.cn/docs/api-reference/text-openai-api",
+        )),
         (
             AccessContext::MimoApi | AccessContext::MimoTokenPlan,
             "mimo-v2.6-pro"
@@ -146,7 +162,13 @@ pub(crate) fn project(
         _ => None,
     };
     if let Some((states, url)) = reference {
-        let reviewed = if context == AccessContext::Deepseek {
+        let reviewed = if matches!(
+            context,
+            AccessContext::Deepseek
+                | AccessContext::Kimi
+                | AccessContext::Glm
+                | AccessContext::MiniMax
+        ) {
             "2026-11-09"
         } else if id == "gpt-6.1-sol" {
             "2026-11-04"
@@ -185,6 +207,10 @@ pub(crate) fn project(
         .zip(states)
         {
             if field.state == Support::Unknown
+                && !matches!(
+                    field.origin,
+                    Some(EvidenceOrigin::Catalog { valid: false, .. })
+                )
                 && supported != Support::Unknown
                 && !catalog_field
                     .is_some_and(|field| actual.is_some_and(|model| model.has_issue(field)))
@@ -219,6 +245,20 @@ pub(crate) fn project(
                 );
             }
         }
+    }
+    if context == AccessContext::Kimi
+        && matches!(id, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3")
+        && result.responses.state == Unknown
+    {
+        let url = "https://platform.kimi.ai/docs/api/responses";
+        result.responses = Evidence::new(
+            Supported,
+            format!("官方文档回退（非实时API；核对2026-11-09）：{url}"),
+        )
+        .with_origin(EvidenceOrigin::OfficialReference {
+            url: url.to_owned(),
+            reviewed: "2026-11-09".to_owned(),
+        });
     }
     // Responses is separately documented; Chat support does not imply it.
     if context == AccessContext::Deepseek
@@ -280,6 +320,7 @@ pub(crate) fn project(
     // Effort is current endpoint evidence, including previously unknown model IDs.
     if let Some(model) = actual
         && let Some(effort) = &model.effort
+        && result.thinking.state != Unsupported
         && (!go || result.thinking.state == Unknown)
     {
         result.thinking = Evidence::new(
@@ -311,6 +352,23 @@ pub(crate) fn reference_effort(
     service: &ServiceSettings,
     id: &str,
 ) -> Option<crate::model_facts::CapabilityMetadata> {
+    let context = AccessContext::new(service.backend, service.effective_url());
+    let standard_levels: Option<&[&str]> = match (context, id) {
+        (AccessContext::Kimi, "kimi-k3.1-pro" | "kimi-k3.1-pro-highspeed" | "kimi-k3")
+        | (AccessContext::Glm, "glm-5.3" | "glm-5.3-flash" | "glm-5.3-flashx") => {
+            Some(&["low", "high", "max"])
+        }
+        (AccessContext::MiniMax, "MiniMax-M3.1-Flash") => {
+            Some(&["low", "medium", "high", "xhigh", "max"])
+        }
+        _ => None,
+    };
+    if let Some(levels) = standard_levels {
+        return Some(crate::model_facts::CapabilityMetadata {
+            levels: levels.iter().map(|level| (*level).to_owned()).collect(),
+            default_level: Some("max".to_owned()),
+        });
+    }
     if AccessContext::new(service.backend, service.effective_url()) == AccessContext::Openai {
         let (levels, default_level): (&[&str], Option<&str>) = match id {
             "gpt-6.1-sol" => (&["low", "medium", "high", "xhigh", "max"], None),
@@ -411,6 +469,86 @@ pub(crate) fn field_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selected_standard_provider_references_are_exact_and_keep_actual_negatives() {
+        for (backend, models, protocol, levels) in [
+            (
+                "kimi_sdk",
+                vec!["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3"],
+                "responses",
+                vec!["low", "high", "max"],
+            ),
+            (
+                "glm_sdk",
+                vec!["glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"],
+                "chat_completions",
+                vec!["low", "high", "max"],
+            ),
+            (
+                "minimax_sdk",
+                vec!["MiniMax-M3.1-Flash", "MiniMax-M3"],
+                "chat_completions",
+                vec!["low", "medium", "high", "xhigh", "max"],
+            ),
+        ] {
+            let mut service: ServiceSettings = serde_json::from_value(
+                serde_json::json!({"backend":backend,"base_url":"","auth":{"type":"none"}}),
+            )
+            .unwrap();
+            let known_model = models[0];
+            for id in models {
+                let metadata = project(&service, id, None);
+                assert_eq!(
+                    metadata.applicability_for(protocol),
+                    Support::Supported,
+                    "{backend} {id}"
+                );
+                assert_eq!(metadata.thinking.state, Support::Supported);
+                if id == "MiniMax-M3" {
+                    assert!(reference_effort(&service, id).is_none());
+                } else {
+                    let effort = reference_effort(&service, id).unwrap();
+                    assert_eq!(effort.levels, levels);
+                    assert_eq!(effort.default_level.as_deref(), Some("max"));
+                }
+                let mut catalog =
+                    crate::model_catalog::parse(&serde_json::json!({"data":[{"id":id}]})).unwrap();
+                catalog[0].metadata.thinking =
+                    Evidence::new(Support::Unsupported, "actual endpoint");
+                catalog[0].metadata.tools = Evidence::new(Support::Unsupported, "actual endpoint");
+                catalog[0].effort = Some(crate::model_facts::CapabilityMetadata {
+                    levels: vec!["high".to_owned()],
+                    default_level: None,
+                });
+                let actual = project(&service, id, Some(&catalog[0]));
+                assert_eq!(actual.thinking.state, Support::Unsupported);
+                assert_eq!(actual.tools.state, Support::Unsupported);
+                catalog[0].effort = None;
+                catalog[0].metadata.thinking =
+                    Evidence::new(Support::Unknown, "invalid actual flag").with_origin(
+                        EvidenceOrigin::Catalog {
+                            path: "/supports_reasoning".to_owned(),
+                            valid: false,
+                        },
+                    );
+                assert_eq!(
+                    project(&service, id, Some(&catalog[0])).thinking.state,
+                    Support::Unknown
+                );
+            }
+            assert_eq!(
+                project(&service, "future-model", None).applicability_for(protocol),
+                Support::Unknown
+            );
+            service.base_url = "https://proxy.example/v1/".to_owned();
+            assert_eq!(
+                project(&service, known_model, None).applicability_for(protocol),
+                Support::Unknown
+            );
+            assert!(reference_effort(&service, known_model).is_none());
+        }
+    }
+
     #[test]
     fn go_gateway_reference_requires_actual_text_member_and_keeps_negative_facts() {
         let config: crate::app_config::ConfigFile =

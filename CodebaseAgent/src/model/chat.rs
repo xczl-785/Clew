@@ -39,11 +39,17 @@ pub(super) fn to_genai_request_with_reasoning(
         messages.push(ChatMessage::user(context.render()));
     }
     let mut compaction_summary = None;
-    // A declared wire dialect alone does not imply the model consumes historical
-    // reasoning. Off and tool-free requests (including summaries) need readable
-    // assistant material; compatibility-required empty fields are independent.
-    let consumes_reasoning =
-        reasoning.dialect.is_some() && reasoning.policy.may_reason() && !request.tools().is_empty();
+    // GLM preserved thinking and MiniMax continuation retain factual thinking on
+    // ordinary and tool-free turns too. Legacy dialects keep their existing
+    // portable projection when thinking is off or no tools are supplied.
+    let preserves_reasoning = matches!(
+        reasoning.dialect,
+        Some(crate::ReasoningDialect::Glm | crate::ReasoningDialect::Minimax)
+    );
+    let consumes_reasoning = preserves_reasoning
+        || (reasoning.dialect.is_some()
+            && reasoning.policy.may_reason()
+            && !request.tools().is_empty());
     for entry in project(request.history(), None)? {
         match entry {
             Entry::Summary(text) => compaction_summary = Some(text),
@@ -86,8 +92,8 @@ pub(super) fn to_genai_request_with_reasoning(
                 }
                 // Empty fields belong only to the request, never to saved historical facts.
                 let requires_empty = reasoning.policy.may_reason()
-                    && reasoning.dialect.is_some()
-                    && (reasoning.dialect == Some(crate::ReasoningDialect::Deepseek) || has_calls);
+                    && (reasoning.dialect == Some(crate::ReasoningDialect::Deepseek)
+                        || (reasoning.dialect == Some(crate::ReasoningDialect::Mimo) && has_calls));
                 if !thoughts.is_empty() || requires_empty {
                     message = message.with_reasoning_content(Some(thoughts.join("\n")));
                 }

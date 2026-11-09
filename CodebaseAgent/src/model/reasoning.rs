@@ -132,10 +132,10 @@ impl ReasoningDeclaration {
         if self
             .supported_levels
             .iter()
-            .any(|level| !matches!(level.as_str(), "low" | "high" | "max") || !seen.insert(level))
+            .any(|level| !supports_effort(self.dialect, level) || !seen.insert(level))
         {
             return Err(
-                "custom DeepSeek-compatible declaration supports distinct low/high/max levels only",
+                "custom Chat reasoning declaration requires distinct supported effort levels",
             );
         }
         Ok(())
@@ -189,10 +189,11 @@ impl ReasoningOptions {
             return Err("custom Chat reasoning requires an explicit dialect declaration");
         }
         if let Some(effort) = self.policy.effort()
-            && (self.dialect != Some(ReasoningDialect::Deepseek)
-                || !matches!(effort, "low" | "high" | "max"))
+            && self
+                .dialect
+                .is_none_or(|dialect| !supports_effort(dialect, effort))
         {
-            return Err("only DeepSeek low/high/max effort is supported; MiMo is a toggle");
+            return Err("unsupported Chat reasoning effort for this dialect");
         }
         Ok(())
     }
@@ -209,11 +210,25 @@ impl ReasoningOptions {
             }
             ReasoningPolicy::ServiceDefault => {}
             ReasoningPolicy::Enabled { effort } => {
-                object.insert("thinking".to_owned(), json!({"type":"enabled"}));
+                let kind = if self.dialect == Some(ReasoningDialect::Minimax) {
+                    "adaptive"
+                } else {
+                    "enabled"
+                };
+                object.insert("thinking".to_owned(), json!({"type":kind}));
                 if let Some(effort) = effort {
                     object.insert("reasoning_effort".to_owned(), json!(effort));
                 }
             }
+        }
+        if self.dialect == Some(ReasoningDialect::Glm) {
+            // Standard GLM API otherwise clears historical thinking by default.
+            let thinking = object.entry("thinking").or_insert_with(|| json!({}));
+            thinking["clear_thinking"] = json!(false);
+        }
+        if self.dialect == Some(ReasoningDialect::Minimax) {
+            // Keep thinking in a separate factual field, never embedded in visible text.
+            object.insert("reasoning_split".to_owned(), json!(true));
         }
     }
     pub fn validate_history(
@@ -249,6 +264,16 @@ impl ReasoningOptions {
         Ok(())
     }
 }
+fn supports_effort(dialect: ReasoningDialect, effort: &str) -> bool {
+    match dialect {
+        ReasoningDialect::Deepseek | ReasoningDialect::Glm => {
+            matches!(effort, "low" | "high" | "max")
+        }
+        ReasoningDialect::Minimax => matches!(effort, "low" | "medium" | "high" | "xhigh" | "max"),
+        ReasoningDialect::Mimo => false,
+    }
+}
+
 fn received_error(message: &'static str) -> ModelError {
     ModelError::with_reason(
         ModelErrorKind::InvalidResponse,
@@ -256,3 +281,7 @@ fn received_error(message: &'static str) -> ModelError {
         message,
     )
 }
+
+#[cfg(test)]
+#[path = "glm_minimax_reasoning_tests.rs"]
+mod glm_minimax_tests;

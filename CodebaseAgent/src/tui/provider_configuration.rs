@@ -184,6 +184,9 @@ impl Configuration {
             ServiceBackend::MimoApiSdk,
             ServiceBackend::MimoTokenPlanSdk,
             ServiceBackend::OpencodeGo,
+            ServiceBackend::KimiSdk,
+            ServiceBackend::GlmSdk,
+            ServiceBackend::MinimaxSdk,
         ] {
             let existing = self
                 .view
@@ -1829,6 +1832,44 @@ mod tests {
         );
         assert!(edit.service.secret.is_none());
     }
+    #[test]
+    fn glm_minimax_sdk_entries_use_separate_key_forms() {
+        for label in ["GLM SDK", "MiniMax SDK"] {
+            let mut config = Configuration::new(view());
+            config.paste(label);
+            assert_eq!(config.providers().len(), 1);
+            config.key(key(KeyCode::Enter));
+            let Page::Form(form) = &mut config.page else {
+                panic!("SDK key form")
+            };
+            assert!(!form.custom());
+            assert_eq!(form.focus, 2);
+            assert!(form.edit().is_err());
+            form.paste("fake-sdk-key");
+            let edit = form.edit().unwrap();
+            assert_eq!(edit.service.service.backend.label(), label);
+            assert!(edit.model.is_none());
+        }
+    }
+
+    #[test]
+    fn kimi_sdk_entry_uses_key_form_without_protocol_choice() {
+        let mut config = Configuration::new(view());
+        config.paste("Kimi SDK");
+        assert_eq!(config.providers().len(), 1);
+        config.key(key(KeyCode::Enter));
+        let Page::Form(form) = &mut config.page else {
+            panic!("Kimi key form")
+        };
+        assert!(!form.custom());
+        assert_eq!(form.focus, 2);
+        assert!(form.edit().is_err());
+        form.paste("fake-kimi-key");
+        let edit = form.edit().unwrap();
+        assert_eq!(edit.service.service.backend.label(), "Kimi SDK");
+        assert!(edit.model.is_none());
+    }
+
     #[test]
     fn opencode_go_entry_uses_explicit_key_form_without_protocol_choice() {
         let mut config = Configuration::new(view());

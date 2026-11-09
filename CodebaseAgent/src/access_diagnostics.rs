@@ -13,6 +13,9 @@ pub(crate) enum AccessContext {
     MimoApi,
     MimoTokenPlan,
     OpenCodeGo,
+    Kimi,
+    Glm,
+    MiniMax,
 }
 
 impl AccessContext {
@@ -47,6 +50,9 @@ impl AccessContext {
             ServiceBackend::MimoApiSdk => Self::MimoApi,
             ServiceBackend::MimoTokenPlanSdk => Self::MimoTokenPlan,
             ServiceBackend::OpencodeGo => Self::OpenCodeGo,
+            ServiceBackend::KimiSdk => Self::Kimi,
+            ServiceBackend::GlmSdk => Self::Glm,
+            ServiceBackend::MinimaxSdk => Self::MiniMax,
             ServiceBackend::Custom => Self::Generic,
             ServiceBackend::ChatgptSiwc => Self::Siwc,
         }

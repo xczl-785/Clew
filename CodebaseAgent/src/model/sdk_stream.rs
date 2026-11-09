@@ -14,12 +14,13 @@ pub(super) fn request_body(
     let name = genai::ModelName::from(config.model_name.as_str());
     let (_, name) = name.namespace_and_name();
     let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
-    let wire_name =
-        if provider != SdkProvider::OpenAI && config.protocol == ModelProtocol::Responses {
-            config.model_name.as_str()
-        } else {
-            parsed_name
-        };
+    let wire_name = if matches!(provider, SdkProvider::Glm | SdkProvider::MiniMax)
+        || (provider != SdkProvider::OpenAI && config.protocol == ModelProtocol::Responses)
+    {
+        config.model_name.as_str()
+    } else {
+        parsed_name
+    };
     let mut body = match config.protocol {
         ModelProtocol::ChatCompletions => super::chat_wire::request_body(
             request,
@@ -34,7 +35,9 @@ pub(super) fn request_body(
     };
     match config.protocol {
         ModelProtocol::ChatCompletions => {
-            if let Some(effort) = suffix_effort.and_then(|e| e.as_keyword()) {
+            if !matches!(provider, SdkProvider::Glm | SdkProvider::MiniMax)
+                && let Some(effort) = suffix_effort.and_then(|e| e.as_keyword())
+            {
                 body["reasoning_effort"] = json!(effort);
             }
             let mut extra = json!({});
@@ -43,9 +46,11 @@ pub(super) fn request_body(
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());
             // Preserve genai 0.6.5's existing fixed-provider wire fields.
-            if ["gpt-5", "o1", "o3", "o4"]
-                .iter()
-                .any(|prefix| wire_name.starts_with(prefix))
+            if provider == SdkProvider::MiniMax
+                || (provider != SdkProvider::Glm
+                    && ["gpt-5", "o1", "o3", "o4"]
+                        .iter()
+                        .any(|prefix| wire_name.starts_with(prefix)))
             {
                 let budget = body.as_object_mut().unwrap().remove("max_tokens").unwrap();
                 body["max_completion_tokens"] = budget;

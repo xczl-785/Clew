@@ -135,6 +135,9 @@ pub(crate) fn add_issue(issues: &mut Vec<FieldIssue>, field: CatalogField, kind:
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CatalogModel {
     pub id: String,
+    /// Present for documentation-backed membership; absent in legacy/live catalogs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership_origin: Option<EvidenceOrigin>,
     pub label: String,
     pub context: Option<u64>,
     pub output: Option<u64>,

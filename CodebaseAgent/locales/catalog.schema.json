@@ -69,6 +69,11 @@
     "context": "Model catalog and field validation: missing-models",
     "max_columns": null
   },
+  "catalog-glm-reference-endpoint": {
+    "args": {},
+    "context": "GLM documented model membership is available only at the official standard API endpoint",
+    "max_columns": null
+  },
   "catalog-too-many": {
     "args": {},
     "context": "Model catalog and field validation: too-many",
