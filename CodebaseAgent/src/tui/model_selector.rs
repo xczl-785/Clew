@@ -1440,6 +1440,43 @@ mod tests {
     }
 
     #[test]
+    fn opencode_go_unknown_reasoning_offers_only_service_default() {
+        let mut view = view();
+        view.document
+            .as_mut()
+            .unwrap()
+            .models
+            .services
+            .get_mut("deepseek")
+            .unwrap()
+            .backend = crate::app_config::ServiceBackend::OpencodeGo;
+        let row = view
+            .rows
+            .iter_mut()
+            .find(|row| row.id == "deepseek")
+            .unwrap();
+        row.protocol = "responses".into();
+        row.reasoning_available = true;
+        row.working_reasoning = ReasoningPolicy::ServiceDefault;
+        view.capabilities
+            .get_mut("deepseek")
+            .unwrap()
+            .levels
+            .clear();
+        let mut selector = Selector::new(view);
+        selector.selected_id = Some("deepseek".into());
+        selector.key(key(KeyCode::Enter));
+        let Page::Thinking {
+            options, selected, ..
+        } = &selector.page
+        else {
+            panic!("Go thinking options")
+        };
+        assert_eq!(options, &[ReasoningPolicy::ServiceDefault]);
+        assert_eq!(*selected, 0);
+    }
+
+    #[test]
     fn unknown_chat_capability_preserves_enabled_policy_without_inventing_options() {
         let mut view = view();
         let row = view

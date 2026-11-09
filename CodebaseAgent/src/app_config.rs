@@ -91,6 +91,7 @@ pub(crate) enum ServiceBackend {
     DeepseekSdk,
     MimoApiSdk,
     MimoTokenPlanSdk,
+    OpencodeGo,
 }
 impl ServiceBackend {
     pub fn is_custom(&self) -> bool {
@@ -104,6 +105,7 @@ impl ServiceBackend {
             Self::DeepseekSdk => "DeepSeek SDK",
             Self::MimoApiSdk => "MiMo API SDK",
             Self::MimoTokenPlanSdk => "MiMo Token Plan SDK",
+            Self::OpencodeGo => "OpenCode Go",
         }
     }
     pub fn provider(self) -> Option<codebase_agent::SdkProvider> {
@@ -113,6 +115,7 @@ impl ServiceBackend {
             Self::DeepseekSdk => Some(codebase_agent::SdkProvider::DeepSeek),
             Self::MimoApiSdk => Some(codebase_agent::SdkProvider::MimoApi),
             Self::MimoTokenPlanSdk => Some(codebase_agent::SdkProvider::MimoTokenPlan),
+            Self::OpencodeGo => Some(codebase_agent::SdkProvider::OpenCodeGo),
         }
     }
 }
@@ -638,7 +641,11 @@ impl AppConfig {
                 {
                     return Err(Text::from(messages::config_sdk_thinking(name)));
                 }
-                if service.backend == ServiceBackend::OpenaiSdk && service.extra_body != json!({}) {
+                if matches!(
+                    service.backend,
+                    ServiceBackend::OpenaiSdk | ServiceBackend::OpencodeGo
+                ) && service.extra_body != json!({})
+                {
                     return Err(Text::from(messages::config_sdk_options(name)));
                 }
             }
@@ -1055,6 +1062,34 @@ mod tests {
         assert!(AppConfig::parse(&document.to_string()).is_err());
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn opencode_go_configuration_is_responses_only_and_has_explicit_auth() {
+        let mut document = json!({"models":{
+            "services":{"go":{"backend":"opencode_go","auth":{"type":"bearer_env","variable":"OPENCODE_GO_API_KEY"}}},
+            "profiles":{"go-model":{"service":"go","model":"catalog-text-model","protocol":"responses","reasoning":{"mode":"service_default"},
+                "context_window_tokens":8192,"max_output_tokens":1024,"output_reserve_tokens":1024,"compact_threshold_tokens":6000}}
+        }});
+        let parsed = AppConfig::parse(&document.to_string()).unwrap();
+        let model = parsed.resolve_model(Some("go-model")).unwrap();
+        assert_eq!(model.service.backend.label(), "OpenCode Go");
+        assert_eq!(model.endpoint(), "https://opencode.ai/inference/go/");
+        assert_eq!(model.reasoning_options().dialect, None);
+        assert_eq!(model.protocol, codebase_agent::ModelProtocol::Responses);
+        document["models"]["profiles"]["go-model"]["protocol"] = json!("chat_completions");
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["profiles"]["go-model"]["protocol"] = json!("responses");
+        document["models"]["services"]["go"]["auth"] = json!({"type":"none"});
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["services"]["go"]["auth"] =
+            json!({"type":"siwc_account","registration":"fixture-account"});
+        assert!(AppConfig::parse(&document.to_string()).is_err());
+        document["models"]["services"]["go"]["auth"] =
+            json!({"type":"bearer_env","variable":"OPENCODE_GO_API_KEY"});
+        document["models"]["services"]["go"]["extra_body"] =
+            json!({"thinking":{"type":"disabled"}});
         assert!(AppConfig::parse(&document.to_string()).is_err());
     }
 

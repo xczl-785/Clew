@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-09 官方接入渐进交付](2026-11-09-provider-expansion-delivery.md) | 脏基线独立归档、DeepSeek/MiMo Responses、Go目录/会话上下文及分阶段验证证据；当前阶段看STATUS |
 | [2026-11-09 规则发现与文件候选增强](2026-11-09-rule-discovery-and-file-search.md) | 用户接受根标记/fallback与@包含忽略项方案的范围、场景及交付验证 |
 | [2026-11-09 Deferred核查](2026-11-09-deferred-review.md) | 全局权限设置启动决定、恢复详情候选的历史来源与移除理由，以及两项Codex只读调查入口 |
 | [2026-11-06 权限与命令策略历史包](permissions/README.md) | 三份原计划、固定版本调查、三级权限/默认值/命令/UI分批交付与旧H5；验收与保留边界见[收口](closed/2026-11-06-permission-approval-ui.md) |

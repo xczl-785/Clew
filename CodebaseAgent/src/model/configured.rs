@@ -264,9 +264,14 @@ impl Model for ConfiguredModel {
                         0,
                     )
                 })?;
-                let response =
-                    super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body)
-                        .await?;
+                let response = super::sdk_stream::send(
+                    &self.client,
+                    &self.endpoint,
+                    &self.config.auth,
+                    &body,
+                    None,
+                )
+                .await?;
                 return super::responses::read_stream_with_scope(
                     response,
                     observer,

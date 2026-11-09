@@ -186,7 +186,8 @@ impl<M: Model + Send> Model for PolicyModel<M> {
             POLICY.to_owned(),
             request.history().to_vec(),
             request.tools().to_vec(),
-        );
+        )
+        .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
         if request.encoded_size_bytes() > self.input_limit {
             self.metrics.lock().unwrap().input_exceeded = true;
             return Err(ModelError::new(
@@ -509,6 +510,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].instructions(), POLICY);
+        assert_eq!(seen[0].conversation_thread_id(), Some("t"));
         let names: Vec<_> = seen[0].tools().iter().map(|tool| tool.name()).collect();
         assert_eq!(names.len(), 4);
         assert!(
@@ -545,6 +547,12 @@ mod tests {
         assert_eq!(report.decision, Decision::Denied);
         assert_eq!(report.attempts, 3);
         assert_eq!(seen.lock().unwrap().len(), 3);
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .all(|request| request.conversation_thread_id() == Some("t"))
+        );
         let (model, seen) = script([Ok(ModelResponse::final_text("not JSON"))]);
         let report = review_with_model(
             model,

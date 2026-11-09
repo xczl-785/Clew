@@ -699,8 +699,11 @@ impl ModelManagement {
                 let unavailable = unavailable.or_else(|| metadata.refusal_for(&profile.protocol));
                 let capability = Self::capability_for(service, profile, actual);
                 let reasoning_available = (capability.available
-                    || (service.backend == crate::app_config::ServiceBackend::OpenaiSdk
-                        && metadata.thinking.state == crate::model_metadata::Support::Unknown))
+                    || (matches!(
+                        service.backend,
+                        crate::app_config::ServiceBackend::OpenaiSdk
+                            | crate::app_config::ServiceBackend::OpencodeGo
+                    ) && metadata.thinking.state == crate::model_metadata::Support::Unknown))
                     && (profile.protocol == "chat_completions"
                         || (profile.protocol == "responses" && service.backend.is_custom())
                         || matches!(
@@ -710,6 +713,7 @@ impl ModelManagement {
                                 | crate::app_config::ServiceBackend::DeepseekSdk
                                 | crate::app_config::ServiceBackend::MimoApiSdk
                                 | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+                                | crate::app_config::ServiceBackend::OpencodeGo
                         ));
                 let policy = self
                     .remembered_policy(id, credentials)
@@ -1622,6 +1626,13 @@ impl ModelManagement {
         {
             view.default_level = None;
         }
+        if service.backend == crate::app_config::ServiceBackend::OpencodeGo
+            && metadata.thinking.state == Support::Unsupported
+        {
+            view.available = false;
+            view.levels.clear();
+            view.default_level = None;
+        }
         if service.backend == crate::app_config::ServiceBackend::DeepseekSdk
             && profile.protocol == "responses"
             && view.available
@@ -2166,6 +2177,7 @@ impl ModelManagement {
                     document.models.services[service].backend,
                     crate::app_config::ServiceBackend::ChatgptSiwc
                         | crate::app_config::ServiceBackend::OpenaiSdk
+                        | crate::app_config::ServiceBackend::OpencodeGo
                 ) {
                     codebase_agent::ReasoningPolicy::ServiceDefault
                 } else {
@@ -3769,6 +3781,95 @@ mod tests {
             codebase_agent::ReasoningPolicy::ServiceDefault
         );
         assert!(view.capabilities["deepseek"].levels.is_empty());
+    }
+
+    #[test]
+    fn opencode_go_profiles_follow_catalog_and_preserve_other_services() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        let before = manager.document().unwrap();
+        let mut document = before.clone();
+        document.models.services.insert(
+            "go".into(),
+            serde_json::from_value(serde_json::json!({
+                "backend":"opencode_go", "auth":{"type":"local_credential","reference":"go-fixture"}
+            }))
+            .unwrap(),
+        );
+        manager.save_document(&document).unwrap();
+        let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+            {"id":"catalog-dynamic-text-model"},
+            {"id":"catalog-audio-model","input_modalities":["audio"]}
+        ]}))
+        .unwrap();
+        manager
+            .populate_sdk_profiles("go", &models, "go-test-scope")
+            .unwrap();
+        let after = manager.document().unwrap();
+        assert!(
+            before
+                .models
+                .profiles
+                .iter()
+                .all(|(id, profile)| *profile == after.models.profiles[id])
+        );
+        assert_eq!(before.models.default_profile, after.models.default_profile);
+        let profile = after
+            .models
+            .profiles
+            .values()
+            .find(|p| p.service == "go")
+            .unwrap();
+        assert_eq!(profile.model, "catalog-dynamic-text-model");
+        assert_eq!(profile.protocol, "responses");
+        assert_eq!(
+            profile.reasoning,
+            codebase_agent::ReasoningPolicy::ServiceDefault
+        );
+        assert_eq!(
+            after
+                .models
+                .profiles
+                .values()
+                .filter(|p| p.service == "go")
+                .count(),
+            1
+        );
+        let credentials = FakeCredentials::default();
+        credentials
+            .0
+            .borrow_mut()
+            .insert("go-fixture".into(), "fake-go-key".into());
+        let view = manager.view_with_credentials(&credentials);
+        let row = view.rows.iter().find(|row| row.service_id == "go").unwrap();
+        assert!(row.unavailable.is_none());
+        assert!(row.reasoning_available);
+        assert_eq!(
+            row.metadata.thinking.state,
+            crate::model_metadata::Support::Unknown
+        );
+        assert!(view.capabilities[&row.id].levels.is_empty());
+    }
+
+    #[test]
+    fn opencode_go_explicit_no_thinking_overrules_contradictory_effort() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let manager = fixture.management();
+        let mut document = manager.document().unwrap();
+        let service = document.models.services.get_mut("deepseek").unwrap();
+        service.backend = crate::app_config::ServiceBackend::OpencodeGo;
+        service.base_url.clear();
+        let profile = document.models.profiles.get_mut("deepseek").unwrap();
+        profile.protocol = "responses".into();
+        let reported = crate::model_catalog::parse_go(&serde_json::json!({"data":[{
+            "id":profile.model,
+            "capabilities":{"reasoning":{"supported":false,"effort":["high"]}}
+        }]}))
+        .unwrap();
+        let capability = ModelManagement::capability_for(service, profile, Some(&reported[0]));
+        assert!(!capability.available);
+        assert!(capability.levels.is_empty());
+        assert!(capability.default_level.is_none());
     }
 
     #[test]

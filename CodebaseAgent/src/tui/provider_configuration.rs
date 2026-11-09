@@ -183,6 +183,7 @@ impl Configuration {
             ServiceBackend::DeepseekSdk,
             ServiceBackend::MimoApiSdk,
             ServiceBackend::MimoTokenPlanSdk,
+            ServiceBackend::OpencodeGo,
         ] {
             let existing = self
                 .view
@@ -1828,6 +1829,26 @@ mod tests {
         );
         assert!(edit.service.secret.is_none());
     }
+    #[test]
+    fn opencode_go_entry_uses_explicit_key_form_without_protocol_choice() {
+        let mut config = Configuration::new(view());
+        config.paste("OpenCode Go");
+        assert_eq!(config.providers().len(), 1);
+        assert_eq!(config.providers()[0].label, "OpenCode Go");
+        config.key(key(KeyCode::Enter));
+        let Page::Form(form) = &mut config.page else {
+            panic!("Go key form");
+        };
+        assert!(!form.custom());
+        assert_eq!(form.focus, 2);
+        assert!(form.edit().is_err());
+        form.paste("fake-opencode-go-key");
+        let edit = form.edit().unwrap();
+        assert_eq!(edit.service.service.backend.label(), "OpenCode Go");
+        assert_eq!(edit.service.secret.as_deref(), Some("fake-opencode-go-key"));
+        assert!(edit.model.is_none());
+    }
+
     #[test]
     fn openai_sdk_entry_uses_existing_key_form_without_custom_fields() {
         let mut config = Configuration::new(view());

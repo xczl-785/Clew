@@ -29,7 +29,11 @@
 
 ## 提示缓存亲和
 
-所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek/MiMo Responses不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
+Go会话身份与以下OpenAI缓存亲和独立：每个生成请求发送`x-opencode-session`为所属持久Thread ID；主方、该Thread压缩、reviewer及标题沿用该值，子Thread使用自身值，恢复后不变。请求上下文不写入模型正文、不新增持久格式；Agent从既有identity取值，重建请求方显式传递。Go缺少该身份时在网络前明确拒绝，生成与目录均使用CBA自己的UA；目录不制造对话身份。
+
+Go复用公共Responses终态、完整原生状态和工具批次准入，回放scope区分Go服务身份；不因网关路由或翻译承诺底层模型全部原生能力。Go不发送prompt_cache_key，以自己的稳定session Header提供亲和；既有OpenAI及Custom缓存字段不变。
+
+所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek/MiMo Responses不发送该字段。本条OpenAI缓存亲和不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式；Go会话Header遵循上文独立规则。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
 
 ## 用量计量与缓存写
 

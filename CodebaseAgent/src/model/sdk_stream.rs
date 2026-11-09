@@ -87,6 +87,7 @@ pub(super) async fn send(
     endpoint: &str,
     auth: &ModelAuth,
     body: &Value,
+    go_session: Option<&str>,
 ) -> Result<reqwest::Response, ModelError> {
     if body.get("input").is_some() {
         super::responses_diagnostics::request(body);
@@ -95,6 +96,12 @@ pub(super) async fn send(
         .post(endpoint)
         .header("Accept", "text/event-stream")
         .json(body);
+    if let Some(session) = go_session {
+        request = request.header("x-opencode-session", session).header(
+            "User-Agent",
+            concat!("codebase-agent/", env!("CARGO_PKG_VERSION")),
+        );
+    }
     if let ModelAuth::Bearer(key) = auth {
         request = request.bearer_auth(key);
     }
@@ -177,7 +184,7 @@ mod diagnostic_tests {
             .unwrap();
         });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let error = send(&client, &endpoint, &ModelAuth::None, &json!({}))
+        let error = send(&client, &endpoint, &ModelAuth::None, &json!({}), None)
             .await
             .unwrap_err();
         worker.join().unwrap();

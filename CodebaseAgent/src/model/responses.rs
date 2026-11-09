@@ -85,12 +85,13 @@ fn configured_request_body_for_service(
         provider,
         Some(super::SdkProvider::MimoApi | super::SdkProvider::MimoTokenPlan)
     );
+    let go = provider == Some(super::SdkProvider::OpenCodeGo);
     if !config.reasoning.policy.may_reason() {
         let mut body = request_body(request, model, config.max_output_tokens, &config.extra_body)?;
         if deepseek {
             deepseek_request_fields(&mut body);
         }
-        if mimo {
+        if mimo || go {
             body.as_object_mut().unwrap().remove("prompt_cache_key");
         }
         return Ok(body);
@@ -125,6 +126,9 @@ fn configured_request_body_for_service(
         body.as_object_mut().unwrap().remove("prompt_cache_key");
     } else {
         body["include"] = json!(["reasoning.encrypted_content"]);
+    }
+    if go {
+        body.as_object_mut().unwrap().remove("prompt_cache_key");
     }
     super::history_projection::check_wire_size(request, &body)?;
     Ok(body)

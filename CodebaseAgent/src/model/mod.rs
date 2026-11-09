@@ -219,6 +219,7 @@ pub struct ModelRequest {
     history: Vec<HistoryEntry>,
     tools: Vec<ToolSpec>,
     cache_root_thread_id: Option<String>,
+    conversation_thread_id: Option<String>,
 }
 
 impl ModelRequest {
@@ -229,6 +230,7 @@ impl ModelRequest {
             history,
             tools,
             cache_root_thread_id: None,
+            conversation_thread_id: None,
         }
     }
 
@@ -244,6 +246,16 @@ impl ModelRequest {
 
     pub fn cache_root_thread_id(&self) -> Option<&str> {
         self.cache_root_thread_id.as_deref()
+    }
+
+    /// Persistent owning Thread identity, separate from shared prompt-cache affinity.
+    pub fn with_conversation_thread_id(mut self, thread_id: Option<String>) -> Self {
+        self.conversation_thread_id = thread_id;
+        self
+    }
+
+    pub fn conversation_thread_id(&self) -> Option<&str> {
+        self.conversation_thread_id.as_deref()
     }
 
     pub fn with_instruction_context(
@@ -682,6 +694,19 @@ mod tests {
         assert_eq!(request.cache_root_thread_id(), None);
         let request = request.with_cache_root_thread_id(Some("root-thread".to_owned()));
         assert_eq!(request.cache_root_thread_id(), Some("root-thread"));
+    }
+
+    #[test]
+    fn conversation_identity_is_independent_of_cache_root_and_content_size() {
+        let base = ModelRequest::new("i".into(), vec![], vec![]);
+        assert_eq!(base.conversation_thread_id(), None);
+        let request = base
+            .clone()
+            .with_cache_root_thread_id(Some("root".into()))
+            .with_conversation_thread_id(Some("child".into()));
+        assert_eq!(request.clone().conversation_thread_id(), Some("child"));
+        assert_eq!(request.cache_root_thread_id(), Some("root"));
+        assert_eq!(request.encoded_size_bytes(), base.encoded_size_bytes());
     }
 
     #[test]

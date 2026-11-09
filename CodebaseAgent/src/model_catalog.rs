@@ -136,6 +136,145 @@ pub(crate) fn parse(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     }
     Ok(models)
 }
+
+pub(crate) fn parse_go(body: &Value) -> Result<Vec<CatalogModel>, Text> {
+    let items = body["data"]
+        .as_array()
+        .ok_or_else(messages::catalog_missing_models)?;
+    // Reuse membership/label validation without interpreting foreign flat keys.
+    let labels = items
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "id":item["id"], "name":item["name"], "display_name":item["display_name"]
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut models = parse(&serde_json::json!({"data":labels}))?;
+    for (model, item) in models.iter_mut().zip(items) {
+        (model.context, model.context_source) = number(
+            item,
+            &["/limit/context"],
+            CatalogField::Context,
+            &mut model.issues,
+        );
+        (model.output, model.output_source) = number(
+            item,
+            &["/limit/output"],
+            CatalogField::Output,
+            &mut model.issues,
+        );
+        if item
+            .get("limit")
+            .is_some_and(|value| !value.is_null() && !value.is_object())
+        {
+            add_issue(
+                &mut model.issues,
+                CatalogField::Context,
+                FieldIssueKind::Invalid,
+            );
+            add_issue(
+                &mut model.issues,
+                CatalogField::Output,
+                FieldIssueKind::Invalid,
+            );
+        }
+        if model.context == Some(1) {
+            add_issue(
+                &mut model.issues,
+                CatalogField::Context,
+                FieldIssueKind::InsufficientCapacity,
+            );
+        }
+        model.metadata.text_input = go_modality(
+            item,
+            "/modalities/input",
+            CatalogField::InputModalities,
+            &mut model.issues,
+        );
+        model.metadata.text_output = go_modality(
+            item,
+            "/modalities/output",
+            CatalogField::OutputModalities,
+            &mut model.issues,
+        );
+        model.metadata.tools = go_support(item, "/capabilities/tools/supported");
+        model.metadata.thinking = go_support(item, "/capabilities/reasoning/supported");
+        if let Some(effort) = item
+            .pointer("/capabilities/reasoning/effort")
+            .filter(|value| !value.is_null())
+        {
+            // Go declares an ordered level array, without an implied default.
+            model.effort = crate::model_capabilities::parse_catalog_effort(
+                &serde_json::json!({"effort":{"supported_levels":effort}}),
+                &mut model.issues,
+            );
+        }
+    }
+    Ok(models)
+}
+
+fn go_support(item: &Value, path: &str) -> crate::model_facts::Evidence {
+    use crate::model_facts::{Evidence, EvidenceOrigin, Support};
+    let Some(value) = item.pointer(path).filter(|value| !value.is_null()) else {
+        return Evidence::default();
+    };
+    Evidence::new(
+        match value.as_bool() {
+            Some(true) => Support::Supported,
+            Some(false) => Support::Unsupported,
+            None => Support::Unknown,
+        },
+        format!("当前端点目录{path}"),
+    )
+    .with_origin(EvidenceOrigin::Catalog {
+        path: path.to_owned(),
+        valid: value.is_boolean(),
+    })
+}
+
+fn go_modality(
+    item: &Value,
+    path: &str,
+    field: CatalogField,
+    issues: &mut Vec<FieldIssue>,
+) -> crate::model_facts::Evidence {
+    use crate::model_facts::{Evidence, EvidenceOrigin, Support};
+    let Some(value) = item.pointer(path).filter(|value| !value.is_null()) else {
+        return Evidence::default();
+    };
+    // Go uses MIME names such as image/jpeg; other provider parsing stays unchanged.
+    let modalities = value.as_array().filter(|values| {
+        values.len() <= 64
+            && values.iter().all(|value| {
+                value.as_str().is_some_and(|token| {
+                    !token.is_empty()
+                        && token.len() <= 128
+                        && token.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric()
+                                || matches!(byte, b'_' | b'-' | b'/' | b'.' | b'+')
+                        })
+                })
+            })
+    });
+    if modalities.is_none() {
+        add_issue(issues, field, FieldIssueKind::Invalid);
+    }
+    Evidence::new(
+        match modalities {
+            Some(values) if values.iter().any(|value| value.as_str() == Some("text")) => {
+                Support::Supported
+            }
+            Some(_) => Support::Unsupported,
+            None => Support::Unknown,
+        },
+        format!("当前端点目录{path}"),
+    )
+    .with_origin(EvidenceOrigin::Catalog {
+        path: path.to_owned(),
+        valid: modalities.is_some(),
+    })
+}
 /// SIWC is an account catalog: membership and display ordering come from `models`.
 pub(crate) fn parse_siwc(body: &Value) -> Result<Vec<CatalogModel>, Text> {
     let models = body["models"]
@@ -343,9 +482,19 @@ async fn fetch_inner(
         .map_err(|_| messages::catalog_http_initialization())?;
     let fetch = async {
         let mut request = client.get(
-            url.join("models")
-                .map_err(|_| messages::catalog_join_url())?,
+            url.join(if scope.backend == ServiceBackend::OpencodeGo {
+                "v1/models"
+            } else {
+                "models"
+            })
+            .map_err(|_| messages::catalog_join_url())?,
         );
+        if scope.backend == ServiceBackend::OpencodeGo {
+            request = request.header(
+                reqwest::header::USER_AGENT,
+                concat!("codebase-agent/", env!("CARGO_PKG_VERSION")),
+            );
+        }
         if scope.backend == ServiceBackend::ChatgptSiwc {
             let Authentication::SiwcAccount { registration } = &scope.auth_source else {
                 return Err(messages::catalog_missing_account().into());
@@ -405,6 +554,8 @@ async fn fetch_inner(
         })?;
         if scope.backend == ServiceBackend::ChatgptSiwc {
             parse_siwc(&body)
+        } else if scope.backend == ServiceBackend::OpencodeGo {
+            parse_go(&body)
         } else {
             parse(&body)
         }
@@ -415,6 +566,102 @@ async fn fetch_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn go_catalog_uses_gateway_root_route_and_own_ua_without_conversation() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/gateway", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 2048];
+            while !bytes.windows(4).any(|chunk| chunk == b"\r\n\r\n") {
+                let count = stream.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                bytes.extend_from_slice(&buffer[..count]);
+            }
+            let headers = String::from_utf8(bytes).unwrap().to_ascii_lowercase();
+            assert!(headers.starts_with("get /gateway/v1/models "));
+            assert!(headers.contains(concat!(
+                "user-agent: codebase-agent/",
+                env!("CARGO_PKG_VERSION")
+            )));
+            assert!(headers.contains("authorization: bearer fixture-go-key"));
+            assert!(!headers.contains("x-opencode-session"));
+            let body = r#"{"data":[{"id":"fixture-member","limit":{"context":1000000},"capabilities":{"tools":{"supported":true}}}]}"#;
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        });
+        let models = fetch(
+            CatalogScope {
+                backend: ServiceBackend::OpencodeGo,
+                endpoint,
+                auth_source: Authentication::BearerEnv {
+                    variable: "fixture".to_owned(),
+                },
+                auth: ModelAuth::Bearer("fixture-go-key".to_owned()),
+                accounts_root: None,
+            },
+            TurnCancellation::new(),
+        )
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(models[0].context, Some(1000000));
+        assert_eq!(
+            models[0].metadata.tools.state,
+            crate::model_facts::Support::Supported
+        );
+    }
+
+    #[test]
+    fn go_catalog_preserves_nested_facts_without_inventing_gateway_protocols_or_defaults() {
+        use crate::model_facts::{EvidenceOrigin, Support};
+        let fixture = serde_json::json!({"object":"list","data":[{
+            "id":"deepseek-v4.1-flash",
+            "limit":{"context":1000000,"output":384000},
+            "modalities":{"input":["text","image/jpeg","image/png"],"output":["text"]},
+            "capabilities":{"tools":{"supported":true},"reasoning":{"supported":true,"effort":["low","high","max"]}},
+            "api":{"chat-completions":{"base_url":"https://opencode.ai/inference/go/openai/v1"}}
+        },{
+            "id":"nontext", "limit":{"context":"invalid","output":8192},
+            "modalities":{"input":["audio/wav"],"output":["audio/wav"]},
+            "capabilities":{"tools":{"supported":false},"reasoning":{"supported":false}}
+        },{"id":"id-only"}]});
+        let models = parse_go(&fixture).unwrap();
+        assert_eq!(models[0].context, Some(1000000));
+        assert_eq!(models[0].output, Some(384000));
+        assert_eq!(models[0].context_source, "目录/limit/context");
+        assert_eq!(models[0].metadata.text_input.state, Support::Supported);
+        assert!(
+            matches!(&models[0].metadata.text_input.origin, Some(EvidenceOrigin::Catalog {path,valid:true}) if path == "/modalities/input")
+        );
+        assert_eq!(models[0].metadata.tools.state, Support::Supported);
+        assert_eq!(models[0].metadata.thinking.state, Support::Supported);
+        assert_eq!(
+            models[0].effort.as_ref().unwrap().levels,
+            ["low", "high", "max"]
+        );
+        assert!(models[0].effort.as_ref().unwrap().default_level.is_none());
+        assert_eq!(models[0].metadata.responses.state, Support::Unknown);
+        assert_eq!(models[0].metadata.chat.state, Support::Unknown);
+        assert!(models[1].context.is_none() && models[1].has_issue(CatalogField::Context));
+        assert_eq!(models[1].output, Some(8192));
+        assert_eq!(models[1].metadata.text_input.state, Support::Unsupported);
+        assert_eq!(models[1].metadata.tools.state, Support::Unsupported);
+        assert_eq!(models[1].metadata.thinking.state, Support::Unsupported);
+        assert_eq!(models[2].metadata.text_input.state, Support::Unknown);
+        assert!(models[2].context.is_none() && models[2].effort.is_none());
+        // Nested Go keys must not change another provider's catalog semantics.
+        assert!(parse(&fixture).unwrap()[0].context.is_none());
+        let invalid = parse_go(&serde_json::json!({"data":[{"id":"bad","modalities":{"input":["text",5]},"capabilities":{"tools":{"supported":"yes"},"reasoning":{"effort":["low","low"]}}}]})).unwrap();
+        assert_eq!(invalid[0].metadata.text_input.state, Support::Unknown);
+        assert!(invalid[0].has_issue(CatalogField::InputModalities));
+        assert_eq!(invalid[0].metadata.tools.state, Support::Unknown);
+        assert!(invalid[0].effort.is_none() && invalid[0].has_issue(CatalogField::EffortLevels));
+    }
     #[test]
     fn siwc_catalog_uses_only_visible_slugs_in_server_order_and_actual_effort() {
         let models = parse_siwc(&serde_json::json!({"models":[

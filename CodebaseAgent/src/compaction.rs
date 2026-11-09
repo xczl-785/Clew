@@ -75,7 +75,8 @@ where
         let compaction_request =
             ModelRequest::new(request.instructions().to_owned(), history, Vec::new())
                 .with_instruction_context(request.instruction_context().cloned())
-                .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned));
+                .with_cache_root_thread_id(request.cache_root_thread_id().map(str::to_owned))
+                .with_conversation_thread_id(request.conversation_thread_id().map(str::to_owned));
 
         match self
             .model
@@ -123,11 +124,15 @@ mod tests {
             vec![HistoryEntry::UserMessage("task".to_owned())],
             vec![],
         )
-        .with_instruction_context(Some(snapshot.clone()));
+        .with_instruction_context(Some(snapshot.clone()))
+        .with_cache_root_thread_id(Some("root".into()))
+        .with_conversation_thread_id(Some("child".into()));
         let mut compactor = ModelCompactor::new(CaptureModel(None));
         assert_eq!(compactor.compact(&request).await.unwrap(), "summary");
         let sent = compactor.into_model().0.unwrap();
         assert_eq!(sent.instruction_context(), Some(&snapshot));
+        assert_eq!(sent.cache_root_thread_id(), Some("root"));
+        assert_eq!(sent.conversation_thread_id(), Some("child"));
         assert_eq!(sent.history().len(), 2);
         assert!(sent.tools().is_empty());
     }

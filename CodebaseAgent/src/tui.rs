@@ -888,7 +888,7 @@ where
                                 title_eligible = false;
                                 if let (Some(context), Some(question), Ok(answer)) = (managed, title_question, &result)
                                     && let Some(path) = &context.current_path {
-                                    titles.start(context.catalog.clone(), path.clone(), &question, answer.content());
+                                    titles.start(context.catalog.clone(), path.clone(), &state.thread_id, &question, answer.content());
                                 }
                             }
                             state.finish_turn(result);

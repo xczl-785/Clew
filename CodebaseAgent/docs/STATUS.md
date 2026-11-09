@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `SDK expansion P2 verified; P3 OpenCode Go in progress` |
-| Active | P0/P1已提交f6ed7d9/3086576；P2 MiMo两产品Responses确定性验证通过，旧Chat不迁移；进入P3 Go，独立会话上下文已准备，目录/生成接线进行中。真实体验未验证 |
-| Recommended action | 归档P2并完成P3 Go目录、生成与全部辅助请求Headers；随后集中复核与安装。P4候选产品/区域仍待选择，不自动迁移旧profile |
+| State | `SDK expansion P0-P3 delivered and installed; user experience and P4 scope pending` |
+| Active | P0基线、P1 DeepSeek、P2 MiMo及P3 Go已完成相关确定性验证并标准构建安装；新官方配置自动确定协议，旧Chat不迁移。真实体验及P4产品/地区待确定 |
+| Recommended action | 体验/configure中的OpenCode Go及已支持Responses；确定P4百炼/GLM/Kimi/MiniMax的具体产品和地区后继续，不自动调用模型或迁移旧profile |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,8 +16,9 @@
 
 ### SDK扩展渐进计划（2026-11-09）
 
-用户已确认官方SDK按厂商/模型自动确定协议、Custom继续显示Chat/Responses；Go必须支持。[接入评估汇总](research/2026-11-09-sdk-integration-assessment.md)、[Rust客户端源码审计](research/2026-11-09-rust-client-assessment.md)及[厂商兼容矩阵](research/2026-11-09-provider-compatibility-matrix.md)已转入[架构渐进计划](practice/model-provider-expansion-plan.md)。用户要求脏基线第一：P0归档文档基线→P1协议选择与DeepSeek→P2 MiMo→P3 Go→P4新增厂商逐项→P5收口；Go稳定conversation建议每Thread独立、辅助请求沿用所属Thread，与缓存root分开，已随计划获准实施。计划开始时基点68e8ac4，3份已跟踪文档修改及6份本专题未跟踪文档，暂存区为空，无生产代码差异；执行时重新盘点，不清理或认领新增未知改动。async-openai BYOT保留为未来备选，本批复用公共HTTP/SSE及事实校验；旧显式Chat不自动改写。新增产品/区域及旧profile升级按选定切片明确。P0基点f6ed7d9已提交；P1代码与本地HTTP/SSE、领域恢复、配置/管理/UI回归已通过，证据和一次并行日志测试波动见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。P0/P1轻量复核已完成；P2两产品及相关回归通过，记录见同一交付文档；继续P3，之后做P2/P3集中复核。尚未安装本轮产物、未迁移用户配置、未调用真实模型，候选厂商的产品/区域仍待选。
+用户已确认官方接入自动选协议、Custom保留两格式、Go必须支持，并接受脏基线优先的[渐进计划](practice/model-provider-expansion-plan.md)。P0独立文档基点`f6ed7d9`、P1 DeepSeek `3086576`、P2 MiMo `ae96020`已归档；P3 Go已实现目录、真实嵌套资料、Responses生成及全部调用方稳定Thread Header。旧显式Chat不迁移，未知/覆盖地址不套官方默认保证。P0/P1及P2/P3轻量复核完成，Go真实生成URL回放scope及DeepSeek官方root识别问题已修正，无已知阻塞。
 
+相关模型114、状态15、配置/UI86、目录/资料/诊断26及独立上下文/标题、本地化检查通过；生产组在最后统一生成路径后再跑24项通过。一次并行日志断言波动及准确测试范围见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。Windows标准脚本构建安装成功，实际dev-install产物与安装文件SHA-256一致。未读取真实凭据或调用生成接口，公开Go目录GET不代表订阅权限或网关保真已验收。P4候选产品/地区尚待用户选择，当前批次技术交付不关闭整个专题P5或用户理解复核。
 ### 项目规则发现与文件候选增强（2026-11-09）
 
 用户选择的[根标记/fallback方案](research/2026-11-09-project-rule-discovery.md)和[@文件候选方案C](research/2026-11-09-at-file-ignore-policy.md)均已实现。前者增加用户级发现配置，保持权限/预算/Session快照，子方继承已捕获策略；后者在候选框按F9显式包含忽略项，关闭恢复默认，旧结果失效且活动Turn不新扫描。60项相关测试通过，格式和差异检查通过，Windows日常构建安装成功且SHA-256一致；未调用真实模型、未做完整平台验收，用户体验待确认。不增加trust、全局fallback、路径直达或非Git默认变化。交付与验证见[本轮记录](archive/2026-11-09-rule-discovery-and-file-search.md)。

@@ -93,6 +93,7 @@ pub(crate) fn project(
         return result;
     }
     let context = AccessContext::new(service.backend, service.effective_url());
+    let go = service.backend == crate::app_config::ServiceBackend::OpencodeGo;
     let reference = match (context, id) {
         (AccessContext::Openai, "gpt-6.1-sol") => Some((
             [Supported, Supported, Supported, Supported, Supported],
@@ -258,9 +259,28 @@ pub(crate) fn project(
             reviewed: "2026-11-09".to_owned(),
         });
     }
+    // Gateway compatibility applies to actual text members, not guessed model IDs
+    // or the upstream-native API names returned in Go's catalog.
+    if context == AccessContext::OpenCodeGo
+        && actual.is_some()
+        && result.text_input.state == Supported
+        && result.text_output.state == Supported
+        && result.responses.state == Unknown
+    {
+        let url = "https://opencode.ai/docs/console/harnesses/";
+        result.responses = Evidence::new(
+            Supported,
+            format!("官方Go网关文本模型Responses兼容（核对2026-11-09）：{url}"),
+        )
+        .with_origin(EvidenceOrigin::OfficialReference {
+            url: url.to_owned(),
+            reviewed: "2026-11-09".to_owned(),
+        });
+    }
     // Effort is current endpoint evidence, including previously unknown model IDs.
     if let Some(model) = actual
         && let Some(effort) = &model.effort
+        && (!go || result.thinking.state == Unknown)
     {
         result.thinking = Evidence::new(
             if effort.levels.is_empty() {
@@ -268,10 +288,19 @@ pub(crate) fn project(
             } else {
                 Support::Supported
             },
-            "当前端点目录/effort",
+            if go {
+                "当前端点目录/capabilities/reasoning/effort"
+            } else {
+                "当前端点目录/effort"
+            },
         )
         .with_origin(EvidenceOrigin::Catalog {
-            path: "/effort".to_owned(),
+            path: if go {
+                "/capabilities/reasoning/effort"
+            } else {
+                "/effort"
+            }
+            .to_owned(),
             valid: true,
         });
     }
@@ -383,6 +412,55 @@ pub(crate) fn field_issues(
 mod tests {
     use super::*;
     #[test]
+    fn go_gateway_reference_requires_actual_text_member_and_keeps_negative_facts() {
+        let config: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models.services["deepseek"].clone();
+        service.backend = crate::app_config::ServiceBackend::OpencodeGo;
+        service.base_url.clear();
+        let mut catalog = crate::model_catalog::parse_go(&serde_json::json!({"data":[{
+            "id":"arbitrary-current-model", "modalities":{"input":["text","image/jpeg"],"output":["text"]},
+            "capabilities":{"tools":{"supported":true},"reasoning":{"supported":false,"effort":["high"]}},
+            "api":{"chat-completions":{}}
+        },{"id":"audio-model", "modalities":{"input":["audio/wav"],"output":["audio/wav"]}}]})).unwrap();
+        let metadata = project(&service, &catalog[0].id, Some(&catalog[0]));
+        assert_eq!(metadata.applicability_for("responses"), Support::Supported);
+        assert_eq!(metadata.thinking.state, Support::Unsupported);
+        assert!(
+            matches!(metadata.responses.origin, Some(EvidenceOrigin::OfficialReference { url, .. }) if url == "https://opencode.ai/docs/console/harnesses/")
+        );
+        assert_eq!(
+            project(&service, &catalog[0].id, None).responses.state,
+            Support::Unknown
+        );
+        assert_eq!(
+            project(&service, &catalog[1].id, Some(&catalog[1])).applicability_for("responses"),
+            Support::Unsupported
+        );
+        catalog[0].metadata.responses = Evidence::new(Support::Unsupported, "actual catalog");
+        assert_eq!(
+            project(&service, &catalog[0].id, Some(&catalog[0]))
+                .responses
+                .state,
+            Support::Unsupported
+        );
+        catalog[0].metadata.responses = Evidence::default();
+        for endpoint in [
+            "https://opencode.ai/inference/",
+            "https://opencode.ai/zen/go/",
+            "https://proxy.example/",
+        ] {
+            service.base_url = endpoint.to_owned();
+            assert_eq!(
+                project(&service, &catalog[0].id, Some(&catalog[0]))
+                    .responses
+                    .state,
+                Support::Unknown
+            );
+        }
+    }
+
+    #[test]
     fn mimo_responses_references_keep_product_and_model_scope_without_fake_effort_levels() {
         use crate::app_config::ServiceBackend;
         let config: crate::app_config::ConfigFile =
@@ -483,6 +561,11 @@ mod tests {
         assert_eq!(
             project(&service, "deepseek-future", None).responses.state,
             Support::Unknown
+        );
+        service.base_url = "https://api.deepseek.com/".to_owned();
+        assert_eq!(
+            project(&service, "deepseek-flash", None).responses.state,
+            Support::Supported
         );
         service.base_url = "https://proxy.example/v1".to_owned();
         assert_eq!(

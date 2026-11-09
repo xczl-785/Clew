@@ -5,7 +5,7 @@
 - **id**: `model-services`
 - **name**: 可配置模型服务
 - **summary**: 从单一应用配置管理SDK专项及自定义模型与独立凭据，Provider配置与模型选择独立，支持Custom草稿测试和同会话切换。
-- **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
+- **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、OpenCode Go、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: `/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`
 - **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`
 - **verification**: 既有管理、目录、认证与模型切换证据沿用；本次职责拆分未重跑测试。历史执行与真实服务范围见文末。
@@ -17,6 +17,8 @@
 ### MS-001: 启动配置决定服务和模型
 
 DeepSeek固定接入已支持精确Flash/Pro的Responses：新建官方目录profile自动采用Responses，旧Chat不迁移；支持关闭/服务默认/low/high/max及明文思考、工具状态保存回放。技术验证使用本地HTTP/SSE与状态夹具，真实服务体验仍待验证。MiMo API与Token Plan的三款已核实v2.6文本模型也支持Responses及关闭/默认/开启，产品回放身份隔离；旧Chat保持可用。
+
+`/configure`可选择OpenCode Go并保存独立API key，后台获取Go真实目录；新profile为Responses/ServiceDefault。生成自动携带本Thread稳定session及CBA UA，目录和生成走不同gateway路径；主方、子方、压缩、审批和自动标题已接入同一身份传递规则。真实订阅权限、区域及网关翻译效果仍需用户体验。
 
 服务接入类型、profile、默认选择及配置时机遵循[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)。SDK与自定义在同一列表管理，不按模型名推断；MiMo API与Token Plan有独立类型、默认端点和认证。新Thread创建前验证选择与认证，托管空白页不要求预先提供未使用服务的key；压缩跟随当前profile与backend。
 

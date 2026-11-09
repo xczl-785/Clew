@@ -37,3 +37,34 @@ P1代码提交为`3086576`。P2沿已建立的公共协议边界扩展v2.6三型
 预期红证据为SDK拒绝Responses、目录新建仍Chat、选择器错误显示强度；实现后绿。新增2项本地wire/原状态测试通过，覆盖Off/Default/Enabled实际字段、两个产品HTTP路径、明文保留及交叉回放隔离。资料层8项通过；配置/管理/UI去重60项通过。完整model组串行112项通过（其中包含并行准备的Go独立上下文单测），格式及差异检查通过。P2有界复核未见阻塞，不迁移用户配置、不调用真实模型，实际体验仍待验证。
 
 Go会话上下文已独立并行准备，尚不随P2提交；P3再集成目录、生成接口及Headers。公开GET Go目录核对发现其容量/模态/能力使用嵌套字段，因此P3需显式读取真实rich字段，不能只用基础id清单或误把原生API列表当成网关全部格式。
+
+## P3：OpenCode Go
+
+P2提交为`ae96020`。新增独立`opencode_go`服务及配置入口，显式API key、Responses-only、空extra_body，新建动态目录profile默认ServiceDefault。gateway base为`https://opencode.ai/inference/go/`；目录追加`v1/models`，生成追加`openai/v1/responses`，均发送CBA自己的UA。
+
+实际公开目录GET不需要密钥，已核对其真实嵌套limit/modalities/capabilities；Go专属解析保留字段来源，支持MIME模态、显式能力否定和没有默认值的effort数组。官方Responses兼容参考只用于实际目录text成员，不以底层native api列表推断网关全部格式；未知、非text或覆盖地址不获得虚假官方保证。
+
+`conversation_thread_id`来自已有持久Thread身份，主采样、两层压缩、reviewer重建及重试、自动标题显式传递；子Thread独立，cache root不变。只有Go发送器把它映射到`x-opencode-session`，没有身份先拒绝、不产生生成请求；目录不伪造对话身份。Go原生scope保留独立服务身份及真实生成URL。
+
+P2/P3轻量复核发现scope.endpoint原先仍为通用`/responses`，已修正为真实`/openai/v1/responses`并加断言；未发现其他阻塞。另修复显式DeepSeek官方root未获参考的问题：root与/v1都识别，原安全URL匹配及其他路径限制不变。
+
+验证：
+
+- 模型组串行114项通过；包括Go缺身份前置拒绝、实际路径/UA/Thread Header、跨模型实例稳定、真实Agent读文件→保存Thread→新Session恢复续聊和压缩；同时回归DeepSeek/MiMo、旧Chat/OpenAI/Custom/SIWC。
+- `responses_state`15项通过。
+- 独立上下文相关lib测试10项、自动标题6项通过；只增加请求上下文，不增加持久字段。
+- Go配置/管理/选择器/Provider表单去重86项通过、1项原导出测试忽略。
+- 目录11项、资料9项、诊断6项通过；官方DeepSeek root后续修正再跑资料9项和诊断6项通过。
+- 红证据覆盖缺身份时错误进入网络、Go嵌套容量未读取、入口/schema缺失、默认Off及effort覆盖明确否定；对应修改后转绿。
+
+未读取真实凭据、未调用付费或真实生成接口；唯一外部运行核对是公开Go目录GET。服务账号资格、区域、真实多轮及网关翻译保真仍待用户体验。P4候选的具体产品/地区尚未确定，不能以P0–P3交付冒充整批新增厂商或整专题P5关闭。
+
+## 本批安装与收口
+
+P0/P1及P2/P3两次集中轻量复核完成；Go生成路径由SdkProvider私有方法统一拥有，HTTP与scope共同使用，防止两个拼接点再次漂移。最后生产组24项串行回归通过；本地化8项、cargo fmt检查和diff检查通过。静态UTF-8及本批文档链接检查通过。
+
+标准`./scripts/dev-install.ps1 -NoPathUpdate`成功构建并安装Windows debug程序。校验对象是脚本实际产物`target/dev-install/x86_64-pc-windows-msvc/debug/codebase-agent.exe`，与`C:/Users/Admin/.cargo/bin/codebase-agent.exe`指纹一致；最初误拿默认target/debug比较已纠正，不修改安装逻辑。
+
+SHA-256：`BF79A00568DC49208B2E56B04D58FB5C6899177F59D47F0FC01631DD77CA32EE`。
+
+本批完成P0–P3的确定性技术交付和安装，旧用户配置没有迁移；真实服务体验、理解复核及P4具体厂商产品/地区仍保留。未把候选未开工或未覆盖平台写成已完成，也未自动请求真实生成服务。

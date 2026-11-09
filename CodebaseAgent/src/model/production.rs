@@ -3,6 +3,9 @@
 #[path = "production_deepseek_tests.rs"]
 mod deepseek_tests;
 #[cfg(test)]
+#[path = "production_go_tests.rs"]
+mod go_tests;
+#[cfg(test)]
 #[path = "production_mimo_tests.rs"]
 mod mimo_tests;
 #[cfg(test)]
@@ -108,118 +111,131 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn openai_sdk_runs_repository_tools_persists_and_replays_a_fresh_session() {
+    async fn sdk_responses_run_repository_tools_persist_and_replay_a_fresh_session() {
         use crate::{
             Agent, AgentLimits, JsonlThreadStore, RepositoryBinding, SessionIdentity, ToolRegistry,
         };
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "codebase-openai-sdk-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(root.join("repository")).unwrap();
-        std::fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
-        let binding = RepositoryBinding::new(root.join("repository")).unwrap();
-        let log = root.join("thread.jsonl");
-        let (url, worker) = mock_sse_sequence(vec![
-            reasoning_done_events(
-                responses_complete(json!([
-                    {"type":"reasoning","summary":[],"encrypted_content":"persisted-opaque"},
-                    {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
-                    {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
-                ])),
-                "persisted-stream-opaque",
-            ),
-            reply_events(responses_complete(
-                json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"main.rs:1 contains main"}]}]),
-            )),
-            reply_events(responses_complete(
-                json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered answer"}]}]),
-            )),
-        ]);
-        let mut frozen = config(SdkProvider::OpenAI, url);
-        if let ProductionModelConfig::Sdk(config) = &mut frozen {
-            config.transport.reasoning.policy = super::super::ReasoningPolicy::ServiceDefault;
-        }
-        let mut agent = Agent::with_tool_executor(
-            ProductionModel::new(frozen.clone()),
-            ToolRegistry::new(binding.clone()),
-            AgentLimits::new(1, 1024 * 1024).unwrap(),
-            SessionIdentity::new("sdk-thread", "first-session").unwrap(),
-        )
-        .with_thread_store(JsonlThreadStore::create(&log, "sdk-thread", &binding).unwrap())
-        .unwrap();
-        agent.run_turn("read main.rs").await.unwrap();
-        drop(agent);
-        let mut restored = Agent::with_tool_executor(
-            ProductionModel::new(frozen.clone()),
-            ToolRegistry::new(binding),
-            AgentLimits::new(1, 1024 * 1024).unwrap(),
-            SessionIdentity::new("sdk-thread", "second-session").unwrap(),
-        )
-        .with_thread_store(JsonlThreadStore::open(&log).unwrap())
-        .unwrap();
-        restored.run_turn("continue").await.unwrap();
-        drop(restored);
-        let requests = worker.join().unwrap();
-        assert_eq!(requests.len(), 3);
-        for (_, body) in &requests {
-            assert_eq!(body["store"], false);
-            assert!(body.get("reasoning").is_none());
-            assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
-            assert!(body.get("previous_response_id").is_none());
-            assert_eq!(body["tools"].as_array().unwrap().len(), 4);
-        }
-        for (_, body) in &requests[1..] {
-            let input = body["input"].as_array().unwrap();
-            assert!(
-                input
-                    .iter()
-                    .any(|item| item["encrypted_content"] == "persisted-stream-opaque")
+        for provider in [SdkProvider::OpenAI, SdkProvider::OpenCodeGo] {
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "codebase-openai-sdk-{}-{unique}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(root.join("repository")).unwrap();
+            std::fs::write(root.join("repository/main.rs"), "fn main() {}\n").unwrap();
+            let binding = RepositoryBinding::new(root.join("repository")).unwrap();
+            let log = root.join("thread.jsonl");
+            let (url, worker) = mock_sse_sequence(vec![
+                reasoning_done_events(
+                    responses_complete(json!([
+                        {"type":"reasoning","summary":[],"encrypted_content":"persisted-opaque"},
+                        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"reading the source"}]},
+                        {"type":"function_call","status":"completed","call_id":"wire-read","name":"read_file","arguments":"{\"path\":\"main.rs\",\"start_line\":1,\"end_line\":1}"}
+                    ])),
+                    "persisted-stream-opaque",
+                ),
+                reply_events(responses_complete(
+                    json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"main.rs:1 contains main"}]}]),
+                )),
+                reply_events(responses_complete(
+                    json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered answer"}]}]),
+                )),
+            ]);
+            let mut frozen = config(provider, url);
+            if let ProductionModelConfig::Sdk(config) = &mut frozen {
+                config.transport.reasoning.policy = super::super::ReasoningPolicy::ServiceDefault;
+            }
+            let mut agent = Agent::with_tool_executor(
+                ProductionModel::new(frozen.clone()),
+                ToolRegistry::new(binding.clone()),
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new("sdk-thread", "first-session").unwrap(),
+            )
+            .with_thread_store(JsonlThreadStore::create(&log, "sdk-thread", &binding).unwrap())
+            .unwrap();
+            agent.run_turn("read main.rs").await.unwrap();
+            drop(agent);
+            let mut restored = Agent::with_tool_executor(
+                ProductionModel::new(frozen.clone()),
+                ToolRegistry::new(binding),
+                AgentLimits::new(1, 1024 * 1024).unwrap(),
+                SessionIdentity::new("sdk-thread", "second-session").unwrap(),
+            )
+            .with_thread_store(JsonlThreadStore::open(&log).unwrap())
+            .unwrap();
+            restored.run_turn("continue").await.unwrap();
+            drop(restored);
+            let requests = worker.join().unwrap();
+            assert_eq!(requests.len(), 3);
+            for (headers, body) in &requests {
+                if provider == SdkProvider::OpenCodeGo {
+                    assert!(headers.starts_with("POST /custom/v1/openai/v1/responses "));
+                    assert!(
+                        headers
+                            .to_ascii_lowercase()
+                            .contains("x-opencode-session: sdk-thread")
+                    );
+                    assert!(body.get("prompt_cache_key").is_none());
+                }
+
+                assert_eq!(body["store"], false);
+                assert!(body.get("reasoning").is_none());
+                assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
+                assert!(body.get("previous_response_id").is_none());
+                assert_eq!(body["tools"].as_array().unwrap().len(), 4);
+            }
+            for (_, body) in &requests[1..] {
+                let input = body["input"].as_array().unwrap();
+                assert!(
+                    input
+                        .iter()
+                        .any(|item| item["encrypted_content"] == "persisted-stream-opaque")
+                );
+                assert!(
+                    input
+                        .iter()
+                        .any(|item| item["type"] == "function_call"
+                            && item["call_id"] == "wire-read")
+                );
+                assert!(
+                    input
+                        .iter()
+                        .any(|item| item["type"] == "function_call_output"
+                            && item["call_id"] == "wire-read"
+                            && item["output"].as_str().unwrap().contains("fn main()"))
+                );
+                assert!(input.iter().any(|item| item["role"] == "assistant"
+                    && item["content"][0]["text"] == "reading the source"));
+            }
+            let persisted = std::fs::read_to_string(&log).unwrap();
+            assert!(!persisted.contains("sdk-fake-frozen-key"));
+            assert!(persisted.contains("wire-read"));
+            assert!(persisted.contains("persisted-stream-opaque"));
+            assert!(!persisted.contains("persisted-opaque"));
+            assert_eq!(
+                std::fs::read_to_string(root.join("repository/main.rs")).unwrap(),
+                "fn main() {}\n"
             );
-            assert!(
-                input
-                    .iter()
-                    .any(|item| item["type"] == "function_call" && item["call_id"] == "wire-read")
+            std::fs::remove_dir_all(&root).unwrap();
+            let (url, worker) = mock_reply(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"compact summary"}]}])).to_string(), 200);
+            assert_eq!(
+                ModelCompactor::new(ProductionModel::new(config(provider, url)))
+                    .compact(&request().with_conversation_thread_id(Some("sdk-thread".into())))
+                    .await
+                    .unwrap(),
+                "compact summary"
             );
+            let (_, compact) = worker.join().unwrap();
             assert!(
-                input
-                    .iter()
-                    .any(|item| item["type"] == "function_call_output"
-                        && item["call_id"] == "wire-read"
-                        && item["output"].as_str().unwrap().contains("fn main()"))
+                compact
+                    .get("tools")
+                    .is_none_or(|tools| tools.as_array().unwrap().is_empty())
             );
-            assert!(input.iter().any(|item| item["role"] == "assistant"
-                && item["content"][0]["text"] == "reading the source"));
+            assert_eq!(compact["reasoning"]["effort"], "none");
         }
-        let persisted = std::fs::read_to_string(&log).unwrap();
-        assert!(!persisted.contains("sdk-fake-frozen-key"));
-        assert!(persisted.contains("wire-read"));
-        assert!(persisted.contains("persisted-stream-opaque"));
-        assert!(!persisted.contains("persisted-opaque"));
-        assert_eq!(
-            std::fs::read_to_string(root.join("repository/main.rs")).unwrap(),
-            "fn main() {}\n"
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-        let (url, worker) = mock_reply(responses_complete(json!([{"type":"message","role":"assistant","content":[{"type":"output_text","text":"compact summary"}]}])).to_string(), 200);
-        assert_eq!(
-            ModelCompactor::new(ProductionModel::new(config(SdkProvider::OpenAI, url)))
-                .compact(&request())
-                .await
-                .unwrap(),
-            "compact summary"
-        );
-        let (_, compact) = worker.join().unwrap();
-        assert!(
-            compact
-                .get("tools")
-                .is_none_or(|tools| tools.as_array().unwrap().is_empty())
-        );
-        assert_eq!(compact["reasoning"]["effort"], "none");
     }
 
     // Existing complete-reply admission fixtures are encoded as terminal SSE facts.
@@ -1105,6 +1121,7 @@ pub enum SdkProvider {
     DeepSeek,
     MimoApi,
     MimoTokenPlan,
+    OpenCodeGo,
 }
 impl SdkProvider {
     /// Default for a newly created profile; saved profiles keep their explicit protocol.
@@ -1127,7 +1144,7 @@ impl SdkProvider {
 
     pub fn supports_protocol(self, model: &str, protocol: ModelProtocol) -> bool {
         match (self, protocol) {
-            (Self::OpenAI, protocol) => protocol == ModelProtocol::Responses,
+            (Self::OpenAI | Self::OpenCodeGo, protocol) => protocol == ModelProtocol::Responses,
             (_, ModelProtocol::ChatCompletions) => true,
             (Self::DeepSeek, ModelProtocol::Responses) => {
                 matches!(model, "deepseek-flash" | "deepseek-v4-pro")
@@ -1141,7 +1158,7 @@ impl SdkProvider {
 
     pub fn reasoning_dialect(self) -> Option<crate::ReasoningDialect> {
         match self {
-            Self::OpenAI => None,
+            Self::OpenAI | Self::OpenCodeGo => None,
             Self::DeepSeek => Some(crate::ReasoningDialect::Deepseek),
             Self::MimoApi | Self::MimoTokenPlan => Some(crate::ReasoningDialect::Mimo),
         }
@@ -1149,7 +1166,7 @@ impl SdkProvider {
 
     pub fn protocol(self) -> ModelProtocol {
         match self {
-            Self::OpenAI => ModelProtocol::Responses,
+            Self::OpenAI | Self::OpenCodeGo => ModelProtocol::Responses,
             _ => ModelProtocol::ChatCompletions,
         }
     }
@@ -1160,6 +1177,15 @@ impl SdkProvider {
             Self::DeepSeek => "https://api.deepseek.com/v1/",
             Self::MimoApi => "https://api.xiaomimimo.com/v1/",
             Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
+            Self::OpenCodeGo => "https://opencode.ai/inference/go/",
+        }
+    }
+
+    fn generation_path(self, protocol: ModelProtocol) -> &'static str {
+        match (self, protocol) {
+            (Self::OpenCodeGo, _) => "openai/v1/responses",
+            (_, ModelProtocol::ChatCompletions) => "chat/completions",
+            (_, ModelProtocol::Responses) => "responses",
         }
     }
 
@@ -1173,6 +1199,14 @@ impl SdkProvider {
         match self {
             Self::MimoApi => scope.connection.push_str(":mimo-api"),
             Self::MimoTokenPlan => scope.connection.push_str(":mimo-token-plan"),
+            Self::OpenCodeGo => {
+                scope.connection.push_str(":opencode-go");
+                scope.endpoint = reqwest::Url::parse(&config.base_url)
+                    .expect("validated Go base URL")
+                    .join(self.generation_path(config.protocol))
+                    .expect("fixed Go generation path")
+                    .into();
+            }
             _ => {}
         }
         scope
@@ -1194,8 +1228,10 @@ impl SdkModelConfig {
         if !matches!(transport.auth, ModelAuth::Bearer(_)) {
             return Err("SDK requires a Bearer key");
         }
-        if provider == SdkProvider::OpenAI && transport.extra_body != json!({}) {
-            return Err("OpenAI SDK does not accept custom service options");
+        if matches!(provider, SdkProvider::OpenAI | SdkProvider::OpenCodeGo)
+            && transport.extra_body != json!({})
+        {
+            return Err("this SDK does not accept custom service options");
         }
         if transport.extra_body != json!({})
             && transport.extra_body != json!({"thinking":{"type":"disabled"}})
@@ -1373,10 +1409,7 @@ impl SdkModel {
             http = http.no_proxy();
         }
         let endpoint = url
-            .join(match config.protocol {
-                ModelProtocol::ChatCompletions => "chat/completions",
-                ModelProtocol::Responses => "responses",
-            })
+            .join(provider.generation_path(config.protocol))
             .expect("validated endpoint")
             .into();
         Self {
@@ -1398,6 +1431,16 @@ impl SdkModel {
         request: ModelRequest,
         observer: &mut dyn super::ModelContentObserver,
     ) -> Result<ModelSample, ModelError> {
+        let go_session = if self.provider == SdkProvider::OpenCodeGo {
+            Some(request.conversation_thread_id().ok_or_else(|| {
+                ModelError::new(
+                    super::ModelErrorKind::RequestRejected,
+                    "OpenCode Go requires a conversation identity",
+                )
+            })?)
+        } else {
+            None
+        };
         self.config
             .reasoning
             .validate_history(request.history(), !request.tools().is_empty())
@@ -1422,8 +1465,14 @@ impl SdkModel {
                     );
                 }
             })?;
-        let response =
-            super::sdk_stream::send(&self.client, &self.endpoint, &self.config.auth, &body).await?;
+        let response = super::sdk_stream::send(
+            &self.client,
+            &self.endpoint,
+            &self.config.auth,
+            &body,
+            go_session,
+        )
+        .await?;
         match self.config.protocol {
             ModelProtocol::Responses => {
                 super::responses::read_stream_with_scope(

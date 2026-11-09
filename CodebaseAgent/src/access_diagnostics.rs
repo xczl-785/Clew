@@ -12,6 +12,7 @@ pub(crate) enum AccessContext {
     Deepseek,
     MimoApi,
     MimoTokenPlan,
+    OpenCodeGo,
 }
 
 impl AccessContext {
@@ -26,6 +27,9 @@ impl AccessContext {
             return Self::Generic;
         };
         let expected = reqwest::Url::parse(provider.endpoint()).expect("fixed SDK URL");
+        let official_path = actual.path().trim_end_matches('/')
+            == expected.path().trim_end_matches('/')
+            || (backend == ServiceBackend::DeepseekSdk && actual.path() == "/");
         if actual.scheme() != "https"
             || actual.host_str() != expected.host_str()
             || actual.port_or_known_default() != expected.port_or_known_default()
@@ -33,7 +37,7 @@ impl AccessContext {
             || actual.password().is_some()
             || actual.query().is_some()
             || actual.fragment().is_some()
-            || actual.path().trim_end_matches('/') != expected.path().trim_end_matches('/')
+            || !official_path
         {
             return Self::Generic;
         }
@@ -42,6 +46,7 @@ impl AccessContext {
             ServiceBackend::DeepseekSdk => Self::Deepseek,
             ServiceBackend::MimoApiSdk => Self::MimoApi,
             ServiceBackend::MimoTokenPlanSdk => Self::MimoTokenPlan,
+            ServiceBackend::OpencodeGo => Self::OpenCodeGo,
             ServiceBackend::Custom => Self::Generic,
             ServiceBackend::ChatgptSiwc => Self::Siwc,
         }
@@ -250,16 +255,26 @@ mod tests {
     #[test]
     fn only_confirmed_sdk_endpoint_gets_official_scope() {
         let backend = ServiceBackend::DeepseekSdk;
-        assert_eq!(
-            AccessContext::new(backend, "https://api.deepseek.com/v1"),
-            AccessContext::Deepseek
-        );
+        for url in [
+            "https://api.deepseek.com",
+            "https://api.deepseek.com/",
+            "https://api.deepseek.com/v1",
+            "https://api.deepseek.com/v1/",
+            "https://api.deepseek.com:443/",
+        ] {
+            assert_eq!(AccessContext::new(backend, url), AccessContext::Deepseek);
+        }
         for url in [
             "http://api.deepseek.com/v1/",
             "https://proxy.invalid/v1",
             "https://api.deepseek.com/v1?key=secret",
             "https://user:secret@api.deepseek.com/v1",
             "https://api.deepseek.com/other",
+            "https://api.deepseek.com:444/",
+            "https://api.deepseek.com/?key=secret",
+            "https://api.deepseek.com/#fragment",
+            "https://api.deepseek.com/responses",
+            "https://api.deepseek.com//",
         ] {
             assert_eq!(AccessContext::new(backend, url), AccessContext::Generic);
         }

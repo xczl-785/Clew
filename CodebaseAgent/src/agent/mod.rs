@@ -1513,6 +1513,7 @@ where
         )
         .with_instruction_context(self.tool_executor.project_instructions().cloned())
         .with_cache_root_thread_id(Some(self.prompt_cache_root_thread_id().to_owned()))
+        .with_conversation_thread_id(Some(self.identity.thread_id().as_str().to_owned()))
     }
 
     fn current_world_state(
@@ -2674,25 +2675,28 @@ mod tests {
 
     #[tokio::test]
     async fn model_request_uses_own_thread_or_inherited_root_cache_identity() {
-        for (identity, inherited_root, expected) in [
-            ("root-thread", None, "root-thread"),
-            ("child-thread", Some("root-thread"), "root-thread"),
-            ("nested-child-thread", Some("root-thread"), "root-thread"),
-        ] {
-            let mut agent = Agent::new(
-                CaptureModel(None),
-                AgentLimits::new(1, 1024 * 1024).unwrap(),
-                SessionIdentity::new(identity, "session").unwrap(),
-            );
-            if let Some(root) = inherited_root {
-                agent = agent.with_cache_root_thread_id(root);
+        for session in ["initial-session", "reopened-session"] {
+            for (identity, inherited_root, expected) in [
+                ("root-thread", None, "root-thread"),
+                ("child-thread", Some("root-thread"), "root-thread"),
+                ("nested-child-thread", Some("root-thread"), "root-thread"),
+            ] {
+                let mut agent = Agent::new(
+                    CaptureModel(None),
+                    AgentLimits::new(1, 1024 * 1024).unwrap(),
+                    SessionIdentity::new(identity, session).unwrap(),
+                );
+                if let Some(root) = inherited_root {
+                    agent = agent.with_cache_root_thread_id(root);
+                }
+                agent.run_turn("question").await.unwrap();
+                let request = agent
+                    .into_model()
+                    .0
+                    .expect("the model must observe one request");
+                assert_eq!(request.cache_root_thread_id(), Some(expected));
+                assert_eq!(request.conversation_thread_id(), Some(identity));
             }
-            agent.run_turn("question").await.unwrap();
-            let request = agent
-                .into_model()
-                .0
-                .expect("the model must observe one request");
-            assert_eq!(request.cache_root_thread_id(), Some(expected));
         }
     }
 
@@ -3359,6 +3363,14 @@ mod tests {
 
     #[tokio::test]
     async fn checkpoint_write_failure_never_resamples_and_requires_recovery() {
+        struct CompactionContextModel;
+        impl Model for CompactionContextModel {
+            async fn sample(&mut self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
+                assert_eq!(request.conversation_thread_id(), Some("test-thread"));
+                assert_eq!(request.cache_root_thread_id(), Some("cache-root"));
+                Ok(ModelResponse::final_text("replacement"))
+            }
+        }
         let store = failing_thread_store(4);
         let path = store.path().to_path_buf();
         let mut agent = Agent::with_tool_executor(
@@ -3372,12 +3384,11 @@ mod tests {
             SessionIdentity::new("test-thread", "checkpoint-failure").unwrap(),
         )
         .with_auto_compactor(
-            crate::compaction::ModelCompactor::new(OneResponseModel(Some(
-                ModelResponse::final_text("replacement"),
-            ))),
+            crate::compaction::ModelCompactor::new(CompactionContextModel),
             1,
         )
         .unwrap()
+        .with_cache_root_thread_id("cache-root")
         .with_thread_store(store)
         .unwrap()
         .with_model_request_timing(
