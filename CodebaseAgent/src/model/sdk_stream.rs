@@ -15,7 +15,7 @@ pub(super) fn request_body(
     let (_, name) = name.namespace_and_name();
     let (suffix_effort, parsed_name) = genai::chat::ReasoningEffort::from_model_name(name);
     let wire_name =
-        if provider == SdkProvider::DeepSeek && config.protocol == ModelProtocol::Responses {
+        if provider != SdkProvider::OpenAI && config.protocol == ModelProtocol::Responses {
             config.model_name.as_str()
         } else {
             parsed_name

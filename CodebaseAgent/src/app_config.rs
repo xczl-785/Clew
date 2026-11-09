@@ -755,6 +755,16 @@ impl AppConfig {
                         name,
                     )));
                 }
+                if matches!(
+                    service.backend,
+                    ServiceBackend::MimoApiSdk | ServiceBackend::MimoTokenPlanSdk
+                ) && profile.reasoning.effort().is_some()
+                {
+                    return Err(Text::from(messages::config_profile_error(
+                        "MiMo Responses reasoning is a toggle, not effort levels",
+                        name,
+                    )));
+                }
             } else {
                 options
                     .validate()
@@ -1046,6 +1056,54 @@ mod tests {
         document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
         document["models"]["services"]["deepseek"]["backend"] = json!("openai_sdk");
         assert!(AppConfig::parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn mimo_responses_profiles_use_toggle_policies_and_keep_product_identity() {
+        for backend in ["mimo_api_sdk", "mimo_token_plan_sdk"] {
+            let mut document: Value =
+                serde_json::from_str(include_str!("../config.example.json")).unwrap();
+            document["models"]["services"]["deepseek"]["backend"] = json!(backend);
+            document["models"]["services"]["deepseek"]["base_url"] = json!("");
+            document["models"]["profiles"]["deepseek"]["protocol"] = json!("responses");
+            for model in [
+                "mimo-v2.6-flash",
+                "mimo-v2.6-pro",
+                "mimo-v2.6-pro-ultraspeed",
+            ] {
+                document["models"]["profiles"]["deepseek"]["model"] = json!(model);
+                for policy in [
+                    json!({"mode":"off"}),
+                    json!({"mode":"service_default"}),
+                    json!({"mode":"enabled"}),
+                ] {
+                    document["models"]["profiles"]["deepseek"]["reasoning"] = policy;
+                    let resolved = AppConfig::parse(&document.to_string())
+                        .unwrap()
+                        .resolve_model(Some("deepseek"))
+                        .unwrap();
+                    assert_eq!(resolved.reasoning_options().dialect, None);
+                    assert!(
+                        resolved.service.backend
+                            == if backend == "mimo_api_sdk" {
+                                ServiceBackend::MimoApiSdk
+                            } else {
+                                ServiceBackend::MimoTokenPlanSdk
+                            }
+                    );
+                }
+                for effort in ["low", "medium", "high", "max"] {
+                    document["models"]["profiles"]["deepseek"]["reasoning"] =
+                        json!({"mode":"enabled","effort":effort});
+                    assert!(AppConfig::parse(&document.to_string()).is_err());
+                }
+            }
+            document["models"]["profiles"]["deepseek"]["reasoning"] = json!({"mode":"off"});
+            document["models"]["profiles"]["deepseek"]["model"] = json!("mimo-v2.5");
+            assert!(AppConfig::parse(&document.to_string()).is_err());
+            document["models"]["profiles"]["deepseek"]["protocol"] = json!("chat_completions");
+            assert!(AppConfig::parse(&document.to_string()).is_ok());
+        }
     }
 
     #[test]

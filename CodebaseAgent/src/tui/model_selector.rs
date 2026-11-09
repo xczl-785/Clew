@@ -557,7 +557,21 @@ impl Selector {
                     };
                     let capability = self.view.capabilities.get(&row.id);
                     if row.reasoning_available {
-                        let native_reasoning = row.uses_chatgpt_plan || row.protocol == "responses";
+                        let mimo_toggle = row.protocol == "responses"
+                            && self
+                                .view
+                                .document
+                                .as_ref()
+                                .and_then(|document| document.models.services.get(&row.service_id))
+                                .is_some_and(|service| {
+                                    matches!(
+                                        service.backend,
+                                        crate::app_config::ServiceBackend::MimoApiSdk
+                                            | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+                                    )
+                                });
+                        let native_reasoning =
+                            (row.uses_chatgpt_plan || row.protocol == "responses") && !mimo_toggle;
                         let custom_responses = row.protocol == "responses"
                             && self
                                 .view
@@ -574,7 +588,9 @@ impl Selector {
                                 ReasoningPolicy::Enabled { effort: None },
                             ]
                         };
-                        if let Some(capability) = capability {
+                        if let Some(capability) = capability
+                            && !mimo_toggle
+                        {
                             if native_reasoning
                                 && capability.levels.iter().any(|level| level == "none")
                             {
@@ -1263,6 +1279,54 @@ mod tests {
         assert!(
             matches!(selector.key(key(KeyCode::F(6))), Action::Command(crate::model_management::Command::UseAutomaticBudget(profile)) if profile == id)
         );
+    }
+
+    #[test]
+    fn mimo_responses_selector_has_toggle_without_effort_strengths() {
+        for backend in [
+            crate::app_config::ServiceBackend::MimoApiSdk,
+            crate::app_config::ServiceBackend::MimoTokenPlanSdk,
+        ] {
+            let mut view = view();
+            view.document
+                .as_mut()
+                .unwrap()
+                .models
+                .services
+                .get_mut("deepseek")
+                .unwrap()
+                .backend = backend;
+            let row = view
+                .rows
+                .iter_mut()
+                .find(|row| row.id == "deepseek")
+                .unwrap();
+            row.protocol = "responses".into();
+            row.reasoning_available = true;
+            row.working_reasoning = ReasoningPolicy::Off;
+            view.capabilities.get_mut("deepseek").unwrap().levels = ["none", "low", "high"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let mut selector = Selector::new(view);
+            selector.selected_id = Some("deepseek".into());
+            selector.key(key(KeyCode::Enter));
+            let Page::Thinking {
+                options, selected, ..
+            } = &selector.page
+            else {
+                panic!("MiMo toggle options");
+            };
+            assert_eq!(options[*selected], ReasoningPolicy::Off);
+            assert_eq!(
+                options,
+                &[
+                    ReasoningPolicy::Off,
+                    ReasoningPolicy::ServiceDefault,
+                    ReasoningPolicy::Enabled { effort: None }
+                ]
+            );
+        }
     }
 
     #[test]

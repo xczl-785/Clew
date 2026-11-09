@@ -11,7 +11,7 @@
 - MiMo API与Token Plan分别保存服务认证，默认端点分别为`https://api.xiaomimimo.com/v1/`与`https://token-plan-cn.xiaomimimo.com/v1/`；二者可复用SDK的MiMo适配实现，但类型、身份、冻结配置及测试结果必须区分。不将Token Plan凭据自动尝试API，也不根据认证失败自动切换。
 - 界面编辑现有MiMo服务从API改为Token Plan或反向时，必须明确更换认证来源/引用或录入新密钥；不能以“空输入保留旧密钥”静默沿用另一类凭据。失败保留表单草稿。
 - SDK配置名称保持兼容，固定厂商接入的推理HTTP由工程承接，提供官方默认端点与显式认证快照，Chat思考按模型级策略控制；`base_url`可空使用默认，也可明确指定厂商端点或代理。地址覆盖仍经所选固定接入，不改变接入类型。无认证、任意服务参数和与厂商不匹配的协议明确拒绝；自定义继续按显式协议运行，拒绝不自动切换另一类型。
-- 固定SDK的新建推荐协议与合法协议分开判断；已核实官方DeepSeek Flash/Pro新profile使用Responses/Off，旧显式Chat保持原值。未知模型或覆盖端点继续旧Chat默认，不推定厂商全部模型支持Responses；Custom继续显式选择两种协议。
+- 固定SDK的新建推荐协议与合法协议分开判断；已核实官方DeepSeek Flash/Pro新profile使用Responses/Off，旧显式Chat保持原值。未知模型或覆盖端点继续旧Chat默认，不推定厂商全部模型支持Responses；Custom继续显式选择两种协议。MiMo两产品精确v2.6文本模型的新建官方profile同样采用Responses/Off，既有Chat不自动改写；思考选项只表达开关，不提供effort强度。
 - 默认profile与`--profile`参与启动选择，受管入口的完整优先级见下文“空闲模型选择”。无有效选择时托管TUI进入选择/修复；文件恢复入口`tui --resume`要求有效默认或显式profile。所有厂商都通过具名服务/profile接入。
 - 无效profile、地址、容量和协议明确失败，不自动换服务或协议。认证在创建新Thread前检查；托管空白页可在尚未提供云端key时打开。
 - 主模型和自动压缩默认使用同一已解析profile与接入类型，但分别持有请求实例。模型容量以客户端配置和服务实际窗口一致为条件，估算不冒充精确tokenizer。

@@ -62,7 +62,7 @@ pub(super) fn configured_request_body(
     config: &super::ConfiguredModelConfig,
     model: &str,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(request, config, model, false)
+    configured_request_body_for_service(request, config, model, None)
 }
 
 pub(super) fn fixed_request_body(
@@ -71,28 +71,31 @@ pub(super) fn fixed_request_body(
     model: &str,
     provider: super::SdkProvider,
 ) -> Result<Value, ModelError> {
-    configured_request_body_for_service(
-        request,
-        config,
-        model,
-        provider == super::SdkProvider::DeepSeek,
-    )
+    configured_request_body_for_service(request, config, model, Some(provider))
 }
 
 fn configured_request_body_for_service(
     request: &ModelRequest,
     config: &super::ConfiguredModelConfig,
     model: &str,
-    deepseek: bool,
+    provider: Option<super::SdkProvider>,
 ) -> Result<Value, ModelError> {
+    let deepseek = provider == Some(super::SdkProvider::DeepSeek);
+    let mimo = matches!(
+        provider,
+        Some(super::SdkProvider::MimoApi | super::SdkProvider::MimoTokenPlan)
+    );
     if !config.reasoning.policy.may_reason() {
         let mut body = request_body(request, model, config.max_output_tokens, &config.extra_body)?;
         if deepseek {
             deepseek_request_fields(&mut body);
         }
+        if mimo {
+            body.as_object_mut().unwrap().remove("prompt_cache_key");
+        }
         return Ok(body);
     }
-    let scope = config.responses_scope();
+    let scope = provider.map_or_else(|| config.responses_scope(), |p| p.responses_scope(config));
     let input = super::history_projection::responses_request_input(request, Some(&scope))?;
     let mut body = request_body_from_input(
         request,
@@ -107,8 +110,19 @@ fn configured_request_body_for_service(
     if let Some(effort) = config.reasoning.policy.effort() {
         body["reasoning"] = json!({"effort":effort});
     }
+    if mimo
+        && matches!(
+            config.reasoning.policy,
+            super::ReasoningPolicy::Enabled { .. }
+        )
+    {
+        // The API accepts non-none values as the same enabled switch, not tiers.
+        body["reasoning"] = json!({"effort":"high"});
+    }
     if deepseek {
         deepseek_request_fields(&mut body);
+    } else if mimo {
+        body.as_object_mut().unwrap().remove("prompt_cache_key");
     } else {
         body["include"] = json!(["reasoning.encrypted_content"]);
     }

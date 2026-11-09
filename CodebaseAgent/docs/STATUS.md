@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `SDK expansion P1 verified; P2 MiMo implementation next` |
-| Active | P0文档基点f6ed7d9已提交；P1协议默认和DeepSeek Responses确定性验证通过，旧Chat不迁移；继续P2 MiMo，本批复用当前HTTP/SSE。真实服务体验尚未验证 |
-| Recommended action | 归档P1代码及验证证据后连续实施P2 MiMo，再P3 Go；新产品/区域仍按已确认范围，不自动迁移旧profile |
+| State | `SDK expansion P2 verified; P3 OpenCode Go in progress` |
+| Active | P0/P1已提交f6ed7d9/3086576；P2 MiMo两产品Responses确定性验证通过，旧Chat不迁移；进入P3 Go，独立会话上下文已准备，目录/生成接线进行中。真实体验未验证 |
+| Recommended action | 归档P2并完成P3 Go目录、生成与全部辅助请求Headers；随后集中复核与安装。P4候选产品/区域仍待选择，不自动迁移旧profile |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,7 +16,7 @@
 
 ### SDK扩展渐进计划（2026-11-09）
 
-用户已确认官方SDK按厂商/模型自动确定协议、Custom继续显示Chat/Responses；Go必须支持。[接入评估汇总](research/2026-11-09-sdk-integration-assessment.md)、[Rust客户端源码审计](research/2026-11-09-rust-client-assessment.md)及[厂商兼容矩阵](research/2026-11-09-provider-compatibility-matrix.md)已转入[架构渐进计划](practice/model-provider-expansion-plan.md)。用户要求脏基线第一：P0归档文档基线→P1协议选择与DeepSeek→P2 MiMo→P3 Go→P4新增厂商逐项→P5收口；Go稳定conversation建议每Thread独立、辅助请求沿用所属Thread，与缓存root分开，已随计划获准实施。计划开始时基点68e8ac4，3份已跟踪文档修改及6份本专题未跟踪文档，暂存区为空，无生产代码差异；执行时重新盘点，不清理或认领新增未知改动。async-openai BYOT保留为未来备选，本批复用公共HTTP/SSE及事实校验；旧显式Chat不自动改写。新增产品/区域及旧profile升级按选定切片明确。P0基点f6ed7d9已提交；P1代码与本地HTTP/SSE、领域恢复、配置/管理/UI回归已通过，证据和一次并行日志测试波动见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。P0/P1轻量复核已完成，无已知阻塞；继续P2。尚未安装本轮产物、未迁移用户配置、未调用真实模型，候选厂商的产品/区域仍待选。
+用户已确认官方SDK按厂商/模型自动确定协议、Custom继续显示Chat/Responses；Go必须支持。[接入评估汇总](research/2026-11-09-sdk-integration-assessment.md)、[Rust客户端源码审计](research/2026-11-09-rust-client-assessment.md)及[厂商兼容矩阵](research/2026-11-09-provider-compatibility-matrix.md)已转入[架构渐进计划](practice/model-provider-expansion-plan.md)。用户要求脏基线第一：P0归档文档基线→P1协议选择与DeepSeek→P2 MiMo→P3 Go→P4新增厂商逐项→P5收口；Go稳定conversation建议每Thread独立、辅助请求沿用所属Thread，与缓存root分开，已随计划获准实施。计划开始时基点68e8ac4，3份已跟踪文档修改及6份本专题未跟踪文档，暂存区为空，无生产代码差异；执行时重新盘点，不清理或认领新增未知改动。async-openai BYOT保留为未来备选，本批复用公共HTTP/SSE及事实校验；旧显式Chat不自动改写。新增产品/区域及旧profile升级按选定切片明确。P0基点f6ed7d9已提交；P1代码与本地HTTP/SSE、领域恢复、配置/管理/UI回归已通过，证据和一次并行日志测试波动见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。P0/P1轻量复核已完成；P2两产品及相关回归通过，记录见同一交付文档；继续P3，之后做P2/P3集中复核。尚未安装本轮产物、未迁移用户配置、未调用真实模型，候选厂商的产品/区域仍待选。
 
 ### 项目规则发现与文件候选增强（2026-11-09）
 

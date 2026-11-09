@@ -21,9 +21,15 @@
 - 关闭发送`reasoning.effort=none`，服务默认不发送reasoning，开启可选择low/high/max；不使用Chat reasoning dialect。宿主更新和已接受压缩摘要按原历史位置编码system，避免该服务将developer视为user；独立规则上下文继续遵循上文user投影。
 - 开启或服务默认复用Native流和领域准入，保存真实明文reasoning content及完整工具事实；合法缺省summary保持缺省，禁止补造。关闭沿ResponsesOff；不完整/矛盾终态不能返回部分工具批次。认证、端点及精确模型scope继续隔离历史原生回放，异源密文不回传。
 
+## MiMo Responses接入
+
+- API与Token Plan各自的精确`mimo-v2.6-flash`、`mimo-v2.6-pro`、`mimo-v2.6-pro-ultraspeed`支持Responses；新建官方profile采用Responses/Off，旧Chat、未知模型及覆盖地址保持原默认，不迁移v2.5模型ID。
+- 关闭发送none，服务默认省略reasoning，开启发送固定high以表达同一开启语义；profile不接受effort梯度，UI只有关闭/默认/开启。不发送include或prompt_cache_key，保留store=false及完整本地历史。
+- 明文content-only状态沿公共Native准入原样保存。API与Token Plan认证、端点和回放身份独立，即使显式代理地址与key相同也不跨产品复用原生item；可移植文字及工具事实仍按既有投影规则保留。
+
 ## 提示缓存亲和
 
-所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek Responses不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
+所有OpenAI Responses请求路径（Custom Responses、OpenAI API SDK与SIWC）在请求体发送`prompt_cache_key`，值为根对话ThreadId：主对话使用自身ThreadId，子Agent使用所属顶层根ThreadId，嵌套子Agent继承同一根值而非直接父级。Custom Responses默认与OpenAI Responses相同，服务拒绝该字段时按普通请求错误呈现，不提供关闭配置。Chat路径（Custom Chat、SDK Chat）及DeepSeek/MiMo Responses不发送该字段。本变更不新增`session-id`/`thread-id`HTTP请求头，也不改变Thread、Session或持久格式。压缩请求属于同一对话并继承根ThreadId；一次性的会话标题请求保持不携带该亲和。
 
 ## 用量计量与缓存写
 

@@ -708,6 +708,8 @@ impl ModelManagement {
                             crate::app_config::ServiceBackend::ChatgptSiwc
                                 | crate::app_config::ServiceBackend::OpenaiSdk
                                 | crate::app_config::ServiceBackend::DeepseekSdk
+                                | crate::app_config::ServiceBackend::MimoApiSdk
+                                | crate::app_config::ServiceBackend::MimoTokenPlanSdk
                         ));
                 let policy = self
                     .remembered_policy(id, credentials)
@@ -1642,6 +1644,17 @@ impl ModelManagement {
                 view.default_level = None;
             }
         }
+        if profile.protocol == "responses"
+            && matches!(
+                service.backend,
+                crate::app_config::ServiceBackend::MimoApiSdk
+                    | crate::app_config::ServiceBackend::MimoTokenPlanSdk
+            )
+        {
+            // MiMo accepts non-none efforts as the same on switch, not strengths.
+            view.levels.clear();
+            view.default_level = None;
+        }
         if service.backend == crate::app_config::ServiceBackend::Custom
             && profile.protocol == "responses"
         {
@@ -2091,11 +2104,10 @@ impl ModelManagement {
                     codebase_agent::ModelProtocol::ChatCompletions
                 },
                 |provider| {
-                    if provider == codebase_agent::SdkProvider::DeepSeek
-                        && crate::access_diagnostics::AccessContext::new(
-                            settings.backend,
-                            settings.effective_url(),
-                        ) != crate::access_diagnostics::AccessContext::Deepseek
+                    if crate::access_diagnostics::AccessContext::new(
+                        settings.backend,
+                        settings.effective_url(),
+                    ) == crate::access_diagnostics::AccessContext::Generic
                     {
                         provider.protocol()
                     } else {
@@ -3757,6 +3769,109 @@ mod tests {
             codebase_agent::ReasoningPolicy::ServiceDefault
         );
         assert!(view.capabilities["deepseek"].levels.is_empty());
+    }
+
+    #[test]
+    fn mimo_responses_new_profiles_preserve_chat_unknown_models_and_override_defaults() {
+        use crate::app_config::ServiceBackend;
+        for backend in [ServiceBackend::MimoApiSdk, ServiceBackend::MimoTokenPlanSdk] {
+            let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+            let mut manager = fixture.management();
+            let mut document = manager.document().unwrap();
+            let service = document.models.services.get_mut("deepseek").unwrap();
+            service.backend = backend;
+            service.base_url.clear();
+            service.auth = Authentication::LocalCredential {
+                reference: "mimo-responses-fixture".into(),
+            };
+            document.models.profiles.get_mut("deepseek").unwrap().model = "mimo-v2.6-pro".into();
+            manager.save_document(&document).unwrap();
+            let before = manager.document().unwrap();
+            let models = crate::model_catalog::parse(&serde_json::json!({"data":[
+                {"id":"mimo-v2.6-pro"}, {"id":"mimo-v2.6-flash"}, {"id":"mimo-v2.6-pro-ultraspeed"},
+                {"id":"future-mimo-model"}, {"id":"mimo-v2.5"}
+            ]}))
+            .unwrap();
+            manager
+                .populate_sdk_profiles("deepseek", &models, "test-scope")
+                .unwrap();
+            let after = manager.document().unwrap();
+            assert!(before.models.profiles["deepseek"] == after.models.profiles["deepseek"]);
+            for model in ["mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"] {
+                let profile = after
+                    .models
+                    .profiles
+                    .values()
+                    .find(|p| p.model == model)
+                    .unwrap();
+                assert_eq!(profile.protocol, "responses");
+                assert_eq!(profile.reasoning, codebase_agent::ReasoningPolicy::Off);
+                let reported = crate::model_catalog::parse(&serde_json::json!({"data":[{
+                    "id":model, "effort":{"supported_levels":["none","low","high"],"default_level":"high"}
+                }]})).unwrap();
+                let capability = ModelManagement::capability_for(
+                    &after.models.services["deepseek"],
+                    profile,
+                    Some(&reported[0]),
+                );
+                assert!(capability.available);
+                assert!(capability.levels.is_empty());
+                assert!(capability.default_level.is_none());
+            }
+            for model in ["future-mimo-model", "mimo-v2.5"] {
+                assert_eq!(
+                    after
+                        .models
+                        .profiles
+                        .values()
+                        .find(|p| p.model == model)
+                        .unwrap()
+                        .protocol,
+                    "chat_completions"
+                );
+            }
+            let credentials = FakeCredentials::default();
+            credentials
+                .0
+                .borrow_mut()
+                .insert("mimo-responses-fixture".into(), "fake-mimo-key".into());
+            assert!(
+                manager
+                    .view_with_credentials(&credentials)
+                    .rows
+                    .iter()
+                    .find(|row| row.label == "mimo-v2.6-flash")
+                    .unwrap()
+                    .reasoning_available
+            );
+            let mut document = after;
+            document
+                .models
+                .services
+                .get_mut("deepseek")
+                .unwrap()
+                .base_url = "https://example.org/v1".into();
+            document
+                .models
+                .profiles
+                .retain(|_, profile| profile.model != "mimo-v2.6-flash");
+            manager.save_document(&document).unwrap();
+            manager
+                .populate_sdk_profiles("deepseek", &models, "override-scope")
+                .unwrap();
+            assert_eq!(
+                manager
+                    .document()
+                    .unwrap()
+                    .models
+                    .profiles
+                    .values()
+                    .find(|p| p.model == "mimo-v2.6-flash")
+                    .unwrap()
+                    .protocol,
+                "chat_completions"
+            );
+        }
     }
 
     #[test]

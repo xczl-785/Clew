@@ -234,6 +234,30 @@ pub(crate) fn project(
             reviewed: "2026-11-09".to_owned(),
         });
     }
+    if matches!(
+        context,
+        AccessContext::MimoApi | AccessContext::MimoTokenPlan
+    ) && matches!(
+        id,
+        "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
+    ) && result.responses.state == Support::Unknown
+    {
+        let schema = "https://mimo.mi.com/docs/en-US/api/chat/responses";
+        // The shared wire schema does not establish Token Plan identity by itself.
+        let url = if context == AccessContext::MimoTokenPlan {
+            "https://mimo.mi.com/docs/en-US/tokenplan/integration/codex-configuration"
+        } else {
+            schema
+        };
+        result.responses = Evidence::new(
+            Supported,
+            format!("官方文档回退（非实时API；核对2026-11-09）：{url}；Responses字段：{schema}"),
+        )
+        .with_origin(EvidenceOrigin::OfficialReference {
+            url: url.to_owned(),
+            reviewed: "2026-11-09".to_owned(),
+        });
+    }
     // Effort is current endpoint evidence, including previously unknown model IDs.
     if let Some(model) = actual
         && let Some(effort) = &model.effort
@@ -358,6 +382,68 @@ pub(crate) fn field_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mimo_responses_references_keep_product_and_model_scope_without_fake_effort_levels() {
+        use crate::app_config::ServiceBackend;
+        let config: crate::app_config::ConfigFile =
+            serde_json::from_str(include_str!("../config.example.json")).unwrap();
+        let mut service = config.models.services["deepseek"].clone();
+        for (backend, url, other_endpoint) in [
+            (
+                ServiceBackend::MimoApiSdk,
+                "https://mimo.mi.com/docs/en-US/api/chat/responses",
+                "https://token-plan-cn.xiaomimimo.com/v1/",
+            ),
+            (
+                ServiceBackend::MimoTokenPlanSdk,
+                "https://mimo.mi.com/docs/en-US/tokenplan/integration/codex-configuration",
+                "https://api.xiaomimimo.com/v1/",
+            ),
+        ] {
+            service.backend = backend;
+            service.base_url.clear();
+            for id in [
+                "mimo-v2.6-flash",
+                "mimo-v2.6-pro",
+                "mimo-v2.6-pro-ultraspeed",
+            ] {
+                let metadata = project(&service, id, None);
+                assert_eq!(metadata.applicability_for("responses"), Support::Supported);
+                assert_eq!(
+                    metadata.applicability_for("chat_completions"),
+                    Support::Supported
+                );
+                assert!(matches!(
+                    metadata.responses.origin,
+                    Some(EvidenceOrigin::OfficialReference { url: reference, reviewed })
+                        if reference == url && reviewed == "2026-11-09"
+                ));
+                assert!(reference_effort(&service, id).is_none());
+                let mut catalog =
+                    crate::model_catalog::parse(&serde_json::json!({"data":[{"id":id}]})).unwrap();
+                catalog[0].metadata.responses =
+                    Evidence::new(Support::Unsupported, "actual catalog");
+                assert_eq!(
+                    project(&service, id, Some(&catalog[0])).responses.state,
+                    Support::Unsupported
+                );
+            }
+            for id in ["mimo-v2.5", "mimo-v2.5-pro", "mimo-future"] {
+                assert_eq!(
+                    project(&service, id, None).responses.state,
+                    Support::Unknown
+                );
+            }
+            for endpoint in [other_endpoint, "https://proxy.example/v1/"] {
+                service.base_url = endpoint.to_owned();
+                assert_eq!(
+                    project(&service, "mimo-v2.6-pro", None).responses.state,
+                    Support::Unknown
+                );
+            }
+        }
+    }
+
     #[test]
     fn deepseek_responses_evidence_is_exact_endpoint_scoped_and_preserves_catalog_facts() {
         let config: crate::app_config::ConfigFile =

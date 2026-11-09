@@ -3,6 +3,9 @@
 #[path = "production_deepseek_tests.rs"]
 mod deepseek_tests;
 #[cfg(test)]
+#[path = "production_mimo_tests.rs"]
+mod mimo_tests;
+#[cfg(test)]
 mod tests {
     use super::super::configured::wire_tests::{mock, mock_sse_sequence, sse};
     use super::*;
@@ -1110,6 +1113,14 @@ impl SdkProvider {
             Self::DeepSeek if matches!(model, "deepseek-flash" | "deepseek-v4-pro") => {
                 ModelProtocol::Responses
             }
+            Self::MimoApi | Self::MimoTokenPlan
+                if matches!(
+                    model,
+                    "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
+                ) =>
+            {
+                ModelProtocol::Responses
+            }
             _ => self.protocol(),
         }
     }
@@ -1121,7 +1132,10 @@ impl SdkProvider {
             (Self::DeepSeek, ModelProtocol::Responses) => {
                 matches!(model, "deepseek-flash" | "deepseek-v4-pro")
             }
-            _ => false,
+            (Self::MimoApi | Self::MimoTokenPlan, ModelProtocol::Responses) => matches!(
+                model,
+                "mimo-v2.6-flash" | "mimo-v2.6-pro" | "mimo-v2.6-pro-ultraspeed"
+            ),
         }
     }
 
@@ -1147,6 +1161,21 @@ impl SdkProvider {
             Self::MimoApi => "https://api.xiaomimimo.com/v1/",
             Self::MimoTokenPlan => "https://token-plan-cn.xiaomimimo.com/v1/",
         }
+    }
+
+    pub(super) fn responses_scope(
+        self,
+        config: &ConfiguredModelConfig,
+    ) -> crate::ResponsesReplayScope {
+        let mut scope = config.responses_scope();
+        // These products remain distinct even when an explicitly configured proxy
+        // routes them through the same URL and key.
+        match self {
+            Self::MimoApi => scope.connection.push_str(":mimo-api"),
+            Self::MimoTokenPlan => scope.connection.push_str(":mimo-token-plan"),
+            _ => {}
+        }
+        scope
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1193,6 +1222,11 @@ impl SdkModelConfig {
                     .is_some_and(|effort| !matches!(effort, "low" | "high" | "max"))
             {
                 return Err("DeepSeek supports low/high/max reasoning effort");
+            }
+            if matches!(provider, SdkProvider::MimoApi | SdkProvider::MimoTokenPlan)
+                && transport.reasoning.policy.effort().is_some()
+            {
+                return Err("MiMo reasoning is a toggle, not effort levels");
             }
             // DeepSeek documents /responses at its API root. Preserve custom routes
             // and all existing Chat URLs; freeze the actual endpoint into replay scope.
@@ -1399,7 +1433,7 @@ impl SdkModel {
                         .reasoning
                         .policy
                         .may_reason()
-                        .then(|| self.config.responses_scope()),
+                        .then(|| self.provider.responses_scope(&self.config)),
                 )
                 .await
             }
