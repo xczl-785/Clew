@@ -1,6 +1,6 @@
 # resume完整ID入口修正交付
 
-本页记录用户纠正后的ID入口实现与验证。当前门禁见[STATUS](../STATUS.md)，现行行为归[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，范围与职责见[修订计划](../practice/resume-startup-plan.md)。前轮[文件路径版](2026-11-10-resume-startup-delivery.md)仅作历史，其安装和测试不能代替本轮ID验证。
+本页记录用户纠正后的ID入口实现与验证。当前门禁见[STATUS](../STATUS.md)，现行行为归[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，范围与职责见[修订计划](resume-startup-plan.md)。前轮[文件路径版](2026-11-10-resume-startup-delivery.md)仅作历史，其安装和测试不能代替本轮ID验证。
 
 ## 用户决定与实际变更
 
@@ -38,3 +38,11 @@ Catalog首轮有一处测试夹具未创建subagents父目录，修正夹具后�
 `64DE0ED80F56429A05F0EDB10F600F5C2E1B7A5FD1F91CE3A9F488BC9332476B`
 
 安装版额外通过6项启动错误烟测：顶层/tui的ID未找到、两种写法的路径拒绝、repo/resume冲突、重复resume。使用隔离且不存在的应用数据根，验证失败后没有创建数据目录；不调用真实模型。未以此声称真实窗口和完整用户工作流已验收。
+
+## 用户验收与收口
+
+2026-11-10，在提供现有根对话ID`thread-28236-1794274519213687800-0`及`codebase-agent --resume <ID>`命令后，用户反馈“验证通过”，要求更新文档并推送。本轮完整ID恢复入口按产品体验收口；实现提交为`9707325`，原方案归档，不再保留为待体验或待启动实现。
+
+用户反馈证明此次已有对话的ID恢复体验通过；两种写法和错误分支另有上文确定性测试，不将这次人工确认扩大为所有平台、全部异常组合或其他前序主题已验收。Windows符号链接特权测试限制继续保留。此次只更新文档，未重复编译或测试代码。
+
+后续按用户已选择顺序讨论主动请求模型提前压缩、Subagent协作界面，之后进入MCP；这些工作尚未启动，安排唯一见[STATUS](../STATUS.md)。

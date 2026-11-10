@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Resume ID-only entry delivered; user experience pending` |
-| Active | resume已统一完整对话ID，保留tui别名、移除路径输入；按修订[计划](practice/resume-startup-plan.md)完成实现、定向回归与Windows安装，证据见[ID交付](archive/2026-11-10-resume-id-delivery.md)。用户体验待确认；主动提前压缩与Subagent协作界面未实施 |
-| Recommended action | 用户体验ID入口后按安排讨论下一项；不自动同时实施另外两项。MCP联动评估仍见[Deferred](DEFERRED.md#mcp阶段联动评估)，百炼继续暂停 |
+| State | `Resume ID-only entry accepted; next topic discussion pending` |
+| Active | 用户已验证resume通过，本专题收口，见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)；主动提前压缩和Subagent协作界面仍待逐项讨论与实施，无新实施切片 |
+| Recommended action | 下一项先讨论主动请求模型提前压缩，之后讨论Subagent协作界面，再进入MCP阶段；不自行提前实现。MCP联动评估见[Deferred](DEFERRED.md#mcp阶段联动评估)，Skills延期项本轮不处理，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,9 +16,9 @@
 
 ### MCP前延期项选择（2026-11-10）
 
-用户接受以下三项作为后续讨论与落地方向，并要求一个个处理；当前先讨论第1项，另两项未启动实施：
+用户接受以下三项并要求一个个处理；第1项已验收收口，接下来讨论第2项，第2/3项均未启动实施：
 
-1. [`--resume`整理与会话装配收敛](practice/resume-startup-plan.md)：已按用户纠正统一完整ID定位，顶层/tui共用受管流程，无路径fallback或外部导入。CLI19、Catalog16（另1链接特权忽略）、resume相关8、参数1、标题6、本地化8项定向结果及安装指纹见[ID交付](archive/2026-11-10-resume-id-delivery.md)，不累加不同过滤范围为全仓数量。前轮[文件版记录](archive/2026-11-10-resume-startup-delivery.md)只作历史。真实窗口体验待确认，另外两项未实施。
+1. `--resume`整理与会话装配收敛：用户使用提供的已有对话ID后确认验证通过，已收口；两种写法统一完整ID，现行入口见[CLI能力](capabilities/cli-views.md)，证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。[原计划](archive/resume-startup-plan.md)已归档，不作为新开工入口。
 2. [主动请求模型提前压缩](DEFERRED.md#0003-交互与适配器增强)：讨论模型生成摘要的主动入口、活动Turn互斥、失败/取消和checkpoint；不自动启动远端原生压缩。
 3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：讨论子方列表、状态与只读查看对话，保持协作派工边界；多窗口生命周期和后台持续执行不自动纳入。
 
@@ -76,6 +76,8 @@ SDK断开、Custom编辑/删除与服务隐藏及按轮配置读取已另行交�
 延期主题的内容、延期理由与重新启动条件统一见 [DEFERRED.md](DEFERRED.md)；Skills 的明细见 [SKILLS_DEFERRED.md](SKILLS_DEFERRED.md)。满足启动条件只表示可以提议启动，不自动构成实施授权。
 
 ## Closed
+
+2026-11-10用户验证完整ID的resume入口通过，本专题收口。实现为`9707325`，保留`tui`别名且两种写法均只接收完整对话ID；现行语义见[接口契约](contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，测试/安装及体验证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。原计划已归档；主动提前压缩、Subagent协作界面与MCP均不因本次确认自动启动。
 
 2026-11-09用户确认本轮接入生命周期及去除“未连接”文字的调整通过。SDK清认证断开、Custom编辑/删除、服务隐藏/显示和主/子Agent按轮读取已收口；现行规则见[模型服务契约](contracts/MODEL_SERVICE_CONTRACT.md#接入生命周期与按轮刷新)，操作见[接入指南](guides/model-service-testing.md#接入管理与配置生效时机)，验证/安装和范围见[验收记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)。原方案归档，不从旧切片重新启动；不扩大为其他厂商、真实模型质量、全平台或学习理解复核通过。
 

@@ -1,8 +1,10 @@
 # --resume 启动合流与完整ID定位计划
 
+本计划已实施并经用户于2026-11-10验证通过，现归档为设计取舍与验证范围的历史依据，不再作为待实施队列。验收见[交付记录](2026-11-10-resume-id-delivery.md#用户验收与收口)，现行行为见[接口契约](../contracts/INTERFACE_CONTRACT.md#user-and-operator-views)。
+
 用户明确目标：resume找到指定对话，采用其保存的工作区并载入对话，之后使用正常受管功能。软件内既有恢复语义直接复用，不另立恢复协议。
 
-2026-11-10首轮按历史文件入口完成受管启动合流；随后用户纠正日常入口应接收对话ID，要求所有resume写法一致。本计划据此修订；先前文件路径版只作[历史交付](../archive/2026-11-10-resume-startup-delivery.md)追溯，不再作为兼容需求。本轮事实见[ID交付记录](../archive/2026-11-10-resume-id-delivery.md)，当前门禁唯一见[STATUS](../STATUS.md)，主动提前压缩、Subagent协作界面尚未启动。
+2026-11-10首轮按历史文件入口完成受管启动合流；随后用户纠正日常入口应接收对话ID，要求所有resume写法一致。本计划据此修订；先前文件路径版只作[历史交付](2026-11-10-resume-startup-delivery.md)追溯，不再作为兼容需求。本轮事实见[ID交付记录](2026-11-10-resume-id-delivery.md)，当前门禁唯一见[STATUS](../STATUS.md)，主动提前压缩、Subagent协作界面尚未启动。
 
 ## 入口与参数判定
 
