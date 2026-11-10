@@ -444,28 +444,6 @@ fn slash_command_token(input: &str) -> Option<&str> {
     Some(&input[..end + 1])
 }
 
-pub async fn run_with_preferences<M, T, C>(
-    agent: Agent<M, T, C>,
-    observations: ObservationReceiver,
-    metadata: TuiMetadata,
-    managed: Option<ManagedTuiContext>,
-    preferences: &mut TuiPreferences,
-    language: SharedLanguage,
-    turn_model: Option<crate::turn_model::TurnModelState>,
-) -> Result<TuiOutcome, String>
-where
-    M: Model + Send,
-    T: ToolExecutor,
-    C: Compactor,
-{
-    let mut host = TerminalHost::new(language)?;
-    host.titles.turn_model = turn_model;
-    let result = host
-        .run_agent(agent, observations, metadata, managed, preferences)
-        .await;
-    host.finish(result)
-}
-
 /// Owns the terminal for the application, independently of individual Agent lifetimes.
 pub struct TerminalHost {
     language: Option<SharedLanguage>,

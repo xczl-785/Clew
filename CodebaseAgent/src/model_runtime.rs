@@ -1525,6 +1525,96 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn resume_without_model_retains_target_until_selection_restores_the_same_thread() {
+        struct Reply;
+        impl codebase_agent::Model for Reply {
+            async fn sample(
+                &mut self,
+                _: codebase_agent::ModelRequest,
+            ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+                Ok(codebase_agent::ModelResponse::final_text("saved answer"))
+            }
+        }
+        let fixture = Fixture::new();
+        let store = fixture.catalog.create("resume-target").unwrap();
+        ThreadPermissionStore::create(&store, codebase_agent::approvals::ApprovalMode::Ask)
+            .unwrap();
+        let path = store.path().to_owned();
+        let mut agent = codebase_agent::Agent::new(
+            Reply,
+            codebase_agent::AgentLimits::new(1, 1024 * 1024).unwrap(),
+            SessionIdentity::new("resume-target", "original-session").unwrap(),
+        )
+        .with_thread_store(store)
+        .unwrap();
+        agent.run_turn("saved question").await.unwrap();
+        drop(agent);
+        let original = fs::read(&path).unwrap();
+        let mut runtime = ModelRuntime::new(None);
+
+        runtime
+            .switch_thread(&fixture.factory, path.clone())
+            .unwrap();
+
+        assert_eq!(runtime.thread_path.as_deref(), Some(path.as_path()));
+        assert_eq!(runtime.thread_id.as_deref(), Some("resume-target"));
+        assert!(!runtime.ready());
+        assert!(runtime.take_prepared().is_none());
+        runtime
+            .choose(&fixture.factory, Ok(fixture.model.clone()))
+            .unwrap();
+        let prepared = runtime.take_prepared().unwrap();
+        assert_eq!(prepared.thread_id, "resume-target");
+        assert_ne!(prepared.session_id, "original-session");
+        let history = prepared.agent.into_parts().2;
+        assert!(history.entries().iter().any(|entry| matches!(entry,
+            codebase_agent::HistoryEntry::UserMessage(text) if text == "saved question")));
+        assert!(history.entries().iter().any(|entry| matches!(entry,
+            codebase_agent::HistoryEntry::AssistantMessage(text) if text == "saved answer")));
+        assert_eq!(runtime.thread_path.as_deref(), Some(path.as_path()));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fixture.catalog.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn resume_rejects_missing_permission_metadata_and_child_threads_with_or_without_model() {
+        use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+        let fixture = Fixture::new();
+        let root = fixture.catalog.create("missing-permissions").unwrap();
+        let root_path = root.path().to_owned();
+        drop(root);
+        let child = fixture
+            .factory
+            .prepare_subagent(
+                &fixture.catalog,
+                SessionIdentity::new("child", "child-session").unwrap(),
+                &ModelSnapshot::prepare(fixture.model.clone()).unwrap(),
+                SubagentOrigin::from_history("parent", "reader", ForkHistory::None, &[]).unwrap(),
+            )
+            .unwrap();
+        drop(child);
+        let child_path = fixture
+            .catalog
+            .workspace_dir()
+            .join("subagents/child.jsonl");
+
+        for path in [root_path, child_path] {
+            let original = fs::read(&path).unwrap();
+            for model in [None, Some(fixture.model.clone())] {
+                let mut runtime = ModelRuntime::new(model);
+                assert!(
+                    runtime
+                        .switch_thread(&fixture.factory, path.clone())
+                        .is_err()
+                );
+                assert!(runtime.thread_id.is_none());
+                assert!(runtime.take_prepared().is_none());
+                assert_eq!(fs::read(&path).unwrap(), original);
+            }
+        }
+    }
+
     #[test]
     fn subagent_factory_inherits_root_cache_identity() {
         use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
@@ -2648,6 +2738,9 @@ impl SessionFactory {
         }
         let store = JsonlThreadStore::open(path)
             .map_err(|error| format!("thread reopen failed: {error:?}"))?;
+        if store.subagent_origin().is_some() {
+            return Err(Text::from(messages::cli_subagent_managed()).into());
+        }
         #[cfg(test)]
         if matches!(fault, Some(BuildFault::Assemble)) {
             return Err("injected session assembly failure".to_owned().into());
@@ -3254,9 +3347,15 @@ impl ModelRuntime {
                     return Err(message);
                 }
             };
+            if store.subagent_origin().is_some() {
+                return Err(messages::cli_subagent_managed().into());
+            }
             if store.repository().root() != factory.repository.root() {
                 return Err(messages::runtime_binding_changed().into());
             }
+            ThreadPermissionStore::open(&store).map_err(|error| {
+                Text::from(format!("thread permission settings unavailable: {error:?}"))
+            })?;
             self.thread_id = Some(store.thread_id().to_owned());
             self.thread_path = Some(path);
             self.error = None;

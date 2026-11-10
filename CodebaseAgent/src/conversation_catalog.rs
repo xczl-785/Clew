@@ -123,6 +123,12 @@ impl ConversationCatalog {
         &self.workspace_dir
     }
 
+    /// Whether this existing file belongs to the managed directory's path boundary.
+    /// Directory operations still validate again when they access the file.
+    pub fn owns_path(&self, path: &Path) -> bool {
+        self.validate_path(path).is_ok()
+    }
+
     pub fn create(&self, thread_id: &str) -> Result<JsonlThreadStore, ConversationCatalogError> {
         catalog_operation("create", || self.create_inner(thread_id))
     }

@@ -99,6 +99,9 @@ impl TitleTasks {
         answer: &str,
     ) {
         self.poll();
+        if !catalog.owns_path(&path) {
+            return;
+        }
         let Some(config) = self
             .turn_model
             .as_ref()
@@ -335,6 +338,55 @@ mod tests {
             release,
             worker,
         )
+    }
+
+    #[tokio::test]
+    async fn external_resume_file_does_not_start_title_work_or_create_metadata() {
+        let root = std::env::temp_dir().join(crate::new_runtime_id("external-title"));
+        let repository_path = root.join("repository");
+        std::fs::create_dir_all(&repository_path).unwrap();
+        let catalog = ConversationCatalog::at(
+            root.join("data"),
+            codebase_agent::RepositoryBinding::new(repository_path).unwrap(),
+        )
+        .unwrap();
+        let managed = catalog.create("external-title").unwrap();
+        let external = root.join("external.jsonl");
+        std::fs::copy(managed.path(), &external).unwrap();
+        let original = std::fs::read(&external).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let config = codebase_agent::ConfiguredModelConfig::new(
+            "unused-title-model",
+            format!("http://{}/v1", listener.local_addr().unwrap()),
+            codebase_agent::ModelAuth::None,
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+            512,
+            serde_json::json!({}),
+        )
+        .unwrap();
+        let mut tasks = TitleTasks::default();
+        tasks.model = Some(ProductionModelConfig::Custom(config));
+
+        tasks.start(
+            catalog,
+            external.clone(),
+            managed.thread_id(),
+            "question",
+            "answer",
+        );
+
+        assert!(tasks.pending.is_empty());
+        tokio::task::yield_now().await;
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
+        assert_eq!(std::fs::read(&external).unwrap(), original);
+        assert!(!external.with_extension("title.json").exists());
+        assert!(!external.with_extension("title.lock").exists());
+        drop(managed);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

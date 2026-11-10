@@ -401,9 +401,6 @@ impl ResolvedModel {
     pub(crate) fn model_config(&self) -> Result<codebase_agent::ProductionModelConfig, String> {
         self.model_config_with_credentials(&crate::credentials::SystemCredentials)
     }
-    pub(crate) fn model_config_text(&self) -> Result<codebase_agent::ProductionModelConfig, Text> {
-        self.model_config_with_credentials_text(&crate::credentials::SystemCredentials)
-    }
     #[cfg(test)]
     pub(crate) fn model_config_with_credentials(
         &self,

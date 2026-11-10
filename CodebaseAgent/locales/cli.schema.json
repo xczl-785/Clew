@@ -170,8 +170,8 @@
     "context": "Command-line product presentation; command/option tokens stay unchanged",
     "max_columns": null
   },
-  "cli-resume-explicit": {
-    "args": {},
+  "cli-target-repeated": {
+    "args": {"option": "text"},
     "context": "Command-line product presentation; command/option tokens stay unchanged",
     "max_columns": null
   },

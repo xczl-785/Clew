@@ -116,7 +116,7 @@ ToolRegistry 持有这一访问视图，无命令时也有明确权限快照；�
 
 `src/project_instructions.rs`拥有全局/项目来源发现、每目录候选选择、有效读取权限校验、预算与文本读取，以及带来源、作用域和截断状态的`InstructionSnapshot`。会话有效工作目录采用绑定工作区根，规则发现可按最近.git祖先标记向上扩展，但不改变RepositoryBinding或写权限。规则读取因此不借普通仓库工具扩大其根内访问契约，也不复制一套权限优先级。
 
-应用在宿主Session配置阶段装配规则，ToolRegistry持有固定快照，通过独立的`ToolExecutor::project_instructions`访问器提供给Agent；`permission_context`只提供宿主能力与权限事实。SessionFactory覆盖普通新建、恢复、模型重建及子方装配，旧文件级resume同步接入；全局来源位于CBA自己的LocalDataRoot。子方继承父方已应用的全局文本，项目部分按子方环境重新加载。SubagentTools与ChildTools转发快照访问器，不共享活provider。
+应用在宿主Session配置阶段装配规则，ToolRegistry持有固定快照，通过独立的`ToolExecutor::project_instructions`访问器提供给Agent；`permission_context`只提供宿主能力与权限事实。SessionFactory覆盖普通新建、软件内恢复、文件级resume、模型重建及子方装配；全局来源位于CBA自己的LocalDataRoot。子方继承父方已应用的全局文本，项目部分按子方环境重新加载。SubagentTools与ChildTools转发快照访问器，不共享活provider。
 
 规则加载不创建工具Call或Worker；同Session后续请求只读内存，不为刷新阻断长命令poll/stop。ModelRequest独立携带规则，适配器负责user角色请求投影；History与Thread store仍只拥有真实提交事实，不记录规则消息或动态版本。规则快照不承诺与并发文件写入之间的原子一致性。稳定行为见[项目规则契约](../contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。
 
@@ -238,17 +238,18 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 ### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 
-`src/runtime_entry.rs` 只拥有应用异步入口的线程与Tokio装配：在显式16 MiB线程内构造顶层Future、创建runtime并装箱后`block_on`，Tokio工作/阻塞线程沿同一预算；同步OS入口等待join并原样返回退出码或继续传播panic。Windows EXE的8 MiB预留由`.cargo/config.toml`按MSVC/GNU目标设置，非Windows不接收这些链接参数。`main.rs`分别装配普通受管启动和文件恢复路径，在分发边界装箱以限制外层Future及debug构造/传递开销；两种路径仍直接await，不另建会话任务或改变取消归属。
+`src/runtime_entry.rs`只拥有应用异步入口的线程与Tokio装配：在显式16 MiB线程内构造顶层Future、创建runtime并装箱后`block_on`，Tokio工作/阻塞线程沿同一预算；同步OS入口等待join并原样返回退出码或继续传播panic。Windows EXE的8 MiB预留由`.cargo/config.toml`按MSVC/GNU目标设置，非Windows不接收这些链接参数。`main.rs`先解析普通或恢复启动目标，检查显式repo/resume互斥并确定RepositoryBinding和可选初始对话路径；日志保护范围、配置和正式启动共用该结果。随后统一装配ModelManagement、ModelRuntime、SessionFactory及受管TUI循环，不再保留文件恢复专用的Agent/工具清单；保留必要的Future装箱和既有取消归属。
 
 拥有：
 
 - CLI 参数和标准输入输出；
 - 用户路径和问题转换为应用输入；
 - 最终回答和错误的展示。
-- 普通受管界面与文件恢复界面消费同一 Agent 结果及 store 报告的实际恢复动作；早期 ask/trace 命令及专属输出投影已退役，不复制执行或恢复逻辑。
+- 普通启动与文件恢复在目标定位后共用受管界面，消费同一Agent结果及store报告的实际恢复动作；模型配置修复保留恢复目标，成功后沿软件内打开对话的公共路径准备。早期ask/trace命令及专属输出投影已退役，不复制执行或恢复逻辑。
 - `tui` 的输入状态、当前Session对话投影、实时Trace/恢复时间线和本地工具详情展开；运行中输入区分当前Turn的Steer与下一Turn的Queue，下一Turn只在当前Turn终止后开始。
 - 实践 0004 的 TUI 输入读取独立于运行中的工具调用；`Esc` 只提出当前 Turn 的取消请求，终态及 Call/Output 提交仍由 Agent 拥有。`Ctrl+C` 有有效选区时复制、无选区时退出 TUI，不向 Agent 伪造取消请求；持久 Thread 中的未完成 Turn 在下次打开时交由中断恢复。选择与后台剪贴板责任见[交互展示架构](interaction.md#selection-and-clipboard-ownership)。
 - 应用托管会话目录的 workspace 分区、只读枚举和确认删除由 `conversation_catalog` 应用服务拥有；它复用 Thread store 的独占锁协调，但不把列表和删除变成持久 Thread 领域事件。
+- 显式文件恢复不改变目录所有权：目录外日志原地读写，不自动导入或列入受管目录；目录归属判定保护标题生成、改名和删除，不能为了恢复外部文件放宽目录路径校验。`/new`与`/sessions`继续面向保存工作区对应的受管目录。
 - 无参数 TUI 的空白态与 Session 切换由 composition root 编排；切换通过销毁旧 Agent 后恢复目标 Thread 创建新 Session，不在旧 Agent 中替换 History。
 
 CLI/TUI 不直接操作 History 或 Tool Handler，不保存不可重建的重复领域状态。TUI 的屏幕模型只是当前进程中的展示投影，观察通道关闭或渲染失败不反向改变 Agent 结果。

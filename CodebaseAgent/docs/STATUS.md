@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Pre-MCP deferred topics selected; behavior discussion pending` |
-| Active | 用户已选定恢复入口整理、主动提前压缩、Subagent协作界面三项作为后续讨论与落地候选；当前仅记录安排，尚无已确认实施切片；前序交付仍保留独立体验/验证边界 |
-| Recommended action | 稍后先讨论三项的行为范围与实施顺序，再按确认结果落地；下一功能阶段为MCP，联动评估入口见[Deferred](DEFERRED.md#mcp阶段联动评估)。Go及前三家专项不据本次选择统一验收，百炼继续暂停 |
+| State | `Resume startup convergence delivered; user experience pending` |
+| Active | resume已按[启动合流计划](practice/resume-startup-plan.md)完成实现、定向验证及Windows安装，证据见[交付记录](archive/2026-11-10-resume-startup-delivery.md)；用户体验待确认；主动提前压缩与Subagent协作界面尚未实施 |
+| Recommended action | 用户体验resume后按安排讨论下一项主动提前压缩；不自行同时实施其余候选。下一功能阶段为MCP，联动评估入口见[Deferred](DEFERRED.md#mcp阶段联动评估)。Go及前三家专项不据本次交付统一验收，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,9 +16,9 @@
 
 ### MCP前延期项选择（2026-11-10）
 
-用户接受以下三项作为后续讨论与落地方向，明确稍后再讨论；此次只变更记录，不提前实施。以下顺序是讨论入口顺序，尚未确定实施先后及完整方案：
+用户接受以下三项作为后续讨论与落地方向，并要求一个个处理；当前先讨论第1项，另两项未启动实施：
 
-1. [`--resume`整理与会话装配收敛](DEFERRED.md#--resume-功能再设计和整理deferred)：保留文件恢复和保存的仓库绑定，讨论普通/文件入口职责及公共装配；跨机器迁移、最近会话和无界面执行不自动纳入。
+1. [`--resume`整理与会话装配收敛](practice/resume-startup-plan.md)：已完成技术交付和日常安装；两种CLI写法共用受管启动，工作区取保存绑定，配置修复保留对话，目录外文件不收编。应用组728通过、18忽略，CLI16/目录12（另1特权忽略）/本地化8通过，测试有重叠不累加。安装指纹、先红证据与用户体验边界见[记录](archive/2026-11-10-resume-startup-delivery.md)。软件内已有恢复语义直接复用，跨机器迁移、最近会话和无界面执行不纳入。
 2. [主动请求模型提前压缩](DEFERRED.md#0003-交互与适配器增强)：讨论模型生成摘要的主动入口、活动Turn互斥、失败/取消和checkpoint；不自动启动远端原生压缩。
 3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：讨论子方列表、状态与只读查看对话，保持协作派工边界；多窗口生命周期和后台持续执行不自动纳入。
 

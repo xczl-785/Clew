@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-10 resume启动合流](2026-11-10-resume-startup-delivery.md) | 两种CLI入口、统一受管装配、目录外文件边界、定向回归和Windows安装指纹；用户体验独立 |
 | [接入生命周期历史方案](model-access-lifecycle-plan.md) | 已实施并验收的决定依据、旧差距和L0–L3场景；现行规则归模型服务契约 |
 | [2026-11-09 接入生命周期交付](2026-11-09-model-access-lifecycle-delivery.md) | 按轮配置/认证读取、SDK断开、Custom编辑/删除与隐藏；测试/安装、列表修订及本轮用户验收范围 |
 | [2026-11-09 官方接入渐进交付](2026-11-09-provider-expansion-delivery.md) | 脏基线独立归档、DeepSeek/MiMo Responses、Go目录/会话上下文及分阶段验证证据；当前阶段看STATUS |

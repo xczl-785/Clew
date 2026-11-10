@@ -183,6 +183,52 @@ fn catalog_rejects_paths_and_ids_that_could_escape_its_workspace_directory() {
     assert!(outside.exists());
 }
 
+#[test]
+fn catalog_ownership_distinguishes_managed_threads_from_external_resume_files() {
+    let case = Case::new();
+    let repository = case.repository("repository");
+    let catalog = ConversationCatalog::at(case.root.join("application-data"), repository).unwrap();
+    let managed = catalog.create("managed").unwrap();
+    let external = case.root.join("external.jsonl");
+    fs::copy(managed.path(), &external).unwrap();
+    let other = ConversationCatalog::at(
+        case.root.join("application-data"),
+        case.repository("other-repository"),
+    )
+    .unwrap();
+    let other_thread = other.create("other").unwrap();
+
+    assert!(catalog.owns_path(managed.path()));
+    assert!(!catalog.owns_path(&external));
+    assert!(!catalog.owns_path(other_thread.path()));
+    assert!(!catalog.owns_path(&catalog.workspace_dir().join("missing.jsonl")));
+    assert!(!catalog.owns_path(&managed.path().with_extension("permissions.json")));
+    assert!(catalog.title(&external).is_err());
+    assert!(catalog.rename(&external, "must remain external").is_err());
+    assert!(external.exists());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+#[cfg_attr(windows, ignore = "requires Windows symbolic-link creation privilege")]
+fn catalog_ownership_rejects_symbolic_links_even_to_managed_threads() {
+    let case = Case::new();
+    let catalog = ConversationCatalog::at(
+        case.root.join("application-data"),
+        case.repository("repository"),
+    )
+    .unwrap();
+    let managed = catalog.create("managed").unwrap();
+    let link = catalog.workspace_dir().join("linked.jsonl");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(managed.path(), &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(managed.path(), &link).unwrap();
+
+    assert!(!catalog.owns_path(&link));
+    assert!(catalog.title(&link).is_err());
+}
+
 #[tokio::test]
 async fn catalog_user_text_survives_compaction_without_changing_records() {
     use codebase_agent::{Agent, AgentLimits, JsonlThreadStore, ModelResponse, SessionIdentity};
