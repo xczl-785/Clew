@@ -15,6 +15,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
+| [显式命令规则与持久前缀授权](research/2026-11-10-explicit-command-rules.md) | 固定Codex规则体系、CBA裁剪与设计待决边界；延期条件归Deferred | 评估命令规则、持久授权或Full拒绝体验时 | 新证据或已选范围改变对照结论时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
 | [TURN_CONTROL_CONTRACT.md](contracts/TURN_CONTROL_CONTRACT.md) | Turn 取消、同一 Step 模型重试与压缩请求重试 | 修改取消或尝试控制时 | 相应行为经确认后变化时 |
