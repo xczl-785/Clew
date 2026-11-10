@@ -2,7 +2,7 @@
 
 这是独立H5设计稿，不连接正式CBA运行态。打开 `index.html` 即可使用，支持离线 `file://`；没有后端、模型请求或真实会话读写。所有示例只从 `fixtures.js` 进入，原型与Rust应用独立。正式只读入口与边界见[TUI能力](../../capabilities/tui-conversation.md#子方协作只读查看)，实现后的真实字符缓冲对照见[native样例](native/README.md)。
 
-用户已确认设计稿通过，包含冗余信息清理版本；本稿保留为[正式TUI渐进计划](../../practice/subagent-collaboration-ui-plan.md)的视觉与交互基线。原型确认不等于正式Rust功能的用户验收，实施与体验状态统一见[STATUS](../../STATUS.md)。
+用户已确认设计稿通过，包含冗余信息清理版本，随后明确确认正式只读协作界面Deferred完成，见[验收记录](../../archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)。本稿及[原U1–U5计划](../../archive/subagent-collaboration-ui-plan.md)保留为设计与实施依据，不再承担开工入口；当前动作只看[STATUS](../../STATUS.md)。
 
 ## 视觉基线与实现边界
 

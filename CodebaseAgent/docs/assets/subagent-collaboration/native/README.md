@@ -9,4 +9,4 @@
 
 复现字符缓冲：`cargo test --locked --bin codebase-agent export_collaboration_buffers -- --ignored`。输出位于 `.scratch/collaboration-ui/`，涵盖三语、40/100列、列表/详情/信息/错误/空态共30份 SVG 和文本；PNG由生成的SVG栅格化。合成场景不调用模型或读写真实对话。
 
-设计依据为[已通过H5](../index.html)，本轮测试、复核和安装证据见[交付记录](../../../archive/2026-11-10-subagent-collaboration-ui-delivery.md)。真实终端体验仍由用户试用确认。
+设计依据为[已通过H5](../index.html)，本轮测试、复核和安装证据见[交付记录](../../../archive/2026-11-10-subagent-collaboration-ui-delivery.md)。用户已按本轮范围确认Deferred完成，见[验收收口](../../../archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)；这些合成字符样例不构成全部平台与终端组合的验证。

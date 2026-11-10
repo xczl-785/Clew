@@ -1,8 +1,10 @@
-# Subagent 协作界面渐进实施计划
+# Subagent 协作界面原渐进实施计划
+
+本计划U1–U5已实施，用户于2026-11-10明确确认该Deferred完成，现仅保留设计与实施依据，不再作为开工或待验收入口。验收与证据见[收口记录](2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)，现行行为见[界面契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation)，当前动作只看[STATUS](../STATUS.md)。下文保留当时选定的范围、切片和验收设计。
 
 ## 已确定目标
 
-用户已通过[H5交互设计稿](../assets/subagent-collaboration/index.html)，包括[冗余信息清理](../assets/subagent-collaboration/README.md#冗余信息评估与清理)，随后授权按工作节奏正式实施。当前阶段与开工范围统一见[STATUS](../STATUS.md)，推进方式见[WORKFLOW](../../../WORKFLOW.md)。
+原实施以用户通过的[H5交互设计稿](../assets/subagent-collaboration/index.html)及[冗余信息清理](../assets/subagent-collaboration/README.md#冗余信息评估与清理)为依据，按[WORKFLOW](../../../WORKFLOW.md)推进；下列决定用于追溯本轮设计，不覆盖现行契约或重新启动范围外功能。
 
 目标是在当前主对话内看清直接子方的身份、状态和已提交工作。沿当前CBA视觉与已通过设计实现，不移植H5的模拟数据、场景控制条、播放按钮、像素字号和设计说明；不另建网页式导航或常驻侧栏。
 

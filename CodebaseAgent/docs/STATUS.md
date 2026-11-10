@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Subagent collaboration UI delivered; experience validation pending` |
-| Active | [U1–U5](practice/subagent-collaboration-ui-plan.md)已完成技术交付及标准安装：父方绑定只读快照、协作列表/详情、有界动态刷新和三语；494库、767应用及70相关集成测试通过，原生字符缓冲对照和限定复核通过，见[交付记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md)。正式终端体验与理解复核待用户，压缩体验边界独立保留 |
-| Recommended action | 按[试用路径](archive/2026-11-10-subagent-collaboration-ui-delivery.md#试用路径与验收边界)验证运行中查看、长工具结果阅读和返回草稿；有反馈只重开对应边界。MCP仍为下一功能阶段，范围外生命周期控制、Skills延期项与百炼不启动 |
+| State | `Subagent collaboration UI accepted; next topic pending selection` |
+| Active | 用户已明确确认Subagent只读协作界面Deferred完成，见[验收收口](archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)；本专题无待实施切片。原U1–U5计划已归档，当前入口与语义由能力及契约维护；主动压缩仍独立待体验 |
+| Recommended action | 下一功能阶段为MCP，待用户安排后进入行为方案，按[联动评估](DEFERRED.md#mcp阶段联动评估)明确所选服务和工具边界；不再从旧协作界面计划开工。Skills延期项、百炼及范围外生命周期控制不自动启动 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,11 +16,11 @@
 
 ### MCP前延期项选择（2026-11-10）
 
-用户接受以下三项并要求一个个处理；第1项已验收收口，第2、3项已完成技术交付待体验：
+用户接受以下三项并要求一个个处理；第1、3项已验收收口，第2项已完成技术交付待体验：
 
 1. `--resume`整理与会话装配收敛：用户使用提供的已有对话ID后确认验证通过，已收口；两种写法统一完整ID，现行入口见[CLI能力](capabilities/cli-views.md)，证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。[原计划](archive/resume-startup-plan.md)已归档，不作为新开工入口。
 2. 会话任务结构与主动提前压缩：已按[渐进计划](practice/session-task-compaction-plan.md)先调整普通任务结构，再完成CompactTask、持久任务类型和TUI输入接续；已安装待体验，见[交付证据](archive/2026-11-10-manual-compaction-delivery.md)。远端原生压缩等保留差异见计划末节。
-3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：用户确认[精简版H5](assets/subagent-collaboration/index.html)后，已完成[正式TUI渐进计划](practice/subagent-collaboration-ui-plan.md)U1–U5，安装产物已更新，见[验证与安装记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md)。仅开放查看，派工沿原父方工具；用户正式终端体验与理解复核尚未确认，多窗口生命周期和后台持续执行不纳入。
+3. Subagent只读协作界面：用户明确确认该Deferred完成，已从待启动索引移除；验收范围及保留边界见[收口记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)。原U1–U5计划已归档，不再安排实施或验收。
 
 下一功能阶段为MCP。动态工具声明、审批/活动展示、连接生命周期及条件性Skills工具依赖统一按[联动评估入口](DEFERRED.md#mcp阶段联动评估)设计，具体优化仍按证据选取，不将全部延期项变成MCP前置。
 
@@ -77,7 +77,9 @@ SDK断开、Custom编辑/删除与服务隐藏及按轮配置读取已另行交�
 
 ## Closed
 
-2026-11-10用户验证完整ID的resume入口通过，本专题收口。实现为`9707325`，保留`tui`别名且两种写法均只接收完整对话ID；现行语义见[接口契约](contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，测试/安装及体验证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。原计划已归档；主动提前压缩、Subagent协作界面与MCP均不因本次确认自动启动。
+2026-11-10用户确认Subagent只读协作界面Deferred完成，按本轮范围收口。实现及试用修正为`01862d0`、`401d147`，包含零子方隐藏、任务完成保留入口及运行中本地命令口径；证据见[验收记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)，原计划已归档。多窗口/后台生命周期继续独立延期，不扩大为人工控制界面、所有平台或真实审批并发专项通过；主动压缩保持原待体验状态。
+
+2026-11-10用户验证完整ID的resume入口通过，本专题收口。实现为`9707325`，保留`tui`别名且两种写法均只接收完整对话ID；现行语义见[接口契约](contracts/INTERFACE_CONTRACT.md#user-and-operator-views)，测试/安装及体验证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。原计划已归档，不从resume旧计划重开；后续专题按各自授权和当前状态推进。
 
 2026-11-09用户确认本轮接入生命周期及去除“未连接”文字的调整通过。SDK清认证断开、Custom编辑/删除、服务隐藏/显示和主/子Agent按轮读取已收口；现行规则见[模型服务契约](contracts/MODEL_SERVICE_CONTRACT.md#接入生命周期与按轮刷新)，操作见[接入指南](guides/model-service-testing.md#接入管理与配置生效时机)，验证/安装和范围见[验收记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)。原方案归档，不从旧切片重新启动；不扩大为其他厂商、真实模型质量、全平台或学习理解复核通过。
 
