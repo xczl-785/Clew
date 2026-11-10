@@ -189,7 +189,7 @@ async fn application_main() -> ExitCode {
     } else {
         Some(
             CliArguments::parse_localized(raw_arguments.clone(), &locale)
-                .and_then(|arguments| arguments.resolve(&locale)),
+                .and_then(|arguments| arguments.resolve(data_root.as_ref().ok(), &locale)),
         )
     };
     let roots = match startup.as_ref() {
@@ -303,12 +303,7 @@ fn logging_repositories(arguments: &[String]) -> Result<Vec<PathBuf>, &'static s
         }
         return Ok(roots);
     }
-    let target = CliArguments::parse(arguments.to_vec())
-        .and_then(|arguments| {
-            arguments.resolve(&LocaleSnapshot::new("en").expect("fallback locale"))
-        })
-        .map_err(|_| "repository_unavailable")?;
-    Ok(vec![target.repository.root().to_owned()])
+    Err("repository_unavailable")
 }
 
 async fn run(
@@ -324,10 +319,8 @@ async fn run(
     if raw_arguments.first().map(String::as_str) == Some("config") {
         return run_config_command(&raw_arguments[1..], data_root, &locale);
     }
-    let StartupTarget {
-        arguments,
-        repository,
-    } = startup.expect("interactive startup was resolved")?;
+    let target = startup.expect("interactive startup was resolved")?;
+    let arguments = &target.arguments;
     let config_path = arguments
         .config_path
         .clone()
@@ -338,7 +331,7 @@ async fn run(
                 .map(LocalDataRoot::config_path)
                 .ok_or_else(|| locale.format(&messages::cli_config_required()))
         })?;
-    let config_store = config_store::ConfigStore::new(config_path, Some(repository.root()))?;
+    let config_store = config_store::ConfigStore::new(config_path, Some(target.repository.root()))?;
     let snapshot = config_store
         .load()
         .unwrap_or_else(config_store::ConfigSnapshot::unreadable);
@@ -349,20 +342,24 @@ async fn run(
         .map_err(|error| locale.text(&error))?
         .map(|model| apply_debug_model(model, arguments.debug_compact));
     Box::pin(run_managed_tui(
-        arguments, repository, management, selected, data_root, language,
+        target, management, selected, data_root, language,
     ))
     .await
 }
 
 async fn run_managed_tui(
-    arguments: CliArguments,
-    repository: RepositoryBinding,
+    target: StartupTarget,
     management: model_management::ModelManagement,
     selected_model: Option<app_config::ResolvedModel>,
     data_root: Option<&LocalDataRoot>,
     language: codebase_agent::application_settings::SharedLanguage,
 ) -> Result<(), String> {
     let locale = language.lock().unwrap().selection.locale.clone();
+    let StartupTarget {
+        arguments,
+        repository,
+        resume_path,
+    } = target;
     let startup_settings = management
         .config()
         .unwrap_or_else(|_| app_config::AppConfig::parse("{}").expect("default tool settings"));
@@ -391,10 +388,13 @@ async fn run_managed_tui(
     .with_skill_environment(skill_environment);
     let management = std::sync::Arc::new(std::sync::Mutex::new(management));
     let mut runtime = model_runtime::ModelRuntime::new(selected_model);
-    if let Some(path) = &arguments.resume_path {
+    if let Some(path) = resume_path {
         runtime
-            .switch_thread(&factory, PathBuf::from(path))
+            .switch_thread(&factory, path)
             .map_err(|error| locale.text(&error))?;
+        if runtime.thread_id.as_deref() != arguments.resume_id.as_deref() {
+            return Err(locale.format(&messages::cli_thread_recovery("thread identity changed")));
+        }
     }
     let mut initial_question = None;
     let mut preferences = tui::TuiPreferences::default();
@@ -821,7 +821,7 @@ fn runtime_ids_are_unique_across_rapid_calls() {
 struct CliArguments {
     profile_name: Option<String>,
     repository_root: Option<String>,
-    resume_path: Option<String>,
+    resume_id: Option<String>,
     debug_compact: bool,
     config_path: Option<String>,
 }
@@ -829,36 +829,51 @@ struct CliArguments {
 struct StartupTarget {
     arguments: CliArguments,
     repository: RepositoryBinding,
+    resume_path: Option<PathBuf>,
 }
 
 impl CliArguments {
-    fn resolve(mut self, locale: &LocaleSnapshot) -> Result<StartupTarget, String> {
-        let repository = if let Some(path) = &mut self.resume_path {
-            let inspection = JsonlThreadStore::inspect(path.as_str()).map_err(|error| {
+    fn resolve(
+        self,
+        data_root: Option<&LocalDataRoot>,
+        locale: &LocaleSnapshot,
+    ) -> Result<StartupTarget, String> {
+        let (repository, resume_path) = if let Some(id) = &self.resume_id {
+            let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
+            let inspection =
+                ConversationCatalog::find_thread(root, id).map_err(|error| match error {
+                    codebase_agent::ConversationCatalogError::InvalidConversationId => {
+                        locale.format(&messages::cli_resume_invalid())
+                    }
+                    codebase_agent::ConversationCatalogError::ThreadNotFound => {
+                        locale.format(&messages::cli_resume_not_found(id))
+                    }
+                    codebase_agent::ConversationCatalogError::AmbiguousThreadId => {
+                        locale.format(&messages::cli_resume_ambiguous(id))
+                    }
+                    error => locale.format(&messages::cli_thread_recovery(format!("{error:?}"))),
+                })?;
+            let path = fs::canonicalize(inspection.path()).map_err(|error| {
                 locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
             })?;
-            if inspection.subagent_origin().is_some() {
-                return Err(locale.format(&messages::cli_subagent_managed()));
-            }
-            *path = fs::canonicalize(inspection.path())
-                .map_err(|error| {
-                    locale.format(&messages::cli_thread_recovery(format!("{error:?}")))
-                })?
-                .display()
-                .to_string();
-            inspection.repository().clone()
+            (inspection.repository().clone(), Some(path))
         } else {
-            RepositoryBinding::new(self.repository_root.as_deref().expect("ordinary workspace"))
-                .map_err(|error| {
-                    locale.format(&messages::cli_repository_binding(format!("{error:?}")))
-                })?
+            let repository = RepositoryBinding::new(
+                self.repository_root.as_deref().expect("ordinary workspace"),
+            )
+            .map_err(|error| {
+                locale.format(&messages::cli_repository_binding(format!("{error:?}")))
+            })?;
+            (repository, None)
         };
         Ok(StartupTarget {
             arguments: self,
             repository,
+            resume_path,
         })
     }
 
+    #[cfg(test)]
     fn parse(arguments: Vec<String>) -> Result<Self, String> {
         Self::parse_localized(
             arguments,
@@ -880,7 +895,7 @@ impl CliArguments {
         }
         let mut profile_name = None;
         let mut repository_root = None;
-        let mut resume_path = None;
+        let mut resume_id = None;
         let mut debug_compact = false;
         let mut config_path = None;
         let mut index = usize::from(explicit_tui);
@@ -923,11 +938,11 @@ impl CliArguments {
                     index += 1;
                 }
                 "--resume" => {
-                    if resume_path.is_some() {
+                    if resume_id.is_some() {
                         return Err(locale.format(&messages::cli_target_repeated("--resume")));
                     }
                     index += 1;
-                    resume_path = Some(
+                    resume_id = Some(
                         arguments
                             .get(index)
                             .filter(|value| !value.trim().is_empty() && !value.starts_with("--"))
@@ -947,19 +962,28 @@ impl CliArguments {
             }
         }
 
-        if repository_root.is_some() && resume_path.is_some() {
+        if repository_root.is_some() && resume_id.is_some() {
             return Err(locale.format(&messages::cli_binding_exclusive()));
         }
         if index < arguments.len() {
             return Err(locale.format(&messages::cli_interactive_question()));
         }
-        if resume_path.is_none() && repository_root.is_none() {
+        if let Some(id) = &resume_id {
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                return Err(locale.format(&messages::cli_resume_invalid()));
+            }
+        }
+        if resume_id.is_none() && repository_root.is_none() {
             repository_root = Some(".".to_owned());
         }
         Ok(Self {
             profile_name,
             repository_root,
-            resume_path,
+            resume_id,
             debug_compact,
             config_path,
         })
@@ -1169,12 +1193,12 @@ mod tests {
     }
 
     #[test]
-    fn file_resume_keeps_saved_binding_and_rejects_conflicting_or_missing_paths() {
+    fn id_resume_keeps_workspace_unset_and_rejects_conflicting_or_missing_targets() {
         let parsed =
-            CliArguments::parse(vec!["tui".into(), "--resume".into(), "saved.jsonl".into()])
+            CliArguments::parse(vec!["tui".into(), "--resume".into(), "saved-thread".into()])
                 .unwrap();
         assert_eq!(parsed.repository_root, None);
-        assert_eq!(parsed.resume_path.as_deref(), Some("saved.jsonl"));
+        assert_eq!(parsed.resume_id.as_deref(), Some("saved-thread"));
         for args in [
             vec!["tui", "--repo", ".", "--resume", "saved.jsonl"],
             vec!["tui", "--repo", "--debug-compact"],
@@ -1186,25 +1210,42 @@ mod tests {
     }
 
     #[test]
+    fn resume_rejects_paths_instead_of_treating_them_as_ids() {
+        for id in [
+            "saved.jsonl",
+            "./saved.jsonl",
+            "../saved",
+            "C:\\saved.jsonl",
+            "a/b",
+            "a\\b",
+        ] {
+            assert!(
+                CliArguments::parse(vec!["--resume".into(), id.into()]).is_err(),
+                "{id}"
+            );
+        }
+    }
+
+    #[test]
     fn resume_is_a_managed_startup_target_for_both_cli_spellings() {
         for prefix in [vec![], vec!["tui"]] {
             let mut arguments = prefix;
-            arguments.extend(["--resume", "saved.jsonl"]);
+            arguments.extend(["--resume", "saved-thread"]);
             let parsed = CliArguments::parse(arguments.into_iter().map(str::to_owned).collect())
                 .expect("file recovery uses the ordinary managed startup");
 
             assert_eq!(parsed.repository_root, None);
-            assert_eq!(parsed.resume_path.as_deref(), Some("saved.jsonl"));
+            assert_eq!(parsed.resume_id.as_deref(), Some("saved-thread"));
         }
     }
 
     #[test]
     fn startup_targets_are_exclusive_and_cannot_be_overwritten() {
         for arguments in [
-            vec!["--repo", ".", "--resume", "saved.jsonl"],
-            vec!["--resume", "saved.jsonl", "--repo", "."],
+            vec!["--repo", ".", "--resume", "saved-thread"],
+            vec!["--resume", "saved-thread", "--repo", "."],
             vec!["--repo", ".", "--repo", "."],
-            vec!["--resume", "saved.jsonl", "--resume", "other.jsonl"],
+            vec!["--resume", "saved-thread", "--resume", "other-thread"],
         ] {
             assert!(
                 CliArguments::parse(arguments.into_iter().map(str::to_owned).collect()).is_err()
@@ -1221,15 +1262,26 @@ mod tests {
                 .join("tests/fixtures/repositories/rust-sample"),
         )
         .unwrap();
-        let path = directory.join("thread.jsonl");
-        drop(codebase_agent::JsonlThreadStore::create(&path, "resume-scope", &repository).unwrap());
-        let roots = super::logging_repositories(&[
-            "tui".into(),
-            "--resume".into(),
-            path.display().to_string(),
-        ])
-        .unwrap();
-        assert_eq!(roots, vec![repository.root().to_owned()]);
+        let root = codebase_agent::local_data_root::LocalDataRoot::new(directory.clone());
+        let catalog =
+            codebase_agent::ConversationCatalog::with_data_root(&root, repository.clone()).unwrap();
+        let store = catalog.create("resume-scope").unwrap();
+        let expected_path = std::fs::canonicalize(store.path()).unwrap();
+        drop(store);
+        for prefix in [vec![], vec!["tui"]] {
+            let mut arguments = prefix;
+            arguments.extend(["--resume", "resume-scope"]);
+            let target = CliArguments::parse(arguments.into_iter().map(str::to_owned).collect())
+                .unwrap()
+                .resolve(
+                    Some(&root),
+                    &codebase_agent::i18n::LocaleSnapshot::new("en").unwrap(),
+                )
+                .unwrap();
+            assert_eq!(target.repository.root(), repository.root());
+            assert_eq!(target.resume_path.as_deref(), Some(expected_path.as_path()));
+            assert_eq!(target.arguments.resume_id.as_deref(), Some("resume-scope"));
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1302,7 +1354,7 @@ mod tests {
 
         assert_eq!(arguments.repository_root.as_deref(), Some("."));
 
-        assert_eq!(arguments.resume_path, None);
+        assert_eq!(arguments.resume_id, None);
     }
 
     #[test]
@@ -1318,7 +1370,7 @@ mod tests {
             Some("D:\\target-repository")
         );
 
-        assert_eq!(arguments.resume_path, None);
+        assert_eq!(arguments.resume_id, None);
         assert!(!arguments.debug_compact);
     }
 

@@ -79,7 +79,7 @@ CodebaseAgent/
 
 下方相对脚本路径以`CodebaseAgent/`工程目录为基准；从AgentLab顶层先运行`cd .\CodebaseAgent`。脚本也可以通过完整路径从任何目录调用。安装后的程序可在目标目录直接启动；`--repo`指定工作区，不改变用户级应用配置位置。
 
-当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要文件恢复、Thread 检查或显式 checkpoint 时，从 [CLI Views Capability](docs/capabilities/cli-views.md) 查找相应操作入口。
+当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要按ID恢复对话、Thread文件检查或显式checkpoint时，从[CLI Views Capability](docs/capabilities/cli-views.md)查找相应操作入口。
 
 规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。Windows全局目录默认为`%LOCALAPPDATA%/CodebaseAgent`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
 
@@ -151,9 +151,9 @@ codebase-agent --repo ..\another-repository
 
 从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `codebase-agent --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录；Mac的数据默认位于 `~/Library/Application Support/CodebaseAgent`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法，不会迁移数据或绕过保护。
 
-普通启动未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。`codebase-agent --resume <file>` 与 `codebase-agent tui --resume <file>` 都直接打开指定对话，使用文件保存的工作区；相对日志路径从启动目录定位，但该目录不成为恢复工作区。`--repo` 与 `--resume` 严格互斥，即使目标目录相同也不能同时提供；重复提供任一目标参数同样报错。
+普通启动未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。`codebase-agent --resume <thread-id>` 与 `codebase-agent tui --resume <thread-id>` 同义，按完整对话ID跨工作区查找受管根对话，并使用该对话保存的工作区。`--repo` 与 `--resume` 严格互斥，即使目标目录相同也不能同时提供；重复提供任一目标参数同样报错。
 
-文件恢复与普通启动共用受管界面、模型管理、配置修复、网页工具和协作能力。日志或保存的工作区不可用时明确报错，不回退到当前目录或创建新对话；模型配置问题保留恢复目标，修复后继续打开该对话。目录外日志原地继续，不自动导入应用会话目录；`/sessions`仍列出保存工作区对应的受管会话，目录外日志不接受其自动标题、改名和删除操作。
+`--resume`从应用数据`threads`下各工作区分区的直接根日志中定位ID，不递归查找子对话，不接受日志路径、ID前缀或外部文件导入。ID非法、找不到、重复匹配或目标不可恢复时明确报错，不回退到路径、当前目录或新对话。恢复后共用普通受管界面、模型管理、配置修复、网页工具和协作能力；模型配置问题保留恢复目标，修复后继续打开该对话。`/sessions`列出恢复工作区对应的受管会话。`thread create/show/compact --state <file>`仍是按文件操作的维护命令，不随`--resume`改成ID参数。
 
 脚本提供 Windows 与 Unix 两套入口；非 Windows 的受保护凭据与账号登录仍有应用平台限制，不因提供安装脚本而承诺功能完全一致。
 

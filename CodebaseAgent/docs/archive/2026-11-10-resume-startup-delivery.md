@@ -1,5 +1,7 @@
 # --resume 启动合流交付记录
 
+本页记录首轮文件路径版；用户随后明确resume应统一接收对话ID，路径入口和外部文件恢复不再作为当前产品语义。后续范围见[修订计划](../practice/resume-startup-plan.md)，ID实现与验证见[修正交付](2026-11-10-resume-id-delivery.md)，当前门禁见[STATUS](../STATUS.md)，不要按下文旧文件示例操作当前版本。
+
 本页保存2026-11-10本轮实施、验证与安装证据，不决定当前门禁。当前动作见[STATUS](../STATUS.md)，确认范围见[启动计划](../practice/resume-startup-plan.md)，现行入口见[CLI能力](../capabilities/cli-views.md)。用户授权按工作节奏实施；本轮只完成resume，不启动主动提前压缩、Subagent协作界面或MCP。
 
 ## 实际变更

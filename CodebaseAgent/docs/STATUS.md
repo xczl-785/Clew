@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Resume startup convergence delivered; user experience pending` |
-| Active | resume已按[启动合流计划](practice/resume-startup-plan.md)完成实现、定向验证及Windows安装，证据见[交付记录](archive/2026-11-10-resume-startup-delivery.md)；用户体验待确认；主动提前压缩与Subagent协作界面尚未实施 |
-| Recommended action | 用户体验resume后按安排讨论下一项主动提前压缩；不自行同时实施其余候选。下一功能阶段为MCP，联动评估入口见[Deferred](DEFERRED.md#mcp阶段联动评估)。Go及前三家专项不据本次交付统一验收，百炼继续暂停 |
+| State | `Resume ID-only entry delivered; user experience pending` |
+| Active | resume已统一完整对话ID，保留tui别名、移除路径输入；按修订[计划](practice/resume-startup-plan.md)完成实现、定向回归与Windows安装，证据见[ID交付](archive/2026-11-10-resume-id-delivery.md)。用户体验待确认；主动提前压缩与Subagent协作界面未实施 |
+| Recommended action | 用户体验ID入口后按安排讨论下一项；不自动同时实施另外两项。MCP联动评估仍见[Deferred](DEFERRED.md#mcp阶段联动评估)，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -18,7 +18,7 @@
 
 用户接受以下三项作为后续讨论与落地方向，并要求一个个处理；当前先讨论第1项，另两项未启动实施：
 
-1. [`--resume`整理与会话装配收敛](practice/resume-startup-plan.md)：已完成技术交付和日常安装；两种CLI写法共用受管启动，工作区取保存绑定，配置修复保留对话，目录外文件不收编。应用组728通过、18忽略，CLI16/目录12（另1特权忽略）/本地化8通过，测试有重叠不累加。安装指纹、先红证据与用户体验边界见[记录](archive/2026-11-10-resume-startup-delivery.md)。软件内已有恢复语义直接复用，跨机器迁移、最近会话和无界面执行不纳入。
+1. [`--resume`整理与会话装配收敛](practice/resume-startup-plan.md)：已按用户纠正统一完整ID定位，顶层/tui共用受管流程，无路径fallback或外部导入。CLI19、Catalog16（另1链接特权忽略）、resume相关8、参数1、标题6、本地化8项定向结果及安装指纹见[ID交付](archive/2026-11-10-resume-id-delivery.md)，不累加不同过滤范围为全仓数量。前轮[文件版记录](archive/2026-11-10-resume-startup-delivery.md)只作历史。真实窗口体验待确认，另外两项未实施。
 2. [主动请求模型提前压缩](DEFERRED.md#0003-交互与适配器增强)：讨论模型生成摘要的主动入口、活动Turn互斥、失败/取消和checkpoint；不自动启动远端原生压缩。
 3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：讨论子方列表、状态与只读查看对话，保持协作派工边界；多窗口生命周期和后台持续执行不自动纳入。
 

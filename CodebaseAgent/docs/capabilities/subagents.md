@@ -2,7 +2,7 @@
 
 ## 当前能力与入口
 
-父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`、`interrupt_agent`、`close_agent`，普通启动与文件级resume使用同一协作装配。子方仅拥有对父方发送消息及等待的协作工具。专用协作界面延期，子文件仍不能通过resume作为普通根聊天打开。目标语义见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，验证状态与剩余验收只见[STATUS](../STATUS.md)。
+父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`、`interrupt_agent`、`close_agent`，普通启动与按ID的resume使用同一协作装配。子方仅拥有对父方发送消息及等待的协作工具。专用协作界面延期，resume仅查找工作区分区中的根对话，不递归查找子目录，子Thread不能作为普通根聊天打开。目标语义见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，验证状态与剩余验收只见[STATUS](../STATUS.md)。
 
 配置在应用`config.json`顶层设置`"subagents": { "max_agents": 4 }`，示例见[config.example.json](../../config.example.json)。缺省4，0禁用，负数及非整数拒绝；启动时冻结，编辑后重启生效。包括创建中、运行中和空闲驻留子方，不包括父方和仅存历史。关闭完成释放容量，满额拒绝而不排队。
 

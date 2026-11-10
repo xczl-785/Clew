@@ -7,13 +7,18 @@ use std::time::SystemTime;
 
 use crate::local_data_root::LocalDataRoot;
 use crate::repository::RepositoryBinding;
-use crate::thread_store::{JsonlThreadStore, ThreadStoreError, acquire_thread_lock};
+use crate::thread_store::{
+    JsonlThreadStore, ThreadInspection, ThreadStoreError, acquire_thread_lock,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConversationCatalogError {
     ApplicationDataUnavailable,
     StateInsideRepository,
     InvalidConversationPath,
+    InvalidConversationId,
+    ThreadNotFound,
+    AmbiguousThreadId,
     CurrentThread,
     ThreadAlreadyActive,
     Io(ErrorKind),
@@ -68,6 +73,86 @@ pub struct ConversationCatalog {
 }
 
 impl ConversationCatalog {
+    /// Resolve one complete root Thread ID within the existing managed storage.
+    /// Discovery is read-only and never follows linked partitions or imports files.
+    pub fn find_thread(
+        root: &LocalDataRoot,
+        thread_id: &str,
+    ) -> Result<ThreadInspection, ConversationCatalogError> {
+        catalog_operation("find_thread", || {
+            if !valid_thread_id(thread_id) {
+                return Err(ConversationCatalogError::InvalidConversationId);
+            }
+            let threads = root.threads_dir();
+            let metadata = match fs::symlink_metadata(&threads) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    return Err(ConversationCatalogError::ThreadNotFound);
+                }
+                Err(error) => return Err(ConversationCatalogError::Io(error.kind())),
+            };
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(ConversationCatalogError::InvalidConversationPath);
+            }
+            let threads = fs::canonicalize(threads)
+                .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+            let app_root = fs::canonicalize(root.path())
+                .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+            if threads.parent() != Some(app_root.as_path()) {
+                return Err(ConversationCatalogError::InvalidConversationPath);
+            }
+            let entries = fs::read_dir(&threads)
+                .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+            let mut candidates = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                let kind = entry
+                    .file_type()
+                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                if !kind.is_dir() || kind.is_symlink() {
+                    continue;
+                }
+                let partition = fs::canonicalize(entry.path())
+                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                if partition.parent() != Some(threads.as_path()) {
+                    return Err(ConversationCatalogError::InvalidConversationPath);
+                }
+                let path = partition.join(format!("{thread_id}.jsonl"));
+                let metadata = match fs::symlink_metadata(&path) {
+                    Ok(metadata) => metadata,
+                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                    Err(error) => return Err(ConversationCatalogError::Io(error.kind())),
+                };
+                if !metadata.is_file() || metadata.file_type().is_symlink() {
+                    continue;
+                }
+                let path = fs::canonicalize(path)
+                    .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+                if path.parent() != Some(partition.as_path()) {
+                    return Err(ConversationCatalogError::InvalidConversationPath);
+                }
+                candidates.push(path);
+            }
+            let path = match candidates.len() {
+                0 => return Err(ConversationCatalogError::ThreadNotFound),
+                1 => candidates.pop().unwrap(),
+                _ => return Err(ConversationCatalogError::AmbiguousThreadId),
+            };
+            let inspection =
+                JsonlThreadStore::inspect(&path).map_err(ConversationCatalogError::ThreadStore)?;
+            if inspection.thread_id() != thread_id
+                || inspection.subagent_origin().is_some()
+                || path.parent().and_then(Path::file_name)
+                    != Some(std::ffi::OsStr::new(&workspace_key(
+                        inspection.repository().root(),
+                    )))
+            {
+                return Err(ConversationCatalogError::InvalidConversationPath);
+            }
+            Ok(inspection)
+        })
+    }
+
     pub fn for_repository(repository: RepositoryBinding) -> Result<Self, ConversationCatalogError> {
         let root = LocalDataRoot::resolve()
             .map_err(|_| ConversationCatalogError::ApplicationDataUnavailable)?;
@@ -123,22 +208,12 @@ impl ConversationCatalog {
         &self.workspace_dir
     }
 
-    /// Whether this existing file belongs to the managed directory's path boundary.
-    /// Directory operations still validate again when they access the file.
-    pub fn owns_path(&self, path: &Path) -> bool {
-        self.validate_path(path).is_ok()
-    }
-
     pub fn create(&self, thread_id: &str) -> Result<JsonlThreadStore, ConversationCatalogError> {
         catalog_operation("create", || self.create_inner(thread_id))
     }
 
     fn create_inner(&self, thread_id: &str) -> Result<JsonlThreadStore, ConversationCatalogError> {
-        if thread_id.is_empty()
-            || !thread_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        {
+        if !valid_thread_id(thread_id) {
             return Err(ConversationCatalogError::InvalidConversationPath);
         }
         let path = self.workspace_dir.join(format!("{thread_id}.jsonl"));
@@ -497,6 +572,13 @@ fn workspace_key(path: &Path) -> String {
     format!("{hash:016x}")
 }
 
+fn valid_thread_id(thread_id: &str) -> bool {
+    !thread_id.is_empty()
+        && thread_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 fn catalog_operation<T>(
     stage: &'static str,
     action: impl FnOnce() -> Result<T, ConversationCatalogError>,
@@ -525,6 +607,9 @@ fn catalog_operation<T>(
                 }
                 ConversationCatalogError::StateInsideRepository => "state_inside_repository",
                 ConversationCatalogError::InvalidConversationPath => "invalid_path",
+                ConversationCatalogError::InvalidConversationId => "invalid_id",
+                ConversationCatalogError::ThreadNotFound => "thread_not_found",
+                ConversationCatalogError::AmbiguousThreadId => "ambiguous_thread_id",
                 ConversationCatalogError::CurrentThread => "current_thread",
                 ConversationCatalogError::ThreadAlreadyActive => "thread_active",
                 ConversationCatalogError::Io(_) => "io",

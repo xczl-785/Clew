@@ -92,48 +92,49 @@ fn invalid_workspace_is_reported_before_unreadable_configuration() {
 }
 
 #[test]
-fn resume_without_a_default_model_reaches_the_managed_workspace_boundary() {
+fn resume_without_a_default_model_still_validates_the_selected_thread() {
     let root = temporary_directory("cli-resume-no-default");
     let workspace = root.join("workspace");
-    let state = create_bound_thread(&root, &workspace, "no-default");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "no-default");
+    fs::remove_file(state.with_extension("permissions.json")).unwrap();
     let config = root.join("config.json");
     let text =
         include_str!("../config.example.json").replace("\"default_profile\": \"deepseek\",", "");
     fs::write(&config, &text).unwrap();
-    let data = workspace.join("application data");
+    let before = fs::read(&state).unwrap();
     let output = with_application_data(application_command(), &data)
         .args(["--config"])
         .arg(&config)
-        .arg("--resume")
-        .arg(&state)
+        .args(["--resume", "no-default"])
         .env("DEEPSEEK_API_KEY", " ")
         .output()
         .unwrap();
-    assert_managed_workspace_boundary(&output);
-    assert!(!data.exists());
+    assert_missing_thread_permissions(&output);
+    assert_eq!(fs::read(&state).unwrap(), before);
     assert_eq!(fs::read_to_string(config).unwrap(), text);
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn resume_keeps_the_explicit_broken_config_for_managed_repair() {
+fn resume_keeps_the_explicit_broken_config_and_validates_the_selected_thread() {
     let root = temporary_directory("cli-resume-config");
     let workspace = root.join("workspace");
-    let state = create_bound_thread(&root, &workspace, "broken-config");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "broken-config");
+    fs::remove_file(state.with_extension("permissions.json")).unwrap();
     fs::write(root.join("config.json"), "broken cwd config").unwrap();
     let selected = root.join("selected.json");
     fs::write(&selected, "broken selected config").unwrap();
-    let data = workspace.join("application data");
     let before = fs::read(&state).unwrap();
     let output = with_application_data(application_command(), &data)
         .current_dir(&root)
         .args(["tui", "--config"])
         .arg(&selected)
-        .arg("--resume")
-        .arg(&state)
+        .args(["--resume", "broken-config"])
         .output()
         .unwrap();
-    assert_managed_workspace_boundary(&output);
+    assert_missing_thread_permissions(&output);
     assert_eq!(
         fs::read_to_string(&selected).unwrap(),
         "broken selected config"
@@ -143,7 +144,6 @@ fn resume_keeps_the_explicit_broken_config_for_managed_repair() {
         "broken cwd config"
     );
     assert_eq!(fs::read(&state).unwrap(), before);
-    assert!(!data.exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -151,16 +151,19 @@ fn resume_keeps_the_explicit_broken_config_for_managed_repair() {
 fn unknown_profile_is_rejected_after_resolving_a_valid_target() {
     let root = temporary_directory("cli-profile");
     let workspace = root.join("workspace");
-    let state = create_bound_thread(&root, &workspace, "profile");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "profile");
     let config = root.join("config.json");
     fs::write(&config, include_str!("../config.example.json")).unwrap();
     let before = fs::read(&state).unwrap();
-    for (option, target) in [("--repo", &workspace), ("--resume", &state)] {
-        let output = with_application_data(application_command(), &root.join("application data"))
+    for (option, target) in [
+        ("--repo", workspace.to_str().unwrap()),
+        ("--resume", "profile"),
+    ] {
+        let output = with_application_data(application_command(), &data)
             .args(["--config"])
             .arg(&config)
-            .args(["--profile", "missing", option])
-            .arg(target)
+            .args(["--profile", "missing", option, target])
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -183,13 +186,13 @@ fn invalid_resume_target_fails_before_configuration_or_tui_startup() {
         .current_dir(&root)
         .args(["--config"])
         .arg(&config)
-        .args(["--resume", "missing.jsonl"])
+        .args(["--resume", "missing"])
         .output()
         .unwrap();
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success());
     assert!(
-        error.contains("Thread recovery failed: NotFound"),
+        error.contains("Conversation ID not found: missing"),
         "{error}"
     );
     assert!(!error.contains("Invalid application config"));
@@ -219,7 +222,8 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
         "profiles":{"account-model":{"service":"account","model":"fixture-model","protocol":"responses","reasoning":{"mode":"service_default"},"context_window_tokens":65536,"max_output_tokens":4096,"output_reserve_tokens":4096,"compact_threshold_tokens":50000}}
     }});
     fs::write(&config, document.to_string()).unwrap();
-    let output = application_command()
+    let data = root.join("application data");
+    let output = with_application_data(application_command(), &data)
         .args(["tui", "--config"])
         .arg(&config)
         .arg("--repo")
@@ -234,15 +238,13 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
     );
     assert!(!repository.join("fixture-config.json.siwc").exists());
     assert_eq!(fs::read_to_string(&config).unwrap(), document.to_string());
-    let log = root.join("fixture-thread.jsonl");
-    let binding = codebase_agent::RepositoryBinding::new(&repository).unwrap();
-    drop(codebase_agent::JsonlThreadStore::create(&log, "fixture-thread", &binding).unwrap());
+    let log = create_managed_thread(&data, &repository, "fixture-thread");
     let before = fs::read(&log).unwrap();
-    let resumed = application_command()
+    let resumed = with_application_data(application_command(), &data)
         .args(["tui", "--config"])
         .arg(&config)
         .arg("--resume")
-        .arg(&log)
+        .arg("fixture-thread")
         .output()
         .unwrap();
     assert!(!resumed.status.success());
@@ -262,22 +264,21 @@ fn siwc_cli_refuses_account_storage_inside_bound_repository_before_creating_auxi
 }
 
 #[test]
-fn resume_with_empty_configuration_reaches_the_managed_workspace_boundary() {
+fn resume_with_empty_configuration_still_validates_the_selected_thread() {
     let root = temporary_directory("cli-resume-empty");
     let workspace = root.join("workspace");
-    let state = create_bound_thread(&root, &workspace, "empty-config");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "empty-config");
+    fs::remove_file(state.with_extension("permissions.json")).unwrap();
     let config = root.join("missing-config.json");
-    let data = workspace.join("application data");
     let output = with_application_data(application_command(), &data)
         .args(["tui", "--config"])
         .arg(&config)
-        .arg("--resume")
-        .arg(&state)
+        .args(["--resume", "empty-config"])
         .output()
         .unwrap();
-    assert_managed_workspace_boundary(&output);
+    assert_missing_thread_permissions(&output);
     assert!(!config.exists());
-    assert!(!data.exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -297,7 +298,7 @@ fn removed_vendor_switch_is_not_a_cli_entry() {
 }
 
 #[test]
-fn thread_create_show_and_resume_use_the_persisted_binding() {
+fn thread_create_and_show_keep_explicit_path_maintenance() {
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -337,20 +338,6 @@ fn thread_create_show_and_resume_use_the_persisted_binding() {
         PathBuf::from(shown["repository_root"].as_str().unwrap()),
         fs::canonicalize(&repository).unwrap()
     );
-
-    // A data root inside the persisted repository stops the managed path before TTY use.
-    let data = repository.join("application-data-that-must-not-be-created");
-    let before = fs::read(&state).unwrap();
-    let resume = with_application_data(application_command(), &data)
-        .args(["--config"])
-        .arg(state_root.join("missing-config.json"))
-        .arg("--resume")
-        .arg(&state)
-        .output()
-        .unwrap();
-    assert_managed_workspace_boundary(&resume);
-    assert_eq!(fs::read(&state).unwrap(), before);
-    assert!(!data.exists());
 
     fs::remove_dir_all(state_root).unwrap();
 }
@@ -433,27 +420,30 @@ fn retired_commands_fail_before_configuration_or_provider_access() {
 }
 
 #[test]
-fn resume_relative_file_from_another_directory_uses_the_saved_workspace() {
-    let root = temporary_directory("cli-relative-resume");
+fn resume_complete_id_from_another_directory_uses_the_managed_thread() {
+    let root = temporary_directory("cli-id-resume");
     let workspace = root.join("saved workspace");
-    let state = create_bound_thread(&root, &workspace, "relative");
+    let data = root.join("application data");
+    let id = "thread-Exact_01";
+    let state = create_managed_thread(&data, &workspace, id);
+    fs::remove_file(state.with_extension("permissions.json")).unwrap();
     let cwd = root.join("launch directory");
     fs::create_dir(&cwd).unwrap();
+    // A local file with the same name must never take part in ID lookup.
+    fs::write(cwd.join(format!("{id}.jsonl")), "invalid cwd decoy").unwrap();
     let config = root.join("broken.json");
     fs::write(&config, "broken configuration").unwrap();
     let before = fs::read(&state).unwrap();
     for spelling in [vec![], vec!["tui"]] {
-        let data = workspace.join("application data");
         let output = with_application_data(application_command(), &data)
             .current_dir(&cwd)
             .args(spelling)
             .arg("--config")
             .arg(&config)
-            .args(["--resume", "../relative.jsonl"])
+            .args(["--resume", id])
             .output()
             .unwrap();
-        assert_managed_workspace_boundary(&output);
-        assert!(!data.exists());
+        assert_missing_thread_permissions(&output);
         assert!(!cwd.join(".codebase-agent").exists());
         assert_eq!(fs::read(&state).unwrap(), before);
     }
@@ -467,10 +457,10 @@ fn conflicting_duplicate_and_missing_targets_fail_before_path_access() {
     fs::write(&config, "broken configuration").unwrap();
     let data = root.join("unused application data");
     for arguments in [
-        vec!["--repo", "missing", "--resume", "missing.jsonl"],
-        vec!["--resume", "missing.jsonl", "--repo", "missing"],
+        vec!["--repo", "missing", "--resume", "missing"],
+        vec!["--resume", "missing", "--repo", "missing"],
         vec!["--repo", "missing", "--repo", "other"],
-        vec!["--resume", "missing.jsonl", "--resume", "other.jsonl"],
+        vec!["--resume", "missing", "--resume", "other"],
         vec!["--resume"],
         vec!["--repo"],
     ] {
@@ -501,55 +491,48 @@ fn conflicting_duplicate_and_missing_targets_fail_before_path_access() {
 fn missing_damaged_locked_or_unavailable_workspace_never_creates_a_new_conversation() {
     let root = temporary_directory("cli-resume-failures");
     let workspace = root.join("workspace");
-    let state = create_bound_thread(&root, &workspace, "failures");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "failures");
     let config = root.join("config.json");
     fs::write(&config, "{}").unwrap();
-    let damaged = root.join("damaged.jsonl");
+    let damaged = create_managed_thread(&data, &workspace, "damaged");
     fs::write(&damaged, "not a thread\n").unwrap();
     let before = fs::read(&state).unwrap();
-    for target in [root.join("missing.jsonl"), damaged.clone()] {
-        let data = root.join("uncreated data");
+    for (id, expected) in [
+        ("missing", "Conversation ID not found: missing"),
+        ("damaged", "Thread recovery failed"),
+    ] {
         let output = with_application_data(application_command(), &data)
             .arg("--config")
             .arg(&config)
-            .arg("--resume")
-            .arg(&target)
+            .args(["--resume", id])
             .output()
             .unwrap();
         assert!(!output.status.success());
         let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains("Thread recovery failed"), "{error}");
-        assert!(!data.exists());
+        assert!(error.contains(expected), "{error}");
     }
     let held = codebase_agent::JsonlThreadStore::open(&state).unwrap();
-    let data = root.join("locked data");
     let output = with_application_data(application_command(), &data)
         .arg("--config")
         .arg(&config)
-        .arg("--resume")
-        .arg(&state)
+        .args(["--resume", "failures"])
         .output()
         .unwrap();
     assert!(!output.status.success());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains("ThreadAlreadyActive"), "{error}");
-    let binding = codebase_agent::RepositoryBinding::new(&workspace).unwrap();
-    assert!(
-        codebase_agent::ConversationCatalog::at(application_data_root(&data), binding)
-            .unwrap()
-            .list()
-            .unwrap()
-            .is_empty()
-    );
     drop(held);
     assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(
+        managed_jsonl_names(&data, &workspace),
+        vec!["damaged.jsonl", "failures.jsonl"]
+    );
     fs::remove_dir(&workspace).unwrap();
-    let unavailable_data = root.join("unavailable data");
-    let output = with_application_data(application_command(), &unavailable_data)
+    let output = with_application_data(application_command(), &data)
         .arg("--config")
         .arg(&config)
-        .arg("--resume")
-        .arg(&state)
+        .args(["--resume", "failures"])
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -558,9 +541,108 @@ fn missing_damaged_locked_or_unavailable_workspace_never_creates_a_new_conversat
         error.contains("Thread recovery failed") && error.contains("RepositoryUnavailable"),
         "{error}"
     );
-    assert!(!unavailable_data.exists());
     assert_eq!(fs::read(&state).unwrap(), before);
     assert_eq!(fs::read_to_string(config).unwrap(), "{}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resume_rejects_paths_before_accessing_configuration_or_conversations() {
+    let root = temporary_directory("cli-resume-id-only");
+    let data = root.join("unused application data");
+    let config = root.join("broken.json");
+    fs::write(&config, "broken configuration").unwrap();
+    let absolute = root.join("saved.jsonl");
+    for value in [
+        "saved.jsonl",
+        "../saved",
+        "./saved",
+        "folder/saved",
+        r"folder\saved",
+        absolute.to_str().unwrap(),
+    ] {
+        for spelling in [vec![], vec!["tui"]] {
+            let output = with_application_data(application_command(), &data)
+                .current_dir(&root)
+                .args(spelling)
+                .arg("--config")
+                .arg(&config)
+                .args(["--resume", value])
+                .output()
+                .unwrap();
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(!output.status.success());
+            assert!(
+                error.contains(
+                    "--resume requires a complete conversation ID; file paths are not supported"
+                ),
+                "{error}"
+            );
+            assert!(!error.contains("Thread recovery failed"));
+            assert!(!data.exists());
+        }
+    }
+    assert_eq!(fs::read_to_string(config).unwrap(), "broken configuration");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resume_requires_an_exact_id_and_does_not_search_subdirectories_or_cwd() {
+    let root = temporary_directory("cli-resume-exact-id");
+    let workspace = root.join("workspace");
+    let data = root.join("application data");
+    let state = create_managed_thread(&data, &workspace, "complete-id");
+    let nested = state.parent().unwrap().join("subagents");
+    fs::create_dir(&nested).unwrap();
+    fs::copy(&state, nested.join("nested-id.jsonl")).unwrap();
+    let config = root.join("config.json");
+    fs::write(&config, "{}").unwrap();
+    fs::copy(&state, root.join("cwd-only.jsonl")).unwrap();
+    let before = fs::read(&state).unwrap();
+    for id in ["complete", "nested-id", "cwd-only", "absent"] {
+        let output = with_application_data(application_command(), &data)
+            .current_dir(&root)
+            .arg("--config")
+            .arg(&config)
+            .args(["--resume", id])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            error.contains(&format!("Conversation ID not found: {id}")),
+            "{error}"
+        );
+    }
+    assert_eq!(fs::read(&state).unwrap(), before);
+    assert_eq!(
+        managed_jsonl_names(&data, &workspace),
+        vec!["complete-id.jsonl"]
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resume_rejects_an_id_present_in_multiple_workspaces() {
+    let root = temporary_directory("cli-resume-ambiguous");
+    let data = root.join("application data");
+    let first = create_managed_thread(&data, &root.join("first"), "duplicate-id");
+    let second = create_managed_thread(&data, &root.join("second"), "duplicate-id");
+    let before = [fs::read(&first).unwrap(), fs::read(&second).unwrap()];
+    let output = with_application_data(application_command(), &data)
+        .arg("--config")
+        .arg(root.join("missing-config.json"))
+        .args(["--resume", "duplicate-id"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("Conversation ID is ambiguous: duplicate-id"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&first).unwrap(), before[0]);
+    assert_eq!(fs::read(&second).unwrap(), before[1]);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -574,12 +656,35 @@ fn temporary_directory(label: &str) -> PathBuf {
     path
 }
 
-fn create_bound_thread(root: &std::path::Path, workspace: &std::path::Path, name: &str) -> PathBuf {
+fn create_managed_thread(data: &std::path::Path, workspace: &std::path::Path, id: &str) -> PathBuf {
     fs::create_dir_all(workspace).unwrap();
     let binding = codebase_agent::RepositoryBinding::new(workspace).unwrap();
-    let path = root.join(format!("{name}.jsonl"));
-    drop(codebase_agent::JsonlThreadStore::create(&path, name, &binding).unwrap());
-    path
+    let catalog =
+        codebase_agent::ConversationCatalog::at(application_data_root(data), binding).unwrap();
+    let store = catalog.create(id).unwrap();
+    codebase_agent::ThreadPermissionStore::create(
+        &store,
+        codebase_agent::approvals::ApprovalMode::Ask,
+    )
+    .unwrap();
+    store.path().to_owned()
+}
+
+fn managed_jsonl_names(data: &std::path::Path, workspace: &std::path::Path) -> Vec<String> {
+    let binding = codebase_agent::RepositoryBinding::new(workspace).unwrap();
+    let catalog =
+        codebase_agent::ConversationCatalog::at(application_data_root(data), binding).unwrap();
+    let mut names = fs::read_dir(catalog.workspace_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        })
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
 fn application_data_root(data: &std::path::Path) -> PathBuf {
@@ -600,11 +705,11 @@ fn with_application_data(mut command: Command, data: &std::path::Path) -> Comman
     command
 }
 
-fn assert_managed_workspace_boundary(output: &std::process::Output) {
+fn assert_missing_thread_permissions(output: &std::process::Output) {
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        error.contains("selected workspace contains CodebaseAgent's data directory"),
+        error.contains("thread permission settings unavailable") && error.contains("NotFound"),
         "{error}"
     );
 }

@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use codebase_agent::local_data_root::LocalDataRoot;
 use codebase_agent::{ConversationCatalog, ConversationCatalogError, RepositoryBinding};
 
 struct Case {
@@ -40,6 +41,186 @@ impl Drop for Case {
 
 fn file_name(path: &Path) -> String {
     path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[test]
+fn thread_lookup_finds_exact_ids_across_workspaces_without_writing() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let first = ConversationCatalog::with_data_root(&root, case.repository("first")).unwrap();
+    let second = ConversationCatalog::with_data_root(&root, case.repository("second")).unwrap();
+    drop(first.create("thread-first").unwrap());
+    let store = second.create("thread-second").unwrap();
+    let path = store.path().to_owned();
+    drop(store);
+    let bytes = fs::read(&path).unwrap();
+    let files = fs::read_dir(second.workspace_dir()).unwrap().count();
+
+    let found = ConversationCatalog::find_thread(&root, "thread-second").unwrap();
+
+    assert_eq!(found.path(), path);
+    assert_eq!(found.thread_id(), "thread-second");
+    assert_eq!(found.repository().root(), second.repository().root());
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(fs::read_dir(second.workspace_dir()).unwrap().count(), files);
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "thread").unwrap_err(),
+        ConversationCatalogError::ThreadNotFound
+    );
+}
+
+#[test]
+fn thread_lookup_rejects_invalid_ids_and_never_creates_missing_data_directories() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("absent"));
+    for id in [
+        "",
+        "../thread",
+        "thread.jsonl",
+        "a/b",
+        "a\\b",
+        "with space",
+        "中文",
+    ] {
+        assert_eq!(
+            ConversationCatalog::find_thread(&root, id).unwrap_err(),
+            ConversationCatalogError::InvalidConversationId
+        );
+    }
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "thread-valid").unwrap_err(),
+        ConversationCatalogError::ThreadNotFound
+    );
+    assert!(!root.path().exists());
+}
+
+#[test]
+fn thread_lookup_does_not_import_external_files_or_descend_into_subagents() {
+    use codebase_agent::subagent_context::{ForkHistory, SubagentOrigin};
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let repository = case.repository("repository");
+    let catalog = ConversationCatalog::with_data_root(&root, repository.clone()).unwrap();
+    let external = case.root.join("external.jsonl");
+    drop(codebase_agent::JsonlThreadStore::create(&external, "external", &repository).unwrap());
+    let child_path = catalog.workspace_dir().join("subagents/child.jsonl");
+    fs::create_dir(child_path.parent().unwrap()).unwrap();
+    drop(
+        codebase_agent::JsonlThreadStore::create_subagent(
+            &child_path,
+            "child",
+            &repository,
+            SubagentOrigin::from_history("parent", "reader", ForkHistory::None, &[]).unwrap(),
+        )
+        .unwrap(),
+    );
+
+    for id in ["external", "child"] {
+        assert_eq!(
+            ConversationCatalog::find_thread(&root, id).unwrap_err(),
+            ConversationCatalogError::ThreadNotFound
+        );
+    }
+    fs::copy(&child_path, catalog.workspace_dir().join("child.jsonl")).unwrap();
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "child").unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    assert!(external.exists());
+    assert!(
+        catalog
+            .list()
+            .unwrap()
+            .iter()
+            .all(|entry| entry.thread_id() != Some("external"))
+    );
+}
+
+#[test]
+fn thread_lookup_rejects_ambiguous_ids_across_workspace_partitions() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    for name in ["first", "second"] {
+        let catalog = ConversationCatalog::with_data_root(&root, case.repository(name)).unwrap();
+        drop(catalog.create("duplicate").unwrap());
+    }
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "duplicate").unwrap_err(),
+        ConversationCatalogError::AmbiguousThreadId
+    );
+}
+
+#[test]
+fn thread_lookup_reports_bad_records_and_rejects_id_or_partition_mismatches() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let first = ConversationCatalog::with_data_root(&root, case.repository("first")).unwrap();
+    let second = ConversationCatalog::with_data_root(&root, case.repository("second")).unwrap();
+    let original = first.create("original").unwrap();
+    let wrong_id = first.workspace_dir().join("wrong-id.jsonl");
+    fs::copy(original.path(), &wrong_id).unwrap();
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "wrong-id").unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    let wrong_partition = second.workspace_dir().join("original.jsonl");
+    fs::copy(original.path(), &wrong_partition).unwrap();
+    drop(original);
+    fs::remove_file(first.workspace_dir().join("original.jsonl")).unwrap();
+    assert_eq!(
+        ConversationCatalog::find_thread(&root, "original").unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
+    fs::write(first.workspace_dir().join("broken.jsonl"), b"not json\n").unwrap();
+    assert!(matches!(
+        ConversationCatalog::find_thread(&root, "broken"),
+        Err(ConversationCatalogError::ThreadStore(_))
+    ));
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+#[cfg_attr(windows, ignore = "requires Windows symbolic-link creation privilege")]
+fn thread_lookup_never_follows_file_partition_or_threads_directory_links() {
+    let case = Case::new();
+    let root = LocalDataRoot::new(case.root.join("data"));
+    let catalog =
+        ConversationCatalog::with_data_root(&root, case.repository("repository")).unwrap();
+    let external = case.root.join("external.jsonl");
+    drop(
+        codebase_agent::JsonlThreadStore::create(&external, "linked", catalog.repository())
+            .unwrap(),
+    );
+    let file_link = catalog.workspace_dir().join("linked.jsonl");
+    let other_root = LocalDataRoot::new(case.root.join("other-data"));
+    let other_catalog =
+        ConversationCatalog::with_data_root(&other_root, case.repository("other")).unwrap();
+    drop(other_catalog.create("other-linked").unwrap());
+    let partition_link = root.threads_dir().join("linked-partition");
+    let linked_root = LocalDataRoot::new(case.root.join("linked-data"));
+    fs::create_dir(linked_root.path()).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&external, &file_link).unwrap();
+        std::os::unix::fs::symlink(other_catalog.workspace_dir(), &partition_link).unwrap();
+        std::os::unix::fs::symlink(root.threads_dir(), linked_root.threads_dir()).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(&external, &file_link).unwrap();
+        std::os::windows::fs::symlink_dir(other_catalog.workspace_dir(), &partition_link).unwrap();
+        std::os::windows::fs::symlink_dir(root.threads_dir(), linked_root.threads_dir()).unwrap();
+    }
+    for id in ["linked", "other-linked"] {
+        assert_eq!(
+            ConversationCatalog::find_thread(&root, id).unwrap_err(),
+            ConversationCatalogError::ThreadNotFound
+        );
+    }
+    assert_eq!(
+        ConversationCatalog::find_thread(&linked_root, "linked").unwrap_err(),
+        ConversationCatalogError::InvalidConversationPath
+    );
 }
 
 #[test]
@@ -181,52 +362,6 @@ fn catalog_rejects_paths_and_ids_that_could_escape_its_workspace_directory() {
         Err(ConversationCatalogError::InvalidConversationPath)
     );
     assert!(outside.exists());
-}
-
-#[test]
-fn catalog_ownership_distinguishes_managed_threads_from_external_resume_files() {
-    let case = Case::new();
-    let repository = case.repository("repository");
-    let catalog = ConversationCatalog::at(case.root.join("application-data"), repository).unwrap();
-    let managed = catalog.create("managed").unwrap();
-    let external = case.root.join("external.jsonl");
-    fs::copy(managed.path(), &external).unwrap();
-    let other = ConversationCatalog::at(
-        case.root.join("application-data"),
-        case.repository("other-repository"),
-    )
-    .unwrap();
-    let other_thread = other.create("other").unwrap();
-
-    assert!(catalog.owns_path(managed.path()));
-    assert!(!catalog.owns_path(&external));
-    assert!(!catalog.owns_path(other_thread.path()));
-    assert!(!catalog.owns_path(&catalog.workspace_dir().join("missing.jsonl")));
-    assert!(!catalog.owns_path(&managed.path().with_extension("permissions.json")));
-    assert!(catalog.title(&external).is_err());
-    assert!(catalog.rename(&external, "must remain external").is_err());
-    assert!(external.exists());
-}
-
-#[cfg(any(unix, windows))]
-#[test]
-#[cfg_attr(windows, ignore = "requires Windows symbolic-link creation privilege")]
-fn catalog_ownership_rejects_symbolic_links_even_to_managed_threads() {
-    let case = Case::new();
-    let catalog = ConversationCatalog::at(
-        case.root.join("application-data"),
-        case.repository("repository"),
-    )
-    .unwrap();
-    let managed = catalog.create("managed").unwrap();
-    let link = catalog.workspace_dir().join("linked.jsonl");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(managed.path(), &link).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(managed.path(), &link).unwrap();
-
-    assert!(!catalog.owns_path(&link));
-    assert!(catalog.title(&link).is_err());
 }
 
 #[tokio::test]

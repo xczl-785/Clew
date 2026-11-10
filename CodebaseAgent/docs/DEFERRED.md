@@ -268,7 +268,7 @@ S18、S23、S24-D、S25、S27、S30、S31仍为延期，明细与启动条件见
 
 ## `--resume` 功能再设计和整理（Deferred）
 
-2026-11-10用户已启动并完成本轮技术交付，从待启动索引移出；此旧锚点只作转址，不再维护活动状态。范围与取舍见[启动合流计划](practice/resume-startup-plan.md)，验证与安装见[交付记录](archive/2026-11-10-resume-startup-delivery.md)，当前门禁见[STATUS](STATUS.md)，可用入口见[CLI能力](capabilities/cli-views.md)。跨机器迁移等未选扩展不因本轮整体重开；原安装与入口清理来源见[历史交付](archive/2026-10-22-development-workflow-delivery.md)。
+2026-11-10用户已启动本专题，技术交付后又明确纠正为完整ID入口，两种resume写法已统一；从待启动索引移出，此旧锚点只作转址。范围见[修订计划](practice/resume-startup-plan.md)，当前验证与安装见[ID交付](archive/2026-11-10-resume-id-delivery.md)，首轮文件版仅作[历史](archive/2026-11-10-resume-startup-delivery.md)。门禁见[STATUS](STATUS.md)，入口见[CLI能力](capabilities/cli-views.md)。跨机器迁移等未选扩展不因本轮重开；原安装与入口清理来源见[历史交付](archive/2026-10-22-development-workflow-delivery.md)。
 
 ## 后续不可插话任务的输入接续策略
 

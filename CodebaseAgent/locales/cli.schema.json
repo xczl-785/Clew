@@ -158,6 +158,9 @@
     "context": "Command-line product presentation; command/option tokens stay unchanged",
     "max_columns": null
   },
+  "cli-resume-invalid": {"args": {}, "context": "Resume accepts a complete conversation ID, never a file path", "max_columns": null},
+  "cli-resume-not-found": {"args": {"id": "text"}, "context": "No managed root conversation has this exact ID", "max_columns": null},
+  "cli-resume-ambiguous": {"args": {"id": "text"}, "context": "Multiple managed conversations have this ID; do not choose implicitly", "max_columns": null},
   "cli-resume-value": {
     "args": {},
     "context": "Command-line product presentation; command/option tokens stay unchanged",
