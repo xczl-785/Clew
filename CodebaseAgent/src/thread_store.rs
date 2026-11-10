@@ -7,6 +7,10 @@ pub use permissions::ThreadPermissionStore;
 #[cfg(test)]
 mod permission_tests;
 mod projection;
+mod read;
+pub use read::{ThreadDisplaySnapshot, ThreadHeaderSnapshot, ThreadReadHandle};
+#[cfg(test)]
+mod read_tests;
 #[cfg(test)]
 mod skills_tests;
 #[cfg(test)]
@@ -79,6 +83,7 @@ pub(crate) enum ModelContextTransition {
 #[derive(Debug)]
 pub struct JsonlThreadStore {
     path: PathBuf,
+    read_handle: ThreadReadHandle,
     _lock: File,
     // None after a failed commit: reopening is required before any more writes.
     writer: Option<BufWriter<StoreFile>>,
@@ -468,6 +473,13 @@ impl JsonlThreadStore {
                 kind => ThreadStoreError::Io(kind),
             })?;
         let mut store = Self {
+            read_handle: ThreadReadHandle::new(
+                &path,
+                &thread_id,
+                repository,
+                subagent_origin.clone(),
+                0,
+            ),
             path,
             _lock: lock,
             writer: Some(buffered_writer(file)),
@@ -606,6 +618,13 @@ impl JsonlThreadStore {
                 _ => seen,
             });
         let mut store = Self {
+            read_handle: ThreadReadHandle::new(
+                &path,
+                &thread_id,
+                &repository,
+                subagent_origin.clone(),
+                valid_length as u64,
+            ),
             path,
             _lock: lock,
             writer: Some(buffered_writer(file)),
@@ -1147,6 +1166,9 @@ impl JsonlThreadStore {
             step_id,
             event,
         };
+        let mut encoded =
+            serde_json::to_vec(&record).map_err(|_| ThreadStoreError::InvalidRecord)?;
+        encoded.push(b'\n');
         let mut writer = self
             .writer
             .take()
@@ -1161,14 +1183,8 @@ impl JsonlThreadStore {
             }
         }
         let result = (|| {
-            serde_json::to_writer(&mut writer, &record).map_err(|error| {
-                error
-                    .io_error_kind()
-                    .map(ThreadStoreError::Io)
-                    .unwrap_or(ThreadStoreError::InvalidRecord)
-            })?;
             writer
-                .write_all(b"\n")
+                .write_all(&encoded)
                 .map_err(|error| ThreadStoreError::Io(error.kind()))?;
             writer
                 .flush()
@@ -1184,6 +1200,7 @@ impl JsonlThreadStore {
             let (_file, _unwritten) = writer.into_parts();
             return Err(error);
         }
+        self.read_handle.publish(encoded.len() as u64);
         self.writer = Some(writer);
         self.next_sequence += 1;
         match &record.event {

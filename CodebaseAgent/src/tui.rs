@@ -63,6 +63,8 @@ mod theme {
 }
 
 mod activity;
+mod collaboration;
+use crate::subagent_tools::view::CollaborationView;
 #[cfg(test)]
 mod activity_tests;
 mod config_files;
@@ -233,6 +235,7 @@ pub enum TuiOutcome {
 }
 
 pub struct ManagedTuiContext {
+    pub(crate) collaboration: Option<CollaborationView>,
     pub catalog: ConversationCatalog,
     pub current_path: Option<PathBuf>,
     pub model_management: Option<Arc<Mutex<crate::model_management::ModelManagement>>>,
@@ -373,6 +376,7 @@ impl SlashCommand {
             "/skills" => messages::skills_command(),
             "/usage" => messages::ui_command_usage(),
             "/compact" => messages::ui_command_compact(),
+            "/agents" => messages::agents_command(),
             "/permissions" => messages::permission_mode_command(),
             _ => unreachable!("registered command"),
         }
@@ -395,6 +399,10 @@ impl SlashCommand {
     }
 }
 const SLASH_COMMANDS: &[SlashCommand] = &[
+    SlashCommand {
+        name: "/agents",
+        aliases: &[],
+    },
     SlashCommand {
         name: "/sessions",
         aliases: &["/session", "/list", "/resume", "/continue"],
@@ -560,6 +568,10 @@ where
         crate::conversation_title::eligible(metadata.restored_session.as_ref());
     let mut initial_question = metadata.initial_question.take();
     let mut state = TuiState::with_preferences(metadata, preferences);
+    state.collaboration.bind(
+        &state.thread_id,
+        managed.and_then(|context| context.collaboration.clone()),
+    );
     state.turn_model = titles.turn_model.clone();
     state.bind_permissions(agent.approval_broker());
     state.skills = agent.skills_session();
@@ -603,6 +615,7 @@ where
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
+        redraw |= state.service_collaboration();
         if titles.poll() {
             state.refresh_conversation_name(managed);
             if state.sessions.is_some() {
@@ -837,6 +850,7 @@ where
                     redraw |= state.service_clipboard(clipboard);
                     redraw |= state.service_file_search();
                     redraw |= state.service_skill_refresh();
+                    redraw |= state.service_collaboration();
                     state.observe_cancellation(&cancellation);
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
@@ -865,7 +879,7 @@ where
                             if matches!(&event, Event::Key(key) if is_exit_key(*key)) && !state.has_copy_selection() {
                                 return Ok(TuiOutcome::Exit);
                             }
-                            if matches!(&event, Event::Key(key) if is_cancel_key(*key)) && !state.permissions_modal_open() {
+                            if matches!(&event, Event::Key(key) if is_cancel_key(*key)) && state.escape_cancels_turn() {
                                 state.observe_cancellation(&cancellation);
                             }
                             let action = state.handle_event(event);
@@ -1158,6 +1172,7 @@ async fn run_blank_loop(
         redraw |= state.service_clipboard(clipboard);
         redraw |= state.service_file_search();
         redraw |= state.service_skill_refresh();
+        redraw |= state.service_collaboration();
         if titles.poll() {
             state.refresh_conversation_name(Some(managed));
             if state.sessions.is_some() {
@@ -1864,6 +1879,8 @@ struct PermissionDefaults {
 }
 
 struct TuiState {
+    collaboration: collaboration::CollaborationUi,
+    collaboration_readonly: bool,
     locale: LocaleSnapshot,
     language_preference: String,
     language_source: LanguageSource,
@@ -2097,6 +2114,7 @@ impl TuiState {
             && self.management.is_none()
             && self.models.is_none()
             && self.sessions.is_none()
+            && !self.collaboration.is_open()
             && !self.skill_management_open
             && !self.skill_popup.is_open()
             && !self.file_popup.is_open()
@@ -2116,6 +2134,7 @@ impl TuiState {
     fn activity_animation_visible(&self) -> bool {
         let content = self.regions.conversation_content();
         if self.selection_snapshot.is_some()
+            || self.collaboration.is_open()
             || self.permissions_modal_open()
             || self.management.is_some()
             || self.models.is_some()
@@ -2245,223 +2264,13 @@ impl TuiState {
             .is_some_and(|restored| restored.history_entries > 0)
             || metadata.thread_id == "unrecovered";
         let mut conversation = Conversation::default();
-        let mut restored_scope: Option<(String, u64)> = None;
-        let mut restored_group: Option<usize> = None;
-        let mut restored_answer: Option<usize> = None;
 
         if let Some(restored) = &metadata.restored_session {
             conversation.push_product(
                 MessagePresentation::System,
                 messages::ui_restored_header(restored.history_entries as u64),
             );
-            for entry in &restored.conversation {
-                match entry {
-                    RestoredConversationEntry::TurnStarted {
-                        session_id,
-                        turn_id,
-                        task_kind,
-                    } => {
-                        restored_scope = Some((session_id.clone(), *turn_id));
-                        restored_group = if *task_kind == TaskKind::Compact {
-                            let id = conversation.push_activity(ActivityGroup::new(
-                                session_id.clone(),
-                                Some(*turn_id),
-                            ));
-                            conversation.group_mut(id).unwrap().push_node(
-                                ActivityNode::Checkpoint(messages::ui_command_compact().into()),
-                            );
-                            Some(id)
-                        } else {
-                            None
-                        };
-                        restored_answer = None;
-                        continue;
-                    }
-                    RestoredConversationEntry::TurnCompleted { elapsed_ms } => {
-                        if let (Some(id), Some(elapsed_ms)) = (restored_answer.take(), *elapsed_ms)
-                        {
-                            conversation.set_elapsed(id, elapsed_ms);
-                        }
-                        if let Some(id) = restored_group.take() {
-                            conversation
-                                .group_mut(id)
-                                .unwrap()
-                                .finish(GroupOutcome::Completed, false);
-                        }
-                        restored_scope = None;
-                        continue;
-                    }
-                    RestoredConversationEntry::TurnFailed(_)
-                    | RestoredConversationEntry::TurnCancelled
-                    | RestoredConversationEntry::Interrupted => {
-                        if let Some(id) = restored_group.take() {
-                            conversation.group_mut(id).unwrap().finish(
-                                match entry {
-                                    RestoredConversationEntry::TurnCancelled => {
-                                        GroupOutcome::Cancelled
-                                    }
-                                    RestoredConversationEntry::Interrupted => {
-                                        GroupOutcome::Interrupted
-                                    }
-                                    _ => GroupOutcome::Failed,
-                                },
-                                false,
-                            );
-                        }
-                        restored_scope = None;
-                    }
-                    _ => {}
-                }
-                match entry {
-                    RestoredConversationEntry::AssistantProcessMessage {
-                        session_id,
-                        turn_id,
-                        message_id,
-                        content,
-                    } => {
-                        let id = *restored_group.get_or_insert_with(|| {
-                            conversation.push_activity(ActivityGroup::new(
-                                session_id.clone(),
-                                Some(*turn_id),
-                            ))
-                        });
-                        conversation.continue_activity(id, None);
-                        conversation
-                            .group_mut(id)
-                            .unwrap()
-                            .add_process_message(message_id.clone(), content.clone());
-                        continue;
-                    }
-                    RestoredConversationEntry::ToolCall(tool) => {
-                        let id = *restored_group.get_or_insert_with(|| {
-                            conversation.push_activity(ActivityGroup::new(
-                                tool.session_id.clone(),
-                                Some(tool.turn_id),
-                            ))
-                        });
-                        conversation.continue_activity(id, None);
-                        let group = conversation.group_mut(id).unwrap();
-                        let node = group.add_tool(tool.call_id);
-                        node.status = if tool.outcome_unknown || tool.output.is_none() {
-                            ToolStatus::Unknown
-                        } else if tool.is_error {
-                            ToolStatus::Failure
-                        } else {
-                            ToolStatus::Success
-                        };
-                        let key = (tool.session_id.clone(), tool.call_id);
-                        conversation.tools.insert(
-                            key,
-                            ToolDetail {
-                                tool_name: tool.tool_name.clone(),
-                                arguments: Some(tool.arguments.clone()),
-                                output: tool.output.clone(),
-                                approval: tool.approval.clone(),
-                                is_error: tool.is_error,
-                            },
-                        );
-                        continue;
-                    }
-                    RestoredConversationEntry::ToolCalls { .. }
-                    | RestoredConversationEntry::ToolOutput { .. }
-                    // Dedicated collaboration activity UI is deferred; never render
-                    // an agent-supplied message as a human user's recovered input.
-                    | RestoredConversationEntry::CollaborationMessage(_) => continue,
-                    RestoredConversationEntry::SessionBoundary(_) => {
-                        restored_scope = None;
-                        restored_group = None;
-                    }
-                    RestoredConversationEntry::CompactionBoundary { sequence } => {
-                        if let Some(id) = restored_group {
-                            conversation.continue_activity(id, None);
-                            conversation.group_mut(id).unwrap().push_node(
-                                ActivityNode::Checkpoint(messages::timeline_checkpoint(sequence.map_or_else(||Text::from(messages::timeline_unknown_sequence()),|value|Text::from(format!("#{value}")))).into()),
-                            );
-                            continue;
-                        }
-                    }
-                    _ => {}
-                }
-                match entry {
-                    RestoredConversationEntry::UserMessage(content) => {
-                        conversation.push_message(
-                            MessagePresentation::User,
-                            "You (recovered)",
-                            content,
-                            DeliveryState::Delivered,
-                        );
-                        if let Some((session, turn)) = &restored_scope
-                            && restored_group.is_none()
-                        {
-                            restored_group =
-                                Some(conversation.push_activity(ActivityGroup::new(
-                                    session.clone(),
-                                    Some(*turn),
-                                )));
-                        }
-                        continue;
-                    }
-                    RestoredConversationEntry::AssistantMessage { content, delivered } => {
-                        let id = conversation.push_message(
-                            MessagePresentation::Agent,
-                            if *delivered {
-                                "Agent (recovered)"
-                            } else {
-                                "Agent (not delivered; recovered for audit)"
-                            },
-                            content,
-                            if *delivered {
-                                DeliveryState::Delivered
-                            } else {
-                                DeliveryState::Audit
-                            },
-                        );
-                        if *delivered && restored_scope.is_some() {
-                            restored_answer = Some(id);
-                        }
-                        continue;
-                    }
-                    _ => {}
-                }
-                let (presentation, body): (MessagePresentation, Text) = match entry {
-                    RestoredConversationEntry::SessionBoundary(session_id) => (
-                        MessagePresentation::Checkpoint,
-                        messages::ui_session_boundary(session_id).into(),
-                    ),
-                    RestoredConversationEntry::CompactionBoundary { sequence } => (
-                        MessagePresentation::Checkpoint,
-                        messages::timeline_checkpoint(sequence.map_or_else(
-                            || Text::from(messages::timeline_unknown_sequence()),
-                            |value| Text::from(format!("#{value}")),
-                        ))
-                        .into(),
-                    ),
-                    RestoredConversationEntry::CallOutcomeUnknown => (
-                        MessagePresentation::System,
-                        messages::ui_restored_unknown().into(),
-                    ),
-                    RestoredConversationEntry::TurnFailed(kind) => (
-                        MessagePresentation::System,
-                        messages::ui_restored_failure(kind.to_string()).into(),
-                    ),
-                    RestoredConversationEntry::TurnCancelled => (
-                        MessagePresentation::System,
-                        messages::ui_restored_cancel().into(),
-                    ),
-                    RestoredConversationEntry::Interrupted => (
-                        MessagePresentation::System,
-                        messages::ui_restored_interrupt().into(),
-                    ),
-                    _ => unreachable!("content and activity entries were projected above"),
-                };
-                conversation.push_product(presentation, body);
-            }
-            if let Some(id) = restored_group {
-                conversation
-                    .group_mut(id)
-                    .unwrap()
-                    .finish(GroupOutcome::Interrupted, false);
-            }
+            project_restored_conversation(&mut conversation, restored, false);
             conversation.push_product(
                 MessagePresentation::System,
                 messages::ui_current_session(&metadata.session_id),
@@ -2477,6 +2286,8 @@ impl TuiState {
             })
         });
         let mut state = Self {
+            collaboration: Default::default(),
+            collaboration_readonly: false,
             locale: LocaleSnapshot::new("zh-Hans").expect("test and detached UI default"),
             language_preference: "zh-Hans".into(),
             language_source: LanguageSource::Selection,
@@ -2614,7 +2425,13 @@ impl TuiState {
         let local = skills
             || matches!(
                 name,
-                "/models" | "/settings" | "/language" | "/usage" | "/permissions" | "/compact"
+                "/models"
+                    | "/settings"
+                    | "/language"
+                    | "/usage"
+                    | "/permissions"
+                    | "/compact"
+                    | "/agents"
             )
             || self.managed_commands && slash_command_token(&question).is_some();
         if !local {
@@ -2637,7 +2454,10 @@ impl TuiState {
         }
         if self.running
             && !skills
-            && !matches!(name, "/settings" | "/language" | "/usage" | "/permissions")
+            && !matches!(
+                name,
+                "/settings" | "/language" | "/usage" | "/permissions" | "/agents"
+            )
         {
             self.report_input_feedback(ComposerFeedback::CommandWhileRunning(name.to_owned()));
             return Some(UiAction::Continue);
@@ -2676,6 +2496,10 @@ impl TuiState {
                         )
                         .with_permission_default(self.global_permission_default),
                     );
+                    UiAction::Continue
+                }
+                "/agents" => {
+                    self.collaboration.open();
                     UiAction::Continue
                 }
                 "/models" => self.open_models(),
@@ -2809,6 +2633,11 @@ impl TuiState {
             return UiAction::Continue;
         }
         if !is_exit_key(key) && self.handle_permission_key(key) {
+            return UiAction::Continue;
+        }
+        if key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::CONTROL {
+            self.finish_paste_burst();
+            self.collaboration.open();
             return UiAction::Continue;
         }
         if self.composer_accepts_paste() {
@@ -3058,6 +2887,9 @@ impl TuiState {
                 _ => UiAction::Continue,
             };
         }
+        if self.collaboration.is_open() {
+            return self.handle_collaboration_event(event);
+        }
         // Commit buffered text to its current editor before selection, cursor, or view changes.
         if !matches!(event, Event::Key(_))
             || matches!(&event, Event::Key(key) if key.kind == KeyEventKind::Press
@@ -3110,6 +2942,13 @@ impl TuiState {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
+            && contains(self.collaboration.summary_area, mouse.column, mouse.row)
+        {
+            self.finish_paste_burst();
+            self.collaboration.open();
+            return;
+        }
         if self.skill_management_open {
             return;
         }
@@ -4187,6 +4026,245 @@ mod access_feedback_regression {
         assert!(rendered.contains("认证"), "{rendered}");
         assert!(rendered.contains("/configure"), "{rendered}");
         assert!(!rendered.contains("secret-key"));
+    }
+}
+
+fn project_restored_conversation(
+    conversation: &mut Conversation,
+    restored: &RestoredSessionView,
+    live: bool,
+) {
+    let mut restored_scope: Option<(String, u64)> = None;
+    let mut restored_group: Option<usize> = None;
+    let mut restored_answer: Option<usize> = None;
+    for entry in &restored.conversation {
+        match entry {
+            RestoredConversationEntry::TurnStarted {
+                session_id,
+                turn_id,
+                task_kind,
+            } => {
+                restored_scope = Some((session_id.clone(), *turn_id));
+                restored_group = if *task_kind == TaskKind::Compact {
+                    let id = conversation
+                        .push_activity(ActivityGroup::new(session_id.clone(), Some(*turn_id)));
+                    conversation
+                        .group_mut(id)
+                        .unwrap()
+                        .push_node(ActivityNode::Checkpoint(
+                            messages::ui_command_compact().into(),
+                        ));
+                    Some(id)
+                } else {
+                    None
+                };
+                restored_answer = None;
+                continue;
+            }
+            RestoredConversationEntry::TurnCompleted { elapsed_ms } => {
+                if let (Some(id), Some(elapsed_ms)) = (restored_answer.take(), *elapsed_ms) {
+                    conversation.set_elapsed(id, elapsed_ms);
+                }
+                if let Some(id) = restored_group.take() {
+                    conversation
+                        .group_mut(id)
+                        .unwrap()
+                        .finish(GroupOutcome::Completed, false);
+                }
+                restored_scope = None;
+                continue;
+            }
+            RestoredConversationEntry::TurnFailed(_)
+            | RestoredConversationEntry::TurnCancelled
+            | RestoredConversationEntry::Interrupted => {
+                if let Some(id) = restored_group.take() {
+                    conversation.group_mut(id).unwrap().finish(
+                        match entry {
+                            RestoredConversationEntry::TurnCancelled => GroupOutcome::Cancelled,
+                            RestoredConversationEntry::Interrupted => GroupOutcome::Interrupted,
+                            _ => GroupOutcome::Failed,
+                        },
+                        false,
+                    );
+                }
+                restored_scope = None;
+            }
+            _ => {}
+        }
+        match entry {
+            RestoredConversationEntry::AssistantProcessMessage {
+                session_id,
+                turn_id,
+                message_id,
+                content,
+            } => {
+                let id = *restored_group.get_or_insert_with(|| {
+                    conversation
+                        .push_activity(ActivityGroup::new(session_id.clone(), Some(*turn_id)))
+                });
+                conversation.continue_activity(id, None);
+                conversation
+                    .group_mut(id)
+                    .unwrap()
+                    .add_process_message(message_id.clone(), content.clone());
+                continue;
+            }
+            RestoredConversationEntry::ToolCall(tool) => {
+                let id = *restored_group.get_or_insert_with(|| {
+                    conversation.push_activity(ActivityGroup::new(
+                        tool.session_id.clone(),
+                        Some(tool.turn_id),
+                    ))
+                });
+                conversation.continue_activity(id, None);
+                let group = conversation.group_mut(id).unwrap();
+                let node = group.add_tool(tool.call_id);
+                node.status = if tool.outcome_unknown {
+                    ToolStatus::Unknown
+                } else if live && tool.output.is_none() {
+                    ToolStatus::Unrecorded
+                } else if tool.output.is_none() {
+                    ToolStatus::Unknown
+                } else if tool.is_error {
+                    ToolStatus::Failure
+                } else {
+                    ToolStatus::Success
+                };
+                let key = (tool.session_id.clone(), tool.call_id);
+                conversation.tools.insert(
+                    key,
+                    ToolDetail {
+                        tool_name: tool.tool_name.clone(),
+                        arguments: Some(tool.arguments.clone()),
+                        output: tool.output.clone(),
+                        approval: tool.approval.clone(),
+                        is_error: tool.is_error,
+                    },
+                );
+                continue;
+            }
+            RestoredConversationEntry::ToolCalls { .. }
+            | RestoredConversationEntry::ToolOutput { .. } => continue,
+            RestoredConversationEntry::CollaborationMessage(message) => {
+                if live {
+                    conversation.push_product(
+                        MessagePresentation::System,
+                        Text::Lines(vec![
+                            messages::agents_source(
+                                &message.source.session_id,
+                                &message.source.thread_id,
+                            )
+                            .into(),
+                            message.content.clone().into(),
+                        ]),
+                    );
+                }
+                continue;
+            }
+            RestoredConversationEntry::SessionBoundary(_) => {
+                restored_scope = None;
+                restored_group = None;
+            }
+            RestoredConversationEntry::CompactionBoundary { sequence } => {
+                if let Some(id) = restored_group {
+                    conversation.continue_activity(id, None);
+                    conversation
+                        .group_mut(id)
+                        .unwrap()
+                        .push_node(ActivityNode::Checkpoint(
+                            messages::timeline_checkpoint(sequence.map_or_else(
+                                || Text::from(messages::timeline_unknown_sequence()),
+                                |value| Text::from(format!("#{value}")),
+                            ))
+                            .into(),
+                        ));
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        match entry {
+            RestoredConversationEntry::UserMessage(content) => {
+                conversation.push_message(
+                    MessagePresentation::User,
+                    "You (recovered)",
+                    content,
+                    DeliveryState::Delivered,
+                );
+                if let Some((session, turn)) = &restored_scope
+                    && restored_group.is_none()
+                {
+                    restored_group = Some(
+                        conversation
+                            .push_activity(ActivityGroup::new(session.clone(), Some(*turn))),
+                    );
+                }
+                continue;
+            }
+            RestoredConversationEntry::AssistantMessage { content, delivered } => {
+                let id = conversation.push_message(
+                    MessagePresentation::Agent,
+                    if *delivered {
+                        "Agent (recovered)"
+                    } else {
+                        "Agent (not delivered; recovered for audit)"
+                    },
+                    content,
+                    if *delivered {
+                        DeliveryState::Delivered
+                    } else {
+                        DeliveryState::Audit
+                    },
+                );
+                if *delivered && restored_scope.is_some() {
+                    restored_answer = Some(id);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let (presentation, body): (MessagePresentation, Text) = match entry {
+            RestoredConversationEntry::SessionBoundary(session_id) => (
+                MessagePresentation::Checkpoint,
+                messages::ui_session_boundary(session_id).into(),
+            ),
+            RestoredConversationEntry::CompactionBoundary { sequence } => (
+                MessagePresentation::Checkpoint,
+                messages::timeline_checkpoint(sequence.map_or_else(
+                    || Text::from(messages::timeline_unknown_sequence()),
+                    |value| Text::from(format!("#{value}")),
+                ))
+                .into(),
+            ),
+            RestoredConversationEntry::CallOutcomeUnknown => (
+                MessagePresentation::System,
+                messages::ui_restored_unknown().into(),
+            ),
+            RestoredConversationEntry::TurnFailed(kind) => (
+                MessagePresentation::System,
+                messages::ui_restored_failure(kind.to_string()).into(),
+            ),
+            RestoredConversationEntry::TurnCancelled => (
+                MessagePresentation::System,
+                messages::ui_restored_cancel().into(),
+            ),
+            RestoredConversationEntry::Interrupted => (
+                MessagePresentation::System,
+                messages::ui_restored_interrupt().into(),
+            ),
+            _ => unreachable!("content and activity entries were projected above"),
+        };
+        conversation.push_product(presentation, body);
+    }
+    if let Some(id) = restored_group {
+        conversation.group_mut(id).unwrap().finish(
+            if live {
+                GroupOutcome::RecordedOpen
+            } else {
+                GroupOutcome::Interrupted
+            },
+            false,
+        );
     }
 }
 
@@ -7899,6 +7977,7 @@ mod tests {
                 .map(|command| command.name)
                 .collect::<Vec<_>>(),
             vec![
+                "/agents",
                 "/sessions",
                 "/new",
                 "/models",
@@ -7958,7 +8037,7 @@ mod tests {
                 state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 UiAction::Continue
             ));
-            assert_eq!(state.input.text, "/sessions");
+            assert_eq!(state.input.text, "/agents");
         }
     }
 
@@ -8036,6 +8115,7 @@ mod tests {
             catalog,
             current_path: Some(path.clone()),
             model_management: None,
+            collaboration: None,
         };
         let mut state = state();
         refresh_sessions(&mut state, Some(&managed));

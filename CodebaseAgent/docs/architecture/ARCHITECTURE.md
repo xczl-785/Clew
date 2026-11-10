@@ -60,6 +60,8 @@ M3运行时分别持有驱动关闭令牌和每Turn取消令牌。中断在状�
 
 M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、保存的模型身份和永久关闭sidecar；只读inspect与有副作用的恢复open分开。Thread store仍独占对话事实与崩溃修复，元数据不争写JSONL。`SessionFactory::reopen_subagent`在Thread锁前后验证父关系、仓库、身份及关闭状态，以旧Thread、新Session装配历史；凭据从当前配置取得。`SubagentRuntime::restore_with_inbox`先准入容量再装配空闲驱动，不伪造初始输入。工具恢复适配器负责显式followup及新来源消息；普通消息不隐式恢复。永久close先保存标记再停止驱动，未加载close先取Thread锁；会话shutdown只卸载，不永久关闭身份。
 
+`subagent_tools/view.rs::CollaborationView`是绑定父方`SubagentSession`的只读facade，由`CollaborationOwner::view`交给界面；它与`list_agents`复用类型化驻留/历史合并，不解析工具JSON。Catalog拥有`list_for_view`/`lookup_for_view`的目录、首条身份及生命周期检查；facade在组锁外通过`spawn_blocking`读取，驻留子方使用运行时保留的`ThreadReadHandle`，离线子方使用显示快照，返回前复验写方来源及父/子/仓库身份。只缓存有来源的初始任务及读取诊断，不持有另一份可执行History；运行状态独立取自子驱动，诊断不覆盖实时状态。此通路不能创建、恢复、派工或消费邮箱，前景导航归[交互架构](interaction.md#read-only-collaboration-routes)。
+
 ### `src/logging/`
 
 `tracing` 的 span/event 是运行日志入口；专用 subscriber Layer 投影允许字段并通过有界队列交给后台 Store。Store 只拥有日志文件轮转、跨进程锁、容量预算与清理，日志 guard 由 main 持有至退出。日志不依赖配置文件成功加载，不拥有领域状态，也不把 UI 观察正文序列化。初始化安全校验使用该命令的只读仓库根；无法识别根时停用日志，业务路径继续。具体规则见[日志契约](../contracts/LOGGING_CONTRACT.md)。
@@ -229,6 +231,8 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 - 在独占写权下追加 Turn 外显式或活跃 Turn 内自动 compaction checkpoint，校验覆盖边界并从最近 checkpoint 加后续事实重建模型投影；旧日志保持完整。自动路径坚持先持久化 checkpoint、再替换 Agent 运行态 History。
 
 `JsonlThreadStore` 是文件、锁、append 和恢复写入的唯一所有者；内部 `thread_store::projection` 只做无 I/O 的 History 重建、恢复作用域校验和展示投影。投影模块不能取得文件句柄或决定修复写入策略。
+
+`thread_store/read.rs`复用记录解析、作用域校验和展示投影，提供`ThreadReadHandle`、`ThreadDisplaySnapshot`及首条身份读取；显示快照不包含恢复校验用的虚拟修复后缀。writer在成功flush/sync后发布共享字节水位，句柄以该水位读取，不取得writer或锁的所有权；`same_writer`只比较水位发布源，供应用识别卸载/重建竞争。`Agent::thread_read_handle`和`SubagentRuntime::read_handle`只转交读取能力，不暴露Agent、写入器或执行控制。离线快照与活跃水位不能互换，行为边界见[只读展示契约](../contracts/PERSISTENCE_CONTRACT.md#只读展示快照)。
 
 写入器只在整条记录完成写入、flush 和 sync_data 后重新交回 store；失败时用 `BufWriter::into_parts` 拆除缓冲，丢弃尚未写出的尾部并关闭写入句柄，保留独占锁到 store 释放。后续追加被拒绝，恢复仍由重新打开完成。测试专用 `thread_store::fault_injection` 在真实 BufWriter 下包装 File，注入一次性部分写入、flush、sync 错误；生产不引入动态存储接口、重试或后台 writer。
 

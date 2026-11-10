@@ -897,6 +897,7 @@ mod tests {
             Self {
                 root,
                 managed: super::super::ManagedTuiContext {
+                    collaboration: None,
                     catalog,
                     current_path: None,
                     model_management: Some(std::sync::Arc::new(std::sync::Mutex::new(management))),

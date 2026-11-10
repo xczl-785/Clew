@@ -10,6 +10,7 @@
   - `JsonlThreadStore::create`
   - `JsonlThreadStore::open`
   - `JsonlThreadStore::inspect`
+  - `JsonlThreadStore::inspect_header`、`read_display_snapshot`、`ThreadReadHandle::snapshot`
   - `JsonlThreadStore::recovery_events`
   - `JsonlThreadStore::compact`
   - `Agent::with_thread_store`
@@ -35,6 +36,7 @@
 | `JsonlThreadStore::create` | 为已绑定仓库创建新 Thread | `src/thread_store.rs` — `JsonlThreadStore::create` | 使用 schema v1 和 `create_new` |
 | `JsonlThreadStore::open` | 退出后恢复已有 Thread | `src/thread_store.rs` — `JsonlThreadStore::open` | 校验日志并重建 History 投影 |
 | `JsonlThreadStore::inspect` | 不改变 Thread 地查看恢复投影 | `src/thread_store.rs` — `JsonlThreadStore::inspect` | 不取写锁、不截断、不追加修复事实 |
+| `ThreadReadHandle::snapshot`、`JsonlThreadStore::read_display_snapshot` | 活跃写方提交水位或离线完整行的只读展示 | `src/thread_store/read.rs` — `ThreadReadHandle`、`ThreadDisplaySnapshot` | 不使用虚拟修复展示；唯一规则见[只读展示契约](../contracts/PERSISTENCE_CONTRACT.md#只读展示快照) |
 | `JsonlThreadStore::recovery_events` | 查看本次 open 实际执行的修复动作 | `src/thread_store.rs` — `JsonlThreadStore::recovery_events` | 运行态报告，不是持久事实源或恢复输入 |
 | `JsonlThreadStore::compact` | 调用者提交已接受的完整摘要 | `src/thread_store.rs` — `JsonlThreadStore::compact` | 可用于 Turn 外显式或活跃 Turn 内自动 checkpoint；不删除旧记录 |
 | `Agent::with_thread_store` | 新 Session 接管持久事实继续运行 | `src/agent/mod.rs` — `Agent::with_thread_store` | 校验 ThreadId 与工具仓库绑定 |
@@ -112,11 +114,13 @@ TurnStarted 与用户输入在对应 Model 请求前写入；FunctionCallBatch �
 
 ### DTR-008: Inspection is a read-only projection
 
-`JsonlThreadStore::inspect` 可以在 writer 活跃时读取完整事实，并通过 `recovery_required` 表示当前快照是否需要恢复。它可以计算恢复后的 History 条目数，但不取得写锁、不修剪末尾、不追加 `Interrupted` 或其他事实；只有 `open` 执行恢复。
+`JsonlThreadStore::inspect`以只读方式检查日志，并通过`recovery_required`表示是否需要恢复；它可计算恢复后的History条目数，但不取得写锁、不修剪末尾、不追加事实，只有`open`执行恢复。协作详情使用单独的`ThreadDisplaySnapshot`真实事实投影：活跃写方的水位句柄与离线完整行读取按[只读展示契约](../contracts/PERSISTENCE_CONTRACT.md#只读展示快照)区分，不用inspect计算出的恢复结果冒充已提交事实。
 
 **Evidence**:
 - implementation: `src/thread_store.rs` — `JsonlThreadStore::inspect`, `ThreadInspection`
+- implementation: `src/thread_store/read.rs` — `ThreadReadHandle::snapshot`, `JsonlThreadStore::read_display_snapshot`, `inspect_header`
 - test: `tests/m3_2_crash_recovery.rs` — `read_only_inspection_neither_locks_nor_repairs_the_thread`
+- test: `src/thread_store/read_tests.rs` — `failed_write_never_publishes_uncommitted_bytes_to_live_reader`, `pending_call_stays_a_call_without_virtual_unknown_or_interrupted_entries`, `live_read_tracks_checkpoint_and_reopened_store_commits`
 
 ### DTR-009: Recovery reports only actions it actually performed
 
@@ -182,4 +186,5 @@ Responses新上下文摘要通过`compact_new_model_context`提交显式`model_c
 | Consumer | Usage | Evidence |
 | --- | --- | --- |
 | Agent runtime | 在控制面边界提交持久事实并取得恢复 History | `src/agent/mod.rs` — `Agent::with_thread_store`, `persist_event` |
+| Collaboration read-only view | 读取子方提交水位或离线显示事实，复验身份且不恢复执行 | `src/subagent_tools/view.rs` — `CollaborationView::read`；`src/subagent_catalog.rs` — `lookup_for_view` |
 | CLI composition root | 创建、查看和恢复 JSONL Thread | `src/main.rs` — `run`, `run_thread_command` |

@@ -10,8 +10,8 @@
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。
 - **scope**: 对话投影、输入状态和本地管理外壳；模型接入弹窗与选择能力归 [model-services](model-services.md)。不生成运行时或持久化事实。
-- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令、`/permissions`及`/compact`
-- **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
+- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令、`/permissions`、`/compact`及`/agents`/`Ctrl+G`
+- **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`、`subagents`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback；权限弹层/工具审查状态见[权限选择与审批呈现](#权限选择与审批呈现)。
 - **evidence**: [实现与具名回归](evidence/tui-conversation.md)；执行和体验记录见文末历史入口。
 
@@ -21,6 +21,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
+| `/agents`、`Ctrl+G`、底部协作摘要 | 查看当前父方的直接子方列表及只读子对话 | `src/tui/collaboration.rs` — `CollaborationUi`、`snapshot_view`；`src/subagent_tools/view.rs` — `CollaborationView` | 不切换执行Session；唯一交互规则见[协作导航契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation) |
 | `/compact` | 在已有会话主动请求模型压缩；运行中Tab显式排队 | `src/tui.rs` — `UiAction::Compact`、`begin_compaction`、`finish_compaction`；`src/tui/steering_tests.rs` — `closed_turn_retry_cannot_overtake_an_earlier_queued_compact` | 本地动作，不发送命令文本或伪造回答；队列、失败、取消与恢复归[交付契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery) |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `CliArguments::parse`、`run_managed_tui`；`src/tui.rs` — `TerminalHost` | 主对话、工作过程和本地按需工具详情展示 |
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
@@ -35,11 +36,17 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
 ## Current Rules
 
+### 子方协作只读查看
+
+根会话可用`/agents`、`Ctrl+G`或底部摘要查看直接子方列表，搜索并进入只读详情；信息、错误诊断、活动和工具详情沿现有终端阅读方式展开。前景导航保留父方执行、草稿及阅读状态，不将子方切成可输入的普通会话。入口、按键、审批优先级与刷新接纳的唯一规则见[协作导航契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation)，数据范围与未知状态归[Subagent能力](subagents.md)。实现入口为`src/tui/collaboration.rs`的`CollaborationUi`、`snapshot_view`及`src/tui.rs`前景路由。
+
+刷新消费类型化只读快照，工具、过程、来源消息、checkpoint与终态来自子方自身事实；没有正文或不可读时不生成虚假对话。活跃水位及离线尾部边界见[持久契约](../contracts/PERSISTENCE_CONTRACT.md#只读展示快照)。实现和体验证据归[交付记录](../archive/2026-11-10-subagent-collaboration-ui-delivery.md)，不将H5原型确认等同于正式TUI用户验收。
+
 ### 权限选择与审批呈现
 
 `/permissions`在空白页和当前对话均提供紧凑选档；当前标记与待选光标分开，Full使用独立确认。人工申请默认显示宿主实际资源范围和申请理由，危险命令保留原命令及独立宿主风险；完整技术参数和精确来源在d详情中查看。摘要、决策与帮助分区留空行，长正文有滚动提示，小窗优先保留选中决策。布局和键鼠归属的唯一规则见[界面契约](../contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)，模式/资源授权归[命令与权限能力](restricted-commands.md)，操作见[审批指南](../guides/permission-approval.md)。
 
-Auto审查以对应工具节点的临时“审查中”呈现，不进入人工模态层；转Ask请求仍使用人工界面。正常拒绝、审查失败、超时及策略禁止的显示消费结构化receipt，不改变原始结果或启动事实。当前根TUI不因此新增子方工具实时视图；身份投影及取消边界仍遵守上述界面契约。
+Auto审查以对应工具节点的临时“审查中”呈现，不进入人工模态层；转Ask请求仍使用人工界面。正常拒绝、审查失败、超时及策略禁止的显示消费结构化receipt，不改变原始结果或启动事实。子方工具在所属协作只读详情中展示，不能投射到父方同号工具节点；身份投影及取消边界仍遵守上述界面契约。
 
 [证据：权限选择与审批呈现](evidence/tui-conversation.md#权限选择与审批呈现)。
 

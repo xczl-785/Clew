@@ -53,40 +53,30 @@ impl SubagentSession {
         }
     }
 
-    pub(super) fn list_with_history(&self, children: &Children) -> ToolResult {
-        let live = children.list();
-        let records = match self.records() {
-            Ok(records) => records,
-            Err(error) => return error,
+    pub(super) async fn list_with_history(&self) -> ToolResult {
+        // Snapshot runtime state, then release its lock before filesystem work.
+        let live = self.children.lock().await.list();
+        let catalog = SubagentCatalog::new(&self.catalog);
+        let parent = self.parent.clone();
+        let records = match tokio::task::spawn_blocking(move || catalog.list(&parent)).await {
+            Ok(Ok(records)) => records,
+            _ => return failed("SubagentDiscoveryFailed"),
         };
-        let mut agents: Vec<_> = live
-            .iter()
-            .map(|child| {
-                json!({
-                    "agent_id":child.thread_id,"task_name":child.name,
-                    "state":format!("{:?}",child.state),"loaded":true,
-                    "last_notification_delivered":child.last_notification_delivered,
-                })
-            })
-            .collect();
-        for entry in records {
-            if live.iter().any(|child| child.thread_id == entry.thread_id)
-                || entry.state == SubagentRecordState::Closed
-            {
-                continue;
-            }
-            let (state, reason) = match &entry.state {
-                SubagentRecordState::Restorable => ("Unloaded", None),
-                SubagentRecordState::Legacy => ("Unavailable", Some("LegacyLifecycleUnknown")),
-                SubagentRecordState::Unavailable(_) => {
-                    ("Unavailable", Some("InvalidSubagentHistory"))
+        let agents = view::merge_children(&live, &records, &Default::default())
+            .into_iter()
+            .filter(|entry| entry.child.state != view::ChildViewState::Closed)
+            .map(|entry| {
+                let mut value = json!({
+                    "agent_id":entry.child.id, "task_name":entry.child.name,
+                    "state":format!("{:?}",entry.child.state), "loaded":entry.loaded,
+                    "last_notification_delivered":entry.last_notification_delivered,
+                });
+                if !entry.loaded {
+                    value["unavailable_reason"] = json!(entry.unavailable_reason);
                 }
-                SubagentRecordState::Closed => unreachable!(),
-            };
-            agents.push(json!({"agent_id":entry.thread_id,"task_name":entry.name,
-                "state":state,"loaded":false,"unavailable_reason":reason,
-                "last_notification_delivered":null}));
-        }
+                value
+            })
+            .collect::<Vec<_>>();
         ToolResult::success(json!({"agents":agents}).to_string())
     }
 
@@ -120,6 +110,7 @@ impl SubagentSession {
             .map_err(|_| failed("InvalidSubagentHistory"))?;
         let parent_inbox = self.inbox();
         let mut instruction_truncation = None;
+        let mut initial_task = None;
         children
             .restore_with_inbox(entry.name, identity, |identity, inbox| {
                 let child_identity = identity.clone();
@@ -128,6 +119,21 @@ impl SubagentSession {
                     .unwrap()
                     .reopen_subagent(&self.catalog, &self.parent, identity, &model)
                     .map(|prepared| {
+                        initial_task = prepared
+                            .agent
+                            .restored_session_view()
+                            .conversation
+                            .into_iter()
+                            .find_map(|entry| {
+                                if let codebase_agent::RestoredConversationEntry::UserMessage(
+                                    content,
+                                ) = entry
+                                {
+                                    Some(content)
+                                } else {
+                                    None
+                                }
+                            });
                         prepared.agent.map_tool_executor(|repository_tools| {
                             instruction_truncation =
                                 instruction_truncation_metadata(&repository_tools);
@@ -150,6 +156,13 @@ impl SubagentSession {
                     _ => "SubagentRestoreFailed",
                 })
             })?;
+        {
+            let mut details = self.view_details.lock().unwrap();
+            let detail = details.entry(entry.thread_id.clone()).or_default();
+            detail.task = initial_task;
+            detail.task_inspected = true;
+            detail.clear_diagnostic();
+        }
         Ok((entry.thread_id, instruction_truncation))
     }
 }

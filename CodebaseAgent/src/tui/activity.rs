@@ -19,6 +19,7 @@ const CONTINUATION_INDENT: &str = "  ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GroupOutcome {
+    RecordedOpen,
     Running,
     Completed,
     Failed,
@@ -27,6 +28,7 @@ pub(super) enum GroupOutcome {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ToolStatus {
+    Unrecorded,
     Queued,
     Running,
     Success,
@@ -45,7 +47,7 @@ impl ToolStatus {
             Self::Failure => "×",
             Self::Rejected => "!",
             Self::Skipped => "–",
-            Self::Aborted | Self::Unknown => "?",
+            Self::Aborted | Self::Unknown | Self::Unrecorded => "?",
         }
     }
 
@@ -59,13 +61,16 @@ impl ToolStatus {
             Self::Skipped => locale.format(&messages::tool_skipped()),
             Self::Aborted => locale.format(&messages::tool_aborted()),
             Self::Unknown => locale.format(&messages::tool_unknown()),
+            Self::Unrecorded => locale.format(&messages::agents_unrecorded()),
         }
     }
     fn marker_color(self) -> Color {
         match self {
             Self::Success => Color::Rgb(19, 161, 14),
             Self::Failure => Color::Rgb(197, 15, 31),
-            Self::Rejected | Self::Aborted | Self::Unknown => Color::Rgb(229, 181, 103),
+            Self::Rejected | Self::Aborted | Self::Unknown | Self::Unrecorded => {
+                Color::Rgb(229, 181, 103)
+            }
             Self::Queued | Self::Running | Self::Skipped => Color::Rgb(132, 144, 155),
         }
     }
@@ -424,6 +429,7 @@ impl ActivityGroup {
             GroupOutcome::Failed => locale.format(&messages::activity_failed()),
             GroupOutcome::Cancelled => locale.format(&messages::activity_cancelled()),
             GroupOutcome::Interrupted => locale.format(&messages::activity_interrupted()),
+            GroupOutcome::RecordedOpen => locale.format(&messages::agents_unrecorded()),
         };
         if segment_empty {
             return rows(

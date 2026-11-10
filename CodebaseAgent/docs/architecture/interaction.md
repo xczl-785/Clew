@@ -4,6 +4,14 @@
 
 ## Client inputs and application ownership
 
+### Read-only collaboration routes
+
+`tui/collaboration.rs::CollaborationUi`拥有父方、子方列表及只读详情的前景路由，输入来自`ManagedTuiContext`注入的父方`CollaborationView`。父`TuiState`及执行Future保持原对象；每个子方详情只持显示快照与阅读状态，复用对话、活动、工具详情及纯文本选择组件，不建立可执行Session。`snapshot_view`将`ThreadDisplayEntry`映射为展示输入，不消费协作工具结果JSON，也不将子方来源消息映射为真人输入。
+
+刷新任务单个在途，按父ID、子ID和请求代次接纳结果；展示序号未变化时保留现有布局和阅读状态。真实状态变化与主方新增内容提示消费已知事实，不用相对时间或业务进度猜测。EventReader与运行中select均检查协作前景，Esc只导航；审批仍先于协作视图接收事件，父方草稿、取消句柄和队列归原owner。存储和关系责任见[架构总览](ARCHITECTURE.md#subagent-运行时与应用适配)，入口及按键唯一规则见[界面契约](../contracts/INTERFACE_CONTRACT.md#read-only-collaboration-navigation)。
+
+### Application input resources
+
 人工审批资源摘要只消费 `Action::permission_scope`，由ToolRegistry在实际ResourceDecision计算处附加 `PermissionRequestScope`；独立 `command_policy_reason` 来自同一次宿主CommandRisk分析。原始参数与理由保持原样，显示层不重复计算资源准入、不从脚本或英文原因字符串猜权限。这些临时呈现字段不进入持久schema或替代批准/最终启动门禁；显式require_escalated但仍需保留deny时，摘要仍以实际计算出的沙箱/额外资源为准。
 
 权限显示由 `tui/permission_approval.rs` 拥有选档和人工请求的局部页面状态，不拥有执行权。`PermissionApprovalPanel` 只消费 `ApprovalBroker::pending` 中的Ask请求；Auto转人工沿同一入口。`TuiState::sync_tool_reviews` 将完整待审事实按当前Thread/Session/Turn/Call投影到活动组的 `ToolNode.reviewing`，只有Queued节点可显示审查中；实际开始、结果或组终态清除此临时显示。它不新增Trace、History或持久schema，也不为子方调用制造根对话节点。工具结果的细分标签消费独立审批receipt，不从错误正文猜测来源。EventReader的人工请求保护和普通Esc路由对应这一前台边界，资源授权和最终启动门禁仍留在broker/执行域。

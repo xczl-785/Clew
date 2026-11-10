@@ -10,7 +10,7 @@
 | `coding-edits` | 受控Add/Update/Delete/Move多文件Patch、实际部分结果及有界Turn净差异 | 应用会话 `apply_patch`、`get_turn_diff`；库显式 `with_file_editing` | 复用权限、Worker/Exclusive、Call/Output与恢复；界面投影原结果 | [文件编辑与差异](coding-edits.md) |
 | `skills-local-packages` | 有界发现/读取、原生监控与刷新接纳、宿主目录同步、选择权限及使用事实 | `SkillCatalog`、`SkillsSession`、UI/Agent安全边界 | 复用WorldState、受监督执行、容量与持久恢复；具名证据见正文 | [本地 Skills 包](skills-local-packages.md) |
 | `internationalization` | 简繁英、显式语言快照、设置与安装器本地化 | `--lang`、`/settings`、`/language` | 独立用户偏好、消息资源与渲染边界 | [国际化](internationalization.md) |
-| `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭及显式恢复 | 普通受管会话七个协作工具 | 复用执行循环、模型配置、持久存储与共享工具域 | [subagents.md](subagents.md) |
+| `subagents` | 直接子方创建、通信、连续派工、结果回流、等待、中断、持久关闭、显式恢复及只读查看 | 普通受管会话七个协作工具；`/agents`、`Ctrl+G` | 复用执行循环、模型配置、持久存储与共享工具域；TUI只读展示 | [subagents.md](subagents.md) |
 | `local-diagnostics` | 全体系关键边界本地结构化日志、安全字段、关联、轮转清理及退出健康查询 | 默认业务 CLI、`--log-filter`、`logs` | 消费生命周期事实，不控制领域状态；LocalDataRoot 集中默认路径 | [local-diagnostics.md](local-diagnostics.md) |
 | `model-services` | 接入配置、认证、目录资料、工作选择及跨重启偏好 | `/models`、`/configure`、`--config`、`--profile` | `model-protocols`承接请求，`tui-conversation`提供会话背景 | [model-services.md](model-services.md) |
 | `model-protocols` | 完整响应、工具身份、思考状态与跨协议历史投影 | `ProductionModel`、Responses `Session` | `agent-runtime`调度，`durable-thread-recovery`保存事实，`tui-conversation`展示 | [model-protocols.md](model-protocols.md) |
@@ -18,4 +18,4 @@
 | `bounded-repository-access` | 将所有文件操作约束在绑定仓库内，提供四个有界只读工具及文件发现分页 | `RepositoryBinding::new`、`ToolRegistry::execute` | 由 `agent-runtime` 调度；`durable-thread-recovery` 复用绑定并在恢复时复验 | [bounded-repository-access.md](bounded-repository-access.md) |
 | `durable-thread-recovery` | 追加消息与 Turn 终态等持久 Thread 事实，通过显式 checkpoint 改变模型投影，并为新 Session 重建运行态 History 与仓库绑定 | `JsonlThreadStore::create`、`JsonlThreadStore::open`、`JsonlThreadStore::compact`、`Agent::with_thread_store` | 接收 `agent-runtime` 的提交顺序；复用 `bounded-repository-access`；由 `cli-views` 创建、查看、压缩和恢复 | [durable-thread-recovery.md](durable-thread-recovery.md) |
 | `cli-views` | 开发构建安装、普通受管入口与 Thread 创建、查看、显式压缩和文件恢复 | `scripts/dev-install.ps1` / `.sh`、`tui`、`thread`、`config`、`logs` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
-| `tui-conversation` | 实时/恢复对话、工作过程、权限审批呈现、文件路径补全、Queue/Steer 与会话管理 | 托管启动、`tui`、`/permissions`、`@路径片段`、Enter/Tab/Esc、会话命令 | 消费 `agent-runtime` 与 `durable-thread-recovery`；路径搜索复用权限与共享执行域，模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |
+| `tui-conversation` | 实时/恢复对话、工作过程、权限审批呈现、子方只读查看、文件路径补全、Queue/Steer 与会话管理 | 托管启动、`tui`、`/agents`、`Ctrl+G`、`/permissions`、`@路径片段`、Enter/Tab/Esc、会话命令 | 消费 `agent-runtime`、`durable-thread-recovery`及`subagents`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |

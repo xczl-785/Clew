@@ -233,6 +233,9 @@ impl TuiState {
         }
     }
     pub(super) fn has_copy_selection(&self) -> bool {
+        if self.collaboration.is_open() && !self.permissions_modal_open() {
+            return self.collaboration.has_copy_selection();
+        }
         if self.selection_modal() {
             return false;
         }
@@ -284,7 +287,9 @@ impl TuiState {
         }
     }
     pub(super) fn composer_accepts_paste(&self) -> bool {
-        !self.selection_modal()
+        !self.collaboration_readonly
+            && !self.collaboration.is_open()
+            && !self.selection_modal()
             && self.models.is_none()
             && (!self.running || self.delivery.steering_enabled)
     }
@@ -310,6 +315,11 @@ impl TuiState {
     }
 
     pub(super) fn service_clipboard(&mut self, worker: &mut clipboard::ClipboardWorker) -> bool {
+        if !self.clipboard_owned() {
+            if let Some(changed) = self.collaboration.service_clipboard(worker) {
+                return changed;
+            }
+        }
         let mut changed = false;
         if let Some((id, result)) = worker.poll() {
             if self
@@ -383,6 +393,10 @@ impl TuiState {
         }
         changed
     }
+
+    pub(super) fn clipboard_owned(&self) -> bool {
+        self.selection.pending.is_some() || self.selection.request.is_some()
+    }
     fn clicks(&mut self, mouse: MouseEvent) -> u8 {
         let clicks = self
             .selection
@@ -395,6 +409,9 @@ impl TuiState {
         clicks
     }
     pub(super) fn selection_autoscroll_active(&self) -> bool {
+        if self.collaboration.is_open() {
+            return false;
+        }
         let Some(mouse) = self.selection.pointer else {
             return false;
         };

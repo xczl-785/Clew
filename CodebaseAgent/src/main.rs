@@ -412,10 +412,14 @@ async fn run_managed_tui(
                 runtime.error.as_ref(),
             );
             let model_profiles = managed_model_items(&management.lock().unwrap());
-            let context = tui::ManagedTuiContext {
+            let mut context = tui::ManagedTuiContext {
                 catalog: catalog.clone(),
                 current_path: runtime.thread_path.clone(),
                 model_management: Some(management.clone()),
+                collaboration: runtime
+                    .thread_id
+                    .as_deref()
+                    .and_then(|parent| collaboration.view(parent)),
             };
             if runtime.thread_path.is_none() {
                 match factory.workspace_skills() {
@@ -466,6 +470,7 @@ async fn run_managed_tui(
                         prepared.global_instructions.clone(),
                     ));
                 let session = collaboration.attach(&prepared.thread_id, &child_factory, &catalog);
+                context.collaboration = collaboration.view(&prepared.thread_id);
                 let inbox = session.inbox();
                 let (settings, accounts_root) = {
                     let management = management.lock().unwrap();

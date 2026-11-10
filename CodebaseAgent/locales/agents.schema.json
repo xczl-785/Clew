@@ -1,0 +1,185 @@
+{
+  "agents-command": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-title": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-summary": {
+    "args": {
+      "count": "number",
+      "running": "number"
+    },
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-search": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-loading": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-empty": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-no-match": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-error": {
+    "args": {
+      "reason": "text"
+    },
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-list-hint": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-detail-hint": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-readonly": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-information": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-back": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-task": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-model": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-id": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-activity": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-unknown": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-unrecorded": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-partial": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-creating": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-running": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-idle": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-failed": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-closing": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-unloaded": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-unavailable": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-closed": {
+    "args": {},
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-source": {
+    "args": {
+      "thread": "text",
+      "session": "text"
+    },
+    "context": "Read-only collaboration view",
+    "max_columns": null
+  },
+  "agents-parent": {
+    "args": {},
+    "context": "Originating parent conversation",
+    "max_columns": null
+  },
+  "agents-error-summary": {
+    "args": {},
+    "context": "Collaboration view read status",
+    "max_columns": null
+  },
+  "agents-parent-running": {
+    "args": {},
+    "context": "Collaboration view read status",
+    "max_columns": null
+  },
+  "agents-parent-updated": {
+    "args": {},
+    "context": "Collaboration view read status",
+    "max_columns": null
+  },
+  "agents-unread-records": {
+    "args": {"count": "number"},
+    "context": "New durable records while reading an earlier child snapshot",
+    "max_columns": null
+  },
+  "agents-missing": {
+    "args": {},
+    "context": "Missing catalogue item is not a durable closed fact",
+    "max_columns": null
+  }
+}

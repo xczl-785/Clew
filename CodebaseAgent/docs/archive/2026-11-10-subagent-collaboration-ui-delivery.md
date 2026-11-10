@@ -1,0 +1,47 @@
+# Subagent 协作界面交付记录
+
+## 目标与范围
+
+依据用户通过的[精简版 H5](../assets/subagent-collaboration/index.html)和[U1–U5 计划](../practice/subagent-collaboration-ui-plan.md)，实现当前主对话内的直接子方只读查看。当前阶段与待验收项只在[STATUS](../STATUS.md)维护。
+
+入口为底部子方摘要整行（含 `▸`）、`/agents`、Ctrl+G。列表可搜索、选择和刷新；详情复用原生对话、工作过程与工具展示，完整任务、模型、ID、活动序号及错误诊断按需展开。Esc 从详情返回列表，再返回主方；Ctrl+G 和返回主方行直接返回。
+
+## 设计到实现的映射
+
+- `JsonlThreadStore` 发布只读提交水位，只有写入、flush、sync 成功才推进。`ThreadReadHandle` 不持写锁、不修复文件；展示投影来自真实记录，不追加虚构的 Interrupted 或 CallOutcomeUnknown。
+- `Agent` 将只读句柄交给 `SubagentRuntime`，由父方绑定的 `CollaborationView` 提供类型化列表与详情。Catalog 负责 ID、路径、仓库和父关系校验；UI 不反解析模型工具 JSON，也不调用执行恢复入口。
+- 驻留身份在异步读盘前后复验，离线转驻留或同 ID 更换 writer 时丢弃旧结果，最多重读一次；持续变化明确返回短暂读取失败。UI 保留具体诊断，模型工具沿用原错误码。
+- 主方 `TuiState` 与执行 Future 保留原所有权；子方只有独立的展示、折叠、选择和阅读状态。刷新同一时刻最多一个后台作业，父 ID、子 ID 和代次阻止迟到结果覆盖当前视图。
+- 未记录结果与真实未知结果分别展示；列表缺席不能推断已关闭。只有持久关闭事实才显示已关闭；读取失败保留最后快照并显示不可用。查看不消费邮箱、不占驻留名额、不加载模型或发送请求。
+
+不增加直接输入、创建、派工、恢复执行、中断、关闭、多窗口控制或跨根会话后台运行。剩余边界见[Deferred](../DEFERRED.md#subagent-协作界面)。
+
+## 验证与安装
+
+| 验证 | 本轮结果 |
+| --- | --- |
+| `cargo test --locked --lib --quiet -- --test-threads=1`，统一回归中的库目标 | 494通过，含8项只读存储焦点；覆盖写锁、水位、失败提交、半行、checkpoint及writer替换 |
+| `cargo test --locked --bin codebase-agent --quiet -- --test-threads=1` | 最终767通过、0失败、21项默认忽略；含8项只读facade和16项协作交互测试 |
+| 子方读取/创建/目录/生命周期/消息/恢复、协作输入、Steer、取消、手动及自动压缩 | 11组集成目标共70通过，使用本轮Cargo已生成的测试可执行文件逐组串行执行 |
+| `export_collaboration_buffers --ignored` | 显式导出测试1通过；三语×40/100列×5种视图，共30份生产字符缓冲 |
+| `cargo check --locked --tests --quiet`、`cargo fmt --all -- --check`、差异及文档链接检查 | 通过；变更文档的本地链接无缺失目标 |
+
+原生字符缓冲经本机既有Chromium无头栅格化；[代表图及复现入口](../assets/subagent-collaboration/native/README.md)保存列表、详情、窄屏信息和错误样例。独立复核发现并修正了键盘展开、返回/搜索导航、首次读失败身份、Ctrl+C前景归属及纯展示切换误增未读；最后限定跟进通过。子方未读现在按真实提交序号增长显示“新记录”，初次快照、信息/诊断开关和重排不计数。来源文案使用真实Thread/Session的中性标签，避免把父方触发错误称作子方。
+
+首轮焦点失败来自测试样本缺失权限sidecar，按既有准备契约补全fixture；完整应用回归另暴露旧菜单断言未包含`/agents`，已更新并完成最终整组回归。没有为通过测试放宽生产校验。本记录不将H5原型58项浏览器检查重复计入正式Rust测试。
+
+Windows标准入口 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-install.ps1 -NoPathUpdate` 构建安装成功。实际dev-install产物与 `C:\Users\Admin\.cargo\bin\codebase-agent.exe` 的SHA-256一致：
+
+```text
+de9cddd65cf038de873f4ac074ce09b421e65d4cc908ef754e77292855c0855e
+```
+
+产物来自 `target/dev-install/x86_64-pc-windows-msvc/debug/codebase-agent.exe`。真实TTY中父Future与子writer同时推进、系统剪贴板及真实审批并发组合仍需用户体验；本轮使用持久水位/调度测试、前景按键与合成展示证据，并保留原执行select及审批优先级。
+
+## 试用路径与验收边界
+
+1. 在主方已创建子方的对话中，运行中点击子方摘要或按 Ctrl+G，搜索名称或任务并打开子方。
+2. 展开工作过程和工具结果，使用 PgUp/PgDn、Home/End 阅读长内容；用 I 查看完整信息，用 E 查看错误详情。返回后主方草稿、结构化引用及阅读位置应保留。
+3. 查看期间让主方或子方完成，检查真实状态、新内容提示和返回主方后的结果；Esc 在协作视图中只返回，在主方普通运行界面仍取消任务。
+
+技术验证与用户真实终端体验、理解复核分别记录；未调用真实模型或读取凭据，不将本轮扩大为所有平台、系统剪贴板或模型质量验收。主动压缩仍保留原先独立待体验状态。

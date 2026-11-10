@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod recovery;
+pub(crate) mod view;
 use codebase_agent::subagent_catalog::{SubagentCatalog, SubagentRecordState};
 use recovery::{ChildTarget, ensure_restorable};
 
@@ -27,6 +28,12 @@ pub(crate) struct CollaborationOwner {
     session: Option<Arc<SubagentSession>>,
 }
 impl CollaborationOwner {
+    pub fn view(&self, parent: &str) -> Option<view::CollaborationView> {
+        self.session
+            .as_ref()
+            .filter(|session| session.parent() == parent)
+            .map(|session| view::CollaborationView::new(session.clone()))
+    }
     pub fn approval_broker(
         &self,
         parent: &str,
@@ -94,6 +101,7 @@ pub(crate) struct SubagentSession {
     children: tokio::sync::Mutex<Children>,
     inbox: CollaborationInbox,
     closed: AtomicBool,
+    view_details: Mutex<std::collections::BTreeMap<String, view::ChildDetails>>,
 }
 impl SubagentSession {
     pub fn new(parent: String, factory: SessionFactory, catalog: ConversationCatalog) -> Arc<Self> {
@@ -106,6 +114,7 @@ impl SubagentSession {
             children: tokio::sync::Mutex::new(children),
             inbox,
             closed: AtomicBool::new(false),
+            view_details: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
     pub fn parent(&self) -> &str {
@@ -528,10 +537,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             if serde_json::from_str::<EmptyArguments>(arguments).is_err() {
                 return ready(failed("InvalidArguments"));
             }
-            return Box::pin(async move {
-                let children = session.children.lock().await;
-                session.list_with_history(&children)
-            });
+            return Box::pin(async move { session.list_with_history().await });
         }
         if name == "send_message" || name == "followup_task" {
             let Ok(args) = serde_json::from_str::<MessageArguments>(arguments) else {
@@ -668,6 +674,7 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
             .expect("generated identity");
             let input = TurnInput::new(crate::new_runtime_id("input"), args.message)
                 .expect("validated input");
+            let initial_task = input.content().to_owned();
             let parent_inbox = session.inbox();
             let mut instruction_truncation = None;
             let result = children
@@ -696,6 +703,13 @@ impl<T: ToolExecutor> ToolExecutor for SubagentTools<T> {
                 .await;
             match result {
                 Ok(child) => {
+                    {
+                        let mut details = session.view_details.lock().unwrap();
+                        let detail = details.entry(child.thread_id.clone()).or_default();
+                        detail.task = Some(initial_task);
+                        detail.task_inspected = true;
+                        detail.clear_diagnostic();
+                    }
                     let mut output = json!({"agent_id":child.thread_id,"task_name":child.name});
                     if let Some(truncation) = instruction_truncation {
                         output["instruction_truncation"] = truncation;

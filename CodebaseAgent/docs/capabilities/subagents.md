@@ -2,7 +2,7 @@
 
 ## 当前能力与入口
 
-父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`、`interrupt_agent`、`close_agent`，普通启动与按ID的resume使用同一协作装配。子方仅拥有对父方发送消息及等待的协作工具。专用协作界面延期，resume仅查找工作区分区中的根对话，不递归查找子目录，子Thread不能作为普通根聊天打开。目标语义见[协作契约](../contracts/SUBAGENT_CONTRACT.md)，验证状态与剩余验收只见[STATUS](../STATUS.md)。
+父方创建直接子方，关系与初始输入提交后即可继续，子方独立运行公共Agent循环。`SubagentRuntime`拥有常驻子驱动；受管会话由`SubagentTools`提供`spawn_agent`、`send_message`、`followup_task`、`list_agents`、`wait_agent`、`interrupt_agent`、`close_agent`，普通启动与按ID的resume使用同一协作装配。子方仅拥有对父方发送消息及等待的协作工具。根TUI另有`/agents`、`Ctrl+G`及底部摘要入口，只读查看直接子方的状态、活动与对话；执行和查看边界归[协作契约](../contracts/SUBAGENT_CONTRACT.md#界面与证据)，导航见[TUI能力](tui-conversation.md#子方协作只读查看)。resume仍仅查找工作区分区中的根对话，不递归查找子目录，子Thread不能作为普通根聊天打开。验证状态与剩余验收只见[STATUS](../STATUS.md)。
 
 配置在应用`config.json`顶层设置`"subagents": { "max_agents": 4 }`，示例见[config.example.json](../../config.example.json)。缺省4，0禁用，负数及非整数拒绝；启动时冻结，编辑后重启生效。包括创建中、运行中和空闲驻留子方，不包括父方和仅存历史。关闭完成释放容量，满额拒绝而不排队。
 
@@ -20,6 +20,8 @@
 
 ## 责任和兼容
 
+`src/subagent_tools/view.rs`的`CollaborationView::list/read`提供父级范围内的类型化只读列表与显示快照，和工具列表共用`merge_children`。初始任务从自身输入事实取得，模型从已知身份取得；首次取得的任务可缓存，诊断失败可刷新恢复。`ThreadReadHandle`保留活跃写方的提交水位，查看不改变驻留、邮箱、审批或执行状态。相关责任见[交互架构](../architecture/interaction.md#read-only-collaboration-routes)。
+
 子方可以使用应用装配的受控编辑及命令能力，仓库读取工具保持只读。`ChildTools::prepare_in_context`向底层传递真实调用上下文，单次及累计差异按子Thread/Session/Turn归属；父方get_turn_diff不汇总子方编辑，新Turn从空累计。共享工作区文件不因Turn结束而消失。
 
 多Agent编码复用现有委派、消息、补丁与命令入口：主方安排文件分工、回读实际结果并执行组合测试。模型任务并行不意味着写入同时获准；Exclusive只约束工具Call，补丁匹配也不是整文件版本锁。不提供自动合并、任务级文件锁或每次spawn自动worktree。试用见[编码集成指南](../guides/multi-agent-coding-testing.md)。
@@ -34,6 +36,8 @@ M3增加`interrupt_agent`与`close_agent`，均接受`target`（直接子ID或�
 - `src/subagent_tools.rs`：七个父工具、两个子通信工具及应用协作组所有者。`src/main.rs`按实际父Thread切换收口；同Thread换模型保留组及邮箱，切换失败不关闭原组。正常/错误退出均收口；shutdown后拒绝迟到请求。实际模型HTTP、压缩及文件访问仍由原模块负责。
 
 ## 验证入口与影响面
+
+只读界面涉及`src/thread_store/read_tests.rs`的活跃水位、部分尾行、失败写入、checkpoint与无虚拟修复展示；`src/subagent_tools/view.rs`中的`unloaded_view_reads_own_task_without_loading_repairing_or_consuming_inbox`、`offline_to_resident_race_rechecks_watermark_for_list_and_detail`、`replaced_resident_writer_supersedes_a_frozen_old_handle`及具体生命周期诊断测试核对应用边界。`src/tui/collaboration_tests.rs`中的`collaboration_navigation_preserves_parent_and_is_readonly`、`collaboration_committed_snapshot_has_source_and_no_synthetic_recovery_or_running_tool`及阅读状态测试承接界面边界。此处列出代码与回归入口，不代表本轮执行通过或用户已验收；批次结果和体验状态仍归STATUS及[交付记录](../archive/2026-11-10-subagent-collaboration-ui-delivery.md)。
 
 编码集成定向入口：`src/subagent_tools/coding_tests.rs`通过本地HTTP驱动真实父子应用，验证同时运行、编辑、来源回流、父子持久Call/Output、子差异scope及followup新Turn空累计；`tests/multi_agent_patch_conflicts.rs`在库层验证相同前像冲突/回读修正、非重叠上下文和同权限快照，不能替代生产spawn继承证据。Windows显式原生`native_coding_tests::native_parent_detects_child_schema_mismatch_then_delegates_repair_and_rechecks`串联子方编辑、父MXC检查exit7、followup修正和重新检查exit0。技术结果见[交付记录](../archive/2026-11-03-multi-agent-coding-validation.md)，真实模型案例、用户理解确认和覆盖限制见[体验与收口](../archive/2026-11-03-multi-agent-coding-experience.md)。
 

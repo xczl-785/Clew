@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Subagent collaboration design accepted; implementation plan prepared` |
-| Active | 用户已通过包含冗余精简的[H5设计稿](assets/subagent-collaboration/index.html)，[U1–U5渐进实施计划](practice/subagent-collaboration-ui-plan.md)已整理。本轮仅计划，正式Rust界面未实施；压缩技术交付及体验边界仍独立保留，见下方第2项 |
-| Recommended action | 正式实施从U1只读数据通路开始，依次接列表/安全导航、详情、动态更新与视觉交付；按[计划](practice/subagent-collaboration-ui-plan.md)每两片轻量复核。当前只完成规划，不自动开始Rust实现或MCP；压缩验收独立，Skills延期项不处理，百炼继续暂停 |
+| State | `Subagent collaboration UI delivered; experience validation pending` |
+| Active | [U1–U5](practice/subagent-collaboration-ui-plan.md)已完成技术交付及标准安装：父方绑定只读快照、协作列表/详情、有界动态刷新和三语；494库、767应用及70相关集成测试通过，原生字符缓冲对照和限定复核通过，见[交付记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md)。正式终端体验与理解复核待用户，压缩体验边界独立保留 |
+| Recommended action | 按[试用路径](archive/2026-11-10-subagent-collaboration-ui-delivery.md#试用路径与验收边界)验证运行中查看、长工具结果阅读和返回草稿；有反馈只重开对应边界。MCP仍为下一功能阶段，范围外生命周期控制、Skills延期项与百炼不启动 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,11 +16,11 @@
 
 ### MCP前延期项选择（2026-11-10）
 
-用户接受以下三项并要求一个个处理；第1项已验收收口，第2项已完成技术交付待体验，第3项尚未启动代码实施：
+用户接受以下三项并要求一个个处理；第1项已验收收口，第2、3项已完成技术交付待体验：
 
 1. `--resume`整理与会话装配收敛：用户使用提供的已有对话ID后确认验证通过，已收口；两种写法统一完整ID，现行入口见[CLI能力](capabilities/cli-views.md)，证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。[原计划](archive/resume-startup-plan.md)已归档，不作为新开工入口。
 2. 会话任务结构与主动提前压缩：已按[渐进计划](practice/session-task-compaction-plan.md)先调整普通任务结构，再完成CompactTask、持久任务类型和TUI输入接续；已安装待体验，见[交付证据](archive/2026-11-10-manual-compaction-delivery.md)。远端原生压缩等保留差异见计划末节。
-3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：用户已确认[精简版H5设计稿](assets/subagent-collaboration/index.html)通过；模拟原型58项无头检查、14个场景及限定复核通过。[正式TUI渐进计划](practice/subagent-collaboration-ui-plan.md)已整理，代码未实施；保持只读查看与协作派工边界，多窗口生命周期和后台持续执行不纳入。
+3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：用户确认[精简版H5](assets/subagent-collaboration/index.html)后，已完成[正式TUI渐进计划](practice/subagent-collaboration-ui-plan.md)U1–U5，安装产物已更新，见[验证与安装记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md)。仅开放查看，派工沿原父方工具；用户正式终端体验与理解复核尚未确认，多窗口生命周期和后台持续执行不纳入。
 
 下一功能阶段为MCP。动态工具声明、审批/活动展示、连接生命周期及条件性Skills工具依赖统一按[联动评估入口](DEFERRED.md#mcp阶段联动评估)设计，具体优化仍按证据选取，不将全部延期项变成MCP前置。
 

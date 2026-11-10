@@ -6,6 +6,7 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
+| [2026-11-10 Subagent只读协作界面交付](2026-11-10-subagent-collaboration-ui-delivery.md) | 父级只读facade、提交水位、前景导航及原生TUI验证证据；用户体验与技术验证分别记录 |
 | [2026-11-10 独立手动压缩交付](2026-11-10-manual-compaction-delivery.md) | S4–S5 CompactTask、持久分类、TUI队列接续、固定Codex差异及验证安装证据；用户体验独立 |
 | [2026-11-10 会话任务结构交付](2026-11-10-session-task-structure-delivery.md) | S1–S3普通任务生命周期、活动输入与共享压缩阶段的实现和验证快照；后续手动压缩不包含在本记录范围 |
 | [resume原启动合流与ID定位计划](resume-startup-plan.md) | 已实施并验收的目标、互斥矩阵、职责与旧逻辑处置；仅作追溯 |

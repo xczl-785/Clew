@@ -1073,6 +1073,13 @@ where
         Ok(self)
     }
 
+    /// A read-only boundary over this writer's successfully committed records.
+    pub fn thread_read_handle(&self) -> Option<crate::thread_store::ThreadReadHandle> {
+        self.thread_store
+            .as_ref()
+            .map(JsonlThreadStore::read_handle)
+    }
+
     pub fn restored_session_view(&self) -> RestoredSessionView {
         let conversation = self.thread_store.as_ref().map_or_else(
             || {

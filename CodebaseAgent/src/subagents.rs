@@ -68,6 +68,7 @@ impl SubagentCloseReceipt {
 
 struct Child {
     info: SubagentInfo,
+    read_handle: Option<crate::ThreadReadHandle>,
     state: Arc<Mutex<ChildState>>,
     changed: Arc<Notify>,
     inbox: CollaborationInbox,
@@ -116,6 +117,10 @@ where
     }
     pub fn child_inbox(&self, id: &str) -> Option<CollaborationInbox> {
         self.children.get(id).map(|child| child.inbox.clone())
+    }
+    /// Viewing does not consume the inbox, acquire the writer, or start a child.
+    pub fn read_handle(&self, id: &str) -> Option<crate::ThreadReadHandle> {
+        self.children.get(id)?.read_handle.clone()
     }
     pub fn send(
         &self,
@@ -226,6 +231,7 @@ where
         let agent = agent
             .with_tool_execution_runtime(self.tools.clone())
             .with_collaboration_inbox(inbox.clone());
+        let read_handle = agent.thread_read_handle();
         let phase = if initial.is_some() {
             SubagentState::Creating
         } else {
@@ -310,6 +316,7 @@ where
         self.children.insert(
             id.clone(),
             Child {
+                read_handle,
                 info,
                 state,
                 changed,

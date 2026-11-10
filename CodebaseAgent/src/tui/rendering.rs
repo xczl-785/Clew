@@ -127,6 +127,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     }
     state.input_region = Rect::default();
     state.input_body = Rect::default();
+    state.collaboration.summary_area = Rect::default();
     if frame.area().width < 12 || frame.area().height < 9 {
         state.body_area = Rect::default();
         state.update_regions();
@@ -147,6 +148,10 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         Block::default().style(Style::default().fg(theme::TEXT).bg(theme::BACKGROUND)),
         frame.area(),
     );
+    if state.collaboration.child_open() {
+        state.draw_collaboration(frame);
+        return;
+    }
     let help_lines = help_height(frame.area().height);
     let input_height = input_requested_height(frame.area(), help_lines, state);
     let dock_width = frame.area().width;
@@ -154,7 +159,8 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let pending_width = dock_width.saturating_sub(6);
     let pending_lines = state.pending_lines(pending_width);
     let model_height = 1 + u16::from(state.model_access_notice.is_some());
-    let dock_height = pending_lines.len() as u16 + model_height;
+    let agents_height = u16::from(state.collaboration.available());
+    let dock_height = pending_lines.len() as u16 + model_height + agents_height;
     let layout = |help_lines| MainLayout::new(frame.area(), dock_height, input_height, help_lines);
     let mut sections = layout(help_lines);
     let mut input = input_geometry(sections.input, state);
@@ -181,13 +187,20 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         dock.width,
         model_height,
     );
-    let pending_height = dock.height.saturating_sub(model_height);
+    let pending_height = dock.height.saturating_sub(model_height + agents_height);
     frame.render_widget(
         Paragraph::new(pending_lines.join("\n")).style(Style::default().fg(theme::WARNING)),
         Rect::new(dock.x + 4, dock.y, pending_width, pending_height),
     );
     if model_height > 0 {
         draw_model_summary(frame, model_area, state);
+    }
+    if agents_height > 0 {
+        state.collaboration.draw_summary(
+            frame,
+            Rect::new(dock.x, model_area.y.saturating_sub(1), dock.width, 1),
+            &state.locale,
+        );
     }
     state.input_region = sections.input;
     draw_input(frame, sections.input, state, input);
@@ -249,6 +262,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         settings_panel::draw(frame, state);
     }
     state.paint_readonly_selection(frame);
+    if state.collaboration.is_open() {
+        state.draw_collaboration(frame);
+    }
 }
 
 fn draw_skill_management(frame: &mut ratatui::Frame<'_>, state: &TuiState) {
@@ -1154,18 +1170,21 @@ pub(super) fn update_conversation_viewport(state: &mut TuiState) {
         if viewport.offset != cache.projected_offset || cache.anchor.is_none() {
             cache.anchor = cache.lines.get(viewport.offset).map(|line| line.position);
         }
-        state.conversation_unread = state.conversation_unread.saturating_add(
-            conversation
-                .messages
-                .iter()
-                .enumerate()
-                .filter(|(index, message)| {
-                    cache.messages.get(*index).is_none_or(|cached| {
-                        cached.id != message.id || cached.revision != message.revision
+        // Child snapshots count durable records at admission, independently of display-only reflow.
+        if !state.collaboration_readonly {
+            state.conversation_unread = state.conversation_unread.saturating_add(
+                conversation
+                    .messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, message)| {
+                        cache.messages.get(*index).is_none_or(|cached| {
+                            cached.id != message.id || cached.revision != message.revision
+                        })
                     })
-                })
-                .count(),
-        );
+                    .count(),
+            );
+        }
     }
     let content_width = content.width;
     let changed = cache.messages.len() != conversation.len()
@@ -1381,7 +1400,11 @@ pub(super) fn draw_body(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut 
             && conversation.width >= 10
             && conversation.height > 2
         {
-            let label = if state.conversation_unread > 0 {
+            let label = if state.conversation_unread > 0 && state.collaboration_readonly {
+                state.locale.format(&messages::agents_unread_records(
+                    state.conversation_unread as u64,
+                ))
+            } else if state.conversation_unread > 0 {
                 state.locale.format(&messages::render_conversation_unread(
                     state.conversation_unread as u64,
                 ))

@@ -90,14 +90,35 @@ impl SubagentCatalog {
         {
             return Err("child identity, parent or repository mismatch".into());
         }
+        Ok(self.entry(parent, id, origin.name(), path))
+    }
+    /// Identity-only discovery for display. The selected conversation's complete
+    /// committed prefix is validated by the display reader, never by this scan.
+    pub fn lookup_for_view(&self, parent: &str, id: &str) -> Result<SubagentCatalogEntry, String> {
+        let path = self.path(id)?;
+        let header = JsonlThreadStore::inspect_header(&path)
+            .map_err(|error| format!("child header inspection failed: {error:?}"))?;
+        let origin = header
+            .subagent_origin
+            .as_ref()
+            .ok_or("not a child thread")?;
+        if header.thread_id != id
+            || origin.parent_thread_id() != parent
+            || &header.repository != self.catalog.repository()
+        {
+            return Err("child identity, parent or repository mismatch".into());
+        }
+        Ok(self.entry(parent, id, origin.name(), path))
+    }
+    fn entry(&self, parent: &str, id: &str, name: &str, path: PathBuf) -> SubagentCatalogEntry {
         let mut entry = SubagentCatalogEntry {
             thread_id: id.into(),
-            name: origin.name().into(),
+            name: name.into(),
             state: SubagentRecordState::Legacy,
             model: None,
             path: path.clone(),
         };
-        match self.metadata(&path, parent, id, origin.name()) {
+        match self.metadata(&path, parent, id, name) {
             Ok(Some(metadata)) => {
                 entry.state = if metadata.closed {
                     SubagentRecordState::Closed
@@ -109,9 +130,20 @@ impl SubagentCatalog {
             Ok(None) => {}
             Err(error) => entry.state = SubagentRecordState::Unavailable(error),
         }
-        Ok(entry)
+        entry
     }
     pub fn list(&self, parent: &str) -> Result<Vec<SubagentCatalogEntry>, String> {
+        self.list_inner(parent, false)
+    }
+    /// Reads directory membership, immutable headers and lifecycle metadata only.
+    pub fn list_for_view(&self, parent: &str) -> Result<Vec<SubagentCatalogEntry>, String> {
+        self.list_inner(parent, true)
+    }
+    fn list_inner(
+        &self,
+        parent: &str,
+        for_view: bool,
+    ) -> Result<Vec<SubagentCatalogEntry>, String> {
         if !self.catalog.workspace_dir().join("subagents").exists() {
             return Ok(Vec::new());
         }
@@ -155,7 +187,12 @@ impl SubagentCatalog {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            match self.lookup(parent, id) {
+            let lookup = if for_view {
+                self.lookup_for_view(parent, id)
+            } else {
+                self.lookup(parent, id)
+            };
+            match lookup {
                 Ok(entry) => result.push(entry),
                 Err(error) => {
                     // Only an independently validated lifecycle record may attribute
