@@ -159,7 +159,7 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
     let pending_width = dock_width.saturating_sub(6);
     let pending_lines = state.pending_lines(pending_width);
     let model_height = 1 + u16::from(state.model_access_notice.is_some());
-    let agents_height = u16::from(state.collaboration.available());
+    let agents_height = u16::from(state.collaboration.child_count() > 0);
     let dock_height = pending_lines.len() as u16 + model_height + agents_height;
     let layout = |help_lines| MainLayout::new(frame.area(), dock_height, input_height, help_lines);
     let mut sections = layout(help_lines);

@@ -7,6 +7,44 @@ use ratatui::backend::TestBackend;
 fn state() -> TuiState {
     TuiState::new(super::super::tests::metadata())
 }
+
+#[test]
+fn collaboration_summary_reclaims_space_only_when_no_listed_children_remain() {
+    let mut state = state();
+    render(&mut state, 80, 24);
+    let empty_height = state.body_area.height;
+    assert_eq!(state.collaboration.summary_area, Rect::default());
+    for status in [
+        ChildViewState::Running,
+        ChildViewState::Idle,
+        ChildViewState::Unloaded,
+    ] {
+        state.collaboration.entries = vec![entry("a", status)];
+        render(&mut state, 80, 24);
+        assert_eq!(state.collaboration.summary_area.height, 1);
+        assert_eq!(state.body_area.height, empty_height - 1);
+    }
+    state.collaboration.entries = vec![entry("a", ChildViewState::Closed)];
+    render(&mut state, 80, 24);
+    assert_eq!(state.collaboration.summary_area, Rect::default());
+    assert_eq!(state.body_area.height, empty_height);
+}
+
+#[test]
+fn collaboration_command_opens_empty_list_locally_during_a_running_turn() {
+    let mut state = state();
+    state.running = true;
+    state.delivery.steering_enabled = true;
+    state.input = "/agents".to_owned().into();
+    assert!(matches!(
+        key(&mut state, KeyCode::Enter, KeyModifiers::NONE),
+        UiAction::Continue
+    ));
+    assert!(state.collaboration.route == Route::List);
+    assert!(state.input.text.is_empty());
+    assert_eq!(state.collaboration.child_count(), 0);
+}
+
 fn entry(id: &str, state: ChildViewState) -> ChildViewEntry {
     ChildViewEntry {
         id: id.into(),

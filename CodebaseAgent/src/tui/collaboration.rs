@@ -95,8 +95,11 @@ impl CollaborationUi {
         matches!(self.route, Route::Child(_))
     }
 
-    pub fn available(&self) -> bool {
-        self.source.is_some()
+    pub fn child_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state != ChildViewState::Closed)
+            .count()
     }
 
     pub fn has_copy_selection(&self) -> bool {
@@ -591,11 +594,7 @@ impl CollaborationUi {
         locale: &LocaleSnapshot,
     ) {
         self.summary_area = area;
-        let count = self
-            .entries
-            .iter()
-            .filter(|entry| entry.state != ChildViewState::Closed)
-            .count();
+        let count = self.child_count();
         let running = self
             .entries
             .iter()
