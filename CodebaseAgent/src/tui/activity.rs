@@ -995,16 +995,10 @@ pub(super) struct RunActivity {
 }
 
 impl RunActivity {
-    pub(super) fn thinking(&self) -> bool {
+    fn request_active(&self) -> bool {
         !self.cancellation_requested
             && self.executing.is_empty()
-            && matches!(
-                self.phase,
-                RunPhase::Request {
-                    compaction: false,
-                    ..
-                }
-            )
+            && matches!(self.phase, RunPhase::Request { .. })
     }
     /// Adapt Agent facts to the common withdrawable status slot; no parallel lifecycle cache.
     pub(super) fn transient_status(
@@ -1019,7 +1013,7 @@ impl RunActivity {
             status.withdraw();
             return status;
         }
-        status.replace(self.status_text(), self.thinking());
+        status.replace(self.status_text(), self.request_active());
         status
     }
     pub(super) fn summary(&self, locale: &LocaleSnapshot) -> String {

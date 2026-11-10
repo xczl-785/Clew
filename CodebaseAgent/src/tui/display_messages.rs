@@ -395,6 +395,24 @@ mod tests {
         activity.observe(&TraceEvent::ModelRequested { history_len: 1 });
         assert!(activity.transient_status(false).animated());
         assert!(activity.transient_status(true).text(&locale).is_none());
+        for event in [
+            TraceEvent::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Compact,
+            },
+            TraceEvent::CompactionStarted {
+                history_entries: 2,
+                before_tokens: None,
+                before_bytes: 100,
+            },
+        ] {
+            activity.observe(&event);
+            let status = activity.transient_status(false);
+            assert!(status.animated());
+            assert_eq!(
+                status.text(&locale).unwrap(),
+                locale.format(&messages::activity_compacting())
+            );
+        }
         activity.finish(RunPhase::Completed);
         assert!(activity.transient_status(false).text(&locale).is_none());
     }
