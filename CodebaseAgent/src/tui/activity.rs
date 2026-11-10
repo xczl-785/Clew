@@ -1069,8 +1069,12 @@ impl RunActivity {
             return;
         }
         match event {
-            TraceEvent::TurnStarted => {
-                self.phase = RunPhase::Processing(messages::activity_running())
+            TraceEvent::TurnStarted { task_kind } => {
+                self.phase = if *task_kind == codebase_agent::TaskKind::Compact {
+                    RunPhase::Request { compaction: true }
+                } else {
+                    RunPhase::Processing(messages::activity_running())
+                }
             }
             TraceEvent::ModelRequested { .. } => {
                 self.phase = RunPhase::Request { compaction: false }

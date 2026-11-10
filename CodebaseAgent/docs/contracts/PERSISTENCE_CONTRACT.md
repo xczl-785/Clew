@@ -4,6 +4,12 @@
 
 ## Persistence and recovery
 
+### 任务类型
+
+`turn_started`携带任务分类；缺失`task_kind`的旧记录解释为Regular，Regular可省略字段，Compact显式保存为`compact`，未知或无效类型拒绝解析。实时观察与恢复展示保留同一分类，不能根据checkpoint推断任务类型，因为普通Turn中的自动压缩也产生checkpoint。本兼容承诺是新版本读取旧记录，不保证旧二进制理解新任务日志。
+
+Compact沿用Turn成功、失败、取消及中断恢复事实，不另建可恢复执行对象。checkpoint仍是独立持久事实：未提交候选不进入恢复上下文，已提交checkpoint不因随后取消或终态缺失回滚。恢复保留摘要并按既有规则标记未完成任务中断，不重发旧压缩请求或工具操作。完成压缩不产生普通助手回答，也不占用首次普通对话的自动标题资格。
+
 ### Thread权限模式
 
 权限模式由独立`ThreadPermissionStore`保存在按Thread身份关联的`.permissions.json`旁路元数据中，与普通用户消息、模型History及具体动作审批记录分开，不新增JSONL事件或并发写Agent日志。新建根Thread时保存宿主选定的初始模式；已有根Thread通过`/permissions`修改后保存该Thread的选择。broker在策略锁内先原子保存成功，再更新mode／version、使旧请求和缓存失效并发布成功提示；保存失败拒绝本次切换，保持原mode／version，不伪造已切档或JSONL失败事实。重新打开或重启恢复根Thread时使用自身保存的模式，不读取全局默认覆盖，也不从工具receipt猜测。

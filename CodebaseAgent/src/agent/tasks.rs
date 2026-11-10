@@ -1,9 +1,24 @@
 //! Session workflows share one lifecycle; Agent remains the sole state owner.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TaskKind {
+    #[default]
     Regular,
+    Compact,
+}
+
+impl TaskKind {
+    pub(crate) fn is_regular(&self) -> bool {
+        *self == Self::Regular
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompactionOutcome {
+    Compacted(crate::thread_store::CompactionReceipt),
+    NothingToCompact,
 }
 
 pub(super) struct TaskContext<'a> {
@@ -32,6 +47,7 @@ pub(super) struct PendingAssistant {
 }
 
 pub(super) enum TaskOutput {
+    Compaction(CompactionOutcome),
     Answer {
         answer: FinalAnswer,
         pending: Option<PendingAssistant>,
@@ -42,6 +58,7 @@ impl TaskOutput {
     fn set_elapsed(&mut self, elapsed: u64) {
         match self {
             Self::Answer { answer, .. } => answer.elapsed_ms = elapsed,
+            Self::Compaction(_) => {}
         }
     }
 
@@ -51,6 +68,7 @@ impl TaskOutput {
         turn_id: TurnId,
     ) -> Self {
         match self {
+            Self::Compaction(outcome) => Self::Compaction(outcome),
             Self::Answer { answer, pending } => {
                 if let Some(pending) = pending {
                     agent.observe_process_messages(turn_id, pending.step_id, &pending.state, false);
@@ -181,7 +199,70 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for Re
     }
 }
 
+struct CompactTask;
+
+impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for CompactTask {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Compact
+    }
+    fn initial_input_id(&self) -> Option<&str> {
+        None
+    }
+    fn accepts_steering(&self, _has_inbox: bool) -> bool {
+        false
+    }
+    fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
+        if let Some(session) = agent.skills_session() {
+            session.clear_turn_authorization();
+        }
+        Ok(())
+    }
+    async fn run(
+        self,
+        agent: &mut Agent<M, T, C>,
+        context: TaskContext<'_>,
+    ) -> Result<TaskOutput, TurnError> {
+        if context.cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        // Host catalog/state alone is not a conversation to summarize. Do not
+        // consume pending inbox messages just to manufacture compaction input.
+        let has_conversation = agent.history.entries().iter().any(|entry| {
+            !matches!(
+                entry,
+                HistoryEntry::WorldState(_)
+                    | HistoryEntry::SkillContext(_)
+                    | HistoryEntry::SkillUsageManifest(_)
+            )
+        });
+        if !has_conversation {
+            return Ok(TaskOutput::Compaction(CompactionOutcome::NothingToCompact));
+        }
+        let prepared = agent.prepare_model_request(context.turn_id)?;
+        let receipt = agent
+            .compact_context(context.turn_id, &prepared, context.cancellation)
+            .await?;
+        if context.cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        Ok(TaskOutput::Compaction(CompactionOutcome::Compacted(
+            receipt,
+        )))
+    }
+}
+
 impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
+    /// Explicit model-generated compaction, independent of the automatic threshold.
+    pub async fn run_compaction(
+        &mut self,
+        cancellation: &TurnCancellation,
+    ) -> Result<CompactionOutcome, TurnError> {
+        match self.run_task(CompactTask, cancellation).await? {
+            TaskOutput::Compaction(outcome) => Ok(outcome),
+            TaskOutput::Answer { .. } => unreachable!("CompactTask returns a compaction outcome"),
+        }
+    }
+
     pub(super) async fn run_regular_task(
         &mut self,
         task: RegularTask,
@@ -190,6 +271,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         let output = self.run_task(task, cancellation).await?;
         match output {
             TaskOutput::Answer { answer, .. } => Ok(answer),
+            TaskOutput::Compaction(_) => unreachable!("RegularTask returns an answer"),
         }
     }
 
@@ -225,8 +307,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
             self.turn_input
                 .begin(turn_id, task.initial_input_id(), steerable, task.kind());
         tracing::Span::current().record("turn_id", turn_id.value());
-        self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
-        self.record_trace(turn_id, None, TraceEvent::TurnStarted);
+        let task_kind = task.kind();
+        self.persist_event(turn_id, None, ThreadEvent::TurnStarted { task_kind })?;
+        self.record_trace(turn_id, None, TraceEvent::TurnStarted { task_kind });
         let result = task
             .run(
                 self,

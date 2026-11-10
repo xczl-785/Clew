@@ -57,7 +57,9 @@ async fn agent_records_call_before_output_and_samples_again() {
             .map(|record| record.event().clone())
             .collect::<Vec<_>>(),
         [
-            TraceEvent::TurnStarted,
+            TraceEvent::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular
+            },
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelReturnedToolCalls { count: 1 },
             TraceEvent::CallIdAllocated {

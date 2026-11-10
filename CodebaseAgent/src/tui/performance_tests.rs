@@ -43,6 +43,7 @@ fn large_history_tui_benchmark() {
                 ));
             }
             conversation.push(RestoredConversationEntry::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular,
                 session_id: session_id.clone(),
                 turn_id: turn as u64 + 1,
             });

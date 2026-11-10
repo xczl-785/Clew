@@ -36,7 +36,7 @@ pub mod world_state;
 pub use http_client::http_client_builder;
 
 pub use agent::{
-    Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, ContentScope,
+    Agent, AgentLimits, AgentLimitsError, CompactionFailureReason, CompactionOutcome, ContentScope,
     ContextTokenSource, EventSequence, FinalAnswer, HistoryOperation, ModelRequestTiming,
     ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
     PreparedTurn, ProcessContent, RestoredContextState, RestoredConversationEntry,

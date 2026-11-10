@@ -8,7 +8,10 @@ use pending_inputs::{PendingStatus, RetryInput};
 #[derive(Default)]
 pub(super) struct InputDelivery {
     pub(super) steering_enabled: bool,
+    pub(super) compacting: bool,
     pub(super) pending_inputs: pending_inputs::PendingInputs,
+    /// Only the existing cancellation remedy for unrecorded Steer inputs.
+    /// Ordinary closing-window Start retries belong in the shared FIFO instead.
     pub(super) scheduled_starts: std::collections::VecDeque<TurnInput>,
     pub(super) queue_ready: bool,
     pub(super) recorded_inputs: std::collections::HashSet<String>,
@@ -28,18 +31,33 @@ impl InputDelivery {
     }
 
     /// The caller supplies the UI's readiness; only the outer loop starts futures.
-    pub(super) fn next_start(&mut self, ready: bool) -> Option<TurnInput> {
+    pub(super) fn next_request(&mut self, ready: bool) -> Option<pending_inputs::QueuedRequest> {
         if !self.steering_enabled || !self.queue_ready || !ready {
             return None;
         }
         if let Some(input) = self.scheduled_starts.pop_front() {
             self.pending_inputs.mark_start(input.id());
-            return Some(input);
+            return Some(pending_inputs::QueuedRequest::Input(input));
         }
-        if !self.pending_inputs.pending().is_empty() {
+        if self.pending_inputs.has_unqueued_pending() {
             return None;
         }
-        self.pending_inputs.pop_queue()
+        let request = self.pending_inputs.pop_request()?;
+        if let pending_inputs::QueuedRequest::Input(input) = &request {
+            self.pending_inputs.mark_start(input.id());
+        }
+        Some(request)
+    }
+
+    #[cfg(test)]
+    pub(super) fn next_start(&mut self, ready: bool) -> Option<TurnInput> {
+        match self.next_request(ready) {
+            Some(pending_inputs::QueuedRequest::Input(input)) => Some(input),
+            Some(pending_inputs::QueuedRequest::Compact) => {
+                panic!("input-only test helper encountered a local action")
+            }
+            None => None,
+        }
     }
 }
 
@@ -119,7 +137,10 @@ impl TuiState {
 
     fn accepts_receipt(&self, thread: &str, session: &str, turn: TurnId) -> bool {
         self.delivery.accepts_receipt(
-            self.running && thread == self.thread_id && session == self.session_id,
+            self.running
+                && !self.delivery.compacting
+                && thread == self.thread_id
+                && session == self.session_id,
             turn,
         )
     }
@@ -255,10 +276,23 @@ impl TuiState {
         input: &TurnInput,
         error: SteerError,
     ) {
+        if matches!(
+            error,
+            SteerError::ActiveTurnNotSteerable {
+                task_kind: codebase_agent::TaskKind::Compact
+            }
+        ) {
+            // Retire the rejected pending copy before placing the same identity in Queue.
+            if self.delivery.pending_inputs.defer_to_queue(input.id()) {
+                self.delivery.pending_inputs.enqueue_input(input.clone());
+            }
+            return;
+        }
         match self.delivery.pending_inputs.retry(input.id(), &error) {
             Some(RetryInput::Start(input)) => {
                 // The outer loop starts this only after the old future has finished.
-                self.delivery.scheduled_starts.push_back(input);
+                self.delivery.pending_inputs.mark_start(input.id());
+                self.delivery.pending_inputs.enqueue_input(input);
             }
             Some(RetryInput::Steer { target, input }) => {
                 if let Err(error) = handle.steer(target, input.clone()) {
@@ -275,6 +309,18 @@ impl TuiState {
         }
     }
 
+    pub(super) fn next_queued_request(&mut self) -> Option<pending_inputs::QueuedRequest> {
+        self.delivery.next_request(
+            !self.running
+                && !self.skill_initialization_pending()
+                && self.submission_blocked.is_none()
+                && self.management.is_none()
+                && self.models.is_none()
+                && self.sessions.is_none(),
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn next_queued_start(&mut self) -> Option<TurnInput> {
         self.delivery.next_start(
             !self.running
@@ -369,9 +415,13 @@ impl TuiState {
             .pending_inputs
             .queued()
             .iter()
+            .filter_map(pending_inputs::QueuedRequest::input)
             .cloned()
             .collect::<Vec<_>>();
         let draft = self.take_combined_drafts(&inputs);
+        for input in &inputs {
+            self.delivery.pending_inputs.defer_to_queue(input.id());
+        }
         let queued = self.delivery.pending_inputs.drain_queue_to_draft();
         if !queued.is_empty() {
             self.input.prepend_editor(draft);
@@ -448,7 +498,7 @@ fn steer_error_text(error: &SteerError) -> codebase_agent::i18n::Message {
         SteerError::ExpectedTurnMismatch { expected, actual } => {
             messages::pending_turn_mismatch(actual.value(), expected.value())
         }
-        SteerError::ActiveTurnNotSteerable => messages::pending_not_steerable(),
+        SteerError::ActiveTurnNotSteerable { .. } => messages::pending_not_steerable(),
         SteerError::DuplicateInput => messages::pending_duplicate(),
     }
 }

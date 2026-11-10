@@ -213,7 +213,9 @@ async fn dropping_the_running_future_closes_admission_and_legacy_turns_reject_st
     assert_eq!(handle.active_task_kind(), Some(TaskKind::Regular));
     assert_eq!(
         handle.steer(turn, input("s", "supplement")),
-        Err(SteerError::ActiveTurnNotSteerable)
+        Err(SteerError::ActiveTurnNotSteerable {
+            task_kind: TaskKind::Regular
+        })
     );
     worker.abort();
     assert!(worker.await.unwrap_err().is_cancelled());

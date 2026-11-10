@@ -42,7 +42,14 @@ fn sample(cached: Option<u64>, write: Option<u64>) -> UsageSample {
 
 fn record_turn(store: &mut JsonlThreadStore, session: &str, sample: UsageSample) {
     store
-        .append(session, 1, None, ThreadEvent::TurnStarted)
+        .append(
+            session,
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(
@@ -119,7 +126,14 @@ fn duplicate_usage_and_missing_scope_are_rejected_without_increasing_totals() {
     let (dir, binding, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
     store
-        .append("session", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     for step in [None, Some(0)] {
         assert_eq!(
@@ -231,7 +245,14 @@ fn failed_sync_does_not_publish_usage_but_recovery_reads_the_actual_record() {
     let (dir, binding, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "usage", &binding).unwrap();
     store
-        .append("session", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store.io_failure_after_appends = Some((0, fault_injection::IoFault::Sync));
     assert!(matches!(

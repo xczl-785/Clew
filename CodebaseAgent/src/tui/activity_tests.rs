@@ -363,6 +363,7 @@ fn restored_process_replies_keep_turn_order_and_survive_cancel_failure_and_inter
             context: None,
             conversation: vec![
                 RestoredConversationEntry::TurnStarted {
+                    task_kind: codebase_agent::TaskKind::Regular,
                     session_id: "old".into(),
                     turn_id: 1,
                 },
@@ -667,6 +668,7 @@ fn restored_turn_scope_keeps_duplicate_call_ids_and_checkpoint_without_running_s
         entries.extend([
             RestoredConversationEntry::SessionBoundary(session.into()),
             RestoredConversationEntry::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular,
                 session_id: session.into(),
                 turn_id: 1,
             },

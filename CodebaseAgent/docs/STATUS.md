@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Session task restructuring S1-S3 technically delivered; CompactTask not started` |
-| Active | S1–S3结构段已完成：统一任务生命周期、现有入口迁移及共享压缩阶段；482项库、83项针对性集成、734项应用测试通过（20项既有忽略），标准构建安装和实际产物指纹一致，轻量复核无实质问题。[交付证据](archive/2026-11-10-session-task-structure-delivery.md)。尚未新增CompactTask或/compact，用户体验及理解复核独立 |
-| Recommended action | 按[渐进计划](practice/session-task-compaction-plan.md)接续S4–S5独立压缩与TUI闭环，复用已交付结构，不另起执行路径。后续再讨论Subagent协作界面与MCP，Skills延期项不处理，百炼继续暂停 |
+| State | `Session tasks and manual compaction S1-S5 technically delivered; user validation pending` |
+| Active | S1–S3结构段已以87f86ff推送，[结构证据](archive/2026-11-10-session-task-structure-delivery.md)。S4–S5独立CompactTask、持久分类及恢复、/compact与类型化队列已完成；库486串行、应用743及集成94通过（20项既有忽略），标准安装指纹一致，轻量复核发现的FIFO反例已修复关闭。[功能交付及默认并行时序波动边界](archive/2026-11-10-manual-compaction-delivery.md)。真实模型效果、用户体验及理解复核待确认 |
+| Recommended action | 在已有会话体验/compact，核对完成、期间输入、排队和取消；用户确认后收口[渐进计划](practice/session-task-compaction-plan.md)。随后讨论Subagent协作界面，再进入MCP；不自动实施后两项。Skills延期项不处理，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,10 +16,10 @@
 
 ### MCP前延期项选择（2026-11-10）
 
-用户接受以下三项并要求一个个处理；第1项已验收收口，第2项已按渐进计划启动结构段，第3项尚未启动代码实施：
+用户接受以下三项并要求一个个处理；第1项已验收收口，第2项已完成技术交付待体验，第3项尚未启动代码实施：
 
 1. `--resume`整理与会话装配收敛：用户使用提供的已有对话ID后确认验证通过，已收口；两种写法统一完整ID，现行入口见[CLI能力](capabilities/cli-views.md)，证据见[验收记录](archive/2026-11-10-resume-id-delivery.md#用户验收与收口)。[原计划](archive/resume-startup-plan.md)已归档，不作为新开工入口。
-2. 会话任务结构与主动提前压缩：先完成普通任务生命周期、调用方与共享压缩阶段调整，再添加CompactTask、持久任务类型和TUI输入接续；范围与验收见[渐进计划](practice/session-task-compaction-plan.md)。远端原生压缩等保留差异见计划末节，当前能力尚未增加。
+2. 会话任务结构与主动提前压缩：已按[渐进计划](practice/session-task-compaction-plan.md)先调整普通任务结构，再完成CompactTask、持久任务类型和TUI输入接续；已安装待体验，见[交付证据](archive/2026-11-10-manual-compaction-delivery.md)。远端原生压缩等保留差异见计划末节。
 3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：讨论子方列表、状态与只读查看对话，保持协作派工边界；多窗口生命周期和后台持续执行不自动纳入。
 
 下一功能阶段为MCP。动态工具声明、审批/活动展示、连接生命周期及条件性Skills工具依赖统一按[联动评估入口](DEFERRED.md#mcp阶段联动评估)设计，具体优化仍按证据选取，不将全部延期项变成MCP前置。

@@ -35,3 +35,7 @@ ui-session-boundary = ── 会话 { $session } ──
 ui-usage-history-incomplete = 历史统计不完整；仅累计已记录的请求
 
 ui-usage-no-recorded-sample = 尚无已记录的模型用量
+ui-command-compact = 压缩当前对话上下文
+ui-compact-completed = 上下文已压缩。
+ui-compact-empty = 当前没有可压缩的对话内容。
+ui-compact-queue-paused = 已保留待发请求并暂停自动派发；提交新请求后继续。

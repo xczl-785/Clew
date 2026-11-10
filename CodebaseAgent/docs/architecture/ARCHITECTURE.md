@@ -93,7 +93,9 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 
 `agent/turn_context.rs` 只负责自动压缩阈值判断与请求容量门禁；`agent/context_compaction.rs` 的 `compact_context` 是共享的压缩机制，负责候选生成、Skills 与 World State 上下文、有效缩减及容量校验、取消边界、checkpoint 提交和 History 替换，成功返回已持久化的 `CompactionReceipt`。它发布压缩 Trace，但不提交 Turn 终态。`agent/model_sampling.rs` 处理单 Step 采样、尝试观察及响应归一。这些均为同一 Agent 的私有阶段，不新增状态所有者。Call batch 和工具 Output 提交同样保留为私有阶段；提交保持“候选 History 校验、持久化、运行态应用”的顺序。
 
-`agent/turn_input.rs` 提供绑定单个 Agent 实例的 `TurnInputHandle`，短时互斥只保护活动 Turn 的输入准入、提交身份集合与待消费顺序，不跨模型/工具等待持锁。`ActiveTurnInput` 随执行作用域退出清理登记，句柄不能写 History 或自行启动执行。任务分类 `TaskKind` 与输入策略独立登记：当前分类为 `Regular`，是否接受 Steer 由任务入口及协作 inbox 决定，不能从分类推导。显式 `run_turn_with_steering` 接受运行中输入；原 `run_turn`/`run_turn_with_cancellation` 在未配置协作 inbox 时保持单问题兼容行为。
+`agent/turn_input.rs` 提供绑定单个 Agent 实例的 `TurnInputHandle`，短时互斥只保护活动 Turn 的输入准入、提交身份集合与待消费顺序，不跨模型/工具等待持锁。`ActiveTurnInput` 随执行作用域退出清理登记，句柄不能写 History 或自行启动执行。任务分类 `TaskKind` 与输入策略独立登记：Regular是否接受Steer由入口及协作inbox决定，Compact始终不可Steer，拒绝携带类型但不越过目标身份校验。显式 `run_turn_with_steering` 接受运行中输入；原 `run_turn`/`run_turn_with_cancellation` 在未配置协作 inbox 时保持单问题兼容行为。
+
+`CompactTask`与`RegularTask`实现同一任务契约；公开`run_compaction`返回`CompactionOutcome`，复用共享压缩阶段并在checkpoint后结束，不进入普通Step循环。`TaskOutput`区分普通回答与压缩结果，单问题回答保留终态持久后安装的延迟投影。Thread起始事实、Trace和恢复视图透传TaskKind；旧缺省分类及未知类型的处理归持久契约。手动压缩不消费未记录邮箱输入，自动压缩继续是Regular内部阶段。TUI的本地动作及普通输入使用类型化有序队列，不新增执行或History所有者。
 
 可 Steer 路径按消息提交完整助手回复，随后决定是否继续同一 Turn；消息持久化成功后发布 `UserMessageRecorded` / `AssistantMessageCommitted` 观察事件。`TurnFinishing` 表达采样结束进入收尾，不是关闭准入或模型已读证明；终态提交前关闭准入并处理剩余输入。观察投递仍不决定持久成功，回执事件含正文，不进入低敏感 Trace/日志。客户端待发队列与这些运行时输入是不同责任，已接入的 TUI 协调见[交互展示架构](interaction.md)。
 

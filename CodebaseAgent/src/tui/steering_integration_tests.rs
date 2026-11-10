@@ -263,7 +263,14 @@ async fn closed_turn_steer_schedules_same_input_only_after_old_future_is_finishe
     assert!(handle.active_turn_id().is_none());
     ui.submit_steer(&handle, "arrived during closing".into());
     let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
-    assert_eq!(ui.delivery.scheduled_starts.front(), Some(&pending));
+    assert_eq!(
+        ui.delivery
+            .pending_inputs
+            .queued()
+            .front()
+            .and_then(pending_inputs::QueuedRequest::input),
+        Some(&pending)
+    );
     assert!(ui.next_queued_start().is_none());
     ui.finish_turn(result);
     assert_eq!(ui.next_queued_start(), Some(pending));

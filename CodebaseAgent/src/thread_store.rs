@@ -109,6 +109,7 @@ pub enum ThreadDisplayEntry {
     TurnStarted {
         session_id: String,
         turn_id: u64,
+        task_kind: crate::TaskKind,
     },
     TurnCompleted {
         elapsed_ms: Option<u64>,
@@ -298,7 +299,10 @@ pub(crate) enum ThreadEvent {
         pending_collaboration: Vec<crate::collaboration_input::CollaborationMessage>,
         skill_usage: crate::skills::SkillUsageManifest,
     },
-    TurnStarted,
+    TurnStarted {
+        #[serde(default, skip_serializing_if = "crate::TaskKind::is_regular")]
+        task_kind: crate::TaskKind,
+    },
     ModelUsageRecorded {
         sample: UsageSample,
     },
@@ -985,7 +989,7 @@ impl JsonlThreadStore {
             ThreadEvent::SkillUserMessageSubmitted { .. } => "skill_user_message_submitted",
             ThreadEvent::SkillFunctionCallOutput { .. } => "skill_tool_output",
             ThreadEvent::SkillsCompactionCheckpoint { .. } => "skills_compaction_checkpoint",
-            ThreadEvent::TurnStarted => "turn_started",
+            ThreadEvent::TurnStarted { .. } => "turn_started",
             ThreadEvent::ModelUsageRecorded { .. } => "model_usage_recorded",
             ThreadEvent::UserMessage { .. } => "user_message",
             ThreadEvent::UserMessageSubmitted { .. } => "user_message_submitted",
@@ -1183,7 +1187,7 @@ impl JsonlThreadStore {
         self.writer = Some(writer);
         self.next_sequence += 1;
         match &record.event {
-            ThreadEvent::TurnStarted => {
+            ThreadEvent::TurnStarted { .. } => {
                 self.active_turn = record.session_id.clone().zip(record.turn_id);
             }
             ThreadEvent::TurnCompleted { .. }
@@ -1430,7 +1434,7 @@ fn find_incomplete_turn(
 
     for record in records {
         match &record.event {
-            ThreadEvent::TurnStarted => {
+            ThreadEvent::TurnStarted { .. } => {
                 if active_turn.is_some() {
                     return Err(ThreadStoreError::IncompleteTurn);
                 }
@@ -1584,7 +1588,7 @@ fn unresolved_call_ids(
             | ThreadEvent::CollaborationMessage { .. }
             | ThreadEvent::AssistantMessage { .. }
             | ThreadEvent::AssistantMessageCommitted { .. } => {}
-            ThreadEvent::TurnStarted
+            ThreadEvent::TurnStarted { .. }
             | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled
@@ -1683,4 +1687,162 @@ fn ensure_world_state_update(
         return Err(ThreadStoreError::InvalidRecord);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod task_kind_tests {
+    use super::*;
+
+    fn record(event: serde_json::Value, sequence: u64) -> ThreadRecord {
+        let mut value = serde_json::json!({
+            "schema_version": THREAD_SCHEMA_VERSION,
+            "sequence": sequence,
+            "thread_id": "thread",
+            "session_id": "session",
+            "turn_id": 1,
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(event.as_object().unwrap().clone());
+        let mut record: ThreadRecord = serde_json::from_value(value).unwrap();
+        // Recovery events are outside a live session scope; their target is in
+        // the interrupted_* fields, exactly as append_recovery writes them.
+        if matches!(record.event, ThreadEvent::Interrupted { .. }) {
+            record.session_id = None;
+            record.turn_id = None;
+        }
+        record
+    }
+
+    #[test]
+    fn legacy_regular_turn_wire_stays_unchanged_and_compact_is_explicit() {
+        for kind in [None, Some("regular"), Some("compact")] {
+            let mut event = serde_json::json!({"event": "turn_started"});
+            if let Some(kind) = kind {
+                event["task_kind"] = kind.into();
+            }
+            let start = record(event, 1);
+            let expected = if kind == Some("compact") {
+                crate::TaskKind::Compact
+            } else {
+                crate::TaskKind::Regular
+            };
+            assert!(
+                matches!(start.event, ThreadEvent::TurnStarted { task_kind } if task_kind == expected)
+            );
+            let wire = serde_json::to_value(&start).unwrap();
+            if expected == crate::TaskKind::Regular {
+                assert!(wire.get("task_kind").is_none());
+            } else {
+                assert_eq!(wire["task_kind"], "compact");
+            }
+            let (parsed, _) = parse_records(format!("{}\n", wire).as_bytes()).unwrap();
+            assert!(
+                matches!(parsed[0].event, ThreadEvent::TurnStarted { task_kind } if task_kind == expected)
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_or_malformed_task_kind_is_rejected_by_log_parser() {
+        for kind in [
+            serde_json::json!("future"),
+            serde_json::json!(null),
+            serde_json::json!(7),
+        ] {
+            let value = serde_json::json!({"schema_version": THREAD_SCHEMA_VERSION, "sequence": 1, "thread_id": "thread", "event": "turn_started", "task_kind": kind});
+            assert!(matches!(
+                parse_records(format!("{}\n", value).as_bytes()),
+                Err(ThreadStoreError::InvalidRecord)
+            ));
+        }
+    }
+
+    #[test]
+    fn compact_classification_survives_terminal_and_interruption_projection() {
+        for terminal in [
+            serde_json::json!({"event": "turn_completed"}),
+            serde_json::json!({"event": "turn_failed", "kind": "model"}),
+            serde_json::json!({"event": "turn_cancelled"}),
+            serde_json::json!({"event": "interrupted", "interrupted_session_id": "session", "interrupted_turn_id": 1}),
+        ] {
+            let records = vec![
+                record(
+                    serde_json::json!({"event": "turn_started", "task_kind": "compact"}),
+                    1,
+                ),
+                record(terminal, 2),
+            ];
+            assert!(find_incomplete_turn(&records).unwrap().is_none());
+            let (history, _) = projection::restore_history(&records, None).unwrap();
+            assert!(history.entries().is_empty());
+            assert!(
+                project_display_history(&records)
+                    .iter()
+                    .any(|entry| matches!(
+                        entry,
+                        ThreadDisplayEntry::TurnStarted {
+                            task_kind: crate::TaskKind::Compact,
+                            ..
+                        }
+                    ))
+            );
+        }
+        let records = vec![record(
+            serde_json::json!({"event": "turn_started", "task_kind": "compact"}),
+            1,
+        )];
+        let repair = find_incomplete_turn(&records).unwrap().unwrap();
+        assert_eq!((repair.session_id.as_str(), repair.turn_id), ("session", 1));
+        assert!(matches!(
+            projection::restore_history(&records, None),
+            Err(ThreadStoreError::IncompleteTurn)
+        ));
+    }
+
+    #[test]
+    fn checkpoint_recovery_preserves_summary_without_reclassifying_regular_tasks() {
+        for task_kind in [crate::TaskKind::Regular, crate::TaskKind::Compact] {
+            let start = record(
+                serde_json::json!({"event": "turn_started", "task_kind": task_kind}),
+                1,
+            );
+            let mut checkpoint = record(
+                serde_json::json!({"event": "compaction_checkpoint", "compacted_through_sequence": 1, "summary": "saved summary"}),
+                2,
+            );
+            checkpoint.session_id = None;
+            checkpoint.turn_id = None;
+            let records = vec![
+                start,
+                checkpoint,
+                record(
+                    serde_json::json!({"event": "interrupted", "interrupted_session_id": "session", "interrupted_turn_id": 1}),
+                    3,
+                ),
+            ];
+            assert!(find_incomplete_turn(&records).unwrap().is_none());
+            let (history, _) = projection::restore_history(&records, None).unwrap();
+            assert!(
+                matches!(history.entries(), [crate::history::HistoryEntry::CompactionSummary(summary)] if summary == "saved summary")
+            );
+            let display = project_display_history(&records);
+            assert!(display.iter().any(|entry| matches!(entry, ThreadDisplayEntry::TurnStarted { task_kind: kind, .. } if *kind == task_kind)));
+            assert!(display.iter().any(|entry| matches!(
+                entry,
+                ThreadDisplayEntry::CompactionCheckpoint { sequence: 2 }
+            )));
+            assert!(
+                display
+                    .iter()
+                    .any(|entry| matches!(entry, ThreadDisplayEntry::Interrupted))
+            );
+            assert!(
+                !display
+                    .iter()
+                    .any(|entry| matches!(entry, ThreadDisplayEntry::AssistantMessage { .. }))
+            );
+        }
+    }
 }

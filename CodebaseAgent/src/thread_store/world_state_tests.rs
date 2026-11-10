@@ -51,7 +51,14 @@ fn accepted_world_state_survives_success_failure_cancellation_and_interruption_w
         let (_case, repository, path) = fixture();
         let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
         store
-            .append("s", 1, None, ThreadEvent::TurnStarted)
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: crate::TaskKind::Regular,
+                },
+            )
             .unwrap();
         store
             .append(
@@ -87,7 +94,14 @@ fn administrative_compaction_and_repeated_checkpoints_preserve_full_world_state(
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(
@@ -110,7 +124,14 @@ fn administrative_compaction_and_repeated_checkpoints_preserve_full_world_state(
     store.compact("summary one").unwrap();
     assert_eq!(latest(store.restored_history()), Some(&snapshot("first")));
     store
-        .append("s", 2, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            2,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(
@@ -216,7 +237,14 @@ fn partial_checkpoint_write_keeps_old_state_and_requires_reopen() {
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(
@@ -251,7 +279,14 @@ fn partial_checkpoint_write_keeps_old_state_and_requires_reopen() {
     );
     assert_eq!(store.restored_history().entries(), before);
     assert!(matches!(
-        store.append("s", 2, None, ThreadEvent::TurnStarted),
+        store.append(
+            "s",
+            2,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular
+            }
+        ),
         Err(ThreadStoreError::Io(ErrorKind::BrokenPipe))
     ));
     drop(store);
@@ -271,7 +306,14 @@ fn live_world_state_requires_the_current_active_turn() {
         Err(ThreadStoreError::InvalidRecord)
     );
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     assert_eq!(
         store.append("other", 1, None, event.clone()),
@@ -288,7 +330,14 @@ fn partial_world_state_write_does_not_advance_the_store_snapshot() {
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(
@@ -325,7 +374,14 @@ fn malformed_world_state_is_rejected_during_write_and_recovery() {
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     let mut invalid = snapshot("host").full_update();
     invalid.changed.push(WorldStateSectionId::Permissions);
@@ -365,7 +421,14 @@ fn world_state_recovery_rejects_missing_and_mismatched_turn_scope() {
         let (_case, repository, path) = fixture();
         let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
         store
-            .append("s", 1, None, ThreadEvent::TurnStarted)
+            .append(
+                "s",
+                1,
+                None,
+                ThreadEvent::TurnStarted {
+                    task_kind: crate::TaskKind::Regular,
+                },
+            )
             .unwrap();
         drop(store);
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
@@ -384,7 +447,14 @@ fn world_state_cannot_advance_an_unannounced_section_in_memory_or_recovery() {
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     let old = WorldStateSnapshot {
         sections: [
@@ -451,7 +521,14 @@ fn declared_removal_and_checkpoint_reset_restore_consistently() {
     let (_case, repository, path) = fixture();
     let mut store = JsonlThreadStore::create(&path, "world", &repository).unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     let old = snapshot("allow");
     store

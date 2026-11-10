@@ -19,7 +19,14 @@ fn fixture() -> (PathBuf, RepositoryBinding, PathBuf) {
 
 fn begin(store: &mut JsonlThreadStore) {
     store
-        .append("session", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(

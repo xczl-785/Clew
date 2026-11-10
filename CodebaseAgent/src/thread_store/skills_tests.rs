@@ -34,7 +34,14 @@ fn explicit_context_and_tool_receipt_survive_recovery_and_checkpoint() {
         .ensure_skills_discovery_directory(binding.root())
         .unwrap();
     store
-        .append("s", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "s",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(

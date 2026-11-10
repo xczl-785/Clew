@@ -10,7 +10,7 @@
 - **name**: TUI 对话、输入交付与会话管理
 - **summary**: 展示实时及恢复对话、工作过程与工具详情，提供文件／目录路径补全，协调 Queue/Steer 和 workspace 会话切换。
 - **scope**: 对话投影、输入状态和本地管理外壳；模型接入弹窗与选择能力归 [model-services](model-services.md)。不生成运行时或持久化事实。
-- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令及`/permissions`
+- **entry_points**: 无参数启动、`codebase-agent tui`、`cargo cba <repository-path>`、Enter/Tab/Esc、会话命令、`/permissions`及`/compact`
 - **shared_with**: `agent-runtime`、`durable-thread-recovery`、`cli-views`、`model-services`
 - **check_on_change**: 会话/渲染 CV-009；托管生命周期 CV-010；Queue/Steer CV-011；反馈归属见 Scoped UI feedback；权限弹层/工具审查状态见[权限选择与审批呈现](#权限选择与审批呈现)。
 - **evidence**: [实现与具名回归](evidence/tui-conversation.md)；执行和体验记录见文末历史入口。
@@ -21,6 +21,7 @@ CV 编号沿用原 cli-views 的稳定引用，不重新编号。
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
+| `/compact` | 在已有会话主动请求模型压缩；运行中Tab显式排队 | `src/tui.rs` — `UiAction::Compact`、`begin_compaction`、`finish_compaction`；`src/tui/steering_tests.rs` — `closed_turn_retry_cannot_overtake_an_earlier_queued_compact` | 本地动作，不发送命令文本或伪造回答；队列、失败、取消与恢复归[交付契约](../contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery) |
 | `tui` | 用户需要在同一 Session 连续提问并实时观察运行 | `src/main.rs` — `CliArguments::parse`、`run_managed_tui`；`src/tui.rs` — `TerminalHost` | 主对话、工作过程和本地按需工具详情展示 |
 | `tui` 运行中 `Esc` | 用户请求取消当前 Turn | `src/tui.rs` — `EventReader`, `run_loop` | 输入读取独立于工具调用；Agent 决定停止点与终态 |
 | `tui` 中 `Ctrl+C` | 有选区复制，无选区退出 TUI | `src/tui/selection.rs` — `selection_copy_key`；`src/tui.rs` — `TuiState::handle_key`, `run_loop` | 复制不提交输入；退出不伪造取消终态，持久 Thread 下次按中断恢复 |

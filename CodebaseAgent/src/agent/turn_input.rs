@@ -52,7 +52,7 @@ impl TurnInput {
 pub enum SteerError {
     NoActiveTurn,
     ExpectedTurnMismatch { expected: TurnId, actual: TurnId },
-    ActiveTurnNotSteerable,
+    ActiveTurnNotSteerable { task_kind: super::TaskKind },
     DuplicateInput,
 }
 
@@ -138,7 +138,9 @@ impl TurnInputHandle {
             });
         }
         if !active.steerable {
-            return Err(SteerError::ActiveTurnNotSteerable);
+            return Err(SteerError::ActiveTurnNotSteerable {
+                task_kind: active.kind,
+            });
         }
         if !active.ids.insert(input.id.clone()) {
             return Err(SteerError::DuplicateInput);

@@ -24,7 +24,7 @@ mod skills;
 mod tasks;
 mod tool_batch;
 mod turn_input;
-pub use tasks::TaskKind;
+pub use tasks::{CompactionOutcome, TaskKind};
 #[cfg(test)]
 mod turn_preparation_tests;
 use context_limit::ContextLimit;
@@ -79,6 +79,7 @@ pub struct FinalAnswer {
 pub enum RestoredConversationEntry {
     SessionBoundary(String),
     TurnStarted {
+        task_kind: TaskKind,
         session_id: String,
         turn_id: u64,
     },
@@ -473,7 +474,9 @@ impl TurnFailureKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TraceEvent {
-    TurnStarted,
+    TurnStarted {
+        task_kind: TaskKind,
+    },
     SkillsLoaded {
         count: usize,
     },
@@ -1122,9 +1125,11 @@ where
                             RestoredConversationEntry::SessionBoundary(session_id.clone())
                         }
                         ThreadDisplayEntry::TurnStarted {
+                            task_kind,
                             session_id,
                             turn_id,
                         } => RestoredConversationEntry::TurnStarted {
+                            task_kind: *task_kind,
                             session_id: session_id.clone(),
                             turn_id: *turn_id,
                         },

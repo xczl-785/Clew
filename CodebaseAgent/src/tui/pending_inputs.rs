@@ -32,10 +32,30 @@ pub(super) enum RetryInput {
     Steer { target: TurnId, input: TurnInput },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum QueuedRequest {
+    Input(TurnInput),
+    Compact,
+}
+impl QueuedRequest {
+    pub fn content(&self) -> &str {
+        match self {
+            Self::Input(input) => input.content(),
+            Self::Compact => "/compact",
+        }
+    }
+    pub fn input(&self) -> Option<&TurnInput> {
+        match self {
+            Self::Input(input) => Some(input),
+            Self::Compact => None,
+        }
+    }
+}
+
 pub(super) struct PendingInputs {
     prefix: String,
     next_input: u64,
-    queue: VecDeque<TurnInput>,
+    queue: VecDeque<QueuedRequest>,
     pending: Vec<PendingInput>,
     acknowledged: HashSet<String>,
 }
@@ -66,25 +86,53 @@ impl PendingInputs {
     #[cfg(test)]
     pub fn enqueue(&mut self, content: String) -> Result<TurnInput, TurnInputError> {
         let input = self.create(content)?;
-        self.queue.push_back(input.clone());
+        self.queue.push_back(QueuedRequest::Input(input.clone()));
         Ok(input)
     }
 
     pub fn enqueue_input(&mut self, input: TurnInput) {
-        self.queue.push_back(input);
+        self.queue.push_back(QueuedRequest::Input(input));
     }
 
     /// The caller alone decides when another Turn may be started.
+    #[cfg(test)]
     pub fn pop_queue(&mut self) -> Option<TurnInput> {
-        self.queue.pop_front()
+        if !matches!(self.queue.front(), Some(QueuedRequest::Input(_))) {
+            return None;
+        }
+        match self.queue.pop_front() {
+            Some(QueuedRequest::Input(input)) => Some(input),
+            _ => unreachable!(),
+        }
     }
 
-    pub fn queued(&self) -> &VecDeque<TurnInput> {
+    pub fn enqueue_compact(&mut self) {
+        self.queue.push_back(QueuedRequest::Compact);
+    }
+    pub fn pop_request(&mut self) -> Option<QueuedRequest> {
+        self.queue.pop_front()
+    }
+    pub fn requeue_compact(&mut self) {
+        self.queue.push_front(QueuedRequest::Compact);
+    }
+
+    pub fn queued(&self) -> &VecDeque<QueuedRequest> {
         &self.queue
     }
 
     pub fn pending(&self) -> &[PendingInput] {
         &self.pending
+    }
+
+    pub fn has_unqueued_pending(&self) -> bool {
+        self.pending.iter().any(|pending| {
+            pending.status != PendingStatus::AwaitingRecord
+                || !self
+                    .queue
+                    .iter()
+                    .filter_map(QueuedRequest::input)
+                    .any(|input| input.id() == pending.input.id())
+        })
     }
 
     pub fn register_pending(&mut self, input: TurnInput, target_turn: u64) -> bool {
@@ -93,7 +141,11 @@ impl PendingInputs {
                 .pending
                 .iter()
                 .any(|item| item.source_input_ids.iter().any(|id| id == input.id()))
-            || self.queue.iter().any(|item| item.id() == input.id())
+            || self
+                .queue
+                .iter()
+                .filter_map(QueuedRequest::input)
+                .any(|item| item.id() == input.id())
         {
             return false;
         }
@@ -220,6 +272,16 @@ impl PendingInputs {
         true
     }
 
+    pub fn defer_to_queue(&mut self, input_id: &str) -> bool {
+        let Some(index) = self.pending.iter().position(|item| {
+            item.input.id() == input_id && item.status == PendingStatus::AwaitingRecord
+        }) else {
+            return false;
+        };
+        self.pending.remove(index);
+        true
+    }
+
     pub fn reject(&mut self, input_id: &str, reason: impl Into<Text>) -> bool {
         let Some(item) = self
             .pending
@@ -254,7 +316,7 @@ impl PendingInputs {
                     input: item.input.clone(),
                 }
             }
-            SteerError::ActiveTurnNotSteerable | SteerError::DuplicateInput => return None,
+            SteerError::ActiveTurnNotSteerable { .. } | SteerError::DuplicateInput => return None,
         };
         item.retried = true;
         item.status = PendingStatus::AwaitingRecord;
@@ -264,11 +326,16 @@ impl PendingInputs {
     /// The caller prepends this text to an existing draft without overwriting it.
     /// Pending Steer copies remain available for receipt coordination.
     pub fn drain_queue_to_draft(&mut self) -> String {
-        self.queue
-            .drain(..)
-            .map(|input| input.content().to_owned())
-            .collect::<Vec<_>>()
-            .join("\n")
+        let mut content = Vec::new();
+        self.queue.retain(|request| {
+            if let QueuedRequest::Input(input) = request {
+                content.push(input.content().to_owned());
+                false
+            } else {
+                true
+            }
+        });
+        content.join("\n")
     }
 }
 

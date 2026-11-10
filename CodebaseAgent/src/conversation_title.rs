@@ -8,11 +8,18 @@ use std::time::Duration;
 
 pub(crate) fn eligible(view: Option<&codebase_agent::RestoredSessionView>) -> bool {
     view.is_none_or(|view| {
-        !view.conversation.iter().any(|entry| {
-            matches!(
-                entry,
-                codebase_agent::RestoredConversationEntry::TurnCompleted { .. }
-            )
+        let mut task_kind = codebase_agent::TaskKind::Regular;
+        !view.conversation.iter().any(|entry| match entry {
+            codebase_agent::RestoredConversationEntry::TurnStarted {
+                task_kind: kind, ..
+            } => {
+                task_kind = *kind;
+                false
+            }
+            codebase_agent::RestoredConversationEntry::TurnCompleted { .. } => {
+                task_kind == codebase_agent::TaskKind::Regular
+            }
+            _ => false,
         })
     })
 }
@@ -248,6 +255,46 @@ mod tests {
         assert!(eligible(Some(&view)));
         view.conversation
             .push(Entry::TurnCompleted { elapsed_ms: None });
+        assert!(!eligible(Some(&view)));
+    }
+
+    #[test]
+    fn completed_compaction_preserves_the_first_regular_title_attempt() {
+        use codebase_agent::{RestoredConversationEntry as Entry, RestoredSessionView, TaskKind};
+        let mut view = RestoredSessionView {
+            usage: Default::default(),
+            history_entries: 0,
+            conversation: vec![
+                Entry::TurnStarted {
+                    session_id: "session".into(),
+                    turn_id: 1,
+                    task_kind: TaskKind::Compact,
+                },
+                Entry::CompactionBoundary { sequence: Some(2) },
+                Entry::TurnCompleted {
+                    elapsed_ms: Some(10),
+                },
+            ],
+            context: None,
+        };
+        assert!(eligible(Some(&view)));
+        view.conversation.extend([
+            Entry::TurnStarted {
+                session_id: "session".into(),
+                turn_id: 2,
+                task_kind: TaskKind::Regular,
+            },
+            Entry::TurnCancelled,
+        ]);
+        assert!(eligible(Some(&view)));
+        view.conversation.extend([
+            Entry::TurnStarted {
+                session_id: "session".into(),
+                turn_id: 3,
+                task_kind: TaskKind::Regular,
+            },
+            Entry::TurnCompleted { elapsed_ms: None },
+        ]);
         assert!(!eligible(Some(&view)));
     }
 

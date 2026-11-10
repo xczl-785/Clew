@@ -1,0 +1,6 @@
+{
+  "ui-command-compact": {"args": {}, "context": "Local manual compaction command", "max_columns": null},
+  "ui-compact-completed": {"args": {}, "context": "Manual compaction completed without an assistant reply", "max_columns": null},
+  "ui-compact-empty": {"args": {}, "context": "No conversation content available for manual compaction", "max_columns": null},
+  "ui-compact-queue-paused": {"args": {}, "context": "Failed manual compaction keeps queued actions paused", "max_columns": null}
+}

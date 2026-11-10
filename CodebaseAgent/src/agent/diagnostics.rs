@@ -18,7 +18,13 @@ pub(super) fn trace(record: &TraceRecord) {
     macro_rules! info { ($name:literal $(, $field:ident = $value:expr)* ) => { tracing::info!(event = $name $(, $field = $value)*) }; }
     use TraceEvent::*;
     match &record.event {
-        TurnStarted => info!("turn_started"),
+        TurnStarted { task_kind } => info!(
+            "turn_started",
+            task_kind = match task_kind {
+                super::TaskKind::Regular => "regular",
+                super::TaskKind::Compact => "compact",
+            }
+        ),
         SkillsLoaded { count } => info!("skills_loaded", count = *count),
         ModelRequested { history_len } => info!("model_requested", history_len = *history_len),
         ModelWaitThresholdReached { threshold_millis } => {

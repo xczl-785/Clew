@@ -7,9 +7,10 @@ use codebase_agent::application_settings::{LanguageSelection, LanguageSource, Sh
 use codebase_agent::i18n::{LocaleSnapshot, Text, messages};
 use codebase_agent::usage::{UsageSample, UsageSnapshot, billed_input_tokens};
 use codebase_agent::{
-    Agent, Compactor, ContextTokenSource, ConversationCatalog, Model, ObservationDeliveryError,
-    RestoredConversationEntry, RestoredSessionView, RunObservation, RunObserver,
-    ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation, TurnError,
+    Agent, CompactionOutcome, Compactor, ContextTokenSource, ConversationCatalog, Model,
+    ObservationDeliveryError, RestoredConversationEntry, RestoredSessionView, RunObservation,
+    RunObserver, TaskKind, ThreadRecoveryEvent, ToolExecutor, TraceEvent, TurnCancellation,
+    TurnError,
 };
 use crossterm::cursor::SetCursorStyle;
 use crossterm::event::{
@@ -371,6 +372,7 @@ impl SlashCommand {
             "/language" => messages::ui_command_language(),
             "/skills" => messages::skills_command(),
             "/usage" => messages::ui_command_usage(),
+            "/compact" => messages::ui_command_compact(),
             "/permissions" => messages::permission_mode_command(),
             _ => unreachable!("registered command"),
         }
@@ -427,6 +429,10 @@ const SLASH_COMMANDS: &[SlashCommand] = &[
     },
     SlashCommand {
         name: "/permissions",
+        aliases: &[],
+    },
+    SlashCommand {
+        name: "/compact",
         aliases: &[],
     },
 ];
@@ -613,10 +619,15 @@ where
         let queued_start = if state.permissions_modal_open() {
             None
         } else {
-            state.next_queued_start()
+            state.next_queued_request()
         };
-        let action = if let Some(input) = &queued_start {
-            UiAction::Submit(input.content().to_owned())
+        let action = if let Some(request) = &queued_start {
+            match request {
+                pending_inputs::QueuedRequest::Input(input) => {
+                    UiAction::Submit(input.content().to_owned())
+                }
+                pending_inputs::QueuedRequest::Compact => UiAction::Compact,
+            }
         } else if !state.skill_initialization_pending()
             && !state.permissions_modal_open()
             && let Some(question) = initial_question.take()
@@ -688,11 +699,23 @@ where
                     Some(SavedSessionList::Conversation(Box::new(state)));
                 return Ok(TuiOutcome::DeleteConversation(path));
             }
-            UiAction::Submit(question) => {
+            action @ (UiAction::Submit(_) | UiAction::Compact) => {
+                let (compact, question) = match action {
+                    UiAction::Compact => (true, String::new()),
+                    UiAction::Submit(question) => (false, question),
+                    _ => unreachable!(),
+                };
+                let queued_compact = compact && queued_start.is_some();
+                let queued_start = queued_start.and_then(|request| match request {
+                    pending_inputs::QueuedRequest::Input(input) => Some(input),
+                    pending_inputs::QueuedRequest::Compact => None,
+                });
                 let existing_input = queued_start
                     .as_ref()
                     .or_else(|| state.delivery.pending_inputs.starting_input());
-                let selected = match if let Some(input) = existing_input {
+                let selected = match if compact {
+                    Ok(Vec::new())
+                } else if let Some(input) = existing_input {
                     state.skills.as_ref().map_or_else(
                         || Ok(input.skills().to_vec()),
                         |session| {
@@ -726,7 +749,7 @@ where
                         continue;
                     }
                 };
-                let title_question = title_eligible.then(|| question.clone());
+                let title_question = (title_eligible && !compact).then(|| question.clone());
                 if let Some(controller) =
                     managed.and_then(|context| context.model_management.as_ref())
                 {
@@ -737,6 +760,14 @@ where
                     refresh_configuration(&mut state, managed, false);
                     redraw = true;
                     if let Err(error) = admission {
+                        if compact {
+                            if queued_compact {
+                                state.delivery.pending_inputs.requeue_compact();
+                            }
+                            state.delivery.queue_ready = false;
+                            state.report_input_feedback(ComposerFeedback::Submission(error));
+                            continue;
+                        }
                         if state.delivery.pending_inputs.starting() {
                             state.fail_start_submission(&error);
                         } else if let Some(input) = queued_start {
@@ -755,7 +786,7 @@ where
                         continue;
                     }
                 }
-                let steering_input = if state.delivery.steering_enabled {
+                let steering_input = if !compact && state.delivery.steering_enabled {
                     let input = queued_start
                         .or_else(|| state.delivery.pending_inputs.starting_input().cloned())
                         .unwrap_or_else(|| {
@@ -771,7 +802,9 @@ where
                 };
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
-                if let Some(input) = &steering_input {
+                if compact {
+                    state.begin_compaction();
+                } else if let Some(input) = &steering_input {
                     state.begin_input_turn(input);
                 } else {
                     state.clear_submitted_draft();
@@ -781,12 +814,16 @@ where
                 *active_cancellation.lock().unwrap() = Some(cancellation.clone());
                 let input_handle = agent.turn_input_handle();
                 let mut turn = Box::pin(async {
-                    if let Some(input) = steering_input {
-                        agent.run_turn_with_steering(input, &cancellation).await
+                    if compact {
+                        TurnCompletion::Compact(agent.run_compaction(&cancellation).await)
                     } else {
-                        agent
-                            .run_turn_with_cancellation(question, &cancellation)
-                            .await
+                        TurnCompletion::Regular(if let Some(input) = steering_input {
+                            agent.run_turn_with_steering(input, &cancellation).await
+                        } else {
+                            agent
+                                .run_turn_with_cancellation(question, &cancellation)
+                                .await
+                        })
                     }
                 });
                 redraw = true;
@@ -865,14 +902,18 @@ where
                                     state.submit_steer(&input_handle, content);
                                 }
                             }
-                            if result.is_ok() && title_eligible {
+                            if let TurnCompletion::Regular(Ok(answer)) = &result
+                                && title_eligible {
                                 title_eligible = false;
-                                if let (Some(context), Some(question), Ok(answer)) = (managed, title_question, &result)
+                                if let (Some(context), Some(question)) = (managed, title_question)
                                     && let Some(path) = &context.current_path {
                                     titles.start(context.catalog.clone(), path.clone(), &state.thread_id, &question, answer.content());
                                 }
                             }
-                            state.finish_turn(result);
+                            match result {
+                                TurnCompletion::Regular(result) => state.finish_turn(result),
+                                TurnCompletion::Compact(result) => state.finish_compaction(result),
+                            }
                             refresh_configuration(&mut state, managed, false);
                             redraw = true;
                             break;
@@ -1155,6 +1196,9 @@ async fn run_blank_loop(
                 return Ok(TuiOutcome::NewConversation);
             }
             UiAction::Exit => return Ok(TuiOutcome::Exit),
+            UiAction::Compact => {
+                state.notify_local(LocalNotice::Notice(messages::ui_compact_empty().into()));
+            }
             UiAction::Submit(question) => {
                 let selections = match state.preflight_skills(&question, &[]) {
                     Ok(selections) => selections,
@@ -1551,6 +1595,11 @@ impl ScrollViewport {
     }
 }
 
+enum TurnCompletion {
+    Regular(Result<codebase_agent::FinalAnswer, TurnError>),
+    Compact(Result<CompactionOutcome, TurnError>),
+}
+
 enum UiAction {
     Continue,
     Skills(String),
@@ -1558,6 +1607,7 @@ enum UiAction {
     ReloadLanguage,
     ChangeGlobalPermission(codebase_agent::approvals::ApprovalMode),
     Submit(String),
+    Compact,
     OpenSessions,
     NewConversation,
     SwitchConversation(PathBuf),
@@ -2209,9 +2259,21 @@ impl TuiState {
                     RestoredConversationEntry::TurnStarted {
                         session_id,
                         turn_id,
+                        task_kind,
                     } => {
                         restored_scope = Some((session_id.clone(), *turn_id));
-                        restored_group = None;
+                        restored_group = if *task_kind == TaskKind::Compact {
+                            let id = conversation.push_activity(ActivityGroup::new(
+                                session_id.clone(),
+                                Some(*turn_id),
+                            ));
+                            conversation.group_mut(id).unwrap().push_node(
+                                ActivityNode::Checkpoint(messages::ui_command_compact().into()),
+                            );
+                            Some(id)
+                        } else {
+                            None
+                        };
                         restored_answer = None;
                         continue;
                     }
@@ -2525,7 +2587,12 @@ impl TuiState {
         });
     }
 
+    #[cfg(test)]
     fn handle_local_command(&mut self) -> Option<UiAction> {
+        self.handle_local_command_with_queue(false)
+    }
+
+    fn handle_local_command_with_queue(&mut self, queue: bool) -> Option<UiAction> {
         let body = self.input.expanded_text();
         if body.starts_with(' ') || body.contains('\n') {
             return None;
@@ -2547,7 +2614,7 @@ impl TuiState {
         let local = skills
             || matches!(
                 name,
-                "/models" | "/settings" | "/language" | "/usage" | "/permissions"
+                "/models" | "/settings" | "/language" | "/usage" | "/permissions" | "/compact"
             )
             || self.managed_commands && slash_command_token(&question).is_some();
         if !local {
@@ -2559,6 +2626,13 @@ impl TuiState {
             self.report_input_feedback(ComposerFeedback::UnknownCommand(
                 slash_command_token(&question).unwrap().to_owned(),
             ));
+            return Some(UiAction::Continue);
+        }
+        if self.running && name == "/compact" && queue {
+            self.delivery.pending_inputs.enqueue_compact();
+            self.input.clear();
+            self.clear_submitted_draft();
+            self.reset_slash_completion();
             return Some(UiAction::Continue);
         }
         if self.running
@@ -2605,6 +2679,7 @@ impl TuiState {
                     UiAction::Continue
                 }
                 "/models" => self.open_models(),
+                "/compact" => UiAction::Compact,
                 "/configure" => UiAction::OpenConfiguration,
                 "/sessions" => UiAction::OpenSessions,
                 "/usage" => {
@@ -2807,7 +2882,7 @@ impl TuiState {
         }
         if (key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT)
             || key.code == KeyCode::Tab && key.modifiers.is_empty() && self.running)
-            && let Some(action) = self.handle_local_command()
+            && let Some(action) = self.handle_local_command_with_queue(key.code == KeyCode::Tab)
         {
             return action;
         }
@@ -2885,7 +2960,10 @@ impl TuiState {
                         }
                     };
                     self.capture_submitted_draft();
-                    if key.code == KeyCode::Tab || self.delivery.pending_inputs.starting() {
+                    if key.code == KeyCode::Tab
+                        || self.delivery.pending_inputs.starting()
+                        || self.delivery.compacting
+                    {
                         let input = self
                             .delivery
                             .pending_inputs
@@ -3299,7 +3377,8 @@ impl TuiState {
         }
     }
 
-    fn begin_turn(&mut self, question: String) {
+    fn begin_task(&mut self, compact: bool) {
+        self.delivery.compacting = compact;
         self.finish_paste_burst();
         self.model_access_notice = None;
         self.has_conversation_history = true;
@@ -3313,6 +3392,11 @@ impl TuiState {
         };
         self.delivery.begin_turn();
         self.active_group = None;
+        self.running = true;
+    }
+
+    fn begin_turn(&mut self, question: String) {
+        self.begin_task(false);
         if !self.delivery.steering_enabled {
             self.conversation.push_message(
                 MessagePresentation::User,
@@ -3326,6 +3410,74 @@ impl TuiState {
             );
         }
         self.running = true;
+    }
+
+    fn begin_compaction(&mut self) {
+        self.begin_task(true);
+        self.activity.phase = RunPhase::Request { compaction: true };
+        self.active_group = Some(
+            self.conversation
+                .push_activity(ActivityGroup::new(self.session_id.clone(), None)),
+        );
+    }
+
+    fn finish_compaction(&mut self, result: Result<CompactionOutcome, TurnError>) {
+        self.finish_process_preview(false);
+        self.delivery.queue_ready = result.is_ok() && !self.activity.cancellation_requested;
+        if result.is_ok() && self.activity.cancellation_requested {
+            self.restore_queue_draft();
+        }
+        let (phase, outcome) = match &result {
+            Ok(_) => (RunPhase::Completed, GroupOutcome::Completed),
+            Err(TurnError::Cancelled) => (RunPhase::Cancelled, GroupOutcome::Cancelled),
+            Err(_) => (RunPhase::Failed, GroupOutcome::Failed),
+        };
+        if let Some(id) = self.active_group {
+            self.conversation
+                .group_mut(id)
+                .unwrap()
+                .finish(outcome, !self.conversation_scroll.follow_tail);
+        }
+        match result {
+            Ok(CompactionOutcome::Compacted(_)) => {
+                self.conversation.push_product(
+                    MessagePresentation::LocalNotice,
+                    messages::ui_compact_completed(),
+                );
+            }
+            Ok(CompactionOutcome::NothingToCompact) => {
+                self.conversation.push_product(
+                    MessagePresentation::LocalNotice,
+                    messages::ui_compact_empty(),
+                );
+            }
+            Err(TurnError::Cancelled) => {
+                self.restore_queue_draft();
+                self.conversation
+                    .push_product(MessagePresentation::System, messages::ui_cancelled());
+            }
+            Err(error) => {
+                self.conversation.push_product(
+                    MessagePresentation::Error,
+                    user_error_message(&error, self.access_context),
+                );
+                self.conversation.push_product(
+                    MessagePresentation::LocalNotice,
+                    messages::ui_compact_queue_paused(),
+                );
+            }
+        };
+        self.activity.finish(phase);
+        self.delivery.compacting = false;
+        self.running = false;
+        self.content_scope = None;
+        self.active_answer = None;
+        self.flush_local_notices();
+        if let Some(gauge) = self.context_gauge.as_mut()
+            && gauge.phase == ContextGaugePhase::Compacting
+        {
+            gauge.phase = context_phase(gauge.tokens, gauge.threshold_tokens);
+        }
     }
 
     fn finish_turn(&mut self, result: Result<codebase_agent::FinalAnswer, TurnError>) {
@@ -7755,7 +7907,8 @@ mod tests {
                 "/language",
                 "/skills",
                 "/usage",
-                "/permissions"
+                "/permissions",
+                "/compact"
             ]
         );
         for alias in ["/session", "/list", "/resume", "/continue", "/clear"] {

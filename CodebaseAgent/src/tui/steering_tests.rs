@@ -7,6 +7,246 @@ fn state() -> TuiState {
 }
 
 #[test]
+fn compact_command_enter_rejects_busy_but_tab_queues_local_action() {
+    let mut ui = state();
+    ui.running = true;
+    ui.input = "/compact".to_owned().into();
+    assert!(matches!(
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::Continue
+    ));
+    assert!(ui.delivery.pending_inputs.queued().is_empty());
+    assert_eq!(ui.input.text, "/compact");
+    assert!(matches!(
+        ui.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
+        UiAction::Continue
+    ));
+    assert!(matches!(
+        ui.delivery.pending_inputs.queued().front(),
+        Some(pending_inputs::QueuedRequest::Compact)
+    ));
+    assert!(ui.input.text.is_empty());
+}
+
+#[test]
+fn closed_turn_retry_cannot_overtake_an_earlier_queued_compact() {
+    let mut ui = state();
+    ui.begin_turn("first".into());
+    ui.delivery.pending_inputs.enqueue_compact();
+    let handle = codebase_agent::TurnInputHandle::default();
+    ui.submit_steer(&handle, "closing input".into());
+    let pending = ui.delivery.pending_inputs.pending()[0].input.clone();
+    assert!(ui.next_queued_request().is_none());
+    ui.running = false;
+    ui.delivery.queue_ready = true;
+    assert!(matches!(
+        ui.next_queued_request(),
+        Some(pending_inputs::QueuedRequest::Compact)
+    ));
+    assert!(
+        matches!(ui.next_queued_request(), Some(pending_inputs::QueuedRequest::Input(input)) if input == pending)
+    );
+}
+
+#[test]
+fn compact_and_regular_requests_share_fifo_without_user_message() {
+    let mut ui = state();
+    ui.delivery.pending_inputs.enqueue("first".into()).unwrap();
+    ui.delivery.pending_inputs.enqueue_compact();
+    ui.delivery.pending_inputs.enqueue("last".into()).unwrap();
+    ui.delivery.queue_ready = true;
+    assert!(
+        matches!(ui.next_queued_request(), Some(pending_inputs::QueuedRequest::Input(input)) if input.content() == "first")
+    );
+    assert!(matches!(
+        ui.next_queued_request(),
+        Some(pending_inputs::QueuedRequest::Compact)
+    ));
+    assert!(
+        matches!(ui.next_queued_request(), Some(pending_inputs::QueuedRequest::Input(input)) if input.content() == "last")
+    );
+    ui.begin_compaction();
+    assert!(ui.running);
+    assert!(!ui.conversation.messages.iter().any(|message| matches!(
+        message.presentation,
+        MessagePresentation::User | MessagePresentation::Agent
+    )));
+    ui.input = "later".to_owned().into();
+    assert!(matches!(
+        ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        UiAction::Continue
+    ));
+    assert_eq!(ui.delivery.pending_inputs.queued()[0].content(), "later");
+}
+
+#[test]
+fn compact_success_continues_queue_failure_preserves_it_and_cancel_restores_draft() {
+    for outcome in [0, 1, 2] {
+        let mut ui = state();
+        ui.begin_compaction();
+        ui.delivery.pending_inputs.enqueue("later".into()).unwrap();
+        ui.input = "draft".to_owned().into();
+        match outcome {
+            0 => ui.finish_compaction(Ok(codebase_agent::CompactionOutcome::NothingToCompact)),
+            1 => ui.finish_compaction(Err(TurnError::Cancelled)),
+            _ => ui.finish_compaction(Err(TurnError::SessionUnavailableAfterPersistenceFailure)),
+        }
+        assert!(!ui.running);
+        assert!(!ui.conversation.messages.iter().any(|message| matches!(
+            message.presentation,
+            MessagePresentation::User | MessagePresentation::Agent
+        )));
+        match outcome {
+            0 => assert!(ui.next_queued_request().is_some()),
+            1 => {
+                assert_eq!(ui.input.text, "later\ndraft");
+                assert!(ui.next_queued_request().is_none());
+            }
+            _ => {
+                assert_eq!(ui.delivery.pending_inputs.queued().len(), 1);
+                assert!(ui.next_queued_request().is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_rejection_preserves_identity_editor_and_does_not_repeat_late_rejection() {
+    let mut ui = state();
+    let input = ui.delivery.pending_inputs.create("later".into()).unwrap();
+    ui.delivery
+        .pending_inputs
+        .register_pending(input.clone(), 1);
+    ui.delivery.pending_inputs.mark_steer(input.id());
+    ui.delivery
+        .drafts
+        .insert(input.id().to_owned(), "editor copy".to_owned().into());
+    let handle = codebase_agent::TurnInputHandle::default();
+    for _ in 0..2 {
+        ui.resolve_steer_rejection(
+            &handle,
+            &input,
+            codebase_agent::SteerError::ActiveTurnNotSteerable {
+                task_kind: TaskKind::Compact,
+            },
+        );
+    }
+    assert!(ui.delivery.pending_inputs.pending().is_empty());
+    assert_eq!(ui.delivery.pending_inputs.queued().len(), 1);
+    assert_eq!(ui.delivery.pending_inputs.queued()[0].input(), Some(&input));
+    assert!(ui.delivery.drafts.contains_key(input.id()));
+    ui.restore_queue_draft();
+    assert_eq!(ui.input.text, "editor copy");
+}
+
+#[test]
+fn compact_cancel_restores_bound_editors_and_keeps_local_actions_paused() {
+    let mut ui = state();
+    ui.begin_compaction();
+    let skill = selected_skill("selected/SKILL.md");
+    ui.input.insert_skill(0..0, skill.clone());
+    ui.input.insert(" later");
+    ui.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    ui.delivery.pending_inputs.enqueue_compact();
+    ui.input = "draft".to_owned().into();
+    ui.finish_compaction(Err(TurnError::Cancelled));
+    assert_eq!(ui.input.text, "$chosen later\ndraft");
+    assert_eq!(ui.input.skill_selections(), [skill]);
+    assert!(matches!(
+        ui.delivery.pending_inputs.queued().front(),
+        Some(pending_inputs::QueuedRequest::Compact)
+    ));
+    assert!(ui.next_queued_request().is_none());
+}
+
+#[test]
+fn restored_compact_without_human_or_assistant_messages_keeps_activity_and_terminal() {
+    for terminal in [
+        RestoredConversationEntry::TurnCompleted { elapsed_ms: None },
+        RestoredConversationEntry::TurnCancelled,
+        RestoredConversationEntry::TurnFailed("compaction".into()),
+        RestoredConversationEntry::Interrupted,
+    ] {
+        let completed = matches!(terminal, RestoredConversationEntry::TurnCompleted { .. });
+        let mut metadata = super::tests::metadata();
+        metadata.restored_session = Some(RestoredSessionView {
+            usage: Default::default(),
+            history_entries: 0,
+            context: None,
+            conversation: vec![
+                RestoredConversationEntry::TurnStarted {
+                    task_kind: TaskKind::Compact,
+                    session_id: "old".into(),
+                    turn_id: 1,
+                },
+                RestoredConversationEntry::CompactionBoundary { sequence: Some(2) },
+                terminal,
+            ],
+        });
+        let ui = TuiState::new(metadata);
+        assert!(!ui.conversation.messages.iter().any(|message| matches!(
+            message.presentation,
+            MessagePresentation::User | MessagePresentation::Agent
+        )));
+        let groups = ui
+            .conversation
+            .messages
+            .iter()
+            .filter_map(|message| ui.conversation.group(message.id))
+            .collect::<Vec<_>>();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].nodes.len(), 2);
+        assert_eq!(groups[0].expanded, !completed);
+    }
+}
+
+#[tokio::test]
+async fn compact_entry_rejects_late_ordinary_receipts_without_fabricating_messages() {
+    struct Reply;
+    impl codebase_agent::Model for Reply {
+        async fn sample(
+            &mut self,
+            _: codebase_agent::ModelRequest,
+        ) -> Result<codebase_agent::ModelResponse, codebase_agent::ModelError> {
+            Ok(codebase_agent::ModelResponse::final_text("answer"))
+        }
+    }
+    let mut agent = Agent::new(
+        Reply,
+        codebase_agent::AgentLimits::new(1, 100_000).unwrap(),
+        codebase_agent::SessionIdentity::new("thread", "session").unwrap(),
+    );
+    agent.run_turn("question").await.unwrap();
+    let step_record = agent
+        .trace_records()
+        .iter()
+        .find(|record| record.step_id().is_some())
+        .unwrap();
+    let turn = step_record.turn_id();
+    let step = step_record.step_id().unwrap();
+    let mut ui = state();
+    ui.begin_compaction();
+    ui.record_user_message(
+        &ui.thread_id.clone(),
+        &ui.session_id.clone(),
+        turn,
+        "late".into(),
+        "old input".into(),
+    );
+    ui.commit_answer(
+        &ui.thread_id.clone(),
+        &ui.session_id.clone(),
+        turn,
+        step,
+        "old answer".into(),
+    );
+    assert!(!ui.conversation.messages.iter().any(|message| matches!(
+        message.presentation,
+        MessagePresentation::User | MessagePresentation::Agent
+    )));
+}
+
+#[test]
 fn tab_only_queues_running_drafts_and_f7_is_retired() {
     let mut ui = state();
     ui.input = "draft".to_owned().into();
@@ -413,6 +653,7 @@ fn recovered_multi_message_turn_has_one_completed_activity_group() {
         context: None,
         conversation: vec![
             RestoredConversationEntry::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular,
                 session_id: "old".into(),
                 turn_id: 7,
             },

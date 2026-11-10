@@ -35,3 +35,7 @@ ui-session-boundary = ── Session { $session } ──
 ui-usage-history-incomplete = History usage is incomplete; totals cover recorded requests only
 
 ui-usage-no-recorded-sample = No recorded model usage yet
+ui-command-compact = Compact this conversation's context
+ui-compact-completed = Context compacted.
+ui-compact-empty = There is no conversation content to compact.
+ui-compact-queue-paused = Queued requests are preserved. Automatic dispatch is paused; submit a new request to continue.

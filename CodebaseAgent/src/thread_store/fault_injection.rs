@@ -92,7 +92,14 @@ mod tests {
                 JsonlThreadStore::create(self.0.join("thread.jsonl"), "fault-thread", &repo)
                     .unwrap();
             store
-                .append("session", 1, None, ThreadEvent::TurnStarted)
+                .append(
+                    "session",
+                    1,
+                    None,
+                    ThreadEvent::TurnStarted {
+                        task_kind: crate::TaskKind::Regular,
+                    },
+                )
                 .unwrap();
             store
         }

@@ -69,7 +69,14 @@ fn subagent_creation_persists_origin_and_interruption_keeps_schema() {
     assert_eq!(store.subagent_origin(), Some(&origin));
     let initial = store.restored_history().entries().to_vec();
     store
-        .append("session", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     store
         .append(

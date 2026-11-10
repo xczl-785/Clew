@@ -76,6 +76,7 @@ mod tests {
                 context: None,
                 conversation: vec![
                     RestoredConversationEntry::TurnStarted {
+                        task_kind: codebase_agent::TaskKind::Regular,
                         session_id: "old".into(),
                         turn_id: 1,
                     },

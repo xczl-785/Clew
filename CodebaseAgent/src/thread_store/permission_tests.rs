@@ -35,7 +35,14 @@ fn mode_updates_survive_reopen_without_touching_active_turn_or_history() {
     let settings = ThreadPermissionStore::create(&thread, ApprovalMode::Ask).unwrap();
     let clone = settings.clone();
     thread
-        .append("session", 1, None, ThreadEvent::TurnStarted)
+        .append(
+            "session",
+            1,
+            None,
+            ThreadEvent::TurnStarted {
+                task_kind: crate::TaskKind::Regular,
+            },
+        )
         .unwrap();
     let before = fs::read(thread.path()).unwrap();
     let history_before = thread.restored_history().entries().len();

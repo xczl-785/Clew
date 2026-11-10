@@ -62,7 +62,7 @@ pub(super) fn restore_history(
             responses_state_seen = true;
         }
         match &record.event {
-            ThreadEvent::TurnStarted => {
+            ThreadEvent::TurnStarted { .. } => {
                 if active_turn.is_some() {
                     return Err(ThreadStoreError::IncompleteTurn);
                 }
@@ -297,10 +297,13 @@ pub(super) fn project_display_history(records: &[ThreadRecord]) -> Vec<ThreadDis
             }
         }
         match &record.event {
-            ThreadEvent::TurnStarted => entries.push(ThreadDisplayEntry::TurnStarted {
-                session_id: record.session_id.clone().unwrap_or_default(),
-                turn_id: record.turn_id.unwrap_or_default(),
-            }),
+            ThreadEvent::TurnStarted { task_kind } => {
+                entries.push(ThreadDisplayEntry::TurnStarted {
+                    task_kind: *task_kind,
+                    session_id: record.session_id.clone().unwrap_or_default(),
+                    turn_id: record.turn_id.unwrap_or_default(),
+                })
+            }
             ThreadEvent::TurnCompleted { elapsed_ms } => {
                 entries.push(ThreadDisplayEntry::TurnCompleted {
                     elapsed_ms: *elapsed_ms,
@@ -620,7 +623,7 @@ fn replay_turn(
                     ))
                     .map_err(ThreadStoreError::InvalidHistory)?;
             }
-            ThreadEvent::TurnStarted
+            ThreadEvent::TurnStarted { .. }
             | ThreadEvent::TurnCompleted { .. }
             | ThreadEvent::TurnFailed { .. }
             | ThreadEvent::TurnCancelled

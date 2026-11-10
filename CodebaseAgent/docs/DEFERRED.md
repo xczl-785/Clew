@@ -57,7 +57,6 @@ MCP stdio传输与[命令交互输入/PTY](#命令交互输入与pty008后续第
 - [实时provider向子Agent传播](#项目规则对齐后续本轮不自动启动)
 - [扩展思考协议或厂商](#接入验证与按需扩展候选)
 - [0004-D：同一 Call 的工具自动重试](#0004-d同一-call-的工具自动重试)
-- [主动请求模型提前压缩](#0003-交互与适配器增强)
 - [精确 DeepSeek tokenizer](#0003-交互与适配器增强)
 - [S18 子Agent按角色覆盖Skill启用/隐式策略](#skills-延期索引)
 - [S23 AdditionalTools增量工具声明与提示缓存优化](#skills-延期索引)
@@ -276,7 +275,7 @@ S18、S23、S24-D、S25、S27、S30、S31仍为延期，明细与启动条件见
 
 启动条件（用户明确要求）：引入或调整自动压缩，或引入其他类型的 Task 时，必须启用本项设计检查；也覆盖独立手动压缩、专用审查、后台维护和协作入口，不限 Subagent。现有普通 Turn 内自动压缩已有安全边界接纳路径，不因本项一律改为拒绝；检查的是新增执行阶段或任务类型能否沿用该语义。
 
-届时必须明确哪些拒绝属于“暂时不可插话”，这些输入完成后是否自动派发，以及取消、失败、顺序和重复提交如何处理。不得默认沿用当前“保留拒绝项、用户恢复”的兜底，否则输入可能一直滞留；也不得将身份错误、重复输入等所有拒绝一律自动重发。2026-11-10用户要求先调整现有任务结构、再添加独立压缩，本项已纳入[渐进计划](practice/session-task-compaction-plan.md)的输入准入与接续检查；当前实施状态只看[STATUS](STATUS.md)。其他候选任务不因此启动。
+届时必须明确哪些拒绝属于“暂时不可插话”，这些输入完成后是否自动派发，以及取消、失败、顺序和重复提交如何处理。不得默认沿用当前“保留拒绝项、用户恢复”的兜底，否则输入可能一直滞留；也不得将身份错误、重复输入等所有拒绝一律自动重发。独立Compact的接续已落地，现行规则见[任务契约](contracts/TURN_CONTROL_CONTRACT.md#session-tasks)和[客户端交付](contracts/INTERFACE_CONTRACT.md#queuesteer-client-delivery)，证据见[交付记录](archive/2026-11-10-manual-compaction-delivery.md)。本项继续约束其他未来候选任务，不因此启动它们。
 
 ## 持久化故障恢复与数据一致性设计
 
@@ -338,7 +337,8 @@ write/flush/sync中途失败证据已于2026-10-22补齐，见[交付记录](arc
 
 ## 0003 交互与适配器增强
 
+原主动请求模型提前压缩已完成技术交付，从待启动索引移出；现行入口见[TUI能力](capabilities/tui-conversation.md)，体验状态归[STATUS](STATUS.md)，验证与保留差异见[交付记录](archive/2026-11-10-manual-compaction-delivery.md)。`thread compact --summary-file`仍是独立的操作者摘要维护入口，不替代模型压缩任务。
+
 | 主题 | 当前结论 | 启动条件 |
 | --- | --- | --- |
-| 主动请求模型提前压缩 | 已选入[渐进计划](practice/session-task-compaction-plan.md)：先完成现有任务结构调整，再实现独立模型压缩任务和TUI接续。现有 `thread compact --summary-file` 仍是操作者提供摘要的维护入口；新能力尚未实现。远端原生压缩等未选内容继续延期 | 本专题已进入计划，推进状态见[STATUS](STATUS.md)；范围外能力按计划末节条件单独重开 |
 | 精确 DeepSeek tokenizer | 当前 adapter 估算有意偏保守，真实 Provider usage 是 hybrid 计量锚点；不接受无法证明同构的“伪精确”实现 | 获得与服务端模型版本和 chat template 可验证匹配的官方资产，或保守估算造成不可接受的提前压缩 |

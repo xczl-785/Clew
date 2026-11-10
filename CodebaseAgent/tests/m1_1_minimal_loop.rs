@@ -79,7 +79,9 @@ async fn agent_classifies_model_failure_and_preserves_diagnostics() {
             .map(|record| record.event().clone())
             .collect::<Vec<_>>(),
         [
-            TraceEvent::TurnStarted,
+            TraceEvent::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular
+            },
             TraceEvent::ModelRequested { history_len: 1 },
             TraceEvent::ModelFailed {
                 kind: ModelErrorKind::Unavailable,

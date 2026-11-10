@@ -31,6 +31,7 @@
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
+| `turn_started.task_kind` | 保存和恢复Regular/Compact任务分类 | `src/thread_store.rs` — `task_kind_tests`；`src/thread_store/projection.rs` — `project_display_history` | 旧缺省及未知类型处理归[任务类型契约](../contracts/PERSISTENCE_CONTRACT.md#任务类型)，不把checkpoint等同于独立压缩任务 |
 | `JsonlThreadStore::create` | 为已绑定仓库创建新 Thread | `src/thread_store.rs` — `JsonlThreadStore::create` | 使用 schema v1 和 `create_new` |
 | `JsonlThreadStore::open` | 退出后恢复已有 Thread | `src/thread_store.rs` — `JsonlThreadStore::open` | 校验日志并重建 History 投影 |
 | `JsonlThreadStore::inspect` | 不改变 Thread 地查看恢复投影 | `src/thread_store.rs` — `JsonlThreadStore::inspect` | 不取写锁、不截断、不追加修复事实 |

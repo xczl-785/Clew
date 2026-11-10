@@ -5,9 +5,10 @@
 - **id**: `agent-runtime`
 - **name**: Agent 确定性运行时
 - **summary**: 驱动 Model—Tool 循环，组装并约束每个 Step 的供应商无关上下文，并维护生命周期、因果关系、上下文容量边界、可审计 Trace 和进程内实时观察投影。
-- **scope**: 包含单个 Session 内的串行 Turn/Step 执行、稳定 Agent instructions、独立规则上下文、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 真实模型自动压缩、批次内有界并行工具、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、跨 Turn/Agent 调度或 Subagent。
+- **scope**: 包含单个 Session 内的串行任务与 Turn/Step 执行、稳定 Agent instructions、独立规则上下文、当前 History 投影与 ToolSpec 的请求组装、Provider usage 锚定的 token 容量准入、独立字节安全门禁、同 Turn 自动压缩与独立手动模型压缩、批次内有界并行工具、协作式取消、可选模型请求期限与显式有界重试及非控制型运行观察者；不包含摘要质量判定、跨 Agent 调度或 Subagent。
 - **entry_points**:
   - `Agent::run_turn`
+  - `Agent::run_compaction`
   - `Agent::run_turn_with_cancellation`
   - `Agent::run_turn_with_steering`
   - `Agent::turn_input_handle`
@@ -34,6 +35,7 @@
 
 | Entry | Trigger | Evidence | Notes |
 | --- | --- | --- | --- |
+| `Agent::run_compaction` | 主动请求模型提前压缩 | `src/agent/tasks.rs` — `CompactTask`、`CompactionOutcome`；`tests/manual_compaction.rs` | 与Regular共用任务生命周期；输入、取消和结果语义归[任务契约](../contracts/TURN_CONTROL_CONTRACT.md#session-tasks)，远端原生压缩不包含在此入口 |
 | `Agent::run_turn` | 接收一个自然语言请求 | `src/agent/mod.rs` — `Agent::run_turn` | 创建 Turn 并串行驱动多个 Step |
 | `Model::sample` | 每个允许的模型请求 | `src/model/mod.rs` — `Model::sample` | 产品接入见 [model-services](model-services.md)，确定性替身用于测试 |
 | `Agent::trace_records` | 测试或 Interface 获取当前 Turn 执行记录 | `src/agent/mod.rs` — `Agent::trace_records` | Trace 不回流给 Model |

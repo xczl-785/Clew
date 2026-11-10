@@ -281,6 +281,7 @@ async fn restored_segments_match_live_durable_message_order_and_share_final_outc
         context: None,
         conversation: vec![
             RestoredConversationEntry::TurnStarted {
+                task_kind: codebase_agent::TaskKind::Regular,
                 session_id: "session".into(),
                 turn_id: scope.turn_id.value(),
             },

@@ -370,7 +370,10 @@ async fn followup_arriving_before_final_response_is_sampled_in_the_same_turn() {
         agent
             .trace_records()
             .iter()
-            .filter(|record| matches!(record.event(), codebase_agent::TraceEvent::TurnStarted))
+            .filter(|record| matches!(
+                record.event(),
+                codebase_agent::TraceEvent::TurnStarted { .. }
+            ))
             .count(),
         1
     );
