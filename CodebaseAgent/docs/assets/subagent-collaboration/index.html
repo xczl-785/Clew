@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CBA · Subagent 协作交互设计稿</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="review-toolbar">
+    <div class="review-title"><strong>CBA · 子方协作</strong><span>H5 交互设计稿 · 模拟数据 · 未接入正式界面</span></div>
+    <div class="review-controls">
+      <label>场景 <select id="scenario" aria-label="设计场景"></select></label>
+      <label>终端 <select id="size" aria-label="终端尺寸"><option value="wide">宽屏 120 × 38</option><option value="standard" selected>标准 100 × 36</option><option value="narrow">窄屏 60 × 32</option><option value="short">矮屏 100 × 20</option><option value="fit">适应窗口</option></select></label>
+      <button id="play" type="button">播放协作进展</button>
+      <button id="reset" type="button">重置</button>
+      <button id="reference-toggle" type="button" aria-expanded="false">源码基线</button>
+      <button id="notes-toggle" type="button" aria-expanded="false">设计说明</button>
+    </div>
+  </header>
+  <main class="review-layout">
+    <section class="stage" aria-label="交互设计稿">
+      <div class="stage-label"><span id="view-label">主方对话</span><span id="geometry-label"></span></div>
+      <div id="terminal" class="terminal" tabindex="0" aria-label="CBA 模拟终端">
+        <div id="root-view" class="root-view">
+          <div id="main-scroll" class="conversation" tabindex="0" aria-label="主方对话内容"></div>
+          <div id="queue-line" class="queue-line" hidden></div>
+          <button id="agents-entry" class="collaboration-entry" type="button" aria-label="打开子方协作列表"></button>
+          <div class="model-line"><span class="project">CodebaseAgent</span><span id="model-info"></span></div>
+          <div class="composer"><span class="prompt">&gt; </span><textarea id="composer" rows="1" spellcheck="false" aria-label="主方输入" placeholder="补充当前任务 · Enter 发送 · Tab 排队"></textarea></div>
+          <div id="main-help" class="terminal-help"></div>
+          <div class="help-spacer"></div>
+        </div>
+        <div id="agents-layer" class="agents-layer" hidden>
+          <section class="agent-panel" role="dialog" aria-modal="true" aria-labelledby="list-title">
+            <div class="panel-title"><strong id="list-title">子方协作</strong><button id="close-list" type="button" aria-label="返回主方">esc</button></div>
+            <div class="list-summary" id="list-summary"></div>
+            <div class="search-line"><span class="accent">&gt; </span><input id="search" aria-label="搜索子方" placeholder="搜索名称或任务…" autocomplete="off"><button id="clear-search" aria-label="清空搜索" type="button" hidden>清除</button></div>
+            <div id="agent-list" class="agent-list" role="listbox" aria-label="直接子方"></div>
+            <div id="selected-summary" class="selected-summary"></div>
+            <div class="panel-footer"><span>↑↓ 选择 · Enter 查看 · Esc 返回</span><button id="refresh-list" type="button">R 刷新</button></div>
+          </section>
+        </div>
+        <section id="detail-view" class="detail-view" hidden aria-label="子方只读对话">
+          <div class="detail-nav"><button id="back-list" type="button">‹ 子方列表</button><span id="detail-name"></span><span class="muted">只读</span></div>
+          <div id="detail-meta" class="detail-meta"></div>
+          <div id="detail-scroll" class="conversation child-conversation" tabindex="0" aria-label="子方对话内容"></div>
+          <button id="new-messages" type="button" class="new-messages" hidden></button>
+          <div class="readonly-line"><span id="parent-status"></span><button id="back-parent" type="button">返回主方</button></div>
+          <div class="terminal-help detail-help">Esc 返回列表 · Ctrl+G 返回主方 · PgUp/PgDn 阅读</div>
+          <div class="help-spacer"></div>
+        </section>
+        <div id="terminal-notice" class="terminal-notice" role="status" hidden></div>
+      </div>
+      <section id="reference-panel" class="reference-panel" hidden>
+        <div class="reference-head"><strong>当前生产 draw 函数导出的真实字符缓冲</strong><select id="reference-choice" aria-label="源码基线场景"><option value="running-queue">运行 / 队列</option><option value="answer-zh-Hans-wide">普通对话</option><option value="language-popup">现有弹层</option></select></div>
+        <p>100 × 32，10 × 20 像素字符网格。公开模拟输入；不是旧设计图，也不是宿主终端截图。</p>
+        <img id="reference-image" src="reference/running-queue.svg" alt="当前 CBA 生产渲染字符缓冲">
+      </section>
+    </section>
+    <aside id="review-notes" class="review-notes" hidden>
+      <div class="note-kicker">本场景</div><h1 id="scenario-title"></h1><p id="scenario-description"></p>
+      <div class="note-section"><h2>可以这样检查</h2><ol id="scenario-checks"></ol></div>
+      <p class="note-foot">外侧工具条与本说明属于设计稿查看器，不属于正式 TUI。<a href="README.md">设计契约与源码映射</a></p>
+    </aside>
+  </main>
+  <script src="fixtures.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

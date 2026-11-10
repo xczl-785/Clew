@@ -1,0 +1,132 @@
+{
+  "scenarios": [
+    {
+      "id": "main-running",
+      "view": "main"
+    },
+    {
+      "id": "list",
+      "view": "list"
+    },
+    {
+      "id": "detail-running",
+      "view": "detail"
+    },
+    {
+      "id": "detail-idle",
+      "view": "detail"
+    },
+    {
+      "id": "detail-failed",
+      "view": "detail"
+    },
+    {
+      "id": "detail-unloaded",
+      "view": "detail"
+    },
+    {
+      "id": "detail-closing",
+      "view": "detail"
+    },
+    {
+      "id": "detail-unavailable",
+      "view": "detail"
+    },
+    {
+      "id": "list-empty",
+      "view": "list"
+    },
+    {
+      "id": "list-loading",
+      "view": "list"
+    },
+    {
+      "id": "list-error",
+      "view": "list"
+    },
+    {
+      "id": "list-no-match",
+      "view": "list"
+    },
+    {
+      "id": "main-idle",
+      "view": "main"
+    },
+    {
+      "id": "background",
+      "view": "detail"
+    }
+  ],
+  "checks": [
+    "production background token",
+    "production composer token",
+    "default terminal is 100 columns",
+    "wide viewport has no page/terminal horizontal overflow",
+    "list contains six direct children",
+    "search narrows results",
+    "Enter opens read-only child",
+    "child does not expose composer",
+    "detail metadata is collapsed by default",
+    "read-only guidance appears once",
+    "full task and model remain accessible",
+    "tool output expands",
+    "expanded tool flows through conversation",
+    "keyboard can reach long tool result tail",
+    "child reading position survives list round trip",
+    "parent draft preserved",
+    "parent reading position preserved",
+    "parent preservation fixture is actually scrolled",
+    "nonzero parent scroll survives child view",
+    "main-running renders content",
+    "list renders content",
+    "detail-running renders content",
+    "detail-idle renders content",
+    "detail-failed renders content",
+    "detail-unloaded renders content",
+    "detail-closing renders content",
+    "detail-unavailable renders content",
+    "list-empty renders content",
+    "list-loading renders content",
+    "list-error renders content",
+    "list-no-match renders content",
+    "main-idle renders content",
+    "background renders content",
+    "no-match is distinct",
+    "clear restores results",
+    "empty has no fabricated agents",
+    "loading can finish read-only",
+    "read failure can retry without dispatch",
+    "error diagnostic remains accessible",
+    "history retry preserves diagnostic",
+    "keyboard selection navigates",
+    "Escape returns to list",
+    "Escape returns to parent",
+    "parent updates while child is viewed",
+    "child reading position does not jump",
+    "parent completion does not leave child view",
+    "return clears parent unread",
+    "native buffer reference loads",
+    "completed child has no running tools",
+    "narrow list has no page/terminal horizontal overflow",
+    "narrow detail has no page/terminal horizontal overflow",
+    "soft-wrapped composer grows to visible rows",
+    "composer matches native left margin",
+    "soft wrap is remeasured after hidden child view",
+    "short terminal has no page/terminal horizontal overflow",
+    "short list retains usable scroll area",
+    "no page exceptions",
+    "all resources stay local"
+  ],
+  "screenshots": [
+    "main.png",
+    "list.png",
+    "detail.png",
+    "history-unavailable.png",
+    "narrow-list.png",
+    "narrow-detail.png",
+    "short-list.png"
+  ],
+  "errors": [],
+  "browser": "151.0.7922.34",
+  "viewportCount": 3
+}

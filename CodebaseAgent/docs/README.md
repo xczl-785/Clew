@@ -16,6 +16,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
 | [会话任务结构与主动压缩渐进计划](practice/session-task-compaction-plan.md) | 先调整现有任务结构、再接独立压缩的职责、阶段与验收；当前状态归STATUS | 推进普通任务结构调整或主动压缩时 | 方案、阶段依赖或验收边界变化时 |
+| [Subagent协作界面渐进计划](practice/subagent-collaboration-ui-plan.md) | 已通过H5设计到正式TUI的只读数据、视图导航、动态更新和U1–U5验收；当前状态归STATUS | 推进只读协作界面时 | 范围、职责或阶段依赖变化时 |
 | [显式命令规则与持久前缀授权](research/2026-11-10-explicit-command-rules.md) | 固定Codex规则体系、CBA裁剪与设计待决边界；延期条件归Deferred | 评估命令规则、持久授权或Full拒绝体验时 | 新证据或已选范围改变对照结论时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |
 | [BEHAVIOR_CONTRACT.md](contracts/BEHAVIOR_CONTRACT.md) | 行为契约总入口、核心循环、不变量与跨领域终态；路由到各主题契约 | 实现或评审行为时，从这里定位相关领域 | 行为契约经确认后变化时，更新唯一所属文件与入口链接 |
