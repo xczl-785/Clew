@@ -1,0 +1,296 @@
+//! Session workflows share one lifecycle; Agent remains the sole state owner.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    Regular,
+}
+
+pub(super) struct TaskContext<'a> {
+    turn_id: TurnId,
+    cancellation: &'a TurnCancellation,
+    active: &'a turn_input::ActiveTurnInput,
+    steerable: bool,
+}
+
+trait SessionTask<M: Model + Send, T: ToolExecutor, C: Compactor>: Send {
+    fn kind(&self) -> TaskKind;
+    fn initial_input_id(&self) -> Option<&str>;
+    fn accepts_steering(&self, has_inbox: bool) -> bool;
+    fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError>;
+    fn run(
+        self,
+        agent: &mut Agent<M, T, C>,
+        context: TaskContext<'_>,
+    ) -> impl Future<Output = Result<TaskOutput, TurnError>>;
+}
+
+/// The legacy single-input reply is projected only after its terminal is durable.
+pub(super) struct PendingAssistant {
+    pub(super) step_id: StepId,
+    pub(super) state: crate::history::AssistantState,
+}
+
+pub(super) enum TaskOutput {
+    Answer {
+        answer: FinalAnswer,
+        pending: Option<PendingAssistant>,
+    },
+}
+
+impl TaskOutput {
+    fn set_elapsed(&mut self, elapsed: u64) {
+        match self {
+            Self::Answer { answer, .. } => answer.elapsed_ms = elapsed,
+        }
+    }
+
+    fn install<M: Model + Send, T: ToolExecutor, C: Compactor>(
+        self,
+        agent: &mut Agent<M, T, C>,
+        turn_id: TurnId,
+    ) -> Self {
+        match self {
+            Self::Answer { answer, pending } => {
+                if let Some(pending) = pending {
+                    agent.observe_process_messages(turn_id, pending.step_id, &pending.state, false);
+                    agent
+                        .history
+                        .append_assistant_message_with_state(answer.content.clone(), pending.state);
+                }
+                Self::Answer {
+                    answer,
+                    pending: None,
+                }
+            }
+        }
+    }
+}
+
+fn elapsed_ms(started: std::time::Instant) -> u64 {
+    started.elapsed().as_millis().min(u64::MAX as u128) as u64
+}
+
+pub(super) enum RegularTask {
+    Question(String),
+    Submitted {
+        input: TurnInput,
+        committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
+    },
+    Collaboration,
+}
+
+impl<M: Model + Send, T: ToolExecutor, C: Compactor> SessionTask<M, T, C> for RegularTask {
+    fn kind(&self) -> TaskKind {
+        TaskKind::Regular
+    }
+    fn initial_input_id(&self) -> Option<&str> {
+        match self {
+            Self::Submitted { input, .. } => Some(input.id()),
+            _ => None,
+        }
+    }
+    fn accepts_steering(&self, has_inbox: bool) -> bool {
+        matches!(self, Self::Submitted { .. }) || has_inbox
+    }
+    fn prepare(&self, agent: &mut Agent<M, T, C>) -> Result<(), TurnError> {
+        if let Some(session) = agent.skills_session() {
+            session.clear_turn_authorization();
+            let (text, choices) = match self {
+                Self::Submitted { input, .. } => (input.content(), input.skills()),
+                Self::Question(question) => (question.as_str(), &[][..]),
+                Self::Collaboration => ("", &[][..]),
+            };
+            session
+                .select_input(text, choices)
+                .map_err(TurnError::from)?;
+        }
+        Ok(())
+    }
+
+    async fn run(
+        self,
+        agent: &mut Agent<M, T, C>,
+        context: TaskContext<'_>,
+    ) -> Result<TaskOutput, TurnError> {
+        let TaskContext {
+            turn_id,
+            cancellation,
+            active,
+            steerable,
+        } = context;
+        match self {
+            Self::Submitted { input, committed } => {
+                agent.record_turn_input(turn_id, input.clone())?;
+                if let Some(committed) = committed {
+                    committed(turn_id);
+                }
+                agent
+                    .load_input_skills(turn_id, &input, cancellation)
+                    .await?;
+            }
+            Self::Question(question) => {
+                agent.persist_event(
+                    turn_id,
+                    None,
+                    ThreadEvent::UserMessage {
+                        content: question.clone(),
+                    },
+                )?;
+                agent.history.append_user_message(question.clone());
+                if let Ok(input) = TurnInput::new("host-question", question) {
+                    agent
+                        .load_input_skills(turn_id, &input, cancellation)
+                        .await?;
+                }
+            }
+            Self::Collaboration => {}
+        }
+        let mut step_sequence = 0u64;
+        loop {
+            let answer = agent
+                .run_turn_steps(turn_id, &mut step_sequence, cancellation, active, steerable)
+                .await?;
+            if !steerable {
+                return Ok(answer);
+            }
+            // An outer recheck covers input arriving after the sampling loop returned.
+            if cancellation.is_cancelled() {
+                return Err(TurnError::Cancelled);
+            }
+            if active.has_pending()
+                || agent
+                    .collaboration_inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.has_pending_trigger())
+            {
+                continue;
+            }
+            agent.observe_run(RunObservation::TurnFinishing {
+                thread_id: agent.identity.thread_id.clone(),
+                session_id: agent.identity.session_id.clone(),
+                turn_id,
+            });
+            if cancellation.is_cancelled() {
+                return Err(TurnError::Cancelled);
+            }
+            // Admission and close share one lock. Extremely late accepted input is
+            // recorded by terminal persistence, without promising another sampling.
+            return Ok(answer);
+        }
+    }
+}
+
+impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
+    pub(super) async fn run_regular_task(
+        &mut self,
+        task: RegularTask,
+        cancellation: &TurnCancellation,
+    ) -> Result<FinalAnswer, TurnError> {
+        let output = self.run_task(task, cancellation).await?;
+        match output {
+            TaskOutput::Answer { answer, .. } => Ok(answer),
+        }
+    }
+
+    #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
+    async fn run_task<S: SessionTask<M, T, C>>(
+        &mut self,
+        task: S,
+        cancellation: &TurnCancellation,
+    ) -> Result<TaskOutput, TurnError> {
+        if self.persistence_failed {
+            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
+        }
+        if cancellation.is_cancelled() {
+            return Err(TurnError::Cancelled);
+        }
+        if let Some(prepare) = &mut self.turn_preparation
+            && let Some(prepared) = prepare().map_err(TurnError::from)?
+        {
+            self.model = prepared.model;
+            self.compactor = prepared.compactor;
+            self.limits = prepared.limits;
+            self.model_request_timing = prepared.model_request_timing;
+            self.usage_model_identity = prepared.usage_model_identity;
+            self.token_anchor = None;
+        }
+        self.refresh_skills(cancellation).await?;
+        task.prepare(self)?;
+        self.trace_records.clear();
+        let started = std::time::Instant::now();
+        let turn_id = self.allocate_turn_id();
+        let steerable = task.accepts_steering(self.collaboration_inbox.is_some());
+        let active =
+            self.turn_input
+                .begin(turn_id, task.initial_input_id(), steerable, task.kind());
+        tracing::Span::current().record("turn_id", turn_id.value());
+        self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
+        self.record_trace(turn_id, None, TraceEvent::TurnStarted);
+        let result = task
+            .run(
+                self,
+                TaskContext {
+                    turn_id,
+                    cancellation,
+                    active: &active,
+                    steerable,
+                },
+            )
+            .await;
+        match result {
+            Ok(mut output) => {
+                let elapsed = elapsed_ms(started);
+                output.set_elapsed(elapsed);
+                self.persist_event(
+                    turn_id,
+                    None,
+                    ThreadEvent::TurnCompleted {
+                        elapsed_ms: Some(elapsed),
+                    },
+                )?;
+                let output = output.install(self, turn_id);
+                self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
+                Ok(output)
+            }
+            Err(error) => {
+                match &error {
+                    TurnError::Cancelled => {
+                        self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
+                        self.record_trace(turn_id, None, TraceEvent::TurnCancelled);
+                    }
+                    TurnError::ThreadStore(_)
+                    | TurnError::SessionUnavailableAfterPersistenceFailure => {}
+                    _ => {
+                        let kind = error.failure_kind();
+                        self.persist_turn_failed(turn_id, kind)?;
+                        self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
+                    }
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+impl TurnError {
+    fn failure_kind(&self) -> TurnFailureKind {
+        match self {
+            Self::Skills(_) => TurnFailureKind::Skills,
+            Self::Model { .. } => TurnFailureKind::Model,
+            Self::History(_) => TurnFailureKind::History,
+            Self::ContextLimitExceeded { .. } | Self::ContextTokenLimitExceeded { .. } => {
+                TurnFailureKind::ContextLimit
+            }
+            Self::CompactionFailed { .. } => TurnFailureKind::Compaction,
+            Self::IneffectiveCompaction { .. } => TurnFailureKind::IneffectiveCompaction,
+            Self::ContextLimitExceededAfterCompaction { .. }
+            | Self::ContextTokenLimitExceededAfterCompaction { .. } => {
+                TurnFailureKind::ContextLimitAfterCompaction
+            }
+            Self::Cancelled
+            | Self::ThreadStore(_)
+            | Self::SessionUnavailableAfterPersistenceFailure => unreachable!("not a task failure"),
+        }
+    }
+}

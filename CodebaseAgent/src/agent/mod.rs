@@ -14,14 +14,17 @@ use crate::tools::{NoTools, ToolExecutionRuntime, ToolExecutor};
 use std::time::Duration;
 use tokio::sync::watch;
 
+mod context_compaction;
 mod context_limit;
 mod diagnostics;
 mod model_sampling;
 mod turn_context;
 use tracing::Instrument;
 mod skills;
+mod tasks;
 mod tool_batch;
 mod turn_input;
+pub use tasks::TaskKind;
 #[cfg(test)]
 mod turn_preparation_tests;
 use context_limit::ContextLimit;
@@ -756,6 +759,16 @@ impl From<ModelError> for TurnError {
     }
 }
 
+impl From<crate::skills::SkillError> for TurnError {
+    fn from(error: crate::skills::SkillError) -> Self {
+        if error == crate::skills::SkillError::Cancelled {
+            Self::Cancelled
+        } else {
+            Self::Skills(error)
+        }
+    }
+}
+
 impl From<HistoryError> for TurnError {
     fn from(error: HistoryError) -> Self {
         Self::History(error)
@@ -937,7 +950,8 @@ where
         &mut self,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(None, None, cancellation, None).await
+        self.run_regular_task(tasks::RegularTask::Collaboration, cancellation)
+            .await
     }
     /// Bind a shared execution owner before running this Agent.
     pub fn with_tool_execution_runtime(mut self, runtime: ToolExecutionRuntime) -> Self {
@@ -1218,8 +1232,14 @@ where
         cancellation: &TurnCancellation,
         committed: impl FnOnce(TurnId) + Send + 'static,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(None, Some(input), cancellation, Some(Box::new(committed)))
-            .await
+        self.run_regular_task(
+            tasks::RegularTask::Submitted {
+                input,
+                committed: Some(Box::new(committed)),
+            },
+            cancellation,
+        )
+        .await
     }
 
     /// Explicit opt-in; existing callers keep their single-input Turn behavior.
@@ -1228,8 +1248,14 @@ where
         input: TurnInput,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(None, Some(input), cancellation, None)
-            .await
+        self.run_regular_task(
+            tasks::RegularTask::Submitted {
+                input,
+                committed: None,
+            },
+            cancellation,
+        )
+        .await
     }
 
     pub async fn run_turn_with_cancellation(
@@ -1237,144 +1263,23 @@ where
         question: impl Into<String>,
         cancellation: &TurnCancellation,
     ) -> Result<FinalAnswer, TurnError> {
-        self.run_turn_input(Some(question.into()), None, cancellation, None)
+        self.run_regular_task(tasks::RegularTask::Question(question.into()), cancellation)
             .await
-    }
-
-    #[tracing::instrument(skip_all, fields(thread_id = self.identity.thread_id.as_str(), session_id = self.identity.session_id.as_str(), turn_id = tracing::field::Empty))]
-    async fn run_turn_input(
-        &mut self,
-        question: Option<String>,
-        initial_input: Option<TurnInput>,
-        cancellation: &TurnCancellation,
-        committed: Option<Box<dyn FnOnce(TurnId) + Send>>,
-    ) -> Result<FinalAnswer, TurnError> {
-        if self.persistence_failed {
-            return Err(TurnError::SessionUnavailableAfterPersistenceFailure);
-        }
-        if cancellation.is_cancelled() {
-            return Err(TurnError::Cancelled);
-        }
-        if let Some(prepare) = &mut self.turn_preparation
-            && let Some(prepared) = prepare().map_err(TurnError::from)?
-        {
-            self.model = prepared.model;
-            self.compactor = prepared.compactor;
-            self.limits = prepared.limits;
-            self.model_request_timing = prepared.model_request_timing;
-            self.usage_model_identity = prepared.usage_model_identity;
-            self.token_anchor = None;
-        }
-        self.refresh_skills(cancellation).await?;
-        if let Some(session) = self.skills_session() {
-            session.clear_turn_authorization();
-            let text = initial_input
-                .as_ref()
-                .map(TurnInput::content)
-                .or(question.as_deref())
-                .unwrap_or("");
-            let choices = initial_input.as_ref().map(TurnInput::skills).unwrap_or(&[]);
-            session
-                .select_input(text, choices)
-                .map_err(TurnError::Skills)?;
-        }
-        self.trace_records.clear();
-        let started = std::time::Instant::now();
-        let turn_id = self.allocate_turn_id();
-        let steerable = initial_input.is_some() || self.collaboration_inbox.is_some();
-        let active = self.turn_input.begin(
-            turn_id,
-            initial_input.as_ref().map(TurnInput::id),
-            steerable,
-        );
-        tracing::Span::current().record("turn_id", turn_id.value());
-        self.persist_event(turn_id, None, ThreadEvent::TurnStarted)?;
-        self.record_trace(turn_id, None, TraceEvent::TurnStarted);
-        if let Some(input) = initial_input {
-            self.record_turn_input(turn_id, input.clone())?;
-            if let Some(committed) = committed {
-                committed(turn_id);
-            }
-            self.load_input_skills(turn_id, &input, cancellation)
-                .await?;
-        } else if let Some(question) = question {
-            self.persist_event(
-                turn_id,
-                None,
-                ThreadEvent::UserMessage {
-                    content: question.clone(),
-                },
-            )?;
-            self.history.append_user_message(question.clone());
-            if let Ok(input) = TurnInput::new("host-question", question) {
-                self.load_input_skills(turn_id, &input, cancellation)
-                    .await?;
-            }
-        }
-        let mut step_sequence = 0u64;
-        loop {
-            let mut answer = self
-                .run_turn_steps(
-                    turn_id,
-                    started,
-                    &mut step_sequence,
-                    cancellation,
-                    &active,
-                    steerable,
-                )
-                .await?;
-            if !steerable {
-                return Ok(answer);
-            }
-            // An outer recheck covers input arriving after the sampling loop returned.
-            if cancellation.is_cancelled() {
-                return self.cancel_turn(turn_id);
-            }
-            if active.has_pending()
-                || self
-                    .collaboration_inbox
-                    .as_ref()
-                    .is_some_and(|inbox| inbox.has_pending_trigger())
-            {
-                continue;
-            }
-            self.observe_run(RunObservation::TurnFinishing {
-                thread_id: self.identity.thread_id.clone(),
-                session_id: self.identity.session_id.clone(),
-                turn_id,
-            });
-            if cancellation.is_cancelled() {
-                return self.cancel_turn(turn_id);
-            }
-            // Admission and close share one lock. Extremely late accepted input is
-            // recorded by terminal persistence, without promising another sampling.
-            answer.elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            self.persist_event(
-                turn_id,
-                None,
-                ThreadEvent::TurnCompleted {
-                    elapsed_ms: Some(answer.elapsed_ms),
-                },
-            )?;
-            self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
-            return Ok(answer);
-        }
     }
 
     async fn run_turn_steps(
         &mut self,
         turn_id: TurnId,
-        started: std::time::Instant,
         step_sequence: &mut u64,
         cancellation: &TurnCancellation,
         active: &turn_input::ActiveTurnInput,
         steerable: bool,
-    ) -> Result<FinalAnswer, TurnError> {
+    ) -> Result<tasks::TaskOutput, TurnError> {
         let mut use_compacted_request_once = false;
 
         loop {
             if cancellation.is_cancelled() {
-                return self.cancel_turn(turn_id);
+                return Err(TurnError::Cancelled);
             }
             // Initial input receives its first sampling before later supplements.
             if *step_sequence > 0 {
@@ -1384,7 +1289,7 @@ where
                     self.record_turn_input(turn_id, input.clone())?;
                 }
                 if !pending.is_empty() {
-                    self.refresh_skills_in_turn(turn_id, cancellation).await?;
+                    self.refresh_authorized_skills(cancellation).await?;
                 }
                 for input in &pending {
                     self.load_input_skills(turn_id, input, cancellation).await?;
@@ -1394,7 +1299,7 @@ where
                 .skills_session()
                 .is_some_and(|session| session.needs_refresh())
             {
-                self.refresh_skills_in_turn(turn_id, cancellation).await?;
+                self.refresh_authorized_skills(cancellation).await?;
             }
             self.record_collaboration_input(turn_id)?;
             let prepared = self.prepare_model_request(turn_id)?;
@@ -1406,7 +1311,7 @@ where
                 request_bytes,
                 request_tokens,
             ) {
-                self.compact_before_next_step(turn_id, &prepared, cancellation)
+                self.compact_context(turn_id, &prepared, cancellation)
                     .await?;
                 use_compacted_request_once = true;
                 continue;
@@ -1414,7 +1319,7 @@ where
             use_compacted_request_once = false;
             self.check_request_capacity(turn_id, &prepared)?;
             if cancellation.is_cancelled() {
-                return self.cancel_turn(turn_id);
+                return Err(TurnError::Cancelled);
             }
             self.accept_prepared_world_state(turn_id, &prepared)?;
             *step_sequence += 1;
@@ -1434,12 +1339,11 @@ where
                 ModelResponse::WithState { .. } => unreachable!("assistant state normalized"),
                 ModelResponse::FinalText(content) => {
                     if !steerable {
-                        return self.complete_turn(
+                        return self.prepare_single_answer(
                             turn_id,
                             step_id,
                             content,
                             assistant_state,
-                            started,
                         );
                     }
                     self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
@@ -1462,7 +1366,7 @@ where
                         content: content.clone(),
                     });
                     if cancellation.is_cancelled() {
-                        return self.cancel_turn(turn_id);
+                        return Err(TurnError::Cancelled);
                     }
                     if active.has_pending()
                         || self
@@ -1472,9 +1376,12 @@ where
                     {
                         continue;
                     }
-                    return Ok(FinalAnswer {
-                        content,
-                        elapsed_ms: 0,
+                    return Ok(tasks::TaskOutput::Answer {
+                        answer: FinalAnswer {
+                            content,
+                            elapsed_ms: 0,
+                        },
+                        pending: None,
                     });
                 }
                 ModelResponse::ToolCalls(batch) => {
@@ -1643,11 +1550,8 @@ where
         turn_id: TurnId,
     ) -> Result<PreparedModelRequest, TurnError> {
         let history = self.history.entries().to_vec();
-        self.validate_skill_request()
-            .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = self
-            .model_request(history)
-            .map_err(|error| self.fail_skills(turn_id, error))?;
+        self.validate_skill_request().map_err(TurnError::from)?;
+        let request = self.model_request(history).map_err(TurnError::from)?;
         let encoded_bytes = request.encoded_size_bytes();
         let estimated_tokens = self
             .model
@@ -1684,14 +1588,13 @@ where
         })
     }
 
-    fn complete_turn(
+    fn prepare_single_answer(
         &mut self,
         turn_id: TurnId,
         step_id: StepId,
         content: String,
         assistant_state: crate::history::AssistantState,
-        started: std::time::Instant,
-    ) -> Result<FinalAnswer, TurnError> {
+    ) -> Result<tasks::TaskOutput, TurnError> {
         self.record_trace(turn_id, Some(step_id), TraceEvent::ModelReturnedFinalAnswer);
         self.persist_event(
             turn_id,
@@ -1701,21 +1604,15 @@ where
                 assistant_state: assistant_state.clone(),
             },
         )?;
-        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-        self.persist_event(
-            turn_id,
-            None,
-            ThreadEvent::TurnCompleted {
-                elapsed_ms: Some(elapsed_ms),
+        Ok(tasks::TaskOutput::Answer {
+            answer: FinalAnswer {
+                content,
+                elapsed_ms: 0,
             },
-        )?;
-        self.observe_process_messages(turn_id, step_id, &assistant_state, false);
-        self.history
-            .append_assistant_message_with_state(content.clone(), assistant_state);
-        self.record_trace(turn_id, None, TraceEvent::TurnCompleted);
-        Ok(FinalAnswer {
-            content,
-            elapsed_ms,
+            pending: Some(tasks::PendingAssistant {
+                step_id,
+                state: assistant_state,
+            }),
         })
     }
 
@@ -1952,12 +1849,6 @@ where
         )
     }
 
-    fn cancel_turn<R>(&mut self, turn_id: TurnId) -> Result<R, TurnError> {
-        self.persist_event(turn_id, None, ThreadEvent::TurnCancelled)?;
-        self.record_trace(turn_id, None, TraceEvent::TurnCancelled);
-        Err(TurnError::Cancelled)
-    }
-
     fn fail_for_history(
         &mut self,
         turn_id: TurnId,
@@ -1970,30 +1861,7 @@ where
             Some(step_id),
             TraceEvent::HistoryRejected { operation, error },
         );
-        if let Err(store_error) = self.persist_turn_failed(turn_id, TurnFailureKind::History) {
-            return store_error;
-        }
-        self.record_trace(
-            turn_id,
-            None,
-            TraceEvent::TurnFailed {
-                kind: TurnFailureKind::History,
-            },
-        );
         TurnError::History(error)
-    }
-
-    fn fail_compaction(
-        &mut self,
-        turn_id: TurnId,
-        kind: TurnFailureKind,
-        error: TurnError,
-    ) -> TurnError {
-        if let Err(store_error) = self.persist_turn_failed(turn_id, kind) {
-            return store_error;
-        }
-        self.record_trace(turn_id, None, TraceEvent::TurnFailed { kind });
-        error
     }
 
     fn record_compaction_failed(

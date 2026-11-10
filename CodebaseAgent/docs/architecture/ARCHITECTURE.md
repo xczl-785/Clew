@@ -69,7 +69,7 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 拥有：
 
 - Thread、Session、Turn 和 Step 的生命周期；
-- `run_turn` 主循环；
+- Session task 的统一运行与普通对话的模型—工具循环；
 - 每个 Step 的 ModelRequest 快照组装；
 - 拥有稳定的编码 instructions：正文位于 `src/prompts/coding.md`，与压缩提示词一样通过 `include_str!` 编译时嵌入；`model_instructions`仅返回固定正文。原能力与权限说明由World State宿主事实承接。规则快照经独立`ModelRequest.instruction_context`携带，由模型适配器投影为user消息，不混入基础system指令。普通请求、Skills准备、压缩及恢复容量检查使用同一完整请求来源，不新增提示管理服务或独立模式状态；
 - 继续、完成、失败和取消的判断；
@@ -89,9 +89,11 @@ M4的`SubagentCatalog`绑定`ConversationCatalog`，拥有父子关系发现、�
 - 在记录 TraceRecord 后把同一记录交给可选的进程内运行观察者；观察投递不返回领域失败，也不控制 Turn。
 - 向同一个运行观察者提供与 CallId、TurnId 和 StepId 关联的本地工具详情投影；该投影不改变低敏感 Trace 边界，也不是 History 或持久 Thread 的替代事实源。
 
-`Agent` 是 Turn 生命周期的单一所有者，`run_turn` 只编排内部阶段。`run_turn_steps` 保留输入消费、Step 推进、响应提交与终止分支；`agent/turn_context.rs` 的私有阶段处理自动压缩、checkpoint 提交与容量门禁，`agent/model_sampling.rs` 处理单 Step 采样、尝试观察及响应归一。两者均为同一 Agent 的私有方法，不新增状态所有者。模型请求准备、成功终态提交、Call batch 提交和工具 Output 提交由私有阶段函数表达，不为这些阶段建立可独立漂移的 service 所有者。提交阶段保持“候选 History 校验、持久化、运行态应用”的顺序。
+`Agent` 是 Turn 生命周期的单一所有者。`agent/tasks.rs` 以私有 `SessionTask` 契约表达任务准备与执行，当前由 `RegularTask` 承接单问题、显式输入和协作唤醒；原 `run_turn`、带取消及 Steer 的入口和协作入口均委托到同一 `run_task` runner。runner 统一执行运行前准备、登记活动输入、提交 `TurnStarted`，并独占完成、失败和取消终态的持久化及 Trace；任务内部只返回结果或错误，持久化失败沿既有 Session fail-stop 边界处理。普通对话的 `run_turn_steps` 保留输入消费、Step 推进、响应提交与循环终止判断。
 
-`agent/turn_input.rs` 提供绑定单个 Agent 实例的 `TurnInputHandle`，短时互斥只保护活动 Turn 的输入准入、提交身份集合与待消费顺序，不跨模型/工具等待持锁。`ActiveTurnInput` 随执行作用域退出清理登记，句柄不能写 History 或自行启动执行。`run_turn_input` 拥有启动与外层收尾，`run_turn_steps` 复用原模型—工具循环；严格输入只在显式 `run_turn_with_steering` 入口启用，原 `run_turn`/`run_turn_with_cancellation` 保持单问题兼容行为。
+`agent/turn_context.rs` 只负责自动压缩阈值判断与请求容量门禁；`agent/context_compaction.rs` 的 `compact_context` 是共享的压缩机制，负责候选生成、Skills 与 World State 上下文、有效缩减及容量校验、取消边界、checkpoint 提交和 History 替换，成功返回已持久化的 `CompactionReceipt`。它发布压缩 Trace，但不提交 Turn 终态。`agent/model_sampling.rs` 处理单 Step 采样、尝试观察及响应归一。这些均为同一 Agent 的私有阶段，不新增状态所有者。Call batch 和工具 Output 提交同样保留为私有阶段；提交保持“候选 History 校验、持久化、运行态应用”的顺序。
+
+`agent/turn_input.rs` 提供绑定单个 Agent 实例的 `TurnInputHandle`，短时互斥只保护活动 Turn 的输入准入、提交身份集合与待消费顺序，不跨模型/工具等待持锁。`ActiveTurnInput` 随执行作用域退出清理登记，句柄不能写 History 或自行启动执行。任务分类 `TaskKind` 与输入策略独立登记：当前分类为 `Regular`，是否接受 Steer 由任务入口及协作 inbox 决定，不能从分类推导。显式 `run_turn_with_steering` 接受运行中输入；原 `run_turn`/`run_turn_with_cancellation` 在未配置协作 inbox 时保持单问题兼容行为。
 
 可 Steer 路径按消息提交完整助手回复，随后决定是否继续同一 Turn；消息持久化成功后发布 `UserMessageRecorded` / `AssistantMessageCommitted` 观察事件。`TurnFinishing` 表达采样结束进入收尾，不是关闭准入或模型已读证明；终态提交前关闭准入并处理剩余输入。观察投递仍不决定持久成功，回执事件含正文，不进入低敏感 Trace/日志。客户端待发队列与这些运行时输入是不同责任，已接入的 TUI 协调见[交互展示架构](interaction.md)。
 

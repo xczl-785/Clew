@@ -64,6 +64,7 @@ struct InputState {
 
 struct ActiveInput {
     turn_id: TurnId,
+    kind: super::TaskKind,
     accepting: bool,
     steerable: bool,
     pending: VecDeque<TurnInput>,
@@ -111,6 +112,17 @@ impl TurnInputHandle {
             .map(|active| active.turn_id)
     }
 
+    /// Current task classification; identity and input policy stay in the same registry.
+    pub fn active_task_kind(&self) -> Option<super::TaskKind> {
+        self.state
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .filter(|a| a.accepting)
+            .map(|a| a.kind)
+    }
+
     /// Success acknowledges admission only, not persistence or model visibility.
     pub fn steer(&self, expected: TurnId, input: TurnInput) -> Result<TurnId, SteerError> {
         let mut state = self.state.lock().unwrap();
@@ -143,11 +155,13 @@ impl TurnInputHandle {
         turn_id: TurnId,
         initial_id: Option<&str>,
         steerable: bool,
+        kind: super::TaskKind,
     ) -> ActiveTurnInput {
         let mut state = self.state.lock().unwrap();
         assert!(state.active.is_none(), "one active Turn per Agent");
         state.active = Some(ActiveInput {
             turn_id,
+            kind,
             accepting: true,
             steerable,
             pending: VecDeque::new(),

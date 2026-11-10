@@ -41,7 +41,7 @@ pub use agent::{
     ModelRequestTimingError, ModelRetryPolicy, ModelRetryPolicyError, ObservationDeliveryError,
     PreparedTurn, ProcessContent, RestoredContextState, RestoredConversationEntry,
     RestoredSessionView, RunObservation, RunObserver, SessionId, SessionIdentity,
-    SessionIdentityError, SteerError, StepId, ThreadId, TokenContextPolicy, ToolOutcome,
+    SessionIdentityError, SteerError, StepId, TaskKind, ThreadId, TokenContextPolicy, ToolOutcome,
     TraceEvent, TraceRecord, TurnCancellation, TurnError, TurnFailureKind, TurnId, TurnInput,
     TurnInputError, TurnInputHandle,
 };

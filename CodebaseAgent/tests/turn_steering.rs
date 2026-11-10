@@ -1,3 +1,4 @@
+use codebase_agent::TaskKind;
 use codebase_agent::{
     Agent, AgentLimits, HistoryEntry, ModelResponse, ProviderCallId, SessionIdentity,
     ToolCallIntent, ToolExecutor, ToolJob, ToolResult, TurnCancellation, TurnInput,
@@ -209,12 +210,14 @@ async fn dropping_the_running_future_closes_admission_and_legacy_turns_reject_st
     let worker = tokio::spawn(async move { agent.run_turn("legacy").await });
     let gate = gates.recv().await.unwrap();
     let turn = handle.active_turn_id().unwrap();
+    assert_eq!(handle.active_task_kind(), Some(TaskKind::Regular));
     assert_eq!(
         handle.steer(turn, input("s", "supplement")),
         Err(SteerError::ActiveTurnNotSteerable)
     );
     worker.abort();
     assert!(worker.await.unwrap_err().is_cancelled());
+    assert_eq!(handle.active_task_kind(), None);
     assert_eq!(
         handle.steer(turn, input("s", "supplement")),
         Err(SteerError::NoActiveTurn)
@@ -262,6 +265,24 @@ async fn accepted_extremely_late_input_is_recorded_without_claiming_model_consum
         .run_turn_with_steering(input("initial", "question"), &TurnCancellation::new())
         .await
         .unwrap();
+    let terminal = agent
+        .trace_records()
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.event(),
+                codebase_agent::TraceEvent::TurnCompleted
+                    | codebase_agent::TraceEvent::TurnCancelled
+                    | codebase_agent::TraceEvent::TurnFailed { .. }
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(terminal.len(), 1);
+    assert!(matches!(
+        terminal[0].event(),
+        codebase_agent::TraceEvent::TurnCompleted
+    ));
+    assert_eq!(handle.active_task_kind(), None);
     let (model, _, history) = agent.into_parts();
     assert_eq!(model.received_requests().len(), 1);
     assert_eq!(model.received_requests()[0].history().len(), 1);

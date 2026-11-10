@@ -304,7 +304,7 @@ where
             self.commit_batch_slot(turn_id, step_id, call, state)?;
         }
         if cancellation.is_cancelled() {
-            return self.cancel_turn(turn_id);
+            return Err(TurnError::Cancelled);
         }
         Ok(())
     }

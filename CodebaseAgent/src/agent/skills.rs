@@ -47,13 +47,6 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         Ok(())
     }
 
-    pub(super) fn fail_skills(&mut self, turn_id: TurnId, error: SkillError) -> TurnError {
-        if error == SkillError::Cancelled {
-            return self.cancel_turn::<()>(turn_id).unwrap_err();
-        }
-        self.fail_compaction(turn_id, TurnFailureKind::Skills, TurnError::Skills(error))
-    }
-
     pub(super) async fn load_input_skills(
         &mut self,
         turn_id: TurnId,
@@ -65,7 +58,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         };
         let selections = session
             .select_input(input.content(), input.skills())
-            .map_err(|error| self.fail_skills(turn_id, error))?;
+            .map_err(TurnError::from)?;
         if selections.is_empty() {
             return Ok(());
         }
@@ -75,9 +68,9 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 worker_session.prepare_explicit(&selections, token)
             })
             .await
-            .map_err(|error| self.fail_skills(turn_id, error))?;
+            .map_err(TurnError::from)?;
         if cancellation.is_cancelled() {
-            return self.cancel_turn(turn_id);
+            return Err(TurnError::Cancelled);
         }
         let mut history = self.history.entries().to_vec();
         history.extend(
@@ -87,11 +80,8 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
                 .cloned()
                 .map(HistoryEntry::SkillContext),
         );
-        self.validate_skill_request()
-            .map_err(|error| self.fail_skills(turn_id, error))?;
-        let request = self
-            .model_request(history)
-            .map_err(|error| self.fail_skills(turn_id, error))?;
+        self.validate_skill_request().map_err(TurnError::from)?;
+        let request = self.model_request(history).map_err(TurnError::from)?;
         let candidate = PreparedModelRequest {
             encoded_bytes: request.encoded_size_bytes(),
             estimated_tokens: self
@@ -120,7 +110,7 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         }
         session
             .accept_explicit(&prepared)
-            .map_err(|error| self.fail_skills(turn_id, error))?;
+            .map_err(TurnError::from)?;
         self.record_trace(
             turn_id,
             None,
@@ -131,37 +121,30 @@ impl<M: Model + Send, T: ToolExecutor, C: Compactor> Agent<M, T, C> {
         Ok(())
     }
 
-    pub(super) async fn refresh_skills_in_turn(
+    pub(super) async fn refresh_authorized_skills(
         &mut self,
-        turn_id: TurnId,
         cancellation: &TurnCancellation,
     ) -> Result<(), TurnError> {
-        match self.refresh_skills(cancellation).await {
-            Err(TurnError::Cancelled) => self.cancel_turn(turn_id),
-            Err(TurnError::Skills(error)) => Err(self.fail_skills(turn_id, error)),
-            Ok(()) => self
-                .skills_session()
-                .map_or(Ok(()), |session| session.validate_current_authorization())
-                .map_err(|error| self.fail_skills(turn_id, error)),
-            other => other,
-        }
+        self.refresh_skills(cancellation).await?;
+        self.skills_session()
+            .map_or(Ok(()), |session| session.validate_current_authorization())
+            .map_err(TurnError::from)
     }
 
     pub(super) async fn compacted_skill_usage(
         &mut self,
-        turn_id: TurnId,
         cancellation: &TurnCancellation,
     ) -> Result<SkillUsageManifest, TurnError> {
         let usage = self.history.skill_usage_manifest();
         let Some(session) = self.skills_session() else {
             return Ok(usage);
         };
-        self.refresh_skills_in_turn(turn_id, cancellation).await?;
+        self.refresh_authorized_skills(cancellation).await?;
         // Revalidation only reads the installed catalog, like request projection
         // below. It must not require a repository worker while a command owns it.
         session
             .revalidate_manifest(&usage, cancellation)
-            .map_err(|error| self.fail_skills(turn_id, error))
+            .map_err(TurnError::from)
     }
 
     pub(super) fn validate_skill_request(&self) -> Result<(), SkillError> {

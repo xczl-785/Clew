@@ -114,11 +114,11 @@ where
         ));
         let model_result = tokio::select! {
             biased;
-            () = cancellation.cancelled() => return self.cancel_turn(turn_id),
+            () = cancellation.cancelled() => return Err(TurnError::Cancelled),
             result = model_request => result,
         };
         if cancellation.is_cancelled() {
-            return self.cancel_turn(turn_id);
+            return Err(TurnError::Cancelled);
         }
 
         let sample = match model_result {
@@ -130,14 +130,6 @@ where
                     turn_id,
                     Some(step_id),
                     TraceEvent::ModelFailed { kind, reason },
-                );
-                self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
-                self.record_trace(
-                    turn_id,
-                    None,
-                    TraceEvent::TurnFailed {
-                        kind: TurnFailureKind::Model,
-                    },
                 );
                 return Err(TurnError::Model {
                     kind,
@@ -161,14 +153,6 @@ where
                     turn_id,
                     Some(step_id),
                     TraceEvent::ModelFailed { kind, reason },
-                );
-                self.persist_turn_failed(turn_id, TurnFailureKind::Model)?;
-                self.record_trace(
-                    turn_id,
-                    None,
-                    TraceEvent::TurnFailed {
-                        kind: TurnFailureKind::Model,
-                    },
                 );
                 return Err(TurnError::Model {
                     kind,
