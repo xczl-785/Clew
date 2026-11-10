@@ -6,13 +6,23 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Model access lifecycle accepted; no new implementation selected` |
-| Active | 本轮接入生命周期及列表文案已由用户确认通过，无新的实施切片；前序交付仍保留各自独立体验/验证边界 |
-| Recommended action | 本轮已收口；后续按用户选择处理Deferred或真实服务反馈，Go及前三家专项不据本次确认统一验收，百炼继续暂停 |
+| State | `Pre-MCP deferred topics selected; behavior discussion pending` |
+| Active | 用户已选定恢复入口整理、主动提前压缩、Subagent协作界面三项作为后续讨论与落地候选；当前仅记录安排，尚无已确认实施切片；前序交付仍保留独立体验/验证边界 |
+| Recommended action | 稍后先讨论三项的行为范围与实施顺序，再按确认结果落地；下一功能阶段为MCP，联动评估入口见[Deferred](DEFERRED.md#mcp阶段联动评估)。Go及前三家专项不据本次选择统一验收，百炼继续暂停 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
+
+### MCP前延期项选择（2026-11-10）
+
+用户接受以下三项作为后续讨论与落地方向，明确稍后再讨论；此次只变更记录，不提前实施。以下顺序是讨论入口顺序，尚未确定实施先后及完整方案：
+
+1. [`--resume`整理与会话装配收敛](DEFERRED.md#--resume-功能再设计和整理deferred)：保留文件恢复和保存的仓库绑定，讨论普通/文件入口职责及公共装配；跨机器迁移、最近会话和无界面执行不自动纳入。
+2. [主动请求模型提前压缩](DEFERRED.md#0003-交互与适配器增强)：讨论模型生成摘要的主动入口、活动Turn互斥、失败/取消和checkpoint；不自动启动远端原生压缩。
+3. [Subagent协作界面](DEFERRED.md#subagent-协作界面)：讨论子方列表、状态与只读查看对话，保持协作派工边界；多窗口生命周期和后台持续执行不自动纳入。
+
+下一功能阶段为MCP。动态工具声明、审批/活动展示、连接生命周期及条件性Skills工具依赖统一按[联动评估入口](DEFERRED.md#mcp阶段联动评估)设计，具体优化仍按证据选取，不将全部延期项变成MCP前置。
 
 ### SDK扩展渐进计划（2026-11-09）
 

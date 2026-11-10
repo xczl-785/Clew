@@ -2,11 +2,13 @@
 
 2026-11-05用户确认Skills部分验收通过，S14（监控/刷新）随S22-D（目录同步及World State接入）关闭，证据见[交付记录](archive/2026-11-05-skills-sync-delivery.md#用户验收与收口)。本文只维护尚未实施的七项增强及其重新启动条件；满足条件仅可提议启动，不自动构成授权。原完整范围和验收要求保留于[归档计划](archive/skills/skills-sync-plan.md)，现行能力见[Skills能力](capabilities/skills-local-packages.md)。
 
+这些编号表示已有Skills能力之外的增强，不代表Skills主功能未完成；S23包含通用工具声明机制，只因历史来源保留在本表。下一功能阶段为MCP，S23和S24-D中的工具依赖字段按[联动评估](DEFERRED.md#mcp阶段联动评估)纳入设计，其余项保持各自启动条件；不整体重开Skills实践。
+
 | ID | 延期内容 | 当前替代与延期理由 | 重新启动条件 |
 | --- | --- | --- | --- |
 | S18 | 子 Agent 按角色覆盖 Skill 启用/隐式策略 | 本次处理已有父子配置继承、独立发现和内容背景；当前没有独立角色配置体系 | 出现需要不同角色隔离方法集的具体任务，明确配置所有者和继承/覆盖语义 |
-| S23 | AdditionalTools增量工具声明及其他提示缓存增强 | Skill监控、目录发送和目录增量统一归S22-D；World State的能力文本不是ToolSpec增量，当前仍发送完整工具集，通用工具声明增量与Provider缓存增强独立保留本项 | 基于[缓存专题](archive/2026-11-05-recent-delivery-history.md#缓存命中检测与-usage)实际结果、真实动态工具需求及Provider支持逐项启动；若S22-D确有依赖，明确协同范围和各自验收，不能默认扩大到所有协议 |
-| S24-D | agents/openai.yaml 的剩余 UI、依赖及宿主元数据兼容 | 2026-10-27 display_name / short_description 最小子集已实现验证，见[交付](archive/2026-10-27-skills-display-metadata.md)；剩余图标、品牌色、default_prompt、工具依赖及产品限制继续延期，不把文件当 Subagent 创建开关 | 出现明确的视觉/输入引导消费者或宿主/依赖需求时按字段启动；依赖安装和执行还须遵守 S25，不能整体宣称兼容 |
+| S23 | AdditionalTools增量工具声明及其他提示缓存增强 | Skill监控、目录发送和目录增量统一归已收口S22-D；World State的能力文本不是ToolSpec增量，当前仍发送完整工具集，通用工具声明增量与Provider缓存增强独立保留本项 | MCP阶段必须评估动态工具声明的身份、发布、失效与模型可见性；增量协议及缓存优化基于[缓存专题](archive/2026-11-05-recent-delivery-history.md#缓存命中检测与-usage)实际结果和Provider支持逐项选择，不要求MCP首版整体实现或扩大到所有协议 |
+| S24-D | agents/openai.yaml 的剩余 UI、依赖及宿主元数据兼容 | 2026-10-27 display_name / short_description 最小子集已实现验证，见[交付](archive/2026-10-27-skills-display-metadata.md)；剩余图标、品牌色、default_prompt、工具依赖及产品限制继续延期，不把文件当 Subagent 创建开关 | MCP首批Skill出现具体工具依赖时，按字段评估依赖身份、可用性和缺失处理；视觉/输入引导字段仍待明确消费者，依赖安装和执行还须遵守S25，不能整体宣称兼容 |
 | S25 | Skill 脚本执行、依赖安装、写入与权限审批 | 应用已有[受限命令](capabilities/restricted-commands.md)和[受控编辑](capabilities/coding-edits.md)，通用执行、安装和写入可在宿主有效权限内处理；Skill读取本身仍不授予这些权限。Skill专属依赖/执行集成或审批机制尚未提供，不将通用编码能力重复列为缺口 | 用户明确启动本专题并提出具体Skill脚本、依赖或写入场景时，复用现有工具，确定Skills专属联动、权限、审批、副作用及失败恢复；不再以前置code agent转型作为启动条件，也不重复建设通用执行系统 |
 | S27 | Executor、Cloud、Custom 等远端来源 | 本次只读本地获准包，不建空泛来源框架 | 用户指定具体远端来源、连接方式与使用场景；明确 authority/package/resource、认证、刷新、断连与引用解析边界 |
 
