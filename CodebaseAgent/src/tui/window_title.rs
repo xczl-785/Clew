@@ -13,7 +13,7 @@ pub(super) enum Activity {
 
 impl Activity {
     pub(super) fn is_animated(self) -> bool {
-        self != Self::Idle
+        self == Self::Working
     }
 }
 
@@ -40,8 +40,10 @@ pub(super) fn title(root: &str, name: Option<&str>) -> String {
 fn activity_title(root: &str, name: Option<&str>, activity: Activity, elapsed: Duration) -> String {
     let prefix = match activity {
         Activity::Idle => return title(root, name),
-        Activity::Working => ["│", "╱", "─", "╲"][(elapsed.as_millis() / 100 % 4) as usize],
-        Activity::NeedsAction => ["!", "·"][(elapsed.as_secs() % 2) as usize],
+        Activity::Working => {
+            ["[●··]", "[·●·]", "[··●]", "[·●·]"][(elapsed.as_millis() / 300 % 4) as usize]
+        }
+        Activity::NeedsAction => "[?]",
     };
     format!("{prefix} {}", title(root, name))
 }
@@ -117,12 +119,12 @@ mod tests {
     #[test]
     fn activity_prefix_changes_on_time_boundaries_and_idle_keeps_the_base_title() {
         for (millis, prefix) in [
-            (0, "│"),
-            (99, "│"),
-            (100, "╱"),
-            (200, "─"),
-            (300, "╲"),
-            (400, "│"),
+            (0, "[●··]"),
+            (299, "[●··]"),
+            (300, "[·●·]"),
+            (600, "[··●]"),
+            (900, "[·●·]"),
+            (1200, "[●··]"),
         ] {
             assert_eq!(
                 activity_title(
@@ -134,7 +136,7 @@ mod tests {
                 format!("{prefix} repo · task")
             );
         }
-        for (millis, prefix) in [(0, "!"), (999, "!"), (1000, "·"), (2000, "!")] {
+        for millis in [0, 999, 1000, 2000] {
             assert_eq!(
                 activity_title(
                     "repo",
@@ -142,7 +144,7 @@ mod tests {
                     Activity::NeedsAction,
                     Duration::from_millis(millis)
                 ),
-                format!("{prefix} repo · CodebaseAgent")
+                "[?] repo · CodebaseAgent"
             );
         }
         assert_eq!(
@@ -151,7 +153,27 @@ mod tests {
         );
         assert!(!Activity::Idle.is_animated());
         assert!(Activity::Working.is_animated());
-        assert!(Activity::NeedsAction.is_animated());
+        assert!(!Activity::NeedsAction.is_animated());
+    }
+
+    #[test]
+    fn working_frames_keep_the_same_glyphs_for_proportional_title_fonts() {
+        let mut expected = None;
+        for millis in [0, 300, 600, 900] {
+            let frame = activity_title(
+                "repo",
+                None,
+                Activity::Working,
+                Duration::from_millis(millis),
+            );
+            let mut glyphs = frame.chars().collect::<Vec<_>>();
+            glyphs.sort_unstable();
+            if let Some(expected) = &expected {
+                assert_eq!(&glyphs, expected);
+            } else {
+                expected = Some(glyphs);
+            }
+        }
     }
     #[test]
     fn titles_use_project_and_optional_name_without_terminal_controls() {
