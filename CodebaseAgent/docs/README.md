@@ -17,6 +17,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
+| [模型接入存储分类与整理方案](practice/model-access-storage-plan.md) | 配置、凭据、缓存与工作状态的现状、OpenCode固定版本对照及待确认取舍；当前状态归STATUS | 讨论接入保存位置、清理/备份及模型记忆拆分时 | 取舍、迁移或验收边界变化时；不提前替代现行契约 |
 | [会话任务结构与主动压缩渐进计划](practice/session-task-compaction-plan.md) | 先调整现有任务结构、再接独立压缩的职责、阶段与验收；当前状态归STATUS | 推进普通任务结构调整或主动压缩时 | 方案、阶段依赖或验收边界变化时 |
 | [显式命令规则与持久前缀授权](research/2026-11-10-explicit-command-rules.md) | 固定Codex规则体系、CBA裁剪与设计待决边界；延期条件归Deferred | 评估命令规则、持久授权或Full拒绝体验时 | 新证据或已选范围改变对照结论时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |

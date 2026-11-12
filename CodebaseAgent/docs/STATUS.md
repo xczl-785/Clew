@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Terminal title activity delivered; awaiting user experience` |
-| Active | 用户随后要求安装，最新三帧单向标题循环已通过标准脚本构建并替换安装，待重启体验。输入溢出底部间距及主动压缩仍独立待体验。Subagent只读协作界面Deferred保持已验收，不重开旧U1–U5计划 |
-| Recommended action | 重启体验最新标题顺序；正式分发当前仅调研，未选定打包实施范围。下一功能阶段仍为MCP，待用户安排后按[联动评估](DEFERRED.md#mcp阶段联动评估)进入行为方案。Skills延期项、百炼及范围外生命周期控制不自动启动 |
+| State | `Model access storage proposal ready for alignment` |
+| Active | 用户选定模型接入保存位置分类讨论，已完成CBA源码与OpenCode V2对照及方案收敛，尚未确认迁移/凭据取舍或启动实现。标题动效、输入底部间距及主动压缩保留独立体验状态；Subagent生命周期不属于本题 |
+| Recommended action | 按[存储整理方案](practice/model-access-storage-plan.md)集中确认D1状态/缓存拆分、D2凭据方向和D3清理范围，再安排实现；打包分发先放下，MCP及其他Deferred不自动启动 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
+
+### 模型接入保存位置与数据分类（2026-11-12）
+
+用户澄清本题源自已验收的SDK断开/Custom删除专题中遗漏的保存位置讨论，关心配置、密钥、缓存分别放在哪里及整体合理性。已按external-exploration核对OpenCode V2固定提交与CBA现状，整理为[方案](practice/model-access-storage-plan.md)；推荐先分离模型工作状态与可重建目录缓存，保留当前平台根和配置来源隔离，凭据保护及跨平台方向独立确认。用户当前授权为方案文档与说明，未移动数据、读取真实秘密或修改存储实现；已验收生命周期不因本题重新标为未完成。
 
 ### 终端标题动效（2026-11-12）
 
