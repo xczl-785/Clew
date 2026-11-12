@@ -4,6 +4,8 @@
 
 ## 权威边界
 
+模型保存位置与维护见[本地数据指南](guides/local-data.md)，现行规则见[模型服务契约](contracts/MODEL_SERVICE_CONTRACT.md)，职责见[模型接入架构](architecture/model-access.md)。state/cache拆分与`.cba`根已由用户验收，原计划及OpenCode固定版本调研归[Archive](archive/model-access-storage-plan.md)，不再作为待确认或实施入口；跨平台凭据后端由[Deferred](DEFERRED.md#非windows受保护凭据后端)独立维护。
+
 Subagent只读协作界面现行入口见[TUI能力](capabilities/tui-conversation.md#子方协作只读查看)，数据与执行边界见[协作契约](contracts/SUBAGENT_CONTRACT.md#界面与证据)。本轮已由用户确认完成，见[验收记录](archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)；原实施计划归Archive，不再作为待做入口。
 
 权限现行入口：[执行契约](contracts/PERMISSION_EXECUTION_CONTRACT.md)、[界面契约](contracts/INTERFACE_CONTRACT.md#permissions-and-approvals)、[操作指南](guides/permission-approval.md)、[命令能力](capabilities/restricted-commands.md)和[TUI能力](capabilities/tui-conversation.md)。体验通过及证据见[收口记录](archive/closed/2026-11-06-permission-approval-ui.md)，原计划、固定版本调查和旧H5归[历史包](archive/permissions/README.md)。全局设置/范围外增强和独立专项仍由[Deferred](DEFERRED.md#三级权限审批的范围外增强)维护，不从旧计划重开已交付机制。
@@ -17,7 +19,7 @@ Skills 现行入口：[接入契约](contracts/SKILLS_CONTRACT.md)、[已实现�
 | [MISSION.md](MISSION.md) | 长期结果、约束和非目标 | 判断项目范围与方向时 | 目标或范围真正改变时 |
 | [STATUS.md](STATUS.md) | 当前阶段、唯一推荐动作、门禁和 Active 主题 | 每次开始工作时 | 工作流状态或主题生命周期变化后 |
 | [DEFERRED.md](DEFERRED.md) | 延期主题、延期理由与重新启动条件；不记录当前活动切片 | 评估是否重开某个延期专题时 | 延期范围、启动条件或依赖变化时 |
-| [模型接入存储分类与整理方案](practice/model-access-storage-plan.md) | 配置、凭据、缓存与工作状态的现状、OpenCode固定版本对照及待确认取舍；当前状态归STATUS | 讨论接入保存位置、清理/备份及模型记忆拆分时 | 取舍、迁移或验收边界变化时；不提前替代现行契约 |
+| [本地数据与维护](guides/local-data.md) | 当前保存位置、备份/凭据边界和Windows搬移、重置脚本用法 | 定位数据、清缓存、搬移或重置接入前 | 路径布局或维护脚本实际行为变化时 |
 | [会话任务结构与主动压缩渐进计划](practice/session-task-compaction-plan.md) | 先调整现有任务结构、再接独立压缩的职责、阶段与验收；当前状态归STATUS | 推进普通任务结构调整或主动压缩时 | 方案、阶段依赖或验收边界变化时 |
 | [显式命令规则与持久前缀授权](research/2026-11-10-explicit-command-rules.md) | 固定Codex规则体系、CBA裁剪与设计待决边界；延期条件归Deferred | 评估命令规则、持久授权或Full拒绝体验时 | 新证据或已选范围改变对照结论时 |
 | [工作区 WORKFLOW.md](../../WORKFLOW.md) | 共用的分工、对抗性审查和迭代闭环；本目录同名文件仅为迁移入口 | 参与设计、实现或接替工作时 | 共用协作方式变化时，在工作区根目录更新 |

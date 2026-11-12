@@ -23,6 +23,7 @@ CodebaseAgent 是一个面向任意本地代码库的编码 Agent，使用 Rust 
 - 切换界面语言、维护翻译或新增语言：[国际化](docs/capabilities/internationalization.md)。
 - 复跑超大历史恢复与绘制测量：[TUI 性能基准](docs/guides/tui-performance.md)。
 - 定位本地日志、开启定向 DEBUG、查询退出健康摘要：[日志使用](docs/guides/LOGGING.md)。
+- 定位配置、状态和缓存，使用搬移/重置脚本：[本地数据与维护](docs/guides/local-data.md)。
 - 查看测试用微型代码库：[Fixture Repositories](tests/fixtures/repositories/README.md)。
 - 追溯阶段总结、旧计划与验收记录：[Archive](docs/archive/README.md)。
 

@@ -1,10 +1,12 @@
-# 模型存储拆分与应用目录迁移渐进计划
+# 模型存储拆分与应用目录迁移历史计划
+
+本计划已实施，用户于2026-11-12确认通过；以下保留原边界、固定版本调研和S0–S4切片供追溯，不再作为待做入口。现行操作见[本地数据指南](../guides/local-data.md)，验证与验收见[交付记录](2026-11-12-model-access-storage-delivery.md#用户验收与收口)。
 
 ## 目标与确认范围
 
 用户已确认：模型状态与目录缓存直接采用新文件，不兼容旧model-memory；默认应用根改为用户主目录下的`.cba`。模型接入清理后重新配置，其他保留数据单独搬迁，这是两项独立操作。
 
-当前阶段及门禁只看[STATUS](../STATUS.md)。稳定行为归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，职责归[模型接入架构](../architecture/model-access.md)。已验收的断开/删除语义保持，见[历史交付](../archive/2026-11-09-model-access-lifecycle-delivery.md)。多窗口、MCP、安装分发和跨平台凭据后端不在本轮范围。
+当前阶段及门禁只看[STATUS](../STATUS.md)。稳定行为归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，职责归[模型接入架构](../architecture/model-access.md)。已验收的断开/删除语义保持，见[历史交付](2026-11-09-model-access-lifecycle-delivery.md)。多窗口、MCP、安装分发和跨平台凭据后端不在本轮范围。
 
 ## 实施前基线与问题
 

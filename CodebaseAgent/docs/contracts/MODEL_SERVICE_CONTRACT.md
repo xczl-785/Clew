@@ -5,7 +5,7 @@
 ## 配置和选择
 
 - 单一应用配置文件保存服务、命名profile及默认profile。默认位置为用户主目录下的`~/.cba/config.json`（Windows从`USERPROFILE`解析，Unix从`HOME`解析），不探测旧平台目录或采用XDG数据根。`--config`显式选择另一文件，不隐式合并，也不从绑定目标仓库搜索。不将配置或密钥写入Thread。
-- 默认本地目录由不可变 `LocalDataRoot` 统一派生；内部可显式注入应用根，平台默认布局保持不变。路径查询不产生写入；更换注入根不自动迁移旧数据。`--config`、配置 sidecar、备份及 SIWC 账号目录继续使用选定配置文件的既有位置与身份语义，本轮不新增公开根覆盖参数。
+- 默认本地目录由不可变`LocalDataRoot`统一派生；内部可显式注入应用根，路径查询不产生写入。运行时不自动迁移旧数据，维护脚本与路径解析分离。`--config`、配置sidecar、备份及SIWC账号目录使用选定配置文件的位置与身份语义；不提供公开应用根覆盖参数。
 - 服务/profile map key是稳定标识，可选`display_name`只负责展示；改显示名不破坏服务、默认或凭据引用。服务保存API根地址、认证及受限服务选项；profile保存模型ID、显式协议、上下文预算、请求输出预算/预留、压缩阈值与等待参数。profile容量是用户运行设置，目录中的服务容量上限是独立资料，二者不能相互替代。
 - 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`、`opencode_go`、`kimi_sdk`、`glm_sdk`、`minimax_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
 - P4首批固定标准API：Kimi国际`https://api.moonshot.ai/v1/`、GLM国内`https://open.bigmodel.cn/api/paas/v4/`、MiniMax国内`https://api.minimax.cn/v1/`，各自显式认证、空extra_body，默认ServiceDefault。Kimi仅装配已核实三款K3 Responses模型；GLM/MiniMax使用Chat。Coding Plan、套餐、其他地区不隐式混用，百炼本批不接入。

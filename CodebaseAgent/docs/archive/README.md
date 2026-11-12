@@ -6,7 +6,8 @@
 
 | 材料 | 生命周期与用途 |
 | --- | --- |
-| [2026-11-12 模型存储与应用根调整](2026-11-12-model-access-storage-delivery.md) | state/cache拆分、~/.cba根、独立维护脚本与Windows验证安装、保留数据搬迁结果 |
+| [模型存储与应用根历史计划](model-access-storage-plan.md) | 已实施并验收的S0–S4边界和OpenCode固定版本调研，现行操作归本地数据指南 |
+| [2026-11-12 模型存储与应用根调整](2026-11-12-model-access-storage-delivery.md) | state/cache拆分、~/.cba根、维护脚本与Windows验证安装、保留数据搬迁及用户验收 |
 | [Subagent协作界面原渐进计划](subagent-collaboration-ui-plan.md) | 已实施并验收的只读边界、职责和U1–U5切片依据，仅作追溯 |
 | [2026-11-10 Subagent只读协作界面交付](2026-11-10-subagent-collaboration-ui-delivery.md) | 父级只读facade、提交水位、前景导航、原生验证与试用修正；用户确认Deferred完成及保留边界 |
 | [2026-11-10 独立手动压缩交付](2026-11-10-manual-compaction-delivery.md) | S4–S5 CompactTask、持久分类、TUI队列接续、固定Codex差异及验证安装证据；用户体验独立 |

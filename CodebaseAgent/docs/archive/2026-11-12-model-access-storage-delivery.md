@@ -2,7 +2,7 @@
 
 ## 接受范围与实现
 
-用户确认[渐进计划](../practice/model-access-storage-plan.md)，要求连续按工作节奏推进，不兼容旧模型格式；模型残留由用户清理重配，Agent单独搬迁其他保留数据。S0边界走查后分开实现S1模型存储、S2默认根、S3维护脚本，S1/S2集中轻量复核无阻塞。
+用户确认[原渐进计划](model-access-storage-plan.md)，要求连续按工作节奏推进，不兼容旧模型格式；模型残留由用户清理重配，Agent单独搬迁其他保留数据。S0边界走查后分开实现S1模型存储、S2默认根、S3维护脚本，S1/S2集中轻量复核无阻塞。
 
 - `model_memory`保留内存聚合，磁盘state只含salt/preferences/last_selection，cache只含catalogs。ConfigStore对两个文件独立比较版本，共用配置锁和主配置版本，不读旧model-memory。
 - 管理owner分别恢复与提交，目录刷新先确保salt已保存；缓存坏/缺失不丢用户状态。Custom删除后的辅助清理分别重试，主配置删除成功不回滚为旧服务。三语提示明确可能部分保存/清理。
@@ -39,3 +39,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reset-model-access.p
 数据搬家逐项执行，不承诺整个根的原子回滚；中途失败按脚本输出处理，不盲目重跑覆盖目标。历史JSONL/sidecar不改写，旧Skill绝对身份继续作为历史事实，新根后续重新发现和授权。旧子方历史中的旧profile可能无法解析，不猜测映射到用户新接入。
 
 实际构建、安装、迁移与进程证据限Windows。macOS/Linux仅修改默认根及条件编译测试，没有验证本机运行，也没有新增受保护凭据后端。模型接入需用户重新配置，真实服务和终端体验不以离线回归代替。
+
+## 用户验收与收口
+
+2026-11-12用户明确“通过”，要求治理文档后推送。本轮state/cache拆分、默认`.cba`根及保留数据搬迁按已交付范围验收关闭；不再要求重复体验。不据此推断用户已执行旧模型清理命令，也不扩大为macOS/Linux认证保存、全部模型质量或其他专题理解复核完成。
+
+原计划和固定OpenCode调研归Archive，现行保存位置与维护操作由[本地数据指南](../guides/local-data.md)承接，测试步骤由[模型测试指南](../guides/model-service-testing.md)承接。受保护凭据的非Windows后端继续按[延期条件](../DEFERRED.md#非windows受保护凭据后端)处理，不构成本轮欠项。
