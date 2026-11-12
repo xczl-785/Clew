@@ -4,7 +4,7 @@
 
 业务 CLI 默认初始化本地日志；`--log-filter` 命令前缀及 `CODEBASE_AGENT_LOG` 控制本次进程过滤，`logs` 只读查询最近完成运行的健康摘要。操作见[日志使用](../guides/LOGGING.md)，稳定边界见[日志契约](../contracts/LOGGING_CONTRACT.md)。本能力独立于界面反馈。
 
-`LocalDataRoot` 统一平台根和默认布局，配置/会话/日志由组合入口注入；显式配置、其 sidecar 和 SIWC 身份位置保持兼容，不迁移旧数据。
+`LocalDataRoot`统一用户主目录下的`~/.cba`布局，配置/会话/日志由组合入口注入；不自动查找旧平台目录。显式配置及其sidecar、SIWC身份目录仍跟随所选配置。一次性搬移使用独立维护脚本，运行时没有兼容分支。
 
 ## 实际覆盖地图
 

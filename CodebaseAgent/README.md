@@ -81,7 +81,7 @@ CodebaseAgent/
 
 当前保留两条主要路径：离线确定性验证用于检查 Harness 行为，托管 TUI 用于绑定真实仓库进行交互和压力测试。普通启动与显式 `tui` 共用受管界面；早期 `ask`、`trace` 已退役。需要按ID恢复对话、Thread文件检查或显式checkpoint时，从[CLI Views Capability](docs/capabilities/cli-views.md)查找相应操作入口。
 
-规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。Windows全局目录默认为`%LOCALAPPDATA%/CodebaseAgent`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
+规则按“CBA全局 → 项目根到有效工作目录”的顺序加载。全局目录默认为用户主目录下的`~/.cba`；项目默认从绑定工作区根向上寻找最近的`.git`标记，没有标记时只检查绑定根。每目录优先`AGENTS.override.md`，其次`AGENTS.md`；项目空override不会再加载同目录默认文件，全局空override则可回退。发现上层规则不扩大工作区写权限，某条Shell命令的`cwd`或`cd`也不改变会话规则范围。
 
 用户级配置可通过 `project_instructions.root_markers` 定义项目规则发现根标记（默认 `[".git"]`，显式列表替换默认，空列表只检查绑定工作区根），通过 `project_instructions.fallback_filenames` 定义标准规则文件之后的备用名称（默认空）。每目录只选 `AGENTS.override.md`、`AGENTS.md`、备用列表中的首个普通文件，空文件也遮蔽后续候选；全局规则仍只使用两种标准名。名称只允许简单文件名，配置错误明确失败；发现根不扩大工具权限。示例见 [config.example.json](config.example.json)，完整边界见[项目规则契约](docs/contracts/PROJECT_INSTRUCTIONS_CONTRACT.md)。新Session捕获当前配置，子Agent继承父方已应用的发现策略。
 
@@ -89,7 +89,7 @@ CodebaseAgent/
 
 在输入框输入 `$`（或 `/skills`）打开 Skill 候选，继续输入筛选，↑↓ 选择，Enter/Tab 插入；此时不会发送消息，继续写需求后再次 Enter 提交。选中引用整体编辑、删除，并携带具体包身份；Esc 关闭候选并保留文字。`/skills manage`（候选中 Ctrl+G）管理启用/禁用：空格切换、Enter 插入、R 刷新。`/skills refresh` 仍可显式刷新。选择不表示正文已读取；未知、歧义、失效或禁用的显式要求会保留草稿并提示修正，实际加载由运行时复验。
 
-默认发现用户 `~/.agents/skills`、LocalDataRoot 下的 `skills/`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。Windows 应用根默认为 `%LOCALAPPDATA%/CodebaseAgent`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
+默认发现用户 `~/.agents/skills`、应用根 `~/.cba/skills`，以及从发现目录向上至绑定仓库根之间各级 `.agents/skills`。应用配置中的 `skills.extra_roots` 可添加绝对目录，`skills.disabled` 保存禁用的绝对 `SKILL.md` 身份路径，示例见 [config.example.json](config.example.json)。Thread 保存发现目录，恢复时沿原目录复验；读取 Skill 不授予写入、Shell 或安装能力。
 
 可在 Skill 包内手工创建或更新 `agents/openai.yaml`，为候选提供友好名称和短描述，然后执行 `/skills refresh`：
 
@@ -149,7 +149,7 @@ codebase-agent
 codebase-agent --repo ..\another-repository
 ```
 
-从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `codebase-agent --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录；Mac的数据默认位于 `~/Library/Application Support/CodebaseAgent`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法，不会迁移数据或绕过保护。
+从用户主目录（`~`）或磁盘根目录启动时，请显式指定项目，例如 `codebase-agent --repo "/path/to/project"`，或先 `cd` 到项目再启动。工作区不能包含应用自身的数据目录`~/.cba`，因此不能直接把整个主目录当作工作区。程序会说明冲突及选择项目的方法。
 
 普通启动未指定 `--repo` 时使用启动时的当前目录；相对 `--repo` 也从该目录解析，不自动向上查找 Git 根目录。安装位置与源码位置不参与工作区选择。`codebase-agent --resume <thread-id>` 与 `codebase-agent tui --resume <thread-id>` 同义，按完整对话ID跨工作区查找受管根对话，并使用该对话保存的工作区。`--repo` 与 `--resume` 严格互斥，即使目标目录相同也不能同时提供；重复提供任一目标参数同样报错。
 

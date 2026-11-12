@@ -152,15 +152,42 @@ impl ConfigStore {
         self.check_write_boundary()
     }
 
-    pub fn load_model_memory(&self) -> Result<Option<Vec<u8>>, Text> {
-        let path = self.auxiliary(".model-memory.json");
+    pub fn load_model_state(&self) -> Result<Option<Vec<u8>>, Text> {
+        self.load_model_file(false)
+    }
+    pub fn load_model_cache(&self) -> Result<Option<Vec<u8>>, Text> {
+        self.load_model_file(true)
+    }
+    fn load_model_file(&self, cache: bool) -> Result<Option<Vec<u8>>, Text> {
+        let path = self.auxiliary(if cache {
+            ".model-cache.json"
+        } else {
+            ".model-state.json"
+        });
         if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 8 * 1024 * 1024) {
             return Err(messages::management_memory_oversized().into());
         }
         read_optional(&path).map_err(|_| messages::management_memory_read().into())
     }
-    pub fn save_model_memory(
+    pub fn save_model_state(
         &self,
+        base: &ConfigSnapshot,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        self.save_model_file(false, base, expected, bytes)
+    }
+    pub fn save_model_cache(
+        &self,
+        base: &ConfigSnapshot,
+        expected: Option<&[u8]>,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        self.save_model_file(true, base, expected, bytes)
+    }
+    fn save_model_file(
+        &self,
+        cache: bool,
         base: &ConfigSnapshot,
         expected: Option<&[u8]>,
         bytes: &[u8],
@@ -171,14 +198,14 @@ impl ConfigStore {
         if bytes.len() > 8 * 1024 * 1024 {
             return Err("模型记忆缓存超过大小限制".to_owned());
         }
-        self.check_memory_boundary()?;
+        self.check_memory_boundary(cache)?;
         fs::create_dir_all(
             self.path
                 .parent()
                 .ok_or("configuration path needs a parent")?,
         )
         .map_err(|_| "cannot create model memory directory")?;
-        self.check_memory_boundary()?;
+        self.check_memory_boundary(cache)?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -189,12 +216,12 @@ impl ConfigStore {
         lock.try_lock()
             .map_err(|_| "configuration/model memory is being saved by another instance")?;
         let check = || -> Result<(), String> {
-            self.check_memory_boundary()?;
+            self.check_memory_boundary(cache)?;
             if read_optional(&self.path)? != base.version {
                 return Err("configuration changed before model memory save".to_owned());
             }
             if self
-                .load_model_memory()
+                .load_model_file(cache)
                 .map_err(|_| "cannot read model memory cache")?
                 .as_deref()
                 != expected
@@ -207,24 +234,40 @@ impl ConfigStore {
             Ok(())
         };
         check()?;
-        let temporary = self.auxiliary(".model-memory.tmp");
+        let temporary = self.auxiliary(if cache {
+            ".model-cache.tmp"
+        } else {
+            ".model-state.tmp"
+        });
         match fs::remove_file(&temporary) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return Err("cannot recover model memory temporary file".to_owned()),
         }
         write_new_temporary(&temporary, bytes)?;
-        let result =
-            check().and_then(|()| replace_file(&temporary, &self.auxiliary(".model-memory.json")));
+        let result = check().and_then(|()| {
+            replace_file(
+                &temporary,
+                &self.auxiliary(if cache {
+                    ".model-cache.json"
+                } else {
+                    ".model-state.json"
+                }),
+            )
+        });
         if result.is_err() {
             let _ = fs::remove_file(temporary);
         }
         result
     }
-    fn check_memory_boundary(&self) -> Result<(), String> {
+    fn check_memory_boundary(&self, cache: bool) -> Result<(), String> {
         self.check_write_boundary()
             .map_err(|error| error.to_string())?;
-        for suffix in [".model-memory.json", ".model-memory.tmp"] {
+        for suffix in if cache {
+            [".model-cache.json", ".model-cache.tmp"]
+        } else {
+            [".model-state.json", ".model-state.tmp"]
+        } {
             let path = self.auxiliary(suffix);
             let resolved = resolve_path(&path)?;
             if self
@@ -385,8 +428,10 @@ impl ConfigStore {
                     ".bak.tmp",
                     ".rejected",
                     ".rejected.tmp",
-                    ".model-memory.json",
-                    ".model-memory.tmp",
+                    ".model-state.json",
+                    ".model-state.tmp",
+                    ".model-cache.json",
+                    ".model-cache.tmp",
                 ]
                 .into_iter()
                 .map(|suffix| self.auxiliary(suffix)),
@@ -803,22 +848,56 @@ mod tests {
         }
     }
     #[test]
+    fn model_state_uses_new_filename_and_ignores_legacy_memory() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let snapshot = store.load().unwrap();
+        fs::write(store.auxiliary(".model-memory.json"), b"legacy").unwrap();
+        assert!(store.load_model_state().unwrap().is_none());
+        assert!(store.load_model_cache().unwrap().is_none());
+        store.save_model_state(&snapshot, None, b"state").unwrap();
+        assert!(store.auxiliary(".model-state.json").is_file());
+        assert_eq!(
+            fs::read(store.auxiliary(".model-memory.json")).unwrap(),
+            b"legacy"
+        );
+    }
+    #[test]
+    fn model_state_and_cache_have_independent_versions() {
+        let fixture = Fixture::new();
+        let store = fixture.store();
+        let base = store.load().unwrap();
+        store.save_model_state(&base, None, b"state").unwrap();
+        store.save_model_cache(&base, None, b"cache").unwrap();
+        store
+            .save_model_state(&base, Some(b"state"), b"state2")
+            .unwrap();
+        assert_eq!(store.load_model_cache().unwrap().unwrap(), b"cache");
+        assert!(store.save_model_cache(&base, None, b"stale-cache").is_err());
+        assert_eq!(store.load_model_state().unwrap().unwrap(), b"state2");
+        let protected = store.command_protected_paths();
+        for suffix in [
+            ".model-state.json",
+            ".model-state.tmp",
+            ".model-cache.json",
+            ".model-cache.tmp",
+        ] {
+            assert!(protected.contains(&store.auxiliary(suffix)));
+        }
+    }
+    #[test]
     fn model_memory_commit_is_separate_conflict_checked_and_readonly_guarded() {
         let fixture = Fixture::new();
         let store = fixture.store();
         let base = store.load().unwrap();
-        store.save_model_memory(&base, None, b"first").unwrap();
+        store.save_model_state(&base, None, b"first").unwrap();
         assert!(!store.path().exists());
-        assert_eq!(store.load_model_memory().unwrap().unwrap(), b"first");
-        assert!(
-            store
-                .save_model_memory(&base, None, b"lost-update")
-                .is_err()
-        );
+        assert_eq!(store.load_model_state().unwrap().unwrap(), b"first");
+        assert!(store.save_model_state(&base, None, b"lost-update").is_err());
         fs::write(store.path(), b"{}").unwrap();
         assert!(
             store
-                .save_model_memory(&base, Some(b"first"), b"stale-config")
+                .save_model_state(&base, Some(b"first"), b"stale-config")
                 .is_err()
         );
         let repo = fixture.0.join("repo");
@@ -827,7 +906,7 @@ mod tests {
         let snapshot = bound.load().unwrap();
         assert!(
             bound
-                .save_model_memory(&snapshot, None, b"forbidden")
+                .save_model_state(&snapshot, None, b"forbidden")
                 .is_err()
         );
         assert_eq!(fs::read_dir(repo).unwrap().count(), 0);

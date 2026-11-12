@@ -46,21 +46,14 @@ fn starting_in_home_explains_the_project_choice_without_creating_app_data() {
             !error.contains("log_path_inside_repository"),
             "{language}: {error}"
         );
-        assert!(
-            !fixture
-                .0
-                .join("Library/Application Support/CodebaseAgent")
-                .exists()
-        );
+        assert!(!fixture.0.join(".cba").exists());
     }
 }
 
 #[test]
 fn explicit_project_accepts_state_and_logs_under_the_same_home() {
     let fixture = Fixture::new();
-    let state = fixture
-        .0
-        .join("Library/Application Support/CodebaseAgent/test-thread.jsonl");
+    let state = fixture.0.join(".cba/test-thread.jsonl");
     let output = fixture
         .command("en")
         .args(["thread", "create", "--repo"])
@@ -75,10 +68,5 @@ fn explicit_project_accepts_state_and_logs_under_the_same_home() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(state.is_file());
-    assert!(
-        fixture
-            .0
-            .join("Library/Application Support/CodebaseAgent/logs")
-            .is_dir()
-    );
+    assert!(fixture.0.join(".cba/logs").is_dir());
 }

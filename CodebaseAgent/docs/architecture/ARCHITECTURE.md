@@ -242,7 +242,7 @@ Model 不拥有 Turn 循环，也不决定工具是否获准执行。
 
 `LocalDataRoot` 是不可变的应用本地目录布局类型，集中解析平台默认根并派生 `config.json`、`threads` 和 `logs`。组合入口一次解析并注入消费者；`new` 允许内部显式替换根，路径查询不创建目录、不读取配置、不迁移数据，也不引入全局可变单例。旧公开便利入口委托相同解析器，避免重复平台决策。
 
-目录计算不授予写入权限：`conversation_catalog` 继续拥有 workspace 分区及规范化/只读仓库检查，`config_store` 继续拥有配置和 sidecar 事务。显式配置路径独立于默认根，SIWC 记录与模型记忆继续跟随选定配置文件；凭据管理、Thread 显式路径和身份作用域不迁入路径类型。未来换根的数据发现与迁移另行设计。
+默认根为用户主目录下的`.cba`，Windows读取`USERPROFILE`，Unix读取`HOME`，运行时不探测或回退旧平台目录。目录计算不授予写入权限：`conversation_catalog`继续拥有workspace分区及规范化/只读仓库检查，`config_store`继续拥有配置和sidecar事务。显式配置路径独立于默认根，SIWC记录、模型状态和目录缓存继续跟随选定配置文件；凭据管理、Thread显式路径和身份作用域不迁入路径类型。一次性旧数据搬移由独立维护脚本负责，见[存储调整计划](../practice/model-access-storage-plan.md)。
 
 ### 交互与组合入口：`src/main.rs`、`src/tui.rs`、`src/conversation_catalog.rs`
 

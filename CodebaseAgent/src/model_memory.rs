@@ -15,6 +15,7 @@ pub(crate) struct ModelMemory {
     version: u8,
     salt: Vec<u8>,
     pub preferences: BTreeMap<String, Preference>,
+    #[serde(skip)]
     pub catalogs: BTreeMap<String, Catalog>,
     #[serde(default)]
     pub last_selection: Option<LastSelection>,
@@ -38,6 +39,12 @@ pub(crate) struct Catalog {
     pub models: Vec<CatalogModel>,
     #[serde(default)]
     pub updated_at_unix_seconds: Option<u64>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelCache {
+    version: u8,
+    catalogs: BTreeMap<String, Catalog>,
 }
 impl ModelMemory {
     pub fn unavailable() -> Self {
@@ -65,14 +72,18 @@ impl ModelMemory {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let memory: Self = serde_json::from_slice(bytes)
             .map_err(|_| "模型记忆缓存损坏；忽略并等待成功操作重建")?;
-        if memory.version != 1
-            || memory.salt.len() != 32
-            || memory.preferences.len() > 10000
-            || memory.catalogs.len() > 10000
-        {
+        if memory.version != 1 || memory.salt.len() != 32 || memory.preferences.len() > 10000 {
             return Err("模型记忆缓存版本或范围无效；未采用".to_owned());
         }
-        for catalog in memory.catalogs.values() {
+        Ok(memory)
+    }
+    pub fn restore_cache(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let cache: ModelCache =
+            serde_json::from_slice(bytes).map_err(|_| "model catalog cache is invalid")?;
+        if cache.version != 1 || cache.catalogs.len() > 10000 {
+            return Err("model catalog cache version or size is invalid".to_owned());
+        }
+        for catalog in cache.catalogs.values() {
             if catalog.models.len() > 10000
                 || catalog.models.iter().any(|model| {
                     model.id.trim().is_empty()
@@ -97,7 +108,20 @@ impl ModelMemory {
                 return Err("模型目录缓存数据无效；未采用".to_owned());
             }
         }
-        Ok(memory)
+        self.catalogs = cache.catalogs;
+        Ok(())
+    }
+    pub fn encode_cache(&self) -> Result<Vec<u8>, String> {
+        #[derive(Serialize)]
+        struct Cache<'a> {
+            version: u8,
+            catalogs: &'a BTreeMap<String, Catalog>,
+        }
+        serde_json::to_vec(&Cache {
+            version: 1,
+            catalogs: &self.catalogs,
+        })
+        .map_err(|_| "cannot encode model catalog cache".to_owned())
     }
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         if self.salt.len() != 32 {
@@ -198,7 +222,10 @@ mod field_issue_tests {
                 .unwrap(),
             },
         );
-        let decoded = ModelMemory::decode(&memory.encode().unwrap()).unwrap();
+        let mut decoded = ModelMemory::decode(&memory.encode().unwrap()).unwrap();
+        decoded
+            .restore_cache(&memory.encode_cache().unwrap())
+            .unwrap();
         assert_eq!(
             decoded.catalogs["s"].models[0].issues,
             [FieldIssue {
@@ -208,9 +235,9 @@ mod field_issue_tests {
         );
         assert_eq!(decoded.catalogs["s"].updated_at_unix_seconds, Some(123));
         assert_eq!(decoded.preferences.len(), 1);
-        assert_eq!(decoded.last_selection.unwrap().profile, "p");
+        assert_eq!(decoded.last_selection.as_ref().unwrap().profile, "p");
         let original: serde_json::Value =
-            serde_json::from_slice(&memory.encode().unwrap()).unwrap();
+            serde_json::from_slice(&memory.encode_cache().unwrap()).unwrap();
         for count in [2, MAX_FIELD_ISSUES + 1] {
             let mut corrupt = original.clone();
             corrupt["catalogs"]["s"]["models"][0]["issues"] = serde_json::json!(vec![
@@ -220,7 +247,11 @@ mod field_issue_tests {
                 };
                 count
             ]);
-            assert!(ModelMemory::decode(&serde_json::to_vec(&corrupt).unwrap()).is_err());
+            assert!(
+                decoded
+                    .restore_cache(&serde_json::to_vec(&corrupt).unwrap())
+                    .is_err()
+            );
         }
     }
 }

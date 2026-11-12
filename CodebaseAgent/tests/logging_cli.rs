@@ -22,12 +22,12 @@ fn fixture() -> PathBuf {
 fn command(root: &Path) -> Command {
     let mut command = application_command();
     command
-        .env("LOCALAPPDATA", root)
+        .env("USERPROFILE", root)
         .env_remove("CODEBASE_AGENT_LOG");
     command
 }
 fn logs(root: &Path) -> String {
-    fs::read_dir(root.join("CodebaseAgent/logs"))
+    fs::read_dir(root.join(".cba/logs"))
         .unwrap()
         .filter_map(Result::ok)
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
@@ -42,7 +42,7 @@ fn config_command_is_logged_and_stdout_keeps_its_path_contract() {
     assert!(output.status.success());
     assert_eq!(
         PathBuf::from(String::from_utf8(output.stdout).unwrap().trim()),
-        fs::canonicalize(root.join("CodebaseAgent"))
+        fs::canonicalize(root.join(".cba"))
             .unwrap()
             .join("config.json")
     );
@@ -59,16 +59,18 @@ fn startup_config_failure_is_logged_without_config_body() {
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
     let binding = codebase_agent::RepositoryBinding::new(&repo).unwrap();
-    drop(
-        codebase_agent::JsonlThreadStore::create(root.join("thread.jsonl"), "logging", &binding)
-            .unwrap(),
-    );
+    let catalog = codebase_agent::ConversationCatalog::with_data_root(
+        &codebase_agent::local_data_root::LocalDataRoot::new(root.join(".cba")),
+        binding,
+    )
+    .unwrap();
+    drop(catalog.create("logging").unwrap());
     let config = root.join("bad.json");
     fs::write(&config, "SECRET_CONFIG_BODY").unwrap();
     let output = command(&root)
         .arg("tui")
         .arg("--resume")
-        .arg(root.join("thread.jsonl"))
+        .arg("logging")
         .arg("--config")
         .arg(&config)
         .output()
@@ -90,7 +92,7 @@ fn repository_boundary_disables_logs_without_changing_config_command() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(!root.join("CodebaseAgent").exists());
+    assert!(!root.join(".cba").exists());
     assert!(
         String::from_utf8(output.stderr).unwrap().contains(
             &codebase_agent::i18n::LocaleSnapshot::new("en")
@@ -114,7 +116,7 @@ fn diagnostics_reports_effective_prefix_filter_and_run_path() {
     assert_eq!(health["filter"], "codebase_agent=debug");
     assert!(health["completed_runs"].is_array());
     assert!(health["directory"].as_str().unwrap().ends_with("logs"));
-    assert!(!root.join("CodebaseAgent").exists());
+    assert!(!root.join(".cba").exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -129,17 +131,13 @@ fn diagnostics_reads_completed_health_even_when_business_logging_is_off() {
     let recorded = logs(&root);
     assert!(recorded.contains("logging_health"));
     assert!(!recorded.contains("application_started"));
-    let count_before = fs::read_dir(root.join("CodebaseAgent/logs"))
-        .unwrap()
-        .count();
+    let count_before = fs::read_dir(root.join(".cba/logs")).unwrap().count();
     let output = command(&root).arg("logs").output().unwrap();
     let health: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(health["completed_runs"].as_array().unwrap().len(), 1);
     assert_eq!(health["completed_runs"][0]["write_failures"], 0);
     assert_eq!(
-        fs::read_dir(root.join("CodebaseAgent/logs"))
-            .unwrap()
-            .count(),
+        fs::read_dir(root.join(".cba/logs")).unwrap().count(),
         count_before
     );
     fs::remove_dir_all(root).unwrap();

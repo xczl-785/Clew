@@ -4,7 +4,7 @@
 
 ## 配置和选择
 
-- 单一应用配置文件保存服务、命名profile及默认profile。Windows默认位置为`LOCALAPPDATA/CodebaseAgent/config.json`；macOS为`HOME/Library/Application Support/CodebaseAgent/config.json`；其他Unix采用`XDG_DATA_HOME/codebase-agent/config.json`或`HOME/.local/share/codebase-agent/config.json`。`--config`显式选择另一文件，不隐式合并，也不从绑定目标仓库搜索。不将配置或密钥写入Thread。
+- 单一应用配置文件保存服务、命名profile及默认profile。默认位置为用户主目录下的`~/.cba/config.json`（Windows从`USERPROFILE`解析，Unix从`HOME`解析），不探测旧平台目录或采用XDG数据根。`--config`显式选择另一文件，不隐式合并，也不从绑定目标仓库搜索。不将配置或密钥写入Thread。
 - 默认本地目录由不可变 `LocalDataRoot` 统一派生；内部可显式注入应用根，平台默认布局保持不变。路径查询不产生写入；更换注入根不自动迁移旧数据。`--config`、配置 sidecar、备份及 SIWC 账号目录继续使用选定配置文件的既有位置与身份语义，本轮不新增公开根覆盖参数。
 - 服务/profile map key是稳定标识，可选`display_name`只负责展示；改显示名不破坏服务、默认或凭据引用。服务保存API根地址、认证及受限服务选项；profile保存模型ID、显式协议、上下文预算、请求输出预算/预留、压缩阈值与等待参数。profile容量是用户运行设置，目录中的服务容量上限是独立资料，二者不能相互替代。
 - 服务`backend`明确区分`custom`、`openai_sdk`、`deepseek_sdk`、`mimo_api_sdk`、`mimo_token_plan_sdk`、`opencode_go`、`kimi_sdk`、`glm_sdk`、`minimax_sdk`；省略为custom，保留现有自定义配置。SDK与自定义共用模型列表、凭据、默认、验证及切换，不按模型名称推测类型。
@@ -79,7 +79,7 @@ Kimi/MiniMax使用已文档化的动态目录；GLM官方标准地址采用三�
 - 目录同步创建缺失SDK profile，并更新已有profile明确标为auto的预算字段：上下文采用可靠模型窗口，不统一限制为256k；输出沿用精确官方模型已核对的初始预算（DeepSeek/MiMo新profile策略为Off，OpenAI为ServiceDefault），再受已知输出上限与上下文减1约束。DeepSeek当前精确Flash/Pro为8192，MiMo当前v2.6文本及v2.5-pro为131072、v2.5为32768。资料不明或覆盖地址采用明确客户端兜底262144/8192，不称为厂商默认；Custom留空的262144/4096只适用于Custom。预留等于输出，压缩阈值为剩余输入预算的80%（至少1），不能形成合法预算则失败并保留配置。
 - 服务上限独立投影来源，缺资料显示未确认，不将官网示例或默认预算称为实际端点上限；MiMo输出参数包含思考与最终答案，不另加思考额度。旧profile及明确manual字段按用户持有保护，不能凭值恰等于默认推测可覆盖；auto字段按下文预算同步规则更新。之后选择思考模式仍沿用该profile的显式输出预算，不在本片动态套用另一模式的服务器默认值。
 - 补齐经完整文档验证及版本/凭据作用域核对后提交；失败保留接入及旧有效资料，显式重试入口保持原职责。后台完成不依赖弹窗存活，不以猜测模型名或另一服务替代。
-- 目录、最后工作profile与成功思考偏好保存于所选配置旁的`<配置文件>.model-memory.json`，重启恢复，日常选择不联网；失败保留同作用域有效资料，文件版本、认证或端点变化使迟到结果无效，作用域不同不使用旧缓存。目录缺项不删除已保存profile。
+- 最后工作profile、成功思考偏好与随机盐保存于所选配置旁的`<配置文件>.model-state.json`；目录保存于`<配置文件>.model-cache.json`，独立读取和提交。缓存缺失或损坏不清除状态，状态缺失或损坏不复用旧缓存身份；不读取或转换旧`model-memory.json`。日常选择不联网；失败保留同作用域有效资料，文件版本、认证或端点变化使迟到结果无效，作用域不同不使用旧缓存。目录缺项不删除已保存profile。
 - `/models`选中已有SDK模型时，F5刷新该服务；没有所选SDK时保留缺模型SDK获取入口，不为Custom增加刷新入口，不跳转配置。同服务获取中不重复发起；配置保存新版本需要重新发现时取消旧同服务任务。失败、取消或过期保留旧目录及成功时间。
 - 成功接受目录快照记录客户端`updated_at_unix_seconds`，不是厂商返回的模型更新时间。旧cache缺字段显示时间未知，不以加载时刻补造；官网核对日期与目录成功时间分别显示。成功空目录记录为空，但不删profile；新快照缺少字段时不继承旧字段冒充本次资料，精确官网补缺仍按原规则。
 - 接受资料前重新读取配置；无效/不可读配置拒绝刷新接受及自动补齐，不能用旧有效文档隐式修复。多个服务任务只传播应用自身补profile产生的版本推进，且仅推进同原版本的待完成任务；外部改动仍过期，认证/地址核对不省略，旧Provider草稿版本不推进。

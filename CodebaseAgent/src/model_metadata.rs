@@ -908,7 +908,8 @@ mod tests {
                 .unwrap(),
             },
         );
-        let mut old: serde_json::Value = serde_json::from_slice(&memory.encode().unwrap()).unwrap();
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&memory.encode_cache().unwrap()).unwrap();
         old["catalogs"]["service"]["models"][0]
             .as_object_mut()
             .unwrap()
@@ -921,8 +922,11 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("updated_at_unix_seconds");
-        let decoded =
-            crate::model_memory::ModelMemory::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut decoded =
+            crate::model_memory::ModelMemory::decode(&memory.encode().unwrap()).unwrap();
+        decoded
+            .restore_cache(&serde_json::to_vec(&old).unwrap())
+            .unwrap();
         assert_eq!(decoded.preferences.len(), 1);
         assert!(decoded.catalogs["service"].models[0].issues.is_empty());
         assert!(

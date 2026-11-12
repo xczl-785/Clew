@@ -262,6 +262,7 @@ pub(crate) struct ModelManagement {
     file_error: Option<Text>,
     memory: crate::model_memory::ModelMemory,
     memory_bytes: Option<Vec<u8>>,
+    cache_bytes: Option<Vec<u8>>,
     memory_notice: Option<Text>,
     catalog_errors: BTreeMap<String, Text>,
     catalog_job: Option<CatalogJob>,
@@ -287,7 +288,7 @@ impl ModelManagement {
             .map_or((2, 2), |config| {
                 (config.parallel_tools(), config.execution_capacity())
             });
-        let (memory_bytes, mut memory_notice) = match store.load_model_memory() {
+        let (memory_bytes, mut memory_notice) = match store.load_model_state() {
             Ok(bytes) => (bytes, None),
             Err(error) => (None, Some(Text::from(error))),
         };
@@ -295,7 +296,8 @@ impl ModelManagement {
             .as_deref()
             .map(crate::model_memory::ModelMemory::decode)
             .transpose();
-        let memory = match restored {
+        let state_available = matches!(&restored, Ok(Some(_)));
+        let mut memory = match restored {
             Ok(Some(memory)) => memory,
             Ok(None) => crate::model_memory::ModelMemory::empty().unwrap_or_else(|_| {
                 memory_notice = Some(messages::management_memory_init().into());
@@ -307,6 +309,18 @@ impl ModelManagement {
                     .unwrap_or_else(|_| crate::model_memory::ModelMemory::unavailable())
             }
         };
+        let cache_bytes = match store.load_model_cache() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                memory_notice = Some(error);
+                None
+            }
+        };
+        if let Some(bytes) = &cache_bytes {
+            if state_available && memory.restore_cache(bytes).is_err() {
+                memory_notice = Some(messages::management_memory_invalid().into());
+            }
+        }
         Self {
             accounts: crate::siwc_management::Accounts::new(crate::siwc_management::accounts_root(
                 store.path(),
@@ -318,6 +332,7 @@ impl ModelManagement {
             file_error,
             memory,
             memory_bytes,
+            cache_bytes,
             memory_notice,
             catalog_errors: BTreeMap::new(),
             catalog_job: None,
@@ -595,13 +610,35 @@ impl ModelManagement {
     fn persist_memory(&mut self) {
         let result = self.memory.encode().and_then(|bytes| {
             self.store
-                .save_model_memory(&self.snapshot, self.memory_bytes.as_deref(), &bytes)?;
+                .save_model_state(&self.snapshot, self.memory_bytes.as_deref(), &bytes)?;
             self.memory_bytes = Some(bytes);
             Ok(())
         });
         if result.is_err() {
             tracing::warn!(event = "model_memory_save_failed", reason = "cache_commit");
         }
+        self.memory_notice = result
+            .err()
+            .map(|_| messages::management_memory_unsaved().into());
+    }
+
+    fn persist_cache(&mut self) {
+        // A newly generated salt must reach the state file before its catalog scopes.
+        // An unchanged state does not participate in an independent cache update.
+        if self.memory.encode().ok().as_deref() != self.memory_bytes.as_deref()
+            || self.memory_bytes.is_none()
+        {
+            self.persist_memory();
+            if self.memory_notice.is_some() {
+                return;
+            }
+        }
+        let result = self.memory.encode_cache().and_then(|bytes| {
+            self.store
+                .save_model_cache(&self.snapshot, self.cache_bytes.as_deref(), &bytes)?;
+            self.cache_bytes = Some(bytes);
+            Ok(())
+        });
         self.memory_notice = result
             .err()
             .map(|_| messages::management_memory_unsaved().into());
@@ -1367,15 +1404,15 @@ impl ModelManagement {
         if self.pending_memory_cleanup.is_empty() {
             return;
         }
-        let result = (|| -> Result<(), Text> {
-            let bytes = self.store.load_model_memory()?;
-            if let Some(bytes) = &bytes
-                && let Ok(memory) = crate::model_memory::ModelMemory::decode(bytes)
-            {
-                self.memory = memory;
+        let state_result = (|| -> Result<(), Text> {
+            let bytes = self.store.load_model_state()?;
+            if let Some(bytes) = &bytes {
+                if let Ok(mut latest) = crate::model_memory::ModelMemory::decode(bytes) {
+                    std::mem::swap(&mut latest.catalogs, &mut self.memory.catalogs);
+                    self.memory = latest;
+                }
             }
-            for (service, profiles) in &self.pending_memory_cleanup {
-                self.memory.catalogs.remove(service);
+            for profiles in self.pending_memory_cleanup.values() {
                 self.memory
                     .preferences
                     .retain(|id, _| !profiles.contains(id));
@@ -1390,16 +1427,34 @@ impl ModelManagement {
             }
             let updated = self.memory.encode().map_err(Text::from)?;
             self.store
-                .save_model_memory(&self.snapshot, bytes.as_deref(), &updated)?;
+                .save_model_state(&self.snapshot, bytes.as_deref(), &updated)?;
             self.memory_bytes = Some(updated);
             Ok(())
         })();
-        if result.is_ok() {
+        let cache_result = (|| -> Result<(), Text> {
+            let bytes = self.store.load_model_cache()?;
+            if let Some(bytes) = &bytes {
+                if self.memory.restore_cache(bytes).is_err() {
+                    self.memory.catalogs.clear();
+                }
+            }
+            for service in self.pending_memory_cleanup.keys() {
+                self.memory.catalogs.remove(service);
+            }
+            let updated = self.memory.encode_cache().map_err(Text::from)?;
+            self.store
+                .save_model_cache(&self.snapshot, bytes.as_deref(), &updated)?;
+            self.cache_bytes = Some(updated);
+            Ok(())
+        })();
+        if state_result.is_ok() && cache_result.is_ok() {
             self.pending_memory_cleanup.clear();
         }
-        self.memory_notice = result
-            .err()
-            .map(|_| messages::management_memory_unsaved().into());
+        self.memory_notice = if state_result.is_err() || cache_result.is_err() {
+            Some(messages::management_memory_unsaved().into())
+        } else {
+            None
+        };
     }
 
     fn save_service(
@@ -1705,7 +1760,7 @@ impl ModelManagement {
                             models,
                         },
                     );
-                    self.persist_memory();
+                    self.persist_cache();
                     tracing::info!(event = "catalog_result_accepted");
                 }
                 Err(error) => {
@@ -2620,10 +2675,58 @@ mod tests {
     }
 
     #[test]
+    fn lifecycle_delete_retries_cache_failure_after_state_cleanup() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        for id in ["strata", "deepseek"] {
+            manager.memory.preferences.insert(
+                id.into(),
+                crate::model_memory::Preference {
+                    scope: id.into(),
+                    policy: codebase_agent::ReasoningPolicy::Off,
+                },
+            );
+            manager.memory.catalogs.insert(
+                id.into(),
+                crate::model_memory::Catalog {
+                    scope: id.into(),
+                    models: Vec::new(),
+                    updated_at_unix_seconds: None,
+                },
+            );
+        }
+        manager.persist_cache();
+        let cache = fixture.path.with_file_name("config.json.model-cache.json");
+        let bytes = fs::read(&cache).unwrap();
+        fs::remove_file(&cache).unwrap();
+        fs::create_dir(&cache).unwrap();
+        manager
+            .execute(Command::DeleteCustom {
+                service: "strata".into(),
+            })
+            .unwrap();
+        assert!(manager.memory_notice.is_some());
+        assert!(manager.pending_memory_cleanup.contains_key("strata"));
+        let state = crate::model_memory::ModelMemory::decode(
+            &manager.store.load_model_state().unwrap().unwrap(),
+        )
+        .unwrap();
+        assert!(!state.preferences.contains_key("strata"));
+        assert!(state.preferences.contains_key("deepseek"));
+        fs::remove_dir(&cache).unwrap();
+        fs::write(&cache, bytes).unwrap();
+        manager.execute(Command::Reload).unwrap();
+        assert!(manager.pending_memory_cleanup.is_empty());
+        let restarted = fixture.management();
+        assert!(!restarted.memory.catalogs.contains_key("strata"));
+        assert!(restarted.memory.catalogs.contains_key("deepseek"));
+        assert!(restarted.memory.preferences.contains_key("deepseek"));
+    }
+    #[test]
     fn lifecycle_delete_memory_failure_can_reload_and_preserve_new_unrelated_preferences() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let mut manager = fixture.management();
-        let sidecar = fixture.path.with_file_name("config.json.model-memory.json");
+        let sidecar = fixture.path.with_file_name("config.json.model-state.json");
         fs::create_dir(&sidecar).unwrap();
         manager
             .execute(Command::DeleteCustom {
@@ -5344,7 +5447,7 @@ mod tests {
         });
         sender.send(Ok(models)).ok();
         assert!(manager.collect_catalog_with_credentials(&credentials));
-        let bytes = manager.store.load_model_memory().unwrap().unwrap();
+        let bytes = manager.store.load_model_state().unwrap().unwrap();
         let encoded = String::from_utf8(bytes.clone()).unwrap();
         assert!(
             !encoded.contains("fake-memory-secret-123")
@@ -5367,7 +5470,7 @@ mod tests {
             false,
             Some(&"mock assembly failure".into()),
         );
-        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        assert_eq!(restarted.store.load_model_state().unwrap().unwrap(), bytes);
         let failed = ModelChoice {
             profile: "strata".to_owned(),
             version: restarted.snapshot.version(),
@@ -5377,7 +5480,7 @@ mod tests {
             new_thread: false,
         };
         assert!(restarted.resolve_choice(&failed).is_err());
-        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        assert_eq!(restarted.store.load_model_state().unwrap().unwrap(), bytes);
         let scope = crate::model_catalog::CatalogScope::of(
             &document.models.services["strata"],
             &credentials,
@@ -5397,7 +5500,7 @@ mod tests {
         });
         sender.send(Ok(Vec::new())).ok();
         assert!(restarted.collect_catalog_with_credentials(&credentials));
-        assert_eq!(restarted.store.load_model_memory().unwrap().unwrap(), bytes);
+        assert_eq!(restarted.store.load_model_state().unwrap().unwrap(), bytes);
         credentials
             .0
             .borrow_mut()
@@ -5503,7 +5606,7 @@ mod tests {
         let other = Fixture::new(Some(std::str::from_utf8(&config_bytes).unwrap()));
         let other_store = ConfigStore::new(&other.path, None).unwrap();
         other_store
-            .save_model_memory(&other_store.load().unwrap(), None, &bytes)
+            .save_model_state(&other_store.load().unwrap(), None, &bytes)
             .unwrap();
         assert!(
             other
@@ -5532,13 +5635,97 @@ mod tests {
         );
     }
     #[test]
+    fn custom_deletion_rebuilds_corrupt_cache_without_losing_unrelated_state() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.memory.preferences.insert(
+            "deepseek".into(),
+            crate::model_memory::Preference {
+                scope: "scope".into(),
+                policy: codebase_agent::ReasoningPolicy::Off,
+            },
+        );
+        manager.persist_memory();
+        manager
+            .store
+            .save_model_cache(&manager.snapshot, None, b"broken cache")
+            .unwrap();
+        manager
+            .execute(Command::DeleteCustom {
+                service: "strata".into(),
+            })
+            .unwrap();
+        assert!(manager.pending_memory_cleanup.is_empty());
+        assert!(manager.memory_notice.is_none());
+        let restored = fixture.management();
+        assert!(restored.memory.preferences.contains_key("deepseek"));
+        assert!(restored.memory.catalogs.is_empty());
+        assert!(restored.memory_notice.is_none());
+    }
+    #[test]
+    fn catalog_cache_without_its_state_is_not_adopted() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.memory.catalogs.insert(
+            "strata".into(),
+            crate::model_memory::Catalog {
+                scope: "old-salt-scope".into(),
+                models: Vec::new(),
+                updated_at_unix_seconds: None,
+            },
+        );
+        manager.persist_cache();
+        let old_state = manager.memory.encode().unwrap();
+        fs::remove_file(fixture.path.with_file_name("config.json.model-state.json")).unwrap();
+        let restored = fixture.management();
+        assert!(restored.memory.catalogs.is_empty());
+        assert_ne!(restored.memory.encode().unwrap(), old_state);
+    }
+    #[test]
+    fn corrupt_or_missing_catalog_cache_preserves_model_state_and_salt() {
+        let fixture = Fixture::new(Some(include_str!("../config.example.json")));
+        let mut manager = fixture.management();
+        manager.memory.preferences.insert(
+            "strata".into(),
+            crate::model_memory::Preference {
+                scope: "scope".into(),
+                policy: codebase_agent::ReasoningPolicy::Off,
+            },
+        );
+        manager.memory.last_selection = Some(crate::model_memory::LastSelection {
+            profile: "strata".into(),
+            scope: "scope".into(),
+        });
+        manager.persist_memory();
+        let state = manager.memory.encode().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        assert!(value.get("catalogs").is_none());
+        let cache: serde_json::Value =
+            serde_json::from_slice(&manager.memory.encode_cache().unwrap()).unwrap();
+        assert!(cache.get("salt").is_none());
+        assert!(cache.get("preferences").is_none());
+        assert!(cache.get("last_selection").is_none());
+        manager
+            .store
+            .save_model_cache(&manager.snapshot, None, b"broken cache")
+            .unwrap();
+        let restored = fixture.management();
+        assert_eq!(restored.memory.encode().unwrap(), state);
+        assert!(restored.memory.catalogs.is_empty());
+        assert!(restored.memory_notice.is_some());
+        fs::remove_file(fixture.path.with_file_name("config.json.model-cache.json")).unwrap();
+        let restored = fixture.management();
+        assert_eq!(restored.memory.encode().unwrap(), state);
+        assert!(restored.memory_notice.is_none());
+    }
+    #[test]
     fn memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection() {
         let fixture = Fixture::new(Some(include_str!("../config.example.json")));
         let manager = fixture.management();
         let config = fs::read(&fixture.path).unwrap();
         manager
             .store
-            .save_model_memory(&manager.snapshot, None, b"broken cache")
+            .save_model_state(&manager.snapshot, None, b"broken cache")
             .unwrap();
         drop(manager);
         let mut manager = fixture.management();
@@ -5561,19 +5748,14 @@ mod tests {
         assert!(manager.memory_notice.is_none());
         assert_eq!(fs::read(&fixture.path).unwrap(), config);
         fs::write(
-            fixture.path.with_file_name("config.json.model-memory.json"),
+            fixture.path.with_file_name("config.json.model-state.json"),
             b"another instance changed cache",
         )
         .unwrap();
         manager.remember_selection(&snapshot);
-        assert!(
-            manager
-                .memory_notice
-                .as_ref()
-                .map(test_text)
-                .as_deref()
-                .unwrap()
-                .contains("未保存")
+        assert_eq!(
+            manager.memory_notice.as_ref().map(test_text),
+            Some(test_text(messages::management_memory_unsaved()))
         );
         assert!(manager.resolve("strata").is_ok());
         assert_eq!(fs::read(&fixture.path).unwrap(), config);

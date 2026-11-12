@@ -35,6 +35,7 @@ fn startup_workspace_uses_process_directory_or_explicit_relative_override() {
             .env("LOCALAPPDATA", &data)
             .env("XDG_DATA_HOME", &data)
             .env("HOME", &data)
+            .env("USERPROFILE", &data)
             .output()
             .unwrap();
         assert!(!output.status.success());
@@ -688,19 +689,14 @@ fn managed_jsonl_names(data: &std::path::Path, workspace: &std::path::Path) -> V
 }
 
 fn application_data_root(data: &std::path::Path) -> PathBuf {
-    if cfg!(windows) {
-        data.join("CodebaseAgent")
-    } else if cfg!(target_os = "macos") {
-        data.join("Library/Application Support/CodebaseAgent")
-    } else {
-        data.join("codebase-agent")
-    }
+    data.join(".cba")
 }
 
 fn with_application_data(mut command: Command, data: &std::path::Path) -> Command {
     command
         .env("LOCALAPPDATA", data)
         .env("XDG_DATA_HOME", data)
+        .env("USERPROFILE", data)
         .env("HOME", data);
     command
 }

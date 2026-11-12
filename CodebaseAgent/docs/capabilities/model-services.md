@@ -8,7 +8,7 @@
 - **scope**: 自定义Chat/Responses、OpenAI API SDK、ChatGPT账号(SIWC)、DeepSeek SDK、MiMo API SDK、MiMo Token Plan SDK、OpenCode Go、Kimi标准API、GLM标准API、MiniMax标准API、独立认证、版本提交恢复、托管TUI管理修复、运行快照与失败恢复、独立验证。
 - **entry_points**: `/models`、`/configure`、`--config`、`config path/restore`、`--profile`、`AppConfig::resolve_model`
 - **shared_with**: `agent-runtime`、`tui-conversation`、`model-protocols`
-- **verification**: 既有管理、目录、认证与模型切换证据沿用；本次职责拆分未重跑测试。历史执行与真实服务范围见文末。
+- **verification**: state/cache拆分已跑Windows库、主程序及配置/日志CLI回归；具名证据见MS-009链接。历史真实服务范围见文末，不扩大为其他平台认证保存已支持。
 
 接入管理、配置事务与身份由本页维护；完整响应、流式协议及状态续接见 [model-protocols](model-protocols.md)。MS编号跨两页保持唯一；本页用量观测为MS-019，协议页MS-017为Chat可空工具增量。产品提示随[界面语言](internationalization.md)切换，下文中文提示含义不限定当前语言。
 
@@ -92,7 +92,7 @@ Custom Responses与OpenAI Responses一样默认在请求体发送根ThreadId的`
 
 ### MS-009: 跨重启模型接入记忆
 
-最后成功工作模型、思考选择与接入目录保存到独立、可重建sidecar；托管启动explicit→default→有效last，既有思考恢复规则不变。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。
+最后成功工作模型、思考选择与随机盐保存到`<配置文件>.model-state.json`，接入目录另存`<配置文件>.model-cache.json`；缓存删除或损坏不影响持久选择与偏好，旧`model-memory.json`不读取或转换。托管启动explicit→default→有效last，既有思考恢复规则不变。目录含真实rich/id-only资料，作用域包括配置来源、端点/backend和认证指纹；偏好另含稳定profile/service身份、模型ID/协议/声明及文件原reasoning。
 
 不同配置来源、凭据轮换、身份或策略变更不沿用旧资料，显示改名保持同一身份。
 

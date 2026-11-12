@@ -62,6 +62,8 @@
 
 **Evidence**: `config_store::tests::model_memory_commit_is_separate_conflict_checked_and_readonly_guarded`；`model_management::tests::memory_survives_restart_but_scopes_key_endpoint_backend_source_and_model_identity`（临时文件/fake凭据，含取消、失败、原reasoning修改、配置字节不变）；`memory_corruption_and_write_failure_do_not_break_configuration_or_model_selection`。持久文件检查不含fake明文key/认证引用或ModelAuth。
 
+**2026-11-12存储拆分**：`model_state_uses_new_filename_and_ignores_legacy_memory`、`model_state_and_cache_have_independent_versions`覆盖新路径、旧文件忽略、独立CAS与保护路径；`corrupt_or_missing_catalog_cache_preserves_model_state_and_salt`、`catalog_cache_without_its_state_is_not_adopted`覆盖salt和用户状态边界；`lifecycle_delete_retries_cache_failure_after_state_cleanup`、`custom_deletion_rebuilds_corrupt_cache_without_losing_unrelated_state`覆盖部分清理和坏缓存恢复。脚本夹具见`scripts/tests/storage-maintenance.Tests.ps1`；实际交付与平台边界见[交付记录](../../archive/2026-11-12-model-access-storage-delivery.md)。
+
 ## 启动选择优先级
 
 对应规则：MS-009: 跨重启模型接入记忆

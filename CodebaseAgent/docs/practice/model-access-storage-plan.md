@@ -1,124 +1,82 @@
-# 模型接入存储分类与整理方案
+# 模型存储拆分与应用目录迁移渐进计划
 
-## 目标与边界
+## 目标与确认范围
 
-本方案补齐供应商断开、Custom删除专题中遗漏的存储讨论：配置、认证秘密、模型目录和用户工作状态分别是什么，应放在哪里，备份与清理分别影响什么。供用户集中确认取舍，也作为后续实现入口。
+用户已确认：模型状态与目录缓存直接采用新文件，不兼容旧model-memory；默认应用根改为用户主目录下的`.cba`。模型接入清理后重新配置，其他保留数据单独搬迁，这是两项独立操作。
 
-用户已要求调查OpenCode、收敛建议并形成文档；尚未确认具体迁移和凭据方案。本文中的目标布局及切片是推荐，不是现行能力。当前阶段与启动门禁只看[STATUS](../STATUS.md)。现行行为仍归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，职责归[模型接入架构](../architecture/model-access.md)。已验收的断开/删除专题见[历史方案](../archive/model-access-lifecycle-plan.md)及[交付记录](../archive/2026-11-09-model-access-lifecycle-delivery.md)。
+当前阶段及门禁只看[STATUS](../STATUS.md)。稳定行为归[模型服务契约](../contracts/MODEL_SERVICE_CONTRACT.md)，职责归[模型接入架构](../architecture/model-access.md)。已验收的断开/删除语义保持，见[历史交付](../archive/2026-11-09-model-access-lifecycle-delivery.md)。多窗口、MCP、安装分发和跨平台凭据后端不在本轮范围。
 
-本轮只读核对源码和公开资料，未读取用户真实配置、凭据、会话内容，未运行真实模型、迁移数据或修改实现。多窗口Subagent生命周期、MCP生命周期、安装分发不属于本方案。
+## 实施前基线与问题
 
-## 当前布局与实际问题
+旧应用根为Windows `%LOCALAPPDATA%/CodebaseAgent`、macOS `~/Library/Application Support/CodebaseAgent`、Linux XDG data下的`codebase-agent`。旧`<配置文件>.model-memory.json`混合随机盐、用户选择/思考偏好和可重建目录，整份损坏或清理可能连带丢失工作状态。
 
-默认应用根由[LocalDataRoot](../../src/local_data_root.rs)拥有：Windows为`%LOCALAPPDATA%/CodebaseAgent`，macOS为`~/Library/Application Support/CodebaseAgent`，Linux为`$XDG_DATA_HOME/codebase-agent`，缺省回退`~/.local/share/codebase-agent`。模型配置仍支持显式`--config <文件>`；会话、日志及其他全局设置不随该参数整体搬家。
+`config.json`还包含权限、项目规则、技能、工具、子Agent等设置，不能整份当模型残留删除。`.bak`复制配置字节，`.rejected`原样保留坏内容，两者均非脱敏导出，也不代表完整账号、偏好或会话备份。
 
-| 数据类别 | 当前保存位置/所有者 | 清理与恢复含义 |
+Windows API key由Credential Manager保存，配置持引用；ChatGPT账号记录在配置旁`.siwc/`内由DPAPI保护。非Windows本地保护后端尚未实现，环境API认证仍可使用。移动目录不能解决凭据的跨平台保存。
+
+## OpenCode参考与取舍
+
+2026-11-12核对OpenCode V2固定提交[`101776024cc69bafb3f9dc90027ab4d1eab40a2a`](https://github.com/anomalyco/opencode/tree/101776024cc69bafb3f9dc90027ab4d1eab40a2a)，不将V1的auth.json布局当作当前实现。
+
+| 参考事实 | CBA取舍 |
+| --- | --- |
+| [目录根](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/util/src/global-roots.ts)区分config/data/cache/state，Windows也采用XDG风格 | 借鉴数据分类；按用户选择集中到`.cba`，用文件职责区分 |
+| [配置发现](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/config/discovery.ts)支持全局、项目及受管来源 | 保留CBA唯一选定配置及`--config`隔离，不增加多层合并 |
+| [凭据表](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/credential/sql.ts)将API key/OAuth保存至SQLite，通常在data根`opencode.db` | 不引入数据库，不将Windows保护改成明文JSON/SQLite |
+| [数据库打开](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/database/database.ts)为POSIX数据库及已有WAL/SHM收紧到0600，Windows继承用户目录ACL | 所查SQLite路径没有系统钥匙串或应用加密步骤；统一保存不等于系统凭据保护 |
+| [models.dev](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/models-dev.ts)目录使用数据库KV缓存 | 可否清理取决于数据职责，不取决于目录名 |
+| [账号删除](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/credential.ts)可激活另一账号，环境来源独立 | 保留CBA显式认证源与已验收断开规则 |
+
+OpenCode[旧凭据导入](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/database/migration/20260805200742_import_legacy_credentials.ts)本身不删除旧auth.json，不能作为彻底销毁秘密副本的依据。[XDG规范](https://specifications.freedesktop.org/basedir/latest/)有助于分类，本轮不按其拆成多个平台目录。
+
+## 接受的设计
+
+### A：直接分开模型状态与缓存
+
+| 类别 | 新保存位置 | 规则 |
 | --- | --- | --- |
-| 模型接入设置 | 默认`config.json`；显式配置由ConfigStore独占选定文件 | service/profile、地址、预算、认证来源及引用；它是设置源，不是目录缓存 |
-| 应用设置 | 应用根`settings.json` | 与所选模型配置独立，不因删除一个Custom而清空 |
-| API key | Windows Credential Manager的`CodebaseAgent/<reference>`；环境认证读取指定变量 | 配置保存引用，不保存解析后的key；非Windows本地凭据后端尚未实现，可用环境认证 |
-| ChatGPT登录记录 | 选定配置后缀`.siwc/`内的`<id>.siwc`，Windows DPAPI加密 | 包含登录令牌等账号记录；不是普通模型缓存，非Windows保护后端尚未实现 |
-| 模型目录与工作记忆 | 选定配置后缀`.model-memory.json` | 同时包含`catalogs`、`preferences`和`last_selection`，不能整体宣称为可任意清除的缓存 |
-| 配置恢复副本 | 选定配置后缀`.bak`、`.rejected` | 前者保存上一份有效配置，后者保留修复前坏内容；并不构成完整账号、偏好或会话备份 |
-| 锁与临时文件 | 配置旁`.lock`、`.tmp`及辅助临时路径 | 属于存储事务，不是用户配置或长期备份 |
-| 会话与日志 | 应用根`threads/`、`logs/` | 不属于某个service，删除接入不删除这些事实 |
+| 接入与其他配置 | 默认`~/.cba/config.json`，或显式`--config` | ConfigStore拥有版本、锁、备份恢复和仓库写保护 |
+| 模型工作状态 | `<配置文件>.model-state.json` | 独占salt、preferences、last_selection；清缓存不改状态和salt |
+| 模型目录缓存 | `<配置文件>.model-cache.json` | 只保存catalogs及已计算scope；损坏可重建，不另造salt |
+| API密钥 | 现有Windows Credential Manager或显式环境来源 | 不扫描删除可能共享的系统引用；不增加跨平台后端 |
+| ChatGPT账号 | 所选配置旁`.siwc/`内DPAPI记录 | 不复制旧账号到新默认根，用户重新连接 |
 
-源码入口：[ConfigStore](../../src/config_store.rs)、[模型记忆](../../src/model_memory.rs)、[API凭据](../../src/credentials.rs)、[账号目录](../../src/siwc_management.rs)、[账号保护](../../src/siwc_auth/storage.rs)。配置及辅助路径已有仓库写入保护、规范路径和版本/锁检查；这不能替代数据分类，也不表示本轮已完成全平台路径审计。
+旧model-memory不读取、不转换、不双写、不建迁移标记。内存仍用ModelMemory聚合，磁盘序列化明确分开State/Cache，不增加通用存储注册器。状态缺失或损坏时不复用失去身份基础的旧目录；缓存缺失或损坏不丢用户状态。
 
-需要处理的具体问题：
+ConfigStore分别读取和比较两份文件版本，复用配置锁与路径保护。配置、状态、缓存不是跨文件原子事务：Custom配置删除成功后辅助清理失败，报告部分结果；重新加载只重试目标接入，不覆盖其他接入，不恢复已删服务。SDK断开、活动Turn快照与下一Turn解析保持原规则。
 
-1. 模型目录可重建，最后选择与思考偏好是应跨重启保留的用户工作状态。目前整份model-memory损坏或重建会连带丢失后两项，清理边界不清晰。
-2. API key与OAuth记录在Windows有保护，但跨平台认证保存尚未闭环。TUI能在某平台运行不代表本地认证保存功能已适配。
-3. 用户复制配置文件、恢复`.bak`、清模型资料、断开供应商、删除Custom，涉及不同数据集合；需要明确各自承诺，避免把其中一个动作理解为完整迁移或彻底销毁。
+### B：统一默认应用根
 
-## OpenCode参考与适用边界
-
-核对日期2026-11-12，源码固定为OpenCode V2提交[`101776024cc69bafb3f9dc90027ab4d1eab40a2a`](https://github.com/anomalyco/opencode/tree/101776024cc69bafb3f9dc90027ab4d1eab40a2a)。以下不是V1的`auth.json`布局，也不构成对本机安装版本的判断。
-
-| 参考事实 | 对CBA的意义 |
+| 平台 | 默认根 |
 | --- | --- |
-| [目录根](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/util/src/global-roots.ts)统一区分config/data/cache/state，默认使用XDG风格路径，Windows也沿用此规则 | 可以借鉴分类，但CBA已有的平台应用根无需仅为同名目录而迁移 |
-| [配置发现](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/config/discovery.ts)区分全局、项目及受管来源 | 本轮不复制多层配置合并；继续保护CBA唯一选定配置和不同`--config`的来源隔离 |
-| [凭据说明](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/services/site/src/docs/content/cli/providers.mdx)与[凭据表](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/credential/sql.ts)显示API key、OAuth令牌进入服务器SQLite，通常位于data根的`opencode.db` | 跨平台持久化可以统一，但不要求CBA引入数据库；也不意味着它与系统凭据保护等价 |
-| [数据库打开](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/database/database.ts)为POSIX数据库及已有WAL/SHM收紧到0600，Windows依赖用户目录继承ACL | 所查原生SQLite路径直接保存凭据JSON，没有系统钥匙串或应用层加密步骤；不能把这种方案称为对CBA Windows保护方式的无损替换 |
-| [models.dev目录](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/models-dev.ts)也通过数据库KV保存缓存 | 数据是否可丢弃由语义决定，不能仅凭是否位于cache目录判断；分文件是CBA的局部取舍 |
-| [凭据删除](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/credential.ts)按账号ID移除，删除当前账号时可激活另一个账号；环境来源独立存在 | OpenCode的多账号删除不等于CBA单个接入断开，不能照搬其自动替换行为 |
+| Windows | `%USERPROFILE%/.cba` |
+| macOS / Linux | `$HOME/.cba` |
 
-旧`auth.json`由[迁移代码](https://github.com/anomalyco/opencode/blob/101776024cc69bafb3f9dc90027ab4d1eab40a2a/packages/core/src/database/migration/20260805200742_import_legacy_credentials.ts)读取导入；这份迁移本身不删除旧文件。因此，借鉴OpenCode不等于已有一套自动彻底清理所有秘密副本的规则。
+LocalDataRoot只解析新根，运行时不探测或回退旧平台目录。HOME/USERPROFILE缺失按现有约定报错。settings、threads、logs、skills和全局规则跟随新根，应用数据写保护随注入路径生效。`--config`只选择配置，不改变整个应用根；程序和MXC helper安装位置保持。
 
-[XDG规范](https://specifications.freedesktop.org/basedir/latest/)把配置、用户数据、持久状态、非必要缓存分别定义。它可以指导Linux目录演进，但没有证据表明仅把当前CBA文件移到另一目录就能解决上述清理问题。
+### C：清理与搬家分别执行
 
-## 推荐方案
-
-### D1：先分离模型缓存与工作状态，保留来源隔离
-
-建议采用以下目标布局；文件名待本方案确认，不提前写入现行契约：
-
-| 类别 | 建议目标 | 规则 |
+| 操作 | 保留/搬移 | 清除/排除 |
 | --- | --- | --- |
-| 接入配置 | 保留选定配置文件 | service/profile、默认模型与认证引用仍由ConfigStore拥有 |
-| 工作状态 | `<配置文件>.model-state.json` | 保存最后有效选择及成功采用的思考偏好，独立读取和保护；清目录缓存不清它 |
-| 目录缓存 | `<配置文件>.model-cache.json` | 保存目录、成功取得时间及作用域证据；缺失/损坏可丢弃重建，不把另一接入或旧认证目录当有效资料 |
-| 认证秘密 | 暂保留现有后端及`.siwc/`位置 | 本切片不移动、导出、复制或物理删除秘密 |
-| 恢复副本、线程、日志、全局设置 | 沿用原所有者 | 不因模型记忆拆分一并迁移 |
+| 旧模型接入重置 | 原配置非models字段、settings、threads、logs、skills、全局规则 | models、指定配置备份/坏文件、旧model-memory、新state/cache、账号记录和限定事务残留 |
+| 应用数据搬家 | 无models的新配置、settings及恢复副本、threads及sidecar、logs、skills、AGENTS.md/AGENTS.override.md | 模型绑定、资料、账号和锁不搬，未知条目留在源根 |
 
-作用域计算所需的盐由新的工作状态文件唯一拥有，迁移沿用旧盐；目录缓存只保存已计算的scope及资料，不独立生成另一份盐。清目录缓存不更换状态盐，避免偏好和仍匹配的作用域因无关清理整体失效。
+脚本默认预览，只有`-Apply`才修改。搬家先准备不含models的目标配置，再移动白名单数据，源配置保留给用户清理。损坏JSON拒绝处理，不删除整个配置。目标同名、根互含、根/祖先链接或运行中的CBA拒绝操作；不停止进程，不清空整个根。实际技能同步使用绝对目录符号链接，因此仅skills子树允许这类链接，遍历不进入目标，整目录同卷重命名；联接、相对链接及其他树的链接仍拒绝。跨卷skills搬移不在脚本范围。
 
-继续放在所选配置旁，是为了保持不同`--config`的隔离。当前scope还包含规范配置路径及带盐认证指纹；单纯把配置和辅助文件复制到另一个位置，不承诺沿用旧工作状态或目录证据。独立凭据引用也不保证跨机器可用。
+仅重定位配置`skills.extra_roots/disabled`中位于旧应用skills子树的绝对路径，外部来源不变。会话树和sidecar原字节搬移，不重写JSONL或建旧路径别名。历史Skill旧绝对身份保留，新根后续发现取得新身份，不承诺所有旧路径继续可用。
 
-这次不建设通用存储注册器、不引入SQLite、不增加任意目录选择器。若以后确有Linux桌面集成、系统缓存清理或集中备份需求，再考虑平台config/cache/state根及来源映射，届时需要显式迁移。
+清理脚本交用户执行，Agent不自动执行真实模型清理。Credential Manager条目与环境变量不在脚本范围；旧备份可能持共享引用，清文件不代表彻底销毁所有秘密。
 
-### D2：保留受保护凭据方向，跨平台后端单独落实
+## 渐进切片与验证
 
-推荐保留Windows Credential Manager和DPAPI，不为了与OpenCode目录一致而自动降级成普通JSON/SQLite秘密存储。未来接入macOS/Linux时，优先核对其系统凭据设施能否承接现有认证接口和OAuth刷新；选库、可用性及无桌面环境的行为须另行验证。
+| 切片 | 交付 | 完成证据 |
+| --- | --- | --- |
+| S0：边界收敛 | 新格式、新根、清理/搬移分开 | 正常、损坏、部分失败和旧数据场景走查 |
+| S1：模型存储 | state/cache独立序列化、提交及精确删除重试 | 旧文件忽略；缓存坏/缺失保留state；冲突和路径保护；部分清理重试 |
+| S2：默认根 | HOME/USERPROFILE下`.cba`，更新隔离CLI fixture | 旧平台变量不改变根；路径查询无副作用；配置、日志、会话入口验证 |
+| S3：维护脚本 | `reset-model-access.ps1`、`move-data-root.ps1` | 隔离fixture覆盖字段保留、模型排除、无覆盖、坏JSON、路径/进程边界和重跑 |
+| S4：集成交付 | 轻量复核、回归、标准构建安装、保留数据搬迁 | 安装哈希一致；搬移完整性；交付用户清理命令；状态和提交推送 |
 
-当前非Windows继续如实保留环境API认证及账号保存限制，不把建议写成已支持。明确选择的认证源不可用时报告错误，不自动切换到明文存储。
+S1/S2后集中轻量复核职责、身份和路径边界，再验证S3并交付S4。已确认范围内连续推进。实际迁移遇到运行进程或目标冲突时保留数据并报告，不为闭环停止进程或覆盖目标。
 
-可选方向是OpenCode式统一文件/数据库保存秘密：优点是跨平台实现和数据管理更直接，代价是改变现有秘密保护与搬迁语义。只有用户明确选择这种保护取舍后，才设计文件权限、锁、原子替换、已有受保护秘密迁移及备份范围；不与D1捆绑实施。
-
-### D3：保留已验收的断开/删除规则，明确清理对象
-
-| 动作 | 推荐保留/补齐的结果 |
-| --- | --- |
-| 清模型目录缓存 | 只清目录缓存，配置、凭据、最后选择、思考偏好和会话不受影响；本表定义边界，不自动新增UI按钮 |
-| SDK断开 | 清认证绑定；不修改环境变量、不主动物理删除可能共享的系统凭据；保留已有模型资料和工作偏好，新轮按现行规则拒绝未连接接入 |
-| 删除Custom | 配置提交删除service、关联profile和命中默认；分别精确清除该接入的目录缓存和工作状态，保留其他接入及历史 |
-| 恢复配置`.bak` | 恢复设置与认证引用，不称为完整账号或工作状态恢复；后续运行和偏好仍按真实凭据及兼容scope校验，不重放旧后台操作 |
-| 复制/导出配置 | 普通文件副本不包含Credential Manager中的key，不保证另一机器可连接；完整导入导出需要独立场景与授权 |
-| 彻底清除凭据 | 本轮不新增此能力；须先明确共享引用、备份和远端撤销边界，不能把单个service删除当作可安全回收所有秘密的依据 |
-
-`.bak`按原规则复制配置字节，`.rejected`原样保留坏文件；它们都不是经过脱敏的导出文件，不能统称为不含秘密或可公开分享。正式导出能力应另行定义筛选，而不是直接发送这些恢复副本。
-
-拆分后仍不承诺配置、状态、缓存三份文件是一个原子事务。Custom配置删除已成功而辅助清理失败时，明确报告部分结果；重试只清目标接入，不覆盖其他实例新增的无关资料，也不因清理失败自动重新建立已删接入。
-
-## 迁移与验证边界
-
-推荐迁移顺序以工作状态为优先：
-
-1. 新状态文件不存在且没有已完成迁移事实时，读取旧model-memory，校验结构及配置来源，提取状态与缓存；把原盐与指纹保留到新的对应所有者，不借迁移读取或导出真实秘密。
-2. 先原子提交新的工作状态，成功后以新格式为读取权威；随后写目录缓存。缓存写入失败可重新取得，不回滚已经保存的工作状态。状态提交失败不报告迁移成功，保留旧文件供重试。
-3. 完成切换后旧文件保留为迁移历史副本，不再自动导入；不能因新缓存缺失或新状态损坏又从旧文件复活已删除的选择。具体迁移识别、无旧文件首次安装及损坏提示沿现有版本/锁边界实现，并由测试固定。
-4. 重复启动、另一实例和部分成功都不得覆盖已存在的有效新状态。建议不提供旧版本对新记忆格式的读取或双写兼容；旧版本后续写旧sidecar不触发再次导入，新旧版本间工作记忆不承诺同步。保留旧文件不是完整双向回滚能力；恢复旧程序仍须接受其只能看到迁移前工作记忆的限制。
-
-这里的迁移建议尚未落地。实现必须使用临时目录和假认证，不把用户现有目录当验证夹具。
-
-| 验证场景 | 必须得到的结果 |
-| --- | --- |
-| 只清缓存或缓存损坏 | 最后选择与思考偏好仍在，配置/凭据/会话不变 |
-| 工作状态损坏 | 明确反馈；不以清缓存名义静默重置或重新导入过时数据 |
-| 旧文件完整、缺失或损坏，迁移中断后重试 | 不覆盖新有效状态，不把部分写入报完整成功，不自动复活删除项 |
-| 不同配置来源、配置搬家、认证换值 | 保留来源和scope边界，不串用资料；重新连接不泄露旧secret |
-| Custom删除后任一辅助写入失败，随后并发修改并重试 | 删除事实真实，重试精确且不破坏无关资料 |
-| 当前Turn中修改或断开接入 | 保持已验收的当前轮快照/下一新轮读取边界 |
-
-## 待确认取舍与实施顺序
-
-建议集中确认三项：
-
-- **D1**：接受优先拆分模型工作状态与目录缓存，保留当前默认应用根和显式配置来源隔离。
-- **D2**：接受继续采用受保护凭据方向，跨平台后端独立调研；若选择统一普通文件存储秘密，应明确改变保护取舍。
-- **D3**：接受断开/删除沿用现行规则，本次补清理语义，不附带完整导入导出或彻底凭据回收。
-
-确认后建议按两片推进：第一片完成状态/缓存分离、旧格式迁移与局部回归；第二片接通管理删除、部分失败重试及用户可见诊断，复核来源/生命周期一致性，再更新契约、架构、能力和日常安装。跨平台凭据后端不作为这两片的隐含承诺。
-
-目录大迁移仅在明确平台集成或部署场景出现时重开；现有布局并无必须整体搬家的已证实阻塞。方案收口后按工程惯例归档，落地规则回到各主题唯一所有者，不将本文件长期作为第二份运行契约。
+平台根有条件编译和注入环境测试；实际构建、进程及搬移证据限Windows，不扩大为macOS/Linux凭据保存已实现。技术交付与用户体验、理解复核分开记录。

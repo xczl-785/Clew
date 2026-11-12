@@ -46,17 +46,9 @@ impl LocalDataRoot {
                 .ok_or(LocalDataRootError::EnvironmentUnavailable(name))
         };
         #[cfg(target_os = "windows")]
-        return environment_path("LOCALAPPDATA").map(|path| Self::new(path.join("CodebaseAgent")));
-        #[cfg(target_os = "macos")]
-        return environment_path("HOME")
-            .map(|path| Self::new(path.join("Library/Application Support/CodebaseAgent")));
-        #[cfg(all(unix, not(target_os = "macos")))]
-        return environment_path("XDG_DATA_HOME")
-            .map(|path| Self::new(path.join("codebase-agent")))
-            .or_else(|_| {
-                environment_path("HOME")
-                    .map(|path| Self::new(path.join(".local/share/codebase-agent")))
-            });
+        return environment_path("USERPROFILE").map(|path| Self::new(path.join(".cba")));
+        #[cfg(unix)]
+        return environment_path("HOME").map(|path| Self::new(path.join(".cba")));
         #[allow(unreachable_code)]
         Err(LocalDataRootError::UnsupportedPlatform)
     }
@@ -105,31 +97,27 @@ mod tests {
     }
 
     #[test]
-    fn platform_layout_preserves_existing_default() {
+    fn platform_layout_uses_dot_cba_under_user_home() {
         let parent = PathBuf::from("platform-parent");
         let root = LocalDataRoot::resolve_with(|_| Some(parent.clone().into_os_string())).unwrap();
-        #[cfg(target_os = "windows")]
-        assert_eq!(root.path(), parent.join("CodebaseAgent"));
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            root.path(),
-            parent.join("Library/Application Support/CodebaseAgent")
-        );
-        #[cfg(all(unix, not(target_os = "macos")))]
-        assert_eq!(root.path(), parent.join("codebase-agent"));
+        assert_eq!(root.path(), parent.join(".cba"));
     }
 
-    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
-    fn unix_uses_home_only_when_xdg_missing_or_empty() {
-        for xdg in [None, Some(OsString::new())] {
-            let root = LocalDataRoot::resolve_with(|name| match name {
-                "XDG_DATA_HOME" => xdg.clone(),
-                "HOME" => Some(OsString::from("home")),
+    fn legacy_data_environment_does_not_change_the_new_root() {
+        let root = LocalDataRoot::resolve_with(|name| match name {
+            "HOME" | "USERPROFILE" => Some(OsString::from("home")),
+            "LOCALAPPDATA" | "XDG_DATA_HOME" => Some(OsString::from("old-data")),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(root.path(), Path::new("home/.cba"));
+        assert!(
+            LocalDataRoot::resolve_with(|name| match name {
+                "LOCALAPPDATA" | "XDG_DATA_HOME" => Some(OsString::from("old-data")),
                 _ => None,
             })
-            .unwrap();
-            assert_eq!(root.path(), Path::new("home/.local/share/codebase-agent"));
-        }
+            .is_err()
+        );
     }
 }

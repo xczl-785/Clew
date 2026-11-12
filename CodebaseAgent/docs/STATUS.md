@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Model access storage proposal ready for alignment` |
-| Active | 用户选定模型接入保存位置分类讨论，已完成CBA源码与OpenCode V2对照及方案收敛，尚未确认迁移/凭据取舍或启动实现。标题动效、输入底部间距及主动压缩保留独立体验状态；Subagent生命周期不属于本题 |
-| Recommended action | 按[存储整理方案](practice/model-access-storage-plan.md)集中确认D1状态/缓存拆分、D2凭据方向和D3清理范围，再安排实现；打包分发先放下，MCP及其他Deferred不自动启动 |
+| State | `Model storage and dot-cba root delivered; user reconfiguration pending` |
+| Active | state/cache新格式与~/.cba根已实现，Windows回归、编译替换安装及保留数据搬迁完成；419个文件/链接指纹一致，非模型设置保留。旧模型残留清理未执行，脚本交用户手动使用 |
+| Recommended action | 用户按[交付记录](archive/2026-11-12-model-access-storage-delivery.md)预览/清理旧模型残留，启动新版通过/configure重新配置并体验；技术交付与用户理解/体验复核分开。打包分发、MCP及其他Deferred不自动启动 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
@@ -16,7 +16,7 @@
 
 ### 模型接入保存位置与数据分类（2026-11-12）
 
-用户澄清本题源自已验收的SDK断开/Custom删除专题中遗漏的保存位置讨论，关心配置、密钥、缓存分别放在哪里及整体合理性。已按external-exploration核对OpenCode V2固定提交与CBA现状，整理为[方案](practice/model-access-storage-plan.md)；推荐先分离模型工作状态与可重建目录缓存，保留当前平台根和配置来源隔离，凭据保护及跨平台方向独立确认。用户当前授权为方案文档与说明，未移动数据、读取真实秘密或修改存储实现；已验收生命周期不因本题重新标为未完成。
+用户确认[渐进计划](practice/model-access-storage-plan.md)，S0–S4技术交付完成：不读旧model-memory，state/cache独立版本与精确清理重试；根直接改为USERPROFILE/HOME下`.cba`。Windows库495、主程序778（21忽略）、CLI 24项通过，脚本隔离夹具和轻量复核通过，标准编译替换安装完成。其余数据及5个非模型配置字段已搬迁，419个文件/链接指纹一致；技能目录内绝对符号链接原样保留，不触及共享目标或重写历史。旧模型接入由用户用脚本清理后重配，系统凭据未扫描删除。实际结果、清理命令与平台/旧profile限制见[交付记录](archive/2026-11-12-model-access-storage-delivery.md)。凭据保护方式保持，跨平台后端仍延期；已验收接入生命周期不重开，用户体验与理解复核待进行。
 
 ### 终端标题动效（2026-11-12）
 
