@@ -5056,7 +5056,7 @@ mod tests {
             assert!(state.input_region.height <= 7);
             assert_eq!(
                 state.input_region.bottom(),
-                height - super::help_height(height)
+                height - super::help_height(height).min(2)
             );
             let (column, row) = terminal.get_cursor_position().map(|p| (p.x, p.y)).unwrap();
             assert!(column < width && row < height - 1);
@@ -5157,7 +5157,9 @@ mod tests {
             for (scenario, width, height, expected_help, has_hint) in [
                 ("plain", 100, 32, 2, false),
                 ("feedback", 100, 32, 2, false),
-                ("overflow", 100, 32, 3, true),
+                ("five_rows", 100, 32, 2, false),
+                ("six_rows", 100, 32, 2, true),
+                ("overflow", 100, 32, 2, true),
                 ("crowded_feedback", 40, 16, 2, false),
                 ("narrow_overflow", 12, 24, 2, false),
                 ("low", 100, 15, 2, false),
@@ -5166,6 +5168,12 @@ mod tests {
             ] {
                 let mut state = state();
                 state.locale = codebase_agent::i18n::LocaleSnapshot::new(language).unwrap();
+                if matches!(scenario, "five_rows" | "six_rows") {
+                    state.input.insert("a\nb\nc\nd\ne");
+                    if scenario == "six_rows" {
+                        state.input.insert("\nf");
+                    }
+                }
                 if matches!(scenario, "overflow" | "narrow_overflow" | "running") {
                     state.input.insert("a\nb\nc\nd\ne\nf\ng");
                 }
@@ -5219,11 +5227,7 @@ mod tests {
                             has_hint,
                             "{language}/{scenario} bottom"
                         );
-                        assert_eq!(
-                            row_has_text(bottom + 1),
-                            !has_hint,
-                            "{language}/{scenario} gap"
-                        );
+                        assert!(row_has_text(bottom + 1), "{language}/{scenario} gap");
                     }
                 }
             }

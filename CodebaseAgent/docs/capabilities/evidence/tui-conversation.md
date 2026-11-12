@@ -153,7 +153,7 @@ Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_fore
 
 ## 底部间距
 
-实现：`src/tui/rendering.rs::input_geometry`、`draw`、`draw_input`。测试：`composer_help_spacing_follows_visible_bottom_row_in_each_locale`覆盖三语普通输入、错误反馈、长输入行数提示、反馈和待发挤压可见高度、窄屏提示不可见、低窗口、不可编辑运行和设置弹窗；既有光标、阅读锚点及小尺寸回归继续保留。
+实现：`src/tui/rendering.rs::input_geometry`、`draw`、`draw_input`。测试：`composer_help_spacing_follows_visible_bottom_row_in_each_locale`覆盖三语普通输入、错误反馈、5行到6行溢出边界及长输入行数提示，确认提示出现前后快捷键紧接卡片；同时覆盖反馈和待发挤压可见高度、窄屏提示不可见、低窗口、不可编辑运行和设置弹窗。既有光标、阅读锚点及小尺寸回归继续保留。
 
 ## 队列布局
 

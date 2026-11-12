@@ -58,7 +58,6 @@ fn input_requested_height(screen: Rect, help_height: u16, state: &TuiState) -> u
 }
 
 // One calculation owns all internal regions, wrapping, viewport and cursor.
-// The outer layout must use the same visible-label decision.
 struct InputGeometry {
     background: Rect,
     prompt: Rect,
@@ -169,14 +168,9 @@ pub(super) fn draw(frame: &mut ratatui::Frame<'_>, state: &mut TuiState) {
         && state.models.is_none()
         && state.sessions.is_none()
         && state.app_settings.is_none()
-        && input.line_hint.is_none()
     {
-        let compact = layout(2);
-        let compact_input = input_geometry(compact.input, state);
-        if compact_input.line_hint.is_none() {
-            sections = compact;
-            input = compact_input;
-        }
+        sections = layout(2);
+        input = input_geometry(sections.input, state);
     }
     draw_body(frame, sections.body, state);
     let dock = sections.dock;
