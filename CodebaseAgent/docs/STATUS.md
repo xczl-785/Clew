@@ -6,13 +6,17 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `Subagent collaboration UI accepted; next topic pending selection` |
-| Active | 用户已明确确认Subagent只读协作界面Deferred完成，见[验收收口](archive/2026-11-10-subagent-collaboration-ui-delivery.md#用户验收与收口)；本专题无待实施切片。原U1–U5计划已归档，当前入口与语义由能力及契约维护；主动压缩仍独立待体验 |
-| Recommended action | 下一功能阶段为MCP，待用户安排后进入行为方案，按[联动评估](DEFERRED.md#mcp阶段联动评估)明确所选服务和工具边界；不再从旧协作界面计划开工。Skills延期项、百炼及范围外生命周期控制不自动启动 |
+| State | `Terminal title activity delivered; awaiting user experience` |
+| Active | 标题工作动画与人工审批慢闪已完成技术交付并替换安装，待重启体验；输入溢出底部间距及主动压缩仍独立待体验。Subagent只读协作界面Deferred保持已验收，不重开旧U1–U5计划 |
+| Recommended action | 重启CBA体验标题动画、审批提示及结束清除；下一功能阶段仍为MCP，待用户安排后按[联动评估](DEFERRED.md#mcp阶段联动评估)进入行为方案。Skills延期项、百炼及范围外生命周期控制不自动启动 |
 | Delivery constraint | 不把体验通过扩大为全部平台/模型质量或原P5理解复核已完成；保留边界见权限收口与Deferred |
 | Open verification | 权限的独立平台/模型专项与理解复核见[Deferred](DEFERRED.md#权限审批专项验证与理解复核)；其他前序主题保持原验收边界 |
 
 ## Active
+
+### 终端标题动效（2026-11-12）
+
+用户确认采用旋转线条及既定工作节奏，要求编译、替换安装、提交推送。实现沿现有TerminalHost/WindowTitle边界，真实Ask优先慢闪，运行及首问启动承诺显示100ms旋转，完成/失败/取消结束清除；取消中保持工作标记。复用活动tick，标题更新不依赖正文可见性或请求正文重绘，独立轻量复核无阻塞。TUI回归512项通过、11项忽略，格式及差异检查通过；Windows标准脚本已构建并替换安装。首问同步装配区间保持上一帧，不为动效新增后台执行线程；实际标签页、任务栏预览及退出恢复待用户体验。规则、职责及具名验证见[标题动效证据](capabilities/evidence/tui-conversation.md#标题动效)。
 
 ### 输入溢出底部间距修复（2026-11-12）
 

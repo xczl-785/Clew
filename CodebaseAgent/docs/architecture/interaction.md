@@ -82,4 +82,8 @@ Windows 明确粘贴传输由固定版本 crossterm 补丁负责：协议启停�
 
 `TerminalHost`持有`window_title::WindowTitle`，在会话或模型运行循环之间保留所有权，退出时恢复原标题。标题采用“项目短名 · 会话名”，无会话名时回退CodebaseAgent；只在内容变化时写终端，过滤控制字符并限制宽度，不新增标题生成请求。Windows保存并恢复原控制台标题，其他平台使用终端标题栈，后者取决于终端支持。
 
+`TuiState::title_activity`从现有事实纯投影`window_title::Activity`：真实Ask审批面板优先为NeedsAction，其次`running || pending_inputs.starting()`为Working，其余Idle。不能使用包含权限选择页的`permissions_modal_open`替代真实审批，也不以正文动画可见性推断任务运行；共享broker中的子方审批在父方空闲时仍可要求操作。首条输入的启动承诺跨空白页到Agent页交接，启动失败由原输入拒绝链路清除，不新建运行事实。
+
+`WindowTitle`拥有动画时间原点、按状态及时间生成的标题和最后成功写入值；Working以100ms切换`│╱─╲`，NeedsAction以1秒切换`!`／`·`，Idle只保留原基础标题。宿主循环复用现有50ms活动tick唤醒，在同步审批和执行状态后、正文重绘判断外更新标题；标题自身不请求正文重绘，也不新增线程或独立执行循环。完成、失败及取消结束沿原状态收尾移除前缀，取消请求本身不提前变为Idle。
+
 `TuiState`缓存会话显示名；进入会话、后台标题完成、手动改名后通过目录的轻量title读取刷新，不在绘制时扫描历史。正文无固定header；项目、模型与容量由现有composer状态行呈现，Queue单独位于其上方。终端标题设置被宿主禁用时仍能从输入区确认项目。

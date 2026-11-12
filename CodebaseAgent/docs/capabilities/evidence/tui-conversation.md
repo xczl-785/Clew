@@ -195,6 +195,15 @@ Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_fore
 
 - automatic title: `src/conversation_title.rs` — `TitleTasks`、`generate`、`eligible`及同模块离线测试；`tests/conversation_catalog.rs` — `generated_titles_are_once_only_and_manual_reset_rejects_late_results`、`generated_title_cannot_revive_deleted_thread_or_override_legacy_manual_title`。首个成功回合触发、后台失败回退、手动决定优先及调用边界归[界面契约](../../contracts/INTERFACE_CONTRACT.md)。
 
+### 标题动效
+
+实现入口：`src/tui/window_title.rs`的`Activity`、`WindowTitle`，以及`src/tui.rs`的`TuiState::title_activity`与宿主循环。
+
+- 时间与基础标题：`activity_prefix_changes_on_time_boundaries_and_idle_keeps_the_base_title`覆盖100ms旋转、1秒人工操作提示及Idle移除前缀；`titles_use_project_and_optional_name_without_terminal_controls`保留标题来源、控制字符过滤和长度边界。
+- 状态与交接：`title_activity_prioritizes_real_approval_even_when_parent_is_idle`覆盖父方空闲/运行时真实子方Ask优先及响应后恢复；既有`permissions_command_switches_actual_session_mode_without_submitting_a_turn`、`blank_startup_opens_permissions_without_an_agent_or_approval_broker`补充普通选档不误报审批的断言。`idle_submit_and_managed_handoff_use_the_same_start_identity`覆盖首问启动交接与失败；`ordinary_cancel_restores_queue_before_existing_draft_without_sending`及`compact_success_continues_queue_failure_preserves_it_and_cancel_restores_draft`覆盖取消中及压缩各类终态。
+- 执行证据（2026-11-12）：`cargo test --bin codebase-agent tui:: --offline`为512项通过、11项忽略；`cargo fmt --all -- --check`及差异检查通过。新增动画与真实Ask测试均先观察到预期行为失败再实现。
+- 静态复核：标题更新位于正文重绘判断外，50ms tick的标题条件不设置正文重绘标记；原最后成功写入去重及Drop恢复路径保留。该结论不是独立的事件循环或宿主终端自动化验证。真实标签页、任务栏预览及退出恢复效果仍需用户体验。
+
 ## 公共反馈、诊断侧栏退役与Esc
 
 `display_messages::report_input_feedback` 将输入失败即时投影到公共消息区；`rejected_input_is_a_public_message_and_preserves_the_draft`、`scoped_feedback_long_input_error_has_a_visible_and_scrollable_full_text_route`覆盖草稿保留及长错误阅读。`retired_observation_keys_leave_conversation_and_draft_unchanged`覆盖宽窄正文与退役按键；`recovery_actions_remain_public_without_a_diagnostic_panel`覆盖恢复提示不随重绘重复。

@@ -623,9 +623,13 @@ where
             }
             redraw = true;
         }
+        window_title.update(
+            &state.repository_root,
+            state.conversation_name.as_deref(),
+            state.title_activity(),
+        );
         if redraw {
             update_search_cursor(terminal, &state, search_cursor);
-            window_title.update(&state.repository_root, state.conversation_name.as_deref());
             draw_terminal(terminal, &mut state)?;
             redraw = false;
         }
@@ -656,7 +660,7 @@ where
                     action
                 }
                 _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); UiAction::Continue }
-                _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
+                _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); UiAction::Continue }
                 _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); UiAction::Continue }
             }
         };
@@ -852,18 +856,21 @@ where
                     redraw |= state.service_skill_refresh();
                     redraw |= state.service_collaboration();
                     state.observe_cancellation(&cancellation);
+                    window_title.update(
+                        &state.repository_root,
+                        state.conversation_name.as_deref(),
+                        state.title_activity(),
+                    );
                     // The first running frame and subsequent visible changes share
                     // one request; background polling alone must not reset the cursor.
                     if redraw {
                         update_search_cursor(terminal, &state, search_cursor);
-                        window_title
-                            .update(&state.repository_root, state.conversation_name.as_deref());
                         draw_terminal(terminal, &mut state)?;
                         redraw = false;
                     }
                     tokio::select! {
                         _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); input.update_cancel_route(state.escape_cancels_turn()); }
-                        _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
+                        _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() || state.approval_broker.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); }
                         _ = configuration_tick.tick() => { redraw |= refresh_configuration(&mut state, managed, true); }
                         observation = observations.next() => {
                             if let Some(observation) = observation {
@@ -1180,15 +1187,19 @@ async fn run_blank_loop(
             }
             redraw = true;
         }
+        window_title.update(
+            &state.repository_root,
+            state.conversation_name.as_deref(),
+            state.title_activity(),
+        );
         if redraw {
             update_search_cursor(terminal, &state, search_cursor);
-            window_title.update(&state.repository_root, state.conversation_name.as_deref());
             draw_terminal(terminal, &mut state)?;
         }
         let event = tokio::select! {
             event = events.next() => event.ok_or_else(|| state.locale.format(&messages::terminal_closed()))?.map_err(|error| state.locale.format(&messages::terminal_input(error.to_string())))?,
             _ = interaction_tick.tick(), if clipboard.is_pending() || state.selection_autoscroll_active() || state.paste_burst.is_active() => { redraw |= state.flush_paste_burst_if_due(Instant::now()); redraw |= state.service_clipboard(clipboard); redraw |= state.advance_selection_scroll(); continue; }
-            _ = activity_tick.tick(), if state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); continue; }
+            _ = activity_tick.tick(), if state.title_activity().is_animated() || state.activity_animation_visible() || state.file_popup.is_open() || state.skills.is_some() => { redraw |= state.activity_animation_visible() || state.file_popup.is_open(); continue; }
             _ = configuration_tick.tick() => { redraw = refresh_configuration(&mut state, Some(managed), true); continue; }
         };
         redraw = true;
@@ -1243,7 +1254,11 @@ async fn run_blank_loop(
                     .expect("nonempty submission")
                     .with_skills(selections);
                 state.begin_input_turn(&input);
-                window_title.update(&state.repository_root, state.conversation_name.as_deref());
+                window_title.update(
+                    &state.repository_root,
+                    state.conversation_name.as_deref(),
+                    state.title_activity(),
+                );
                 draw_terminal(terminal, &mut state)?;
                 state.cancel_skill_refresh();
                 state.quiesce_file_search().await;
@@ -1953,6 +1968,20 @@ struct TuiState {
 }
 
 impl TuiState {
+    fn title_activity(&self) -> window_title::Activity {
+        if self
+            .permission_approval
+            .as_ref()
+            .is_some_and(|panel| panel.is_open())
+        {
+            window_title::Activity::NeedsAction
+        } else if self.running || self.delivery.pending_inputs.starting() {
+            window_title::Activity::Working
+        } else {
+            window_title::Activity::Idle
+        }
+    }
+
     fn bind_permissions(&mut self, broker: Option<codebase_agent::approvals::ApprovalBroker>) {
         self.permission_defaults = None;
         self.permission_initial_override = None;

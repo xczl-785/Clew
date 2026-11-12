@@ -935,6 +935,10 @@ mod tests {
             state.permission_modes.is_some(),
             "empty conversation must allow permission selection"
         );
+        assert_eq!(
+            state.title_activity(),
+            super::super::window_title::Activity::Idle
+        );
         assert!(matches!(
             state.permission_modes.as_ref().unwrap().scope,
             PermissionModeScope::NewConversation
@@ -2010,6 +2014,10 @@ mod tests {
             Some(UiAction::Continue)
         ));
         assert!(state.permission_modes.is_some());
+        assert_eq!(
+            state.title_activity(),
+            super::super::window_title::Activity::Working
+        );
         assert!(state.input.text.is_empty());
         assert!(!state.escape_cancels_turn());
         state.handle_key(key(KeyCode::Down));
@@ -2020,6 +2028,29 @@ mod tests {
         assert_eq!(broker.mode_snapshot().0, ApprovalMode::FullAccess);
         assert!(state.permission_modes.is_none());
         assert!(state.running);
+    }
+
+    #[tokio::test]
+    async fn title_activity_prioritizes_real_approval_even_when_parent_is_idle() {
+        use super::super::{TuiState, window_title::Activity};
+        for running in [false, true] {
+            let broker = ApprovalBroker::new(ApprovalMode::Ask, 8);
+            let mut state = TuiState::new(super::super::tests::metadata());
+            state.bind_permissions(Some(broker.clone()));
+            state.running = running;
+            let expected = if running {
+                Activity::Working
+            } else {
+                Activity::Idle
+            };
+            assert_eq!(state.title_activity(), expected);
+            let pending = request(&broker, "child-title").await;
+            state.sync_permissions();
+            assert_eq!(state.title_activity(), Activity::NeedsAction);
+            state.handle_key(key(KeyCode::Enter));
+            assert_eq!(pending.await.unwrap(), Err(ApprovalError::Denied));
+            assert_eq!(state.title_activity(), expected);
+        }
     }
 
     #[tokio::test]

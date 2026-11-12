@@ -2,6 +2,20 @@
 use std::io;
 #[cfg(not(windows))]
 use std::io::Write;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Activity {
+    Idle,
+    Working,
+    NeedsAction,
+}
+
+impl Activity {
+    pub(super) fn is_animated(self) -> bool {
+        self != Self::Idle
+    }
+}
 
 pub(super) fn project_name(root: &str) -> &str {
     root.trim_end_matches(['/', '\\'])
@@ -23,8 +37,18 @@ pub(super) fn title(root: &str, name: Option<&str>) -> String {
     format!("{project} · {}", name.as_deref().unwrap_or("CodebaseAgent"))
 }
 
+fn activity_title(root: &str, name: Option<&str>, activity: Activity, elapsed: Duration) -> String {
+    let prefix = match activity {
+        Activity::Idle => return title(root, name),
+        Activity::Working => ["│", "╱", "─", "╲"][(elapsed.as_millis() / 100 % 4) as usize],
+        Activity::NeedsAction => ["!", "·"][(elapsed.as_secs() % 2) as usize],
+    };
+    format!("{prefix} {}", title(root, name))
+}
+
 pub(super) struct WindowTitle {
     last: Option<String>,
+    animation_origin: Instant,
     #[cfg(windows)]
     original: Vec<u16>,
 }
@@ -54,13 +78,14 @@ impl WindowTitle {
         }
         Self {
             last: None,
+            animation_origin: Instant::now(),
             #[cfg(windows)]
             original,
         }
     }
 
-    pub(super) fn update(&mut self, root: &str, name: Option<&str>) {
-        let next = title(root, name);
+    pub(super) fn update(&mut self, root: &str, name: Option<&str>, activity: Activity) {
+        let next = activity_title(root, name, activity, self.animation_origin.elapsed());
         if self.last.as_ref() == Some(&next) {
             return;
         }
@@ -89,6 +114,45 @@ impl Drop for WindowTitle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_prefix_changes_on_time_boundaries_and_idle_keeps_the_base_title() {
+        for (millis, prefix) in [
+            (0, "│"),
+            (99, "│"),
+            (100, "╱"),
+            (200, "─"),
+            (300, "╲"),
+            (400, "│"),
+        ] {
+            assert_eq!(
+                activity_title(
+                    "repo",
+                    Some("task"),
+                    Activity::Working,
+                    Duration::from_millis(millis)
+                ),
+                format!("{prefix} repo · task")
+            );
+        }
+        for (millis, prefix) in [(0, "!"), (999, "!"), (1000, "·"), (2000, "!")] {
+            assert_eq!(
+                activity_title(
+                    "repo",
+                    None,
+                    Activity::NeedsAction,
+                    Duration::from_millis(millis)
+                ),
+                format!("{prefix} repo · CodebaseAgent")
+            );
+        }
+        assert_eq!(
+            activity_title("repo", Some("task"), Activity::Idle, Duration::from_secs(9)),
+            title("repo", Some("task"))
+        );
+        assert!(!Activity::Idle.is_animated());
+        assert!(Activity::Working.is_animated());
+        assert!(Activity::NeedsAction.is_animated());
+    }
     #[test]
     fn titles_use_project_and_optional_name_without_terminal_controls() {
         assert_eq!(
