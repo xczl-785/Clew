@@ -40,9 +40,7 @@ pub(super) fn title(root: &str, name: Option<&str>) -> String {
 fn activity_title(root: &str, name: Option<&str>, activity: Activity, elapsed: Duration) -> String {
     let prefix = match activity {
         Activity::Idle => return title(root, name),
-        Activity::Working => {
-            ["[●··]", "[·●·]", "[··●]", "[·●·]"][(elapsed.as_millis() / 300 % 4) as usize]
-        }
+        Activity::Working => ["[●··]", "[·●·]", "[··●]"][(elapsed.as_millis() / 300 % 3) as usize],
         Activity::NeedsAction => "[?]",
     };
     format!("{prefix} {}", title(root, name))
@@ -123,8 +121,11 @@ mod tests {
             (299, "[●··]"),
             (300, "[·●·]"),
             (600, "[··●]"),
-            (900, "[·●·]"),
-            (1200, "[●··]"),
+            (899, "[··●]"),
+            (900, "[●··]"),
+            (1200, "[·●·]"),
+            (1500, "[··●]"),
+            (1800, "[●··]"),
         ] {
             assert_eq!(
                 activity_title(

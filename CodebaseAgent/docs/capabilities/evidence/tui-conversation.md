@@ -199,11 +199,12 @@ Auto非模态和取消：`automatic_review_is_nonmodal_and_does_not_consume_fore
 
 实现入口：`src/tui/window_title.rs`的`Activity`、`WindowTitle`，以及`src/tui.rs`的`TuiState::title_activity`与宿主循环。
 
-- 时间与基础标题：`activity_prefix_changes_on_time_boundaries_and_idle_keeps_the_base_title`覆盖300ms圆点往返、静态人工操作提示及Idle移除前缀；`titles_use_project_and_optional_name_without_terminal_controls`保留标题来源、控制字符过滤和长度边界。
+- 时间与基础标题：`activity_prefix_changes_on_time_boundaries_and_idle_keeps_the_base_title`覆盖300ms圆点单向循环、静态人工操作提示及Idle移除前缀；`titles_use_project_and_optional_name_without_terminal_controls`保留标题来源、控制字符过滤和长度边界。
 - 体验修订（2026-11-12）：用户反馈标题栏比例字体下旋转线条宽度不同且过快，工作前缀改为每300ms移动一格的`[●··]`往返点，等待操作改为静态`[?]`。`working_frames_keep_the_same_glyphs_for_proportional_title_fonts`校验各工作帧包含相同字符；时间测试同时校验等待标记不随时间变化且不请求动画tick。`cargo test --bin codebase-agent title --offline`为12项通过，格式和差异检查通过；实际宿主字体像素效果仍待体验。
 - 状态与交接：`title_activity_prioritizes_real_approval_even_when_parent_is_idle`覆盖父方空闲/运行时真实子方Ask优先及响应后恢复；既有`permissions_command_switches_actual_session_mode_without_submitting_a_turn`、`blank_startup_opens_permissions_without_an_agent_or_approval_broker`补充普通选档不误报审批的断言。`idle_submit_and_managed_handoff_use_the_same_start_identity`覆盖首问启动交接与失败；`ordinary_cancel_restores_queue_before_existing_draft_without_sending`及`compact_success_continues_queue_failure_preserves_it_and_cancel_restores_draft`覆盖取消中及压缩各类终态。
 - 执行证据（2026-11-12）：`cargo test --bin codebase-agent tui:: --offline`为512项通过、11项忽略；`cargo fmt --all -- --check`及差异检查通过。新增动画与真实Ask测试均先观察到预期行为失败再实现。
 - 静态复核：标题更新位于正文重绘判断外，50ms tick的标题条件不设置正文重绘标记；原最后成功写入去重及Drop恢复路径保留。该结论不是独立的事件循环或宿主终端自动化验证。真实标签页、任务栏预览及退出恢复效果仍需用户体验。
+- 顺序修订（2026-11-12）：改为三帧从左到右单向循环，每帧仍为300ms；时间测试覆盖900ms回到首帧及第二轮各帧。`cargo test --bin codebase-agent tui::window_title:: --offline`为3项通过，格式与差异检查通过。本次按用户要求只交付源码，不替换安装。
 
 ## 公共反馈、诊断侧栏退役与Esc
 
