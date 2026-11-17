@@ -21,7 +21,7 @@ MCP stdio传输与[命令交互输入/PTY](#命令交互输入与pty008后续第
 
 ## 分类索引
 
-按可启动性/依赖分类，共 46 个待启动索引入口；2026-11-05关闭S14/S22-D两个历史入口，S14仍是S22-D别名，不是独立实施任务。缓存检测、固定前缀及用量持久化已经交付，待验收边界见 [STATUS](STATUS.md)。网络已按原范围验收；用户要求把其三类保留边界分别登记为下列新Deferred，不撤销既有收口。World State的字段级更新和持久快照存储优化分别登记，不构成当前机制的完成欠项。2026-11-09全局权限初值设置入口由用户选定进入实施；恢复修复详情展示经核查无独立需求且已有实际恢复动作展示，从延期队列移除，来源与理由见[核查记录](archive/2026-11-09-deferred-review.md)。同日用户选定根标记/fallback配置及@候选包含忽略项，已进入[当前实施](STATUS.md#active)，不再保留为延期入口。SDK协议选择及本批接入扩展已技术交付、构建安装，用户稍后体验；其实现不再作为延期项，证据见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。百炼仍按用户决定暂停，真实验证等剩余边界见下文；模型接入生命周期已交付并由用户确认通过，见[验收记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)，原触发与取舍见[历史方案](archive/model-access-lifecycle-plan.md)；交付不代表真实服务和全模型验收。分类不是启动授权；每项的具体边界以正文为准。
+按可启动性/依赖分类，共 47 个待启动索引入口；2026-11-05关闭S14/S22-D两个历史入口，S14仍是S22-D别名，不是独立实施任务。缓存检测、固定前缀及用量持久化已经交付，待验收边界见 [STATUS](STATUS.md)。网络已按原范围验收；用户要求把其三类保留边界分别登记为下列新Deferred，不撤销既有收口。World State的字段级更新和持久快照存储优化分别登记，不构成当前机制的完成欠项。2026-11-09全局权限初值设置入口由用户选定进入实施；恢复修复详情展示经核查无独立需求且已有实际恢复动作展示，从延期队列移除，来源与理由见[核查记录](archive/2026-11-09-deferred-review.md)。同日用户选定根标记/fallback配置及@候选包含忽略项，已进入[当前实施](STATUS.md#active)，不再保留为延期入口。SDK协议选择及本批接入扩展已技术交付、构建安装，用户稍后体验；其实现不再作为延期项，证据见[交付记录](archive/2026-11-09-provider-expansion-delivery.md)。百炼仍按用户决定暂停，真实验证等剩余边界见下文；模型接入生命周期已交付并由用户确认通过，见[验收记录](archive/2026-11-09-model-access-lifecycle-delivery.md#用户验收与收口)，原触发与取舍见[历史方案](archive/model-access-lifecycle-plan.md)；交付不代表真实服务和全模型验收。分类不是启动授权；每项的具体边界以正文为准。
 
 ### 可直接启动（5）
 
@@ -67,11 +67,12 @@ MCP stdio传输与[命令交互输入/PTY](#命令交互输入与pty008后续第
 - [S30 多来源Skills目录按根局部接纳](#skills-延期索引)
 - [S31 非原生/受限文件系统的持续观察增强](#skills-延期索引)
 
-### 研究/架构设计（4）
+### 研究/架构设计（5）
 
 先调研或统一设计，不能直接切实现。
 
 - [网络后续能力扩展](#网络后续能力扩展)
+- [模型与认证的系统代理发现及恢复](#模型与认证的系统代理发现及恢复)
 - [多窗口与切换对话时的 Subagent 生命周期调研（Deferred）](#多窗口与切换对话时的-subagent-生命周期调研deferred)
 - [持久化故障恢复与数据一致性设计](#持久化故障恢复与数据一致性设计)
 - [项目trust生命周期](#项目规则对齐后续本轮不自动启动)
@@ -157,6 +158,20 @@ MCP stdio传输与[命令交互输入/PTY](#命令交互输入与pty008后续第
 延期理由：超出已验收公开技术资料需求，可能分别引入认证、浏览器、非文本提取、网络治理或持久生命周期。重新启动条件：用户提出具体场景并明确选择其中一项，再用external-exploration（含适用本地参考源码）研究现成实现，单独确定权限、依赖、结果、失败/清理及验收；不因“网络已开放”自动启动整包建设。
 
 以上三项的来源和既有验收边界见[网络收口](archive/closed/2026-11-05-web-retrieval.md)。网络Deferred登记本身不启动实现，也不启动Skills等其他专题；独立World State工作的进度见STATUS。
+
+## 模型与认证的系统代理发现及恢复
+
+2026-11-17用户在排查Ariadne的Windows启动、页面读取迟缓及代理错误后，要求在CBA登记本专题；本次只登记Deferred，不启动CBA代理实现或改变既有网络验收结论。本项针对模型请求、认证及目录使用的HTTP传输，与上述公开搜索/网页读取工具的能力扩展分开。
+
+**此次问题与证据边界**：Ariadne的200ms调度资格查询调用动态模型配置，进而同步启动PowerShell、Add-Type编译C#并读取系统凭据。实测单次平台读取约1.6～2.2秒，占住Node事件循环并拖慢HTTP响应；将这些同步读取与3秒期限的异步系统代理发现重叠，可复现“Windows system proxy settings could not be read”。连接器随后复用已失败的启动Promise，后续模型请求持续失败。单独读取成功时又读到自动检测代理开启，触发Ariadne现有PAC/WPAD不支持错误；两者不是同一种故障。本轮没有精确复原早上每段启动耗时，也没有在CBA复现相同卡顿。来源见[Ariadne固定版本调查](https://github.com/xczl-785/Ariadne/blob/563d417b8959fe6fe81305c6f167afc08783e8e7/docs/research/runtime-readiness-credentials-comparison.md)及[CBA对照与建议](https://github.com/xczl-785/Ariadne/blob/563d417b8959fe6fe81305c6f167afc08783e8e7/docs/research/model-runtime-alignment-proposal.md)。
+
+**CBA现状**：以`1676908`源码核对，[ModelRuntime::ready / ModelSnapshot](../src/model_runtime.rs)分别查询冻结状态和准备有效配置，测试`credentials_are_resolved_once_and_fallback_never_reads_the_source_again`约束快照及失败回退不重复读取来源；[Windows凭据](../src/credentials.rs)直接调用CredReadW，没有PowerShell桥接。管理视图等路径仍可能读取凭据，不声称全部平台I/O均异步或只读一次。[http_client_builder / windows_proxy](../src/http_client.rs)直接读取当前用户注册表的固定代理，仅ProxyEnable有效时装配；部分读取失败返回None后继续底层builder，不完整处理PAC/WPAD，也没有上述失败Promise。CBA避开此次相同失败链，不证明其系统代理、诊断和恢复能力完整。
+
+**待研究范围**：明确显式配置/环境/系统代理的优先级、固定代理及按目标URL解析PAC/WPAD、自动检测无PAC与真实发现错误的区别；确定异步隔离、并发合并、成功/失败缓存及配置变化后的失效、可取消等待与宿主关闭、错误诊断和允许的降级。代理不可用后的新请求恢复与已发请求重放分开，不因换路自动重发模型POST或工具副作用。凭据及代理的慢操作不得进入廉价ready/状态查询；冻结配置语义继续保留。
+
+**参考与复用**：优先核对[Codex固定版本系统代理实现及测试](https://github.com/openai/codex/blob/34c7cbb454b359ce7dd9f30f728de60618322755/codex-rs/http-client/src/outbound_proxy.rs)的阻塞线程、single-flight、有限成功/失败缓存和Windows WinHTTP路径。可比较[Microsoft os-proxy-resolver](https://github.com/microsoft/os-proxy-resolver)等现成设施；不能未经验证就采用其来源优先级、PAC失败直连或缓存策略，也不自建另一套PAC执行器。与Ariadne共享场景、去敏夹具及规则；跨Rust/TypeScript单实现复用需另定语言和宿主边界。
+
+**延期理由与重新启动条件**：当前未在CBA确认同样的现场阻塞，系统代理扩展还涉及平台依赖及降级策略，不能仅因Ariadne故障自动重做CBA网络层。用户明确选择该专题，或CBA在仅系统代理、PAC/WPAD、VPN/网络切换等环境出现可复现失败时进入方案。验收至少区分Windows固定代理、自动检测无PAC、有效/失败PAC、环境覆盖、loopback、代理失效恢复及慢发现不阻塞UI/期限；按实际支持平台补原生证据，不以静态阅读或假fixture宣称跨平台验证完成。
 
 ## World State字段级更新
 
