@@ -15,6 +15,7 @@
 | 有效权限、受限命令及沙箱边界 | [权限执行契约](PERMISSION_EXECUTION_CONTRACT.md) |
 | 显式文件编辑、部分结果与Turn累计差异 | [编辑契约](EDITING_CONTRACT.md) |
 | Skills 默认来源、使用清单、压缩与按需重读 | [Skills 接入契约](SKILLS_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
+| 桌面端、共存与交互边界 | [桌面契约](DESKTOP_CONTRACT.md) |
 | 输入输出与 CLI/TUI | [界面契约](INTERFACE_CONTRACT.md) |
 | 输入框文件／目录路径引用与搜索生命周期 | [文件路径引用契约](FILE_REFERENCES_CONTRACT.md)（已确认目标行为，实现状态见 STATUS） |
 | Trace 生产、作用域与进程内观察 | [观测契约](OBSERVABILITY_CONTRACT.md) |

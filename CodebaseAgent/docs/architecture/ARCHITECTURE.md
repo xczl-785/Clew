@@ -1,5 +1,7 @@
 # Architecture
 
+[Desktop 窗口与 Rust 宿主分工](desktop.md)
+
 ## Architectural goal
 
 结构首先保护三类行为：

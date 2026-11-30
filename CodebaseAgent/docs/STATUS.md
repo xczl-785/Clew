@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `CBA local stdio app-server technical delivery recorded` |
-| Active | `feature/cba-app-server-transport`在[已拆分 TUI](archive/2026-11-30-cba-ui-separation-delivery.md)后增加了显式本机子进程与 Rust 客户端；见[阶段交付](archive/2026-11-30-cba-stdio-transport-delivery.md) |
-| Recommended action | 先审阅跨进程前置验证；首个 GUI 仍是以后独立决策，不自动启动其他 Deferred |
-| Delivery constraint | 默认 TUI 直连路径、持久格式及权威和原有权限不变；显式本机 stdio，不做后台、多客户端、重连或 GUI |
-| Open verification | 标注完整测试基线与平台边界；真实 provider、Windows 物理交互与 GUI 不在本轮实测 |
+| State | CBA Desktop 本地工作流已授权；按[桌面范围与验收矩阵](practice/cba-desktop-gui.md)推进，未验证项不算交付。 |
+| Active | `feature/cba-desktop-gui`，从 `4065e9e` 的本机 stdio 技术交付起步。 |
+| Recommended action | 完成项目 → 对话与审批 → 变更审阅 → CLI 接力的纵向切片，再按真实反馈验证独立会话和工作区。 |
+| Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
+| Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 
 ## Active
 

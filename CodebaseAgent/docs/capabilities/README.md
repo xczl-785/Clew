@@ -20,3 +20,4 @@
 | `cli-views` | 开发构建安装、普通受管入口与 Thread 创建、查看、显式压缩和文件恢复 | `scripts/dev-install.ps1` / `.sh`、`tui`、`thread`、`config`、`logs` | 消费 `agent-runtime` 与 `durable-thread-recovery` | [cli-views.md](cli-views.md) |
 | `tui-conversation` | 实时/恢复对话、工作过程、权限审批呈现、子方只读查看、文件路径补全、Queue/Steer 与会话管理 | 托管启动、`tui`、`/agents`、`Ctrl+G`、`/permissions`、`@路径片段`、Enter/Tab/Esc、会话命令 | 消费 `agent-runtime`、`durable-thread-recovery`及`subagents`；模型管理归 `model-services` | [tui-conversation.md](tui-conversation.md) |
 | `app-server-stdio` | 显式同用户跨进程调用，按 ID 独立应答，有序事实与安全审批路由 | `app-server --stdio`，Rust `Client` | 复用宿主、存储与原 broker；默认 TUI 不改线 | [本机 App Server](app-server-stdio.md) |
+| `desktop-local` | 本地桌面工作流；已验证范围和未完成项分列，不以原型代替可用性 | Desktop → 本机 stdio 或受限工作区操作 | 共用 Rust、配置、持久会话；界面状态独立 | [本地桌面能力](desktop-local.md) |
