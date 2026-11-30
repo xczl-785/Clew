@@ -3,6 +3,7 @@
 use super::{
     McpError, McpProbeCleanup,
     config::Target,
+    oauth::OAuthAuthContext,
     transport::{self, MAX_WIRE_BYTES},
 };
 use crate::{
@@ -17,6 +18,7 @@ use rmcp::model::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::runtime::Handle;
@@ -35,6 +37,7 @@ impl Connection {
         target: &Target,
         permissions: Option<&EffectivePermissions>,
         http: Option<&reqwest::Client>,
+        auth: Option<&Arc<dyn OAuthAuthContext>>,
         handle: &Handle,
         cancellation: &TurnCancellation,
     ) -> Result<Self, McpError> {
@@ -53,6 +56,19 @@ impl Connection {
                     http.ok_or(McpError::Unavailable)?.clone(),
                     url.clone(),
                     handle.clone(),
+                )))
+            }
+            Target::OAuthHttp { url, binding } => {
+                if permissions.is_none_or(|p| p.network() != NetworkPermission::Allow) {
+                    return Err(McpError::AccessDenied);
+                }
+                let auth = auth.ok_or(McpError::AuthRequired)?;
+                Ok(Self::Http(transport::Connection::new_authorized(
+                    http.ok_or(McpError::Unavailable)?.clone(),
+                    url.clone(),
+                    handle.clone(),
+                    binding.clone(),
+                    auth.clone(),
                 )))
             }
             Target::Stdio(config) => {
@@ -75,6 +91,14 @@ impl Connection {
         }
     }
 
+    pub(super) fn observe_probe_challenge(&mut self) {
+        match self {
+            Self::Http(http) => http.observe_probe_challenge(),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { .. } => {}
+        }
+    }
+
     pub(super) fn uses_network(&self) -> bool {
         matches!(self, Self::Http(_))
     }
@@ -84,6 +108,22 @@ impl Connection {
             Self::Http(http) => http.is_open(),
             #[cfg(target_os = "macos")]
             Self::Stdio { transport, .. } => transport.is_open(),
+        }
+    }
+
+    pub(super) async fn auth_current(&self) -> bool {
+        match self {
+            Self::Http(http) => http.auth_current().await,
+            #[cfg(target_os = "macos")]
+            Self::Stdio { .. } => true,
+        }
+    }
+
+    pub(super) fn call_dispatched(&self) -> bool {
+        match self {
+            Self::Http(http) => http.call_dispatched(),
+            #[cfg(target_os = "macos")]
+            Self::Stdio { .. } => true,
         }
     }
 

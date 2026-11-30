@@ -7,6 +7,7 @@ use crate::{
     app_config::{Authentication, ConfigFile, ProfileSettings, ServiceBackend, ServiceSettings},
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
     credentials::SystemCredentials,
+    mcp_auth::McpAuthVault,
     mcp_management,
     model_catalog::{CatalogModel, CatalogScope},
     model_management::ModelManagement,
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, BufRead, Read},
+    io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -115,6 +116,11 @@ enum Query {
         version: String,
         edit: mcp_management::Edit,
     },
+    McpLogout {
+        repo: Option<PathBuf>,
+        version: String,
+        id: String,
+    },
     ModelSettings {
         repo: Option<PathBuf>,
     },
@@ -173,7 +179,18 @@ enum ProbeQuery {
     },
 }
 
-pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum LoginQuery {
+    McpLogin {
+        repo: PathBuf,
+        version: String,
+        id: String,
+    },
+}
+
+async fn read_managed_request<Q: serde::de::DeserializeOwned + Send + 'static>()
+-> Result<(Q, TurnCancellation), &'static str> {
     let cancellation = TurnCancellation::new();
     let disconnect = cancellation.clone();
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -188,7 +205,7 @@ pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
             {
                 Ok(_) if frame.len() as u64 > MAX_REQUEST => Err("input_too_large"),
                 Ok(_) if frame.ends_with(b"\n") => {
-                    serde_json::from_slice::<ProbeQuery>(&frame).map_err(|_| "invalid_request")
+                    serde_json::from_slice::<Q>(&frame).map_err(|_| "invalid_request")
                 }
                 _ => Err("invalid_input"),
             };
@@ -200,26 +217,32 @@ pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
                 disconnect.cancel();
             }
         });
-    if pipe.is_err() {
-        return write_reply(Err("settings_unavailable"));
+    pipe.map_err(|_| "settings_unavailable")?;
+    // This thread stays blocked only while its private sidecar lives.
+    Ok((receiver.await.map_err(|_| "invalid_input")??, cancellation))
+}
+
+fn exact_binding(repo: &Path) -> Result<RepositoryBinding, &'static str> {
+    let repository = binding(repo)?;
+    #[cfg(windows)]
+    let (supplied, bound) = (
+        dunce::simplified(repo),
+        dunce::simplified(repository.root()),
+    );
+    #[cfg(not(windows))]
+    let (supplied, bound) = (repo, repository.root());
+    if supplied != bound {
+        return Err("invalid_project");
     }
-    // This one pipe reader need not stop at success; the process owns it and
-    // exits when this single request finishes. No async-runtime worker is blocked.
+    Ok(repository)
+}
+
+pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
     let result = async {
-        let ProbeQuery::McpCheck { repo, version, id } =
-            receiver.await.map_err(|_| "invalid_input")??;
+        let (ProbeQuery::McpCheck { repo, version, id }, cancellation) =
+            read_managed_request().await?;
         let root = root.ok_or("data_root_unavailable")?;
-        let repository = binding(&repo)?;
-        #[cfg(windows)]
-        let (supplied, bound) = (
-            dunce::simplified(&repo),
-            dunce::simplified(repository.root()),
-        );
-        #[cfg(not(windows))]
-        let (supplied, bound) = (repo.as_path(), repository.root());
-        if supplied != bound {
-            return Err("invalid_project");
-        }
+        let repository = exact_binding(&repo)?;
         let store = config_store(root, Some(repository.root()))?;
         let report = mcp_management::check(
             &store,
@@ -232,6 +255,39 @@ pub(crate) async fn run_mcp_probe(root: Option<&LocalDataRoot>) -> ExitCode {
         .await
         .map_err(mcp_management::EditError::code)?;
         Ok(json!(report))
+    }
+    .await;
+    write_reply(result)
+}
+
+pub(crate) async fn run_mcp_login(root: Option<&LocalDataRoot>) -> ExitCode {
+    let result = async {
+        let (LoginQuery::McpLogin { repo, version, id }, cancellation) =
+            read_managed_request().await?;
+        let root = root.ok_or("data_root_unavailable")?;
+        let repository = exact_binding(&repo)?;
+        let store = config_store(root, Some(repository.root()))?;
+        let outcome = mcp_management::login(
+            &store,
+            &version,
+            &id,
+            &repository,
+            root,
+            &cancellation,
+            |url| async move {
+                use codebase_agent::mcp::oauth::OAuthError;
+                // This frame has a main-process-only consumer; it is never a
+                // desktop-data result, renderer IPC payload, argument or log.
+                let url = crate::mcp_auth::checked_browser_url(&url)?;
+                let mut stdout = io::stdout().lock();
+                writeln!(stdout, "{}", json!({"kind":"authorize","url":url.as_str()}))
+                    .and_then(|_| stdout.flush())
+                    .map_err(|_| OAuthError::Cancelled)
+            },
+        )
+        .await
+        .map_err(mcp_management::EditError::code)?;
+        Ok(json!(outcome))
     }
     .await;
     write_reply(result)
@@ -490,7 +546,9 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         ),
         Query::McpSettings { repo } => {
             let store = config_store(root, repo.as_deref())?;
-            let settings = mcp_management::read(&store).map_err(mcp_management::EditError::code)?;
+            let auth = McpAuthVault::system(root, &store);
+            let settings = mcp_management::read_with_auth(&store, Some(&auth))
+                .map_err(mcp_management::EditError::code)?;
             Ok(json!(settings))
         }
         Query::McpWrite {
@@ -499,7 +557,14 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             edit,
         } => {
             let store = config_store(root, repo.as_deref())?;
-            let settings = mcp_management::apply(&store, &version, edit)
+            let auth = McpAuthVault::system(root, &store);
+            let settings = mcp_management::apply_with_auth(&store, &version, edit, Some(&auth))
+                .map_err(mcp_management::EditError::code)?;
+            Ok(json!(settings))
+        }
+        Query::McpLogout { repo, version, id } => {
+            let store = config_store(root, repo.as_deref())?;
+            let settings = mcp_management::logout(&store, &version, &id, root)
                 .map_err(mcp_management::EditError::code)?;
             Ok(json!(settings))
         }

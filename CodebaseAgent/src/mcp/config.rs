@@ -1,4 +1,7 @@
-use super::McpError;
+use super::{
+    McpError,
+    oauth::{OAuthBinding, OAuthConfig},
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -40,13 +43,14 @@ impl fmt::Debug for McpServerConfig {
 #[derive(Clone, PartialEq, Eq)]
 pub enum McpTransport {
     StreamableHttp,
+    OAuthHttp(OAuthConfig),
     Stdio(McpStdioConfig),
 }
 
 impl McpTransport {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::StreamableHttp => "streamable_http",
+            Self::StreamableHttp | Self::OAuthHttp(_) => "streamable_http",
             Self::Stdio(_) => "stdio",
         }
     }
@@ -79,6 +83,7 @@ enum ServerInput {
         #[serde(default)]
         enabled: bool,
         url: String,
+        oauth: Option<OAuthConfig>,
         #[serde(default)]
         enabled_tools: Vec<String>,
     },
@@ -102,10 +107,13 @@ impl<'de> Deserialize<'de> for McpServerConfig {
             ServerInput::StreamableHttp {
                 enabled,
                 url,
+                oauth,
                 enabled_tools,
             } => Self {
                 enabled,
-                transport: McpTransport::StreamableHttp,
+                transport: oauth
+                    .map(McpTransport::OAuthHttp)
+                    .unwrap_or(McpTransport::StreamableHttp),
                 url,
                 enabled_tools,
             },
@@ -139,6 +147,10 @@ impl Serialize for McpServerConfig {
         map.serialize_entry("transport", &self.transport)?;
         match &self.transport {
             McpTransport::StreamableHttp => map.serialize_entry("url", &self.url)?,
+            McpTransport::OAuthHttp(config) => {
+                map.serialize_entry("url", &self.url)?;
+                map.serialize_entry("oauth", config)?;
+            }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {
                     return Err(serde::ser::Error::custom(
@@ -164,7 +176,14 @@ impl Serialize for McpServerConfig {
 
 pub(super) enum Target {
     Http(Url),
+    OAuthHttp { url: Url, binding: OAuthBinding },
     Stdio(McpStdioConfig),
+}
+
+impl Target {
+    pub(super) fn is_http(&self) -> bool {
+        matches!(self, Self::Http(_) | Self::OAuthHttp { .. })
+    }
 }
 
 pub(super) struct Endpoint {
@@ -357,6 +376,12 @@ impl McpServerConfig {
         }
         let target = match &self.transport {
             McpTransport::StreamableHttp => Target::Http(endpoint(&self.url)?),
+            McpTransport::OAuthHttp(config) => {
+                let url = endpoint(&self.url)?;
+                let binding =
+                    OAuthBinding::new(id, &url, config).map_err(|_| McpError::InvalidConfig)?;
+                Target::OAuthHttp { url, binding }
+            }
             McpTransport::Stdio(config) => {
                 if !self.url.is_empty() {
                     return Err(McpError::InvalidConfig);

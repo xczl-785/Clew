@@ -445,6 +445,45 @@ try {
     "real GUI STDIO save and native confirmation request, Cancel zero launch, affirmative check reaps actual group",
   );
 
+  if (process.env.CBA_QA_OAUTH_SETTINGS === "1") {
+    // The first-save fence contains no protected record. This real isolated
+    // configuration does not open the default macOS Keychain or a browser.
+    const id = "oauth-layout-fixture";
+    async function draft() {
+      await by("mcp-add").click();
+      await by("mcp-server-name").fill(id);
+      await by("mcp-type-http").click();
+      await by("mcp-http-url").fill("https://oauth-layout.example.invalid/mcp");
+      await by("mcp-http-auth").selectOption("oauth");
+    }
+    await by("mcp-back").click();
+    await draft();
+    await shot("08-oauth-http-unsubmitted");
+    await page.keyboard.press("Escape");
+    await by("mcp-add").waitFor();
+    assert.equal(await readFile(f.configPath, "utf8"), configBeforeCancel);
+    assert(!(await by("mcp-server-" + id).count()));
+    const helloBefore = f.counts.hello;
+    await draft();
+    await by("mcp-save").click();
+    const oauth = by("mcp-server-" + id);
+    await oauth.waitFor();
+    const saved = savedServers().find((entry) => entry.id === id);
+    assert.equal(saved.transport, "streamable_http");
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.authorization, "signedOut");
+    await oauth.getByTestId("mcp-authenticate-" + id).waitFor();
+    await shot("09-oauth-ready-to-auth");
+    await oauth.getByTestId("mcp-details").click();
+    await by("mcp-check").click();
+    await by("mcp-check-result")
+      .getByText("需要 OAuth 授权。", { exact: true })
+      .waitFor();
+    assert.equal(f.counts.hello, helloBefore);
+    mark(
+      "native OAuth settings saved stopped; local signed-out/needs-authorization, no login, browser or native vault invoked",
+    );
+  }
   assert.deepEqual(f.faults, []);
   assert.deepEqual(faults, []);
   mark(

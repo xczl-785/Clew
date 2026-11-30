@@ -7,7 +7,7 @@
 - **summary**: 从受信任的 CBA 用户配置连接明确允许的 MCP 工具，纳入同会话的原审批、调度和持久结果。
 - **entry_points**: `mcp.servers`、CLI `mcp`、TUI `/mcp`、桌面「设置 → MCP 服务」、`McpSession::discover`、普通根会话（含桌面使用的 `app-server --stdio`）；不是 CBA 作为 MCP 服务端。
 - **shared_with**: `agent-runtime`、`restricted-commands`、`durable-thread-recovery`、`app-server-stdio`
-- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md)；合成服务不证明任意第三方兼容。
+- **verification**: [匿名 HTTP 实证](evidence/mcp-http.md) · [受管 STDIO 与管理入口](evidence/mcp-stdio.md) · [真实桌面验收](evidence/mcp-desktop.md) · [OAuth 分层验收](evidence/mcp-oauth.md)；合成服务不证明任意第三方兼容。
 
 [外部工具契约](../contracts/MCP_CONTRACT.md)规定行为；[网页检索](web-retrieval.md)的固定 Parallel 客户端仍独立。
 
@@ -15,7 +15,7 @@
 
 ### MCP-001: 可信用户配置与报告范围
 
-现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式列出允许的原工具名。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向。macOS 可用受管 `stdio`；其他平台可以保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网，不把同一文件在项目中的副本自动采纳。当前生效点是新建或重开运行 Session，未实现配置热加载或旧会话重播。
+现可通过用户级 `config.json` 或 CLI 原 `--config` 指定已有配置。缺 `mcp` 当作无服务；服务默认停用，启用要显式列出允许的原工具名。匿名 `streamable_http` 只接受 HTTPS 或明确的数字回环 HTTP，不接受 URL 凭据、查询、片段或重定向；OAuth HTTP 另按 MCP-006。macOS 可用受管 `stdio`；其他平台可以保存配置，受管本地传输报不支持。配置读取和旧历史展示不会联网，不把同一文件在项目中的副本自动采纳。当前生效点是新建或重开运行 Session，未实现配置热加载或旧会话重播。
 
 **Evidence**:
 - `src/app_config.rs` — `mcp_configuration_defaults_to_off_and_round_trips_without_a_legacy_migration`；`src/mcp/config.rs` — `McpConfig`。
@@ -67,8 +67,20 @@ TUI 的 `/mcp` 分别列出保存状态和当前会话实际发布的模型工�
 - `desktop/src/renderer/McpSettingsPane.tsx`、`desktop/src/main/mcp-settings.ts`、`src/desktop_data.rs` — 设置与当前共享配置的映射。
 - [桌面实际入口、同态状态与边界](evidence/mcp-desktop.md)。
 
+### MCP-006: HTTP OAuth 显式授权
+
+macOS 可对已保存的公共 HTTPS Streamable HTTP 服务主动选择 OAuth。在桌面点该行的「授权」，或在所选项目运行 `codebase-agent mcp login ID`；保存不打开浏览器，普通模型调用也不打开。可用公开动态注册，或给定预先在服务商注册的公共客户端及已知 Issuer。不提交客户端密钥；局域网/私网授权服务器、CIMD、厂商专属登录和非 macOS 凭据暂不支持。
+
+授权按回环回调、Issuer、资源、public client 与尝试版本绑定，在专门的系统钥匙串命名空间保存。UI/CLI 只显示本机授权状态，不显示令牌与授权码。诊断、授权、启用、工具单次批准彼此独立；既有匿名配置不迁移。服务如给出明确 Bearer 挑战，显式检查可以报告需要 OAuth，不自行切换或授权。
+
+切换端点、注销或新授权会令旧作用域失效，注销是移除本机授权，不替用户登出浏览器或承诺远端撤销。刷新轮换若结果不明就要求重新授权；401、403、断线和取消不重发原 MCP 调用。正常工具仍须当前人工逐次批准。
+
+**Evidence**:
+- `src/mcp/oauth/`、`src/mcp_auth.rs`、`src/model_runtime.rs` — 协议、保护凭据与实际会话接入。
+- [OAuth 分层验收](evidence/mcp-oauth.md) — 区分合成协议、平台接入和真实第三方认证。
+
 ## Impact Surface
 
 - 配置和连接变化先对照 MCP-001/002，复验不连接的路径、握手、目录页和正常退出。
 - 权限、模型请求或结果变化对照 MCP-003 与原 [Agent 执行](agent-runtime.md) 和[持久恢复](durable-thread-recovery.md)；工具意图本身不是许可或执行事实。
-- 当前不提供 OAuth、资源访问、图片投影或内置 MCP 服务安装。
+- 当前不提供资源访问、图片投影或内置 MCP 服务安装。

@@ -52,6 +52,12 @@ function fixture() {
           calls.push(["confirm", intent, id]);
           return consent();
         },
+        openAuthorization: async (id, url, checked) => {
+          calls.push(["native-browser-confirm", id, url.origin]);
+          if (!(await consent())) throw Error("oauth_cancelled");
+          await checked();
+          calls.push(["open-browser", url.origin]);
+        },
       };
     },
     settingsRepo: (id) => {
@@ -69,6 +75,19 @@ function fixture() {
       if (body.op === "mcpWrite" && body.version !== settings.version)
         throw Error("version_conflict");
       return settings;
+    },
+    startLogin: (body, open) => {
+      calls.push(["login-private-pipe", body]);
+      const r = deferred(),
+        c = deferred();
+      launch = { r, c, open };
+      return {
+        result: r.promise,
+        closed: c.promise,
+        cancel: () => {
+          calls.push(["EOF"]);
+        },
+      };
     },
     startProbe: (body) => {
       calls.push(["probe", body]);
@@ -270,4 +289,30 @@ test("navigation/closure cancels only its owned probe, awaits close, and never a
   f.launch().c.resolve();
   await close;
   assert.equal(closed, true);
+});
+
+test("a late native yes cannot open the browser after its login owner fails", async () => {
+  const f = fixture();
+  f.settings({ version, servers: [{ ...online, authorization: "signedOut" }] });
+  const modal = deferred();
+  f.consent(() => modal.promise);
+  const login = f.routes.mcpLogin("registered", version, "online");
+  const failed = assert.rejects(login, /oauth_timeout/);
+  await tick();
+  const owner = f.launch();
+  const browser = owner.open(
+    "https://auth.example.test/authorize?state=fake-nonce",
+  );
+  const neverOpened = assert.rejects(browser, /oauth_cancelled/);
+  await tick();
+  assert.equal(
+    f.calls.filter(([name]) => name === "native-browser-confirm").length,
+    1,
+  );
+  owner.r.reject(Error("oauth_timeout"));
+  owner.c.resolve();
+  await failed;
+  modal.resolve(true);
+  await neverOpened;
+  assert.equal(f.calls.filter(([name]) => name === "open-browser").length, 0);
 });

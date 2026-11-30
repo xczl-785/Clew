@@ -46,9 +46,10 @@ cli-workspace-contains-data = The selected workspace contains CodebaseAgent's da
 # MCP CLI; protocol IDs and machine-readable results are not translated.
 cli-mcp-usage = Usage: codebase-agent mcp [--config PATH] [--repo DIR] <command>
     list [--json]
-    add ID --url URL
+    add ID --url URL [--oauth [--issuer URL] [--client-id ID]]
     add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...
     check ID [--json]
+    login ID | logout ID
     set-tools ID TOOL... | set-tools ID --clear
     enable ID | disable ID | remove ID
     Saving does not start a service. Check discovers tools without calling them.

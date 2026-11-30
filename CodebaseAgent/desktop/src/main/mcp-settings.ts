@@ -12,6 +12,11 @@ type Intent = "check" | "enable";
 type Owner = {
   valid(): boolean;
   confirm(intent: Intent, id: string): Promise<boolean>;
+  openAuthorization(
+    id: string,
+    url: URL,
+    checked: () => Promise<void>,
+  ): Promise<void>;
 };
 type Dependencies = {
   owner(): Owner;
@@ -19,6 +24,10 @@ type Dependencies = {
   checkRepo(projectId: string): Promise<string>;
   query(request: Obj): Promise<unknown>;
   startProbe(request: ProbeRequest): McpProbeFlight;
+  startLogin(
+    request: ProbeRequest,
+    open: (url: string) => Promise<void>,
+  ): McpProbeFlight;
 };
 
 const invalid = () => Error("invalid_mcp_edit");
@@ -80,8 +89,23 @@ function envName(value: unknown): string {
 function destination(raw: unknown): McpDestination {
   const v = record(raw);
   if (v.transport === "streamable_http") {
-    record(v, ["transport", "url"]);
-    return { transport: v.transport, url: literal(v.url, 2048) };
+    record(v, ["transport", "url", "oauth"]);
+    const result: McpDestination = {
+      transport: v.transport,
+      url: literal(v.url, 2048),
+    };
+    if (v.oauth !== undefined) {
+      const oauth = record(v.oauth, ["issuer", "clientId"]);
+      result.oauth = {
+        issuer:
+          oauth.issuer === undefined ? undefined : literal(oauth.issuer, 2048),
+        clientId:
+          oauth.clientId === undefined
+            ? undefined
+            : literal(oauth.clientId, 512),
+      };
+    }
+    return result;
   }
   if (v.transport !== "stdio") throw invalid();
   record(v, ["transport", "command", "args", "cwd", "envVars"]);
@@ -160,6 +184,17 @@ function visibleSnapshot(raw: unknown): McpSettings {
           )
             throw invalid();
           out.httpOrigin = origin;
+          if (row.authorization !== undefined) {
+            const status = row.authorization;
+            if (
+              status !== "signedOut" &&
+              status !== "authorized" &&
+              status !== "reauthorizationRequired" &&
+              status !== "unavailable"
+            )
+              throw invalid();
+            out.authorization = status;
+          }
         }
         return out;
       }),
@@ -177,13 +212,16 @@ function visibleReport(raw: unknown): McpProbeReport {
         status !== "unavailable" &&
         status !== "unsupportedPlatform" &&
         status !== "policyDenied" &&
-        status !== "cancelled") ||
+        status !== "cancelled" &&
+        status !== "needsAuthorization" &&
+        status !== "insufficientScope") ||
       (cleanup !== "notStarted" &&
         cleanup !== "processGroupReclaimed" &&
         cleanup !== "transportClosed" &&
         cleanup !== "unconfirmed") ||
       (code !== null &&
-        (typeof code !== "string" || !/^Mcp[A-Za-z0-9]{1,80}$/.test(code)))
+        (typeof code !== "string" ||
+          !/^(?:Mcp|OAuth)[A-Za-z0-9]{1,80}$/.test(code)))
     )
       throw invalid();
     const visibleTools = list(v.tools, 256, (entry) => {
@@ -206,8 +244,36 @@ function visibleReport(raw: unknown): McpProbeReport {
   }
 }
 
+export function checkedMcpAuthorizationUrl(raw: string): URL {
+  if (raw.length > 16 * 1024 || control.test(raw) || raw.includes("\\"))
+    throw Error("oauth_policy_denied");
+  try {
+    const url = new URL(raw);
+    const host = url.hostname;
+    // Rust also validates discovered/connected public addresses. Do not pass
+    // ambiguous, local or non-HTTPS links across the browser boundary.
+    if (
+      url.protocol !== "https:" ||
+      !host.includes(".") ||
+      /(^|\.)(?:localhost|local|internal)\.?$/.test(host) ||
+      /^[0-9.]+$/.test(host) ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !url.search
+    )
+      throw Error();
+    return url;
+  } catch {
+    throw Error("oauth_policy_denied");
+  }
+}
+
 export function createMcpSettingsHandlers(deps: Dependencies) {
   let checking: { projectId: string; cancelled: boolean } | undefined;
+  let login:
+    | { projectId: string; version: string; id: string; cancelled: boolean }
+    | undefined;
   let flight: { projectId: string; ticket: McpProbeFlight } | undefined;
   let confirming = false;
 
@@ -220,6 +286,8 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       (projectId === undefined || checking.projectId === projectId)
     )
       checking.cancelled = true;
+    if (login && (projectId === undefined || login.projectId === projectId))
+      login.cancelled = true;
     if (flight && (projectId === undefined || flight.projectId === projectId)) {
       flight.ticket.cancel();
       return flight.ticket.closed;
@@ -282,6 +350,114 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
         await deps.query({ op: "mcpWrite", repo, version, edit }),
       );
     },
+    mcpLogin: async (
+      rawProject: unknown,
+      rawVersion: unknown,
+      rawId: unknown,
+      ...extra: unknown[]
+    ) => {
+      if (extra.length) throw invalid();
+      if (typeof rawProject !== "string") throw Error("mcp_project_required");
+      const projectId = rawProject;
+      const version = revision(rawVersion),
+        id = name(rawId),
+        owner = deps.owner();
+      if (checking || login || flight) throw Error("mcp_check_in_progress");
+      const request = { projectId, version, id, cancelled: false };
+      login = request;
+      let browserHandoffLive = true;
+      const current = () => {
+        if (login !== request || request.cancelled || !owner.valid())
+          throw Error("oauth_cancelled");
+      };
+      const currentBrowser = () => {
+        current();
+        if (!browserHandoffLive) throw Error("oauth_cancelled");
+      };
+      try {
+        const repo = await deps.checkRepo(projectId);
+        current();
+        const state = await saved(repo, version, id);
+        if (!state.authorization) throw Error("oauth_invalid_configuration");
+        if (state.authorization === "authorized")
+          throw Error("oauth_already_authorized");
+        if (state.authorization === "unavailable") throw Error("oauth_storage");
+        current();
+        const checked = async () => {
+          currentBrowser();
+          if (repo !== (await deps.checkRepo(projectId)))
+            throw Error("mcp_project_required");
+          await saved(repo, version, id);
+          currentBrowser();
+        };
+        const started = deps.startLogin({ repo, version, id }, async (url) => {
+          current();
+          const safe = checkedMcpAuthorizationUrl(url);
+          await checked();
+          if (confirming) throw Error("mcp_confirmation_in_progress");
+          confirming = true;
+          try {
+            await owner.openAuthorization(id, safe, checked);
+          } finally {
+            confirming = false;
+          }
+          current();
+        });
+        flight = { projectId, ticket: started };
+        void started.closed.then(() => {
+          browserHandoffLive = false;
+          if (flight?.ticket === started) flight = undefined;
+        });
+        const result = visibleSnapshot(await started.result);
+        current();
+        if (result.version !== version) throw Error("version_conflict");
+        if (repo !== (await deps.checkRepo(projectId)))
+          throw Error("mcp_project_required");
+        current();
+        return result;
+      } finally {
+        browserHandoffLive = false;
+        if (login === request) login = undefined;
+      }
+    },
+    mcpCancelLogin: async (
+      rawProject: unknown,
+      rawVersion: unknown,
+      rawId: unknown,
+      ...extra: unknown[]
+    ) => {
+      if (extra.length) throw invalid();
+      const version = revision(rawVersion),
+        id = name(rawId);
+      const attempt = login;
+      if (
+        attempt &&
+        attempt.projectId === rawProject &&
+        attempt.version === version &&
+        attempt.id === id
+      )
+        await cancel(attempt.projectId);
+    },
+    mcpLogout: async (
+      projectId: unknown,
+      rawVersion: unknown,
+      rawId: unknown,
+      ...extra: unknown[]
+    ) => {
+      if (extra.length) throw invalid();
+      const owner = deps.owner(),
+        repo = deps.settingsRepo(projectId);
+      const version = revision(rawVersion),
+        id = name(rawId);
+      const state = await saved(repo, version, id);
+      if (!state.authorization) throw Error("oauth_invalid_configuration");
+      assertOwner(owner);
+      // Login completion is separately fenced by the authoritative local vault.
+      if (login?.id === id) void cancel(login.projectId);
+      return visibleSnapshot(
+        await deps.query({ op: "mcpLogout", repo, version, id }),
+      );
+    },
     mcpCheck: async (
       rawProject: unknown,
       rawVersion: unknown,
@@ -294,7 +470,7 @@ export function createMcpSettingsHandlers(deps: Dependencies) {
       const version = revision(rawVersion);
       const id = name(rawId);
       const owner = deps.owner();
-      if (checking || flight) throw Error("mcp_check_in_progress");
+      if (checking || flight || login) throw Error("mcp_check_in_progress");
       const request = { projectId, cancelled: false };
       checking = request;
       const current = () => {

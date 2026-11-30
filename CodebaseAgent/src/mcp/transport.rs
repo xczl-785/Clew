@@ -7,12 +7,13 @@ use super::{
     connection::{
         call_request, initialize_request, initialized, initialized_notification, list_request,
     },
+    oauth::{self, OAuthAccess, OAuthAuthContext, OAuthBinding, OAuthError},
 };
 use crate::TurnCancellation;
 use futures::{StreamExt, TryStreamExt};
 use reqwest::{
     Client, Response, StatusCode,
-    header::{ACCEPT, CONTENT_TYPE, HeaderValue},
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use rmcp::model::{
     CallToolResult, CancelledNotification, CancelledNotificationParam, ClientJsonRpcMessage,
@@ -23,7 +24,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
@@ -45,9 +46,19 @@ struct WireState {
     version: Option<HeaderValue>,
     closed: bool,
     current_call: Option<RequestId>,
+    call_dispatched: bool,
+    access: Option<OAuthAccess>,
+}
+
+#[derive(Clone)]
+struct AuthTransport {
+    binding: OAuthBinding,
+    context: Arc<dyn OAuthAuthContext>,
 }
 
 pub(super) struct Connection {
+    auth: Option<AuthTransport>,
+    observe_probe_challenge: bool,
     client: Client,
     url: Url,
     handle: Handle,
@@ -83,6 +94,8 @@ pub(super) fn build_client() -> Result<Client, McpError> {
 impl Connection {
     pub(super) fn new(client: Client, url: Url, handle: Handle) -> Self {
         Self {
+            auth: None,
+            observe_probe_challenge: false,
             client,
             url,
             handle,
@@ -91,6 +104,101 @@ impl Connection {
             closed: watch::channel(false).0,
             revoked: TurnCancellation::new(),
         }
+    }
+
+    pub(super) fn new_authorized(
+        client: Client,
+        url: Url,
+        handle: Handle,
+        binding: OAuthBinding,
+        context: Arc<dyn OAuthAuthContext>,
+    ) -> Self {
+        let mut transport = Self::new(client, url, handle);
+        transport.auth = Some(AuthTransport { binding, context });
+        transport
+    }
+
+    pub(super) async fn auth_current(&self) -> bool {
+        let Some(auth) = &self.auth else { return true };
+        let epoch = self
+            .wire
+            .lock()
+            .unwrap()
+            .access
+            .as_ref()
+            .map(OAuthAccess::grant_epoch);
+        match epoch {
+            Some(epoch) => auth
+                .context
+                .current(&auth.binding, epoch)
+                .await
+                .unwrap_or(false),
+            None => false,
+        }
+    }
+
+    pub(super) fn call_dispatched(&self) -> bool {
+        self.wire.lock().unwrap().call_dispatched
+    }
+
+    async fn authorized_access(&self) -> Result<Option<OAuthAccess>, McpError> {
+        let Some(auth) = &self.auth else {
+            return Ok(None);
+        };
+        let epoch = self
+            .wire
+            .lock()
+            .unwrap()
+            .access
+            .as_ref()
+            .map(OAuthAccess::grant_epoch);
+        if let Some(epoch) = epoch
+            && !auth
+                .context
+                .current(&auth.binding, epoch)
+                .await
+                .map_err(auth_error)?
+        {
+            return Err(McpError::AuthRequired);
+        }
+        let access = auth
+            .context
+            .access(&auth.binding, &self.revoked)
+            .await
+            .map_err(auth_error)?
+            .ok_or(McpError::AuthRequired)?;
+        if epoch.is_some_and(|old| old != access.grant_epoch())
+            || !auth
+                .context
+                .current(&auth.binding, access.grant_epoch())
+                .await
+                .map_err(auth_error)?
+        {
+            return Err(McpError::AuthRequired);
+        }
+        Ok(Some(access))
+    }
+
+    pub(super) fn observe_probe_challenge(&mut self) {
+        self.observe_probe_challenge = true;
+    }
+
+    fn response_error(&self, response: &Response) -> McpError {
+        if response.status() == StatusCode::UNAUTHORIZED
+            && (self.auth.is_some()
+                || (self.observe_probe_challenge
+                    && oauth::has_bearer_challenge(response.headers())))
+        {
+            return McpError::AuthRequired;
+        }
+        if self.auth.is_some() {
+            if response.status() == StatusCode::FORBIDDEN
+                && oauth::insufficient_scope(response.headers())
+            {
+                return McpError::InsufficientScope;
+            }
+        }
+        response_error(response.status())
     }
 
     fn next_id(&self) -> RequestId {
@@ -111,6 +219,7 @@ impl Connection {
             return false;
         }
         state.current_call = Some(id);
+        state.call_dispatched = false;
         true
     }
 
@@ -140,7 +249,7 @@ impl Connection {
         let response = self.post(&initialized).await?;
         if response.status() != StatusCode::ACCEPTED && response.status() != StatusCode::NO_CONTENT
         {
-            return Err(response_error(response.status()));
+            return Err(self.response_error(&response));
         }
         Ok(bytes)
     }
@@ -167,10 +276,26 @@ impl Connection {
     }
 
     async fn post(&self, message: &ClientJsonRpcMessage) -> Result<Response, McpError> {
+        let access = self.authorized_access().await?;
         let request = {
-            let state = self.wire.lock().unwrap();
+            let mut state = self.wire.lock().unwrap();
             if state.closed {
                 return Err(McpError::Stopped);
+            }
+            if let Some(access) = access {
+                if state
+                    .access
+                    .as_ref()
+                    .is_some_and(|prior| prior.grant_epoch() != access.grant_epoch())
+                {
+                    return Err(McpError::AuthRequired);
+                }
+                state.access = Some(access);
+            }
+            if let ClientJsonRpcMessage::Request(request) = message
+                && state.current_call.as_ref() == Some(&request.id)
+            {
+                state.call_dispatched = true;
             }
             with_session(self.client.post(self.url.clone()), &state)
         };
@@ -194,7 +319,7 @@ impl Connection {
             .post(&ClientJsonRpcMessage::request(request, id.clone()))
             .await?;
         if response.status() != StatusCode::OK {
-            return Err(response_error(response.status()));
+            return Err(self.response_error(&response));
         }
         {
             let mut state = self.wire.lock().unwrap();
@@ -239,7 +364,9 @@ impl Connection {
             state.closed = true;
             old
         };
-        let cancel = notify_current.then(|| state.current_call.clone()).flatten();
+        let cancel = (notify_current && state.call_dispatched)
+            .then(|| state.current_call.clone())
+            .flatten();
         if !allow_network || (state.session.is_none() && cancel.is_none()) {
             self.closed.send_replace(true);
             return;
@@ -247,11 +374,17 @@ impl Connection {
         let client = self.client.clone();
         let url = self.url.clone();
         let revoked = self.revoked.clone();
+        let auth = self.auth.clone();
         let completed = Closed(self.closed.clone());
         self.handle.spawn(
             async move {
                 let _completed = completed;
                 let cleanup = async {
+                    if let Some(auth) = &auth
+                        && !cleanup_current(auth, state.access.as_ref()).await
+                    {
+                        return;
+                    }
                     if let Some(id) = cancel {
                         let message = ClientJsonRpcMessage::notification(
                             ClientNotification::CancelledNotification(CancelledNotification::new(
@@ -270,6 +403,11 @@ impl Connection {
                         .await;
                     }
                     if state.session.is_some() {
+                        if let Some(auth) = &auth
+                            && !cleanup_current(auth, state.access.as_ref()).await
+                        {
+                            return;
+                        }
                         let _ = with_session(client.delete(url), &state).send().await;
                     }
                 };
@@ -298,10 +436,36 @@ impl Drop for Closed {
     }
 }
 
+async fn cleanup_current(auth: &AuthTransport, access: Option<&OAuthAccess>) -> bool {
+    match access {
+        Some(access) => auth
+            .context
+            .current(&auth.binding, access.grant_epoch())
+            .await
+            .unwrap_or(false),
+        None => false,
+    }
+}
+
+fn auth_error(error: OAuthError) -> McpError {
+    match error {
+        OAuthError::Cancelled => McpError::Cancelled,
+        OAuthError::Required
+        | OAuthError::BindingChanged
+        | OAuthError::RefreshRejected
+        | OAuthError::RefreshUnconfirmed => McpError::AuthRequired,
+        OAuthError::InsufficientScope => McpError::InsufficientScope,
+        _ => McpError::AuthUnavailable,
+    }
+}
+
 fn with_session(
     mut request: reqwest::RequestBuilder,
     state: &WireState,
 ) -> reqwest::RequestBuilder {
+    if let Some(access) = &state.access {
+        request = request.header(AUTHORIZATION, access.header.clone());
+    }
     if let Some(id) = &state.session {
         request = request.header(SESSION, id.clone());
     }

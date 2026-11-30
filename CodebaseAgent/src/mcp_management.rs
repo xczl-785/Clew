@@ -2,13 +2,16 @@
 
 use crate::app_config::ConfigFile;
 use crate::config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind};
+use crate::mcp_auth::{AuthorizationStatus, McpAuthVault, ReserveError};
 use codebase_agent::approvals::ApprovalMode;
 use codebase_agent::local_data_root::LocalDataRoot;
 use codebase_agent::mcp::{
     McpProbeReport, McpServerConfig, McpSession, McpStdioConfig, McpTransport,
+    oauth::{OAuthBinding, OAuthClient, OAuthConfig, OAuthError},
 };
 use codebase_agent::{RepositoryBinding, TurnCancellation};
 use serde::{Deserialize, Serialize};
+use std::{future::Future, sync::Arc};
 use url::Url;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -29,6 +32,8 @@ pub(crate) struct ServerSummary {
     /// the current destination or replace it explicitly; it does not echo it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_origin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<AuthorizationStatus>,
 }
 
 /// Write-only endpoint fields. Replacing a destination never carries forward
@@ -43,6 +48,7 @@ pub(crate) struct ServerSummary {
 pub(crate) enum Destination {
     StreamableHttp {
         url: String,
+        oauth: Option<OAuthDestination>,
     },
     Stdio {
         command: String,
@@ -54,10 +60,25 @@ pub(crate) enum Destination {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct OAuthDestination {
+    pub issuer: Option<String>,
+    pub client_id: Option<String>,
+}
+
 impl Destination {
     fn into_parts(self) -> (McpTransport, String) {
         match self {
-            Self::StreamableHttp { url } => (McpTransport::StreamableHttp, url),
+            Self::StreamableHttp { url, oauth } => (
+                oauth.map_or(McpTransport::StreamableHttp, |options| {
+                    McpTransport::OAuthHttp(OAuthConfig {
+                        issuer: options.issuer,
+                        client_id: options.client_id,
+                    })
+                }),
+                url,
+            ),
             Self::Stdio {
                 command,
                 args,
@@ -115,6 +136,9 @@ pub(crate) enum EditError {
     NotFound,
     ToolsRequired,
     PolicyUnavailable,
+    Authorization(OAuthError),
+    AuthorizationUnsupported,
+    AlreadyAuthorized,
 }
 
 impl EditError {
@@ -131,6 +155,22 @@ impl EditError {
             Self::NotFound => "mcp_server_not_found",
             Self::ToolsRequired => "mcp_tools_required",
             Self::PolicyUnavailable => "mcp_policy_unavailable",
+            Self::AuthorizationUnsupported => "oauth_unsupported",
+            Self::AlreadyAuthorized => "oauth_already_authorized",
+            Self::Authorization(error) => match error {
+                OAuthError::Storage => "oauth_storage",
+                OAuthError::PolicyDenied => "oauth_policy_denied",
+                OAuthError::BindingChanged => "version_conflict",
+                OAuthError::Cancelled => "oauth_cancelled",
+                OAuthError::Timeout => "oauth_timeout",
+                OAuthError::Required => "oauth_required",
+                OAuthError::InsufficientScope => "oauth_insufficient_scope",
+                OAuthError::InvalidConfiguration | OAuthError::InvalidResource => {
+                    "oauth_invalid_configuration"
+                }
+                OAuthError::CallbackDenied => "oauth_callback_denied",
+                _ => "oauth_unavailable",
+            },
         }
     }
 }
@@ -141,14 +181,14 @@ fn document(base: &ConfigSnapshot) -> Result<&ConfigFile, EditError> {
         .map_err(|_| EditError::InvalidConfiguration)
 }
 
-fn view(base: &ConfigSnapshot) -> Result<Snapshot, EditError> {
+fn view(base: &ConfigSnapshot, vault: Option<&McpAuthVault>) -> Result<Snapshot, EditError> {
     let servers = document(base)?
         .mcp
         .servers
         .iter()
         .map(|(id, entry)| {
             let http_origin = match &entry.transport {
-                McpTransport::StreamableHttp => Some(
+                McpTransport::StreamableHttp | McpTransport::OAuthHttp(_) => Some(
                     Url::parse(&entry.url)
                         .map_err(|_| EditError::InvalidConfiguration)?
                         .origin()
@@ -162,6 +202,14 @@ fn view(base: &ConfigSnapshot) -> Result<Snapshot, EditError> {
                 enabled: entry.enabled,
                 enabled_tools: entry.enabled_tools.clone(),
                 http_origin,
+                authorization: OAuthBinding::for_server(id, entry)
+                    .map_err(EditError::Authorization)?
+                    .as_ref()
+                    .map(|binding| {
+                        vault.map_or(AuthorizationStatus::Unavailable, |vault| {
+                            vault.status(binding)
+                        })
+                    }),
             })
         })
         .collect::<Result<_, EditError>>()?;
@@ -172,7 +220,17 @@ fn view(base: &ConfigSnapshot) -> Result<Snapshot, EditError> {
 }
 
 pub(crate) fn read(store: &ConfigStore) -> Result<Snapshot, EditError> {
-    view(&store.load_unobserved().map_err(|_| EditError::Unreadable)?)
+    read_with_auth(store, None)
+}
+
+pub(crate) fn read_with_auth(
+    store: &ConfigStore,
+    vault: Option<&McpAuthVault>,
+) -> Result<Snapshot, EditError> {
+    view(
+        &store.load_unobserved().map_err(|_| EditError::Unreadable)?,
+        vault,
+    )
 }
 
 fn load_expected(store: &ConfigStore, expected: &str) -> Result<ConfigSnapshot, EditError> {
@@ -183,11 +241,27 @@ fn load_expected(store: &ConfigStore, expected: &str) -> Result<ConfigSnapshot, 
     Ok(base)
 }
 
+#[cfg(test)]
 pub(crate) fn apply(
     store: &ConfigStore,
     expected_version: &str,
     edit: Edit,
 ) -> Result<Snapshot, EditError> {
+    apply_with_auth(store, expected_version, edit, None)
+}
+
+pub(crate) fn apply_with_auth(
+    store: &ConfigStore,
+    expected_version: &str,
+    edit: Edit,
+    vault: Option<&McpAuthVault>,
+) -> Result<Snapshot, EditError> {
+    let target_id = match &edit {
+        Edit::Add { id, .. }
+        | Edit::Update { id, .. }
+        | Edit::SetEnabled { id, .. }
+        | Edit::Remove { id } => id.clone(),
+    };
     let base = load_expected(store, expected_version)?;
     let original = document(&base)?;
     let mut next = original.clone();
@@ -239,11 +313,46 @@ pub(crate) fn apply(
         }
     }
     if next.mcp == original.mcp {
-        return view(&base);
+        return view(&base, vault);
     }
-    // ConfigStore validates the whole document, then locks and CAS-checks the
-    // actual previous bytes; the opaque view token is not itself the lock.
-    let saved = store.save(&base, &next).map_err(|error| match error.kind {
+    // Reset only the affected authorization when the destination/issuer/client
+    // binding changes. Tool selection, enabled state, and other settings do not
+    // change the registration. Validate before taking this fail-closed fence.
+    let binding = |doc: &ConfigFile| {
+        doc.mcp
+            .servers
+            .get(&target_id)
+            .map(|entry| OAuthBinding::for_server(&target_id, entry))
+            .transpose()
+            .map(Option::flatten)
+            .map_err(EditError::Authorization)
+    };
+    let changed = binding(original)? != binding(&next).map_err(|_| EditError::InvalidEdit)?;
+    let grant_scope = match (changed, vault) {
+        (true, Some(vault)) if McpAuthVault::supported() => Some(
+            vault
+                .prepare_destination(&target_id, expected_version)
+                .map_err(EditError::Authorization)?,
+        ),
+        _ => None,
+    };
+    // ConfigStore checks actual previous bytes under its own writer lock.
+    let saved = store.save(&base, &next);
+    if let Some(grant_scope) = grant_scope {
+        // A normal version loss (including unrelated edits) leaves the old
+        // usable grant intact if the saved service binding still matches.
+        let changed = saved.is_ok()
+            || store
+                .load_unobserved()
+                .ok()
+                .and_then(|snapshot| snapshot.document.ok())
+                .and_then(|doc| binding(&doc).ok())
+                .is_none_or(|actual| Some(actual) != binding(original).ok());
+        grant_scope
+            .finish(changed)
+            .map_err(EditError::Authorization)?;
+    }
+    let saved = saved.map_err(|error| match error.kind {
         ConfigStoreErrorKind::Unreadable => EditError::Unreadable,
         ConfigStoreErrorKind::InvalidConfiguration => EditError::InvalidEdit,
         ConfigStoreErrorKind::VersionConflict => EditError::VersionConflict,
@@ -251,7 +360,7 @@ pub(crate) fn apply(
         ConfigStoreErrorKind::WriteProtected => EditError::ProtectedPath,
         _ => EditError::WriteFailed,
     })?;
-    view(&saved)
+    view(&saved, vault)
 }
 
 /// Explicit user diagnostics for a saved definition, never for a draft. The
@@ -267,6 +376,28 @@ pub(crate) async fn check(
     let base = load_expected(store, expected_version)?;
     let document = document(&base)?;
     let saved = document.mcp.servers.get(id).ok_or(EditError::NotFound)?;
+    let permissions = restricted_scope(store, document, repository, data_root)?;
+    let vault = data_root.map(|root| {
+        Arc::new(McpAuthVault::system(root, store))
+            as Arc<dyn codebase_agent::mcp::oauth::OAuthAuthContext>
+    });
+    let report = match vault {
+        Some(vault) => {
+            McpSession::probe_saved_with_auth(id, saved, &permissions, vault, cancellation).await
+        }
+        None => McpSession::probe_saved(id, saved, &permissions, cancellation).await,
+    };
+    // A check is not authoritative for a replacement config written meanwhile.
+    load_expected(store, expected_version)?;
+    Ok(report)
+}
+
+fn restricted_scope(
+    store: &ConfigStore,
+    document: &ConfigFile,
+    repository: &RepositoryBinding,
+    data_root: Option<&LocalDataRoot>,
+) -> Result<codebase_agent::permissions::EffectivePermissions, EditError> {
     if store.path().starts_with(repository.root()) || store.ensure_writable().is_err() {
         return Err(EditError::ProtectedPath);
     }
@@ -286,13 +417,86 @@ pub(crate) async fn check(
     // Like SessionFactory::session_policy, use the restricted ceiling, not the
     // user's default interactive approval mode as a grant of unrestricted OS access.
     settings.mode = ApprovalMode::Ask;
-    let permissions = settings
+    settings
         .resolve(repository.root(), &protected)
-        .map_err(|_| EditError::PolicyUnavailable)?;
-    let report = McpSession::probe_saved(id, saved, &permissions, cancellation).await;
-    // A check is not authoritative for a replacement config written meanwhile.
-    load_expected(store, expected_version)?;
-    Ok(report)
+        .map_err(|_| EditError::PolicyUnavailable)
+}
+
+fn saved_oauth(document: &ConfigFile, id: &str) -> Result<OAuthBinding, EditError> {
+    let server = document.mcp.servers.get(id).ok_or(EditError::NotFound)?;
+    OAuthBinding::for_server(id, server)
+        .map_err(EditError::Authorization)?
+        .ok_or(EditError::Authorization(OAuthError::InvalidConfiguration))
+}
+
+pub(crate) async fn login<F, Fut>(
+    store: &ConfigStore,
+    expected: &str,
+    id: &str,
+    repository: &RepositoryBinding,
+    root: &LocalDataRoot,
+    cancel: &TurnCancellation,
+    launch: F,
+) -> Result<Snapshot, EditError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<(), OAuthError>>,
+{
+    if !McpAuthVault::supported() {
+        return Err(EditError::AuthorizationUnsupported);
+    }
+    let snapshot = load_expected(store, expected)?;
+    let doc = document(&snapshot)?;
+    let binding = saved_oauth(doc, id)?;
+    let permissions = restricted_scope(store, doc, repository, Some(root))?;
+    if permissions.network() != codebase_agent::permissions::NetworkPermission::Allow {
+        return Err(EditError::Authorization(OAuthError::PolicyDenied));
+    }
+    let vault = McpAuthVault::system(root, store);
+    let ticket = vault
+        .reserve(binding.clone(), expected)
+        .map_err(|error| match error {
+            ReserveError::AlreadyAuthorized => EditError::AlreadyAuthorized,
+            ReserveError::OAuth(error) => EditError::Authorization(error),
+        })?;
+    let outcome = async {
+        let client = OAuthClient::new()?;
+        let attempt = client.begin_login(binding, cancel).await?;
+        if cancel.is_cancelled() {
+            return Err(OAuthError::Cancelled);
+        }
+        launch(attempt.authorization_url().into()).await?;
+        let candidate = attempt.complete(cancel).await?;
+        vault.install(&ticket, candidate, cancel)
+    }
+    .await;
+    if let Err(error) = outcome {
+        let _ = vault.abandon(&ticket);
+        return Err(EditError::Authorization(error));
+    }
+    let current = load_expected(store, expected)?;
+    view(&current, Some(&vault))
+}
+
+pub(crate) fn logout(
+    store: &ConfigStore,
+    expected: &str,
+    id: &str,
+    root: &LocalDataRoot,
+) -> Result<Snapshot, EditError> {
+    if !McpAuthVault::supported() {
+        return Err(EditError::AuthorizationUnsupported);
+    }
+    let snapshot = load_expected(store, expected)?;
+    let binding = saved_oauth(document(&snapshot)?, id)?;
+    store
+        .ensure_writable()
+        .map_err(|_| EditError::ProtectedPath)?;
+    let vault = McpAuthVault::system(root, store);
+    vault
+        .logout(&binding, expected)
+        .map_err(EditError::Authorization)?;
+    view(&load_expected(store, expected)?, Some(&vault))
 }
 
 #[cfg(test)]
@@ -335,6 +539,7 @@ mod tests {
             id: id.into(),
             destination: Destination::StreamableHttp {
                 url: format!("https://example.test:8443/mcp/{SECRET_PATH}"),
+                oauth: None,
             },
         }
     }
@@ -393,6 +598,7 @@ mod tests {
                     id: "sample".into(),
                     destination: Some(Destination::StreamableHttp {
                         url: "https://example.test/mcp?unsafe=secret".into(),
+                        oauth: None,
                     }),
                     enabled_tools: None,
                 },
@@ -493,6 +699,7 @@ mod tests {
                 id: "sample".into(),
                 destination: Some(Destination::StreamableHttp {
                     url: "https://other.example.test/secret-path".into(),
+                    oauth: None,
                 }),
                 enabled_tools: None,
             },

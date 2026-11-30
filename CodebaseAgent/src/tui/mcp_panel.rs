@@ -151,6 +151,7 @@ mod tests {
                 enabled: true,
                 enabled_tools: vec!["lookup".into()],
                 http_origin: Some("https://private-origin.invalid".into()),
+                authorization: None,
             }],
         };
         for language in ["en", "zh-Hans", "zh-Hant"] {

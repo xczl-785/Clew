@@ -19,14 +19,28 @@ type Server = McpSettings["servers"][number];
 type Transport = McpDestination["transport"];
 type Editor = { kind: "add" } | { kind: "details" | "replace"; id: string };
 type Check = { id: string; version: string; report: McpProbeReport };
-type Pending = "read" | "write" | "check";
+type Pending = "read" | "write" | "check" | "login" | "logout";
+type Authorization = NonNullable<Server["authorization"]>;
+type LoginAttempt = {
+  projectId: string;
+  version: string;
+  id: string;
+  cancelling: boolean;
+};
+type AuthorizationActions = {
+  projectReady: boolean;
+  attempt: LoginAttempt | undefined;
+  login: (id: string) => void;
+  cancel: () => void;
+  logout: (id: string) => void;
+};
 
 const toolLimit = 32;
 const serverLimit = 8;
 const transportName = (t: Transport) =>
   t === "stdio" ? "STDIO" : "Streamable HTTP";
 const errorHas = (error: unknown, code: string) =>
-  error instanceof Error && error.message.split(/[^a-z_]+/).includes(code);
+  error instanceof Error && error.message.split(/[^A-Za-z_]+/).includes(code);
 
 function operationError(error: unknown, operation: Pending) {
   if (errorHas(error, "mcp_server_exists")) return "该服务名称已登记。";
@@ -51,6 +65,19 @@ function operationError(error: unknown, operation: Pending) {
     errorHas(error, "mcp_confirmation_in_progress")
   )
     return "配置或检查正被使用，请稍后重试。";
+  if (errorHas(error, "oauth_policy_denied"))
+    return "本次授权不符合当前工作区权限或服务的安全要求，未继续。";
+  if (errorHas(error, "oauth_storage") || errorHas(error, "oauth_unsupported"))
+    return "本机受保护的授权存储不可用。";
+  if (errorHas(error, "oauth_timeout")) return "等待授权超时，可重试。";
+  if (errorHas(error, "oauth_callback_denied"))
+    return "服务方未批准授权，可重试。";
+  if (errorHas(error, "oauth_already_authorized"))
+    return "此服务已有本机授权。请重新打开此页以刷新状态。";
+  if (errorHas(error, "oauth_invalid_configuration"))
+    return "OAuth 配置无效，请核对 HTTPS 服务地址、发行者及公共客户端 ID。";
+  if (operation === "login") return "未能完成 OAuth 授权，可重试。";
+  if (operation === "logout") return "未能移除本机授权，可重试。";
   if (operation === "read") return "无法读取本机 MCP 配置。";
   return operation === "check"
     ? "未能完成检查，请重试。"
@@ -66,6 +93,10 @@ function checkLabel(report: McpProbeReport) {
       return "上次检查未通过";
     case "policyDenied":
       return "当前权限不允许检查";
+    case "needsAuthorization":
+      return "需要 OAuth 授权";
+    case "insufficientScope":
+      return "当前授权范围不足";
     case "unsupportedPlatform":
       return "当前平台不支持检查";
     case "cancelled":
@@ -82,8 +113,72 @@ function checkDescription(report: McpProbeReport) {
     return "此平台不支持运行该传输。";
   if (report.status === "unavailable")
     return "未能完成握手或读取工具目录。请核对服务配置后重试。";
+  if (report.status === "needsAuthorization")
+    return "服务需要 OAuth 授权。请核对本机授权，再重新检查。";
+  if (report.status === "insufficientScope")
+    return "服务拒绝了当前授权范围，未获得工具目录。";
   if (report.status === "cancelled") return "检查已取消，没有更改配置。";
   return "已完成握手、读取目录并关闭连接；没有调用工具。";
+}
+
+function savedAuthorization(server: Server) {
+  return server.transport === "streamable_http"
+    ? server.authorization
+    : undefined;
+}
+
+function authorizationLabel(status: Authorization, attempt?: LoginAttempt) {
+  if (attempt) return attempt.cancelling ? "正在取消授权…" : "正在授权…";
+  switch (status) {
+    case "signedOut":
+      return "尚未授权";
+    case "authorized":
+      return "本机已授权";
+    case "reauthorizationRequired":
+      return "需要重新授权";
+    case "unavailable":
+      return "本机授权状态不可用";
+  }
+}
+
+function AuthorizationButton({
+  id,
+  status,
+  actions,
+  working,
+}: {
+  id: string;
+  status: Authorization;
+  actions: AuthorizationActions;
+  working: boolean;
+}) {
+  const attempt = actions.attempt?.id === id ? actions.attempt : undefined;
+  if (
+    !attempt &&
+    status !== "signedOut" &&
+    status !== "reauthorizationRequired"
+  )
+    return null;
+  const label = attempt
+    ? attempt.cancelling
+      ? "正在取消…"
+      : "取消授权"
+    : status === "reauthorizationRequired"
+      ? "重新授权"
+      : "授权";
+  return (
+    <button
+      type="button"
+      className="cba-settings-secondary cba-mcp-auth-action"
+      aria-label={label + " " + id}
+      data-testid={(attempt ? "mcp-oauth-cancel-" : "mcp-authenticate-") + id}
+      disabled={attempt ? attempt.cancelling : working || !actions.projectReady}
+      title={!actions.projectReady ? "请先从工作台打开工作区" : undefined}
+      onClick={attempt ? actions.cancel : () => actions.login(id)}
+    >
+      {label}
+    </button>
+  );
 }
 
 function OptionalValues({
@@ -160,6 +255,11 @@ function DestinationForm({
     server?.transport ?? "stdio",
   );
   const [url, setUrl] = useState("");
+  const [httpAuth, setHttpAuth] = useState<"none" | "oauth">(
+    server?.authorization ? "oauth" : "none",
+  );
+  const [issuer, setIssuer] = useState("");
+  const [clientId, setClientId] = useState("");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState<string[]>([]);
   const [cwd, setCwd] = useState("");
@@ -195,7 +295,30 @@ function DestinationForm({
         setValidation("请填写直连 URL，不含用户名、密码、查询参数或片段。");
         return;
       }
-      destination = { transport, url: raw };
+      const pinnedIssuer = issuer.trim();
+      const publicId = clientId.trim();
+      if (httpAuth === "oauth") {
+        if (address.protocol !== "https:") {
+          setValidation("OAuth 服务需要 HTTPS 地址。");
+          return;
+        }
+        if (publicId && !pinnedIssuer) {
+          setValidation("填写公共客户端 ID 时，也需要填写发行者（Issuer）。");
+          return;
+        }
+      }
+      destination = {
+        transport,
+        url: raw,
+        ...(httpAuth === "oauth"
+          ? {
+              oauth: {
+                ...(pinnedIssuer ? { issuer: pinnedIssuer } : {}),
+                ...(publicId ? { clientId: publicId } : {}),
+              },
+            }
+          : {}),
+      };
     } else {
       if (envVars.some((item) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(item))) {
         setValidation("环境变量请逐项填写名称，不填等号或值。");
@@ -228,7 +351,7 @@ function DestinationForm({
       <fieldset className="cba-mcp-fields" disabled={pending}>
         {server ? (
           <p className="cba-mcp-note" data-mcp-focus tabIndex={-1}>
-            请完整填写新的连接配置。更改地址或启动参数会停用服务，并清除原工具选择。
+            请完整填写新的连接配置。更改地址、认证方式或启动参数会停用服务，并清除原工具选择。
           </p>
         ) : (
           <label className="cba-mcp-field cba-mcp-field-card">
@@ -270,23 +393,76 @@ function DestinationForm({
           </div>
         </fieldset>
         {transport === "streamable_http" ? (
-          <label className="cba-mcp-field cba-mcp-field-card">
-            <span>URL</span>
-            <input
-              type="url"
-              data-testid="mcp-http-url"
-              aria-describedby={heading + "-url"}
-              value={url}
-              required
-              maxLength={2048}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setUrl(event.target.value)}
-            />
-            <small id={heading + "-url"}>
-              使用 HTTPS；仅本机环回地址可用 HTTP。不填认证信息。
-            </small>
-          </label>
+          <div className="cba-mcp-field-card cba-mcp-http-body">
+            <label className="cba-mcp-field">
+              <span>URL</span>
+              <input
+                type="url"
+                data-testid="mcp-http-url"
+                aria-describedby={heading + "-url"}
+                value={url}
+                required
+                maxLength={2048}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setUrl(event.target.value)}
+              />
+              <small id={heading + "-url"}>
+                {httpAuth === "oauth"
+                  ? "OAuth 服务使用 HTTPS。"
+                  : "使用 HTTPS；仅本机环回地址可用 HTTP。"}{" "}
+                不填认证信息。
+              </small>
+            </label>
+            <label className="cba-mcp-detail-row cba-mcp-field">
+              <span>认证方式</span>
+              <select
+                className="cba-settings-select"
+                data-testid="mcp-http-auth"
+                value={httpAuth}
+                onChange={(event) => {
+                  setHttpAuth(
+                    event.target.value === "oauth" ? "oauth" : "none",
+                  );
+                  setValidation("");
+                }}
+              >
+                <option value="none">无认证</option>
+                <option value="oauth">OAuth</option>
+              </select>
+            </label>
+            {httpAuth === "oauth" && (
+              <details className="cba-mcp-oauth-options">
+                <summary>OAuth 高级选项</summary>
+                <label className="cba-mcp-field">
+                  <span>发行者（Issuer，可选）</span>
+                  <input
+                    type="url"
+                    value={issuer}
+                    maxLength={4096}
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="mcp-oauth-issuer"
+                    onChange={(event) => setIssuer(event.target.value)}
+                  />
+                </label>
+                <label className="cba-mcp-field">
+                  <span>公共客户端 ID（可选）</span>
+                  <input
+                    value={clientId}
+                    maxLength={512}
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-testid="mcp-oauth-client-id"
+                    onChange={(event) => setClientId(event.target.value)}
+                  />
+                  <small>
+                    留空使用自动注册。使用预注册的公共客户端时，须同时填写发行者，不填写客户端密钥。
+                  </small>
+                </label>
+              </details>
+            )}
+          </div>
         ) : (
           <div className="cba-mcp-field-card cba-mcp-stdio-body">
             <label className="cba-mcp-field">
@@ -367,6 +543,8 @@ function ServerDetails({
   pending,
   working,
   problem,
+  notice,
+  authorizationActions,
   projectId,
   replace,
   check,
@@ -377,19 +555,25 @@ function ServerDetails({
   pending: Pending | undefined;
   working: boolean;
   problem: string;
+  notice: string;
+  authorizationActions: AuthorizationActions;
   projectId?: string;
   replace: () => void;
   check: () => void;
   write: (edit: McpEdit) => void;
 }) {
   const [view, setView] = useState<"details" | "remove">("details");
+  const authorization = savedAuthorization(server);
+  const loginAttempt =
+    authorizationActions.attempt?.id === server.id
+      ? authorizationActions.attempt
+      : undefined;
   const [selection, setSelection] = useState(
     () => new Set(server.enabledTools),
   );
   useEffect(() => {
-    if (!report) return;
     const eligible = new Set(
-      report.status === "available"
+      report?.status === "available"
         ? report.tools
             .filter((tool) => tool.schemaSupported)
             .map((tool) => tool.name)
@@ -432,6 +616,55 @@ function ServerDetails({
           {server.transport === "stdio" ? "替换启动配置" : "替换连接地址"}
         </button>
       </div>
+      {authorization && (
+        <section
+          className="cba-mcp-field-card cba-mcp-detail-row cba-mcp-oauth-detail"
+          aria-label="本机 OAuth 授权"
+        >
+          <div>
+            <h3>本机 OAuth 授权</h3>
+            <p
+              className="cba-mcp-note"
+              role="status"
+              tabIndex={-1}
+              data-testid={"mcp-oauth-status-" + server.id}
+            >
+              {authorizationLabel(authorization, loginAttempt)}
+            </p>
+            <p className="cba-mcp-note">
+              {loginAttempt
+                ? "请在系统浏览器完成授权，或在这里取消。"
+                : !projectId && authorization !== "authorized"
+                  ? "打开已登记的工作区后，才能开始授权。"
+                  : authorization === "authorized"
+                    ? "授权已存于本机，不代表服务已连接。"
+                    : "授权不调用工具，也不启用服务。"}
+            </p>
+          </div>
+          <div className="cba-mcp-controls">
+            <AuthorizationButton
+              id={server.id}
+              status={authorization}
+              actions={authorizationActions}
+              working={working || view === "remove"}
+            />
+            {!loginAttempt &&
+              (authorization === "authorized" ||
+                authorization === "reauthorizationRequired") && (
+                <button
+                  type="button"
+                  className="cba-settings-secondary"
+                  data-testid="mcp-oauth-logout"
+                  aria-label={"移除 " + server.id + " 的本机授权"}
+                  disabled={working || view === "remove"}
+                  onClick={() => authorizationActions.logout(server.id)}
+                >
+                  移除本机授权
+                </button>
+              )}
+          </div>
+        </section>
+      )}
       <section
         className="cba-mcp-field-card cba-mcp-detail-work"
         aria-label="检查与工具"
@@ -524,6 +757,11 @@ function ServerDetails({
           </>
         )}
       </section>
+      {notice && (
+        <p className="cba-mcp-note" role="status">
+          {notice}
+        </p>
+      )}
       {problem && (
         <p className="cba-mcp-error" role="alert">
           {problem}
@@ -606,6 +844,9 @@ export function McpSettingsPane({
   const [notice, setNotice] = useState("");
   const [checks, setChecks] = useState<Check[]>([]);
   const [editor, setEditor] = useState<Editor>();
+  const [loginAttempt, setLoginAttempt] = useState<LoginAttempt>();
+  const activeLogin = useRef<LoginAttempt | undefined>(undefined);
+  const oauthFocus = useRef<string | undefined>(undefined);
   const busy = useRef(false);
   const alive = useRef(false);
   const pane = useRef<HTMLDivElement>(null);
@@ -640,6 +881,14 @@ export function McpSettingsPane({
     ) {
       activityFocus.current.focus({ preventScroll: true });
     }
+    if (oauthFocus.current && document.activeElement === document.body) {
+      pane.current
+        .querySelector<HTMLElement>(
+          `[data-testid="mcp-oauth-status-${oauthFocus.current}"]`,
+        )
+        ?.focus({ preventScroll: true });
+    }
+    oauthFocus.current = undefined;
     activityFocus.current = null;
   }, [editor, pending]);
 
@@ -709,7 +958,13 @@ export function McpSettingsPane({
       await work();
     } catch (error) {
       if (!alive.current) return;
-      if (errorHas(error, "confirmation_cancelled")) return;
+      if (
+        errorHas(error, "confirmation_cancelled") ||
+        errorHas(error, "oauth_cancelled")
+      ) {
+        if (operation === "login") setNotice("已取消授权。");
+        return;
+      }
       if (errorHas(error, "version_conflict")) {
         // Do not retry any action on a different saved definition.
         setChecks([]);
@@ -763,9 +1018,21 @@ export function McpSettingsPane({
   function check(id: string) {
     if (!snapshot || !projectId) return;
     const version = snapshot.version;
+    const hasAuthorization = snapshot.servers.some(
+      (row) => row.id === id && row.authorization !== undefined,
+    );
     void act("check", async () => {
       const report = await api.mcpCheck(projectId, version, id);
       if (!alive.current) return;
+      if (hasAuthorization) {
+        // The check can invalidate a credential or renew it. Refresh the
+        // local projection without a second check or any browser action.
+        const local = await api.mcpSettings(projectId).catch(() => undefined);
+        if (!alive.current) return;
+        if (local && local.version !== version)
+          throw new Error("version_conflict");
+        if (local) setSnapshot(local);
+      }
       setChecks((before) => [
         ...before.filter((entry) => entry.id !== id),
         { id, version, report },
@@ -773,6 +1040,80 @@ export function McpSettingsPane({
     });
   }
 
+  function acceptAuthorization(next: McpSettings, id: string) {
+    if (!alive.current) return;
+    setSnapshot(next);
+    // Credentials can change without a config-version change. Do not keep
+    // tool discovery for this service from a prior authorization.
+    setChecks((before) =>
+      before.filter(
+        (entry) => entry.id !== id && entry.version === next.version,
+      ),
+    );
+  }
+
+  function login(id: string) {
+    if (!snapshot || !projectId || busy.current) return;
+    const attempt = {
+      projectId,
+      version: snapshot.version,
+      id,
+      cancelling: false,
+    };
+    void act("login", async () => {
+      oauthFocus.current = id;
+      activeLogin.current = attempt;
+      setLoginAttempt(attempt);
+      try {
+        const next = await api.mcpLogin(attempt.projectId, attempt.version, id);
+        acceptAuthorization(next, id);
+      } finally {
+        if (activeLogin.current === attempt) activeLogin.current = undefined;
+        if (alive.current) setLoginAttempt(undefined);
+      }
+    });
+  }
+
+  function cancelLogin() {
+    const attempt = activeLogin.current;
+    if (!attempt || attempt.cancelling) return;
+    attempt.cancelling = true;
+    setLoginAttempt({ ...attempt });
+    // Only the login resolution/its protected snapshot can settle the UI.
+    void api
+      .mcpCancelLogin(attempt.projectId, attempt.version, attempt.id)
+      .catch(() => {
+        if (!alive.current || activeLogin.current !== attempt) return;
+        attempt.cancelling = false;
+        setLoginAttempt({ ...attempt });
+        setProblem("未能取消授权。你可以重试取消。");
+      });
+  }
+
+  function logout(id: string) {
+    if (!snapshot) return;
+    const version = snapshot.version;
+    void act("logout", async () => {
+      oauthFocus.current = id;
+      const next = await api.mcpLogout(projectId, version, id);
+      acceptAuthorization(next, id);
+      if (
+        alive.current &&
+        next.servers.some(
+          (row) => row.id === id && row.authorization === "signedOut",
+        )
+      )
+        setNotice("已移除本机授权。未登出服务网站。");
+    });
+  }
+
+  const authorizationActions: AuthorizationActions = {
+    projectReady: !!projectId,
+    attempt: loginAttempt,
+    login,
+    cancel: cancelLogin,
+    logout,
+  };
   const reportFor = (id: string) =>
     checks.find(
       (entry) => entry.id === id && entry.version === snapshot?.version,
@@ -861,6 +1202,9 @@ export function McpSettingsPane({
             )}
             {snapshot?.servers.map((server) => {
               const report = reportFor(server.id);
+              const authorization = savedAuthorization(server);
+              const attempt =
+                loginAttempt?.id === server.id ? loginAttempt : undefined;
               const status = report ? checkLabel(report) : "本页尚未检查";
               const description = "cba-mcp-status-" + server.id;
               return (
@@ -877,9 +1221,30 @@ export function McpSettingsPane({
                       {server.enabledTools.length
                         ? `${server.enabledTools.length} 项工具`
                         : "未选择工具"}
+                      {authorization && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <span
+                            tabIndex={-1}
+                            role="status"
+                            data-testid={"mcp-oauth-status-" + server.id}
+                          >
+                            {authorizationLabel(authorization, attempt)}
+                          </span>
+                        </>
+                      )}
                     </span>
                   </div>
                   <div className="cba-mcp-controls">
+                    {authorization && (
+                      <AuthorizationButton
+                        id={server.id}
+                        status={authorization}
+                        actions={authorizationActions}
+                        working={working}
+                      />
+                    )}
                     <button
                       type="button"
                       className="cba-mcp-icon-button"
@@ -983,6 +1348,8 @@ export function McpSettingsPane({
             pending={pending}
             working={working}
             problem={problem}
+            notice={notice}
+            authorizationActions={authorizationActions}
             projectId={projectId}
             replace={() => open({ kind: "replace", id: detailed.id })}
             check={() => check(detailed.id)}

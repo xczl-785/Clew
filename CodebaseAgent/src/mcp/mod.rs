@@ -3,6 +3,7 @@
 
 mod config;
 mod connection;
+pub mod oauth;
 mod probe;
 mod schema;
 #[cfg(target_os = "macos")]
@@ -18,6 +19,7 @@ use crate::{
 };
 use config::{Endpoint, Target, alias, valid_tool_name};
 use connection::Connection;
+use oauth::OAuthAuthContext;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -62,6 +64,9 @@ pub enum McpError {
     UnsupportedPlatform,
     EnvironmentUnavailable,
     CleanupUnconfirmed,
+    AuthRequired,
+    InsufficientScope,
+    AuthUnavailable,
 }
 
 impl McpError {
@@ -88,6 +93,9 @@ impl McpError {
             Self::UnsupportedPlatform => "McpUnsupportedPlatform",
             Self::EnvironmentUnavailable => "McpEnvironmentUnavailable",
             Self::CleanupUnconfirmed => "McpCleanupUnconfirmed",
+            Self::AuthRequired => "McpAuthRequired",
+            Self::InsufficientScope => "McpInsufficientScope",
+            Self::AuthUnavailable => "McpAuthUnavailable",
         }
     }
 
@@ -178,6 +186,9 @@ struct State {
 struct Inner {
     endpoints: Vec<Endpoint>,
     permissions: Option<EffectivePermissions>,
+    auth: Option<Arc<dyn OAuthAuthContext>>,
+    #[cfg(test)]
+    fixture_http: Option<reqwest::Client>,
     state: Mutex<State>,
     stopped: TurnCancellation,
     operation: tokio::sync::Mutex<()>,
@@ -197,7 +208,7 @@ impl McpSession {
         {
             return Err(McpError::LaunchDenied);
         }
-        Ok(Self::with_endpoints(endpoints, None))
+        Ok(Self::with_endpoints(endpoints, None, None))
     }
 
     /// Application-only configuration with the bound, restricted permission
@@ -206,6 +217,22 @@ impl McpSession {
         config: McpConfig,
         permissions: EffectivePermissions,
     ) -> Result<Self, McpError> {
+        Self::with_permissions_and_auth(config, permissions, None)
+    }
+
+    pub fn new_with_auth(
+        config: McpConfig,
+        permissions: EffectivePermissions,
+        auth: Arc<dyn OAuthAuthContext>,
+    ) -> Result<Self, McpError> {
+        Self::with_permissions_and_auth(config, permissions, Some(auth))
+    }
+
+    fn with_permissions_and_auth(
+        config: McpConfig,
+        permissions: EffectivePermissions,
+        auth: Option<Arc<dyn OAuthAuthContext>>,
+    ) -> Result<Self, McpError> {
         if permissions.is_unrestricted() {
             return Err(McpError::LaunchDenied);
         }
@@ -213,17 +240,44 @@ impl McpSession {
         if permissions.network() != NetworkPermission::Allow {
             endpoints.retain(|endpoint| matches!(endpoint.target, Target::Stdio(_)));
         }
-        Ok(Self::with_endpoints(endpoints, Some(permissions)))
+        Ok(Self::with_endpoints(endpoints, Some(permissions), auth))
     }
 
-    fn with_endpoints(endpoints: Vec<Endpoint>, permissions: Option<EffectivePermissions>) -> Self {
+    fn with_endpoints(
+        endpoints: Vec<Endpoint>,
+        permissions: Option<EffectivePermissions>,
+        auth: Option<Arc<dyn OAuthAuthContext>>,
+    ) -> Self {
         Self(Arc::new(Inner {
             endpoints,
             permissions,
+            auth,
+            #[cfg(test)]
+            fixture_http: None,
             state: Mutex::new(State::default()),
             stopped: TurnCancellation::new(),
             operation: tokio::sync::Mutex::new(()),
         }))
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)] // Used by the synthetic host-bound authorization fixture.
+    pub(crate) fn with_auth_http_fixture(
+        config: McpConfig,
+        permissions: EffectivePermissions,
+        auth: Arc<dyn OAuthAuthContext>,
+        wire_url: url::Url,
+        client: reqwest::Client,
+    ) -> Result<Self, McpError> {
+        let mut owner = Self::new_with_auth(config, permissions, auth)?;
+        let inner = Arc::get_mut(&mut owner.0).expect("fresh fixture owner");
+        for endpoint in &mut inner.endpoints {
+            if let Target::OAuthHttp { url, .. } = &mut endpoint.target {
+                *url = wire_url.clone();
+            }
+        }
+        inner.fixture_http = Some(client);
+        Ok(owner)
     }
 
     /// Called by the authorized host before its first model sample. There is one
@@ -236,18 +290,25 @@ impl McpSession {
         let discover = async {
             let _operation = self.0.operation.lock().await;
             let handle = Handle::current();
-            {
+            let cached_result = {
                 let mut state = self.0.state.lock().unwrap();
                 if self.0.stopped.is_cancelled() {
                     return Err(McpError::Stopped);
                 }
-                if let Some(result) = state.result {
-                    return result;
+                let cached = state.result;
+                if cached.is_none() {
+                    // Record attempted before any network await; a dropped
+                    // future cannot reopen this Session under a new grant.
+                    state.result = Some(Err(McpError::Unavailable));
+                    state.handle = Some(handle.clone());
                 }
-                // Record attempted before any network await. A dropped future may
-                // never reopen this Session using a new directory or identity.
-                state.result = Some(Err(McpError::Unavailable));
-                state.handle = Some(handle.clone());
+                cached
+            };
+            if let Some(result) = cached_result {
+                if result.is_ok() {
+                    self.retire_stale_auth_connections().await;
+                }
+                return result;
             }
             let mut discovery = Discovery {
                 inner: &self.0,
@@ -292,6 +353,15 @@ impl McpSession {
             .any(|endpoint| matches!(endpoint.target, Target::Http(_)))
             .then(transport::build_client)
             .and_then(Result::ok);
+        let oauth_client = self
+            .0
+            .endpoints
+            .iter()
+            .any(|endpoint| matches!(endpoint.target, Target::OAuthHttp { .. }))
+            .then(oauth::build_resource_client)
+            .and_then(Result::ok);
+        #[cfg(test)]
+        let oauth_client = self.0.fixture_http.clone().or(oauth_client);
         let mut tools = BTreeMap::<String, McpToolSnapshot>::new();
         let mut last_error = None;
         let mut available = false;
@@ -303,7 +373,12 @@ impl McpSession {
             let connection = match Connection::open(
                 &endpoint.target,
                 self.0.permissions.as_ref(),
-                client.as_ref(),
+                if matches!(endpoint.target, Target::OAuthHttp { .. }) {
+                    oauth_client.as_ref()
+                } else {
+                    client.as_ref()
+                },
+                self.0.auth.as_ref(),
                 &handle,
                 cancellation,
             ) {
@@ -350,6 +425,23 @@ impl McpSession {
             return Err(last_error.unwrap_or(McpError::Catalog));
         }
         Ok(tools)
+    }
+
+    async fn retire_stale_auth_connections(&self) {
+        let connections: Vec<_> = self
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .connections
+            .values()
+            .cloned()
+            .collect();
+        for connection in connections {
+            if !connection.auth_current().await {
+                connection.close(false, false);
+            }
+        }
     }
 
     pub fn specifications(&self) -> Vec<ToolSpec> {
@@ -457,13 +549,14 @@ impl McpSession {
             Err(error) => {
                 // A JSON-RPC error from the remote also cannot prove a side effect
                 // did not occur. Retire this connection and do not start a duplicate.
+                let sent = flight.connection.call_dispatched();
                 if !matches!(
                     error,
                     McpError::Cancelled | McpError::Timeout | McpError::Stopped
                 ) {
                     flight.connection.finish_call();
                 }
-                error.tool_failure(true, true)
+                error.tool_failure(sent, sent)
             }
         }
     }

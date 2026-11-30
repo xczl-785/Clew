@@ -222,8 +222,14 @@ export type DesktopSources = {
   desktopState: string;
 };
 export type McpTransport = "streamable_http" | "stdio";
+export type McpAuthorization =
+  "signedOut" | "authorized" | "reauthorizationRequired" | "unavailable";
 export type McpDestination =
-  | { transport: "streamable_http"; url: string }
+  | {
+      transport: "streamable_http";
+      url: string;
+      oauth?: { issuer?: string; clientId?: string };
+    }
   | {
       transport: "stdio";
       command: string;
@@ -250,6 +256,7 @@ export type McpSettings = {
     enabledTools: string[];
     /** An HTTP origin only. Saved full path and local launch data are write-only. */
     httpOrigin?: string;
+    authorization?: McpAuthorization;
   }[];
 };
 export type McpProbeReport = {
@@ -258,7 +265,9 @@ export type McpProbeReport = {
     | "unavailable"
     | "unsupportedPlatform"
     | "policyDenied"
-    | "cancelled";
+    | "cancelled"
+    | "needsAuthorization"
+    | "insufficientScope";
   tools: { name: string; schemaSupported: boolean }[];
   code: string | null;
   cleanup:
@@ -325,6 +334,17 @@ export interface DesktopAPI {
     version: string,
     id: string,
   ): Promise<McpProbeReport>;
+  mcpLogin(
+    projectId: string,
+    version: string,
+    id: string,
+  ): Promise<McpSettings>;
+  mcpLogout(
+    projectId: string | undefined,
+    version: string,
+    id: string,
+  ): Promise<McpSettings>;
+  mcpCancelLogin(projectId: string, version: string, id: string): Promise<void>;
   modelSettings(projectId?: string): Promise<ModelSetup>;
   saveModelService(
     projectId: string | undefined,

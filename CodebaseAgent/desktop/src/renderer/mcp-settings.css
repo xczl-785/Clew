@@ -337,3 +337,38 @@
     padding-top: 25px;
   }
 }
+
+/* Only the optional HTTP OAuth path; retain the normal MCP list/card axis. */
+.cba-mcp-http-body,
+.cba-mcp-oauth-options[open] {
+  display: grid;
+  gap: 10px;
+}
+
+.cba-settings-page .cba-mcp-http-body > .cba-mcp-detail-row {
+  display: flex;
+  padding-top: 8px;
+  border-top: 1px solid var(--settings-row-line);
+}
+
+.cba-mcp-oauth-options {
+  font-size: 13px;
+  color: var(--settings-row-muted);
+}
+
+.cba-mcp-oauth-options summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.cba-settings-page .cba-mcp-auth-action {
+  white-space: nowrap;
+}
+
+@media (max-width: 470px) {
+  .cba-mcp-oauth-detail {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

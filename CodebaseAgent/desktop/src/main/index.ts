@@ -20,7 +20,7 @@ import { createModelSetupHandlers } from "./model-settings.ts";
 import { createMcpSettingsHandlers } from "./mcp-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
-import { Peer, query, startMcpProbe } from "./transport.ts";
+import { Peer, query, startMcpLogin, startMcpProbe } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
 import { BackgroundNotifications } from "./background-notifications.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
@@ -290,6 +290,27 @@ function routes() {
           });
           return selection.response === 1 && valid();
         },
+        openAuthorization: async (id, url, checked) => {
+          if (!valid()) throw Error("oauth_cancelled");
+          const selection = await dialog.showMessageBox(owner, {
+            type: "question",
+            buttons: ["取消", "打开浏览器"],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+            message: "在浏览器中授权 MCP 服务？",
+            detail: `服务「${id}」将前往 ${url.origin}。授权完成后返回此窗口。`,
+          });
+          if (selection.response !== 1 || !valid())
+            throw Error("oauth_cancelled");
+          await checked();
+          if (!valid()) throw Error("oauth_cancelled");
+          try {
+            await shell.openExternal(url.href);
+          } catch {
+            throw Error("oauth_unavailable");
+          }
+        },
       };
     },
     settingsRepo: modelSettingsRepo,
@@ -299,6 +320,7 @@ function routes() {
       return query(bin, request);
     },
     startProbe: (request) => startMcpProbe(bin, request),
+    startLogin: (request, open) => startMcpLogin(bin, request, open),
   });
   mcpHandlers = mcp;
   const models = createModelSetupHandlers({

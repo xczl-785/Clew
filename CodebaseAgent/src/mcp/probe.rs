@@ -5,6 +5,7 @@ use super::{
     DISCOVERY_TIMEOUT, McpError, McpServerConfig, McpSession, collect_listing,
     config::Target,
     connection::Connection,
+    oauth::{self, OAuthAuthContext},
     schema,
     transport::{self, CLOSE_TIMEOUT},
 };
@@ -14,6 +15,7 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::Arc;
 use tokio::runtime::Handle;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,6 +33,8 @@ pub enum McpProbeStatus {
     UnsupportedPlatform,
     PolicyDenied,
     Cancelled,
+    NeedsAuthorization,
+    InsufficientScope,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,6 +66,8 @@ impl McpProbeReport {
                     McpProbeStatus::PolicyDenied
                 }
                 McpError::Cancelled => McpProbeStatus::Cancelled,
+                McpError::AuthRequired => McpProbeStatus::NeedsAuthorization,
+                McpError::InsufficientScope => McpProbeStatus::InsufficientScope,
                 _ => McpProbeStatus::Unavailable,
             },
             tools: vec![],
@@ -81,6 +87,26 @@ impl McpSession {
         permissions: &EffectivePermissions,
         cancellation: &TurnCancellation,
     ) -> McpProbeReport {
+        Self::probe_with_context(id, config, permissions, None, cancellation).await
+    }
+
+    pub async fn probe_saved_with_auth(
+        id: &str,
+        config: &McpServerConfig,
+        permissions: &EffectivePermissions,
+        auth: Arc<dyn OAuthAuthContext>,
+        cancellation: &TurnCancellation,
+    ) -> McpProbeReport {
+        Self::probe_with_context(id, config, permissions, Some(auth), cancellation).await
+    }
+
+    async fn probe_with_context(
+        id: &str,
+        config: &McpServerConfig,
+        permissions: &EffectivePermissions,
+        auth: Option<Arc<dyn OAuthAuthContext>>,
+        cancellation: &TurnCancellation,
+    ) -> McpProbeReport {
         let endpoint = match config.endpoint(id) {
             Ok(endpoint) => endpoint,
             Err(error) => return McpProbeReport::failed(error, McpProbeCleanup::NotStarted),
@@ -91,11 +117,22 @@ impl McpSession {
         if permissions.is_unrestricted() {
             return McpProbeReport::failed(McpError::LaunchDenied, McpProbeCleanup::NotStarted);
         }
-        let http = if matches!(endpoint.target, Target::Http(_)) {
+        let http = if endpoint.target.is_http() {
             if permissions.network() != NetworkPermission::Allow {
                 return McpProbeReport::failed(McpError::AccessDenied, McpProbeCleanup::NotStarted);
             }
-            match transport::build_client() {
+            let http = if matches!(endpoint.target, Target::OAuthHttp { .. }) {
+                if auth.is_none() {
+                    return McpProbeReport::failed(
+                        McpError::AuthRequired,
+                        McpProbeCleanup::NotStarted,
+                    );
+                }
+                oauth::build_resource_client().map_err(|_| McpError::AuthUnavailable)
+            } else {
+                transport::build_client()
+            };
+            match http {
                 Ok(http) => Some(http),
                 Err(error) => return McpProbeReport::failed(error, McpProbeCleanup::NotStarted),
             }
@@ -103,10 +140,11 @@ impl McpSession {
             None
         };
         let deadline = tokio::time::Instant::now() + DISCOVERY_TIMEOUT;
-        let connection = match Connection::open(
+        let mut connection = match Connection::open(
             &endpoint.target,
             Some(permissions),
             http.as_ref(),
+            auth.as_ref(),
             &Handle::current(),
             cancellation,
         ) {
@@ -119,6 +157,7 @@ impl McpSession {
             }
             Err(error) => return McpProbeReport::failed(error, McpProbeCleanup::NotStarted),
         };
+        connection.observe_probe_challenge();
         let result = tokio::select! {
             biased;
             _ = cancellation.cancelled() => Err(McpError::Cancelled),

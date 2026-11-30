@@ -1,7 +1,8 @@
 //! Explicit local MCP settings and diagnostic commands. No model or turn is opened.
 
 use crate::config_store::ConfigStore;
-use crate::mcp_management::{self, Destination, Edit, EditError};
+use crate::mcp_auth::McpAuthVault;
+use crate::mcp_management::{self, Destination, Edit, EditError, OAuthDestination};
 use codebase_agent::i18n::{LocaleSnapshot, messages};
 use codebase_agent::local_data_root::LocalDataRoot;
 use codebase_agent::mcp::{McpProbeCleanup, McpProbeStatus};
@@ -12,6 +13,12 @@ enum Action {
     Help,
     List {
         json: bool,
+    },
+    Login {
+        id: String,
+    },
+    Logout {
+        id: String,
     },
     Add {
         id: String,
@@ -49,6 +56,9 @@ impl Arguments {
         let mut config = None;
         let mut repo = None;
         let mut url = None;
+        let mut issuer = None;
+        let mut client_id = None;
+        let mut oauth = false;
         let mut cwd = None;
         let mut env_vars = Vec::new();
         let mut json = false;
@@ -60,6 +70,12 @@ impl Arguments {
                 "--config" => &mut config,
                 "--repo" => &mut repo,
                 "--url" => &mut url,
+                "--issuer" => &mut issuer,
+                "--client-id" => &mut client_id,
+                "--oauth" if !oauth => {
+                    oauth = true;
+                    continue;
+                }
                 "--cwd" => &mut cwd,
                 "--env-var" => {
                     env_vars.push(option_value(&mut options)?.to_owned());
@@ -87,11 +103,18 @@ impl Arguments {
                 return Err(());
             }
         }
+        if (issuer.is_some() || client_id.is_some()) && !oauth {
+            return Err(());
+        }
         let no_transport =
-            launcher.is_none() && url.is_none() && cwd.is_none() && env_vars.is_empty();
+            launcher.is_none() && url.is_none() && cwd.is_none() && env_vars.is_empty() && !oauth;
         let action = match positional.as_slice() {
             ["help"] if no_transport && !json && !clear => Action::Help,
             ["list"] if no_transport && !clear => Action::List { json },
+            ["login", id] if no_transport && !json && !clear => Action::Login { id: (*id).into() },
+            ["logout", id] if no_transport && !json && !clear => {
+                Action::Logout { id: (*id).into() }
+            }
             ["check", id] if no_transport && !clear => Action::Check {
                 id: (*id).into(),
                 json,
@@ -101,9 +124,13 @@ impl Arguments {
                     (Some(url), None) if cwd.is_none() && env_vars.is_empty() => {
                         Destination::StreamableHttp {
                             url: url.to_owned(),
+                            oauth: oauth.then(|| OAuthDestination {
+                                issuer: issuer.map(str::to_owned),
+                                client_id: client_id.map(str::to_owned),
+                            }),
                         }
                     }
-                    (None, Some([command, args @ ..])) if !command.is_empty() => {
+                    (None, Some([command, args @ ..])) if !command.is_empty() && !oauth => {
                         Destination::Stdio {
                             command: command.clone(),
                             args: args.to_vec(),
@@ -195,6 +222,8 @@ fn check_summary(
         McpProbeStatus::UnsupportedPlatform => "unsupported-platform",
         McpProbeStatus::PolicyDenied => "policy-denied",
         McpProbeStatus::Cancelled => "cancelled",
+        McpProbeStatus::NeedsAuthorization => "needs-authorization",
+        McpProbeStatus::InsufficientScope => "insufficient-scope",
     };
     let cleanup = match cleanup {
         McpProbeCleanup::NotStarted => "not-started",
@@ -240,7 +269,9 @@ pub(crate) async fn run(
         .ok_or_else(|| locale.format(&messages::cli_config_required()))?;
     let store = ConfigStore::new(config, repository.as_ref().map(|repo| repo.root()))
         .map_err(|_| locale.format(&messages::cli_mcp_config_path_unavailable()))?;
-    let snapshot = mcp_management::read(&store).map_err(|error| settings_error(locale, error))?;
+    let vault = data_root.map(|root| McpAuthVault::system(root, &store));
+    let snapshot = mcp_management::read_with_auth(&store, vault.as_ref())
+        .map_err(|error| settings_error(locale, error))?;
     let (edit, success) = match arguments.action {
         Action::Help => unreachable!(),
         Action::List { json } => {
@@ -326,6 +357,46 @@ pub(crate) async fn run(
                 Err(locale.format(&messages::cli_mcp_check_no_availability()))
             };
         }
+        Action::Login { id } => {
+            let repository = repository.as_ref().ok_or_else(workspace_error)?;
+            let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
+            let cancellation = TurnCancellation::new();
+            let auth = mcp_management::login(
+                &store,
+                &snapshot.version,
+                &id,
+                repository,
+                root,
+                &cancellation,
+                |url| async move { crate::mcp_auth::open_system_browser(&url) },
+            );
+            tokio::pin!(auth);
+            tokio::select! {
+                biased;
+                signal = stop_signal() => {
+                    cancellation.cancel();
+                    let result = auth.await;
+                    signal.map_err(|_| locale.format(&messages::cli_mcp_cancel_handler_unavailable()))?;
+                    result
+                }
+                result = &mut auth => result,
+            }.map_err(|error| settings_error(locale, error))?;
+            println!(
+                "{}",
+                locale.format(&messages::cli_mcp_settings_saved("login"))
+            );
+            return Ok(());
+        }
+        Action::Logout { id } => {
+            let root = data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
+            mcp_management::logout(&store, &snapshot.version, &id, root)
+                .map_err(|error| settings_error(locale, error))?;
+            println!(
+                "{}",
+                locale.format(&messages::cli_mcp_settings_saved("logout"))
+            );
+            return Ok(());
+        }
         Action::Add { id, destination } => (Edit::Add { id, destination }, "add"),
         Action::SetTools { id, tools } => (
             Edit::Update {
@@ -341,7 +412,7 @@ pub(crate) async fn run(
         ),
         Action::Remove { id } => (Edit::Remove { id }, "remove"),
     };
-    mcp_management::apply(&store, &snapshot.version, edit)
+    mcp_management::apply_with_auth(&store, &snapshot.version, edit, vault.as_ref())
         .map_err(|error| settings_error(locale, error))?;
     println!(
         "{}",
@@ -356,6 +427,55 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Arguments, ()> {
         Arguments::parse(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn mcp_oauth_cli_intents_are_explicit_and_cannot_take_an_authorization_url() {
+        assert!(matches!(
+            parse(&["login", "fixture"]).unwrap().action,
+            Action::Login { .. }
+        ));
+        assert!(matches!(
+            parse(&["logout", "fixture"]).unwrap().action,
+            Action::Logout { .. }
+        ));
+        assert!(
+            parse(&[
+                "login",
+                "fixture",
+                "--url",
+                "https://synthetic.example.test"
+            ])
+            .is_err()
+        );
+        assert!(parse(&["login", "fixture", "--", "https://synthetic.example.test"]).is_err());
+        assert!(parse(&["add", "fixture", "--oauth", "--", "/synthetic"]).is_err());
+        assert!(
+            parse(&[
+                "add",
+                "fixture",
+                "--url",
+                "https://synthetic.example.test",
+                "--client-id",
+                "fixture"
+            ])
+            .is_err()
+        );
+        assert!(matches!(
+            parse(&[
+                "add",
+                "fixture",
+                "--url",
+                "https://synthetic.example.test",
+                "--oauth"
+            ])
+            .unwrap()
+            .action,
+            Action::Add {
+                destination: Destination::StreamableHttp { oauth: Some(_), .. },
+                ..
+            }
+        ));
     }
 
     #[test]

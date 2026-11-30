@@ -23,3 +23,15 @@
 参考：[Ariadne 现有契约，固定主线 2491c30](https://github.com/xczl-785/Ariadne/blob/2491c306d977522eff9d6cefaa53e1fbfb5916d1/docs/contracts/mcp-integration.md) · [Codex 官方桌面流程](https://learn.chatgpt.com/docs/extend/mcp#configure-in-the-chatgpt-desktop-app) · [11 月 27 日发布方的 Codex 26.1120 MCP 多步实拍](https://brontir.com/setup/codex#codex-mcp-setup-screen-by-screen) · [STDIO 表单](https://qontex.nl/toevoegen/chatgpt-desktop-add-mcp.png) · [HTTP 表单](https://qontex.nl/toevoegen/chatgpt-desktop-add-mcp-http.png)。公开实拍只对其版号和展示场景负责，不冒充本机当前实测。
 
 每批在 `feature/cba-mcp` 以可复验增量推送，Mac 原验收副本只可安全快进，不替用户启动或关闭应用，不合主；跨阶段只为碰到实质安全/数据或行为矛盾重开讨论。实施状态归 [STATUS](../STATUS.md)，已实测事实归能力与证据，不把计划写成已经支持。
+
+## W4 的交付分界
+
+后续批仍由同一 feature 和接入状态承担；以下是验收边界，不代表已经实现。
+
+| 切片 | 最短真闭环 | 失败与保留的边界 |
+| --- | --- | --- |
+| W4a · HTTP OAuth | 显式认证已保存的 HTTP 服务；严格发现资源及发行者，分别验证公开预注册和动态公开注册；实际本地浏览器回调与 PKCE，授权通过后保存为此服务的受保护本机记录。新会话重新发现、原审批后单次调用。CLI/桌面只是两个入口，不另养账号真相源。 | 路径、发行者、受众、范围和尝试版本不一致则拒绝，取消/超时/注销不允许迟到结果重建授权。轮换刷新不明需重新授权，断线/拒绝/401/403 不重发工具。未部署正式 CBA client metadata 文档前不声称 CIMD；暂不复制 Codex 专属登录、供应商兼容特例或凭据明文回退。 |
+| W4b · Resources | 服务声明 Resources＋用户独立允许；由同一 MCP 连接列出，读取绑定到真实列表结果和具体服务，仍独立走人工审批，能安全承载资源独立服务。 | 不将任意 URI 或服务链接当作 HTTP 请求、本机路径、订阅或可执行命令；范围变更、断线、取消后不能用旧目录继续。分页/正文有硬上限，不做自动资源注入。 |
+| W4c · 真实图片结果 | 紧凑、有界的 PNG 真解码；已授权工具或资源返回的类型化图像进入支持的 Responses 工具结果，原 call ID 不变。Chat Completions 和未证的视觉模型只取文字与图片省略说明。 | 不把 Base64 装成工具文本或伪造一条用户消息；原始图只在获准的现有运行范围内，不落日常诊断和旧会话历史，恢复只看摘要、不自动重取。不做厂商声称的视觉能力自动推断。 |
+
+验收分别看代码/单测、可控的实际网络/回环回调、原生入口、模型协议与有真实样本时的模型视觉效果。合成凭据/假浏览器/假钥匙串及单平台结果必须如此标注。协议依据：[MCP 2025-11-25 OAuth](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [原生回环](https://www.rfc-editor.org/rfc/rfc8252#section-7.3) · [发行者回调绑定](https://www.rfc-editor.org/rfc/rfc9207#section-2.4) · [Responses 工具结果类型](https://developers.openai.com/api/reference/resources/responses/methods/create)。

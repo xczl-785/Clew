@@ -403,6 +403,12 @@ impl ToolRegistry {
     }
 
     pub fn with_approvals(mut self, session: crate::approvals::ApprovalSession) -> Self {
+        if self.approvals.as_ref().is_some_and(|prior| {
+            prior.thread_id() != session.thread_id() || prior.session_id() != session.session_id()
+        }) && let Some(owner) = self.mcp.take()
+        {
+            owner.revoke();
+        }
         self.approvals = Some(session);
         self
     }
@@ -423,11 +429,34 @@ impl ToolRegistry {
         mut self,
         config: crate::mcp::McpConfig,
     ) -> Result<Self, crate::mcp::McpError> {
-        self.mcp = Some(crate::mcp::McpSession::new_with_permissions(
+        let owner = crate::mcp::McpSession::new_with_permissions(
             config,
             self.repository.permissions().clone(),
-        )?);
+        )?;
+        self.replace_mcp_owner(owner);
         Ok(self)
+    }
+
+    /// Authorized application wiring. This attaches an opaque vault context,
+    /// never an executable capability or an elevated permission.
+    pub fn with_mcp_config_and_auth(
+        mut self,
+        config: crate::mcp::McpConfig,
+        auth: std::sync::Arc<dyn crate::mcp::oauth::OAuthAuthContext>,
+    ) -> Result<Self, crate::mcp::McpError> {
+        let owner = crate::mcp::McpSession::new_with_auth(
+            config,
+            self.repository.permissions().clone(),
+            auth,
+        )?;
+        self.replace_mcp_owner(owner);
+        Ok(self)
+    }
+
+    fn replace_mcp_owner(&mut self, owner: crate::mcp::McpSession) {
+        if let Some(prior) = self.mcp.replace(owner) {
+            prior.revoke();
+        }
     }
 
     fn mcp_access(
@@ -1647,3 +1676,7 @@ mod runner_tests {
         assert_eq!(runner.snapshot().running, 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/fixtures/mcp/oauth_session.rs"]
+mod oauth_session_fixture;

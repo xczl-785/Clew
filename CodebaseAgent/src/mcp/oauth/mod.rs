@@ -1,0 +1,414 @@
+//! OAuth authority for explicitly configured HTTP MCP resources. It never opens
+//! a browser, installs a grant, approves a tool, or replays a tool request.
+
+mod callback;
+mod discovery;
+mod http;
+mod tokens;
+
+pub(super) use discovery::{has_bearer_challenge, insufficient_scope};
+pub(super) use http::build_resource_client;
+
+use super::McpServerConfig;
+use crate::TurnCancellation;
+use futures::future::BoxFuture;
+use reqwest::header::HeaderValue;
+use serde::{Deserialize, Serialize};
+use std::{fmt, future::Future, time::Duration};
+use tokio::time::Instant;
+use url::Url;
+
+const NETWORK_DEADLINE: Duration = Duration::from_secs(15);
+const CALLBACK_DEADLINE: Duration = Duration::from_secs(300);
+
+/// HTTP-only public-client registration. No secret or arbitrary auth endpoint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+}
+
+impl OAuthConfig {
+    fn validate(&self) -> Result<(), OAuthError> {
+        if let Some(issuer) = self.issuer.as_deref() {
+            http::strict_issuer(issuer)?;
+        }
+        if self
+            .client_id
+            .as_deref()
+            .is_some_and(|id| self.issuer.is_none() || !tokens::valid_client(id))
+        {
+            return Err(OAuthError::InvalidConfiguration);
+        }
+        Ok(())
+    }
+}
+
+/// The application scopes its vault to a separate, trusted local config
+/// namespace. This binding is the exact saved server within that namespace.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthBinding {
+    server_id: String,
+    resource: String,
+    config: OAuthConfig,
+}
+
+impl fmt::Debug for OAuthBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthBinding")
+            .field("server_id", &self.server_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OAuthBinding {
+    pub fn for_server(id: &str, server: &McpServerConfig) -> Result<Option<Self>, OAuthError> {
+        let endpoint = server
+            .endpoint(id)
+            .map_err(|_| OAuthError::InvalidConfiguration)?;
+        if let super::config::Target::OAuthHttp { binding, .. } = endpoint.target {
+            Ok(Some(binding))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(super) fn new(id: &str, resource: &Url, config: &OAuthConfig) -> Result<Self, OAuthError> {
+        config.validate()?;
+        http::strict_endpoint(resource.as_str())?;
+        Ok(Self {
+            server_id: id.into(),
+            resource: resource.as_str().into(),
+            config: config.clone(),
+        })
+    }
+
+    pub fn server_id(&self) -> &str {
+        &self.server_id
+    }
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+    pub fn config(&self) -> &OAuthConfig {
+        &self.config
+    }
+}
+
+/// Candidate or stored credential, never a GUI/result/log payload. Plaintext
+/// serialization is for the host's dedicated protected store only.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthGrant {
+    binding: OAuthBinding,
+    issuer: String,
+    client_id: String,
+    token_endpoint: String,
+    access: String,
+    refresh: Option<String>,
+    expires_at: Option<u64>,
+    scopes: Vec<String>,
+}
+
+impl fmt::Debug for OAuthGrant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthGrant").finish_non_exhaustive()
+    }
+}
+
+impl OAuthGrant {
+    pub fn binding(&self) -> &OAuthBinding {
+        &self.binding
+    }
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+    pub fn access_token(&self) -> &str {
+        &self.access
+    }
+    pub fn refresh_token(&self) -> Option<&str> {
+        self.refresh.as_deref()
+    }
+    pub fn expires_at(&self) -> Option<u64> {
+        self.expires_at
+    }
+    pub fn scopes(&self) -> &[String] {
+        &self.scopes
+    }
+}
+
+/// A ready bearer from the host, scoped to one grant epoch. A refresh of that
+/// grant may rotate access without changing the epoch; a login/logout replaces it.
+#[derive(Clone)]
+pub struct OAuthAccess {
+    pub(super) header: HeaderValue,
+    epoch: u64,
+}
+
+impl OAuthAccess {
+    pub fn new(token: &str, grant_epoch: u64) -> Result<Self, OAuthError> {
+        if !tokens::valid_access(token) {
+            return Err(OAuthError::InvalidToken);
+        }
+        let mut header = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| OAuthError::InvalidToken)?;
+        header.set_sensitive(true);
+        Ok(Self {
+            header,
+            epoch: grant_epoch,
+        })
+    }
+
+    pub fn grant_epoch(&self) -> u64 {
+        self.epoch
+    }
+}
+
+pub trait OAuthAuthContext: Send + Sync {
+    /// Load or proactively refresh the actual grant. This is not a login action.
+    fn access<'a>(
+        &'a self,
+        binding: &'a OAuthBinding,
+        cancel: &'a TurnCancellation,
+    ) -> BoxFuture<'a, Result<Option<OAuthAccess>, OAuthError>>;
+
+    /// Recheck the durable binding/epoch at the actual send boundary. No remote
+    /// operation or refresh is allowed from this method.
+    fn current<'a>(
+        &'a self,
+        binding: &'a OAuthBinding,
+        grant_epoch: u64,
+    ) -> BoxFuture<'a, Result<bool, OAuthError>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OAuthError {
+    InvalidConfiguration,
+    PolicyDenied,
+    Required,
+    InsufficientScope,
+    DiscoveryUnavailable,
+    InvalidResource,
+    BindingChanged,
+    PkceUnsupported,
+    ClientRegistrationUnsupported,
+    RegistrationFailed,
+    CallbackUnavailable,
+    CallbackDenied,
+    ExchangeFailed,
+    InvalidToken,
+    RefreshRejected,
+    RefreshUnconfirmed,
+    Timeout,
+    Cancelled,
+    Storage,
+}
+
+impl OAuthError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidConfiguration => "OAuthInvalidConfiguration",
+            Self::PolicyDenied => "OAuthPolicyDenied",
+            Self::Required => "OAuthRequired",
+            Self::InsufficientScope => "OAuthInsufficientScope",
+            Self::DiscoveryUnavailable => "OAuthDiscoveryUnavailable",
+            Self::InvalidResource => "OAuthInvalidResource",
+            Self::BindingChanged => "OAuthBindingChanged",
+            Self::PkceUnsupported => "OAuthPkceUnsupported",
+            Self::ClientRegistrationUnsupported => "OAuthClientRegistrationUnsupported",
+            Self::RegistrationFailed => "OAuthRegistrationFailed",
+            Self::CallbackUnavailable => "OAuthCallbackUnavailable",
+            Self::CallbackDenied => "OAuthCallbackDenied",
+            Self::ExchangeFailed => "OAuthExchangeFailed",
+            Self::InvalidToken => "OAuthInvalidToken",
+            Self::RefreshRejected => "OAuthRefreshRejected",
+            Self::RefreshUnconfirmed => "OAuthRefreshUnconfirmed",
+            Self::Timeout => "OAuthTimeout",
+            Self::Cancelled => "OAuthCancelled",
+            Self::Storage => "OAuthStorage",
+        }
+    }
+}
+
+impl fmt::Display for OAuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+impl std::error::Error for OAuthError {}
+
+/// Only the application may enter these network operations after the explicit
+/// user intent (login/logout) or a valid existing grant (refresh).
+#[derive(Clone)]
+pub struct OAuthClient {
+    http: http::Http,
+}
+
+impl OAuthClient {
+    pub fn new() -> Result<Self, OAuthError> {
+        Ok(Self {
+            http: http::Http::new()?,
+        })
+    }
+
+    /// Prepares a browser URL only after discovering an accepted issuer,
+    /// binding the native callback, and choosing a public client registration.
+    pub async fn begin_login(
+        &self,
+        binding: OAuthBinding,
+        cancel: &TurnCancellation,
+    ) -> Result<OAuthAttempt, OAuthError> {
+        time_bound(cancel, NETWORK_DEADLINE, async {
+            let discovered = discovery::discover(&self.http, &binding, None).await?;
+            self.http
+                .check_browser_endpoint(&discovered.authorize)
+                .await?;
+            let listener = callback::Listener::bind(&discovered.issuer).await?;
+            let client_id = if let Some(id) = binding.config.client_id.as_ref() {
+                id.clone()
+            } else {
+                discovery::register(&self.http, &discovered, listener.redirect_uri()).await?
+            };
+            let (url, state, verifier) =
+                tokens::authorize(&binding, &discovered, &client_id, listener.redirect_uri())?;
+            Ok(OAuthAttempt {
+                http: self.http.clone(),
+                binding,
+                discovered,
+                listener,
+                client_id,
+                url,
+                state,
+                verifier,
+                callback_deadline: Instant::now() + CALLBACK_DEADLINE,
+            })
+        })
+        .await
+    }
+
+    /// A host must own the durable refresh transaction before calling this.
+    /// Revalidate the pinned issuer/resource/token endpoint before presenting
+    /// the stored refresh token. A failed send is never silently tried again.
+    pub async fn refresh(
+        &self,
+        grant: &OAuthGrant,
+        cancel: &TurnCancellation,
+    ) -> Result<OAuthGrant, OAuthError> {
+        if grant.refresh.is_none() {
+            return Err(OAuthError::Required);
+        }
+        let deadline = Instant::now() + NETWORK_DEADLINE;
+        let current = time_bound_until(cancel, deadline, async {
+            discovery::discover(&self.http, &grant.binding, Some(&grant.issuer)).await
+        })
+        .await?;
+        if current.issuer != grant.issuer
+            || current.token.as_str() != grant.token_endpoint
+            || grant
+                .binding
+                .config
+                .client_id
+                .as_ref()
+                .is_some_and(|id| &grant.client_id != id)
+        {
+            return Err(OAuthError::BindingChanged);
+        }
+        let result = time_bound_until(cancel, deadline, tokens::refresh(&self.http, grant)).await;
+        // Cancellation or deadline could have happened after a rotating token
+        // reached the issuer. The vault must not try the old token again.
+        result.map_err(|e| match e {
+            OAuthError::Timeout | OAuthError::Cancelled => OAuthError::RefreshUnconfirmed,
+            other => other,
+        })
+    }
+
+    #[cfg(test)]
+    fn for_tests(client: reqwest::Client) -> Self {
+        Self {
+            http: http::Http::for_tests(client),
+        }
+    }
+}
+
+/// Unique in-memory attempt; dropping it closes the owned callback listener.
+/// Its URL is for the explicit external browser only, never generic status.
+pub struct OAuthAttempt {
+    http: http::Http,
+    binding: OAuthBinding,
+    discovered: discovery::Discovered,
+    listener: callback::Listener,
+    client_id: String,
+    url: Url,
+    state: oauth2::CsrfToken,
+    verifier: oauth2::PkceCodeVerifier,
+    callback_deadline: Instant,
+}
+
+impl OAuthAttempt {
+    pub fn authorization_url(&self) -> &str {
+        self.url.as_str()
+    }
+
+    pub async fn complete(self, cancel: &TurnCancellation) -> Result<OAuthGrant, OAuthError> {
+        let Self {
+            http,
+            binding,
+            discovered,
+            listener,
+            client_id,
+            state,
+            verifier,
+            callback_deadline,
+            ..
+        } = self;
+        let redirect = listener.redirect_uri().to_owned();
+        let code = time_bound_until(
+            cancel,
+            callback_deadline,
+            listener.wait(&state, &discovered.issuer, discovered.require_iss),
+        )
+        .await?;
+        let grant = time_bound(
+            cancel,
+            NETWORK_DEADLINE,
+            tokens::exchange(
+                &http, binding, discovered, client_id, &redirect, code, verifier,
+            ),
+        )
+        .await?;
+        if cancel.is_cancelled() {
+            return Err(OAuthError::Cancelled);
+        }
+        Ok(grant)
+    }
+}
+
+async fn time_bound<T>(
+    cancel: &TurnCancellation,
+    timeout: Duration,
+    operation: impl Future<Output = Result<T, OAuthError>>,
+) -> Result<T, OAuthError> {
+    time_bound_until(cancel, Instant::now() + timeout, operation).await
+}
+
+async fn time_bound_until<T>(
+    cancel: &TurnCancellation,
+    deadline: Instant,
+    operation: impl Future<Output = Result<T, OAuthError>>,
+) -> Result<T, OAuthError> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(OAuthError::Cancelled),
+        _ = tokio::time::sleep_until(deadline) => Err(OAuthError::Timeout),
+        result = operation => result,
+    }
+}
+
+#[cfg(test)]
+mod tests;

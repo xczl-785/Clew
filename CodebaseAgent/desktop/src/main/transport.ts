@@ -430,3 +430,116 @@ export function startMcpProbe(
   });
   return { result, closed, cancel };
 }
+
+// Authorization differs from a probe only in its private browser handoff.
+// The public renderer never receives these frames or a transport handle.
+export function startMcpLogin(
+  file: string,
+  request: { repo: string; version: string; id: string },
+  open: (url: string) => Promise<void>,
+): McpProbeFlight {
+  const { repo, version, id } = request;
+  const input = Buffer.from(
+    JSON.stringify({ op: "mcpLogin", repo, version, id }) + "\n",
+  );
+  if (input.length > 65_536) throw Error("invalid_data_query");
+  const child = spawn(file, ["desktop-data", "--mcp-login"], {
+    stdio: "pipe",
+    windowsHide: true,
+    shell: false,
+  });
+  let stopping = false;
+  const cancel = () => {
+    if (stopping) return;
+    stopping = true;
+    child.stdin.end();
+  };
+  const closed = new Promise<void>((resolve) =>
+    child.once("close", () => resolve()),
+  );
+  const result = new Promise<unknown>((resolve, reject) => {
+    const decoder = new Decoder();
+    let bytes = 0,
+      settled = false,
+      final: Obj | undefined;
+    let browser: Promise<void> | undefined;
+    const fail = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      cancel();
+      clearTimeout(timer);
+      reject(Error(reason));
+    };
+    const timer = setTimeout(() => fail("oauth_timeout"), 170_000);
+    timer.unref();
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      bytes += chunk.length;
+      if (bytes > 128 * 1024) return fail("invalid_data_reply");
+      try {
+        decoder.write(chunk, (frame) => {
+          if (!object(frame) || final) throw Error();
+          if (frame.kind === "authorize") {
+            if (
+              browser ||
+              Object.keys(frame).length !== 2 ||
+              typeof frame.url !== "string"
+            )
+              throw Error();
+            browser = open(frame.url);
+            void browser.catch((error) =>
+              fail(
+                code(
+                  error instanceof Error ? error.message : null,
+                  "oauth_unavailable",
+                ),
+              ),
+            );
+          } else {
+            if (Object.hasOwn(frame, "kind")) throw Error();
+            final = frame;
+          }
+        });
+      } catch {
+        fail("invalid_data_reply");
+      }
+    });
+    child.stderr.resume();
+    child.once("error", () => fail("sidecar_unavailable"));
+    child.stdin.on("error", () => {});
+    child.once("exit", () => child.stdin.destroy());
+    child.once("close", (status) => {
+      if (settled) return;
+      try {
+        decoder.eof();
+        if (!final) throw Error("invalid_data_reply");
+        if (status && final.error && object(final.error))
+          throw Error(code(final.error.code, "data_query_failed"));
+        if (status !== 0 || final.error || !browser)
+          throw Error("invalid_data_reply");
+        const snapshot = final;
+        void browser.then(
+          () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(snapshot);
+            }
+          },
+          () => {},
+        );
+      } catch (error) {
+        fail(
+          code(
+            error instanceof Error ? error.message : null,
+            "invalid_data_reply",
+          ),
+        );
+      }
+    });
+    // Closing this private pipe (UI cancel, main navigation or quit) tells
+    // Rust to cancel, invalidate the pending ticket, and drop its callback.
+    child.stdin.write(input, () => input.fill(0));
+  });
+  return { result, closed, cancel };
+}

@@ -18,6 +18,11 @@ pub(crate) trait CredentialStore {
 
 pub(crate) struct SystemCredentials;
 
+// The MCP account is a protected record in a separate native namespace. It
+// must never be accepted as a model credential reference or expose that key.
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{mcp_clear, mcp_read, mcp_write};
+
 impl SystemCredentials {
     /// Support is a platform fact, not an assertion that a vault is unlocked or accessible.
     pub(crate) const fn supported() -> bool {
@@ -136,6 +141,89 @@ mod macos {
     use security_framework_sys::base::errSecItemNotFound;
 
     const SERVICE: &str = "CodebaseAgent/model-service";
+    const MCP_SERVICE: &str = "CodebaseAgent/mcp-oauth-v1";
+    const MCP_RECORD_LIMIT: usize = 64 * 1024;
+
+    fn check_mcp_account(account: &str) -> Result<(), String> {
+        (account.len() == 64 && account.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then_some(())
+            .ok_or_else(|| "protected MCP account unavailable".to_owned())
+    }
+
+    fn mcp_read_exact(keychain: &SecKeychain, account: &str) -> Result<Option<Vec<u8>>, String> {
+        match keychain.find_generic_password(MCP_SERVICE, account) {
+            Ok((secret, _)) if secret.as_ref().len() <= MCP_RECORD_LIMIT => {
+                Ok(Some(secret.as_ref().to_vec()))
+            }
+            Ok(_) => Err("protected MCP record unavailable".to_owned()),
+            Err(e) if e.code() == errSecItemNotFound => Ok(None),
+            Err(e) => Err(native_error(e)),
+        }
+    }
+
+    fn mcp_write_exact(keychain: &SecKeychain, account: &str, value: &[u8]) -> Result<(), String> {
+        if value.is_empty() || value.len() > MCP_RECORD_LIMIT {
+            return Err("protected MCP record unavailable".to_owned());
+        }
+        match keychain.find_generic_password(MCP_SERVICE, account) {
+            Ok((_, mut old)) => old.set_password(value).map_err(native_error),
+            Err(e) if e.code() == errSecItemNotFound => keychain
+                .add_generic_password(MCP_SERVICE, account, value)
+                .map_err(native_error),
+            Err(e) => Err(native_error(e)),
+        }
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn mcp_clear(account: &str) -> Result<(), String> {
+        check_mcp_account(account)?;
+        without_prompt(|| mcp_clear_exact(&user_keychain()?, account))
+    }
+
+    fn mcp_clear_exact(keychain: &SecKeychain, account: &str) -> Result<(), String> {
+        match ItemSearchOptions::new()
+            .keychains(std::slice::from_ref(keychain))
+            .class(ItemClass::generic_password())
+            .service(MCP_SERVICE)
+            .account(account)
+            .delete()
+        {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == errSecItemNotFound => Ok(()),
+            Err(e) => Err(native_error(e)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mcp_clear(account: &str) -> Result<(), String> {
+        check_mcp_account(account)?;
+        Err("use an isolated MCP fixture".into())
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn mcp_read(account: &str) -> Result<Option<Vec<u8>>, String> {
+        check_mcp_account(account)?;
+        without_prompt(|| mcp_read_exact(&user_keychain()?, account))
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn mcp_write(account: &str, value: &[u8]) -> Result<(), String> {
+        check_mcp_account(account)?;
+        without_prompt(|| mcp_write_exact(&user_keychain()?, account, value))
+    }
+
+    // A test binary cannot reach the user's native MCP Keychain at all.
+    #[cfg(test)]
+    pub(crate) fn mcp_read(account: &str) -> Result<Option<Vec<u8>>, String> {
+        check_mcp_account(account)?;
+        Err("use an isolated MCP fixture".into())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mcp_write(account: &str, _: &[u8]) -> Result<(), String> {
+        check_mcp_account(account)?;
+        Err("use an isolated MCP fixture".into())
+    }
     // Match the application credential size limit on Windows.
     const MAX_BYTES: usize = 2560;
 

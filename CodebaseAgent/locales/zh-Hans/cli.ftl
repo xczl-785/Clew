@@ -46,9 +46,10 @@ cli-workspace-contains-data = 所选工作区包含 CodebaseAgent 的数据目�
 # MCP 命令；保留命令名称、参数和机器可读字段。
 cli-mcp-usage = 用法：codebase-agent mcp [--config PATH] [--repo DIR] <命令>
     list [--json]
-    add ID --url URL
+    add ID --url URL [--oauth [--issuer URL] [--client-id ID]]
     add ID [--cwd RELATIVE_DIR] [--env-var NAME]... -- ABSOLUTE_PROGRAM [ARG]...
     check ID [--json]
+    login ID | logout ID
     set-tools ID TOOL... | set-tools ID --clear
     enable ID | disable ID | remove ID
     保存不会启动服务。检查只发现工具，不会调用工具。
