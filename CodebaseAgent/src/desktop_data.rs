@@ -114,6 +114,31 @@ enum Query {
         version: String,
         draft: model_setup::Draft,
     },
+    SaveModelService {
+        repo: Option<PathBuf>,
+        version: String,
+        draft: model_setup::ServiceDraft,
+    },
+    ModelServiceAction {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "serviceId")]
+        service_id: String,
+        action: model_setup::ServiceAction,
+        visible: Option<bool>,
+    },
+    SetModelVisibility {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "profileId")]
+        profile_id: String,
+        visible: bool,
+    },
+    ProbeModelSetup {
+        repo: Option<PathBuf>,
+        version: String,
+        draft: model_setup::Draft,
+    },
     ProbeModel {
         repo: Option<PathBuf>,
         version: String,
@@ -374,6 +399,39 @@ async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             version,
             draft,
         } => model_setup::save(root, repo.as_deref(), &version, draft),
+        Query::SaveModelService {
+            repo,
+            version,
+            draft,
+        } => model_setup::save_service(root, repo.as_deref(), &version, draft),
+        Query::ModelServiceAction {
+            repo,
+            version,
+            service_id,
+            action,
+            visible,
+        } => {
+            model_setup::service_action(
+                root,
+                repo.as_deref(),
+                &version,
+                &service_id,
+                action,
+                visible,
+            )
+            .await
+        }
+        Query::SetModelVisibility {
+            repo,
+            version,
+            profile_id,
+            visible,
+        } => model_setup::set_visibility(root, repo.as_deref(), &version, &profile_id, visible),
+        Query::ProbeModelSetup {
+            repo,
+            version,
+            draft,
+        } => model_setup::probe_setup(root, repo.as_deref(), &version, draft).await,
         Query::ProbeModel {
             repo,
             version,
@@ -799,6 +857,15 @@ fn credential_status(service: &ServiceSettings) -> CredentialStatus {
 }
 
 fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMemory>) -> Reply {
+    view_profiles(snapshot, store, memory, false)
+}
+
+fn view_profiles(
+    snapshot: &ConfigSnapshot,
+    store: &ConfigStore,
+    memory: Option<&ModelMemory>,
+    include_hidden: bool,
+) -> Reply {
     let doc = snapshot
         .document
         .as_ref()
@@ -807,7 +874,7 @@ fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMem
         .models
         .profiles
         .iter()
-        .filter(|(id, _)| available(doc, id))
+        .filter(|(id, _)| include_hidden || available(doc, id))
         .map(|(id, p)| {
             let service = &doc.models.services[&p.service];
             let (reasoning_source, choices) = reasoning(doc, id, store, memory);
@@ -822,7 +889,7 @@ fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMem
                 })
                 .collect();
             json!({
-                "id": id, "model": p.model, "displayName": p.display_name,
+                "id": id, "model": p.model, "displayName": p.display_name, "visible":p.visible,
                 "service": p.service, "backend": service.backend.label(),
                 "reasoning": p.reasoning, "reasoningLevels": levels,
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
@@ -831,7 +898,7 @@ fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMem
             })
         })
         .collect::<Vec<_>>();
-    let diagnostic = if profiles.is_empty() {
+    let diagnostic = if !doc.models.profiles.keys().any(|id| available(doc, id)) {
         "no_visible_profile"
     } else {
         "configured"

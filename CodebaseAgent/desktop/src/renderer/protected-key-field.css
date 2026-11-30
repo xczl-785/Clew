@@ -1,0 +1,28 @@
+.protected-key-field {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1200px;
+  height: 38.6px;
+  min-height: 38.6px;
+  border: 1px solid var(--model-control, #d6d6d9);
+  border-radius: 7px;
+  background: var(--model-paper, #fff);
+  overflow: hidden;
+  outline: none;
+}
+.protected-key-placeholder {
+  display: block;
+  padding: 8px 10px;
+  font:
+    13px/20px system-ui,
+    sans-serif;
+  color: var(--model-muted, #777);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.protected-key-field[data-state="failed"] .protected-key-placeholder {
+  font-size: 12px;
+  color: var(--text-danger, #a03737);
+}

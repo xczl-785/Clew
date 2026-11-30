@@ -1,0 +1,2549 @@
+{
+  "browserVersion": "158.0.8127.37",
+  "sourceHead": "921008a0d42700321e8d81a90f834cccf82f5bf5",
+  "method": "Ariadne source JSX/CSS/hooks/API client unchanged; harness mounts real SettingsPane and ModelSettingsPanel/ModelPicker. Headless Chrome screenshot. Browser routes fulfill same-origin fixture data; all outside routes aborted. No Ariadne backend, real network/model/API key/storage tested.",
+  "sourceBlobs": {
+    "web/components/SettingsPane.tsx": "38ab2f8cf6432f674ee5e2ce8196c1ef54eb802a",
+    "web/components/ModelServices.tsx": "03b87bc61f06280a35eb45d236a87ec17f4eba27",
+    "web/components/ModelSettings.tsx": "81b49ac547f00dd514bbcb7633fc0a6771c7c892",
+    "web/components/ModelPicker.tsx": "e6edf54a791120755a62d63c40d2509f49d91997",
+    "web/models.css": "618021bc875d35f7b7b926e45e29bb3a27e14087",
+    "web/model-picker.css": "b43a1b888b6b14d69cc0b64601772c1b41adcc70",
+    "web/styles.css": "4aec169d2afc39191d99ed1196e891bbc759e3e3",
+    "web/model-settings.ts": "17223c500a5f9f4d8ea6514781fcbdeb9daf6ac7",
+    "web/components/SystemFeedback.tsx": "899a5e6afd6979805f607595e234ac785bd37478",
+    "web/i18n.ts": "e372fd759782d344b1ded75b066ef19db866b461",
+    "web/api.ts": "e242dc3a76ee6c412689e5c78ad895b2588cc31e",
+    "src/client/api.ts": "89568cb653ee3e42b435f52234a95b5d3f1a36f5"
+  },
+  "captures": {
+    "1280x900-01-unconnected.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 797.25,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 797,
+          "scrollHeight": 797
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 684.96875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 685,
+          "scrollHeight": 685
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 266.15625,
+          "width": 772,
+          "height": 58,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "tab": {
+          "x": 304,
+          "y": 97.046875,
+          "width": 119,
+          "height": 46.140625,
+          "padding": "4px",
+          "borderRadius": "10px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(246, 244, 240)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-02-key-only-empty.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 932.578125,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 933,
+          "scrollHeight": 933
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 820.296875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 266.15625,
+          "width": 772,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 322.15625,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 319,
+          "y": 359.75,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "save": {
+          "x": 319,
+          "y": 413.34375,
+          "width": 78,
+          "height": 34.140625,
+          "padding": "6px 12px",
+          "borderRadius": "7px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-03-key-only-masked.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 932.578125,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 933,
+          "scrollHeight": 933
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 820.296875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 266.15625,
+          "width": 772,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 322.15625,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 319,
+          "y": 359.75,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "save": {
+          "x": 319,
+          "y": 413.34375,
+          "width": 78,
+          "height": 34.140625,
+          "padding": "6px 12px",
+          "borderRadius": "7px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-04-save-error-retains.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 992.265625,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 992,
+          "scrollHeight": 992
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 218.875,
+          "width": 772,
+          "height": 820.296875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 325.84375,
+          "width": 772,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 381.84375,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 319,
+          "y": 419.4375,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "1280x900-05-cas-retains.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 1040.09375,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 1040,
+          "scrollHeight": 1040
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 927.8125,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 928,
+          "scrollHeight": 928
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 266.15625,
+          "width": 772,
+          "height": 300.84375,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 322.15625,
+          "width": 520,
+          "height": 232.84375,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 319,
+          "y": 359.75,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "1280x900-06-connected-loading.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 778.84375,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 779,
+          "scrollHeight": 779
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 666.5625,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 667,
+          "scrollHeight": 667
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 76.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 319,
+          "y": 232.96875,
+          "width": 742,
+          "height": 18.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-07-connected-catalog-error.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 788.84375,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 789,
+          "scrollHeight": 789
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 676.5625,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 677,
+          "scrollHeight": 677
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 86.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 319,
+          "y": 232.96875,
+          "width": 742,
+          "height": 28.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "retry": {
+          "x": 506.953125,
+          "y": 232.96875,
+          "width": 34,
+          "height": 28.59375,
+          "padding": "5px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-08-retry-pending.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 788.84375,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 789,
+          "scrollHeight": 789
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 676.5625,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 677,
+          "scrollHeight": 677
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 86.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 319,
+          "y": 232.96875,
+          "width": 742,
+          "height": 28.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "retry": {
+          "x": 506.953125,
+          "y": 232.96875,
+          "width": 34,
+          "height": 28.59375,
+          "padding": "5px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-09-connected-zero-services.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 755.25,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 642.96875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 52.59375,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-10-connected-zero-models.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 192.421875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 192,
+          "scrollHeight": 192
+        },
+        {
+          "className": "model-service-list",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "clientWidth": 0,
+          "scrollWidth": 0,
+          "clientHeight": 0,
+          "scrollHeight": 0
+        }
+      ],
+      "detail": {
+        "group": {
+          "x": 304,
+          "y": 213.328125,
+          "width": 772,
+          "height": 60.140625,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "refresh": {
+          "x": 1008,
+          "y": 213.328125,
+          "width": 68,
+          "height": 34,
+          "padding": "4px 9px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-11-replace-key-only.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 890.578125,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 891,
+          "scrollHeight": 891
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 778.296875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 778,
+          "scrollHeight": 778
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 187.921875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 237.96875,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 319,
+          "y": 275.5625,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "1280x900-12-disconnect-confirm.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 838.984375,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 839,
+          "scrollHeight": 839
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 726.703125,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 727,
+          "scrollHeight": 727
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 304,
+          "y": 187.375,
+          "width": 772,
+          "height": 136.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 319,
+          "y": 237.96875,
+          "width": 520,
+          "height": 73.734375,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-13-custom-responses.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 755.25,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 642.96875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        },
+        {
+          "className": "model-custom-dialog",
+          "x": 360,
+          "y": 85.828125,
+          "width": 560,
+          "height": 728.34375,
+          "clientWidth": 558,
+          "scrollWidth": 558,
+          "clientHeight": 726,
+          "scrollHeight": 726
+        }
+      ],
+      "detail": {
+        "dialog": {
+          "x": 360,
+          "y": 85.828125,
+          "width": 560,
+          "height": 728.34375,
+          "padding": "0px",
+          "borderRadius": "13px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        },
+        "body": {
+          "x": 361,
+          "y": 134.21875,
+          "width": 558,
+          "height": 619.8125,
+          "padding": "0px 16px 12px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "auto"
+        },
+        "footer": {
+          "x": 361,
+          "y": 754.03125,
+          "width": 558,
+          "height": 59.140625,
+          "padding": "12px 16px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "protocol": {
+          "x": 377,
+          "y": 345.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "1280x900-14-custom-chat-deepseek.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 304,
+          "y": 97.046875,
+          "width": 772,
+          "height": 755.25,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 304,
+          "y": 159.1875,
+          "width": 772,
+          "height": 642.96875,
+          "clientWidth": 772,
+          "scrollWidth": 772,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        },
+        {
+          "className": "model-custom-dialog",
+          "x": 360,
+          "y": 85.828125,
+          "width": 560,
+          "height": 728.34375,
+          "clientWidth": 558,
+          "scrollWidth": 558,
+          "clientHeight": 726,
+          "scrollHeight": 726
+        }
+      ],
+      "detail": {
+        "dialog": {
+          "x": 360,
+          "y": 85.828125,
+          "width": 560,
+          "height": 728.34375,
+          "padding": "0px",
+          "borderRadius": "13px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        },
+        "body": {
+          "x": 361,
+          "y": 134.21875,
+          "width": 558,
+          "height": 619.8125,
+          "padding": "0px 16px 12px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "auto"
+        },
+        "footer": {
+          "x": 361,
+          "y": 754.03125,
+          "width": 558,
+          "height": 59.140625,
+          "padding": "12px 16px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "protocol": {
+          "x": 377,
+          "y": 345.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "dialect": {
+          "x": 647,
+          "y": 345.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "reasoning": {
+          "x": 379,
+          "y": 568.5625,
+          "width": 522,
+          "height": 80.28125,
+          "padding": "4.2px 9px 7.5px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "1280x900-15-picker.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "working-menu working-model-menu",
+          "x": 17,
+          "y": 708.21875,
+          "width": 320,
+          "height": 138.78125,
+          "clientWidth": 318,
+          "scrollWidth": 318,
+          "clientHeight": 137,
+          "scrollHeight": 137
+        }
+      ],
+      "detail": {
+        "option": {
+          "x": 22,
+          "y": 776.40625,
+          "width": 310,
+          "height": 32,
+          "padding": "5px 8px",
+          "borderRadius": "6px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "menu": {
+          "x": 17,
+          "y": 708.21875,
+          "width": 320,
+          "height": 138.78125,
+          "padding": "4px",
+          "borderRadius": "10px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        }
+      }
+    },
+    "1280x900-16-picker-selected.png": {
+      "w": 1280,
+      "h": 900,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 1280,
+        "height": 900,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [],
+      "detail": {
+        "trigger": {
+          "x": 259,
+          "y": 854,
+          "width": 106.90625,
+          "height": 28,
+          "padding": "4px 7px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-01-unconnected.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 797.25,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 797,
+          "scrollHeight": 797
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 684.96875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 685,
+          "scrollHeight": 685
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 385.984375,
+          "width": 604,
+          "height": 58,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "tab": {
+          "x": 18,
+          "y": 216.875,
+          "width": 119,
+          "height": 46.140625,
+          "padding": "4px",
+          "borderRadius": "10px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(246, 244, 240)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-02-key-only-empty.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 932.578125,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 933,
+          "scrollHeight": 933
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 820.296875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 385.984375,
+          "width": 604,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 441.984375,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 33,
+          "y": 479.578125,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "save": {
+          "x": 33,
+          "y": 533.171875,
+          "width": 78,
+          "height": 34.140625,
+          "padding": "6px 12px",
+          "borderRadius": "7px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-03-key-only-masked.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 932.578125,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 933,
+          "scrollHeight": 933
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 820.296875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 385.984375,
+          "width": 604,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 441.984375,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 33,
+          "y": 479.578125,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "save": {
+          "x": 33,
+          "y": 533.171875,
+          "width": 78,
+          "height": 34.140625,
+          "padding": "6px 12px",
+          "borderRadius": "7px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-04-save-error-retains.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 992.265625,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 992,
+          "scrollHeight": 992
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 338.703125,
+          "width": 604,
+          "height": 820.296875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 820,
+          "scrollHeight": 820
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 445.671875,
+          "width": 604,
+          "height": 193.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 501.671875,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 33,
+          "y": 539.265625,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "640x800-05-cas-retains.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 1040.09375,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 1040,
+          "scrollHeight": 1040
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 927.8125,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 928,
+          "scrollHeight": 928
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 385.984375,
+          "width": 604,
+          "height": 300.84375,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 441.984375,
+          "width": 520,
+          "height": 232.84375,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 33,
+          "y": 479.578125,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "640x800-06-connected-loading.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 778.84375,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 779,
+          "scrollHeight": 779
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 666.5625,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 667,
+          "scrollHeight": 667
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 76.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 33,
+          "y": 352.796875,
+          "width": 574,
+          "height": 18.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-07-connected-catalog-error.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 788.84375,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 789,
+          "scrollHeight": 789
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 676.5625,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 677,
+          "scrollHeight": 677
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 86.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 33,
+          "y": 352.796875,
+          "width": 574,
+          "height": 28.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "retry": {
+          "x": 220.953125,
+          "y": 352.796875,
+          "width": 34,
+          "height": 28.59375,
+          "padding": "5px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-08-retry-pending.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 788.84375,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 789,
+          "scrollHeight": 789
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 676.5625,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 677,
+          "scrollHeight": 677
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 86.1875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "note": {
+          "x": 33,
+          "y": 352.796875,
+          "width": 574,
+          "height": 28.59375,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "retry": {
+          "x": 220.953125,
+          "y": 352.796875,
+          "width": 34,
+          "height": 28.59375,
+          "padding": "5px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-09-connected-zero-services.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 755.25,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 642.96875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 52.59375,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-10-connected-zero-models.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 192.421875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 192,
+          "scrollHeight": 192
+        },
+        {
+          "className": "model-service-list",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "clientWidth": 0,
+          "scrollWidth": 0,
+          "clientHeight": 0,
+          "scrollHeight": 0
+        }
+      ],
+      "detail": {
+        "group": {
+          "x": 18,
+          "y": 333.15625,
+          "width": 604,
+          "height": 60.140625,
+          "padding": "0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "refresh": {
+          "x": 554,
+          "y": 333.15625,
+          "width": 68,
+          "height": 34,
+          "padding": "4px 9px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(67, 59, 155)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-11-replace-key-only.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 890.578125,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 891,
+          "scrollHeight": 891
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 778.296875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 778,
+          "scrollHeight": 778
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 187.921875,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 357.796875,
+          "width": 520,
+          "height": 125.328125,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "key": {
+          "x": 33,
+          "y": 395.390625,
+          "width": 520,
+          "height": 38.59375,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "640x800-12-disconnect-confirm.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 216.875,
+          "width": 604,
+          "height": 838.984375,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 839,
+          "scrollHeight": 839
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 279.015625,
+          "width": 604,
+          "height": 726.703125,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 727,
+          "scrollHeight": 727
+        }
+      ],
+      "detail": {
+        "row": {
+          "x": 18,
+          "y": 307.203125,
+          "width": 604,
+          "height": 136.328125,
+          "padding": "11px 14px",
+          "borderRadius": "9px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "detail": {
+          "x": 33,
+          "y": 357.796875,
+          "width": 520,
+          "height": 73.734375,
+          "padding": "9px 0px 0px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-13-custom-responses.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 12.875,
+          "width": 604,
+          "height": 755.25,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 75.015625,
+          "width": 604,
+          "height": 642.96875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        },
+        {
+          "className": "model-custom-dialog",
+          "x": 40,
+          "y": 35.828125,
+          "width": 560,
+          "height": 728.34375,
+          "clientWidth": 558,
+          "scrollWidth": 558,
+          "clientHeight": 726,
+          "scrollHeight": 726
+        }
+      ],
+      "detail": {
+        "dialog": {
+          "x": 40,
+          "y": 35.828125,
+          "width": 560,
+          "height": 728.34375,
+          "padding": "0px",
+          "borderRadius": "13px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        },
+        "body": {
+          "x": 41,
+          "y": 84.21875,
+          "width": 558,
+          "height": 619.8125,
+          "padding": "0px 16px 12px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "auto"
+        },
+        "footer": {
+          "x": 41,
+          "y": 704.03125,
+          "width": 558,
+          "height": 59.140625,
+          "padding": "12px 16px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "protocol": {
+          "x": 57,
+          "y": 295.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        }
+      }
+    },
+    "640x800-14-custom-chat-deepseek.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "model-settings-stack",
+          "x": 18,
+          "y": 12.875,
+          "width": 604,
+          "height": 755.25,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 755,
+          "scrollHeight": 755
+        },
+        {
+          "className": "model-service-list",
+          "x": 18,
+          "y": 75.015625,
+          "width": 604,
+          "height": 642.96875,
+          "clientWidth": 604,
+          "scrollWidth": 604,
+          "clientHeight": 643,
+          "scrollHeight": 643
+        },
+        {
+          "className": "model-custom-dialog",
+          "x": 40,
+          "y": 35.828125,
+          "width": 560,
+          "height": 728.34375,
+          "clientWidth": 558,
+          "scrollWidth": 558,
+          "clientHeight": 726,
+          "scrollHeight": 726
+        }
+      ],
+      "detail": {
+        "dialog": {
+          "x": 40,
+          "y": 35.828125,
+          "width": 560,
+          "height": 728.34375,
+          "padding": "0px",
+          "borderRadius": "13px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        },
+        "body": {
+          "x": 41,
+          "y": 84.21875,
+          "width": 558,
+          "height": 619.8125,
+          "padding": "0px 16px 12px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "auto"
+        },
+        "footer": {
+          "x": 41,
+          "y": 704.03125,
+          "width": 558,
+          "height": 59.140625,
+          "padding": "12px 16px",
+          "borderRadius": "0px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "protocol": {
+          "x": 57,
+          "y": 295.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "dialect": {
+          "x": 327,
+          "y": 295.1875,
+          "width": 256,
+          "height": 37,
+          "padding": "9px 10px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "normal",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "clip"
+        },
+        "reasoning": {
+          "x": 59,
+          "y": 518.5625,
+          "width": 522,
+          "height": 80.28125,
+          "padding": "4.2px 9px 7.5px",
+          "borderRadius": "7px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    },
+    "640x800-15-picker.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [
+        {
+          "className": "working-menu working-model-menu",
+          "x": 8,
+          "y": 608.21875,
+          "width": 320,
+          "height": 138.78125,
+          "clientWidth": 318,
+          "scrollWidth": 318,
+          "clientHeight": 137,
+          "scrollHeight": 137
+        }
+      ],
+      "detail": {
+        "option": {
+          "x": 13,
+          "y": 676.40625,
+          "width": 310,
+          "height": 32,
+          "padding": "5px 8px",
+          "borderRadius": "6px",
+          "fontSize": "13px",
+          "lineHeight": "20.15px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        },
+        "menu": {
+          "x": 8,
+          "y": 608.21875,
+          "width": 320,
+          "height": 138.78125,
+          "padding": "4px",
+          "borderRadius": "10px",
+          "fontSize": "14px",
+          "lineHeight": "21.7px",
+          "color": "rgb(32, 35, 58)",
+          "backgroundColor": "rgb(255, 255, 255)",
+          "gridTemplateColumns": "none",
+          "overflowY": "hidden"
+        }
+      }
+    },
+    "640x800-16-picker-selected.png": {
+      "w": 640,
+      "h": 800,
+      "dpr": 1,
+      "visualViewport": {
+        "width": 640,
+        "height": 800,
+        "scale": 1
+      },
+      "colorScheme": "light",
+      "boxes": [],
+      "detail": {
+        "trigger": {
+          "x": 25.59375,
+          "y": 754,
+          "width": 106.90625,
+          "height": 28,
+          "padding": "4px 7px",
+          "borderRadius": "6px",
+          "fontSize": "12px",
+          "lineHeight": "18.6px",
+          "color": "rgb(93, 97, 117)",
+          "backgroundColor": "rgba(0, 0, 0, 0)",
+          "gridTemplateColumns": "none",
+          "overflowY": "visible"
+        }
+      }
+    }
+  },
+  "runs": [
+    {
+      "viewport": {
+        "width": 1280,
+        "height": 900
+      },
+      "exactFields": [
+        "名称",
+        "API 端点",
+        "协议",
+        "模型 ID",
+        "API Key",
+        "上下文窗口（tokens，可选）",
+        "最大输出（tokens，可选）"
+      ],
+      "openaiMutationCount": 3,
+      "selected": "fixture-profile",
+      "noRealNetwork": true,
+      "sourceBehavior": "same-origin HTTP responses substituted only"
+    },
+    {
+      "viewport": {
+        "width": 640,
+        "height": 800
+      },
+      "exactFields": [
+        "名称",
+        "API 端点",
+        "协议",
+        "模型 ID",
+        "API Key",
+        "上下文窗口（tokens，可选）",
+        "最大输出（tokens，可选）"
+      ],
+      "openaiMutationCount": 3,
+      "selected": "fixture-profile",
+      "noRealNetwork": true,
+      "sourceBehavior": "same-origin HTTP responses substituted only"
+    }
+  ],
+  "endpoints": [
+    {
+      "viewport": "1280x900",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 1
+    },
+    {
+      "viewport": "1280x900",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 1
+    },
+    {
+      "viewport": "1280x900",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 2
+    },
+    {
+      "viewport": "1280x900",
+      "method": "POST",
+      "pathname": "/api/models/catalog",
+      "version": 3
+    },
+    {
+      "viewport": "1280x900",
+      "method": "PUT",
+      "pathname": "/api/models/selection",
+      "version": 4
+    },
+    {
+      "viewport": "640x800",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 1
+    },
+    {
+      "viewport": "640x800",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 1
+    },
+    {
+      "viewport": "640x800",
+      "method": "PUT",
+      "pathname": "/api/models/service",
+      "action": "saveKey",
+      "version": 2
+    },
+    {
+      "viewport": "640x800",
+      "method": "POST",
+      "pathname": "/api/models/catalog",
+      "version": 3
+    },
+    {
+      "viewport": "640x800",
+      "method": "PUT",
+      "pathname": "/api/models/selection",
+      "version": 4
+    }
+  ]
+}

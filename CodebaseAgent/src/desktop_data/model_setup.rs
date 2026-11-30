@@ -3,12 +3,15 @@
 use super::{
     ConfigSnapshot, ConfigStore, ConfigStoreErrorKind, LocalDataRoot, ProfileSettings,
     ReasoningPolicy, Reply, ServiceBackend, ServiceSettings, Value, available, config_store,
-    credential_status, json, view,
+    credential_status, json, view_profiles,
 };
 use crate::{
     app_config::{AppConfig, Authentication, BudgetMode},
-    credentials::SystemCredentials,
-    model_management::{DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS},
+    credentials::{CredentialStore, SystemCredentials},
+    model_management::{
+        Command, DEFAULT_CONTEXT_TOKENS, DEFAULT_OUTPUT_TOKENS, ManagementErrorKind,
+        ModelManagement,
+    },
     model_probe::{self, ProbeKind},
     model_runtime::ModelSnapshot,
 };
@@ -37,6 +40,63 @@ pub(super) struct Draft {
     make_default: bool,
     #[serde(default)]
     confirm_shared: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ServiceDraft {
+    service_id: Option<String>,
+    backend: Option<ServiceBackend>,
+    base_url: Option<String>,
+    service_name: Option<String>,
+    auth: Auth,
+    reasoning_dialect: Option<ReasoningDialect>,
+    reasoning_levels: Option<Vec<String>>,
+    #[serde(default)]
+    confirm_shared: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ServiceAction {
+    Refresh,
+    Disconnect,
+    Visibility,
+    Delete,
+}
+
+// Borrow both setup forms through one validation path without duplicating a key.
+struct ServiceInput<'a> {
+    backend: Option<ServiceBackend>,
+    base_url: Option<&'a str>,
+    service_name: Option<&'a str>,
+    auth: &'a Auth,
+    reasoning_dialect: Option<ReasoningDialect>,
+    reasoning_levels: Option<&'a [String]>,
+}
+impl<'a> From<&'a ServiceDraft> for ServiceInput<'a> {
+    fn from(draft: &'a ServiceDraft) -> Self {
+        Self {
+            backend: draft.backend,
+            base_url: draft.base_url.as_deref(),
+            service_name: draft.service_name.as_deref(),
+            auth: &draft.auth,
+            reasoning_dialect: draft.reasoning_dialect,
+            reasoning_levels: draft.reasoning_levels.as_deref(),
+        }
+    }
+}
+impl<'a> From<&'a Draft> for ServiceInput<'a> {
+    fn from(draft: &'a Draft) -> Self {
+        Self {
+            backend: draft.backend,
+            base_url: draft.base_url.as_deref(),
+            service_name: draft.service_name.as_deref(),
+            auth: &draft.auth,
+            reasoning_dialect: draft.reasoning_dialect,
+            reasoning_levels: draft.reasoning_levels.as_deref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -153,6 +213,10 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
                 "visible":service.visible,
                 "authKind":auth_kind(&service.auth),
                 "credentialStatus":credential_status(service),
+                // Configured authentication, not a provider verification result.
+                "connected":!matches!(service.auth, Authentication::None),
+                "catalogError":null,
+                "catalogAt":null,
                 "reasoningDialect":service.reasoning.as_ref().map(|d|d.dialect),
                 "reasoningLevels":service.reasoning.as_ref().map_or(&[][..],|d|d.supported_levels.as_slice()),
             })
@@ -167,7 +231,7 @@ fn snapshot(store: &ConfigStore, state: &ConfigSnapshot) -> Reply {
         let metadata = has_visible_siwc
             .then(|| store.desktop_model_memory())
             .flatten();
-        view(state, store, metadata.as_ref())?
+        view_profiles(state, store, metadata.as_ref(), true)?
     } else {
         json!({"profiles":[],"defaultProfile":null,"permission":"ask","version":state.desktop_revision()})
     };
@@ -244,6 +308,27 @@ fn configure_service(
     old: Option<&ServiceSettings>,
     old_profile: Option<&ProfileSettings>,
 ) -> Result<ServiceSettings, &'static str> {
+    configure_service_input(
+        ServiceInput::from(draft),
+        old,
+        Some(draft.protocol),
+        old_profile,
+        &[
+            draft.model.as_str(),
+            draft.display_name.as_deref().unwrap_or(""),
+        ],
+        true,
+    )
+}
+
+fn configure_service_input(
+    draft: ServiceInput<'_>,
+    old: Option<&ServiceSettings>,
+    protocol: Option<Protocol>,
+    old_profile: Option<&ProfileSettings>,
+    additional_text: &[&str],
+    persist_secret: bool,
+) -> Result<ServiceSettings, &'static str> {
     use ServiceBackend::{ChatgptSiwc, Custom};
     let backend = draft.backend.or(old.map(|s| s.backend)).unwrap_or(Custom);
     if backend == ChatgptSiwc || old.is_some_and(|s| s.backend != backend) {
@@ -258,10 +343,7 @@ fn configure_service(
         extra_body: json!({}),
         reasoning: None,
     });
-    if !target.visible {
-        return Err("invalid_model_setup");
-    }
-    update_label(&mut target.display_name, draft.service_name.as_deref())?;
+    update_label(&mut target.display_name, draft.service_name)?;
     if let Some(url) = &draft.base_url {
         let url = checked_text(url, 2048)?;
         if let Some(provider) = backend.provider() {
@@ -282,7 +364,8 @@ fn configure_service(
         return Err("invalid_model_setup");
     }
     let endpoint_changed = old.is_none_or(|s| s.effective_url() != target.effective_url());
-    let protocol_changed = old_profile.is_some_and(|p| p.protocol != draft.protocol.label());
+    let protocol_changed = old_profile
+        .is_some_and(|p| protocol.is_some_and(|protocol| p.protocol != protocol.label()));
     let auth_changed = !matches!(draft.auth, Auth::Keep);
     target.auth = match &draft.auth {
         Auth::Keep => {
@@ -301,7 +384,7 @@ fn configure_service(
             Authentication::BearerEnv { variable }
         }
         Auth::Protected { secret } => {
-            if !SystemCredentials::supported() {
+            if persist_secret && !SystemCredentials::supported() {
                 return Err("protected_credential_unsupported");
             }
             if secret.0.trim().is_empty()
@@ -311,13 +394,11 @@ fn configure_service(
                 return Err("invalid_model_setup");
             }
             if [
-                Some(target.effective_url()),
-                Some(draft.model.as_str()),
-                draft.display_name.as_deref(),
-                draft.service_name.as_deref(),
+                target.effective_url(),
+                target.display_name.as_deref().unwrap_or(""),
             ]
             .into_iter()
-            .flatten()
+            .chain(additional_text.iter().copied())
             .any(|text| text.contains(&secret.0))
             {
                 return Err("invalid_model_setup");
@@ -338,10 +419,10 @@ fn configure_service(
         return Err("invalid_model_setup");
     }
     if backend == Custom
-        && matches!(draft.protocol, Protocol::ChatCompletions)
+        && protocol.is_none_or(|protocol| matches!(protocol, Protocol::ChatCompletions))
         && (draft.reasoning_dialect.is_some() || draft.reasoning_levels.is_some())
     {
-        let levels = draft.reasoning_levels.clone().unwrap_or_default();
+        let levels = draft.reasoning_levels.unwrap_or_default().to_vec();
         if draft.reasoning_dialect.is_none() && !levels.is_empty() {
             return Err("invalid_model_setup");
         }
@@ -368,7 +449,7 @@ fn configure_profile(
     old: Option<&ProfileSettings>,
 ) -> Result<ProfileSettings, &'static str> {
     let model = checked_text(&draft.model, 512)?;
-    if model.is_empty() || old.is_some_and(|profile| !profile.visible) {
+    if model.is_empty() {
         return Err("invalid_model_setup");
     }
     let mut profile = old.cloned().unwrap_or_else(|| ProfileSettings {
@@ -526,8 +607,208 @@ pub(super) fn save(
     }
     .map_err(|e| save_error(e.kind))?;
     let mut reply = snapshot(&store, &saved)?;
+    reply["savedServiceId"] = json!(service_id);
     reply["savedProfileId"] = json!(profile_id);
     Ok(reply)
+}
+
+pub(super) fn save_service(
+    root: &LocalDataRoot,
+    repo: Option<&Path>,
+    version: &str,
+    draft: ServiceDraft,
+) -> Reply {
+    let store = config_store(root, repo)?;
+    let base = checked(&store, version)?;
+    let mut document = base
+        .document
+        .as_ref()
+        .map_err(|_| "settings_unavailable")?
+        .clone();
+    let old = draft
+        .service_id
+        .as_ref()
+        .map(|id| {
+            document
+                .models
+                .services
+                .get(id)
+                .ok_or("invalid_model_setup")
+        })
+        .transpose()?;
+    let service_id = draft
+        .service_id
+        .clone()
+        .unwrap_or_else(|| crate::new_runtime_id("service"));
+    let service = configure_service_input(ServiceInput::from(&draft), old, None, None, &[], true)?;
+    if document
+        .models
+        .profiles
+        .values()
+        .any(|profile| profile.service == service_id)
+        && (Some(&service) != old || matches!(draft.auth, Auth::Protected { .. }))
+        && !draft.confirm_shared
+    {
+        return Err("shared_service_confirmation");
+    }
+    document.models.services.insert(service_id.clone(), service);
+    AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
+    // SaveProvider initiates background discovery; Desktop saving intentionally
+    // commits only configuration/credentials and never performs network IO.
+    let saved = match &draft.auth {
+        Auth::Protected { secret } => {
+            store.ensure_writable().map_err(|e| save_error(e.kind))?;
+            store.save_with_secret(&base, document, &service_id, &secret.0, &SystemCredentials)
+        }
+        _ => store.save(&base, &document),
+    }
+    .map_err(|e| save_error(e.kind))?;
+    let mut reply = snapshot(&store, &saved)?;
+    reply["savedServiceId"] = json!(service_id);
+    Ok(reply)
+}
+
+fn management_error(kind: ManagementErrorKind) -> &'static str {
+    match kind {
+        ManagementErrorKind::VersionConflict => "version_conflict",
+        ManagementErrorKind::Busy => "busy",
+        ManagementErrorKind::WriteProtected => "protected_path",
+        ManagementErrorKind::CredentialStorage => "credential_storage",
+        ManagementErrorKind::CredentialPreparation => "probe_credential",
+        ManagementErrorKind::SharedConfirmation => "shared_service_confirmation",
+        ManagementErrorKind::InvalidConfiguration => "invalid_model_setup",
+        _ => "settings_unavailable",
+    }
+}
+
+pub(super) async fn service_action(
+    root: &LocalDataRoot,
+    repo: Option<&Path>,
+    version: &str,
+    id: &str,
+    action: ServiceAction,
+    visible: Option<bool>,
+) -> Reply {
+    let store = config_store(root, repo)?;
+    let base = checked(&store, version)?;
+    let service = base
+        .document
+        .as_ref()
+        .map_err(|_| "settings_unavailable")?
+        .models
+        .services
+        .get(id)
+        .ok_or("invalid_model_setup")?;
+    if service.backend == ServiceBackend::ChatgptSiwc
+        || (visible.is_some() && !matches!(action, ServiceAction::Visibility))
+    {
+        return Err("invalid_model_setup");
+    }
+    if matches!(action, ServiceAction::Refresh) && !eligible_destination(service.effective_url()) {
+        return Err("probe_destination");
+    }
+    let command = match action {
+        ServiceAction::Refresh => Command::DiscoverService(id.to_owned()),
+        ServiceAction::Disconnect => Command::DisconnectSdk {
+            service: id.to_owned(),
+        },
+        ServiceAction::Delete => Command::DeleteCustom {
+            service: id.to_owned(),
+        },
+        ServiceAction::Visibility => Command::SetServiceVisibility {
+            service: id.to_owned(),
+            visible: visible.ok_or("invalid_model_setup")?,
+        },
+    };
+    let expected = base.version();
+    let mut manager = ModelManagement::new_desktop(store, base);
+    let mut catalog_error = None;
+    if let Err(error) = manager.execute_at(command, &expected) {
+        if matches!(action, ServiceAction::Refresh)
+            && error.kind() == ManagementErrorKind::CredentialPreparation
+        {
+            catalog_error = Some((
+                "catalog_credential",
+                "The credentials needed to refresh this catalog are unavailable. The saved service was kept.",
+            ));
+        } else {
+            return Err(management_error(error.kind()));
+        }
+    }
+    let mut catalog_at = None;
+    if matches!(action, ServiceAction::Refresh) && catalog_error.is_none() {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
+        loop {
+            manager.poll();
+            let (loading, failed, updated) = manager.desktop_catalog_status(id);
+            if !loading {
+                if failed {
+                    catalog_error = Some((
+                        "catalog_failed",
+                        "The model catalog could not be refreshed. The saved service and existing models were kept.",
+                    ));
+                } else {
+                    catalog_at = updated;
+                }
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = manager.execute(Command::CancelActivity);
+                catalog_error = Some((
+                    "catalog_timeout",
+                    "The model catalog refresh timed out. The saved service and existing models were kept.",
+                ));
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+    // Re-read through the non-observing projection, never the manager's full
+    // view (which resolves unrelated credentials and inspects account state).
+    let mut reply = inspect(root, repo)?;
+    if matches!(action, ServiceAction::Refresh)
+        && let Some(service) = reply["services"]
+            .as_array_mut()
+            .and_then(|services| services.iter_mut().find(|service| service["id"] == id))
+    {
+        service["catalogError"] = json!(catalog_error.map(|(_, message)| message));
+        service["catalogErrorCode"] = json!(catalog_error.map(|(code, _)| code));
+        service["catalogAt"] = json!(
+            catalog_at
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+                .map(|time| time.to_rfc3339())
+        );
+    }
+    Ok(reply)
+}
+
+pub(super) fn set_visibility(
+    root: &LocalDataRoot,
+    repo: Option<&Path>,
+    version: &str,
+    id: &str,
+    visible: bool,
+) -> Reply {
+    let store = config_store(root, repo)?;
+    let base = checked(&store, version)?;
+    let mut document = base
+        .document
+        .as_ref()
+        .map_err(|_| "settings_unavailable")?
+        .clone();
+    let profile = document
+        .models
+        .profiles
+        .get_mut(id)
+        .ok_or("invalid_profile")?;
+    // Visibility does not rewrite the default, credentials, or active model.
+    profile.visible = visible;
+    AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
+    let saved = store
+        .save(&base, &document)
+        .map_err(|e| save_error(e.kind))?;
+    snapshot(&store, &saved)
 }
 
 pub(super) fn restore(root: &LocalDataRoot, repo: Option<&Path>, version: &str) -> Reply {
@@ -537,6 +818,111 @@ pub(super) fn restore(root: &LocalDataRoot, repo: Option<&Path>, version: &str) 
         .desktop_restore(&base)
         .map_err(|e| save_error(e.kind))?;
     snapshot(&store, &restored)
+}
+
+// A draft secret is never written to SystemCredentials, including failed probes.
+struct ProbeCredentials<'a>(Option<&'a Secret>);
+impl CredentialStore for ProbeCredentials<'_> {
+    fn read(&self, reference: &str) -> Result<Option<String>, String> {
+        if reference == "pending-desktop-credential" && self.0.is_some() {
+            Ok(self.0.map(|secret| secret.0.clone()))
+        } else {
+            SystemCredentials.read(reference)
+        }
+    }
+    fn create(&self, _: &str) -> Result<String, String> {
+        Err("Draft probes cannot save credentials".to_owned())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("Draft probes cannot delete credentials".to_owned())
+    }
+}
+
+pub(super) async fn probe_setup(
+    root: &LocalDataRoot,
+    repo: Option<&Path>,
+    version: &str,
+    draft: Draft,
+) -> Reply {
+    let store = config_store(root, repo)?;
+    let base = checked(&store, version)?;
+    let mut document = base
+        .document
+        .as_ref()
+        .map_err(|_| "settings_unavailable")?
+        .clone();
+    let old_profile = draft
+        .profile_id
+        .as_ref()
+        .map(|id| {
+            document
+                .models
+                .profiles
+                .get(id)
+                .ok_or("invalid_model_setup")
+        })
+        .transpose()?;
+    if old_profile.is_some_and(|p| draft.service_id.as_ref().is_some_and(|id| id != &p.service)) {
+        return Err("invalid_model_setup");
+    }
+    let old_service_id = draft
+        .service_id
+        .as_ref()
+        .or_else(|| old_profile.map(|profile| &profile.service));
+    let old_service = old_service_id
+        .map(|id| {
+            document
+                .models
+                .services
+                .get(id)
+                .ok_or("invalid_model_setup")
+        })
+        .transpose()?;
+    let service_id = old_service_id
+        .cloned()
+        .unwrap_or_else(|| crate::new_runtime_id("service"));
+    let profile_id = draft
+        .profile_id
+        .clone()
+        .unwrap_or_else(|| crate::new_runtime_id("model"));
+    let service = configure_service_input(
+        ServiceInput::from(&draft),
+        old_service,
+        Some(draft.protocol),
+        old_profile,
+        &[
+            draft.model.as_str(),
+            draft.display_name.as_deref().unwrap_or(""),
+        ],
+        false,
+    )?;
+    if service.backend != ServiceBackend::Custom || !eligible_destination(service.effective_url()) {
+        return Err("probe_destination");
+    }
+    let profile = configure_profile(&draft, &service, &service_id, old_profile)?;
+    // Only this in-memory projection is altered. No default or live selection is changed.
+    let auth_service = service.clone();
+    document.models.services.insert(service_id, service);
+    document.models.profiles.insert(profile_id.clone(), profile);
+    let settings = AppConfig::from_document_text(&document).map_err(|_| "invalid_model_setup")?;
+    let resolved = settings
+        .resolve_model_text(Some(&profile_id))
+        .map_err(|_| "probe_profile")?;
+    let secret = match &draft.auth {
+        Auth::Protected { secret } => Some(secret),
+        _ => None,
+    };
+    let credentials = ProbeCredentials(secret);
+    let model = ModelSnapshot::prepare_with_credentials(resolved, &credentials)
+        .map_err(|_| "probe_credential")?;
+    let auth = model.config.catalog_target().1.clone();
+    let result = model_probe::run_desktop(model, ProbeKind::Text, TurnCancellation::new()).await;
+    checked(&store, version)?;
+    if auth_service.resolve_auth_text(&credentials).ok().as_ref() != Some(&auth) {
+        return Err("probe_credential");
+    }
+    result.map_err(|_| "probe_failed")?;
+    Ok(json!({"status":"passed"}))
 }
 
 pub(super) async fn probe(

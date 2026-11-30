@@ -23,6 +23,32 @@ const api: DesktopAPI = {
   setPermission: (...a) => call("setPermission", ...a),
   setReasoning: (...a) => call("setReasoning", ...a),
   modelSettings: (...a) => call("modelSettings", ...a),
+  saveModelService: (...a) => call("saveModelService", ...a),
+  modelServiceAction: (...a) => call("modelServiceAction", ...a),
+  modelProfileAction: (...a) => call("modelProfileAction", ...a),
+  probeModelSetup: (...a) => call("probeModelSetup", ...a),
+  protectedKeyMount: (...a) => call("protectedKeyMount", ...a),
+  protectedKeyPosition: (...a) => call("protectedKeyPosition", ...a),
+  protectedKeyClear: (...a) => call("protectedKeyClear", ...a),
+  protectedKeyUnmount: (...a) => call("protectedKeyUnmount", ...a),
+  protectedKeyStatus: (...a) => call("protectedKeyStatus", ...a),
+  protectedKeyFocus: (...a) => call("protectedKeyFocus", ...a),
+  protectedKeyTheme: (...a) => call("protectedKeyTheme", ...a),
+  onProtectedKeyTab: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "fieldId" in value &&
+        "backward" in value &&
+        typeof value.fieldId === "string" &&
+        typeof value.backward === "boolean"
+      )
+        listener({ fieldId: value.fieldId, backward: value.backward });
+    };
+    ipcRenderer.on("cba:protectedKeyTab", handler);
+    return () => ipcRenderer.off("cba:protectedKeyTab", handler);
+  },
   saveModelSetup: (...a) => call("saveModelSetup", ...a),
   probeModel: (...a) => call("probeModel", ...a),
   restoreModelConfig: (...a) => call("restoreModelConfig", ...a),

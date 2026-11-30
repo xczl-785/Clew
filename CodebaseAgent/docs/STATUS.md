@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | CBA Desktop 本地工作流已落在独立 feature；见[能力与限制](capabilities/desktop-local.md)及[桌面范围与验收矩阵](practice/cba-desktop-gui.md)。 |
-| Active | `feature/cba-desktop-gui`，接入已合入 `master` 的[共享会话生命周期](practice/session-lifecycle-plan.md)；不扩 Agent 核心。 |
-| Recommended action | 沿[桌面入口](../desktop/README.md)从空配置完成接入、验证、开始项目、处理密码/连接问题及恢复原会话；[独立全链路验收](capabilities/evidence/desktop-standalone.md)不以终端测试替代桌面交互。 |
+| State | 已认可桌面基线为 `master b1d17ec`；本次独立重做模型接入，直接对齐 Ariadne 真实组件与流程，未合入主线。 |
+| Active | `feature/cba-ariadne-models-astra6`；仅模型接入、受保护行内输入与现有能力适配，不扩 Agent 核心或其他设置。 |
+| Recommended action | 按[本次能力与复跑入口](capabilities/evidence/model-connection-astra6-delivery.md)亲验 Mac 包；[独立源图对照](capabilities/evidence/model-connection-astra6-audit.md)区分实包隔离验证、真实系统凭据和平台限制。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

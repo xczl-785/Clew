@@ -80,8 +80,14 @@ export type ModelSetup = Omit<Settings, "profiles"> & {
     visible: boolean;
     reasoningDialect: string | null;
     reasoningLevels: string[];
+    connected?: boolean;
+    catalogError?: string | null;
+    catalogErrorCode?: string | null;
+    catalogAt?: string | null;
+    catalogLoading?: boolean;
   }[];
   profiles: (Settings["profiles"][number] & {
+    visible: boolean;
     contextWindowTokens: number;
     maxOutputTokens: number;
   })[];
@@ -106,6 +112,27 @@ export type ModelSetupDraft = {
   makeDefault?: boolean;
 };
 export type SavedModelSetup = ModelSetup & { savedProfileId: string };
+export type ModelServiceDraft = Pick<
+  ModelSetupDraft,
+  | "serviceId"
+  | "backend"
+  | "baseUrl"
+  | "serviceName"
+  | "auth"
+  | "reasoningDialect"
+  | "reasoningLevels"
+>;
+export type ModelKeyTarget = Pick<
+  ModelSetupDraft,
+  "serviceId" | "backend" | "baseUrl"
+>;
+export type KeyFieldBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+export type KeyFieldState = { ready: boolean; hasValue: boolean };
 export type ModelProbe = { status: "passed"; profileId: string };
 export type Review = {
   kind: "git" | "not-repo";
@@ -228,6 +255,53 @@ export interface DesktopAPI {
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
   modelSettings(projectId?: string): Promise<ModelSetup>;
+  saveModelService(
+    projectId: string | undefined,
+    version: string,
+    draft: ModelServiceDraft,
+  ): Promise<ModelSetup & { savedServiceId: string }>;
+  modelServiceAction(
+    projectId: string | undefined,
+    version: string,
+    action: {
+      serviceId: string;
+      action: "refresh" | "disconnect" | "visibility" | "delete";
+      visible?: boolean;
+    },
+  ): Promise<ModelSetup>;
+  modelProfileAction(
+    projectId: string | undefined,
+    version: string,
+    action: { profileId: string; action: "visibility"; visible: boolean },
+  ): Promise<ModelSetup>;
+  probeModelSetup(
+    projectId: string | undefined,
+    version: string,
+    draft: ModelSetupDraft,
+  ): Promise<{ status: "passed" }>;
+  protectedKeyMount(
+    projectId: string | undefined,
+    version: string,
+    target: ModelKeyTarget,
+    fieldId: string,
+    bounds: KeyFieldBounds,
+  ): Promise<KeyFieldState>;
+  protectedKeyPosition(
+    fieldId: string,
+    bounds: KeyFieldBounds | null,
+    sequence: number,
+  ): Promise<void>;
+  protectedKeyClear(fieldId: string): Promise<void>;
+  protectedKeyUnmount(fieldId: string): Promise<void>;
+  protectedKeyStatus(fieldId: string): Promise<KeyFieldState>;
+  protectedKeyFocus(fieldId: string): Promise<void>;
+  protectedKeyTheme(
+    fieldId: string,
+    theme: "light" | "dark" | "system",
+  ): Promise<void>;
+  onProtectedKeyTab(
+    listener: (event: { fieldId: string; backward: boolean }) => void,
+  ): () => void;
   saveModelSetup(
     projectId: string | undefined,
     version: string,

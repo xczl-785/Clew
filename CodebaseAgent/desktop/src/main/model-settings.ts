@@ -2,6 +2,10 @@ import type {
   ModelProbe,
   ModelSetup,
   ModelSetupDraft,
+  ModelServiceDraft,
+  ModelKeyTarget,
+  KeyFieldBounds,
+  KeyFieldState,
   SavedModelSetup,
 } from "../shared.ts";
 
@@ -136,6 +140,99 @@ export function checkedModelEndpoint(raw: unknown): URL {
   return url;
 }
 
+/** The ordinary renderer can select a destination, never hold a secret. */
+export interface InlineProtectedInput {
+  mount(
+    scope: string,
+    fieldId: string,
+    bounds: KeyFieldBounds,
+  ): Promise<KeyFieldState>;
+  position(
+    fieldId: string,
+    bounds: KeyFieldBounds | null,
+    sequence: number,
+  ): void;
+  clear(fieldId: string): void;
+  unmount(fieldId: string): void;
+  status(fieldId: string): KeyFieldState;
+  focus(fieldId: string): void;
+  theme(fieldId: string, theme: "light" | "dark" | "system"): void;
+  consume(scope: string): Promise<string>;
+  complete(scope: string, saved: boolean): void;
+}
+
+export function validateModelKeyTarget(raw: unknown): ModelKeyTarget {
+  if (!object(raw)) throw Error("invalid_model_setup");
+  const result: RecordValue = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (key !== "serviceId" && key !== "backend" && key !== "baseUrl")
+      throw Error("invalid_model_setup");
+    result[key] = modelSetupText(value, textKeys[key]);
+  }
+  return result as ModelKeyTarget;
+}
+
+export function validateModelServiceDraft(raw: unknown): ModelServiceDraft {
+  if (!object(raw)) throw Error("invalid_model_setup");
+  const allowed = new Set([
+    "serviceId",
+    "backend",
+    "baseUrl",
+    "serviceName",
+    "auth",
+    "reasoningDialect",
+    "reasoningLevels",
+  ]);
+  if (Object.keys(raw).some((key) => !allowed.has(key)))
+    throw Error("invalid_model_setup");
+  const {
+    model: _model,
+    protocol: _protocol,
+    ...draft
+  } = validateModelSetupDraft({
+    ...raw,
+    model: "service-only-validation",
+    protocol: "responses",
+  });
+  if (draft.auth.kind === "environment") throw Error("invalid_model_setup");
+  return draft;
+}
+
+export function protectedKeyScope(
+  repo: string | undefined,
+  setup: ModelSetup,
+  target: ModelKeyTarget,
+): string {
+  const previous = setup.services.find(
+    (service) => service.id === target.serviceId,
+  );
+  if (target.serviceId && !previous) throw Error("invalid_model_setup");
+  const backend = target.backend ?? previous?.backend ?? "custom";
+  const provider = setup.providers.find((entry) => entry.backend === backend);
+  if (!provider || backend === "chatgpt_siwc")
+    throw Error("invalid_model_setup");
+  const endpoint = checkedModelEndpoint(
+    target.baseUrl ??
+      (previous?.backend === backend ? previous.baseUrl : provider.baseUrl),
+  );
+  return JSON.stringify([
+    repo ?? null,
+    setup.version,
+    target.serviceId ?? null,
+    backend,
+    endpoint.href.replace(/\/+$/, ""),
+  ]);
+}
+
+function keyTarget(draft: ModelKeyTarget): ModelKeyTarget {
+  return {
+    serviceId: draft.serviceId,
+    backend: draft.backend,
+    baseUrl: draft.baseUrl,
+  };
+}
+
 function checkedSetup(raw: unknown): ModelSetup {
   if (
     !object(raw) ||
@@ -168,6 +265,7 @@ function checkedSetup(raw: unknown): ModelSetup {
       "protocol",
       "contextWindowTokens",
       "maxOutputTokens",
+      "visible",
     ]),
     reasoning: object(row.reasoning)
       ? details(row.reasoning, ["mode", "effort"])
@@ -200,6 +298,11 @@ function checkedSetup(raw: unknown): ModelSetup {
       "visible",
       "reasoningDialect",
       "reasoningLevels",
+      "connected",
+      "catalogError",
+      "catalogErrorCode",
+      "catalogAt",
+      "catalogLoading",
     ]),
     providers: rows(raw.providers, [
       "backend",
@@ -216,9 +319,16 @@ export function createModelSetupHandlers(input: {
   confirm: Confirm;
   requestProtectedSecret: () => Promise<string>;
   protectedSupported: boolean;
+  protectedInput?: () => InlineProtectedInput;
 }) {
   const { resolveRepo, query, confirm, requestProtectedSecret } = input;
+  const catalogNotices = new Map<
+    string,
+    { version: string; error: string | null; code?: string | null }
+  >();
   let active = false;
+  let protectedMountEpoch = 0;
+  let pendingProtectedField: string | undefined;
   async function exclusive<T>(fn: () => Promise<T>): Promise<T> {
     if (active) throw Error("model_setup_busy");
     active = true;
@@ -229,7 +339,15 @@ export function createModelSetupHandlers(input: {
     }
   }
   async function snapshot(repo: string | undefined): Promise<ModelSetup> {
-    return checkedSetup(await query({ op: "modelSettings", repo }));
+    const setup = checkedSetup(await query({ op: "modelSettings", repo }));
+    for (const service of setup.services) {
+      const notice = catalogNotices.get(service.id);
+      if (notice?.version === setup.version) {
+        service.catalogError = notice.error;
+        service.catalogErrorCode = notice.code;
+      }
+    }
+    return setup;
   }
   async function versioned(repo: string | undefined, expected: unknown) {
     const version = modelSetupText(expected, 256);
@@ -239,6 +357,74 @@ export function createModelSetupHandlers(input: {
   }
 
   return {
+    async protectedKeyMount(
+      k: unknown,
+      version: unknown,
+      raw: unknown,
+      id: unknown,
+      bounds: KeyFieldBounds,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      const fieldId = modelSetupText(id, 128),
+        ticket = ++protectedMountEpoch;
+      pendingProtectedField = fieldId;
+      const repo = resolveRepo(k),
+        setup = await versioned(repo, version);
+      if (ticket !== protectedMountEpoch || pendingProtectedField !== fieldId)
+        throw Error("credential_input_unavailable");
+      if (
+        !input.protectedSupported ||
+        !setup.protectedStorage ||
+        !input.protectedInput
+      )
+        throw Error("protected_credential_unsupported");
+      const scope = protectedKeyScope(repo, setup, validateModelKeyTarget(raw));
+      return input.protectedInput().mount(scope, fieldId, bounds);
+    },
+    protectedKeyPosition(
+      id: unknown,
+      bounds: KeyFieldBounds | null,
+      sequence: number,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      input
+        .protectedInput?.()
+        .position(modelSetupText(id, 128), bounds, sequence);
+    },
+    protectedKeyClear(id: unknown, ...extra: unknown[]) {
+      noExtra(extra);
+      input.protectedInput?.().clear(modelSetupText(id, 128));
+    },
+    protectedKeyUnmount(id: unknown, ...extra: unknown[]) {
+      noExtra(extra);
+      const fieldId = modelSetupText(id, 128);
+      if (pendingProtectedField === fieldId) {
+        ++protectedMountEpoch;
+        pendingProtectedField = undefined;
+      }
+      input.protectedInput?.().unmount(fieldId);
+    },
+    protectedKeyStatus(id: unknown, ...extra: unknown[]) {
+      noExtra(extra);
+      return (
+        input.protectedInput?.().status(modelSetupText(id, 128)) ?? {
+          ready: false,
+          hasValue: false,
+        }
+      );
+    },
+    protectedKeyFocus(id: unknown, ...extra: unknown[]) {
+      noExtra(extra);
+      input.protectedInput?.().focus(modelSetupText(id, 128));
+    },
+    protectedKeyTheme(id: unknown, theme: unknown, ...extra: unknown[]) {
+      noExtra(extra);
+      if (theme !== "light" && theme !== "dark" && theme !== "system")
+        throw Error("invalid_credential_theme");
+      input.protectedInput?.().theme(modelSetupText(id, 128), theme);
+    },
     modelSettings(k: unknown, ...extra: unknown[]) {
       noExtra(extra);
       return snapshot(resolveRepo(k));
@@ -299,11 +485,18 @@ export function createModelSetupHandlers(input: {
             (previous ? "\n同服务的其他模型也可能受到更改影响。" : ""),
         );
         let auth: RecordValue = draft.auth;
+        const scope =
+          draft.auth.kind === "protected"
+            ? protectedKeyScope(repo, setup, keyTarget(draft))
+            : "";
+        let savedSuccessfully = false;
         try {
           if (draft.auth.kind === "protected")
             auth = {
               kind: "protected",
-              secret: await requestProtectedSecret(),
+              secret: input.protectedInput
+                ? await input.protectedInput().consume(scope)
+                : await requestProtectedSecret(),
             };
           const response = await query(
             {
@@ -321,9 +514,254 @@ export function createModelSetupHandlers(input: {
             !saved.profiles.some((profile) => profile.id === savedProfileId)
           )
             throw Error("invalid_data_reply");
+          savedSuccessfully = true;
           return { ...saved, savedProfileId } satisfies SavedModelSetup;
         } finally {
           if (auth.kind === "protected") auth.secret = undefined;
+          if (scope)
+            input.protectedInput?.().complete(scope, savedSuccessfully);
+        }
+      });
+    },
+    saveModelService(
+      k: unknown,
+      version: unknown,
+      raw: unknown,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      const repo = resolveRepo(k),
+        draft = validateModelServiceDraft(raw);
+      return exclusive(async () => {
+        const setup = await versioned(repo, version);
+        if (setup.status === "invalid") throw Error("settings_unavailable");
+        const previous = setup.services.find(
+          (service) => service.id === draft.serviceId,
+        );
+        if (
+          (draft.serviceId && !previous) ||
+          (draft.auth.kind === "keep" && !previous)
+        )
+          throw Error("invalid_model_setup");
+        if (
+          draft.auth.kind === "protected" &&
+          (!input.protectedSupported || !setup.protectedStorage)
+        )
+          throw Error("protected_credential_unsupported");
+        const scope = protectedKeyScope(repo, setup, keyTarget(draft));
+        const endpoint = JSON.parse(scope)[4] as string;
+        if (
+          draft.auth.kind === "keep" &&
+          previous?.authKind !== "none" &&
+          ((draft.backend && draft.backend !== previous?.backend) ||
+            checkedModelEndpoint(previous?.baseUrl).href.replace(/\/+$/, "") !==
+              endpoint)
+        )
+          throw Error("credential_scope_changed");
+        const affected = setup.profiles.filter(
+          (profile) => profile.service === previous?.id,
+        );
+        await confirm(
+          "保存服务连接？",
+          endpoint +
+            "\n只保存连接，不发送网络请求。" +
+            (affected.length
+              ? "\n影响已有模型：" +
+                affected.map((p) => p.displayName || p.model).join("、")
+              : ""),
+        );
+        let auth: RecordValue = draft.auth,
+          savedSuccessfully = false;
+        try {
+          if (draft.auth.kind === "protected")
+            auth = {
+              kind: "protected",
+              secret: input.protectedInput
+                ? await input.protectedInput().consume(scope)
+                : await requestProtectedSecret(),
+            };
+          const response = await query(
+            {
+              op: "saveModelService",
+              repo,
+              version: setup.version,
+              draft: { ...draft, auth, confirmShared: !!previous },
+            },
+            draft.auth.kind === "protected" ? { immediate: true } : undefined,
+          );
+          const saved = checkedSetup(response),
+            savedServiceId = (response as RecordValue).savedServiceId;
+          if (
+            typeof savedServiceId !== "string" ||
+            !saved.services.some((s) => s.id === savedServiceId)
+          )
+            throw Error("invalid_data_reply");
+          catalogNotices.delete(savedServiceId);
+          savedSuccessfully = true;
+          return { ...saved, savedServiceId };
+        } finally {
+          if (auth.kind === "protected") auth.secret = undefined;
+          if (draft.auth.kind === "protected")
+            input.protectedInput?.().complete(scope, savedSuccessfully);
+        }
+      });
+    },
+    modelServiceAction(
+      k: unknown,
+      version: unknown,
+      raw: unknown,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      const repo = resolveRepo(k);
+      if (
+        !object(raw) ||
+        Object.keys(raw).some(
+          (key) => !["serviceId", "action", "visible"].includes(key),
+        )
+      )
+        throw Error("invalid_model_setup");
+      const serviceId = modelSetupText(raw.serviceId, 512),
+        action = raw.action;
+      if (
+        !["refresh", "disconnect", "visibility", "delete"].includes(
+          action as string,
+        ) ||
+        (action === "visibility"
+          ? typeof raw.visible !== "boolean"
+          : raw.visible !== undefined)
+      )
+        throw Error("invalid_model_setup");
+      return exclusive(async () => {
+        const setup = await versioned(repo, version),
+          service = setup.services.find((s) => s.id === serviceId);
+        if (!service || service.authKind === "account")
+          throw Error("invalid_model_setup");
+        if (action === "refresh") {
+          const endpoint = checkedModelEndpoint(service.baseUrl);
+          await confirm(
+            "刷新服务的模型列表？",
+            endpoint.origin +
+              "\n" +
+              endpoint.pathname +
+              "\n会使用已保存凭据请求模型目录。不发送对话或项目内容。",
+          );
+        } else if (action === "disconnect" || action === "delete") {
+          const profiles = setup.profiles.filter(
+            (p) => p.service === serviceId,
+          );
+          await confirm(
+            action === "delete" ? "移除此服务？" : "断开此服务？",
+            `${profiles.length} 项关联模型配置` +
+              (action === "delete" ? "将移除。" : "将暂时不可用。") +
+              "会话历史保留。不会修改系统环境变量或取消正在运行的轮。",
+          );
+        }
+        const result = checkedSetup(
+          await query(
+            {
+              op: "modelServiceAction",
+              repo,
+              version: setup.version,
+              serviceId,
+              action,
+              ...(action === "visibility" ? { visible: raw.visible } : {}),
+            },
+            { timeoutMs: 65_000, immediate: true },
+          ),
+        );
+        const updated = result.services.find((s) => s.id === serviceId);
+        if (action === "refresh" && updated)
+          catalogNotices.set(serviceId, {
+            version: result.version,
+            error: updated.catalogError ?? null,
+            code: updated.catalogErrorCode,
+          });
+        else catalogNotices.delete(serviceId);
+        return result;
+      });
+    },
+    modelProfileAction(
+      k: unknown,
+      version: unknown,
+      raw: unknown,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      const repo = resolveRepo(k);
+      if (
+        !object(raw) ||
+        Object.keys(raw).some(
+          (key) => !["profileId", "action", "visible"].includes(key),
+        ) ||
+        raw.action !== "visibility" ||
+        typeof raw.visible !== "boolean"
+      )
+        throw Error("invalid_model_setup");
+      const profileId = modelSetupText(raw.profileId, 512);
+      return exclusive(async () => {
+        const setup = await versioned(repo, version);
+        if (!setup.profiles.some((p) => p.id === profileId))
+          throw Error("invalid_model_setup");
+        return checkedSetup(
+          await query({
+            op: "setModelVisibility",
+            repo,
+            version: setup.version,
+            profileId,
+            visible: raw.visible,
+          }),
+        );
+      });
+    },
+    probeModelSetup(
+      k: unknown,
+      version: unknown,
+      raw: unknown,
+      ...extra: unknown[]
+    ) {
+      noExtra(extra);
+      const repo = resolveRepo(k),
+        draft = validateModelSetupDraft(raw);
+      return exclusive(async () => {
+        const setup = await versioned(repo, version),
+          scope = protectedKeyScope(repo, setup, keyTarget(draft));
+        const endpoint = JSON.parse(scope)[4] as string;
+        if (
+          draft.auth.kind === "protected" &&
+          (!input.protectedSupported || !setup.protectedStorage)
+        )
+          throw Error("protected_credential_unsupported");
+        await confirm(
+          "检查草稿连接？",
+          endpoint +
+            "\n会使用草稿凭据发出简短的模型请求，可能消耗 API 用量。不保存配置，不发送对话或项目内容。",
+        );
+        let auth: RecordValue = draft.auth;
+        try {
+          if (draft.auth.kind === "protected")
+            auth = {
+              kind: "protected",
+              secret: input.protectedInput
+                ? await input.protectedInput().consume(scope)
+                : await requestProtectedSecret(),
+            };
+          const response = await query(
+            {
+              op: "probeModelSetup",
+              repo,
+              version: setup.version,
+              draft: { ...draft, auth },
+            },
+            { timeoutMs: 60_000, immediate: true },
+          );
+          if (!object(response) || response.status !== "passed")
+            throw Error("probe_failed");
+          return { status: "passed" as const };
+        } finally {
+          if (auth.kind === "protected") auth.secret = undefined;
+          if (draft.auth.kind === "protected")
+            input.protectedInput?.().complete(scope, false);
         }
       });
     },

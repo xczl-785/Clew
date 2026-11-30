@@ -74,7 +74,14 @@ pub(crate) struct Accounts {
 
 impl Accounts {
     pub fn new(root: PathBuf) -> Self {
-        let mut accounts = Self {
+        let mut accounts = Self::new_unobserved(root);
+        accounts.refresh();
+        accounts
+    }
+
+    /// Desktop API-key operations must not inspect unrelated account storage.
+    pub(crate) fn new_unobserved(root: PathBuf) -> Self {
+        Self {
             root,
             view: AccountView::default(),
             revision: 0,
@@ -84,9 +91,7 @@ impl Accounts {
             notice_job: None,
             listing_failures: 0,
             listing_last_report: None,
-        };
-        accounts.refresh();
-        accounts
+        }
     }
     pub fn view(&self) -> AccountView {
         self.view.clone()

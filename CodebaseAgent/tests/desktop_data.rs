@@ -1296,3 +1296,349 @@ fn standalone_setup_probe_uses_real_bounded_model_exchange_and_never_follows_red
     assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
     assert!(!c.root.threads_dir().exists());
 }
+
+#[test]
+fn service_first_save_keeps_zero_models_and_failed_catalog_separate_from_connection() {
+    let c = Case::new();
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let draft = json!({"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_SERVICE_FIXTURE_TOKEN"}});
+    let saved = c.call(
+        json!({"op":"saveModelService","version":empty["version"],"draft":draft}),
+        true,
+    );
+    let id = saved["savedServiceId"].as_str().unwrap();
+    assert_eq!(saved["status"], "empty");
+    assert_eq!(saved["profiles"], json!([]));
+    assert!(saved["defaultProfile"].is_null());
+    assert_eq!(saved["services"][0]["connected"], true);
+    assert_eq!(saved["services"][0]["credentialStatus"], "env_missing");
+    assert!(!c.root.path().join("config.json.model-cache.json").exists());
+    assert!(!c.root.path().join("config.json.siwc").exists());
+    let bytes = fs::read(c.root.config_path()).unwrap();
+    let failed = c.call(json!({"op":"modelServiceAction","version":saved["version"],"serviceId":id,"action":"refresh"}), true);
+    assert_eq!(
+        failed["services"][0]["catalogErrorCode"],
+        "catalog_credential"
+    );
+    assert!(
+        failed["services"][0]["catalogError"]
+            .as_str()
+            .unwrap()
+            .contains("credentials")
+    );
+    assert_eq!(failed["services"][0]["connected"], true);
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelService","version":empty["version"],"draft":draft}),
+            false
+        )["error"]["code"],
+        "version_conflict"
+    );
+    assert_eq!(c.call(json!({"op":"saveModelService","version":saved["version"],"draft":{"backend":"openai_sdk","model":"not-a-service-field","auth":{"kind":"none"}}}), false)["error"]["code"], "invalid_request");
+    let disconnected = c.call(json!({"op":"modelServiceAction","version":saved["version"],"serviceId":id,"action":"disconnect"}), true);
+    assert_eq!(disconnected["services"][0]["connected"], false);
+    assert_eq!(disconnected["services"][0]["authKind"], "none");
+    assert_eq!(disconnected["profiles"], json!([]));
+    assert_eq!(c.call(json!({"op":"modelServiceAction","version":disconnected["version"],"serviceId":id,"action":"delete"}), false)["error"]["code"], "invalid_model_setup");
+}
+
+#[test]
+fn service_lifecycle_and_profile_visibility_preserve_hidden_models_until_explicit_custom_delete() {
+    let c = Case::new();
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let initial = c.call(json!({"op":"saveModelSetup","version":empty["version"],"draft":{
+        "backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"fixture-first","protocol":"chat_completions","auth":{"kind":"none"}
+    }}), true);
+    let id = initial["savedProfileId"].as_str().unwrap();
+    let service = initial["savedServiceId"].as_str().unwrap();
+    let hidden = c.call(json!({"op":"setModelVisibility","version":initial["version"],"profileId":id,"visible":false}), true);
+    assert_eq!(hidden["profiles"][0]["visible"], false);
+    assert_eq!(hidden["defaultProfile"], id);
+    assert_eq!(
+        c.call(json!({"op":"settings","repo":c.repo}), true)["profiles"],
+        json!([])
+    );
+    assert_eq!(c.call(json!({"op":"setModelVisibility","version":initial["version"],"profileId":id,"visible":true}), false)["error"]["code"], "version_conflict");
+    let edited = c.call(json!({"op":"saveModelSetup","version":hidden["version"],"draft":{
+        "profileId":id,"serviceId":service,"model":"fixture-edited","protocol":"chat_completions","auth":{"kind":"keep"}
+    }}), true);
+    assert_eq!(edited["profiles"][0]["visible"], false);
+    let change_service =
+        json!({"serviceId":service,"serviceName":"Shared fixture","auth":{"kind":"keep"}});
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelService","version":edited["version"],"draft":change_service}),
+            false
+        )["error"]["code"],
+        "shared_service_confirmation"
+    );
+    let mut confirmed = change_service;
+    confirmed["confirmShared"] = json!(true);
+    let renamed = c.call(
+        json!({"op":"saveModelService","version":edited["version"],"draft":confirmed}),
+        true,
+    );
+    let service_hidden = c.call(json!({"op":"modelServiceAction","version":renamed["version"],"serviceId":service,"action":"visibility","visible":false}), true);
+    assert_eq!(service_hidden["services"][0]["visible"], false);
+    assert_eq!(service_hidden["profiles"].as_array().unwrap().len(), 1);
+    let shown_profile = c.call(json!({"op":"setModelVisibility","version":service_hidden["version"],"profileId":id,"visible":true}), true);
+    assert_eq!(shown_profile["profiles"][0]["visible"], true);
+    assert_eq!(
+        c.call(json!({"op":"settings","repo":c.repo}), true)["profiles"],
+        json!([])
+    );
+    assert_eq!(c.call(json!({"op":"modelServiceAction","version":shown_profile["version"],"serviceId":service,"action":"disconnect"}), false)["error"]["code"], "invalid_model_setup");
+    let deleted = c.call(json!({"op":"modelServiceAction","version":shown_profile["version"],"serviceId":service,"action":"delete"}), true);
+    assert_eq!(deleted["profiles"], json!([]));
+    assert_eq!(deleted["services"], json!([]));
+    assert!(deleted["defaultProfile"].is_null());
+    assert!(!c.root.threads_dir().exists());
+}
+
+#[test]
+fn explicit_sdk_catalog_populates_real_profiles_and_keeps_them_on_empty_failure_and_redirect() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = remote.local_addr().unwrap();
+    let forbidden = TcpListener::bind("127.0.0.1:0").unwrap();
+    let redirect = forbidden.local_addr().unwrap();
+    let fake_key = "fixture-catalog-key-never-show";
+    let worker = std::thread::spawn(move || {
+        for phase in 0..4 {
+            let (mut stream, _) = remote.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut data = BufReader::new(&mut stream);
+            let mut line = String::new();
+            data.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /v1/models "));
+            let mut auth = false;
+            loop {
+                line.clear();
+                assert_ne!(data.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("authorization") {
+                        assert_eq!(value.trim(), format!("Bearer {fake_key}"));
+                        auth = true;
+                    }
+                }
+            }
+            assert!(auth);
+            let (status, extra, body) = match phase {
+                0 => (
+                    "200 OK",
+                    String::new(),
+                    json!({"data":[{"id":"fixture-actual-model","context_length":32768}]})
+                        .to_string(),
+                ),
+                1 => ("200 OK", String::new(), json!({"data":[]}).to_string()),
+                2 => (
+                    "401 Unauthorized",
+                    String::new(),
+                    json!({"error":{"message":format!("private provider text {fake_key}")}})
+                        .to_string(),
+                ),
+                _ => (
+                    "307 Temporary Redirect",
+                    format!("Location: http://{redirect}/forbidden\r\n"),
+                    String::new(),
+                ),
+            };
+            write!(stream,"HTTP/1.1 {status}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_CATALOG_FIXTURE_TOKEN"}}}), true);
+    let id = saved["savedServiceId"].as_str().unwrap();
+    // Existing fixed-provider overrides remain supported, but Desktop never
+    // creates one. This isolated fixture is the already-saved legacy config.
+    let mut doc: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    doc["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
+    fs::write(c.root.config_path(), doc.to_string()).unwrap();
+    let ready = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(ready["profiles"], json!([]));
+    let poison_proxy = format!("http://{redirect}");
+    let env = [
+        ("CBA_CATALOG_FIXTURE_TOKEN", fake_key),
+        ("HTTP_PROXY", poison_proxy.as_str()),
+        ("ALL_PROXY", poison_proxy.as_str()),
+    ];
+    let refresh = |state: &Value| json!({"op":"modelServiceAction","version":state["version"],"serviceId":id,"action":"refresh"});
+    let populated = c.call_with_env(refresh(&ready), true, &env);
+    assert_eq!(populated["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(populated["profiles"][0]["model"], "fixture-actual-model");
+    assert!(populated["services"][0]["catalogError"].is_null());
+    assert!(populated["services"][0]["catalogAt"].is_string());
+    assert!(
+        populated["defaultProfile"].is_null(),
+        "catalog does not select a default"
+    );
+    let profile_id = populated["profiles"][0]["id"].as_str().unwrap();
+    let hidden = c.call(json!({"op":"setModelVisibility","version":populated["version"],"profileId":profile_id,"visible":false}), true);
+    let bytes = fs::read(c.root.config_path()).unwrap();
+    let empty_catalog = c.call_with_env(refresh(&hidden), true, &env);
+    assert_eq!(empty_catalog["profiles"][0]["visible"], false);
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    for _ in 0..2 {
+        let failed = c.call_with_env(refresh(&empty_catalog), true, &env);
+        assert_eq!(failed["services"][0]["catalogErrorCode"], "catalog_failed");
+        assert_eq!(failed["services"][0]["connected"], true);
+        assert_eq!(failed["profiles"][0]["id"], profile_id);
+        assert!(!failed.to_string().contains(fake_key));
+        assert!(!failed.to_string().contains("private provider text"));
+        assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    }
+    worker.join().unwrap();
+    forbidden.set_nonblocking(true).unwrap();
+    assert_eq!(
+        forbidden.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let disconnected = c.call(json!({"op":"modelServiceAction","version":empty_catalog["version"],"serviceId":id,"action":"disconnect"}), true);
+    assert_eq!(disconnected["profiles"][0]["id"], profile_id);
+    assert_eq!(disconnected["services"][0]["connected"], false);
+}
+
+#[test]
+fn custom_draft_probe_uses_only_ephemeral_key_and_never_creates_configuration() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = remote.local_addr().unwrap();
+    let fake_key = "fixture-ephemeral-key-never-store";
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = remote.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut data = BufReader::new(&mut stream);
+        let mut line = String::new();
+        data.read_line(&mut line).unwrap();
+        assert!(line.starts_with("POST /v1/chat/completions "));
+        let mut size = 0;
+        let mut auth = false;
+        loop {
+            line.clear();
+            assert_ne!(data.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':') {
+                if key.eq_ignore_ascii_case("authorization") {
+                    assert_eq!(value.trim(), format!("Bearer {fake_key}"));
+                    auth = true;
+                }
+                if key.eq_ignore_ascii_case("content-length") {
+                    size = value.trim().parse().unwrap();
+                }
+            }
+        }
+        assert!(auth);
+        let mut body = vec![0; size];
+        data.read_exact(&mut body).unwrap();
+        let request: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(request["model"], "fixture-draft-only");
+        let sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"391\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",sse.len()).unwrap();
+    });
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let result = c.call(json!({"op":"probeModelSetup","version":empty["version"],"draft":{
+        "backend":"custom","baseUrl":format!("http://{address}/v1"),"model":"fixture-draft-only","protocol":"chat_completions","auth":{"kind":"protected","secret":fake_key}
+    }}), true);
+    assert_eq!(result, json!({"status":"passed"}));
+    worker.join().unwrap();
+    assert!(
+        !c.root.path().exists(),
+        "draft probe cannot save config, cache, account or thread data"
+    );
+}
+
+#[test]
+fn catalog_refresh_discards_result_after_external_configuration_change() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = remote.local_addr().unwrap();
+    let empty = c.call(json!({"op":"modelSettings"}), true);
+    let saved = c.call(json!({"op":"saveModelService","version":empty["version"],"draft":{"backend":"openai_sdk","auth":{"kind":"environment","variable":"CBA_STALE_FIXTURE_TOKEN"}}}), true);
+    let id = saved["savedServiceId"].as_str().unwrap();
+    let mut doc: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    doc["models"]["services"][id]["base_url"] = json!(format!("http://{address}/v1"));
+    fs::write(c.root.config_path(), doc.to_string()).unwrap();
+    let ready = c.call(json!({"op":"modelSettings"}), true);
+    doc["models"]["services"][id]["display_name"] = json!("Changed while fetching");
+    let changed = doc.to_string();
+    let config = c.root.config_path();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = remote.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut data = BufReader::new(&mut stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(data.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        fs::write(config, &changed).unwrap();
+        let body = json!({"data":[{"id":"late-must-not-exist"}]}).to_string();
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        changed
+    });
+    let failed = c.call_with_env(json!({"op":"modelServiceAction","version":ready["version"],"serviceId":id,"action":"refresh"}), true, &[("CBA_STALE_FIXTURE_TOKEN","synthetic-stale-token")]);
+    let changed = worker.join().unwrap();
+    assert_eq!(failed["services"][0]["catalogErrorCode"], "catalog_failed");
+    assert_eq!(
+        failed["services"][0]["displayName"],
+        "Changed while fetching"
+    );
+    assert_eq!(failed["profiles"], json!([]));
+    assert_ne!(failed["version"], ready["version"]);
+    assert_eq!(fs::read_to_string(c.root.config_path()).unwrap(), changed);
+}
+
+#[test]
+fn service_actions_do_not_route_to_accounts_or_unsafe_legacy_destinations() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    let mut raw: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    raw["models"]["services"]["account"] = json!({"backend":"chatgpt_siwc","auth":{"type":"siwc_account","registration":"synthetic-account-never-open"}});
+    raw["models"]["services"]["unsafe"] =
+        json!({"backend":"custom","base_url":"http://192.0.2.15/v1","auth":{"type":"none"}});
+    fs::write(c.root.config_path(), raw.to_string()).unwrap();
+    let state = c.call(json!({"op":"modelSettings"}), true);
+    assert_ne!(state["status"], "invalid");
+    let before = fs::read(c.root.config_path()).unwrap();
+    for action in ["refresh", "disconnect", "visibility", "delete"] {
+        let mut req = json!({"op":"modelServiceAction","version":state["version"],"serviceId":"account","action":action});
+        if action == "visibility" {
+            req["visible"] = json!(false);
+        }
+        assert_eq!(c.call(req, false)["error"]["code"], "invalid_model_setup");
+    }
+    assert_eq!(c.call(json!({"op":"modelServiceAction","version":state["version"],"serviceId":"unsafe","action":"refresh"}), false)["error"]["code"], "probe_destination");
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+    assert!(!c.root.path().join("config.json.siwc").exists());
+    assert!(!state.to_string().contains("synthetic-account-never-open"));
+}

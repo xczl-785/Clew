@@ -256,6 +256,7 @@ struct CatalogJob {
 pub(crate) struct ModelManagement {
     accounts: crate::siwc_management::Accounts,
     account_version: Option<ConfigVersion>,
+    desktop: bool,
     store: ConfigStore,
     snapshot: ConfigSnapshot,
     accepted: Option<ConfigFile>,
@@ -280,6 +281,15 @@ pub(crate) struct ModelManagement {
 
 impl ModelManagement {
     pub fn new(store: ConfigStore, snapshot: ConfigSnapshot) -> Self {
+        Self::with_desktop(store, snapshot, false)
+    }
+
+    /// Scoped API-key operations only: no account discovery or account polling.
+    pub(crate) fn new_desktop(store: ConfigStore, snapshot: ConfigSnapshot) -> Self {
+        Self::with_desktop(store, snapshot, true)
+    }
+
+    fn with_desktop(store: ConfigStore, snapshot: ConfigSnapshot, desktop: bool) -> Self {
         let accepted = snapshot.document.as_ref().ok().cloned();
         let file_error = snapshot.document.as_ref().err().cloned();
         let startup_tool_settings = accepted
@@ -322,10 +332,17 @@ impl ModelManagement {
             }
         }
         Self {
-            accounts: crate::siwc_management::Accounts::new(crate::siwc_management::accounts_root(
-                store.path(),
-            )),
+            accounts: if desktop {
+                crate::siwc_management::Accounts::new_unobserved(
+                    crate::siwc_management::accounts_root(store.path()),
+                )
+            } else {
+                crate::siwc_management::Accounts::new(crate::siwc_management::accounts_root(
+                    store.path(),
+                ))
+            },
             account_version: None,
+            desktop,
             store,
             snapshot,
             accepted,
@@ -664,8 +681,9 @@ impl ModelManagement {
                 );
             }
         }
-        let completed =
-            self.collect_draft_probe() | self.collect_catalog() | self.collect_accounts();
+        let completed = self.collect_draft_probe()
+            | self.collect_catalog()
+            | (!self.desktop && self.collect_accounts());
         completed || version != self.snapshot.version() || error != self.file_error
     }
 
@@ -694,6 +712,24 @@ impl ModelManagement {
             ));
         }
         Ok(())
+    }
+
+    /// Unlike the full UI view, this does not resolve any service credentials.
+    pub(crate) fn desktop_catalog_status(&self, service: &str) -> (bool, bool, Option<u64>) {
+        (
+            self.catalog_job
+                .as_ref()
+                .is_some_and(|job| job.service == service)
+                || self
+                    .background_catalogs
+                    .iter()
+                    .any(|job| job.service == service),
+            self.catalog_errors.contains_key(service),
+            self.memory
+                .catalogs
+                .get(service)
+                .and_then(|catalog| catalog.updated_at_unix_seconds),
+        )
     }
 
     pub fn view(&self) -> View {
@@ -1233,13 +1269,16 @@ impl ModelManagement {
                 let cancellation = TurnCancellation::new();
                 let token = cancellation.clone();
                 let captured = scope.clone();
+                let desktop = self.desktop;
                 let (sender, receiver) = tokio::sync::oneshot::channel();
                 tokio::spawn(
                     async move {
-                        if sender
-                            .send(crate::model_catalog::fetch(captured, token).await)
-                            .is_err()
-                        {
+                        let result = if desktop {
+                            crate::model_catalog::fetch_desktop(captured, token).await
+                        } else {
+                            crate::model_catalog::fetch(captured, token).await
+                        };
+                        if sender.send(result).is_err() {
                             tracing::info!(
                                 event = "catalog_result_discarded",
                                 reason = "receiver_closed"

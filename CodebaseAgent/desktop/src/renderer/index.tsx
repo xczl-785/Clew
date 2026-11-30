@@ -3020,7 +3020,16 @@ function App() {
                       diagnostic,
                       permission,
                       defaultProfile,
-                      profiles,
+                      // Model management includes hidden rows; the composer
+                      // must keep the same visibility filter as Settings.
+                      profiles: profiles.filter(
+                        (profile) =>
+                          profile.visible !== false &&
+                          snapshot.services.some(
+                            (service) =>
+                              service.id === profile.service && service.visible,
+                          ),
+                      ),
                     },
                   });
                 }

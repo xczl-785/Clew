@@ -1,0 +1,17 @@
+{
+  "checks": [
+    "fixed service is password-only; save creates a real zero-model service and no network request",
+    "catalog failures stay inline, retry never re-asks for the key, and cancellation/conflict remain global",
+    "model visibility toggles both ways and grouped search is source-aligned",
+    "collapsed CBA manual extension preserves add/edit/saved-probe without service reconfiguration",
+    "changing a keyed custom destination blocks silent auth:none until explicit re-key or no-key choice",
+    "custom dialog has source field order/dialect/reasoning; explicit draft probe is unsaved; CAS conflict keeps ordinary fields",
+    "custom hide/show/remove are real mutations; disconnect retains profiles",
+    "legacy environment bindings can be retained or explicitly replaced with a key, never newly bound/rebound",
+    "narrow dialog remains within viewport, footer visible, close restores focus"
+  ],
+  "limitations": [
+    "Renderer-only synthetic protected field. Native key isolation and real IPC persistence require companion tests."
+  ],
+  "errors": []
+}

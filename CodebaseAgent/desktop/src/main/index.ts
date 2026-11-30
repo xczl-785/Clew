@@ -14,6 +14,7 @@ import path from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { askProtectedSecret } from "./credential-prompt.ts";
+import { ProtectedKeyInput } from "./credential-input.ts";
 import { createModelSetupHandlers } from "./model-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
@@ -47,6 +48,7 @@ let win: BrowserWindow | null = null,
   closing = false,
   canExit = false;
 let flushRequest: { token: string; done: () => void } | null = null;
+let protectedKeyInput: ProtectedKeyInput | undefined;
 // The page must never obtain a raw filesystem, shell, ipcRenderer or child-process handle.
 function text(x: unknown, max = 1024) {
   if (typeof x !== "string" || !x.trim() || x.length > max || x.includes("\0"))
@@ -197,6 +199,8 @@ function routes() {
     requestProtectedSecret: () => askProtectedSecret(modelSettingsWindow()),
     protectedSupported:
       process.platform === "win32" || process.platform === "darwin",
+    protectedInput: () =>
+      (protectedKeyInput ??= new ProtectedKeyInput(modelSettingsWindow())),
   });
   const handlers: Record<string, (...args: any[]) => unknown> = {
     ...models,
@@ -552,6 +556,7 @@ function createWindow() {
     }
   });
   w.on("closed", () => {
+    protectedKeyInput = undefined;
     win = null;
     void shutdown();
   });

@@ -468,9 +468,25 @@ pub(crate) async fn fetch(
     scope: CatalogScope,
     cancellation: TurnCancellation,
 ) -> Result<Vec<CatalogModel>, Text> {
+    fetch_with_transport(scope, cancellation, false).await
+}
+
+/// The Desktop authorizes one exact endpoint, not a redirect destination.
+pub(crate) async fn fetch_desktop(
+    scope: CatalogScope,
+    cancellation: TurnCancellation,
+) -> Result<Vec<CatalogModel>, Text> {
+    fetch_with_transport(scope, cancellation, true).await
+}
+
+async fn fetch_with_transport(
+    scope: CatalogScope,
+    cancellation: TurnCancellation,
+    desktop: bool,
+) -> Result<Vec<CatalogModel>, Text> {
     let started = std::time::Instant::now();
     tracing::info!(event = "catalog_fetch_started");
-    let result = fetch_inner(scope, cancellation.clone()).await;
+    let result = fetch_inner(scope, cancellation.clone(), desktop).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match &result {
         Ok(models) => tracing::info!(
@@ -497,6 +513,7 @@ pub(crate) async fn fetch(
 async fn fetch_inner(
     scope: CatalogScope,
     cancellation: TurnCancellation,
+    desktop: bool,
 ) -> Result<Vec<CatalogModel>, Text> {
     let context = AccessContext::new(scope.backend, &scope.endpoint);
     if scope.backend == ServiceBackend::GlmSdk {
@@ -529,6 +546,9 @@ async fn fetch_inner(
             reason = "loopback_without_proxy"
         );
         builder = builder.no_proxy();
+    }
+    if desktop {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
     }
     let client = builder
         .build()
