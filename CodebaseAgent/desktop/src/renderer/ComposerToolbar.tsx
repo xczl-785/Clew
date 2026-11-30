@@ -1,6 +1,7 @@
 import React, {
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -11,10 +12,15 @@ import { createPortal } from "react-dom";
 import type { Project, Settings } from "../shared";
 import { Icon } from "./parts";
 import { formatReference } from "./Extensions";
+import {
+  EffortChoices,
+  knownPermission,
+  LaunchModelChoices,
+  PermissionChoices,
+} from "./ComposerChoicePopovers";
 import "./composer-toolbar.css";
 
 type Popup = "add" | "project" | "model" | "permission";
-type Permission = "ask" | "auto" | "full_access";
 type Profile = Settings["profiles"][number];
 type Props = {
   project: Project;
@@ -32,19 +38,11 @@ type Props = {
   /** Snapshot caret/text at chooser launch, then return a scoped inserter. */
   beginReference: () => (text: string) => void;
   onReferenceError: (error: string) => void;
+  resumeTyping: () => void;
   phase: ReactNode;
   actions: ReactNode;
 };
 
-const profilesReady = (p: Profile) =>
-  p.credentialStatus === "not_required" || p.credentialStatus === "unverified";
-const permissionNames: Record<Permission, string> = {
-  ask: "需要时询问",
-  auto: "自动审核",
-  full_access: "完全访问",
-};
-const canEditPermission = (s: string): s is Permission =>
-  Object.hasOwn(permissionNames, s);
 function profileLabels(profiles: Profile[]) {
   const counts = new Map<string, number>();
   for (const p of profiles) {
@@ -83,6 +81,8 @@ function AnchoredPopup({
   align,
   title,
   id,
+  model,
+  fixedModel,
   close,
   children,
 }: {
@@ -91,6 +91,8 @@ function AnchoredPopup({
   align: "start" | "end";
   title: string;
   id: string;
+  model: boolean;
+  fixedModel: boolean;
   close: (focus?: boolean) => void;
   children: ReactNode;
 }) {
@@ -109,11 +111,15 @@ function AnchoredPopup({
           Math.max(gutter, align === "end" ? a.right - width : a.left),
           innerWidth - width - gutter,
         );
+      const available = Math.max(1, a.top - gutter - 5);
+      const limit = model && innerHeight >= 680 ? 432 : 397;
+      const height = Math.min(limit, available);
       setGeometry({
         left,
         width,
         bottom: Math.max(gutter, innerHeight - a.top + 5),
-        maxHeight: Math.max(48, Math.min(397, a.top - gutter - 5)),
+        maxHeight: fixedModel ? height : Math.max(48, height),
+        height: fixedModel ? height : undefined,
       });
     };
     const outside = (e: PointerEvent) => {
@@ -121,8 +127,13 @@ function AnchoredPopup({
         e.target instanceof Node &&
         !panel.contains(e.target) &&
         !anchor.contains(e.target)
-      )
+      ) {
         onClose.current(false);
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body && anchor.isConnected)
+            anchor.focus({ preventScroll: true });
+        });
+      }
     };
     const focusExit = (e: FocusEvent) => {
       if (
@@ -144,29 +155,37 @@ function AnchoredPopup({
       window.removeEventListener("resize", place);
       observe.disconnect();
     };
-  }, [anchor, align, area]);
+  }, [anchor, align, area, model, fixedModel]);
 
-  const keyboardTargets = () => [
-    ...(root.current?.querySelectorAll<HTMLElement>(
-      "button:not(:disabled),select:not(:disabled),a[href]",
-    ) ?? []),
-  ];
+  const keyboardTargets = () =>
+    [
+      ...(root.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled),input:not(:disabled),summary,a[href],[tabindex="0"]',
+      ) ?? []),
+    ].filter((el) => el.tabIndex >= 0 && el.getClientRects().length);
   const laidOut = Boolean(geometry);
   useLayoutEffect(() => {
     if (laidOut)
-      (keyboardTargets()[0] || root.current)?.focus({ preventScroll: true });
+      (
+        root.current?.querySelector<HTMLElement>("[data-compose-autofocus]") ||
+        keyboardTargets()[0] ||
+        root.current
+      )?.focus({ preventScroll: true });
   }, [laidOut]);
 
   return createPortal(
     <div
       id={id}
       ref={root}
-      className="compose-popup"
+      className={
+        "compose-popup" + (fixedModel ? " compose-popup-fixed-model" : "")
+      }
       role="dialog"
       aria-labelledby={id + "-title"}
       tabIndex={-1}
       style={geometry ?? { visibility: "hidden" }}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -191,8 +210,12 @@ function AnchoredPopup({
           ["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) &&
           document.activeElement?.matches("[data-compose-menu-item]")
         ) {
-          const options = targets.filter((el) =>
-            el.hasAttribute("data-compose-menu-item"),
+          const scope =
+            document.activeElement?.closest("[data-compose-arrow-scope]") ||
+            root.current;
+          const options = targets.filter(
+            (el) =>
+              scope?.contains(el) && el.hasAttribute("data-compose-menu-item"),
           );
           if (!options.length) return;
           const oi = options.indexOf(document.activeElement as HTMLElement),
@@ -232,6 +255,7 @@ export function ComposerToolbar({
   onSkills,
   beginReference,
   onReferenceError,
+  resumeTyping,
   phase,
   actions,
 }: Props) {
@@ -303,8 +327,11 @@ export function ComposerToolbar({
     show(undefined);
     if (focus && anchor?.isConnected) anchor.focus({ preventScroll: true });
   };
-  const profileEntries = settings?.profiles || [];
-  const modelLabels = profileLabels(profileEntries);
+  const profileEntries = useMemo(() => settings?.profiles || [], [settings]);
+  const modelLabels = useMemo(
+    () => profileLabels(profileEntries),
+    [profileEntries],
+  );
   const sharedProfile = profileEntries.find(
     (p) =>
       p.id ===
@@ -382,7 +409,7 @@ export function ComposerToolbar({
           )}
         </div>
       )}
-      {reading && !settings && (
+      {reading && (
         <p className="compose-popup-note" role="status">
           正在读取本机配置…
         </p>
@@ -479,6 +506,8 @@ export function ComposerToolbar({
             }[menu.type]
           }
           id={id}
+          model={menu.type === "model"}
+          fixedModel={menu.type === "model" && !connected}
           close={close}
         >
           {menu.type === "add" && (
@@ -556,63 +585,55 @@ export function ComposerToolbar({
               </div>
             </>
           )}
-          {panelSetup}
+          {(menu.type !== "model" || connected) && panelSetup}
           {menu.type === "model" && (
             <div className="compose-popup-form">
               <p>
                 {connected
                   ? "此对话已连接。下方共享配置不会立刻替换该连接。"
-                  : `选择本对话${launchLabel}使用的模型，不改共享默认。`}
+                  : `本对话${launchLabel}生效，不改共享默认。`}
               </p>
-              {!connected && (settings || profile) && (
-                <label>
-                  <span>{launchLabel}</span>
-                  <select
-                    aria-label={launchLabel}
-                    data-testid="composer-start-profile"
-                    value={profile || ""}
-                    disabled={waiting || saving || reading}
-                    onChange={(e) =>
-                      setProfile(e.currentTarget.value || undefined)
-                    }
-                  >
-                    <option value="">使用共享默认</option>
-                    {profile && !modelLabels.has(profile) && (
-                      <option value={profile} disabled>
-                        先前选择已不可用
-                      </option>
-                    )}
-                    {profileEntries.map((p) => (
-                      <option
-                        value={p.id}
-                        key={p.id}
-                        disabled={!profilesReady(p)}
-                      >
-                        {modelLabels.get(p.id)}
-                        {!profilesReady(p) ? " · 凭据未确认" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              {!connected && (
+                <LaunchModelChoices
+                  loaded={!!settings}
+                  feedback={panelSetup}
+                  label={launchLabel}
+                  profiles={profileEntries}
+                  labels={modelLabels}
+                  selected={profile}
+                  defaultProfile={settings?.defaultProfile}
+                  waiting={waiting || saving || reading}
+                  onChoose={(id) => {
+                    setProfile(id);
+                    close();
+                    resumeTyping();
+                  }}
+                />
               )}
-              {settings && !profileEntries.length && (
+              {connected && settings && !profileEntries.length && (
                 <p>未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。</p>
               )}
               {sharedProfile && (
                 <div className="compose-popup-setting">
-                  <div className="compose-popup-scope">
-                    共享配置 · {modelLabels.get(sharedProfile.id)}
+                  <div
+                    className="compose-popup-scope"
+                    title={modelLabels.get(sharedProfile.id)}
+                  >
+                    共享推理配置 · {modelLabels.get(sharedProfile.id)}
                   </div>
-                  {Boolean(sharedProfile.reasoningLevels?.length) ? (
-                    <label>
-                      <span>推理等级</span>
-                      <select
-                        aria-label="共享推理配置"
-                        data-testid="composer-effort"
-                        value={effort}
-                        disabled={reading || saving}
-                        onChange={(e) => {
-                          const level = e.currentTarget.value;
+                  {sharedProfile.reasoningLevels?.length ? (
+                    <>
+                      {!sharedProfile.reasoningLevels.includes(effort) && (
+                        <p>
+                          推理等级 ·{" "}
+                          {effort === "none" ? "关闭" : effort || "服务默认"}
+                        </p>
+                      )}
+                      <EffortChoices
+                        options={sharedProfile.reasoningLevels}
+                        current={effort}
+                        waiting={reading || saving}
+                        onChoose={(level) =>
                           void save((version) =>
                             window.cba.setReasoning(
                               project.id,
@@ -620,21 +641,10 @@ export function ComposerToolbar({
                               level,
                               version,
                             ),
-                          );
-                        }}
-                      >
-                        {!sharedProfile.reasoningLevels?.includes(effort) && (
-                          <option value={effort} disabled>
-                            {effort || "服务默认"}
-                          </option>
-                        )}
-                        {sharedProfile.reasoningLevels?.map((level) => (
-                          <option key={level} value={level}>
-                            {level === "none" ? "关闭" : level}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                          )
+                        }
+                      />
+                    </>
                   ) : (
                     <p>
                       推理配置：
@@ -653,29 +663,16 @@ export function ComposerToolbar({
                 与 CLI/TUI
                 共享，只影响之后新建的会话，不改变当前连接或恢复的旧会话。
               </p>
-              {settings && canEditPermission(settings.permission) && (
-                <label>
-                  <span>新会话默认</span>
-                  <select
-                    aria-label="新会话默认权限"
-                    data-testid="composer-default-permission"
-                    value={settings.permission}
-                    disabled={reading || saving || waiting}
-                    onChange={(e) => {
-                      const mode = e.currentTarget.value;
-                      if (canEditPermission(mode))
-                        void save((version) =>
-                          window.cba.setPermission(project.id, mode, version),
-                        );
-                    }}
-                  >
-                    {Object.entries(permissionNames).map(([mode, label]) => (
-                      <option value={mode} key={mode}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              {settings && knownPermission(settings.permission) && (
+                <PermissionChoices
+                  current={settings.permission}
+                  waiting={reading || saving || waiting}
+                  onChoose={(mode) =>
+                    void save((version) =>
+                      window.cba.setPermission(project.id, mode, version),
+                    )
+                  }
+                />
               )}
             </div>
           )}

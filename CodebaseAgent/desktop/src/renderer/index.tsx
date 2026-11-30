@@ -780,6 +780,9 @@ function Conversation({
                   }
                   beginReference={beginReference}
                   onReferenceError={showErr}
+                  resumeTyping={() =>
+                    input.current?.focus({ preventScroll: true })
+                  }
                   phase={
                     <>
                       {waiting && !running && (

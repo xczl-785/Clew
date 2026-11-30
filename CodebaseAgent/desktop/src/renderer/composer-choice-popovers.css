@@ -1,0 +1,277 @@
+/* Keep the chooser's own vertical box and search header stable while its result
+ * pane grows, empties or changes groups. Other composer popups remain natural. */
+.compose-popup.compose-popup-fixed-model,
+.compose-popup-fixed-model .compose-popup-form,
+.compose-popup-fixed-model .compose-model-choices {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.compose-popup.compose-popup-fixed-model {
+  overflow: hidden;
+}
+.compose-popup-fixed-model > header,
+.compose-popup-fixed-model .compose-popup-form > p,
+.compose-popup-fixed-model .compose-choice-search {
+  flex: none;
+}
+.compose-popup-fixed-model .compose-popup-form,
+.compose-popup-fixed-model .compose-model-choices,
+.compose-popup-fixed-model .compose-model-results {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.compose-model-results {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.compose-model-results > * {
+  flex: none;
+}
+.compose-popup-fixed-model .compose-popup-setting {
+  flex: 0 1 auto;
+  min-height: 38px;
+  max-height: min(120px, 25dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.compose-popup-fixed-model .compose-popup-scope {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-height: 460px) {
+  .compose-popup-fixed-model .compose-popup-form {
+    gap: 5px;
+  }
+  .compose-popup-fixed-model .compose-model-choices {
+    gap: 4px;
+  }
+}
+.compose-model-choices {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.compose-choice-search {
+  display: flex;
+  align-items: center;
+  min-height: 31px;
+  gap: 7px;
+  padding: 0 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--desk-radius);
+  background: var(--canvas);
+  color: var(--text-muted);
+}
+.compose-choice-search:focus-within {
+  border-color: var(--accent-ring);
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+.compose-choice-search svg {
+  flex-shrink: 0;
+}
+.compose-choice-search input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 0;
+  outline: none;
+}
+.compose-choice-search input:focus-visible {
+  outline: none;
+}
+.compose-choice-search input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.compose-choice-section-title {
+  margin-top: 2px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.compose-choice-list {
+  max-height: min(108px, 22dvh);
+  border-radius: var(--desk-radius);
+}
+@media (min-height: 680px) {
+  .compose-choice-list {
+    max-height: 140px;
+  }
+}
+.compose-choice-list,
+.compose-choice-unavailable-list {
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.compose-choice-list:empty {
+  display: none;
+}
+.compose-choice-list:focus {
+  outline-offset: -1px;
+}
+.compose-choice-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--desk-radius);
+  text-align: left;
+  color: var(--text-primary);
+}
+.compose-choice-list .compose-choice-row {
+  cursor: pointer;
+}
+.compose-choice-list .compose-choice-row:hover,
+.compose-choice-list:focus .compose-choice-row[data-at] {
+  background: var(--surface-hover);
+}
+.compose-choice-list .compose-choice-row[aria-selected="true"],
+.compose-permission-options [aria-pressed="true"],
+.compose-effort-options [aria-pressed="true"] {
+  background: var(--surface-active);
+}
+.compose-choice-list .compose-choice-row[aria-selected="true"] > svg,
+.compose-permission-options [aria-pressed="true"] > svg,
+.compose-effort-options [aria-pressed="true"] > svg {
+  color: var(--text-primary);
+}
+.compose-choice-row[aria-disabled="true"],
+.compose-effort-options [aria-disabled="true"] {
+  cursor: default;
+}
+.compose-choice-copy {
+  min-width: 0;
+}
+.compose-choice-copy b,
+.compose-choice-copy small {
+  display: block;
+  line-height: 18px;
+}
+.compose-choice-copy b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+}
+.compose-choice-copy small {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.compose-choice-list .compose-choice-copy small,
+.compose-choice-unavailable .compose-choice-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-popup-form .compose-choice-stale {
+  padding: 5px 8px;
+  border-radius: var(--desk-radius);
+  background: var(--intent-warn-tint);
+  color: var(--intent-warn);
+}
+.compose-popup-form .compose-choice-empty {
+  color: var(--text-muted);
+  padding: 3px 8px;
+}
+.compose-choice-unavailable-trigger {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 27px;
+  gap: 4px;
+  border-radius: var(--desk-radius);
+  padding-inline: 5px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.compose-choice-unavailable-trigger:hover {
+  background: var(--surface-hover);
+}
+.compose-choice-unavailable-trigger[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.compose-model-choices:has(.compose-choice-unavailable[data-expanded="true"])
+  .compose-choice-list {
+  max-height: min(66px, 14dvh);
+}
+.compose-choice-unavailable-list {
+  max-height: min(56px, 12dvh);
+  border-left: 1px solid var(--border-subtle);
+  margin-left: 10px;
+}
+.compose-choice-unavailable-list .compose-choice-row {
+  color: var(--text-muted);
+}
+.compose-permission-options {
+  display: grid;
+  gap: 2px;
+}
+.compose-permission-options .compose-choice-row {
+  min-height: 44px;
+}
+.compose-permission-options [data-value="full_access"] b {
+  color: var(--intent-warn);
+}
+.compose-permission-options
+  [data-value="full_access"]:hover:not([aria-pressed="true"]) {
+  background: var(--intent-warn-tint);
+}
+.compose-effort-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 76px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.compose-effort-options button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  min-width: 32px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--desk-radius);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.compose-effort-options button[aria-pressed="true"] {
+  border-color: var(--border-control);
+}
+@media (max-height: 570px) {
+  .compose-choice-list {
+    max-height: min(94px, 20dvh);
+  }
+  .compose-choice-row {
+    min-height: 32px;
+  }
+}

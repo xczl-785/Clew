@@ -53,18 +53,42 @@ try {
         {
           id: "standard",
           model: "Fixture",
+          service: "Configured provider",
           reasoning: { mode: "enabled", effort },
           reasoningLevels: ["low", "high"],
           credentialStatus: "not_required",
         },
         ...(explicitAvailable
-          ? [{ id: "chosen", model: "Fixture", credentialStatus: "unverified" }]
+          ? [
+              {
+                id: "chosen",
+                model: "Fixture",
+                service: "Alternate provider",
+                credentialStatus: "unverified",
+              },
+            ]
           : []),
         {
           id: "no-secret",
-          model: "Needs environment",
+          model: "需要环境变量",
           credentialStatus: "env_missing",
         },
+        {
+          id: "embed-verified",
+          model: "Embedding fixture",
+          credentialStatus: "not_required",
+        },
+        ...Array.from({ length: 18 }, (_, i) => ({
+          id: "optional-" + i,
+          model: "Optional " + i,
+          service: "Other fixture provider",
+          credentialStatus: "not_required",
+        })),
+        ...Array.from({ length: 31 }, (_, i) => ({
+          id: "tts-unverified-" + i,
+          model: "TTS fixture " + i,
+          credentialStatus: "unknown",
+        })),
       ],
     });
     const emit = (id, event) =>
@@ -113,6 +137,7 @@ try {
       },
       settings: async () => {
         calls.settings++;
+        await new Promise((resolve) => setTimeout(resolve, 70));
         return settings();
       },
       setPermission: async (_p, mode, version) => {
@@ -203,10 +228,38 @@ try {
       t,
     );
   const dismiss = () => page.keyboard.press("Escape");
+  const modelPanel = () =>
+    page.getByRole("dialog", { name: "模型配置", exact: true });
+  const profileOption = (id) =>
+    by("composer-profile-option").and(
+      page.locator('[data-value="' + id + '"]'),
+    );
+  const effortOption = (id) =>
+    by("composer-effort-option").and(page.locator('[data-value="' + id + '"]'));
+  const permissionOption = (id) =>
+    by("composer-permission-option").and(
+      page.locator('[data-value="' + id + '"]'),
+    );
   const selectModel = async (id) => {
     await by("composer-model").click();
-    await by("composer-start-profile").selectOption(id);
-    await dismiss();
+    const option = profileOption(id);
+    await option.waitFor();
+    await page.waitForFunction(
+      (id) =>
+        [
+          ...document.querySelectorAll(
+            '[data-testid="composer-profile-option"]',
+          ),
+        ].some(
+          (option) =>
+            option.dataset.value === id &&
+            option.getAttribute("aria-disabled") !== "true",
+        ),
+      id,
+    );
+    await option.click();
+    await modelPanel().waitFor({ state: "hidden" });
+    await waitFocus("composer-input");
   };
   const selectProject = async (name) => {
     await by("composer-project").click();
@@ -255,60 +308,209 @@ try {
 
   await by("composer-model").focus();
   await page.keyboard.press("Enter");
-  await by("composer-start-profile").waitFor();
-  if (
-    await page
-      .getByRole("dialog", { name: "模型配置", exact: true })
-      .evaluate((e) => document.activeElement === e)
-  )
-    await page.keyboard.press("Tab");
-  await waitFocus("composer-start-profile");
+  const search = by("composer-model-search");
+  const choices = by("composer-start-profile");
+  await waitFocus("composer-model-search");
+  await profileOption("").waitFor();
   assert(
     await page
-      .getByRole("combobox", { name: "首次发送时", exact: true })
+      .getByRole("listbox", { name: "首次发送时", exact: true })
       .isVisible(),
   );
+  assert.equal(await profileOption("").getAttribute("aria-selected"), "true");
   assert.deepEqual(
-    await by("composer-start-profile")
-      .locator("option")
-      .evaluateAll((o) => o.map((e) => [e.value, e.textContent, e.disabled])),
+    (
+      await choices
+        .getByRole("option")
+        .evaluateAll((o) =>
+          o.map((e) => [e.dataset.value, e.querySelector("b")?.textContent]),
+        )
+    ).slice(0, 3),
     [
-      ["", "使用共享默认", false],
-      ["standard", "Fixture · standard", false],
-      ["chosen", "Fixture · chosen", false],
-      ["no-secret", "Needs environment · 凭据未确认", true],
+      ["", "使用共享默认"],
+      ["standard", "Fixture · standard"],
+      ["chosen", "Fixture · chosen"],
     ],
   );
-  await by("composer-effort").selectOption("high");
+  assert.equal(
+    await profileOption("embed-verified").count(),
+    1,
+    "do not hide a profile based on name",
+  );
+  assert(
+    await choices.evaluate((list) => {
+      const box = list.getBoundingClientRect();
+      return [...list.children].slice(0, 3).every((row) => {
+        const bounds = row.getBoundingClientRect();
+        return bounds.top >= box.top - 1 && bounds.bottom <= box.bottom + 1;
+      });
+    }),
+    "ordinary desktop height shows the default and two choices completely",
+  );
+  const unavailable = by("composer-unavailable-trigger");
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "false");
+  assert.match(await unavailable.innerText(), /32/);
+  await page.keyboard.press("Tab");
+  await waitFocus("composer-start-profile");
+  await page.keyboard.press("End");
+  assert(
+    await choices.evaluate(
+      (e) => e.scrollTop > 0 && e.clientHeight < e.scrollHeight,
+    ),
+  );
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+Tab");
+  await waitFocus("composer-model-search");
+  // Native regression: disclosure opened and closed just before the user searches.
+  await unavailable.click();
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
+  assert.equal(await by("composer-unavailable-profile").count(), 32);
+  await unavailable.click();
+  await search.fill("环境变量");
+  assert.equal(await choices.getByRole("option").count(), 0);
+  assert.equal(await unavailable.getAttribute("aria-expanded"), "true");
+  assert.equal(await by("composer-unavailable-profile").count(), 1);
+  const missing = by("composer-unavailable-profile").and(
+    page.locator('[data-value="no-secret"]'),
+  );
+  await missing.waitFor();
+  assert.match(await missing.innerText(), /缺少所需的环境凭据/);
+  await search.press("Enter");
+  assert(await modelPanel().isVisible());
+  await search.fill("CHOSEN");
+  await search.evaluate((e) => {
+    e.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    e.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    e.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        keyCode: 229,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    e.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  });
+  assert(await modelPanel().isVisible(), "IME Enter must not select");
+  assert.equal(
+    (await stats()).sends.length,
+    0,
+    "model search never submits the message",
+  );
+  await search.press("ArrowDown");
+  await waitFocus("composer-start-profile");
+  await page.keyboard.press("Enter");
+  await modelPanel().waitFor({ state: "hidden" });
+  await waitFocus("composer-input");
+  assert.equal(await value(), "较新的输入不能被迟到选择覆盖");
+  checks.push(
+    "scoped model search, visibly selected, bounded list, collapsed credential group, Unicode and IME",
+  );
+
+  await selectModel("");
+  await by("composer-model").click();
+  await effortOption("high").click();
   await page.waitForFunction(
     () => window.composerFixture.calls.efforts.length === 1,
   );
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="composer-effort-option"][data-value="high"]',
+        )
+        ?.getAttribute("aria-pressed") === "true",
+  );
   await page.evaluate(() => window.composerFixture.nextConfigConflict());
-  await by("composer-effort").selectOption("low");
+  await effortOption("low").click();
   await page
     .getByRole("alert")
     .getByText(/共享配置已由其他客户端更新/)
     .waitFor();
-  assert.equal(await by("composer-effort").inputValue(), "high");
+  assert.equal(await effortOption("high").getAttribute("aria-pressed"), "true");
   assert.equal((await stats()).efforts.length, 2);
-  await by("composer-start-profile").selectOption("chosen");
   await dismiss();
   await waitFocus("composer-model");
+  await selectModel("chosen");
+
   await by("composer-permission").click();
-  await by("composer-default-permission").selectOption("full_access");
+  await page.waitForFunction(
+    () => document.activeElement?.dataset.value === "ask",
+  );
+  assert.equal(
+    await permissionOption("ask").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.match(
+    await permissionOption("full_access").innerText(),
+    /禁用的操作仍受限制/,
+  );
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(
+          '[data-testid="composer-permission-option"][data-value="full_access"]',
+        )
+        ?.getAttribute("aria-disabled") !== "true",
+  );
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
   await page.waitForFunction(
     () => window.composerFixture.calls.permissions.length === 1,
   );
-  assert.equal(await by("composer-default-permission").inputValue(), "ask");
-  await by("composer-default-permission").selectOption("auto");
+  assert.equal(
+    await permissionOption("ask").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    await permissionOption("full_access").getAttribute("aria-pressed"),
+    "false",
+  );
+  await page.evaluate(() => window.composerFixture.nextConfigConflict());
+  await permissionOption("auto").click();
+  await page
+    .getByRole("alert")
+    .getByText(/共享配置已由其他客户端更新/)
+    .waitFor();
+  assert.equal(
+    await permissionOption("ask").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    (await stats()).permissions.length,
+    2,
+    "never automatically retry a policy write",
+  );
+  await permissionOption("auto").click();
   await page.waitForFunction(
     () =>
-      document.querySelector('[data-testid="composer-default-permission"]')
-        ?.value === "auto",
+      document
+        .querySelector(
+          '[data-testid="composer-permission-option"][data-value="auto"]',
+        )
+        ?.getAttribute("aria-pressed") === "true",
   );
   await dismiss();
+  await waitFocus("composer-permission");
+  await by("composer-permission").click();
+  await page.waitForFunction(
+    () => document.activeElement?.dataset.value === "auto",
+  );
+  await by("composer-input").click();
+  await page
+    .getByRole("dialog", { name: "新会话默认权限", exact: true })
+    .waitFor({ state: "hidden" });
+  await waitFocus("composer-input");
   checks.push(
-    "same-label models, no-credential guard, versioned effort, safe permission cancel",
+    "versioned shared effort, policy keyboard selection, confirmation cancel and explicit conflict retry",
   );
 
   await selectProject("已有工作树");
@@ -317,13 +519,16 @@ try {
   await by("composer-input").fill("子工作区草稿");
   await by("composer-model").click();
   await by("composer-start-profile").waitFor();
-  assert.equal(await by("composer-start-profile").inputValue(), "");
+  assert.equal(await profileOption("").getAttribute("aria-selected"), "true");
   await dismiss();
   await selectProject("原工作区");
   assert.equal(await value(), "较新的输入不能被迟到选择覆盖");
   await by("composer-model").click();
   await by("composer-start-profile").waitFor();
-  assert.equal(await by("composer-start-profile").inputValue(), "chosen");
+  assert.equal(
+    await profileOption("chosen").getAttribute("aria-selected"),
+    "true",
+  );
   await dismiss();
   checks.push(
     "project/worktree switch keeps independent draft and launch profile",
@@ -352,16 +557,134 @@ try {
     "fresh toolbar controls must stay within the compressed three-panel column",
   );
   await by("composer-permission").click();
-  await page
-    .getByRole("dialog", { name: "新会话默认权限", exact: true })
-    .waitFor();
+  const permissionPanel = page.getByRole("dialog", {
+    name: "新会话默认权限",
+    exact: true,
+  });
+  await permissionPanel.waitFor();
+  assert.equal(await permissionPanel.evaluate((el) => el.style.height), "");
+  await permissionOption("full_access").waitFor();
   await dismiss();
+
+  await selectModel("");
+  const searchGeometry = [];
+  for (const [width, height, theme] of [
+    [1330, 870, "light"],
+    [820, 650, "dark"],
+    [680, 510, "dark"],
+    [680, 510, "light"],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+    }, theme);
+    const closeNav = page.getByRole("button", {
+      name: "关闭侧栏",
+      exact: true,
+    });
+    if (await closeNav.isVisible()) await closeNav.click();
+    await by("composer-model").click();
+    await by("composer-model-search").waitFor();
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector(
+            '[data-testid="composer-profile-option"][data-value=""]',
+          )
+          ?.getAttribute("aria-disabled") !== "true",
+    );
+    assert(await by("composer-effort").isVisible());
+    const readGeometry = () =>
+      modelPanel().evaluate((el) => {
+        const panel = el.getBoundingClientRect();
+        const list = el.querySelector(".compose-choice-list");
+        const input = el.querySelector('input[type="search"]');
+        const search = input.getBoundingClientRect();
+        const settings = el
+          .querySelector(".compose-popup-setting")
+          .getBoundingClientRect();
+        return {
+          left: panel.left,
+          top: panel.top,
+          right: panel.right,
+          bottom: panel.bottom,
+          viewport: innerWidth,
+          contentHeight: list.scrollHeight,
+          listHeight: list.clientHeight,
+          footerBottom: settings.bottom,
+          searchY: search.top,
+          panelScroll: el.scrollTop,
+          inputFocused: document.activeElement === input,
+        };
+      });
+    const result = await readGeometry();
+    assert(
+      result.left >= 0 &&
+        result.top >= 0 &&
+        result.right <= result.viewport + 1 &&
+        result.contentHeight > result.listHeight &&
+        result.listHeight >= 64 &&
+        result.listHeight <= 140 &&
+        result.footerBottom <= result.bottom + 1,
+      "long model list stays locally scrollable and does not displace the footer: " +
+        JSON.stringify(result),
+    );
+    await choices.hover();
+    await page.mouse.wheel(0, 210);
+    await page.waitForFunction(
+      () => document.querySelector(".compose-choice-list")?.scrollTop > 0,
+    );
+    assert.equal(
+      (await readGeometry()).panelScroll,
+      0,
+      "wheel must stay in results",
+    );
+
+    const variants = [];
+    for (const keyword of [
+      "环境变量",
+      "model that does not exist",
+      "CHOSEN",
+      "",
+    ]) {
+      await search.fill(keyword);
+      const state = await readGeometry();
+      variants.push(state.searchY);
+      assert.equal(
+        state.searchY,
+        result.searchY,
+        "search moved while filtering at " + width + " / " + theme,
+      );
+      assert.equal(state.top, result.top);
+      assert.equal(state.bottom, result.bottom);
+      assert.equal(state.panelScroll, 0);
+      assert(state.inputFocused, "filtering moved input focus");
+      assert.equal(
+        state.footerBottom,
+        result.footerBottom,
+        "shared settings moved with results",
+      );
+    }
+    searchGeometry.push({
+      width,
+      height,
+      theme,
+      searchY: result.searchY,
+      listHeight: result.listHeight,
+      variants,
+    });
+    await dismiss();
+  }
   await by("review-toggle").click();
   await page.setViewportSize({ width: 1330, height: 870 });
+  if (!(await by("thread-saved-origin").isVisible()))
+    await page.getByRole("button", { name: "切换侧栏", exact: true }).click();
   checks.push(
     "compressed fresh toolbar has clear model and default permission actions",
+    "model query keeps search coordinates and shared controls stable in four layouts",
   );
 
+  await selectModel("chosen");
   await by("composer-input").fill("中文首发");
   const composerBox = () => page.locator(".composer").boundingBox();
   const before = await composerBox();
@@ -395,6 +718,7 @@ try {
   await by("composer-model").click();
   await page.getByText(/不会立刻替换该连接/).waitFor();
   assert.equal(await by("composer-start-profile").count(), 0);
+  assert.equal(await modelPanel().evaluate((el) => el.style.height), "");
   await dismiss();
   checks.push(
     "IME gate, first-send anchors, actual launch argument, connected model read scope",
@@ -404,10 +728,11 @@ try {
   await page.getByText("已保存的消息", { exact: true }).waitFor();
   await by("composer-model").click();
   await page
-    .getByRole("combobox", { name: "下次续写时", exact: true })
+    .getByRole("listbox", { name: "下次续写时", exact: true })
     .waitFor();
-  await by("composer-start-profile").selectOption("chosen");
-  await dismiss();
+  await profileOption("chosen").click();
+  await modelPanel().waitFor({ state: "hidden" });
+  await waitFocus("composer-input");
   await by("composer-input").fill("恢复到原来的一条");
   await page.evaluate(() => window.composerFixture.nextBusy());
   await by("send").click();
@@ -421,7 +746,13 @@ try {
     .getByText(/选择的模型配置已无法打开/)
     .waitFor();
   assert.equal(await value(), "恢复到原来的一条");
-  await selectModel("");
+  await by("composer-model").click();
+  await modelPanel()
+    .getByRole("status")
+    .getByText(/原选项 chosen 已无法选择/)
+    .waitFor();
+  await profileOption("").click();
+  await modelPanel().waitFor({ state: "hidden" });
   await by("send").click();
   await page.getByText("Fixture accepted.", { exact: true }).waitFor();
   const result = await stats();
@@ -478,7 +809,7 @@ try {
     await dismiss();
   }
   checks.push("narrow and stacked review popup bounds");
-  console.log(JSON.stringify({ passed: true, checks }));
+  console.log(JSON.stringify({ passed: true, checks, searchGeometry }));
 } finally {
   await browser.close();
 }
