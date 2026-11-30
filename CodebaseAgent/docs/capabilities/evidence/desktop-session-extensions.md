@@ -25,4 +25,16 @@
 
 补充边界验证：修改前同名按钮的唯一标识查找失败；修正后 Chrome 24 案、输入栏 8 案、本地技能引擎 11 案、纯文本解析 4 案通过。以另一个隔离 HOME 运行真实 `desktop-data`：同名两项各以完整 ID 返回不同历史，另一个父会话不能读取，已知空和目录无法读取走不同 IPC 结果，子记录字节不变。
 
-不使用用户历史、真实账号或付费模型。没有凭本轮 Chrome 或代码证据推定 Windows/macOS 打包行为已通过。
+不使用用户历史、真实账号或付费模型。Chrome 与真实 Mac 实包分别计证，不外推 Windows。
+
+## 最终 GUI 包独立实操（macOS arm64）
+
+整合源 `7fc1aa0e18cc93266a8fca2a531e40f342b4cb90`，asar `79f660e12cdc47ea1b35d99949fdcf16164f5eb0e1544e3e820df654eaeb987e`，随包 Rust `fc2a512f38b52cd3bce88d058abe290e848a0c3dbad2587ab7a419d31e60acca`，本地签名检查通过。这个构建同时装入模型／权限菜单及 Windows 窗口代码；实机仍是 Mac，启动地址和 DOM 均无 Windows 叠加标记。
+
+| 核验 | 真实 Mac 窗口证据 |
+| --- | --- |
+| [输入栏查看并插入](desktop-session-extensions-images/01-project-skill-can-insert.png) | 插入只改变当前未发送输入框、返回输入焦点；未建持久线程、未发模型、没有修改权限或触发审批。见[草稿状态](desktop-session-extensions-images/02-draft-only-after-activation.png)。 |
+| 手写与插入 | 分别发出两次，生成不同真实会话 ID。原始提交文案一致，Rust 持久记录里的 `SkillContexts` 内容一致，发送给合成服务的技能上下文也一致。共享 Ask 配置字节不变。 |
+| [同名子记录](desktop-session-extensions-images/03-two-same-name-different-records.png) | 同一父会话的两个有效合成持久文件分别显示[各自](desktop-session-extensions-images/04-duplicate-record-1.png)的[历史](desktop-session-extensions-images/04-duplicate-record-2.png)。Esc 回到准确条目；另一个父会话没有入口；子文件字节不变，未调度子代理，继承的背景未展示。 |
+
+从 `desktop` 运行 `node test/e2e/desktop-extensions-identity-check.mjs --fixtures "$PWD/test/e2e" --packaged <本地 Mac App 的 Contents/MacOS/CBA Desktop 可执行文件> --artifacts <独立截图目录>`；先设置存在且隔离的绝对 `CBA_QA_TMPDIR`。真窗验证三组。目录错误与明确零子、上次成功快照在刷新失败时留存并标注，是 Chrome 注入故障和实际 Rust 数据接口的分层验证，不声称在这个实包里破坏目录或演练真实授权失败。
