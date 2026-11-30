@@ -27,6 +27,7 @@ export type NavProject = {
   label: string;
   loading: boolean;
   hasMore: boolean;
+  expanded: boolean;
   archivedView?: boolean;
   rows: NavThread[];
 };
@@ -35,6 +36,7 @@ type NavProps = {
   projects: NavProject[];
   opening?: boolean;
   onProject: (id: string) => void;
+  onToggleProject: (id: string) => void;
   onThread: (projectId: string, key: string) => void;
   onThreadAction: (
     projectId: string,
@@ -280,6 +282,7 @@ export function WorkbenchNav({
   projects,
   opening,
   onProject,
+  onToggleProject,
   onThread,
   onThreadAction,
   onMore,
@@ -341,14 +344,28 @@ export function WorkbenchNav({
         )}
         {projects.map((p) => {
           const current = p.id === activeId;
+          const panel = "project-sessions-" + p.id;
+          const disclosureLabel = (p.expanded ? "折叠 " : "展开 ") + p.label;
           return (
             <section className="project-group" key={p.id}>
               <div className="nav-project-wrap">
+                <button
+                  type="button"
+                  className="ib nav-project-disclosure"
+                  data-testid={"project-disclosure-" + p.id}
+                  aria-label={disclosureLabel}
+                  aria-controls={panel}
+                  aria-expanded={p.expanded}
+                  title={disclosureLabel}
+                  onClick={() => onToggleProject(p.id)}
+                >
+                  <Icon n={p.expanded ? "down" : "right"} size={12} />
+                </button>
                 <RowMenu
                   label={"管理项目 " + p.label}
                   menuLabel="项目操作"
                   test={"project-menu-" + p.id}
-                  items={projectItems(current && !!p.archivedView)}
+                  items={projectItems(!!p.archivedView)}
                   onAction={(action) => onProjectAction(p.id, action)}
                   content={(triggers) => (
                     <button
@@ -356,113 +373,113 @@ export function WorkbenchNav({
                       className="project-row nav-project-row"
                       data-testid={"project-" + p.id}
                       aria-current={current ? "true" : undefined}
-                      aria-expanded={current}
                       title={p.label}
                       onClick={() => onProject(p.id)}
                       {...triggers}
                     >
-                      <Icon n={current ? "down" : "right"} size={12} />
                       <Icon n="folder" size={16} />
                       <span>{p.label}</span>
                     </button>
                   )}
                 />
               </div>
-              {current && (
-                <>
-                  {p.archivedView && (
-                    <p className="nav-archived-caption">已归档会话</p>
-                  )}
-                  <div
-                    className="thread-list"
-                    aria-label={
-                      p.label + (p.archivedView ? " 的已归档会话" : " 的会话")
-                    }
-                    aria-busy={p.loading || undefined}
-                  >
-                    {p.rows.map((t) => {
-                      const row = (
-                        triggers?: Parameters<
-                          NonNullable<ThreadMenuProps["content"]>
-                        >[0],
-                      ) => (
-                        <button
-                          type="button"
-                          className={
-                            "thread-row" + (t.selected ? " selected" : "")
-                          }
-                          aria-current={t.selected ? "page" : undefined}
-                          title={t.title}
-                          data-testid={
-                            t.id ? "thread-" + t.id : "live-" + t.live
-                          }
-                          onClick={() => onThread(p.id, t.key)}
-                          {...triggers}
-                        >
-                          <span className="nav-thread-title">
-                            {t.favorite && (
-                              <i aria-label="已收藏" title="已收藏">
-                                ★
-                              </i>
+              <div id={panel} hidden={!p.expanded}>
+                {p.expanded && (
+                  <>
+                    {p.archivedView && (
+                      <p className="nav-archived-caption">已归档会话</p>
+                    )}
+                    <div
+                      className="thread-list"
+                      aria-label={
+                        p.label + (p.archivedView ? " 的已归档会话" : " 的会话")
+                      }
+                      aria-busy={p.loading || undefined}
+                    >
+                      {p.rows.map((t) => {
+                        const row = (
+                          triggers?: Parameters<
+                            NonNullable<ThreadMenuProps["content"]>
+                          >[0],
+                        ) => (
+                          <button
+                            type="button"
+                            className={
+                              "thread-row" + (t.selected ? " selected" : "")
+                            }
+                            aria-current={t.selected ? "page" : undefined}
+                            title={t.title}
+                            data-testid={
+                              t.id ? "thread-" + t.id : "live-" + t.live
+                            }
+                            onClick={() => onThread(p.id, t.key)}
+                            {...triggers}
+                          >
+                            <span className="nav-thread-title">
+                              {t.favorite && (
+                                <i aria-label="已收藏" title="已收藏">
+                                  ★
+                                </i>
+                              )}
+                              {t.title}
+                            </span>
+                            {t.activity && (
+                              <small
+                                className={
+                                  "nav-thread-status nav-thread-status--" +
+                                  t.activity
+                                }
+                              >
+                                {t.activity === "approval" ? "待批" : "运行中"}
+                              </small>
                             )}
-                            {t.title}
-                          </span>
-                          {t.activity && (
-                            <small
-                              className={
-                                "nav-thread-status nav-thread-status--" +
-                                t.activity
-                              }
-                            >
-                              {t.activity === "approval" ? "待批" : "运行中"}
-                            </small>
-                          )}
-                        </button>
-                      );
-                      return (
-                        <div
-                          className={
-                            "nav-thread-wrap" + (t.selected ? " active" : "")
-                          }
-                          key={t.key}
+                          </button>
+                        );
+                        return (
+                          <div
+                            className={
+                              "nav-thread-wrap" + (t.selected ? " active" : "")
+                            }
+                            key={t.key}
+                          >
+                            {t.id ? (
+                              <ThreadMenu
+                                title={t.title}
+                                favorite={t.favorite}
+                                archived={t.archived}
+                                content={row}
+                                onAction={(action) =>
+                                  onThreadAction(p.id, t.key, action)
+                                }
+                              />
+                            ) : (
+                              row()
+                            )}
+                          </div>
+                        );
+                      })}
+                      {!p.rows.length && (
+                        <p className="sidebar-empty">
+                          {p.loading
+                            ? "正在读取会话…"
+                            : p.archivedView
+                              ? "没有归档会话"
+                              : "还没有可见会话"}
+                        </p>
+                      )}
+                      {p.hasMore && (
+                        <button
+                          className="link"
+                          disabled={p.loading}
+                          onClick={() => onMore(p.id)}
                         >
-                          {t.id ? (
-                            <ThreadMenu
-                              title={t.title}
-                              favorite={t.favorite}
-                              archived={t.archived}
-                              content={row}
-                              onAction={(action) =>
-                                onThreadAction(p.id, t.key, action)
-                              }
-                            />
-                          ) : (
-                            row()
-                          )}
-                        </div>
-                      );
-                    })}
-                    {!p.rows.length && (
-                      <p className="sidebar-empty">
-                        {p.loading
-                          ? "正在读取会话…"
-                          : p.archivedView
-                            ? "没有归档会话"
-                            : "还没有可见会话"}
-                      </p>
-                    )}
-                    {p.hasMore && (
-                      <button
-                        className="link"
-                        disabled={p.loading}
-                        onClick={() => onMore(p.id)}
-                      >
-                        {p.loading ? "正在加载…" : "载入更早的会话"}
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
+                          {p.loading ? "正在加载…" : "载入更早的会话"}
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             </section>
           );
         })}

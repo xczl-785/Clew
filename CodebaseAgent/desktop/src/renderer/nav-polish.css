@@ -303,9 +303,14 @@
 
 .nav-project-wrap {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-columns: 24px minmax(0, 1fr) 28px;
   align-items: center;
   border-radius: var(--desk-radius);
+}
+.nav-project-disclosure.ib {
+  width: 24px;
+  min-height: var(--desk-control);
+  padding: 0;
 }
 .nav-project-wrap .nav-project-row[aria-current] {
   background: transparent;

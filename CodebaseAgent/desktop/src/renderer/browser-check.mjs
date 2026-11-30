@@ -65,7 +65,13 @@ await page.addInitScript(() => {
     notify = () => {},
     seq = 0;
   const sent = [],
-    opens = [];
+    opens = [],
+    listings = [];
+  let directoryRevision = "initial";
+  let finishStartup;
+  const startupGate = new Promise((done) => {
+    finishStartup = done;
+  });
   const emit = (id, body) =>
     notify({
       id,
@@ -92,13 +98,32 @@ await page.addInitScript(() => {
       }),
     sent,
     opens,
+    listings,
+    finishStartup,
+    discover: () => {
+      projects.push({ id: "fresh", name: "Fresh", path: "/fixtures/fresh" });
+      threads.fresh = [];
+      directoryRevision = "changed";
+      document.dispatchEvent(new Event("visibilitychange"));
+    },
+    appendToolSession: () => {
+      threads.tools.push({
+        id: "external-tool",
+        title: "外部 Tools 会话",
+        updatedAt: 40,
+      });
+      directoryRevision = "changed-again";
+    },
     history,
     ui: () => ui,
   };
   window.cba = {
     projects: async () => {
-      await new Promise((done) => setTimeout(done, 280));
-      return new URLSearchParams(location.search).has("empty") ? [] : projects;
+      if (new URLSearchParams(location.search).has("holdStartup"))
+        await startupGate;
+      return new URLSearchParams(location.search).has("empty")
+        ? []
+        : projects.map((p) => ({ ...p }));
     },
     readUI: async () => ui,
     saveUI: async (o) => {
@@ -111,7 +136,17 @@ await page.addInitScript(() => {
       return () => {};
     },
     chooseProject: async () => projects[0],
-    threads: async (pid) => ({ threads: threads[pid], nextOffset: null }),
+    threads: async (pid, _offset, _limit, archived) => {
+      listings.push(pid);
+      return {
+        threads: archived ? [] : threads[pid].map((t) => ({ ...t })),
+        nextOffset: null,
+      };
+    },
+    catalogRevision: async () => ({
+      catalog: directoryRevision,
+      project: "unchanged",
+    }),
     history: async (p, id) => ({ entries: history[id], before: null }),
     settings: async () => projectSettings,
     setProfile: async () => projectSettings,
@@ -173,12 +208,13 @@ const snap = async (name) => {
     await page.screenshot({ path: path.join(artifacts, name + ".png") });
 };
 try {
-  await h();
+  await h("?holdStartup");
   await page
     .getByRole("status")
     .filter({ hasText: "正在打开本地工作区" })
     .waitFor();
   assert.equal(await by("project-open").count(), 0);
+  await page.evaluate(() => window.fixture.finishStartup());
   await page.getByText("从哪里开始？").waitFor();
   assert.equal(await by("send").isEnabled(), false);
   const splitter = page.getByRole("separator", { name: "项目侧栏宽度" });
@@ -196,6 +232,50 @@ try {
   await by("thread-thread-a").click();
   await page.getByText("入口检查", { exact: true }).waitFor();
   await by("composer-input").fill("需要保留的草稿");
+  const disclose = (id) => by("project-disclosure-" + id);
+  const nav = page.getByRole("navigation", { name: "项目与会话" });
+  const orchardHeading = page.getByRole("heading", { name: "审阅应用入口" });
+  assert.equal(await disclose("orchard").getAttribute("aria-expanded"), "true");
+  assert.equal(await disclose("tools").getAttribute("aria-expanded"), "false");
+  assert.equal(
+    await page.evaluate(() => window.fixture.listings.includes("tools")),
+    false,
+  );
+  await disclose("tools").focus();
+  await page.keyboard.press("Space");
+  await by("thread-thread-b").waitFor();
+  await orchardHeading.waitFor();
+  assert.equal(await disclose("orchard").getAttribute("aria-expanded"), "true");
+  assert.equal(await disclose("tools").getAttribute("aria-expanded"), "true");
+  assert.equal(
+    await by("project-orchard").getAttribute("aria-current"),
+    "true",
+  );
+  assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
+  // Discovery is a real scheduled catalog listener in App, mocked only below
+  // its API boundary. A refresh must not reinitialise the expansion set.
+  await page.evaluate(() => window.fixture.discover());
+  await by("project-fresh").waitFor();
+  for (const id of ["orchard", "tools"])
+    assert.equal(await disclose(id).getAttribute("aria-expanded"), "true");
+  assert.equal(await disclose("fresh").getAttribute("aria-expanded"), "false");
+  await disclose("tools").click();
+  await by("thread-thread-b").waitFor({ state: "hidden" });
+  await page.evaluate(() => window.fixture.appendToolSession());
+  await disclose("tools").click();
+  await by("thread-external-tool").waitFor();
+  await by("project-menu-tools").click();
+  await page.getByRole("menuitem", { name: "查看已归档会话" }).click();
+  await nav.getByText("没有归档会话").waitFor();
+  await orchardHeading.waitFor();
+  assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
+  await by("project-menu-tools").click();
+  await page.getByRole("menuitem", { name: "返回会话列表" }).click();
+  await by("thread-external-tool").waitFor();
+  await disclose("orchard").click();
+  await by("thread-thread-a").waitFor({ state: "hidden" });
+  await orchardHeading.waitFor();
+  assert.equal(await by("composer-input").inputValue(), "需要保留的草稿");
   await by("project-tools").click();
   await by("thread-thread-b").click();
   await by("project-orchard").click();
@@ -230,6 +310,13 @@ try {
   await page.getByRole("region", { name: "待发消息" }).waitFor();
   await page.evaluate(() => window.fixture.approval("live-thread-a", 0));
   await by("approve-once").waitFor();
+  await disclose("tools").click();
+  await by("stop").waitFor();
+  await by("approve-once").waitFor();
+  assert.equal(
+    await by("project-orchard").getAttribute("aria-current"),
+    "true",
+  );
   await page.evaluate(() =>
     window.fixture.emit("live-thread-a", {
       type: "preview",
@@ -350,6 +437,21 @@ try {
   await page.getByText("入口检查", { exact: true }).waitFor();
   await page.getByRole("button", { name: "切换侧栏" }).click();
   await page.setViewportSize({ width: 640, height: 570 });
+  await page.getByRole("button", { name: "切换侧栏" }).click();
+  await nav.waitFor();
+  const toolsWasOpen = await disclose("tools").getAttribute("aria-expanded");
+  await disclose("tools").click();
+  assert.notEqual(
+    await disclose("tools").getAttribute("aria-expanded"),
+    toolsWasOpen,
+  );
+  assert.equal(
+    await nav.isVisible(),
+    true,
+    "the disclosure cannot close the narrow sidebar",
+  );
+  assert.equal(await disclose("orchard").getAttribute("aria-expanded"), "true");
+  await page.getByRole("button", { name: "切换侧栏" }).click();
   await snap("04-compact-dark");
   await by("review-toggle").click();
   const regions = await page
@@ -448,6 +550,9 @@ try {
         "line draft",
         "dialog Escape, keyboard multiline",
         "selected thread and draft persist across projects",
+        "independent keyboard expansion, inactive archived list, and live/approval continuity",
+        "external discovery preserves multiple groups; reopening refreshes another group",
+        "narrow viewport disclosure does not dismiss navigation",
         "rename labels original target and never switches content",
         "deferred streaming preserves an older read position",
         "compact review preserves dock, inline Escape, long-line layout",
@@ -456,6 +561,9 @@ try {
       artifacts,
     }),
   );
+} catch (error) {
+  if (errors.length) console.error(errors);
+  throw error;
 } finally {
   await context.close();
   await browser.close();
