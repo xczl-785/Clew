@@ -59,13 +59,19 @@ fn command_tools_require_host_injection_and_keep_managed_exclusivity() {
         .find(|spec| spec.name() == "run_command")
         .unwrap();
     assert_eq!(run.concurrency(), ToolConcurrency::Exclusive);
-    assert!(run.description().contains("macOS Seatbelt"));
+    assert!(run.description().contains("/bin/sh command on macOS"));
+    assert!(run.description().contains("sandbox mode"));
+    assert!(
+        run.description()
+            .contains("No automatic retry or implicit unsandboxed fallback")
+    );
     assert!(!run.description().contains("PowerShell"));
     assert!(specs.iter().any(|spec| spec.name() == "poll_command"));
     assert!(specs.iter().any(|spec| spec.name() == "stop_command"));
     let context = tools.permission_context().unwrap();
     assert!(context.contains("apply_patch supports"));
-    assert!(context.contains("macOS Seatbelt"));
+    assert!(context.contains("Seatbelt and approval behavior"));
+    assert!(context.contains("not a sandbox-error fallback"));
     assert!(context.contains("process group"));
     assert!(
         tools

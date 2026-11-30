@@ -16,3 +16,11 @@
 - 此阶段测试使用合成模型/工作区，不接触日常环境或真实 API。Windows 物理终端、实时 provider 和完整 GUI 不在本次实测；前一阶段记录的全量基线故障不标绿。
 - 定向共 573 项通过：应用端测试 5；真实 stdio 3；旧 TUI 513（另 11 项既有忽略）；旧 CLI／审批／崩溃恢复／并行／取消 52。实际 Mac PTY 默认 Ctrl+Q、显式 TUI Ctrl+C 都退出码 0、恢复屏幕、未建对话。
 - 完整离线工作区 `cargo test --offline --locked --workspace --no-fail-fast`：1,679 通过、18 失败、21 忽略。16 项与上一阶段同机基线同名；另有两个未改动 fixture 本次并行出现的临时路径/线程锁错误（`skills_sync_lifecycle`、`steer_runtime_edges`），两组串行复查共 6 项全过。没有把失败计为通过；`cargo fmt --all -- --check` 和 `git diff --check` 通过。
+
+## 旧基线修复（用户单独授权）
+
+不改 stdio、TUI 路径、持久格式、命令权限或生产账号存储。非 Windows 的 12 个 SIWC 模型/协议测试以仅测试构建的合成 token 访问本机 HTTP 夹具，禁止代理和重定向；保留相同模型、HTTP、回放与 Agent 断言。Windows 原 DPAPI wire fixture 和原保护存储测试保持；非 Windows 新增生产构造器拒绝且不持久化的断言。未在本轮运行 Windows，也没有用真实 API 或账号。
+
+Skills 原生监听另记录物理父目录下的精确符号链接条目并在换目标时重新观察；不把父目录变成发现根，新增未关联 sibling 不触发的测试。两个 Mac 命令夹具核对当前平台与 sandbox 语义、保留功能权限断言；配置路径夹具分别要求普通仓库内路径拒绝写入及歧义路径提前拒绝，两者均不得创建副作用。原全量不绿的记录保留供比较。
+
+回归：16/16 原失败通过；独立 SIWC 13/13（含新增生产拒绝负例）。最终 `cargo test --offline --locked --workspace --no-fail-fast -- --test-threads=1` 1,699 通过、0 失败、21 既有忽略，含原 CLI、TUI 和刚交付的 stdio 真子进程。此前并行运行 1,697 通过、2 失败、21 忽略；两个未修改的 World State fixture 使用进程 ID+时间戳命名并看到成对的锁占用/文件消失，在最终串行全量均通过。本轮未修改这些并行夹具。

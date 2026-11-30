@@ -440,7 +440,12 @@ mod tests {
                 .iter()
                 .find(|spec| spec.name() == "run_command")
                 .unwrap();
-            assert!(run.description().contains("macOS Seatbelt"));
+            assert!(run.description().contains("/bin/sh command on macOS"));
+            assert!(run.description().contains("sandbox mode"));
+            assert!(
+                run.description()
+                    .contains("No automatic retry or implicit unsandboxed fallback")
+            );
             assert!(!run.description().contains("PowerShell"));
         }
 

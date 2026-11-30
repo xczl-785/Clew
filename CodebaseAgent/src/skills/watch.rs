@@ -19,7 +19,7 @@ struct Callback {
     active: AtomicBool,
     pending: AtomicBool,
     tx: mpsc::Sender<Message>,
-    roots: RwLock<Vec<PathBuf>>,
+    roots: RwLock<ObservationPaths>,
 }
 
 pub(crate) struct SkillWatcher {
@@ -97,8 +97,7 @@ fn notify_event(callback: &Weak<Callback>, event: notify::Result<Event>) {
                             .roots
                             .read()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .iter()
-                            .any(|root| path.starts_with(root) || root.starts_with(path))
+                            .matches(path)
                     })))
         }
         Err(error) => {
@@ -179,14 +178,36 @@ fn run(
     }
 }
 
-fn observation_paths(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut paths = roots.to_vec();
+struct ObservationPaths {
+    trees: Vec<PathBuf>,
+    link_entries: Vec<PathBuf>,
+}
+
+impl ObservationPaths {
+    fn matches(&self, path: &std::path::Path) -> bool {
+        self.link_entries.iter().any(|entry| entry == path)
+            || self
+                .trees
+                .iter()
+                .any(|root| path.starts_with(root) || root.starts_with(path))
+    }
+}
+
+fn observation_paths(roots: &[PathBuf]) -> ObservationPaths {
+    let mut paths = ObservationPaths {
+        trees: roots.to_vec(),
+        link_entries: Vec::new(),
+    };
     for root in roots {
+        // Native notifications may spell a link with its physical parent's
+        // path. Match only that entry: observing the link must not turn its
+        // entire parent directory into a Skills discovery root.
+        paths.link_entries.extend(symlink_entries(root));
         if let Some(existing) = root.ancestors().find(|path| path.is_dir())
             && let Ok(canonical) = std::fs::canonicalize(existing)
             && let Ok(suffix) = root.strip_prefix(existing)
         {
-            paths.push(canonical.join(suffix));
+            paths.trees.push(canonical.join(suffix));
         }
     }
     paths
@@ -230,6 +251,21 @@ fn install_plan(
     failure.map_or(Ok(()), Err)
 }
 
+fn symlink_entries(root: &std::path::Path) -> impl Iterator<Item = PathBuf> + '_ {
+    root.ancestors().filter_map(|ancestor| {
+        if !std::fs::symlink_metadata(ancestor)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+        let parent = ancestor.parent()?;
+        let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned());
+        Some(parent.join(ancestor.file_name()?))
+    })
+}
+
 fn watch_plan(roots: &[PathBuf]) -> BTreeMap<PathBuf, bool> {
     let mut plan = BTreeMap::new();
     for root in roots {
@@ -258,12 +294,9 @@ fn watch_plan(roots: &[PathBuf]) -> BTreeMap<PathBuf, bool> {
         }
         // A source may pass through a symlink above the final root. Observe the link
         // entry too, rather than only the old canonical destination's parent.
-        for ancestor in root.ancestors() {
-            if std::fs::symlink_metadata(ancestor).is_ok_and(|meta| meta.file_type().is_symlink())
-                && let Some(parent) = ancestor.parent()
-            {
-                let parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_owned());
-                plan.entry(parent).or_insert(false);
+        for entry in symlink_entries(root) {
+            if let Some(parent) = entry.parent() {
+                plan.entry(parent.to_owned()).or_insert(false);
             }
         }
     }
@@ -470,6 +503,25 @@ mod tests {
         changed(&rx);
         fs::write(root.join("nested").join("SKILL.md"), "after replacement").unwrap();
         changed(&rx);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn physical_parent_link_notifications_match_without_including_siblings() {
+        let dir = Directory::new();
+        let parent = dir.0.join("parent");
+        let alias = dir.0.join("alias");
+        let target = dir.0.join("elsewhere");
+        fs::create_dir(&parent).unwrap();
+        fs::create_dir_all(target.join("skills")).unwrap();
+        std::os::unix::fs::symlink(&parent, &alias).unwrap();
+        std::os::unix::fs::symlink(&target, parent.join("current")).unwrap();
+
+        let observed = observation_paths(&[alias.join("current/skills")]);
+        let physical = fs::canonicalize(&parent).unwrap();
+        assert!(observed.matches(&physical.join("current")));
+        assert!(!observed.matches(&physical.join("unrelated")));
+        assert!(observed.matches(&fs::canonicalize(&target).unwrap().join("skills/SKILL.md")));
     }
 
     #[cfg(unix)]

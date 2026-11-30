@@ -310,7 +310,7 @@ impl SiwcConnection {
     pub fn registration_id(&self) -> &str {
         &self.registration_id
     }
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn test_connection(
         root: PathBuf,
         registration_id: &str,

@@ -1077,11 +1077,7 @@ mod tests {
         let fixture = Fixture::new();
         let repo = fixture.0.join("repo");
         fs::create_dir(&repo).unwrap();
-        for path in [
-            repo.join("config.json"),
-            repo.join("new/deep/config.json"),
-            repo.join("new/../config.json"),
-        ] {
+        for path in [repo.join("config.json"), repo.join("new/deep/config.json")] {
             let store = ConfigStore::new(&path, Some(&repo)).unwrap();
             let snapshot = store.load().unwrap();
             assert!(
@@ -1093,6 +1089,14 @@ mod tests {
                     == ConfigStoreErrorKind::WriteProtected
             );
         }
+        // A missing ancestor followed by traversal is rejected earlier, at
+        // path binding, rather than being normalized into a writable target.
+        assert_eq!(
+            ConfigStore::new(repo.join("new/../config.json"), Some(&repo))
+                .err()
+                .as_deref(),
+            Some("invalid application config path")
+        );
         assert_eq!(fs::read_dir(repo).unwrap().count(), 0);
     }
 

@@ -28,15 +28,22 @@ impl Case {
         Self(root)
     }
     fn config(&self) -> SiwcModelConfig {
-        let connection = SiwcConnection::test_connection(
-            self.0.join("account"),
-            "registration",
-            "synthetic-access",
-        )
-        .unwrap();
-        SiwcModelConfig::new(
+        #[cfg(windows)]
+        let connection = TokenSource::Protected(Arc::new(
+            SiwcConnection::test_connection(
+                self.0.join("account"),
+                "registration",
+                "synthetic-access",
+            )
+            .unwrap(),
+        ));
+        #[cfg(not(windows))]
+        let connection = TokenSource::Synthetic {
+            scope_id: format!("siwc:test:{}", self.0.display()),
+        };
+        SiwcModelConfig::with_source(
             "thinking-model".to_owned(),
-            Arc::new(connection),
+            connection,
             Some("high".to_owned()),
             Duration::from_secs(2),
             Duration::from_secs(3),
@@ -750,4 +757,14 @@ async fn native_preview_separates_process_messages_and_hides_reasoning() {
     assert!(
         matches!(result.response,ModelResponse::WithState{reply,..} if matches!(*reply,ModelResponse::FinalText(ref text) if text=="hello"))
     );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn production_connection_reports_platform_unsupported_without_persisting() {
+    let case = Case::new();
+    let root = case.0.join("production-account");
+    let err = SiwcConnection::new(root.clone(), "registration".into()).unwrap_err();
+    assert_eq!(err.kind, AuthErrorKind::UnsupportedPlatform);
+    assert!(!root.exists());
 }

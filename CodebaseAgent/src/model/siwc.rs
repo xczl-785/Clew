@@ -15,10 +15,37 @@ pub const SIWC_RESPONSES_ENDPOINT: &str = "https://api.openai.com/v1/responses";
 #[derive(Clone)]
 pub struct SiwcModelConfig {
     model: String,
-    connection: Arc<SiwcConnection>,
+    connection: TokenSource,
     reasoning_effort: Option<String>,
     connect_timeout: Duration,
     read_timeout: Duration,
+}
+// Production always obtains tokens through the protected connection. The
+// synthetic source exists only inside this crate's unit-test build.
+#[derive(Clone)]
+enum TokenSource {
+    Protected(Arc<SiwcConnection>),
+    #[cfg(all(test, not(windows)))]
+    Synthetic {
+        scope_id: String,
+    },
+}
+impl TokenSource {
+    fn scope_id(&self) -> &str {
+        match self {
+            Self::Protected(connection) => connection.scope_id(),
+            #[cfg(all(test, not(windows)))]
+            Self::Synthetic { scope_id } => scope_id,
+        }
+    }
+
+    async fn access_token(&self) -> Result<String, crate::siwc_auth::SiwcAuthError> {
+        match self {
+            Self::Protected(connection) => connection.access_token().await,
+            #[cfg(all(test, not(windows)))]
+            Self::Synthetic { .. } => Ok("synthetic-access".to_owned()),
+        }
+    }
 }
 impl std::fmt::Debug for SiwcModelConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -45,6 +72,22 @@ impl SiwcModelConfig {
     pub fn new(
         model: String,
         connection: Arc<SiwcConnection>,
+        reasoning_effort: Option<String>,
+        connect_timeout: Duration,
+        read_timeout: Duration,
+    ) -> Result<Self, &'static str> {
+        Self::with_source(
+            model,
+            TokenSource::Protected(connection),
+            reasoning_effort,
+            connect_timeout,
+            read_timeout,
+        )
+    }
+
+    fn with_source(
+        model: String,
+        connection: TokenSource,
         reasoning_effort: Option<String>,
         connect_timeout: Duration,
         read_timeout: Duration,
@@ -97,7 +140,14 @@ pub struct SiwcModel {
 }
 impl SiwcModel {
     pub fn new(config: SiwcModelConfig) -> Self {
-        let client = crate::http_client_builder()
+        let builder = crate::http_client_builder();
+        #[cfg(all(test, not(windows)))]
+        let builder = if matches!(config.connection, TokenSource::Synthetic { .. }) {
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        let client = builder
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -131,6 +181,16 @@ impl Model for SiwcModel {
         let body = request_body(&self.config, &request).inspect_err(|error| {
             diagnostics::failure("request_projection", &error.diagnostic, None, 0);
         })?;
+        #[cfg(all(test, not(windows)))]
+        if matches!(self.config.connection, TokenSource::Synthetic { .. }) {
+            assert!(
+                self.endpoint.parse::<url::Url>().is_ok_and(|endpoint| {
+                    endpoint.scheme() == "http"
+                        && matches!(endpoint.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+                }),
+                "synthetic SIWC credentials may target only the test's IPv4 loopback HTTP fixture"
+            );
+        }
         let token = self
             .config
             .connection
