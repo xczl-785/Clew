@@ -184,19 +184,41 @@ impl ConfigStore {
     /// Read the existing credential-free model metadata for the Desktop
     /// projection without constructing Accounts (which refreshes on startup).
     pub(crate) fn desktop_model_memory(&self) -> Option<crate::model_memory::ModelMemory> {
-        let state = self.read_desktop_model_file(".model-state.json")?;
+        let state = self.read_desktop_file(".model-state.json", 8 * 1024 * 1024)?;
         let mut memory = crate::model_memory::ModelMemory::decode(&state).ok()?;
         memory
-            .restore_cache(&self.read_desktop_model_file(".model-cache.json")?)
+            .restore_cache(&self.read_desktop_file(".model-cache.json", 8 * 1024 * 1024)?)
             .ok()?;
         Some(memory)
     }
 
-    fn read_desktop_model_file(&self, suffix: &str) -> Option<Vec<u8>> {
-        const BYTES: u64 = 8 * 1024 * 1024;
+    pub(crate) fn desktop_can_restore(&self) -> bool {
+        self.desktop_backup().is_some()
+    }
+
+    pub(crate) fn desktop_restore(
+        &self,
+        base: &ConfigSnapshot,
+    ) -> Result<ConfigSnapshot, ConfigStoreError> {
+        self.logged_change("restore", || {
+            self.check_write_boundary()?;
+            let bytes = self
+                .desktop_backup()
+                .ok_or_else(|| ConfigStoreError::new(ConfigStoreErrorKind::BackupUnavailable))?;
+            self.commit(base, bytes)
+        })
+    }
+
+    fn desktop_backup(&self) -> Option<Vec<u8>> {
+        let bytes = self.read_desktop_file(".bak", 4 * 1024 * 1024)?;
+        decode(&bytes).ok()?;
+        Some(bytes)
+    }
+
+    fn read_desktop_file(&self, suffix: &str, bytes: u64) -> Option<Vec<u8>> {
         let path = self.auxiliary(suffix);
         let original = fs::symlink_metadata(&path).ok()?;
-        if !original.is_file() || original.len() > BYTES || resolve_path(&path).ok()? != path {
+        if !original.is_file() || original.len() > bytes || resolve_path(&path).ok()? != path {
             return None;
         }
         let mut options = OpenOptions::new();
@@ -209,7 +231,7 @@ impl ConfigStore {
         }
         let file = options.open(&path).ok()?;
         let opened = file.metadata().ok()?;
-        if !opened.is_file() || opened.len() > BYTES {
+        if !opened.is_file() || opened.len() > bytes {
             return None;
         }
         #[cfg(unix)]
@@ -230,8 +252,8 @@ impl ConfigStore {
             }
         }
         let mut buf = Vec::new();
-        file.take(BYTES + 1).read_to_end(&mut buf).ok()?;
-        (buf.len() as u64 <= BYTES).then_some(buf)
+        file.take(bytes + 1).read_to_end(&mut buf).ok()?;
+        (buf.len() as u64 <= bytes).then_some(buf)
     }
     pub fn save_model_state(
         &self,

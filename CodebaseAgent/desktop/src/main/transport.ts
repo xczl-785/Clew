@@ -251,12 +251,12 @@ export class Peer {
 // an unrestricted number of OS processes; live session commands do not share this queue.
 const dataWaiters: (() => void)[] = [];
 let dataRunning = 0;
-async function dataSlot() {
+async function dataSlot(immediate: boolean) {
   if (dataRunning < 6) {
     dataRunning++;
     return;
   }
-  if (dataWaiters.length >= 64) throw Error("data_queue_full");
+  if (immediate || dataWaiters.length >= 64) throw Error("data_queue_full");
   await new Promise<void>((r) => dataWaiters.push(r));
 }
 function releaseDataSlot() {
@@ -264,18 +264,28 @@ function releaseDataSlot() {
   if (next) next();
   else dataRunning--;
 }
-export async function query(file: string, request: Obj): Promise<unknown> {
-  await dataSlot();
+export async function query(
+  file: string,
+  request: Obj,
+  options: { timeoutMs?: number; immediate?: boolean } = {},
+): Promise<unknown> {
+  await dataSlot(options.immediate === true);
   try {
-    return await runQuery(file, request);
+    return await runQuery(file, request, options.timeoutMs ?? 30_000);
   } finally {
     releaseDataSlot();
   }
 }
-function runQuery(file: string, request: Obj): Promise<unknown> {
-  const args = JSON.stringify(request);
-  if (Buffer.byteLength(args) > 65536)
+function runQuery(
+  file: string,
+  request: Obj,
+  timeoutMs: number,
+): Promise<unknown> {
+  const stdin = Buffer.from(JSON.stringify(request) + "\n", "utf8");
+  if (stdin.length > 65_536) {
+    stdin.fill(0);
     return Promise.reject(Error("invalid_data_query"));
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(file, ["desktop-data"], {
         stdio: "pipe",
@@ -295,7 +305,7 @@ function runQuery(file: string, request: Obj): Promise<unknown> {
     const timer = setTimeout(() => {
       child.kill();
       settle(() => reject(Error("data_query_timeout")));
-    }, 30000);
+    }, timeoutMs);
     timer.unref();
     child.stdout.on("data", (b: Buffer) => {
       bytes += b.length;
@@ -328,6 +338,9 @@ function runQuery(file: string, request: Obj): Promise<unknown> {
         }
       }),
     );
-    child.stdin.end(args + "\n");
+    // Short lived private pipe only, never argv, env, ShellUI, or diagnostics.
+    // Node/structured-clone may make transient copies; do not promise wiping
+    // their internal memory. Clear the buffer we do own after use.
+    child.stdin.end(stdin, () => stdin.fill(0));
   });
 }

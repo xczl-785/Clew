@@ -25,7 +25,9 @@ const PERMISSIONS = [
 export const knownPermission = (value: string): value is PermissionMode =>
   PERMISSIONS.some((p) => p.id === value);
 const canChoose = (p: Profile) =>
-  p.credentialStatus === "not_required" || p.credentialStatus === "unverified";
+  p.credentialStatus === "not_required" ||
+  p.credentialStatus === "unverified" ||
+  p.credentialStatus === "protected_configured";
 const reason = (p: Profile) =>
   p.credentialStatus === "env_missing"
     ? "缺少所需的环境凭据"
@@ -94,7 +96,7 @@ export function LaunchModelChoices({
       else if (choice.id === selected) available.unshift(choice);
       else available.push(choice);
     }
-    if ((loaded || selected) && !needle)
+    if ((profiles.length || selected) && (loaded || selected) && !needle)
       available.unshift({
         id: "",
         label: "使用共享默认",
@@ -290,7 +292,7 @@ export function LaunchModelChoices({
         )}
         {loaded && !profiles.length && (
           <p className="compose-choice-empty">
-            未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。
+            未找到可选模型。可在下方「管理模型与接入」里添加。
           </p>
         )}
       </div>

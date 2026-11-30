@@ -40,6 +40,8 @@ type Props = {
   project: Project;
   projects: Project[];
   sharedSettings?: Settings;
+  onManageModels: () => void;
+  onModelSetupState: (state: "first" | "credential" | null) => void;
   contextMeasurement?: ContextMeasurement;
   fresh: boolean;
   locked: boolean;
@@ -257,6 +259,8 @@ export function ComposerToolbar({
   project,
   projects,
   sharedSettings,
+  onManageModels,
+  onModelSetupState,
   contextMeasurement,
   fresh,
   locked,
@@ -374,6 +378,18 @@ export function ComposerToolbar({
     : (profile && (modelLabels.get(profile) || profile)) ||
       (settings?.defaultProfile && modelLabels.get(settings.defaultProfile)) ||
       "模型";
+  useEffect(() => {
+    onModelSetupState(
+      locked || connected || !settings
+        ? null
+        : settings.diagnostic === "no_visible_profile" ||
+            settings.profiles.length === 0
+          ? "first"
+          : sharedProfile?.credentialStatus === "env_missing"
+            ? "credential"
+            : null,
+    );
+  }, [locked, connected, settings, sharedProfile, onModelSetupState]);
   const launchLabel = fresh ? "首次发送时" : "下次续写时";
   useLayoutEffect(() => {
     if (opened?.type !== "context" || (contextMeasurement && !locked)) return;
@@ -681,9 +697,17 @@ export function ComposerToolbar({
                   }}
                 />
               )}
-              {connected && settings && !profileEntries.length && (
-                <p>未找到可选模型。请先在 CBA CLI/TUI 配置可见模型。</p>
-              )}
+              <button
+                type="button"
+                className="compose-model-settings-link"
+                data-testid="composer-manage-models"
+                onClick={() => {
+                  close();
+                  onManageModels();
+                }}
+              >
+                管理模型与接入
+              </button>
             </div>
           )}
           {menu.type === "reasoning" && (

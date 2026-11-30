@@ -34,7 +34,11 @@ export type Settings = {
     id: string;
     model: string;
     credentialStatus?:
-      "env_missing" | "unverified" | "not_required" | "unknown";
+      | "env_missing"
+      | "unverified"
+      | "not_required"
+      | "protected_configured"
+      | "unknown";
     displayName?: string | null;
     service?: string;
     backend?: string;
@@ -53,6 +57,56 @@ export type Settings = {
   version: string;
   permission: string;
 };
+export type ModelProtocolId = "chat_completions" | "responses";
+export type ModelServiceAuth = "none" | "environment" | "protected" | "account";
+export type ModelSetup = Omit<Settings, "profiles"> & {
+  status: "empty" | "configured" | "invalid";
+  canRestore: boolean;
+  protectedStorage: boolean;
+  providers: {
+    backend: string;
+    label: string;
+    baseUrl: string | null;
+    protocols: ModelProtocolId[];
+  }[];
+  services: {
+    id: string;
+    backend: string;
+    displayName: string | null;
+    baseUrl: string | null;
+    authKind: ModelServiceAuth;
+    probeAvailable: boolean;
+    credentialStatus?: Settings["profiles"][number]["credentialStatus"];
+    visible: boolean;
+    reasoningDialect: string | null;
+    reasoningLevels: string[];
+  }[];
+  profiles: (Settings["profiles"][number] & {
+    contextWindowTokens: number;
+    maxOutputTokens: number;
+  })[];
+};
+export type ModelSetupDraft = {
+  profileId?: string;
+  serviceId?: string;
+  backend?: string;
+  baseUrl?: string;
+  serviceName?: string;
+  model: string;
+  displayName?: string;
+  protocol: ModelProtocolId;
+  // No secret or credential handle can enter the main renderer.
+  auth:
+    | { kind: "keep" | "none" | "protected" }
+    | { kind: "environment"; variable: string };
+  reasoningDialect?: string;
+  reasoningLevels?: string[];
+  contextWindowTokens?: number;
+  maxOutputTokens?: number;
+  makeDefault?: boolean;
+};
+export type SavedModelSetup = ModelSetup & { savedProfileId: string };
+export type ModelProbe = { status: "passed"; profileId: string };
 export type Review = {
   kind: "git" | "not-repo";
   files: { path: string; status: string; staged: boolean; unstaged: boolean }[];
@@ -166,9 +220,24 @@ export interface DesktopAPI {
     limit?: number,
   ): Promise<History>;
   chooseReference(projectId: string): Promise<string | null>;
+  modelSettings(projectId?: string): Promise<ModelSetup>;
+  saveModelSetup(
+    projectId: string | undefined,
+    version: string,
+    draft: ModelSetupDraft,
+  ): Promise<SavedModelSetup>;
+  probeModel(
+    projectId: string | undefined,
+    profileId: string,
+    version: string,
+  ): Promise<ModelProbe>;
+  restoreModelConfig(
+    projectId: string | undefined,
+    version: string,
+  ): Promise<ModelSetup>;
   settings(projectId: string): Promise<Settings>;
   setProfile(
-    projectId: string,
+    projectId: string | undefined,
     profile: string,
     version: string,
   ): Promise<Settings>;
@@ -178,7 +247,7 @@ export interface DesktopAPI {
     version: string,
   ): Promise<Settings>;
   setReasoning(
-    projectId: string,
+    projectId: string | undefined,
     profile: string,
     effort: string,
     version: string,

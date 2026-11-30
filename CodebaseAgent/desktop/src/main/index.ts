@@ -13,6 +13,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { realpath, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { askProtectedSecret } from "./credential-prompt.ts";
+import { createModelSetupHandlers } from "./model-settings.ts";
 import { checkedWebLink } from "./web-link.ts";
 import { sameProject } from "./identity.ts";
 import { Peer, query } from "./transport.ts";
@@ -161,8 +163,43 @@ async function changeArchived(
     id: threadId(id),
   });
 }
+function modelSettingsRepo(projectKey: unknown) {
+  // First-run Desktop settings need no opened project. The sidecar always
+  // resolves its own fixed application data root, never one from renderer IPC.
+  return projectKey === undefined ? undefined : project(projectKey).path;
+}
+function modelSettingsWindow() {
+  if (!win || win.isDestroyed() || closing)
+    throw Error("confirmation_cancelled");
+  return win;
+}
 function routes() {
+  const models = createModelSetupHandlers({
+    resolveRepo: modelSettingsRepo,
+    query: (request, options) => {
+      modelSettingsWindow();
+      return query(bin, request, options);
+    },
+    confirm: async (message, detail) => {
+      const owner = modelSettingsWindow();
+      const choice = await dialog.showMessageBox(owner, {
+        type: "question",
+        buttons: ["取消", "继续"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        message,
+        detail,
+      });
+      if (choice.response !== 1 || owner !== modelSettingsWindow())
+        throw Error("confirmation_cancelled");
+    },
+    requestProtectedSecret: () => askProtectedSecret(modelSettingsWindow()),
+    protectedSupported:
+      process.platform === "win32" || process.platform === "darwin",
+  });
   const handlers: Record<string, (...args: any[]) => unknown> = {
+    ...models,
     openWebLink: async (raw) => {
       const u = checkedWebLink(raw);
       if (!win) return;
@@ -313,7 +350,7 @@ function routes() {
     setReasoning: (k, profile, effort, version) =>
       query(bin, {
         op: "setReasoning",
-        repo: project(k).path,
+        repo: modelSettingsRepo(k),
         profile: text(profile, 512),
         effort: text(effort, 128),
         version: text(version, 256),
@@ -350,7 +387,7 @@ function routes() {
     setProfile: (k, profile, version) =>
       query(bin, {
         op: "setProfile",
-        repo: project(k).path,
+        repo: modelSettingsRepo(k),
         profile: text(profile, 512),
         version: text(version, 256),
       }),

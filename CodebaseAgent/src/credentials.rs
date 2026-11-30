@@ -18,6 +18,13 @@ pub(crate) trait CredentialStore {
 
 pub(crate) struct SystemCredentials;
 
+impl SystemCredentials {
+    /// Support is a platform fact, not an assertion that a vault is unlocked or accessible.
+    pub(crate) const fn supported() -> bool {
+        cfg!(any(windows, target_os = "macos"))
+    }
+}
+
 fn fresh_reference() -> String {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let timestamp = std::time::SystemTime::now()
@@ -119,10 +126,202 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use security_framework::{
+        item::{ItemClass, ItemSearchOptions},
+        os::macos::keychain::{SecKeychain, SecPreferencesDomain},
+    };
+    use security_framework_sys::base::errSecItemNotFound;
+
+    const SERVICE: &str = "CodebaseAgent/model-service";
+    // Match the application credential size limit on Windows.
+    const MAX_BYTES: usize = 2560;
+
+    fn native_error(_: security_framework::base::Error) -> String {
+        "macOS Keychain access failed; check that your user keychain is unlocked and this CBA executable has access".to_owned()
+    }
+
+    // Keychain Services' UI permission is process-wide. Scope/serialize the no-prompt
+    // guard in this client only. Never unlock the keychain, edit its ACL or change prefs.
+    fn without_prompt<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = GUARD
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _no_ui = if SecKeychain::user_interaction_allowed().map_err(native_error)? {
+            Some(SecKeychain::disable_user_interaction().map_err(native_error)?)
+        } else {
+            None
+        };
+        run()
+    }
+
+    // Select exactly one per-user keychain, never the machine-wide or global search list.
+    fn user_keychain() -> Result<SecKeychain, String> {
+        SecKeychain::default_for_domain(SecPreferencesDomain::User).map_err(native_error)
+    }
+
+    fn validate_ref(reference: &str) -> Result<(), String> {
+        valid_reference(reference)
+            .then_some(())
+            .ok_or_else(|| "invalid local credential reference".to_owned())
+    }
+
+    fn read_exact(keychain: &SecKeychain, reference: &str) -> Result<Option<String>, String> {
+        match keychain.find_generic_password(SERVICE, reference) {
+            Ok((secret, _)) => std::str::from_utf8(secret.as_ref())
+                .map(|s| Some(s.to_owned()))
+                .map_err(|_| "invalid protected local credential encoding".to_owned()),
+            Err(e) if e.code() == errSecItemNotFound => Ok(None),
+            Err(e) => Err(native_error(e)),
+        }
+    }
+
+    fn insert_exact(keychain: &SecKeychain, reference: &str, secret: &str) -> Result<(), String> {
+        // Add-only (not set/upsert). A collision must never overwrite even another CBA item.
+        keychain
+            .add_generic_password(SERVICE, reference, secret.as_bytes())
+            .map_err(native_error)
+    }
+
+    fn delete_exact(keychain: &SecKeychain, reference: &str) -> Result<(), String> {
+        match ItemSearchOptions::new()
+            .keychains(std::slice::from_ref(keychain))
+            .class(ItemClass::generic_password())
+            .service(SERVICE)
+            .account(reference)
+            .delete()
+        {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == errSecItemNotFound => Ok(()),
+            Err(e) => Err(native_error(e)),
+        }
+    }
+
+    impl CredentialStore for SystemCredentials {
+        fn read(&self, reference: &str) -> Result<Option<String>, String> {
+            validate_ref(reference)?;
+            without_prompt(|| read_exact(&user_keychain()?, reference))
+        }
+
+        fn create(&self, secret: &str) -> Result<String, String> {
+            if secret.trim().is_empty() || secret.len() > MAX_BYTES {
+                return Err(
+                    "local credential must be nonempty and fit the platform limit".to_owned(),
+                );
+            }
+            without_prompt(|| {
+                let reference = fresh_reference();
+                insert_exact(&user_keychain()?, &reference, secret)?;
+                Ok(reference)
+            })
+        }
+
+        fn delete(&self, reference: &str) -> Result<(), String> {
+            validate_ref(reference)?;
+            without_prompt(|| delete_exact(&user_keychain()?, reference))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use security_framework::os::macos::keychain::CreateOptions;
+
+        #[test]
+        fn malformed_requests_are_rejected_before_opening_any_keychain() {
+            assert!(SystemCredentials.read("not/a/reference").is_err());
+            assert!(SystemCredentials.delete("").is_err());
+            assert!(SystemCredentials.create("  ").is_err());
+            assert!(
+                SystemCredentials
+                    .create(&"x".repeat(MAX_BYTES + 1))
+                    .is_err()
+            );
+        }
+
+        #[test]
+        #[ignore = "manual macOS QA: native cleanup tool, synthetic items in two private files only"]
+        fn external_cleanup_of_new_fixture_item_is_exact_and_unattended() {
+            use std::process::{Command, Stdio};
+            use std::time::{Duration, Instant};
+            let dir = tempfile::tempdir().unwrap();
+            let item = fresh_reference();
+            without_prompt(|| {
+                let create = |name: &str| CreateOptions::new()
+                    .password("fixture-private-file-only").prompt_user(false)
+                    .create(dir.path().join(name)).map_err(native_error);
+                let one = create("fixture-one.keychain")?;
+                let two = create("fixture-two.keychain")?;
+                insert_exact(&one, &item, "synthetic-one")?;
+                insert_exact(&two, &item, "synthetic-two")?;
+                // A different executable removes exactly our new item, never the secret
+                // or a whole keychain. No interactive fallback if the OS wants a person.
+                let mut child = Command::new("/usr/bin/security")
+                    .args(["delete-generic-password", "-s", SERVICE, "-a", &item])
+                    .arg(dir.path().join("fixture-one.keychain"))
+                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                    .spawn().unwrap();
+                let started = Instant::now();
+                loop {
+                    if let Some(status) = child.try_wait().unwrap() {
+                        assert!(status.success(), "native cleanup did not succeed");
+                        break;
+                    }
+                    if started.elapsed() > Duration::from_secs(2) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        panic!("native cleanup did not finish unattended; do not test against the user vault");
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                assert!(read_exact(&one, &item)?.is_none());
+                assert!(read_exact(&two, &item)?.as_deref() == Some("synthetic-two"));
+                delete_exact(&two, &item)?;
+                Ok(())
+            }).unwrap();
+        }
+
+        #[test]
+        fn macos_private_keychain_isolated_roundtrip_and_scope() {
+            // Explicit private files, not the user's default keychain or search list.
+            // Apple's StorageManager does not register these non-login/system paths.
+            let dir = tempfile::tempdir().unwrap();
+            without_prompt(|| {
+                let create = |name: &str| {
+                    CreateOptions::new()
+                        .password("fixture-private-file-only")
+                        .prompt_user(false)
+                        .create(dir.path().join(name))
+                        .map_err(native_error)
+                };
+                let one = create("fixture-one.keychain")?;
+                let two = create("fixture-two.keychain")?;
+                let reference = fresh_reference();
+                assert!(read_exact(&one, &reference)?.is_none());
+                insert_exact(&one, &reference, "synthetic-one")?;
+                insert_exact(&two, &reference, "synthetic-two")?;
+                assert!(insert_exact(&one, &reference, "must-not-replace").is_err());
+                assert!(read_exact(&one, &reference)?.as_deref() == Some("synthetic-one"));
+                delete_exact(&one, &reference)?;
+                delete_exact(&one, &reference)?;
+                assert!(read_exact(&one, &reference)?.is_none());
+                assert!(read_exact(&two, &reference)?.as_deref() == Some("synthetic-two"));
+                delete_exact(&two, &reference)?;
+                assert!(read_exact(&two, &reference)?.is_none());
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 impl CredentialStore for SystemCredentials {
     fn read(&self, _: &str) -> Result<Option<String>, String> {
-        Err("protected local credentials are currently supported only on Windows; use environment authentication".to_owned())
+        Err("protected local credentials are currently supported only on macOS and Windows; use environment authentication".to_owned())
     }
     fn create(&self, _: &str) -> Result<String, String> {
         self.read("").map(|_| fresh_reference())

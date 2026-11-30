@@ -33,6 +33,7 @@ import {
   useChildCatalog,
 } from "./Extensions";
 import { ComposerToolbar } from "./ComposerToolbar";
+import { ModelManagement } from "./ModelManagement";
 import { ReviewPane, errText } from "./review";
 import { ConversationFindBar, useConversationFind } from "./conversation-find";
 import { UsagePanel } from "./UsagePanel";
@@ -73,6 +74,7 @@ type View = {
   /** Desktop-only choice for the next sidecar open of this view, not shared configuration. */
   launchProfile?: string;
   busy?: boolean;
+  modelSetupFailure?: boolean;
   error?: string;
 };
 type ArchiveFailure = {
@@ -83,8 +85,14 @@ type ArchiveFailure = {
 };
 const isWriterConflict = (code: string) =>
   /\bthread_(?:already_)?active\b/.test(code);
+const missingModelSetup = (value: string) =>
+  /\b(?:model_unavailable|model_credentials_unavailable|model_settings_unavailable|settings_unavailable|config_unavailable)\b/.test(
+    value,
+  );
 const apiError = (e: unknown) => {
   const s = errText(e);
+  if (missingModelSetup(s))
+    return "未能为这次会话准备可用模型。草稿仍在，请核对模型和接入。";
   if (/thread_archived/.test(s)) return "此会话已归档。恢复后才能继续。";
   if (/invalid_archive_state/.test(s))
     return "无法验证归档状态，已保留会话为只读。";
@@ -93,8 +101,6 @@ const apiError = (e: unknown) => {
   if (/project_removal_in_progress/.test(s)) return "正在移除项目，请稍候。";
   if (/\b(?:invalid_model_profile|model_profile_unavailable)\b/.test(s))
     return "选择的模型配置已无法打开。草稿仍在，请在「模型配置」里重新选择或使用共享默认。";
-  if (/\bmodel_credentials_unavailable\b/.test(s))
-    return "桌面尚不能确认所选模型的凭据。草稿仍在，请核对凭据或选择其他配置。";
   if (isWriterConflict(s))
     return "本次未能执行：另一个客户端当时在使用。若在此桌面，请从顶栏释放；若在 TUI 或另一客户端，请在那边结束或释放后重试。";
   return s;
@@ -169,6 +175,7 @@ function Conversation({
   findBlocked,
   prepareFind,
   openProject,
+  openModelManagement,
   openComposerProject,
   chooseComposerProject,
   composerProjects,
@@ -210,6 +217,7 @@ function Conversation({
   composeFocus: number;
   consumeComposeFocus: () => void;
   openProject: () => void;
+  openModelManagement: () => void;
   openComposerProject: () => void;
   chooseComposerProject: (id: string) => void;
   composerProjects: Project[];
@@ -230,7 +238,10 @@ function Conversation({
   const s = useLive(v?.sid),
     [visible, setVisible] = useState(64),
     [approving, setApproving] = useState<number[]>([]),
-    [localErr, showErr] = useState("");
+    [localErr, showErr] = useState(""),
+    [setupNeeded, setSetupNeeded] = useState<"first" | "credential" | null>(
+      null,
+    );
   const near = useRef(true),
     sc = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
@@ -385,6 +396,10 @@ function Conversation({
       return;
     }
     if (!canSubmit) return;
+    if (!hasOwner && setupNeeded) {
+      openModelManagement();
+      return;
+    }
     showErr("");
     jumpLatest();
     void act(draft);
@@ -577,7 +592,26 @@ function Conversation({
         {empty ? (
           <section className="welcome">
             {project ? (
-              <h2>从哪里开始？</h2>
+              <>
+                <h2>从哪里开始？</h2>
+                {setupNeeded && !v?.modelSetupFailure && (
+                  <>
+                    <p>
+                      {setupNeeded === "first"
+                        ? "先配置一个模型，再发送你的第一条消息。"
+                        : "当前模型缺少所需凭据。你也可以在输入框切换模型。"}
+                    </p>
+                    <button
+                      type="button"
+                      className="welcome-pick primary"
+                      data-testid="welcome-model-setup"
+                      onClick={openModelManagement}
+                    >
+                      配置模型
+                    </button>
+                  </>
+                )}
+              </>
             ) : (
               <>
                 <Mark large />
@@ -591,6 +625,14 @@ function Conversation({
                 >
                   <Icon n="folder" size={16} />
                   {projectOpening ? "正在选择…" : "打开文件夹"}
+                </button>
+                <button
+                  type="button"
+                  className="link model-welcome-link"
+                  data-testid="global-model-setup"
+                  onClick={openModelManagement}
+                >
+                  配置模型
                 </button>
               </>
             )}
@@ -761,6 +803,16 @@ function Conversation({
                   <div className="inline-error workbench-error" role="alert">
                     <b>{state === "closed" ? "连接已断开" : "未能完成操作"}</b>
                     <span>{error}</span>
+                    {v?.modelSetupFailure && (
+                      <button
+                        type="button"
+                        className="link"
+                        data-testid="model-setup-error-action"
+                        onClick={openModelManagement}
+                      >
+                        管理模型与接入
+                      </button>
+                    )}
                   </div>
                 )}
                 {s.asks.map((a) => (
@@ -824,6 +876,8 @@ function Conversation({
                   project={project}
                   projects={composerProjects}
                   sharedSettings={composerSettings}
+                  onManageModels={openModelManagement}
+                  onModelSetupState={setSetupNeeded}
                   contextMeasurement={
                     hasOwner &&
                     s.contextMeasurement &&
@@ -1011,12 +1065,18 @@ function App() {
       | ""
       | "search"
       | "settings"
+      | "models"
       | "skills"
       | "agents"
       | "manage"
       | "usage"
       | "remove-project"
     >(""),
+    [modelRoute, setModelRoute] = useState<{
+      projectId?: string;
+      viewKey?: string;
+      fromSettings: boolean;
+    }>(),
     [agentsFor, setAgentsFor] = useState(""),
     [skillsInsertion, setSkillsInsertion] = useState<{
       key: string;
@@ -1587,6 +1647,14 @@ function App() {
         if (settingReq.current === seq) setSettingsBusy(false);
       });
   }, [dlg, pid, settingsRetry]);
+  const openModels = (fromSettings = false) => {
+    setModelRoute({
+      projectId: p?.id,
+      viewKey: visibleView?.key,
+      fromSettings,
+    });
+    dialog("models");
+  };
   const saveProfile = async (id: string) => {
     if (!settings || !p) return;
     const seq = ++settingReq.current;
@@ -1815,6 +1883,7 @@ function App() {
       ...o,
       busy: true,
       error: "",
+      modelSetupFailure: false,
       writerConflict: false,
     }));
     try {
@@ -1873,7 +1942,12 @@ function App() {
           error: "",
         }));
         void page(origin.pid, 0, archiveView(origin.pid));
-      } else patchView(k, (o) => ({ ...o, error: apiError(e) }));
+      } else
+        patchView(k, (o) => ({
+          ...o,
+          error: apiError(e),
+          modelSetupFailure: missingModelSetup(raw),
+        }));
     } finally {
       locks.current.delete(k);
       patchView(k, (o) => ({ ...o, busy: false }));
@@ -2500,6 +2574,7 @@ function App() {
         release={() => void release()}
         review={() => setReviews((x) => !x)}
         openProject={() => void add()}
+        openModelManagement={() => openModels()}
         openComposerProject={() => void add(true)}
         chooseComposerProject={selectComposerProject}
         composerProjects={projects
@@ -2740,6 +2815,48 @@ function App() {
           close={() => dialog("")}
         />
       )}
+      {dlg === "models" && modelRoute && (
+        <ModelManagement
+          key={modelRoute.projectId || "global"}
+          projectId={modelRoute.projectId}
+          fromSettings={modelRoute.fromSettings}
+          close={() => {
+            dialog(modelRoute.fromSettings ? "settings" : "");
+            if (
+              !modelRoute.fromSettings &&
+              modelRoute.viewKey === visibleView?.key &&
+              visibleView
+            ) {
+              setFocusConversation((old) => ({
+                key: visibleView.key,
+                revision: (old?.revision || 0) + 1,
+              }));
+            }
+          }}
+          accepted={(snapshot) => {
+            if (
+              snapshot.status !== "invalid" &&
+              modelRoute.projectId &&
+              modelRoute.projectId === p?.id
+            ) {
+              const {
+                version,
+                diagnostic,
+                permission,
+                defaultProfile,
+                profiles,
+              } = snapshot;
+              acceptSettings(modelRoute.projectId, {
+                version,
+                diagnostic,
+                permission,
+                defaultProfile,
+                profiles,
+              });
+            }
+          }}
+        />
+      )}
       {dlg === "settings" && (
         <SettingsDialog
           theme={ui.theme || "system"}
@@ -2754,6 +2871,7 @@ function App() {
           error={settingsProblem}
           retry={() => setSettingsRetry((n) => n + 1)}
           close={() => dialog("")}
+          onManageModels={() => openModels(true)}
           onProfile={(id) => void saveProfile(id)}
           onPermission={(mode) => void changePermission(mode)}
           onReasoning={(id, effort) => void changeReasoning(id, effort)}

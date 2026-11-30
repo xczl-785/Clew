@@ -587,6 +587,7 @@ type SettingsProps = {
   error?: string;
   close: () => void;
   retry?: () => void;
+  onManageModels: () => void;
   onProfile: (id: string) => void;
   onPermission: (mode: string) => void;
   onReasoning: (profile: string, effort: string) => void;
@@ -597,6 +598,7 @@ const statusText = {
     "本桌面缺少所需的环境凭据。设为默认不会补上凭据，请从正确配置的环境重启。",
   unverified: "已找到环境凭据，未验证连通性。",
   not_required: "配置不要求凭据，未验证连通性。",
+  protected_configured: "系统凭据已配置，未验证连通性。",
   unknown: "离线无法确认凭据或连通性。",
 };
 function modeLabel(mode?: string) {
@@ -620,6 +622,7 @@ export function SettingsDialog({
   error,
   close,
   retry,
+  onManageModels,
   onProfile,
   onPermission,
   onReasoning,
@@ -668,6 +671,14 @@ export function SettingsDialog({
               默认模型与 CLI/TUI 共用。输入框临时选的模型只用于本次打开会话。
             </p>
           </header>
+          <button
+            type="button"
+            className="link"
+            data-testid="settings-manage-models"
+            onClick={onManageModels}
+          >
+            管理模型与接入
+          </button>
           {error && (
             <div className="inline-error" role="alert">
               <span>{error}</span>
@@ -679,7 +690,9 @@ export function SettingsDialog({
             </div>
           )}
           {!project ? (
-            <p className="minor">先打开文件夹，再查看模型和权限。</p>
+            <p className="minor">
+              模型可以直接配置。打开文件夹后可核对会话的默认权限。
+            </p>
           ) : !settings ? (
             busy ? (
               <p role="status" className="minor">
@@ -720,7 +733,7 @@ export function SettingsDialog({
                 </label>
               ) : (
                 <p className="minor">
-                  未找到可选模型。请先在 CBA CLI/TUI 设置一个可见模型。
+                  未找到可选模型。可在「管理模型与接入」里添加。
                 </p>
               )}
               {current && (

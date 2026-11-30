@@ -1404,9 +1404,23 @@ pub enum ProductionModel {
 }
 impl ProductionModel {
     pub fn new(config: ProductionModelConfig) -> Self {
+        Self::new_with_redirects(config, true)
+    }
+
+    /// For the Desktop's confirmed one-shot probe only. Normal sessions keep
+    /// their existing HTTP policy; an approved endpoint cannot redirect this probe.
+    pub fn new_desktop_probe(config: ProductionModelConfig) -> Self {
+        Self::new_with_redirects(config, false)
+    }
+
+    fn new_with_redirects(config: ProductionModelConfig, follow_redirects: bool) -> Self {
         match config {
-            ProductionModelConfig::Custom(config) => Self::Custom(ConfiguredModel::new(config)),
-            ProductionModelConfig::Sdk(config) => Self::Sdk(SdkModel::new(config)),
+            ProductionModelConfig::Custom(config) => Self::Custom(
+                ConfiguredModel::new_with_redirects(config, follow_redirects),
+            ),
+            ProductionModelConfig::Sdk(config) => {
+                Self::Sdk(SdkModel::new_with_redirects(config, follow_redirects))
+            }
             ProductionModelConfig::Siwc(config) => Self::Siwc(super::SiwcModel::new(config)),
         }
     }
@@ -1460,7 +1474,7 @@ pub struct SdkModel {
     config: ConfiguredModelConfig,
 }
 impl SdkModel {
-    fn new(config: SdkModelConfig) -> Self {
+    fn new_with_redirects(config: SdkModelConfig, follow_redirects: bool) -> Self {
         let SdkModelConfig {
             provider,
             transport: config,
@@ -1469,6 +1483,9 @@ impl SdkModel {
         let mut http = crate::http_client_builder()
             .connect_timeout(config.connect_timeout)
             .read_timeout(config.read_timeout);
+        if !follow_redirects {
+            http = http.redirect(reqwest::redirect::Policy::none());
+        }
         if matches!(
             url.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]" | "::1")

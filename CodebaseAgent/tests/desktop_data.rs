@@ -6,6 +6,7 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 struct Case {
@@ -16,13 +17,16 @@ struct Case {
 }
 impl Case {
     fn new() -> Self {
+        static CASE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        // Multiple tests on macOS may observe the same wall-clock nanosecond.
         let dir = std::env::temp_dir().join(format!(
-            "cba-desktop-data-{}-{}",
+            "cba-desktop-data-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            CASE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         for name in ["home", "repo", "other"] {
             fs::create_dir_all(dir.join(name)).unwrap();
@@ -416,7 +420,14 @@ fn credential_diagnostics_report_only_local_presence_not_account_or_service_read
     assert_eq!(absent["diagnostic"], "configured");
     assert_eq!(status(&absent, "deepseek"), "env_missing");
     assert_eq!(status(&absent, "strata"), "not_required");
-    assert_eq!(status(&absent, "secure"), "unknown");
+    assert_eq!(
+        status(&absent, "secure"),
+        if cfg!(any(windows, target_os = "macos")) {
+            "protected_configured"
+        } else {
+            "unknown"
+        }
+    );
     assert_eq!(
         status(
             &c.call_with_env(req.clone(), true, &[(NAME, "   ")]),
@@ -944,4 +955,344 @@ fn desktop_reasoning_enumerates_known_policies_and_uses_the_same_allowlist_for_c
         profile(&defaults, "strata-responses")["reasoning"],
         profile(&ready, "strata-responses")["reasoning"]
     );
+}
+
+#[test]
+fn standalone_model_setup_bootstraps_without_project_preserves_scope_and_restores_backup() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(first["status"], "empty");
+    assert_eq!(first["profiles"], json!([]));
+    assert_eq!(first["canRestore"], false);
+    assert_eq!(
+        first["protectedStorage"],
+        cfg!(any(windows, target_os = "macos"))
+    );
+    assert!(
+        first["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["backend"] == "openai_sdk")
+    );
+    assert!(
+        !c.root.path().exists(),
+        "reading setup on first launch is non-mutating"
+    );
+
+    let custom = json!({"backend":"custom","baseUrl":"http://127.0.0.1:49123/v1","model":"fixture-generate",
+        "displayName":"First local fixture","protocol":"responses","auth":{"kind":"none"},"reasoningLevels":["low","high"]});
+    let created = c.call(
+        json!({"op":"saveModelSetup","version":first["version"],"draft":custom}),
+        true,
+    );
+    let id = created["savedProfileId"].as_str().unwrap();
+    let service = created["services"][0]["id"].as_str().unwrap();
+    assert_eq!(created["defaultProfile"], id);
+    assert_eq!(created["services"][0]["authKind"], "none");
+    assert_eq!(
+        created["profiles"][0]["reasoning"],
+        json!({"mode":"service_default"})
+    );
+    assert_eq!(
+        created["profiles"][0]["reasoningLevels"],
+        json!(["low", "high"])
+    );
+    assert_eq!(created["profiles"][0]["contextWindowTokens"], 262_144);
+    assert_eq!(created["profiles"][0]["maxOutputTokens"], 4096);
+    let old = fs::read(c.root.config_path()).unwrap();
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelSetup","version":first["version"],"draft":custom}),
+            false
+        )["error"]["code"],
+        "version_conflict"
+    );
+    assert_eq!(old, fs::read(c.root.config_path()).unwrap());
+
+    let extra = json!({"serviceId":service,"model":"other-fixture","protocol":"chat_completions","auth":{"kind":"keep"},
+        "contextWindowTokens":32768,"maxOutputTokens":2048,"displayName":"Other profile"});
+    let extra = c.call(
+        json!({"op":"saveModelSetup","version":created["version"],"draft":extra}),
+        true,
+    );
+    let second = extra["savedProfileId"].as_str().unwrap();
+    assert_eq!(extra["profiles"].as_array().unwrap().len(), 2);
+    assert_eq!(extra["defaultProfile"], id);
+    let change_shared = json!({"profileId":second,"serviceId":service,"baseUrl":"http://127.0.0.1:49124/v1",
+        "model":"other-fixture","protocol":"chat_completions","auth":{"kind":"keep"}});
+    assert_eq!(
+        c.call(
+            json!({"op":"saveModelSetup","version":extra["version"],"draft":change_shared}),
+            false
+        )["error"]["code"],
+        "shared_service_confirmation"
+    );
+    let reason = c.call(
+        json!({"op":"setReasoning","version":extra["version"],"profile":id,"effort":"high"}),
+        true,
+    );
+    assert_eq!(
+        reason["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()["reasoning"],
+        json!({"mode":"enabled","effort":"high"})
+    );
+    let change = c.call(
+        json!({"op":"setProfile","version":reason["version"],"profile":second}),
+        true,
+    );
+    assert_eq!(change["defaultProfile"], second);
+    assert_eq!(
+        change["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == second)
+            .unwrap()["maxOutputTokens"],
+        2048
+    );
+    assert!(!c.root.threads_dir().exists(), "setup cannot open a writer");
+
+    fs::write(c.root.config_path(), b"synthetic corruption").unwrap();
+    let damaged = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(damaged["status"], "invalid");
+    assert_eq!(damaged["canRestore"], true);
+    assert!(!damaged.to_string().contains("synthetic corruption"));
+    assert_eq!(
+        c.call(
+            json!({"op":"restoreModelConfig","version":change["version"]}),
+            false
+        )["error"]["code"],
+        "version_conflict"
+    );
+    let restored = c.call(
+        json!({"op":"restoreModelConfig","version":damaged["version"]}),
+        true,
+    );
+    assert_eq!(restored["status"], "configured");
+    assert_eq!(restored["defaultProfile"], id);
+    assert_eq!(
+        fs::read(c.root.path().join("config.json.rejected")).unwrap(),
+        b"synthetic corruption"
+    );
+}
+
+#[test]
+fn standalone_provider_forms_allow_env_reference_but_never_reveal_secret_or_move_saved_auth() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    let raw = "synthetic-secret-never-echo-this";
+    let cfg = c.call_with_env(
+        json!({"op":"saveModelSetup","version":first["version"],"draft":{
+            "backend":"openai_sdk","model":"gpt-6.1-sol","protocol":"responses",
+            "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+        }}),
+        true,
+        &[("CBA_FAKE_AUTH_ENV", raw)],
+    );
+    assert_eq!(cfg["services"][0]["baseUrl"], "https://api.openai.com/v1/");
+    assert_eq!(cfg["services"][0]["authKind"], "environment");
+    assert_eq!(cfg["profiles"][0]["credentialStatus"], "unverified");
+    for undisclosed in [raw, "CBA_FAKE_AUTH_ENV"] {
+        assert!(!cfg.to_string().contains(undisclosed));
+    }
+    let old = fs::read(c.root.config_path()).unwrap();
+    assert!(!String::from_utf8_lossy(&old).contains(raw));
+    let wrong=c.call(json!({"op":"saveModelSetup","version":cfg["version"],"draft":{
+        "backend":"openai_sdk","baseUrl":"https://not-the-official.invalid/v1","model":"gpt-6.1-sol","protocol":"responses",
+        "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+    }}),false);
+    assert_eq!(wrong["error"]["code"], "invalid_model_setup");
+    let custom=c.call(json!({"op":"saveModelSetup","version":cfg["version"],"draft":{
+        "backend":"custom","baseUrl":"https://existing.invalid/v1","model":"custom-local-label","protocol":"responses",
+        "auth":{"kind":"environment","variable":"CBA_FAKE_AUTH_ENV"}
+    }}),true);
+    let edit = |base_url: &str, protocol: &str| {
+        json!({"op":"saveModelSetup","version":custom["version"],"draft":{
+            "profileId":custom["savedProfileId"],"baseUrl":base_url,"model":"custom-local-label","protocol":protocol,
+            "auth":{"kind":"keep"}
+        }})
+    };
+    for rejected in [
+        edit("https://different.invalid/v1", "responses"),
+        edit("https://existing.invalid/v1", "chat_completions"),
+    ] {
+        assert_eq!(
+            c.call(rejected, false)["error"]["code"],
+            "invalid_model_setup"
+        );
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let before = fs::read(c.root.config_path()).unwrap();
+        let reject=c.call(json!({"op":"saveModelSetup","version":custom["version"],"draft":{
+            "backend":"custom","baseUrl":"https://proposed.invalid/v1","model":"protected-unavailable","protocol":"responses",
+            "auth":{"kind":"protected","secret":raw}
+        }}),false);
+        assert_eq!(reject["error"]["code"], "protected_credential_unsupported");
+        assert!(!reject.to_string().contains(raw));
+        assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+    }
+    assert!(!c.root.threads_dir().exists());
+}
+
+#[test]
+fn standalone_projection_does_not_open_protected_store_or_reveal_unsafe_legacy_endpoints() {
+    let c = Case::new();
+    let first = c.call(json!({"op":"modelSettings"}), true);
+    let created = c.call(json!({"op":"saveModelSetup","version":first["version"],"draft":{
+        "backend":"custom","baseUrl":"https://temporary.invalid/v1","model":"legacy","protocol":"responses","auth":{"kind":"none"}
+    }}),true);
+    let service = created["services"][0]["id"].as_str().unwrap();
+    let id = created["savedProfileId"].as_str().unwrap();
+    let mut raw: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    let reference = "synthetic-unused-protected-dto-reference";
+    raw["models"]["services"][service]["auth"] =
+        json!({"type":"local_credential","reference":reference});
+    raw["models"]["services"][service]["base_url"] = json!("http://localhost:49123/v1");
+    let bytes = serde_json::to_vec(&raw).unwrap();
+    fs::write(c.root.config_path(), &bytes).unwrap();
+    let state = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(state["status"], "configured");
+    assert_eq!(state["services"][0]["baseUrl"], "");
+    assert_eq!(state["services"][0]["probeAvailable"], false);
+    let expected = if cfg!(any(windows, target_os = "macos")) {
+        "protected_configured"
+    } else {
+        "unknown"
+    };
+    assert_eq!(state["profiles"][0]["credentialStatus"], expected);
+    assert!(!state.to_string().contains(reference));
+    assert_eq!(
+        c.call(
+            json!({"op":"probeModel","version":state["version"],"profileId":id}),
+            false
+        )["error"]["code"],
+        "probe_destination"
+    );
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), bytes);
+    for endpoint in [
+        "http://localhost:49123/v1",
+        "http://127.1:49123/v1",
+        "http://192.168.1.5/v1",
+        "https://legacy.invalid/private?token=synthetic-never-show-this",
+    ] {
+        let save = c.call(json!({"op":"saveModelSetup","version":state["version"],"draft":{
+            "backend":"custom","baseUrl":endpoint,"model":"blocked","protocol":"responses","auth":{"kind":"none"}
+        }}),false);
+        assert_eq!(save["error"]["code"], "invalid_model_setup");
+        assert!(!save.to_string().contains("synthetic-never-show-this"));
+    }
+    raw["models"]["services"][service]["base_url"] = json!(
+        "https://name:synthetic-never-show-this@legacy.invalid/v1?token=synthetic-never-show-this"
+    );
+    fs::write(c.root.config_path(), serde_json::to_vec(&raw).unwrap()).unwrap();
+    let state = c.call(json!({"op":"modelSettings"}), true);
+    assert_eq!(state["status"], "invalid");
+    assert!(!state.to_string().contains("synthetic-never-show-this"));
+    assert_eq!(state["services"], json!([]));
+}
+
+#[test]
+fn standalone_setup_probe_uses_real_bounded_model_exchange_and_never_follows_redirects() {
+    use std::{
+        io::{BufRead, BufReader, Read},
+        net::TcpListener,
+        time::Duration,
+    };
+    let c = Case::new();
+    let remote = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = remote.local_addr().unwrap();
+    let forbidden = TcpListener::bind("127.0.0.1:0").unwrap();
+    let redirect = forbidden.local_addr().unwrap();
+    let fake_key = "fixture-local-probe-not-a-real-key";
+    let worker = std::thread::spawn(move || {
+        for redirect_to in [None, Some(redirect)] {
+            let (mut stream, _) = remote.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut data = BufReader::new(&mut stream);
+            let mut line = String::new();
+            data.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /v1/chat/completions "));
+            let mut size = None;
+            let mut authorization = false;
+            loop {
+                line.clear();
+                assert_ne!(data.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.eq_ignore_ascii_case("authorization") {
+                        assert_eq!(value.trim(), format!("Bearer {fake_key}"));
+                        authorization = true;
+                    }
+                    if key.eq_ignore_ascii_case("content-length") {
+                        size = Some(value.trim().parse().unwrap());
+                    }
+                }
+            }
+            assert!(
+                authorization,
+                "local authentication must reach the approved endpoint"
+            );
+            let mut bytes = vec![0; size.unwrap()];
+            data.read_exact(&mut bytes).unwrap();
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            let question = request["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rfind(|m| m["role"] == "user")
+                .unwrap()["content"]
+                .as_str()
+                .unwrap();
+            assert!(question.contains("17乘23"));
+            if let Some(location) = redirect_to {
+                write!(stream,"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{location}/unexpected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            } else {
+                let sse = "data: {\"id\":\"fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"probe-fixture\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"391\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}",sse.len()).unwrap();
+            }
+        }
+    });
+    let state = c.call(json!({"op":"modelSettings"}), true);
+    let saved=c.call(json!({"op":"saveModelSetup","version":state["version"],"draft":{
+        "backend":"custom","baseUrl":format!("http://{address}/v1"),"model":"probe-fixture","protocol":"chat_completions","auth":{"kind":"environment","variable":"CBA_PROBE_FIXTURE_TOKEN"}
+    }}),true);
+    let id = saved["savedProfileId"].as_str().unwrap();
+    let before = fs::read(c.root.config_path()).unwrap();
+    let probe = |version: &Value| json!({"op":"probeModel","version":version,"profileId":id});
+    let poison_proxy = format!("http://{redirect}");
+    let env = [
+        ("CBA_PROBE_FIXTURE_TOKEN", fake_key),
+        ("HTTP_PROXY", poison_proxy.as_str()),
+        ("ALL_PROXY", poison_proxy.as_str()),
+    ];
+    assert_eq!(
+        c.call(probe(&state["version"]), false)["error"]["code"],
+        "version_conflict"
+    );
+    assert_eq!(
+        c.call_with_env(probe(&saved["version"]), true, &env),
+        json!({"status":"passed","profileId":id})
+    );
+    assert_eq!(
+        c.call_with_env(probe(&saved["version"]), false, &env)["error"]["code"],
+        "probe_failed"
+    );
+    worker.join().unwrap();
+    forbidden.set_nonblocking(true).unwrap();
+    assert_eq!(
+        forbidden.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(fs::read(c.root.config_path()).unwrap(), before);
+    assert!(!c.root.threads_dir().exists());
 }

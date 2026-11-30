@@ -31,7 +31,8 @@ export async function sessionProfile(
   if (matches.length !== 1) throw Error("model_profile_unavailable");
   if (
     matches[0].credentialStatus !== "unverified" &&
-    matches[0].credentialStatus !== "not_required"
+    matches[0].credentialStatus !== "not_required" &&
+    matches[0].credentialStatus !== "protected_configured"
   )
     throw Error("model_credentials_unavailable");
   return requested;

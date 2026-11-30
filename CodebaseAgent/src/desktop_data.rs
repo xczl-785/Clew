@@ -1,10 +1,12 @@
-//! One local request over inherited pipes. No socket, model startup, or provider
-//! authentication. Read observers never take a writer lease; lifecycle writes
+//! One local request over inherited pipes. Read observers never open the vault,
+//! authenticate to a provider, or take a writer lease. Explicit bounded model
+//! probes and setup writes use their own scoped operations; lifecycle writes
 //! delegate to the native catalog. Recheck selected project and full identity
 //! rather than accepting a path from a thread-list result.
 use crate::{
     app_config::{Authentication, ConfigFile, ProfileSettings, ServiceBackend, ServiceSettings},
     config_store::{ConfigSnapshot, ConfigStore, ConfigStoreErrorKind},
+    credentials::SystemCredentials,
     model_catalog::{CatalogModel, CatalogScope},
     model_management::ModelManagement,
     model_memory::ModelMemory,
@@ -23,6 +25,8 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+
+mod model_setup;
 
 type Reply = Result<Value, &'static str>;
 const MAX_REQUEST: u64 = 64 * 1024;
@@ -87,7 +91,7 @@ enum Query {
         repo: PathBuf,
     },
     SetReasoning {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         profile: String,
         effort: String,
         version: String,
@@ -98,14 +102,32 @@ enum Query {
         version: String,
     },
     SetProfile {
-        repo: PathBuf,
+        repo: Option<PathBuf>,
         profile: String,
+        version: String,
+    },
+    ModelSettings {
+        repo: Option<PathBuf>,
+    },
+    SaveModelSetup {
+        repo: Option<PathBuf>,
+        version: String,
+        draft: model_setup::Draft,
+    },
+    ProbeModel {
+        repo: Option<PathBuf>,
+        version: String,
+        #[serde(rename = "profileId")]
+        profile_id: String,
+    },
+    RestoreModelConfig {
+        repo: Option<PathBuf>,
         version: String,
     },
 }
 
-pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
-    let result = (|| {
+pub(crate) async fn run(root: Option<&LocalDataRoot>) -> ExitCode {
+    let result = async {
         let mut data = Vec::new();
         io::stdin()
             .lock()
@@ -113,11 +135,18 @@ pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
             .read_to_end(&mut data)
             .map_err(|_| "invalid_input")?;
         if data.len() as u64 > MAX_REQUEST {
+            data.fill(0);
             return Err("input_too_large");
         }
-        let req: Query = serde_json::from_slice(&data).map_err(|_| "invalid_request")?;
-        execute(root.ok_or("data_root_unavailable")?, req)
-    })();
+        let req = serde_json::from_slice(&data);
+        data.fill(0);
+        execute(
+            root.ok_or("data_root_unavailable")?,
+            req.map_err(|_| "invalid_request")?,
+        )
+        .await
+    }
+    .await;
     match result {
         Ok(response) => {
             println!("{response}");
@@ -144,6 +173,23 @@ pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
                 }
                 "protected_path" => "The selected location is not a valid managed CBA path.",
                 "busy" => "Another process is saving configuration. Retry after it finishes.",
+                "invalid_model_setup" => "Check the model, provider, protocol and limits.",
+                "shared_service_confirmation" => {
+                    "Other profiles use this service. Confirm its shared scope."
+                }
+                "protected_credential_unsupported" => {
+                    "This OS does not have a CBA protected credential store."
+                }
+                "credential_storage" => "The protected credential could not be saved.",
+                "backup_unavailable" => "No valid configuration backup is available.",
+                "probe_destination" => {
+                    "The configured endpoint is not eligible for a safe connection test."
+                }
+                "probe_profile" => "Choose a saved, visible model to test.",
+                "probe_credential" => {
+                    "The credentials needed to test this configuration are unavailable."
+                }
+                "probe_failed" => "The model did not complete the bounded text test.",
                 _ => "The requested local data is unavailable or the request is invalid.",
             };
             println!("{}", json!({"error":{"code":code,"message":msg}}));
@@ -176,7 +222,7 @@ fn limit(value: Option<usize>) -> Result<usize, &'static str> {
         _ => Err("invalid_limit"),
     }
 }
-fn execute(root: &LocalDataRoot, req: Query) -> Reply {
+async fn execute(root: &LocalDataRoot, req: Query) -> Reply {
     match req {
         Query::Projects => Ok(
             json!({"projects":catalog::projects(root).map_err(error)?.into_iter().map(|repo|json!({"repo":repo})).collect::<Vec<_>>()}),
@@ -300,20 +346,42 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
             version,
         } => settings(
             root,
-            &repo,
+            repo.as_deref(),
             Some((Setting::Reasoning { profile, effort }, version)),
         ),
         Query::SetPermission {
             repo,
             mode,
             version,
-        } => settings(root, &repo, Some((Setting::Permission(mode), version))),
-        Query::Settings { repo } => settings(root, &repo, None),
+        } => settings(
+            root,
+            Some(&repo),
+            Some((Setting::Permission(mode), version)),
+        ),
+        Query::Settings { repo } => settings(root, Some(&repo), None),
         Query::SetProfile {
             repo,
             profile,
             version,
-        } => settings(root, &repo, Some((Setting::Profile(profile), version))),
+        } => settings(
+            root,
+            repo.as_deref(),
+            Some((Setting::Profile(profile), version)),
+        ),
+        Query::ModelSettings { repo } => model_setup::inspect(root, repo.as_deref()),
+        Query::SaveModelSetup {
+            repo,
+            version,
+            draft,
+        } => model_setup::save(root, repo.as_deref(), &version, draft),
+        Query::ProbeModel {
+            repo,
+            version,
+            profile_id,
+        } => model_setup::probe(root, repo.as_deref(), &version, &profile_id).await,
+        Query::RestoreModelConfig { repo, version } => {
+            model_setup::restore(root, repo.as_deref(), &version)
+        }
     }
 }
 
@@ -432,16 +500,27 @@ enum Setting {
     Permission(ApprovalMode),
     Reasoning { profile: String, effort: String },
 }
-fn settings(root: &LocalDataRoot, repo: &Path, change: Option<(Setting, String)>) -> Reply {
-    let repo = binding(repo)?;
+fn config_store(root: &LocalDataRoot, repo: Option<&Path>) -> Result<ConfigStore, &'static str> {
+    let repo = repo.map(binding).transpose()?;
     let config = root.config_path();
-    if fs::symlink_metadata(&config).is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024) {
+    if fs::symlink_metadata(root.path()).is_ok_and(|m| !m.is_dir())
+        || fs::symlink_metadata(&config).is_ok_and(|m| !m.is_file() || m.len() > 4 * 1024 * 1024)
+    {
         return Err("protected_path");
     }
-    let store = ConfigStore::new(config, Some(repo.root())).map_err(|_| "protected_path")?;
-    if store.path().starts_with(repo.root()) {
+    let store = ConfigStore::new(config, repo.as_ref().map(|repo| repo.root()))
+        .map_err(|_| "protected_path")?;
+    if repo
+        .as_ref()
+        .is_some_and(|repo| store.path().starts_with(repo.root()))
+    {
         return Err("protected_path");
     }
+    Ok(store)
+}
+
+fn settings(root: &LocalDataRoot, repo: Option<&Path>, change: Option<(Setting, String)>) -> Reply {
+    let store = config_store(root, repo)?;
     let base = store
         .load_unobserved()
         .map_err(|_| "settings_unavailable")?;
@@ -686,6 +765,7 @@ fn reasoning(
 enum CredentialStatus {
     EnvMissing,
     Unverified,
+    ProtectedConfigured,
     NotRequired,
     Unknown,
 }
@@ -705,6 +785,11 @@ fn credential_status(service: &ServiceSettings) -> CredentialStatus {
             }
         }
         Authentication::None if service.backend.is_custom() => CredentialStatus::NotRequired,
+        // Availability of the saved native reference itself is checked by
+        // actual launches/probes, never through read-only settings.
+        Authentication::LocalCredential { .. } if SystemCredentials::supported() => {
+            CredentialStatus::ProtectedConfigured
+        }
         // Existing Keychain / account-based resolution is deliberately not
         // invoked, even if doing so could give a more precise readiness status.
         Authentication::None
@@ -742,6 +827,7 @@ fn view(snapshot: &ConfigSnapshot, store: &ConfigStore, memory: Option<&ModelMem
                 "reasoning": p.reasoning, "reasoningLevels": levels,
                 "reasoningChoices": choices, "reasoningSource": reasoning_source,
                 "protocol": p.protocol, "credentialStatus": credential_status(service),
+                "contextWindowTokens":p.context_window_tokens,"maxOutputTokens":p.max_output_tokens,
             })
         })
         .collect::<Vec<_>>();
@@ -808,7 +894,7 @@ mod reasoning_tests {
                 updated_at_unix_seconds: None,
             },
         );
-        let first = settings(&root, &repo, None).unwrap();
+        let first = settings(&root, Some(&repo), None).unwrap();
         let find = |s: &Value| {
             s["profiles"]
                 .as_array()
@@ -831,7 +917,7 @@ mod reasoning_tests {
         let cache = memory.encode_cache().unwrap();
         fs::write(&state_path, &state).unwrap();
         fs::write(&cache_path, &cache).unwrap();
-        let known = settings(&root, &repo, None).unwrap();
+        let known = settings(&root, Some(&repo), None).unwrap();
         assert_eq!(find(&known)["reasoningSource"], "cached_account");
         assert_eq!(find(&known)["reasoningLevels"], json!(["high", "xhigh"]));
         assert_eq!(
@@ -843,7 +929,7 @@ mod reasoning_tests {
         assert_eq!(
             settings(
                 &root,
-                &repo,
+                Some(&repo),
                 Some((
                     Setting::Reasoning {
                         profile: "acct".into(),
@@ -857,7 +943,7 @@ mod reasoning_tests {
 
         let applied = settings(
             &root,
-            &repo,
+            Some(&repo),
             Some((
                 Setting::Reasoning {
                     profile: "acct".into(),
@@ -878,7 +964,7 @@ mod reasoning_tests {
         raw["models"]["services"]["acct"]["auth"]["registration"] = json!("changed-registration");
         fs::write(store.path(), raw.to_string()).unwrap();
         assert_eq!(
-            find(&settings(&root, &repo, None).unwrap())["reasoningSource"],
+            find(&settings(&root, Some(&repo), None).unwrap())["reasoningSource"],
             "unknown"
         );
 
@@ -892,7 +978,7 @@ mod reasoning_tests {
             fs::rename(&cache_path, &elsewhere).unwrap();
             std::os::unix::fs::symlink(&elsewhere, &cache_path).unwrap();
             assert_eq!(
-                find(&settings(&root, &repo, None).unwrap())["reasoningSource"],
+                find(&settings(&root, Some(&repo), None).unwrap())["reasoningSource"],
                 "unknown"
             );
         }

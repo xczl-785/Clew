@@ -324,6 +324,16 @@ pub(crate) async fn run(
     run_with_deadline(snapshot, kind, cancellation, PROBE_DEADLINE).await
 }
 
+/// The Desktop confirms the exact saved endpoint before invoking this
+/// isolated probe. Preserve the existing test/model logic, but never redirect.
+pub(crate) async fn run_desktop(
+    snapshot: ModelSnapshot,
+    kind: ProbeKind,
+    cancellation: TurnCancellation,
+) -> Result<Text, Text> {
+    run_with_transport(snapshot, kind, cancellation, PROBE_DEADLINE, true).await
+}
+
 const PROBE_DEADLINE: Duration = Duration::from_secs(45);
 
 async fn run_with_deadline(
@@ -331,6 +341,16 @@ async fn run_with_deadline(
     kind: ProbeKind,
     cancellation: TurnCancellation,
     deadline: Duration,
+) -> Result<Text, Text> {
+    run_with_transport(snapshot, kind, cancellation, deadline, false).await
+}
+
+async fn run_with_transport(
+    snapshot: ModelSnapshot,
+    kind: ProbeKind,
+    cancellation: TurnCancellation,
+    deadline: Duration,
+    desktop: bool,
 ) -> Result<Text, Text> {
     let called = Arc::new(AtomicBool::new(false));
     let access_context = crate::access_diagnostics::AccessContext::from_model(&snapshot.model);
@@ -349,8 +369,13 @@ async fn run_with_deadline(
         crate::new_runtime_id("probe-session"),
     )
     .expect("generated probe identity");
+    let model = if desktop {
+        ProductionModel::new_desktop_probe(snapshot.config)
+    } else {
+        ProductionModel::new(snapshot.config)
+    };
     let mut agent = Agent::with_tool_executor(
-        ProductionModel::new(snapshot.config),
+        model,
         ProbeTools {
             enabled: kind == ProbeKind::Tools,
             called: called.clone(),

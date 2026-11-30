@@ -14,6 +14,7 @@ import {
   Decoder,
   FRAME_LIMIT,
   Peer,
+  query,
   failureHint,
 } from "../src/main/transport.ts";
 import { checkedWebLink } from "../src/main/web-link.ts";
@@ -71,6 +72,7 @@ test("explicit startup selection uses one visible and credential-eligible profil
     { id: "with-env", credentialStatus: "unverified" },
     { id: "empty-env", credentialStatus: "env_missing" },
     { id: "existing-keychain", credentialStatus: "unknown" },
+    { id: "supported-vault", credentialStatus: "protected_configured" },
     { id: "absent-projection" },
   ];
   let reads = 0;
@@ -96,6 +98,10 @@ test("explicit startup selection uses one visible and credential-eligible profil
   assert.equal(reads, 0);
   assert.equal(await sessionProfile(options[0].id, settings), options[0].id);
   assert.equal(await sessionProfile("with-env", settings), "with-env");
+  assert.equal(
+    await sessionProfile("supported-vault", settings),
+    "supported-vault",
+  );
   await assert.rejects(
     sessionProfile("not-visible", settings),
     /model_profile_unavailable/,
@@ -614,3 +620,42 @@ test("a real local peer reserves its project until child exit, not until the dis
     await peer.dispose();
   }
 });
+
+test(
+  "sensitive model data is carried only by a fixed local stdin pipe",
+  { skip: process.platform === "win32" },
+  async () => {
+    // The fixture is executable, but exercises no actual OS credential or network.
+    const dir = await mkdtemp(path.join(tmpdir(), "cba-model-broker-pipe-"));
+    try {
+      const file = path.join(dir, "synthetic-sidecar");
+      await writeFile(
+        file,
+        [
+          "#!/usr/bin/env node",
+          'const raw = require("node:fs").readFileSync(0, "utf8");',
+          "const request = JSON.parse(raw);",
+          "const key = request.draft.auth.secret;",
+          'process.stderr.write("ignored synthetic diagnostic:" + key);',
+          'console.log(JSON.stringify({fixed: process.argv.slice(2).join() === "desktop-data", inPipe: key === "SYNTHETIC-PRIVATE-KEY", inEnv: JSON.stringify(process.env).includes(key)}));',
+          "",
+        ].join("\n"),
+        { mode: 0o700 },
+      );
+      const reply = await query(
+        file,
+        {
+          op: "saveModelSetup",
+          draft: {
+            auth: { kind: "protected", secret: "SYNTHETIC-PRIVATE-KEY" },
+          },
+        },
+        { immediate: true },
+      );
+      assert.deepEqual(reply, { fixed: true, inPipe: true, inEnv: false });
+      assert.ok(!JSON.stringify(reply).includes("SYNTHETIC-PRIVATE-KEY"));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
