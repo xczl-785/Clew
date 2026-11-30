@@ -59,7 +59,9 @@ const options = {
   maxBuffer: 1024 * 1024,
 };
 const uiPath = path.join(f.userData, "desktop-state-v1.json");
-let app, page, cliHolding;
+let app, page, cliHolding, cliParked;
+const AUTO_WAIT_MS = 13000;
+const ONE_VISIBLE_TICK_MS = 5200;
 const moments = [],
   errors = [];
 const out = (label, value = {}) => {
@@ -73,6 +75,7 @@ const project = () =>
   nav().getByRole("button", { name: path.basename(f.repo), exact: true });
 const timeline = () => page.getByLabel("会话记录", { exact: true });
 const menu = () => page.getByRole("menu");
+const threadRows = (id) => nav().getByTestId("thread-" + id);
 const composer = () => by("composer-input");
 const keptDraft =
   "QA nonempty draft saved before removing Desktop registration.";
@@ -161,6 +164,69 @@ async function holdCli(id) {
       assert.equal(signal, null);
     },
   };
+}
+async function parkNewCli(text, repo) {
+  const submit = path.join(f.root, "independent-tui-submit");
+  const p = spawn(
+    "python3",
+    [path.join(here, "cli-lifecycle-pty.py"), bin, repo, text],
+    {
+      env: { ...f.env, QA_TUI_SUBMIT_FILE: submit },
+      cwd: repo,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const lines = createInterface({ input: p.stdout });
+  const messages = [];
+  lines.on("line", (line) => messages.push(line));
+  let stderr = "";
+  p.stderr.on("data", (c) => (stderr += c));
+  const done = once(p, "exit");
+  const [msg] = await deadline(
+    once(lines, "line"),
+    14000,
+    "real TUI opens the workspace without sending",
+  );
+  const ready = JSON.parse(msg);
+  assert(ready.realTui && ready.ready && process.kill(ready.pid, 0));
+  return {
+    submit: async () => {
+      await writeFile(submit, "send");
+      const [code, signal] = await deadline(
+        done,
+        23000,
+        "new CLI finishes & exits",
+      );
+      assert.equal(code, 0, stderr);
+      assert.equal(signal, null);
+      const result = JSON.parse(messages[1]);
+      assert(
+        result.realTui &&
+          result.exitCode === 0 &&
+          result.recordsCreated === 1 &&
+          result.threadId,
+      );
+      return result.threadId;
+    },
+  };
+}
+async function partitionNames() {
+  return (
+    await readdir(path.join(f.home, ".cba", "threads"), { withFileTypes: true })
+  )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+}
+async function settleVisibleTime() {
+  assert.equal(await page.evaluate(() => document.visibilityState), "visible");
+  await new Promise((r) => setTimeout(r, ONE_VISIBLE_TICK_MS));
+  assert.equal(await page.evaluate(() => document.visibilityState), "visible");
+}
+async function observeVisible(read, label) {
+  const started = performance.now();
+  await waitUntil(read, label, AUTO_WAIT_MS);
+  return Math.round(performance.now() - started);
 }
 async function record(id) {
   const base = path.join(f.home, ".cba", "threads");
@@ -274,9 +340,57 @@ async function focusOn() {
     return true;
   } catch {
     // Not all remotely orchestrated macOS graphical sessions grant activation.
-    // Never dispatch a synthetic focus event or relabel manual refresh as native.
+    // Never dispatch a synthetic focus event or relabel visible polling as native focus.
     return page.evaluate(() => window.qaFocusTrace?.includes(true) || false);
   }
+}
+// Wrap only the native test application's already-registered IPC route. The
+// genuine trusted caller check, child spawn and Rust read finish before its
+// first response is withheld. Never replace catalog rows or bypass the flow.
+async function holdFirstCatalogReply(pid) {
+  await app.evaluate(({ ipcMain }, projectId) => {
+    const name = "cba:threads";
+    const handler = ipcMain._invokeHandlers.get(name);
+    if (typeof handler !== "function" || globalThis.qaCatalogHold)
+      throw Error("could not arm isolated catalog reply hold");
+    let release;
+    const delayed = new Promise((resolve) => {
+      release = resolve;
+    });
+    const state = {
+      captured: null,
+      release: () => {
+        ipcMain.removeHandler(name);
+        ipcMain.handle(name, handler);
+        delete globalThis.qaCatalogHold;
+        release();
+      },
+    };
+    globalThis.qaCatalogHold = state;
+    ipcMain.removeHandler(name);
+    ipcMain.handle(name, async (event, ...params) => {
+      const first =
+        !state.captured &&
+        params[0] === projectId &&
+        params[1] === 0 &&
+        !params[3];
+      if (first) state.captured = { status: "in-flight", ids: [] };
+      const response = await handler(event, ...params);
+      if (first) {
+        state.captured = {
+          status: "read-and-held",
+          ids: response.threads.map((row) => row.id),
+        };
+        await delayed;
+      }
+      return response;
+    });
+  }, pid);
+  return {
+    snapshot: () =>
+      app.evaluate(() => globalThis.qaCatalogHold?.captured ?? null),
+    release: () => app.evaluate(() => globalThis.qaCatalogHold?.release()),
+  };
 }
 async function selectThread(id, text) {
   await thread(id).click();
@@ -336,6 +450,62 @@ async function threadAction(id, label) {
     .click();
   await menu().getByRole("menuitem", { name: label, exact: true }).click();
 }
+async function projectArchiveMenu(id, archived) {
+  await by("project-menu-" + id).click();
+  await menu()
+    .getByRole("menuitem", {
+      name: archived ? "查看已归档会话" : "返回会话列表",
+      exact: true,
+    })
+    .click();
+}
+async function checkCompactCatalog(id) {
+  for (const entry of [
+    "project-thread-active",
+    "project-thread-archived",
+    "project-refresh",
+  ])
+    assert.equal(
+      await by(entry).count(),
+      0,
+      "old inline control remains: " + entry,
+    );
+
+  const absentHide = /从桌面侧栏隐藏|在侧栏恢复显示/;
+  await thread(id)
+    .locator("..")
+    .locator('button[aria-haspopup="menu"]')
+    .click();
+  assert.equal(
+    await menu().getByRole("menuitem", { name: absentHide }).count(),
+    0,
+  );
+  await menu()
+    .getByRole("menuitem", { name: "归档会话", exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await menu().waitFor({ state: "hidden" });
+
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  assert.equal(
+    await menu().getByRole("menuitem", { name: absentHide }).count(),
+    0,
+  );
+  await menu()
+    .getByRole("menuitem", { name: "归档会话", exact: true })
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await menu().waitFor({ state: "hidden" });
+
+  await nav()
+    .getByRole("button", { name: /查找会话/ })
+    .click();
+  const search = page.getByRole("dialog", { name: "查找会话", exact: true });
+  await search.waitFor();
+  assert.equal(await search.getByRole("checkbox", { name: /隐藏/ }).count(), 0);
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "hidden" });
+}
 async function projectRemovePrompt(id) {
   await by("project-menu-" + id).click();
   await menu()
@@ -373,16 +543,17 @@ try {
     0,
     "test must observe new CLI history before the focus-triggered refresh",
   );
-  const focusEventObserved = await focusOn();
-  if (!focusEventObserved) {
-    console.log(
-      "NOTE native macOS activation did not deliver a trusted renderer focus; trying explicit Refresh instead",
-    );
-    await by("project-refresh").click();
-  }
-  await thread(current).waitFor();
+  const atReturn = performance.now();
+  const focusProbe = focusOn();
+  await observeVisible(
+    () => thread(current).isVisible(),
+    "automatic discovery on returning to the native window",
+  );
+  const returnDiscoveryMs = Math.round(performance.now() - atReturn);
+  const focusEventObserved = await focusProbe;
   await selectThread(current, passThread);
   const cliPreviewAction = await neutralContinuation();
+  await checkCompactCatalog(current);
   await shot("05-closed-cli-history-neutral-preview");
   const priorIds = await threadIds();
   await sameThreadTurn(current, takeover);
@@ -391,24 +562,33 @@ try {
     priorIds,
     "handoff appended to same thread without copying it",
   );
-  await shot("01-shared-history-refresh-and-same-id");
+  await shot("01-automatic-shared-history-and-same-id");
   out(
-    "normal TUI completes & exits; Desktop discovers and continues the exact ID",
-    {
-      focusEventObserved,
-      discovery: focusEventObserved ? "trusted focus" : "explicit refresh",
-      duplicates: 0,
-    },
+    "normal TUI completes & exits; returning to Desktop discovers and continues the exact ID without Refresh",
+    { focusEventObserved, returnDiscoveryMs, duplicates: 0 },
+  );
+  out(
+    "all three inline catalog controls and both legacy hide menu entries are absent; shared Archive remains",
   );
 
+  const idleDraft =
+    "QA draft and selection stay local during passive discovery.";
+  await composer().fill(idleDraft);
+  assert.equal(await thread(current).getAttribute("aria-current"), "page");
+  assert.equal(await page.evaluate(() => document.visibilityState), "visible");
   const extra = await cliNew(refreshThread);
-  const alreadyVisibleBeforeManualRefresh = await thread(extra).isVisible();
-  await by("project-refresh").click();
-  await selectThread(extra, refreshThread);
-  await selectThread(current, passThread);
+  const foregroundDiscoveryMs = await observeVisible(
+    () => thread(extra).isVisible(),
+    "automatic discovery of an independent TUI session while Desktop stays visible",
+  );
+  assert.equal(await threadRows(extra).count(), 1);
+  assert.equal(await thread(current).getAttribute("aria-current"), "page");
+  assert.equal(await composer().inputValue(), idleDraft);
+  assert(await timeline().getByText(passThread, { exact: true }).isVisible());
+  await composer().fill("");
   out(
-    "explicit Refresh lists a second real TUI-created session in the already-open project",
-    { alreadyVisibleBeforeManualRefresh },
+    "visible Desktop lists another real TUI session without navigation, refresh, duplicate, or resetting selection/draft",
+    { foregroundDiscoveryMs },
   );
 
   let base = await record(current);
@@ -448,11 +628,13 @@ try {
     "actual independent TUI survives both the rejected GUI continue and rejected archive",
   );
   const beforeRetryIds = await threadIds();
-  await by("project-refresh").click();
-  await writerConflict.waitFor({ state: "hidden" });
   assert.equal(await composer().inputValue(), unsubmitted);
-  assert.equal(await neutralContinuation(), cliPreviewAction);
+  assert(
+    await by("send").isEnabled(),
+    "the rejected turn must remain retryable",
+  );
   await sameThreadTurn(current, unsubmitted, true);
+  await writerConflict.waitFor({ state: "hidden" });
   assert.deepEqual(await threadIds(), beforeRetryIds);
   assert.equal(
     f.seen.filter((x) => x.user === unsubmitted).length,
@@ -508,7 +690,7 @@ try {
   assert.deepEqual(archivedBeforeRead.data, base.data);
   assert.deepEqual(archivedBeforeRead.permissions, base.permissions);
   assert.equal(JSON.parse(archivedBeforeRead.archive).archived, true);
-  await by("project-thread-archived").click();
+  await projectArchiveMenu(pid, true);
   await selectThread(current, passThread);
   await timeline().getByText(takeover, { exact: true }).waitFor();
   await by("archived-readonly").waitFor();
@@ -527,17 +709,39 @@ try {
   );
   await shot("02-shared-archive-open-readonly");
   await app.close();
+  // Simulate a persisted "hide" from before that local concept was removed.
+  // The archived thread below remains independently archived by the CLI store.
+  const oldUI = await persisted();
+  oldUI.ui ??= { drafts: {} };
+  oldUI.ui.archivedThreads = [pid + ":" + extra];
+  await writeFile(uiPath, JSON.stringify(oldUI));
   await start();
   await project().waitFor();
   if ((await project().getAttribute("aria-expanded")) !== "true")
     await project().click();
-  await by("project-thread-active").click();
+  await thread(extra).waitFor();
+  assert.equal(await threadRows(extra).count(), 1);
   await thread(current).waitFor({ state: "hidden" });
+  await nav()
+    .getByRole("button", { name: /查找会话/ })
+    .click();
+  const search = page.getByRole("dialog", { name: "查找会话", exact: true });
+  const activeTitle = await thread(extra).getAttribute("title");
+  assert(activeTitle);
+  await search
+    .getByRole("textbox", { name: "筛选已载入的会话" })
+    .fill(activeTitle);
+  await search.getByRole("button").filter({ hasText: activeTitle }).waitFor();
+  await page.keyboard.press("Escape");
+  await search.waitFor({ state: "hidden" });
+  out(
+    "legacy Desktop hide metadata no longer filters active sidebar rows or Search",
+  );
   assert(
     (await list(true)).includes(current),
     "archiving must survive the app restart",
   );
-  await by("project-thread-archived").click();
+  await projectArchiveMenu(pid, true);
   await selectThread(current, passThread);
   await by("archived-readonly").waitFor();
   assert(await composer().isDisabled());
@@ -551,7 +755,7 @@ try {
     "shared restore via GUI",
   );
   assert(!(await list(true)).includes(current));
-  await by("project-thread-active").click();
+  await projectArchiveMenu(pid, false);
   await selectThread(current, passThread);
   const allBeforeRestoredTurn = await threadIds();
   await sameThreadTurn(current, restored);
@@ -562,11 +766,26 @@ try {
 
   await selectThread(extra, refreshThread);
   const externallyChanged = await record(extra);
+  const preserved =
+    "QA draft survives shared archive/restore without taking a writer.";
+  await composer().fill(preserved);
+  await waitUntil(
+    async () =>
+      Object.values((await persisted()).ui?.drafts ?? {}).includes(preserved),
+    "draft persisted before outside archive",
+  );
   assert.equal(
     (await admin("thread", "archive", "--id", extra)).archived,
     true,
   );
-  await by("project-refresh").click();
+  const archivedMs = await observeVisible(
+    () => by("archived-readonly").isVisible(),
+    "automatic reconcile of archive in the already-open conversation",
+  );
+  assert.equal(await threadRows(extra).count(), 0);
+  assert(
+    await timeline().getByText(refreshThread, { exact: true }).isVisible(),
+  );
   await by("archived-readonly").waitFor();
   assert(
     await composer().isDisabled(),
@@ -576,16 +795,32 @@ try {
     (await admin("thread", "restore", "--id", extra)).archived,
     false,
   );
-  await by("project-refresh").click();
-  await by("archived-readonly").waitFor({ state: "hidden" });
-  await waitUntil(
-    () => composer().isEnabled(),
-    "normal sending after shared restore",
+  const restoredMs = await observeVisible(
+    async () =>
+      !(await by("archived-readonly").isVisible()) &&
+      (await threadRows(extra).count()) === 1 &&
+      (await composer().isEnabled()),
+    "automatic reconcile of restore, re-enabling composer",
   );
-  assert.deepEqual((await record(extra)).data, externallyChanged.data);
+  assert.equal(await thread(extra).getAttribute("aria-current"), "page");
+  assert.equal(await composer().inputValue(), preserved);
+  assert(
+    !(await by("release-session").isVisible()),
+    "no automatic writer acquisition",
+  );
+  const afterExternalRestore = await record(extra);
+  assert.equal(afterExternalRestore.file, externallyChanged.file);
+  assert.deepEqual(afterExternalRestore.data, externallyChanged.data);
+  assert.deepEqual(
+    afterExternalRestore.permissions,
+    externallyChanged.permissions,
+  );
+  assert.equal(JSON.parse(afterExternalRestore.archive).archived, false);
+  assert.equal(f.seen.filter((x) => x.user === preserved).length, 0);
   await selectThread(current, passThread);
   out(
-    "explicit Desktop refresh reconciles a CLI archive/restore on an already-open read-only view",
+    "without Refresh, external CLI archive/restore changes the open Desktop view and list without altering transcript or draft",
+    { archivedMs, restoredMs },
   );
 
   // A real live Desktop turn is the contention fixture for a local remove operation.
@@ -595,6 +830,77 @@ try {
     .first()
     .waitFor();
   assert(f.metrics.streamBytes > 0);
+  await selectThread(extra, refreshThread);
+  const raceDraft =
+    "QA original draft while the old catalog reply is in flight.";
+  await composer().fill(raceDraft);
+  assert.equal(await thread(extra).getAttribute("aria-current"), "page");
+  const runningLabel = thread(current).getByText("运行中", { exact: true });
+  await runningLabel.waitFor();
+
+  const held = await holdFirstCatalogReply(pid);
+  const cut = "QA catalog invalidation preceding the stale response.";
+  const freshText =
+    "QA second real CLI write while the first older response is held.";
+  let fresh;
+  const sendsBeforeRace = f.seen.filter((x) => x.user === longQuestion).length;
+  assert.equal(sendsBeforeRace, 1);
+  try {
+    // A real outside write starts an automatic query without touching navigation
+    // or invoking the project menu. A transient old snapshot is then guaranteed.
+    await cliNew(cut);
+    await waitUntil(
+      async () => (await held.snapshot())?.status === "read-and-held",
+      "genuine old Rust catalog response returned but not delivered",
+      AUTO_WAIT_MS,
+    );
+    const beforeOutsideWrite = await held.snapshot();
+    fresh = await cliNew(freshText);
+    assert(!beforeOutsideWrite.ids.includes(fresh));
+    assert.deepEqual(await held.snapshot(), beforeOutsideWrite);
+    assert.equal(await threadRows(fresh).count(), 0);
+
+    // Window activation was not reliable on the connected Mac. This is
+    // deliberate event injection for the in-flight IPC race, not OS evidence.
+    const activityEventTrusted = await page.evaluate(() => {
+      const event = new FocusEvent("focus");
+      window.dispatchEvent(event);
+      return event.isTrusted;
+    });
+    assert.equal(activityEventTrusted, false);
+    assert.equal(await threadRows(fresh).count(), 0);
+    assert.equal(await composer().inputValue(), raceDraft);
+    assert(await runningLabel.isVisible());
+  } finally {
+    await held.release();
+  }
+  const raceCatchupMs = await observeVisible(
+    () => thread(fresh).isVisible(),
+    "new CLI ID after delivering exactly one old response without manual refresh",
+  );
+  assert.equal(await threadRows(fresh).count(), 1);
+  assert.equal(await thread(extra).getAttribute("aria-current"), "page");
+  assert.equal(await composer().inputValue(), raceDraft);
+  assert(await runningLabel.isVisible());
+  assert.equal(
+    f.seen.filter((x) => x.user === longQuestion).length,
+    sendsBeforeRace,
+  );
+  assert.equal(f.seen.filter((x) => x.user === raceDraft).length, 0);
+  const running = (await record(current)).data.toString();
+  assert(
+    running.lastIndexOf(longQuestion) >
+      running.lastIndexOf('"event":"turn_completed"'),
+    "the real background writer finished or was replaced before release",
+  );
+  await shot("07-automatic-discovery-keeps-background-writer");
+  out(
+    "in-flight older catalog result plus foreground invalidation does not lose a real CLI thread or disturb selection, draft or true background writer",
+    { raceCatchupMs, focusInput: "injected/untrusted", duplicateRows: 0 },
+  );
+  await selectThread(current, passThread);
+  assert(await by("stop").isVisible());
+
   const blocked = await projectRemovePrompt(pid);
   const confirm = blocked.getByTestId("project-remove-confirm");
   const blockedDirectly = await confirm.isDisabled();
@@ -662,22 +968,59 @@ try {
     (await list(false)).includes(current),
     "core shared lists changed due to a Desktop-only operation",
   );
-  await focusOff();
-  const removalFocusEvent = await focusOn();
-  // Also exercise the explicit new root scan when the OS cannot grant focus.
-  await by("projects-refresh").click();
-  const reappeared = await project()
-    .waitFor({ state: "visible", timeout: 1500 })
-    .then(
-      () => true,
-      (e) => {
-        if (e.name === "TimeoutError") return false;
-        throw e;
-      },
-    );
-  assert(
-    !reappeared,
-    "desktop focus refresh resurrected a locally removed root",
+  // Produce an actual new shared write in the suppressed root. Another root
+  // discovered in the same run proves the watcher/reconciler really fired.
+  const elsewhereInRemovedRoot = await cliNew(
+    "QA new turn in Desktop-removed root.",
+  );
+  assert((await list(false)).includes(elsewhereInRemovedRoot));
+  const newRootInput = "QA first normal CLI thread in a distinct workspace.";
+  const otherProject = nav().getByRole("button", {
+    name: path.basename(f.worktree),
+    exact: true,
+  });
+  assert.equal(await otherProject.count(), 0);
+  const originalPartitions = await partitionNames();
+  const originalLogs = await threadIds();
+  cliParked = await parkNewCli(newRootInput, f.worktree);
+  const emptyPartitions = (await partitionNames()).filter(
+    (part) => !originalPartitions.includes(part),
+  );
+  assert.equal(
+    emptyPartitions.length,
+    1,
+    "only the ordinary CLI created a blank partition",
+  );
+  assert.deepEqual(await threadIds(), originalLogs);
+  await settleVisibleTime();
+  assert.equal(
+    await otherProject.count(),
+    0,
+    "empty partition must not appear as a project",
+  );
+  assert.equal(
+    await project().count(),
+    0,
+    "automatic discovery resurrected local removal",
+  );
+  const otherThread = await cliParked.submit();
+  cliParked = undefined;
+  const newRootDiscoveryMs = await observeVisible(
+    () => otherProject.isVisible(),
+    "automatic discovery after the first turn in an already-existing empty partition",
+  );
+  assert.equal(await otherProject.count(), 1);
+  assert.equal(
+    await project().count(),
+    0,
+    "automatic discovery resurrected local removal",
+  );
+  await otherProject.click();
+  await selectThread(otherThread, newRootInput);
+  assert.equal(await threadRows(otherThread).count(), 1);
+  out(
+    "the real CLI first opens an empty partition, then saves a thread; live Desktop discovers its one new project automatically",
+    { blankVisibleMs: ONE_VISIBLE_TICK_MS, newRootDiscoveryMs },
   );
   await app.close();
   await start();
@@ -701,22 +1044,7 @@ try {
   await shot("04-explicit-reopen-restores-existing-history-and-draft");
   out(
     "Desktop-only project removal survives rediscovery and app restart; explicit reopen restores original ID/history/draft/Git",
-    { focusEventObserved: removalFocusEvent },
-  );
-  const newRootInput = "QA first normal CLI thread in a distinct workspace.";
-  const otherProject = nav().getByRole("button", {
-    name: path.basename(f.worktree),
-    exact: true,
-  });
-  assert.equal(await otherProject.count(), 0);
-  const otherThread = await cliNew(newRootInput, f.worktree);
-  await by("projects-refresh").click();
-  await otherProject.waitFor();
-  await otherProject.click();
-  await selectThread(otherThread, newRootInput);
-  assert.equal(await otherProject.count(), 1);
-  out(
-    "the project-list Refresh discovers a new CLI workspace without creating a duplicate",
+    { externalWriteWhileRemoved: true },
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(f.errors, []);
@@ -737,6 +1065,8 @@ try {
   throw e;
 } finally {
   if (cliHolding) await cliHolding.release().catch(() => {});
+  // Release only our synthetic provider fixture, even on assertion failure.
+  if (cliParked) await cliParked.submit().catch(() => {});
   f.releaseStream();
   if (app) await app.close().catch(() => {});
   await f.clean();

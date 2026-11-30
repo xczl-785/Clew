@@ -23,8 +23,12 @@ def main():
     assert home.parent == workspace.parent and Path(binary).name == "codebase-agent"
     hold_path = os.environ.get("QA_TUI_RELEASE_FILE")
     hold = Path(hold_path).resolve() if hold_path else None
+    submit_path = os.environ.get("QA_TUI_SUBMIT_FILE")
+    submit = Path(submit_path).resolve() if submit_path else None
     if hold is not None:
-        assert hold.parent == home.parent and resume
+        assert hold.parent == home.parent and resume and submit is None
+    if submit is not None:
+        assert submit.parent == home.parent and not resume and text
     thread_logs = home / ".cba" / "threads"
     original = set(thread_logs.glob("*/*.jsonl"))
     original_bytes = b""
@@ -76,6 +80,13 @@ def main():
         while time.monotonic() < end:
             drain()
         durable_id = resume[0] if resume else None
+        if submit is not None:
+            # Prove this process has opened the real TUI/partition but has not
+            # submitted a turn. Advance only when the GUI observed an idle period.
+            assert set(thread_logs.glob("*/*.jsonl")) == original
+            assert status is None
+            print(json.dumps({"realTui": True, "ready": True, "pid": pid}), flush=True)
+            assert wait(submit.exists, 35), "GUI did not release the empty-partition probe"
         if text:
             # The input and Enter are deliberately separate terminal actions.
             os.write(fd, text.encode())
