@@ -108,7 +108,7 @@ function AnchoredPopup({
       const a = anchor.getBoundingClientRect(),
         gutter = 8,
         width = Math.min(
-          kind === "model" ? 320 : kind === "reasoning" ? 260 : 304,
+          kind === "model" ? 320 : kind === "reasoning" ? 230 : 304,
           innerWidth - gutter * 2,
         ),
         left = Math.min(
@@ -185,6 +185,7 @@ function AnchoredPopup({
         "compose-popup" + (fixedModel ? " compose-popup-fixed-model" : "")
       }
       role="dialog"
+      data-popup-kind={kind}
       aria-labelledby={id + "-title"}
       tabIndex={-1}
       style={geometry ?? { visibility: "hidden" }}
@@ -235,7 +236,7 @@ function AnchoredPopup({
         }
       }}
     >
-      <header>
+      <header className={fixedModel ? "compose-sr" : undefined}>
         <strong id={id + "-title"}>{title}</strong>
       </header>
       {children}
@@ -630,11 +631,9 @@ export function ComposerToolbar({
           {(menu.type !== "model" || connected) && panelSetup}
           {menu.type === "model" && (
             <div className="compose-popup-form">
-              <p>
-                {connected
-                  ? "此对话已连接，修改共享设置也不会立刻替换该连接。"
-                  : `本对话${launchLabel}生效，不改共享默认。`}
-              </p>
+              {connected && (
+                <p>此对话已连接，修改共享设置也不会立刻替换该连接。</p>
+              )}
               {!connected && (
                 <LaunchModelChoices
                   loaded={!!settings}
@@ -671,9 +670,6 @@ export function ComposerToolbar({
                   >
                     共享配置 · {modelLabels.get(sharedProfile.id)}
                   </div>
-                  <p>
-                    与 CLI/TUI 共享，影响使用此模型的后续轮；不改正在执行的轮。
-                  </p>
                   {effortOptions.length ? (
                     <>
                       {!effortOptions.includes(effort) && (
@@ -694,6 +690,9 @@ export function ComposerToolbar({
                           )
                         }
                       />
+                      <p className="compose-effort-scope">
+                        与 CLI/TUI 共享，影响该模型后续轮；不改正在执行的轮。
+                      </p>
                     </>
                   ) : (
                     <p>

@@ -10,9 +10,11 @@
 .compose-popup.compose-popup-fixed-model {
   overflow: hidden;
 }
-.compose-popup-fixed-model > header,
-.compose-popup-fixed-model .compose-popup-form > p,
-.compose-popup-fixed-model .compose-choice-search {
+.compose-popup-fixed-model .compose-popup-form {
+  padding: 0 2px 1px;
+}
+.compose-popup-fixed-model .compose-choice-search,
+.compose-popup-fixed-model .compose-model-scope {
   flex: none;
 }
 .compose-popup-fixed-model .compose-popup-form,
@@ -24,7 +26,7 @@
 .compose-model-results {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -33,18 +35,10 @@
 .compose-model-results > * {
   flex: none;
 }
-@media (max-height: 460px) {
-  .compose-popup-fixed-model .compose-popup-form {
-    gap: 5px;
-  }
-  .compose-popup-fixed-model .compose-model-choices {
-    gap: 4px;
-  }
-}
 .compose-model-choices {
   display: grid;
   min-width: 0;
-  gap: 5px;
+  gap: 4px;
 }
 .compose-choice-search {
   display: flex;
@@ -82,13 +76,22 @@
   color: var(--text-muted);
   opacity: 1;
 }
-.compose-choice-section-title {
-  margin-top: 2px;
-  padding: 0 6px;
-  font-size: 12px;
+.compose-popup-fixed-model .compose-choice-search {
+  min-height: 31px;
+  padding-inline: 6px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+.compose-popup-fixed-model .compose-choice-search:focus-within {
+  border-bottom-color: var(--accent-ring);
+  box-shadow: none;
+}
+.compose-popup-form .compose-model-scope {
+  padding: 0 6px 3px;
+  font-size: 11px;
   line-height: 17px;
-  color: var(--text-muted);
-  font-weight: 600;
 }
 .compose-choice-list {
   min-width: 0;
@@ -160,6 +163,33 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.compose-model-choices .compose-choice-row {
+  min-height: 31px;
+  padding: 4px 6px;
+}
+.compose-model-choices .compose-choice-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.compose-model-choices .compose-choice-copy b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+.compose-model-choices .compose-choice-copy small {
+  flex: 0 1 auto;
+  max-width: 43%;
+  font-size: 11px;
+  text-align: end;
+}
+.compose-choice-unavailable-list .compose-choice-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+.compose-choice-unavailable-list .compose-choice-copy small {
+  flex: none;
+  max-width: 100%;
+}
 .compose-popup-form .compose-choice-stale {
   padding: 5px 8px;
   border-radius: var(--desk-radius);
@@ -191,7 +221,7 @@
 }
 .compose-choice-unavailable-list {
   border-left: 1px solid var(--border-subtle);
-  margin-left: 10px;
+  margin-left: 5px;
 }
 .compose-choice-unavailable-list .compose-choice-row {
   color: var(--text-muted);
@@ -212,13 +242,14 @@
 }
 .compose-effort-options {
   display: grid;
-  gap: 2px;
+  gap: 1px;
 }
 .compose-effort-options [aria-pressed="false"]:hover {
   background: var(--surface-hover);
 }
 .compose-effort-options .compose-choice-row {
-  min-height: 31px;
+  min-height: 30px;
+  padding-block: 3px;
 }
 @media (max-height: 570px) {
   .compose-choice-row {
