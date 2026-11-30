@@ -204,10 +204,8 @@
   line-height: 18px;
 }
 .approval .approval-tool code {
-  color: inherit;
+  color: var(--fg);
   font-size: 12px;
-  padding: 0;
-  background: transparent;
 }
 .approval-rights {
   display: flex;
@@ -231,6 +229,10 @@
   max-height: min(14vh, 90px);
   overflow-y: auto;
   white-space: pre-wrap;
+}
+.approval-reason strong {
+  color: var(--fg);
+  font-weight: 600;
 }
 .approval .approval-card-details {
   max-height: none;

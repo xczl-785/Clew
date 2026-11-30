@@ -6,9 +6,9 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | 用户已验收模型接入 `823132f`；连同输入栏与本机设置 `ed5e88c` 已合入 `master`。[模型接入证据](capabilities/evidence/model-connection-astra6-delivery.md)独立保留。 |
-| Active | GUI 统一在 `feature/cba-desktop-gui`；保留[已验收设置视觉](capabilities/evidence/codex-settings-visual.md)和模型接入。[设置 S1](capabilities/evidence/codex-settings-s1.md)已同步验收副本。[现有设置内容布局](capabilities/evidence/codex-settings-content.md)已逐页复验；主界面[侧栏、会话行和标题](capabilities/evidence/codex-main-visual-stage1.md)及[正文、输入和运行中](capabilities/evidence/codex-main-visual-stage2.md)已通过 Mac Dev，[项目与会话常用表单](capabilities/evidence/codex-main-visual-stage3a.md)已复验。[会话标题查找](capabilities/evidence/codex-main-visual-stage3b.md)已复验。[同名路径候选](capabilities/evidence/codex-main-visual-stage3b-path.md)也已复验；[Git 审阅读区与整体验证](capabilities/evidence/codex-main-visual-stage4.md)完成。视觉整理本轮在可证范围收口待本机体验，不为无同态证据的屏幕继续造样式。[后续设置能力](practice/cba-desktop-codex-settings-plan.md)只在现有真源和权限范围内推进。 |
-| Recommended action | 在 `AgentLab-gui-dev` 做 GUI 开发和隔离验证，在独立 `AgentLab` 验收副本的 `CodebaseAgent/desktop` 执行 `npm run dev`。两处跟踪同名分支，验收只快进，不替用户构建、重启或改配置；不打包、不自动合主。 |
+| State | 本轮 CBA Desktop GUI 已验证并收口，原验收路径回到 `master`。已认可的[模型接入](capabilities/evidence/model-connection-astra6-delivery.md)和[设置视觉](capabilities/evidence/codex-settings-visual.md)保留。 |
+| Active | 暂无新的 GUI 开发批次。[设置 S1](capabilities/evidence/codex-settings-s1.md)、[现有设置内容布局](capabilities/evidence/codex-settings-content.md)、[主界面批次与保留边界](practice/cba-desktop-codex-visual-plan.md)及[最后一波的开发版验收](capabilities/evidence/codex-gui-closeout.md)可按需回读；不把缺少对应证据的内容纳入本轮。 |
+| Recommended action | Mac 从原验收目录运行：`cd '/Volumes/新加盘/dot/AgentLab/CodebaseAgent/desktop' && npm run dev`。这轮只同步源码，不替用户构建、重启或改配置。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

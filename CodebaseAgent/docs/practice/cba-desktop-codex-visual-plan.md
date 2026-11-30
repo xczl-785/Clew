@@ -1,6 +1,7 @@
 # CBA 桌面：Codex 主界面视觉对齐计划
 
-状态：**设置页内与主界面批 1–2 已验证，[常用表单](../capabilities/evidence/codex-main-visual-stage3a.md)已验证；查找与路径呈现已验证；[审阅及跨页面回归](../capabilities/evidence/codex-main-visual-stage4.md)完成，本轮待用户体验**。基线：macOS，`feature/cba-desktop-gui` @ `5b3bc91`；用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)、[Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)不重做。范围从独立启动到打开项目、继续对话、处理异常、看代码更改和收尾。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先；这份计划只指导后续界面整理，不代表现有能力改变或已通过验收。
+状态：**设置、侧栏与标题、正文与输入、常用表单、查找、路径与审阅已验证；[首启、真实占用与审批](../capabilities/evidence/codex-gui-closeout.md)通过 Mac 开发版独立复验，按用户授权合主收尾，待本机体验**。历史起点：macOS，
+`feature/cba-desktop-gui` @ `5b3bc91`。用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)与 [Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)保留。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先。这里只记录有证据的视觉调整，不代表复制了 Codex 功能。
 
 ## 一、设置优先
 
@@ -89,8 +90,10 @@
 
 **对抗性复核与停止条件：** 长标题和状态一起出现呈现不得抖；从正在审批的 A 打开 B 时，不能把本次按键发给 A 或误处理 A 的请求；TUI 占用下发送保留草稿不能误称成功；非 Git/二进制/失败状态不能假装无改动。只要误投、失焦、权限回退、越权、损失数据或用户验收版回退，暂停该批并修，不能以视觉通过掩盖。若某子项无确证、需要增业务能力或者只剩不可见的像素差，把结论记到本计划/能力证据，保留原界面，不用反复堆轮。到第 5 批时全链路走通且 A/B 验收结论都明确（通过，或写出保留原因），停。这个终点不叫完成所有 Codex 功能。
 
-工作目录分开，分支不分叉：开发 `/Volumes/新加盘/dot/AgentLab-gui-dev`，用户验收 `/Volumes/新加盘/dot/AgentLab`，均追踪 `origin/feature/cba-desktop-gui`。每批在开发区通过后正常推送同名远端；仅在验收目录无冲突且可快进时更新，不替用户编译、退出或重启应用，不合主、不打包。发现用户改动或远端分歧先保全，不 reset 和不强推。
+历史推进方法（收尾前）：工作目录分开，分支不分叉：开发 `/Volumes/新加盘/dot/AgentLab-gui-dev`，用户验收 `/Volumes/新加盘/dot/AgentLab`，均追踪 `origin/feature/cba-desktop-gui`。每批在开发区通过后正常推送同名远端；仅在验收目录无冲突且可快进时更新，不替用户编译、退出或重启应用，日常小批不合主、不打包。发现用户改动或远端分歧先保全，不 reset 和不强推。
 
 ## 本轮止点
 
 按原计划收口有可见依据且能验收的局部：设置、侧栏和标题、正文与输入、常用表单、标题查找、同名路径候选、审阅读区。B9、B11、系统目录选择器、TUI 占用、归档共享语义、Ariadne 接入及悬浮模型/思考结构保留，并非漏做 Codex 功能；未找到可比状态、当前已合理或超出 CBA 数据边界的，不为仿制继续扩大。[跨页面回归](../capabilities/evidence/codex-main-visual-stage4.md#本轮跨页面回归)记录已通过的隔离 Mac 组合、旧测试选择器与真实平台边界，技术闭环不代替用户体验。
+
+按用户批准的最后一波复核，首启空态、真实 TUI/CLI 占用提示与审批信息层级已完成。仍不监听占用、不改变普通来源交互或审批决策；本轮现从原 `AgentLab` 验收目录用 `master` 上的 `npm run dev` 体验。详情见[收尾验收](../capabilities/evidence/codex-gui-closeout.md)。

@@ -659,26 +659,29 @@ function Conversation({
               </>
             ) : (
               <>
-                <Mark large />
+                <span className="welcome-folder">
+                  <Icon n="folder" size={23} />
+                </span>
                 <h2>打开一个项目</h2>
-                <p>选择本地工作目录，再开始一段对话。</p>
-                <button
-                  type="button"
-                  className="welcome-pick primary"
-                  onClick={openProject}
-                  disabled={projectOpening}
-                >
-                  <Icon n="folder" size={16} />
-                  {projectOpening ? "正在选择…" : "打开文件夹"}
-                </button>
-                <button
-                  type="button"
-                  className="link model-welcome-link"
-                  data-testid="global-model-setup"
-                  onClick={openModelManagement}
-                >
-                  配置模型
-                </button>
+                <p>选择本地文件夹作为工作目录，再开始对话。</p>
+                <div className="welcome-actions">
+                  <button
+                    type="button"
+                    className="welcome-pick primary"
+                    onClick={openProject}
+                    disabled={projectOpening}
+                  >
+                    {projectOpening ? "正在选择…" : "打开文件夹"}
+                  </button>
+                  <button
+                    type="button"
+                    className="link model-welcome-link"
+                    data-testid="global-model-setup"
+                    onClick={openModelManagement}
+                  >
+                    配置模型
+                  </button>
+                </div>
               </>
             )}
           </section>
@@ -817,13 +820,21 @@ function Conversation({
                   </div>
                 )}
                 {readOnly && !lockedHistory && v?.writerConflict && (
-                  <p
-                    className="inline-error writer-conflict"
+                  <div
+                    className="writer-conflict"
                     role="alert"
                     data-testid="writer-conflict"
                   >
-                    本次未能继续，另一个客户端当时在使用。释放后重试。
-                  </p>
+                    <Icon n="lock" size={15} />
+                    <div>
+                      <strong>本次未能继续</strong>
+                      <p>
+                        上次尝试时，另一个客户端在使用此会话。
+                        {!!draft.trim() && "未发草稿仍在。"}
+                        请在原客户端释放会话后重试。
+                      </p>
+                    </div>
+                  </div>
                 )}
                 {!lockedHistory && !!queue.length && (
                   <section aria-label="待发消息" className="queued">

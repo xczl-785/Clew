@@ -156,15 +156,33 @@
   text-align: center;
   padding-block-end: clamp(28px, 10vh, 88px);
 }
-.conversation .welcome > .mark-large {
-  width: 38px;
-  height: 38px;
+.conversation .welcome-folder {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
   margin-block-end: var(--desk-4);
+  border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  color: var(--text-primary);
   background: var(--surface);
-  border-color: var(--border-subtle);
-  box-shadow: none;
+  color: var(--text-muted);
+}
+.conversation .welcome-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--desk-4) var(--desk-8);
+  margin-block-start: var(--desk-8);
+}
+.conversation .welcome-actions .welcome-pick {
+  margin: 0;
+}
+.conversation .welcome-actions .model-welcome-link {
+  min-height: 36px;
+  padding-inline: var(--desk-8);
+  font-size: 13px;
 }
 .conversation .welcome p {
   font-size: 14px;
@@ -397,6 +415,30 @@
 }
 .conversation .read-badge > button {
   white-space: nowrap;
+}
+.conversation .writer-conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--desk-8);
+  margin-block-end: var(--desk-8);
+  padding: 6px 10px;
+  border: 1px solid var(--intent-warn-edge);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.conversation .writer-conflict > svg {
+  margin-block-start: 1px;
+  color: var(--intent-warn);
+}
+.conversation .writer-conflict strong {
+  font-weight: 600;
+}
+.conversation .writer-conflict p {
+  color: var(--text-muted);
 }
 .conversation .queued {
   margin-block-end: var(--desk-8);

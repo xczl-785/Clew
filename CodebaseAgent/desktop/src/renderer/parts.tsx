@@ -380,7 +380,7 @@ export function Ask({
           <span className="approval-waiting">待审批</span>
         </div>
         <p className="approval-tool">
-          工具 <code dir="ltr">{a.tool}</code>
+          工具：<code dir="ltr">{a.tool}</code>
         </p>
         {context.rights.length > 0 && (
           <ul className="approval-rights" aria-label="请求的权限">
@@ -394,6 +394,7 @@ export function Ask({
             className="approval-reason"
             tabIndex={a.reason.length > 220 ? 0 : undefined}
           >
+            <strong>原因：</strong>
             {a.reason}
           </p>
         )}
@@ -436,7 +437,6 @@ export function Ask({
           disabled={disabled}
           data-testid="approve-once"
           onClick={() => answer("once")}
-          className="primary"
         >
           允许一次
         </button>
