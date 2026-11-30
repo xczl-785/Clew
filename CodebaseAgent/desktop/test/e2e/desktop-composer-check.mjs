@@ -76,14 +76,37 @@ async function wait(condition, label, timeout = 9000) {
   }
   throw Error("waited for " + label);
 }
+const picked = (control, id) => control.locator('[data-value="' + id + '"]');
+const isSelect = (control) => control.evaluate((el) => el.tagName === "SELECT");
+async function choose(control, id) {
+  if (await isSelect(control)) await control.selectOption(id);
+  else await picked(control, id).click();
+}
+async function assertChoice(control, id) {
+  await control.waitFor();
+  if (await isSelect(control)) {
+    assert.equal(await control.inputValue(), id);
+  } else {
+    // Model uses aria-selected; small in-place setting controls use pressed.
+    const chosen = picked(control, id);
+    await chosen.waitFor();
+    assert(
+      (await chosen.getAttribute("aria-selected")) === "true" ||
+        (await chosen.getAttribute("aria-pressed")) === "true" ||
+        (await chosen.getAttribute("aria-checked")) === "true",
+      "control didn't mark choice " + id,
+    );
+  }
+}
 async function selectModel(id) {
   await by("composer-model").click();
   const model = by("composer-start-profile");
   await model.waitFor();
   if (process.argv.includes("--layout-evidence"))
     assert.equal(await model.getAttribute("aria-label"), "下次续写时");
-  await model.selectOption(id);
-  await page.keyboard.press("Escape");
+  const native = await isSelect(model);
+  await choose(model, id);
+  if (native) await page.keyboard.press("Escape");
   await model.waitFor({ state: "hidden" });
 }
 async function goto(repo) {
@@ -355,12 +378,12 @@ try {
   await by("composer-permission").click();
   const perm = by("composer-default-permission");
   await perm.waitFor();
-  assert.equal(await perm.inputValue(), "ask");
+  await assertChoice(perm, "ask");
   await page
     .getByRole("dialog", { name: "新会话默认权限" })
     .getByText(/不改变当前连接或恢复的旧会话/)
     .waitFor();
-  await perm.selectOption("full_access");
+  await choose(perm, "full_access");
   await wait(
     async () =>
       await app.evaluate(() =>
@@ -383,12 +406,18 @@ try {
         .isVisible(),
     );
   }
-  await model.selectOption(declaredProfile);
+  const nativePicker = await isSelect(model);
+  await choose(model, declaredProfile);
+  if (!nativePicker) {
+    await model.waitFor({ state: "hidden" });
+    await by("composer-model").click();
+    await assertChoice(model, declaredProfile);
+  }
   const effort = by("composer-effort");
   await effort.waitFor();
-  assert.equal(await effort.inputValue(), "medium");
+  await assertChoice(effort, "medium");
   await page.getByText(/不是当前轮的实际推理等级/).waitFor();
-  await effort.selectOption("high");
+  await choose(effort, "high");
   await wait(
     async () =>
       (await config()).models.profiles[declaredProfile].reasoning.effort ===
@@ -396,8 +425,8 @@ try {
     "shared configured-profile effort on disk",
   );
   assert.equal((await config()).models.default_profile, "qa");
-  await model.selectOption("qa-alternate");
-  await page.keyboard.press("Escape");
+  await choose(model, "qa-alternate");
+  if (nativePicker) await page.keyboard.press("Escape");
   await model.waitFor({ state: "hidden" });
   output(
     "native permission cancel preserves Ask; effort saves only declared shared profile, not a made-up live-turn change",
@@ -405,7 +434,7 @@ try {
 
   await goto(f.worktree);
   await by("composer-model").click();
-  assert.equal(await model.inputValue(), "");
+  await assertChoice(model, "");
   await page.keyboard.press("Escape");
   const defaultText = "QA default model from worktree, no override.";
   await input().fill(defaultText);
@@ -421,7 +450,7 @@ try {
     .getByRole("button", { name: path.basename(f.repo), exact: true })
     .click();
   await by("composer-model").click();
-  assert.equal(await model.inputValue(), "qa-alternate");
+  await assertChoice(model, "qa-alternate");
   await screenshot("01-wide-scoped-profile-controls");
   await page.keyboard.press("Escape");
   await input().fill("QA 中文输入先不发送，确认合成态。");

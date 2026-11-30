@@ -21,3 +21,20 @@
 ## 复验
 
 隔离 Chromium：`cd desktop && npm run typecheck && npm run build` 后用 `CHROME_BIN` 指定 Chrome 运行 `node src/renderer/composer-controls-check.mjs`。该夹具包含同名模型、长列表、凭据待确认项和真实设置契约的替身；校验默认折叠、手动打开再折回后立即检索可重新展开、检索、方向键、焦点、IME、取消和配置冲突，不使用用户真实配置。桌面真包、真实原生确认和 TUI 竞争另由独立复核记录，不能用浏览器替身代替。[输入栏原有端到端能力与基线](desktop-composer.md)。
+
+## 同态真实 macOS 验收
+
+基线 GUI 开发包 `20119ba` / asar `44dad43a8dbe186c9f7507c35d457d9e4ea3a3298845343e5b10b964aaa643d5`，最终选择器候选 `bdc2574` / asar `9ef99528ae312a7301fe3fe6040f092ca15500d6b2fb04778a3471fc1d1dcc03`；严格本地签名并使用同版 Rust sidecar。真的 Electron、Git 和独立的普通 CBA 进程，配同样的合成工作区和 loopback 模型，不使用用户账号或原图。基线 **5/5**，15 项同态 **7/7**、42 项压力 **7/7**、原输入栏日常七组 **7/7**。
+
+| 对照（同窗口／主题／作用域） | 旧渲染表单 | 新同层弹出清单 |
+| --- | --- | --- |
+| 模型明色 1330×838 | [旧](desktop-composer-choice-popovers-images/before-01-light-1330-model-closed-native-select.png) | [新](desktop-composer-choice-popovers-images/after-01-light-1330-model-single-list.png) |
+| 模型暗色 820×680 | [旧](desktop-composer-choice-popovers-images/before-02-dark-820-model-closed-native-select.png) | [新](desktop-composer-choice-popovers-images/after-02-dark-820-model-single-list.png) |
+| 权限明色 1330×838 | [旧](desktop-composer-choice-popovers-images/before-01-light-1330-permission-closed-native-select.png) | [新](desktop-composer-choice-popovers-images/after-01-light-1330-permission-inline.png) |
+| 权限暗色 820×680 | [旧](desktop-composer-choice-popovers-images/before-02-dark-820-permission-closed-native-select.png) | [新](desktop-composer-choice-popovers-images/after-02-dark-820-permission-inline.png) |
+
+- 原生 `select` 列表属于系统窗口；旧前图只展示 Electron 中的表单入口，不拿它冒充实际展开菜单或比较 OS 菜单尺寸。新清单由应用绘制并实际打开。
+- 第一候选真机抓到「打开、折回、搜索唯一不可用」异步 toggle 竞态，改同步 disclosure。随后量化第二候选搜索行在两个尺寸均跳 **52 CSS px**，固定菜单搜索行。最终两宽正常→只凭据→无结果→清空→单一可用时搜索行和整框上下沿均 **0 CSS px**，选中对号与焦点独立。压力验证 [39 条不可用配置的实际滚轮](desktop-composer-choice-popovers-images/after-02-dark-820-model-39-unavailable-scroll-only-list.png) 只影响结果区，不会推动输入或外框。
+- 权限按钮确实抵达原生宿主确认并从测试夹具取消，原共享 Ask 不变；不是截取 OS 系统确认框。查找无匹配时 Enter 不会发消息。活 TUI 真实持有时零请求，保留草稿；退出后同 ID 对显式 Beta 只发一次且共享默认未变。系统级 IME 和 Windows 实机未测。
+
+复跑入口是 `node test/e2e/desktop-composer-picker-check.mjs` 传 `--fixtures "$PWD/test/e2e" --packaged <Mac-app-executable> --artifacts <isolated-path>`；新包再设 `--candidate --stable-search --cli <independent-cli>`，压力额外 `--pressure`。两条均用独立 `CBA_QA_TMPDIR`；`desktop-composer-check.mjs` 兼容旧 select 与新清单，保留共享配置真实写盘、草稿、两端真锁与审阅布局的原断言。
