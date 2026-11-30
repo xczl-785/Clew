@@ -313,6 +313,7 @@ export function ComposerToolbar({
         : profile || settings?.defaultProfile),
   );
   const effort = configuredEffort(sharedProfile?.reasoning);
+  const launchLabel = fresh ? "首次发送时" : "下次续写时";
   const menu = locked
     ? undefined
     : opened?.type === "project" && !fresh
@@ -433,23 +434,27 @@ export function ComposerToolbar({
             title={
               connected
                 ? "查看模型共享配置（不改变已连接会话）"
-                : "选择下次打开使用的模型；不更改共享默认"
+                : `选择${launchLabel}使用的模型；不更改共享默认`
             }
           >
             <Icon n="layers" size={15} />
-            <span>
+            <span className="compose-model-full">
               {connected
                 ? "模型配置"
                 : (profile && (modelLabels.get(profile) || profile)) || "模型"}
+            </span>
+            <span className="compose-model-compact" aria-hidden="true">
+              模型
             </span>
             <Icon n="down" size={12} />
           </button>
           {fresh && (
             <button
               {...trigger("permission", "新会话默认权限")}
-              className="ib compose-control"
+              className="compose-control compose-permission-control"
             >
-              <Icon n="lock" size={15} />
+              <span>默认权限</span>
+              <Icon n="down" size={12} />
             </button>
           )}
         </div>
@@ -557,13 +562,13 @@ export function ComposerToolbar({
               <p>
                 {connected
                   ? "此对话已连接。下方共享配置不会立刻替换该连接。"
-                  : "选择本视图下次打开时使用的配置，不改共享默认。"}
+                  : `选择本对话${launchLabel}使用的模型，不改共享默认。`}
               </p>
               {!connected && (settings || profile) && (
                 <label>
-                  <span>下次打开</span>
+                  <span>{launchLabel}</span>
                   <select
-                    aria-label="下次打开"
+                    aria-label={launchLabel}
                     data-testid="composer-start-profile"
                     value={profile || ""}
                     disabled={waiting || saving || reading}

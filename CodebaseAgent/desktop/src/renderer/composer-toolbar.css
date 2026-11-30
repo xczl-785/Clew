@@ -60,6 +60,12 @@
 .composer-toolbar .compose-model-control {
   max-width: 168px;
 }
+.composer-toolbar .compose-model-compact {
+  display: none;
+}
+.composer-toolbar .compose-permission-control {
+  flex-shrink: 0;
+}
 .composer-toolbar .compose-phase {
   white-space: nowrap;
 }
@@ -195,15 +201,17 @@
   container: compose-width / inline-size;
 }
 @container compose-width (max-width: 390px) {
-  .conversation .composer-toolbar .compose-project-control,
-  .conversation .composer-toolbar .compose-model-control {
+  .conversation .composer-toolbar .compose-project-control {
     width: 32px;
     padding-inline: 0;
   }
-  .composer-toolbar
-    :is(.compose-project-control, .compose-model-control)
-    :is(span, svg:last-child) {
+  .composer-toolbar .compose-project-control :is(span, svg:last-child),
+  .composer-toolbar .compose-model-control :is(svg, .compose-model-full),
+  .composer-toolbar .compose-permission-control svg {
     display: none;
+  }
+  .composer-toolbar .compose-model-compact {
+    display: inline;
   }
   .conversation .composer-toolbar .queue-add {
     width: 32px;

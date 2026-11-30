@@ -263,6 +263,11 @@ try {
   )
     await page.keyboard.press("Tab");
   await waitFocus("composer-start-profile");
+  assert(
+    await page
+      .getByRole("combobox", { name: "首次发送时", exact: true })
+      .isVisible(),
+  );
   assert.deepEqual(
     await by("composer-start-profile")
       .locator("option")
@@ -324,6 +329,39 @@ try {
     "project/worktree switch keeps independent draft and launch profile",
   );
 
+  // At 820 the side rail and review compress the actual input column to about 320px.
+  await page.setViewportSize({ width: 820, height: 650 });
+  await by("review-toggle").click();
+  const visibleLabel = (id) =>
+    by(id).locator(":scope > span:visible").innerText();
+  assert.equal(await visibleLabel("composer-model"), "模型");
+  assert.equal(await visibleLabel("composer-permission"), "默认权限");
+  const footerFit = await page.locator(".composer-toolbar").evaluate((bar) => {
+    const viewport = bar.getBoundingClientRect();
+    return (
+      viewport.width < 390 &&
+      [...bar.querySelectorAll("button")].every((b) => {
+        const r = b.getBoundingClientRect();
+        return r.left >= viewport.left - 1 && r.right <= viewport.right + 1;
+      })
+    );
+  });
+  assert.equal(
+    footerFit,
+    true,
+    "fresh toolbar controls must stay within the compressed three-panel column",
+  );
+  await by("composer-permission").click();
+  await page
+    .getByRole("dialog", { name: "新会话默认权限", exact: true })
+    .waitFor();
+  await dismiss();
+  await by("review-toggle").click();
+  await page.setViewportSize({ width: 1330, height: 870 });
+  checks.push(
+    "compressed fresh toolbar has clear model and default permission actions",
+  );
+
   await by("composer-input").fill("中文首发");
   const composerBox = () => page.locator(".composer").boundingBox();
   const before = await composerBox();
@@ -364,7 +402,12 @@ try {
 
   await by("thread-saved-origin").click();
   await page.getByText("已保存的消息", { exact: true }).waitFor();
-  await selectModel("chosen");
+  await by("composer-model").click();
+  await page
+    .getByRole("combobox", { name: "下次续写时", exact: true })
+    .waitFor();
+  await by("composer-start-profile").selectOption("chosen");
+  await dismiss();
   await by("composer-input").fill("恢复到原来的一条");
   await page.evaluate(() => window.composerFixture.nextBusy());
   await by("send").click();
@@ -397,6 +440,7 @@ try {
   );
 
   for (const [width, height] of [
+    [1330, 870],
     [820, 650],
     [680, 510],
   ]) {
