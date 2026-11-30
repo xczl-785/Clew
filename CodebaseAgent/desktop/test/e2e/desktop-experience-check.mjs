@@ -69,6 +69,18 @@ async function start() {
   page = await app.firstWindow({ timeout: 18000 });
   page.setDefaultTimeout(9000);
   page.on("pageerror", (e) => observedErrors.push(e.message));
+  if (process.argv.includes("--require-native-chrome-path")) {
+    assert.equal(
+      process.platform,
+      "darwin",
+      "this guard verifies the Mac path",
+    );
+    const chrome = await page.evaluate(() => ({
+      mode: new URL(location.href).searchParams.get("cba-window"),
+      active: document.documentElement.hasAttribute("data-cba-window-chrome"),
+    }));
+    assert.deepEqual(chrome, { mode: null, active: false });
+  }
   await app.evaluate(({ dialog }, dir) => {
     dialog.showOpenDialog = async () => ({ filePaths: [dir], canceled: false });
   }, f.repo);

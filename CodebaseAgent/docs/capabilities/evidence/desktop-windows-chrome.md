@@ -94,3 +94,7 @@ New-Item -ItemType Directory -Path $plainState,$overlayState | Out-Null
 ### 无 Windows 时的渲染回归
 
 从 `desktop` 运行 `npm run build`，设 `CBA_CHROME_BIN` 指向已安装的 Chrome/Chromium，再运行 `node test/e2e/windows-chrome-layout.mjs`。夹具加载构建的 CSS 和同一份几何监听脚本，输入为合成矩形，不启动产品、用户浏览器配置或后端。它验证布局与模式隔离，不能替代原生 hit testing。
+
+## macOS 非回归（不是 Windows 结果）
+
+从 Windows 候选代码 `9b626bc1b2dcfd81a8a06fe4a256b48859e92013` 构建严格签名的 Mac 目录包，asar `18dec1310cccece298e0cdd5d381318b69a36248c6126544e4e02c87d9bd8e47`。真实 Electron 冷启与重启均沿原 Mac 路径，没有 overlay 查询标记；完整宿主消息和隔离项目使用真实 Rust，体验 **5/5**（审批与落盘、用量恢复、查找分页及流式阅读）。`test/e2e/desktop-experience-check.mjs --require-native-chrome-path --packaged …` 保存等效标记检查，需隔离 `CBA_QA_TMPDIR`。六组注入宿主校验覆盖 Windows 选项与回退、Mac/Linux 原参数及完整 file URL（去掉查询串的错误发送方仍拒绝）；属模拟。Windows Alt/Alt+Space、系统控件和 DPI 高对比仍待在 Windows 真窗走上面步骤。
