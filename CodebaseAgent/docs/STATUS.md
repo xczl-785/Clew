@@ -7,8 +7,8 @@
 | 字段 | 当前值 |
 | --- | --- |
 | State | 用户已验收模型接入 `823132f`；连同输入栏与本机设置 `ed5e88c` 已合入 `master`。[模型接入证据](capabilities/evidence/model-connection-astra6-delivery.md)独立保留。 |
-| Active | [桌面输入栏与本机设置](capabilities/evidence/desktop-composer-settings.md)从 `823132f` 完成；不扩 Agent 核心或授权模型。 |
-| Recommended action | 从保留的本地工作区 `npm run dev` 体验左侧默认权限、右侧上下文圆环与通用/外观/快捷键/归档。未继续打包。 |
+| Active | `feature/cba-codex-settings` 从 `master 22f81da` 独立重做设置的信息布局、密度和样式；不改变[已有设置行为](capabilities/evidence/desktop-composer-settings.md)。 |
+| Recommended action | 对照 Codex 的实际设置画面和实装结构，复核通用、外观、快捷键、归档与权限来源；本地 `npm run dev` 验收，不打包、不自动合主。 |
 | Delivery constraint | 独立安装、同源 Rust、同用户配置/历史；不同会话并行、同会话仅一位执行者；不做守护进程、远程服务、云任务或运行中接管，不借 GUI 扩权。 |
 | Open verification | 安装入口与日常交互按平台记证据；只有模拟模型、测试或单平台证据的，不外推为真模型或双端验收。 |
 

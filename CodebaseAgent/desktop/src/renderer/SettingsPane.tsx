@@ -19,13 +19,13 @@ import { Icon } from "./parts";
 import "./settings-pane.css";
 
 const sections = [
-  { id: "models", title: "模型与接入" },
-  { id: "general", title: "通用" },
-  { id: "display", title: "桌面外观" },
-  { id: "shortcuts", title: "快捷键" },
-  { id: "archives", title: "已归档会话" },
-  { id: "workspaces", title: "工作区与目录" },
-  { id: "permissions", title: "权限与执行" },
+  { id: "general", title: "通用", icon: "settings" },
+  { id: "display", title: "桌面外观", icon: "sun" },
+  { id: "shortcuts", title: "快捷键", icon: "keyboard" },
+  { id: "models", title: "模型与接入", icon: "layers" },
+  { id: "workspaces", title: "工作区与目录", icon: "folder" },
+  { id: "permissions", title: "权限与执行", icon: "lock" },
+  { id: "archives", title: "已归档会话", icon: "archive" },
 ] as const;
 export type SettingsSection = (typeof sections)[number]["id"];
 
@@ -37,9 +37,9 @@ function subscribeCompact(update: () => void) {
   return () => media.removeEventListener("change", update);
 }
 const themes = [
-  { id: "system", label: "跟随系统", icon: "screen" },
   { id: "light", label: "浅色", icon: "sun" },
   { id: "dark", label: "深色", icon: "moon" },
+  { id: "system", label: "跟随系统", icon: "screen" },
 ] as const;
 type Theme = (typeof themes)[number]["id"];
 export type SettingsPermissionMode = "ask" | "auto" | "full_access";
@@ -53,6 +53,195 @@ type Preferences = Pick<
   ShellUI,
   "sendKey" | "followUp" | "uiFontSize" | "codeFontSize" | "showContext"
 >;
+
+function SettingsNavIcon({
+  icon,
+}: {
+  icon: (typeof sections)[number]["icon"];
+}) {
+  if (icon !== "keyboard" && icon !== "archive")
+    return <Icon n={icon} size={16} />;
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {icon === "keyboard" ? (
+        <>
+          <rect x="3" y="6" width="18" height="12" rx="2" />
+          <path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h.01m3 0h4m3 0h.01" />
+        </>
+      ) : (
+        <>
+          <rect x="3" y="4" width="18" height="5" rx="1" />
+          <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-9 4h4" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function SettingRow({
+  title,
+  description,
+  input,
+  children,
+}: {
+  title: string;
+  description?: ReactNode;
+  input?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="cba-settings-row">
+      <div className="cba-settings-row-copy">
+        {input ? (
+          <label className="cba-settings-row-title" htmlFor={input}>
+            {title}
+          </label>
+        ) : (
+          <div className="cba-settings-row-title">{title}</div>
+        )}
+        {description ? (
+          <p className="cba-settings-row-description">{description}</p>
+        ) : null}
+      </div>
+      {children ? (
+        <div className="cba-settings-row-control">{children}</div>
+      ) : null}
+    </div>
+  );
+}
+
+function FontSizeControl({
+  id,
+  value,
+  range,
+  change,
+}: {
+  id: string;
+  value: number;
+  range: { min: number; max: number };
+  change: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return (
+    <span className="cba-settings-number">
+      <input
+        id={id}
+        type="number"
+        data-testid={id}
+        min={range.min}
+        max={range.max}
+        step={1}
+        value={draft}
+        onChange={(event) => {
+          const input = event.currentTarget;
+          setDraft(input.value);
+          const next = input.valueAsNumber;
+          if (Number.isInteger(next) && next >= range.min && next <= range.max)
+            change(next);
+        }}
+        onBlur={() => setDraft(String(value))}
+      />
+      <span aria-hidden="true">px</span>
+    </span>
+  );
+}
+
+// Static sample: show both typography and the live palette without reading a project.
+function AppearancePreview() {
+  return (
+    <div className="cba-settings-font-preview">
+      <span className="cba-settings-preview-caption">对话正文与代码预览</span>
+      <code
+        className="cba-settings-preview-diff"
+        data-testid="settings-diff-preview"
+        dir="ltr"
+      >
+        {(["before", "after"] as const).map((side) => {
+          const before = side === "before";
+          const change = before ? "removed" : "added";
+          return (
+            <span
+              className="cba-settings-preview-side"
+              data-diff-side={side}
+              key={side}
+              role="group"
+              aria-label={before ? "修改前" : "修改后"}
+            >
+              <span className="cba-settings-preview-line">
+                <span
+                  className="cba-settings-preview-gutter"
+                  aria-hidden="true"
+                >
+                  1
+                </span>
+                <span>
+                  <span className="cba-settings-preview-keyword">const</span>
+                  {" policy = {"}
+                </span>
+              </span>
+              <span
+                className="cba-settings-preview-line"
+                data-diff-change={change}
+              >
+                <span
+                  className="cba-settings-preview-gutter"
+                  aria-hidden="true"
+                >
+                  {before ? "2 −" : "2 +"}
+                </span>
+                <span>
+                  {"  retries: "}
+                  <span className="cba-settings-preview-number">
+                    {before ? "1" : "3"}
+                  </span>
+                  {","}
+                </span>
+              </span>
+              <span
+                className="cba-settings-preview-line"
+                data-diff-change={change}
+              >
+                <span
+                  className="cba-settings-preview-gutter"
+                  aria-hidden="true"
+                >
+                  {before ? "3 −" : "3 +"}
+                </span>
+                <span>
+                  {"  delayMs: "}
+                  <span className="cba-settings-preview-number">
+                    {before ? "500" : "750"}
+                  </span>
+                  {","}
+                </span>
+              </span>
+              <span className="cba-settings-preview-line">
+                <span
+                  className="cba-settings-preview-gutter"
+                  aria-hidden="true"
+                >
+                  4
+                </span>
+                <span>{"};"}</span>
+              </span>
+            </span>
+          );
+        })}
+      </code>
+    </div>
+  );
+}
 
 function PermissionFacts({
   project,
@@ -88,55 +277,71 @@ function PermissionFacts({
           : "未报告";
   return (
     <section
-      className="cba-settings-card"
+      className="cba-settings-area"
       aria-labelledby="cba-settings-facts"
       data-testid="settings-permission-facts"
     >
-      <h3 id="cba-settings-facts">权限与配置来源</h3>
-      <p>只读。当前会话权限与新会话的共享默认值分开。</p>
-      <dl className="cba-settings-facts">
-        <dt>新建会话默认</dt>
-        <dd>
-          {permissions.find((item) => item.mode === permission)?.label ??
-            "未读取"}
-          {configMissing && "（内置默认）"}
-        </dd>
-        <dt>当前会话有效权限</dt>
-        <dd>
-          {hasSession
-            ? "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。"
-            : "未选中由本桌面持有的会话。"}
-        </dd>
-        <dt>已选工作区</dt>
-        <dd>
-          {project?.label ?? "未选择"}
-          {project && (
-            <details>
-              <summary>显示绑定的目录</summary>
-              <code className="cba-settings-path">{project.path}</code>
-            </details>
-          )}
-        </dd>
-        <dt>宿主平台</dt>
-        <dd>{platform}</dd>
-        <dt>共享配置</dt>
-        <dd>
-          {sources?.sharedConfig ? (
-            <code className="cba-settings-path">{sources.sharedConfig}</code>
-          ) : (
-            "路径未报告"
-          )}
-        </dd>
-        <dt>桌面本机偏好</dt>
-        <dd>
-          {sources?.desktopState ? (
-            <code className="cba-settings-path">{sources.desktopState}</code>
-          ) : (
-            "路径未报告"
-          )}
-        </dd>
+      <div className="cba-settings-group-head">
+        <h3 id="cba-settings-facts">权限与配置来源</h3>
+        <p>只读。当前会话权限与新会话的共享默认值分开。</p>
+      </div>
+      <dl className="cba-settings-card cba-settings-group cba-settings-facts">
+        <div>
+          <dt>新建会话默认</dt>
+          <dd>
+            {permissions.find((item) => item.mode === permission)?.label ??
+              "未读取"}
+            {configMissing && "（内置默认）"}
+          </dd>
+        </div>
+        <div>
+          <dt>当前会话有效权限</dt>
+          <dd>
+            {hasSession
+              ? "桌面未收到此会话的有效权限与路径规则，不能从默认值推断。"
+              : "未选中由本桌面持有的会话。"}
+          </dd>
+        </div>
+        <div>
+          <dt>已选工作区</dt>
+          <dd>
+            {project?.label ?? "未选择"}
+            {project && (
+              <details>
+                <summary>显示绑定的目录</summary>
+                <code className="cba-settings-path">{project.path}</code>
+              </details>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>宿主平台</dt>
+          <dd>{platform}</dd>
+        </div>
+        <div>
+          <dt>共享配置</dt>
+          <dd>
+            {sources?.sharedConfig ? (
+              <code className="cba-settings-path">{sources.sharedConfig}</code>
+            ) : (
+              "路径未报告"
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>桌面本机偏好</dt>
+          <dd>
+            {sources?.desktopState ? (
+              <code className="cba-settings-path">{sources.desktopState}</code>
+            ) : (
+              "路径未报告"
+            )}
+          </dd>
+        </div>
       </dl>
-      <p>此处不展开 CLI 自选配置文件、项目规则内容或实际沙箱授权。</p>
+      <p className="cba-settings-footnote">
+        此处不展开 CLI 自选配置文件、项目规则内容或实际沙箱授权。
+      </p>
     </section>
   );
 }
@@ -234,7 +439,9 @@ export function SettingsPane({
         tabIndex={selected ? 0 : -1}
       >
         <header className="cba-settings-section-head">
-          <h2>{sections.find((item) => item.id === id)?.title}</h2>
+          <h2 tabIndex={-1}>
+            {sections.find((item) => item.id === id)?.title}
+          </h2>
         </header>
         {contents}
       </section>
@@ -258,7 +465,12 @@ export function SettingsPane({
           <Icon n="back" size={16} />
           返回 CBA Desktop
         </button>
-        <h1 id="cba-settings-title" ref={heading} tabIndex={-1}>
+        <h1
+          id="cba-settings-title"
+          className="cba-settings-sr"
+          ref={heading}
+          tabIndex={-1}
+        >
           设置
         </h1>
         <div
@@ -284,7 +496,8 @@ export function SettingsPane({
                 if (!switchDisabled) onSection(item.id);
               }}
             >
-              {item.title}
+              <SettingsNavIcon icon={item.icon} />
+              <span>{item.title}</span>
             </button>
           ))}
         </div>
@@ -299,14 +512,17 @@ export function SettingsPane({
           {panel(
             "general",
             <section
-              className="cba-settings-card"
-              aria-labelledby="cba-settings-composer"
+              className="cba-settings-card cba-settings-group"
+              aria-label="消息输入"
             >
-              <h3 id="cba-settings-composer">消息输入</h3>
-              <p>只影响本机下次提交，既有草稿与待发队列保持原样。</p>
-              <label className="cba-settings-control">
-                发送快捷键
+              <SettingRow
+                title="发送快捷键"
+                input="settings-send-key"
+                description="选择 Enter 发送，或用组合键发送多行或所有消息。设置只影响本机下一次提交。"
+              >
                 <select
+                  className="cba-settings-select"
+                  id="settings-send-key"
                   data-testid="settings-send-key"
                   value={preferences.sendKey ?? "enter"}
                   onChange={(event) => {
@@ -322,160 +538,189 @@ export function SettingsPane({
                     </option>
                   ))}
                 </select>
-              </label>
-              <label className="cba-settings-control">
-                运行中消息
+              </SettingRow>
+              <SettingRow
+                title="运行中消息"
+                input="settings-follow-up"
+                description="决定执行期间发送的消息是插入本轮，还是排到下一轮。也可从输入栏临时选择另一种方式。"
+              >
                 <select
+                  className="cba-settings-select"
+                  id="settings-follow-up"
                   data-testid="settings-follow-up"
                   value={preferences.followUp ?? "steer"}
                   onChange={(event) => {
-                    if (
-                      event.target.value === "queue" ||
-                      event.target.value === "steer"
-                    )
-                      onPreferences({ followUp: event.target.value });
+                    const value = event.target.value;
+                    if (value === "queue" || value === "steer")
+                      onPreferences({ followUp: value });
                   }}
                 >
                   <option value="steer">插入本轮指示</option>
                   <option value="queue">排到下一轮</option>
                 </select>
-              </label>
-              <p>运行时仍可用输入栏的另一按钮临时选择另一种方式。</p>
+              </SettingRow>
             </section>,
           )}
           {panel(
             "display",
             <>
               <section
-                className="cba-settings-card"
-                aria-labelledby="cba-settings-theme"
+                className="cba-settings-card cba-settings-group"
+                aria-label="主题和字号"
               >
-                <h3 id="cba-settings-theme">主题</h3>
-                <p>仅在当前设备生效。</p>
-                <div
-                  className="cba-settings-themes"
-                  role="group"
-                  aria-label="主题"
+                <SettingRow
+                  title="主题"
+                  description="使用浅色、深色或跟随系统，仅在当前设备生效。"
                 >
-                  {themes.map((choice) => (
-                    <button
-                      type="button"
-                      key={choice.id}
-                      aria-pressed={theme === choice.id}
-                      onClick={() => onTheme(choice.id)}
-                    >
-                      <Icon n={choice.icon} size={16} />
-                      {choice.label}
-                    </button>
-                  ))}
+                  <div
+                    className="cba-settings-themes"
+                    role="group"
+                    aria-label="主题"
+                  >
+                    {themes.map((choice) => (
+                      <button
+                        type="button"
+                        key={choice.id}
+                        aria-pressed={theme === choice.id}
+                        onClick={() => onTheme(choice.id)}
+                      >
+                        <Icon n={choice.icon} size={14} />
+                        {choice.label}
+                      </button>
+                    ))}
+                  </div>
+                </SettingRow>
+                <AppearancePreview />
+                <SettingRow
+                  title="界面与正文字号"
+                  input="settings-ui-font"
+                  description="调整对话正文、输入框和设置文字的字号。"
+                >
+                  <FontSizeControl
+                    id="settings-ui-font"
+                    range={uiFont}
+                    value={preferences.uiFontSize ?? uiFont.default}
+                    change={(value) => onPreferences({ uiFontSize: value })}
+                  />
+                </SettingRow>
+                <SettingRow
+                  title="代码字号"
+                  input="settings-code-font"
+                  description="独立调整代码和差异视图的字号。"
+                >
+                  <FontSizeControl
+                    id="settings-code-font"
+                    range={codeFont}
+                    value={preferences.codeFontSize ?? codeFont.default}
+                    change={(value) => onPreferences({ codeFontSize: value })}
+                  />
+                </SettingRow>
+                <div className="cba-settings-row cba-settings-group-actions">
+                  <button
+                    type="button"
+                    className="cba-settings-secondary"
+                    data-testid="settings-font-reset"
+                    onClick={() =>
+                      onPreferences({
+                        uiFontSize: uiFont.default,
+                        codeFontSize: codeFont.default,
+                      })
+                    }
+                  >
+                    恢复默认字号
+                  </button>
                 </div>
               </section>
               <section
-                className="cba-settings-card"
-                aria-labelledby="cba-settings-font"
+                className="cba-settings-card cba-settings-group"
+                aria-label="对话显示"
               >
-                <h3 id="cba-settings-font">字号</h3>
-                <p>
-                  对话正文、输入框与设置文字可调；代码字号独立。更改立即预览。
-                </p>
-                {(
-                  [
-                    ["uiFontSize", "界面与正文", uiFont, "settings-ui-font"],
-                    ["codeFontSize", "代码", codeFont, "settings-code-font"],
-                  ] as const
-                ).map(([key, label, size, testId]) => (
-                  <label className="cba-settings-font" key={key}>
-                    <span>
-                      {label}{" "}
-                      <output>{preferences[key] ?? size.default}px</output>
-                    </span>
-                    <input
-                      type="range"
-                      data-testid={testId}
-                      min={size.min}
-                      max={size.max}
-                      step={1}
-                      value={preferences[key] ?? size.default}
-                      onChange={(event) =>
-                        onPreferences({ [key]: event.target.valueAsNumber })
-                      }
-                    />
-                  </label>
-                ))}
-                <div className="cba-settings-font-preview">
-                  <span>对话正文预览</span>
-                  <code>let answer = 42;</code>
-                </div>
-                <button
-                  type="button"
-                  className="cba-settings-secondary"
-                  data-testid="settings-font-reset"
-                  onClick={() =>
-                    onPreferences({
-                      uiFontSize: uiFont.default,
-                      codeFontSize: codeFont.default,
-                    })
-                  }
+                <SettingRow
+                  title="在输入框显示上下文用量"
+                  input="settings-context-usage"
+                  description="只隐藏显示，不改变上下文容量、压缩或用量统计。"
                 >
-                  恢复默认字号
-                </button>
-              </section>
-              <section
-                className="cba-settings-card"
-                aria-labelledby="cba-settings-conversation-display"
-              >
-                <h3 id="cba-settings-conversation-display">对话显示</h3>
-                <label className="cba-settings-check">
                   <input
+                    id="settings-context-usage"
+                    className="cba-settings-switch"
                     data-testid="settings-context-usage"
                     type="checkbox"
                     checked={preferences.showContext !== false}
                     onChange={(event) =>
                       onPreferences({ showContext: event.target.checked })
                     }
-                  />{" "}
-                  在输入框显示上下文用量
-                </label>
-                <p>只隐藏显示，不改变上下文容量、压缩或用量统计。</p>
+                  />
+                </SettingRow>
               </section>
             </>,
           )}
           {panel(
             "shortcuts",
-            <section
-              className="cba-settings-card"
-              aria-labelledby="cba-settings-shortcuts"
-            >
-              <h3 id="cba-settings-shortcuts">本机快捷键</h3>
-              <p>速查，不更改按键绑定。</p>
-              <dl className="cba-settings-facts cba-settings-shortcut-list">
-                <dt>查找已加载会话</dt>
-                <dd>
-                  <kbd>{modifier} + K</kbd>
-                </dd>
-                <dt>在当前会话查找</dt>
-                <dd>
-                  <kbd>{modifier} + F</kbd>
-                </dd>
-                <dt>显示或隐藏侧栏</dt>
-                <dd>
-                  <kbd>{modifier} + B</kbd>
-                </dd>
-                <dt>打开设置</dt>
-                <dd>
-                  <kbd>{modifier} + ,</kbd>
-                </dd>
-                <dt>关闭当前面板</dt>
-                <dd>
-                  <kbd>Esc</kbd>（视当前焦点）
-                </dd>
-                <dt>提交消息</dt>
-                <dd>{sendKeyLabel(preferences.sendKey ?? "enter", mac)}</dd>
-                <dt>输入框换行</dt>
-                <dd>
-                  <kbd>Shift + Enter</kbd>
-                </dd>
-              </dl>
+            <section className="cba-settings-area" aria-label="本机快捷键">
+              <p className="cba-settings-footnote">
+                查看本机快捷键。此页不更改按键绑定。
+              </p>
+              <table className="cba-settings-shortcuts">
+                <thead>
+                  <tr>
+                    <th scope="col">命令</th>
+                    <th scope="col">快捷键</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(
+                    [
+                      [
+                        "查找已加载会话",
+                        "搜索本机已加载的会话列表",
+                        [[modifier, "K"]],
+                      ],
+                      ["在当前会话查找", "搜索当前对话内容", [[modifier, "F"]]],
+                      [
+                        "显示或隐藏侧栏",
+                        "切换项目与会话列表",
+                        [[modifier, "B"]],
+                      ],
+                      ["打开设置", "查看本机与工作区设置", [[modifier, ","]]],
+                      ["关闭当前面板", "作用于当前焦点所在的面板", [["Esc"]]],
+                      [
+                        "提交消息",
+                        sendKeyLabel(preferences.sendKey ?? "enter", mac),
+                        preferences.sendKey === "modifier"
+                          ? [[modifier, "Enter"]]
+                          : preferences.sendKey === "multiline_modifier"
+                            ? [["Enter"], [modifier, "Enter"]]
+                            : [["Enter"]],
+                      ],
+                      [
+                        "输入框换行",
+                        "在草稿中插入新的一行",
+                        [["Shift", "Enter"]],
+                      ],
+                    ] as const
+                  ).map(([command, explanation, bindings]) => (
+                    <tr className="cba-settings-shortcut-row" key={command}>
+                      <th scope="row">
+                        {command}
+                        <small>{explanation}</small>
+                      </th>
+                      <td>
+                        <div className="cba-settings-keybindings">
+                          {bindings.map((keys) => (
+                            <kbd key={keys.join("+")} title={keys.join(" + ")}>
+                              {keys
+                                .map((key) =>
+                                  mac && key === "Shift" ? "⇧" : key,
+                                )
+                                .join(mac ? "" : " + ")}
+                            </kbd>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </section>,
           )}
           {panel("archives", section === "archives" ? archiveContent : null)}
@@ -518,45 +763,66 @@ export function SettingsPane({
             "permissions",
             <>
               <section
-                className="cba-settings-card"
+                className="cba-settings-area"
                 aria-labelledby="cba-settings-permission"
                 aria-busy={permissionBusy || undefined}
               >
-                <h3 id="cba-settings-permission">共享默认权限</h3>
-                <p>与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。</p>
+                <div className="cba-settings-group-head">
+                  <h3 id="cba-settings-permission">共享默认权限</h3>
+                </div>
+                <div className="cba-settings-card cba-settings-group">
+                  <SettingRow
+                    title="默认权限"
+                    input={
+                      project && permission
+                        ? "settings-default-permission"
+                        : undefined
+                    }
+                    description="与 CLI/TUI 共用，只影响新建会话。提高权限前会再次确认。"
+                  >
+                    {!project ? (
+                      <span className="cba-settings-row-value">
+                        未选择工作区
+                      </span>
+                    ) : permission ? (
+                      <select
+                        id="settings-default-permission"
+                        className="cba-settings-select"
+                        value={permission}
+                        disabled={permissionBusy}
+                        onChange={(event) => {
+                          const choice = permissions.find(
+                            (item) => item.mode === event.target.value,
+                          );
+                          if (choice) onPermission(choice.mode);
+                        }}
+                      >
+                        {!permissions.some(
+                          (item) => item.mode === permission,
+                        ) ? (
+                          <option value={permission} disabled>
+                            未知
+                          </option>
+                        ) : null}
+                        {permissions.map((choice) => (
+                          <option key={choice.mode} value={choice.mode}>
+                            {choice.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : permissionBusy ? (
+                      <span className="cba-settings-row-value" role="status">
+                        正在读取本机配置…
+                      </span>
+                    ) : null}
+                  </SettingRow>
+                </div>
                 {!project ? (
-                  <p>返回工作台打开一个文件夹后，即可查看和修改默认权限。</p>
-                ) : permission ? (
-                  <label className="cba-settings-control">
-                    默认权限
-                    <select
-                      value={permission}
-                      onChange={(event) => {
-                        const choice = permissions.find(
-                          (item) => item.mode === event.target.value,
-                        );
-                        if (choice) onPermission(choice.mode);
-                      }}
-                      disabled={permissionBusy}
-                    >
-                      {!permissions.some(
-                        (item) => item.mode === permission,
-                      ) && (
-                        <option value={permission} disabled>
-                          未知
-                        </option>
-                      )}
-                      {permissions.map((choice) => (
-                        <option key={choice.mode} value={choice.mode}>
-                          {choice.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : permissionBusy ? (
-                  <p role="status">正在读取本机配置…</p>
+                  <p className="cba-settings-footnote">
+                    返回工作台打开一个文件夹后，即可查看和修改默认权限。
+                  </p>
                 ) : null}
-                {permissionError && (
+                {permissionError ? (
                   <div className="cba-settings-error" role="alert">
                     <p>{permissionError}</p>
                     <button
@@ -568,7 +834,7 @@ export function SettingsPane({
                       重新读取
                     </button>
                   </div>
-                )}
+                ) : null}
               </section>
               {section === "permissions" && (
                 <PermissionFacts

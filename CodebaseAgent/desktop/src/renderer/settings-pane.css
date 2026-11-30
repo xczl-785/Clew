@@ -1,92 +1,117 @@
-/* Full-page layout adapted from the project owner's Ariadne settings pane
- * (921008a, web/components/SettingsPane.tsx and web/styles.css). */
+/* Codex-style settings shell: compact icon rail, centered content, and grouped
+ * left-copy/right-control rows. All selectors stay inside the settings route. */
 #root:has(> .cba-settings-page) {
   position: relative;
 }
-
 .app[data-settings-background="true"] {
-  /* Leave layout/scroll measurements available to the live workbench.
-   * React also makes this subtree inert while the settings route is open. */
+  /* Keep the live workbench's geometry while its subtree is inert. */
   visibility: hidden;
 }
-
-/* The composer picker is the workbench's one body-level portal. The
- * settings heading normally dismisses it via focusin; suppress its transient
- * frame as well so it cannot sit above or receive input outside the inert root. */
 body:has(#root > .cba-settings-page) > .compose-popup {
   display: none;
 }
 
 .cba-settings-page {
+  /* Existing model-panel color variables are preserved. */
   --settings-surface: var(--canvas-raised);
   --settings-line: var(--border-subtle);
   --settings-ink: var(--text-primary);
   --settings-muted: var(--text-muted);
   --settings-accent: var(--accent-text);
   --settings-accent-soft: var(--surface-active);
+  --settings-page-fill: light-dark(#ffffff, #181818);
+  --settings-rail-fill: light-dark(#f7f7f7, #202020);
+  --settings-hover-fill: light-dark(#f0f0f0, #292929);
+  --settings-selected-fill: light-dark(#eaeaea, #303030);
+  --settings-row-line: light-dark(#e8e8e8, #353535);
+  --settings-row-ink: light-dark(#1a1a1a, #f0f0f0);
+  --settings-row-muted: light-dark(#646464, #aaaaaa);
+  --settings-control-fill: light-dark(#f5f5f5, #272727);
+  /* Source max-w-3xl resolves to 768 CSS px at its normal 16 px root. */
+  --settings-body-width: 768px;
+  --settings-body-gutter: 20px;
   position: absolute;
   inset: 0;
   isolation: isolate;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: clamp(210px, 24.5vw, 320px) minmax(0, 1fr);
   min-height: 0;
-  color: var(--text-primary);
-  background: var(--canvas);
+  color: var(--settings-row-ink);
+  background: var(--settings-page-fill);
 }
-
+.cba-settings-page .cba-settings-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .cba-settings-page .cba-settings-navigation {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 22px 14px;
-  background: var(--rail);
-  border-right: 1px solid var(--border-subtle);
+  padding: 28px 10px 16px;
+  background: var(--settings-rail-fill);
+  border-right: 1px solid var(--settings-row-line);
   overflow: auto;
+  scrollbar-width: thin;
 }
 .cba-settings-page .cba-settings-return {
   display: inline-flex;
   align-items: center;
   justify-content: start;
-  gap: 5px;
+  gap: 8px;
   align-self: start;
-  padding: 5px 10px;
-  margin-bottom: 24px;
-  color: var(--text-muted);
+  min-height: 30px;
+  padding: 4px 9px;
+  margin-bottom: 8px;
+  color: var(--settings-row-muted);
+  border-radius: 6px;
   font-size: 13px;
 }
 .cba-settings-page .cba-settings-return:not(:disabled):hover {
-  color: var(--accent-text);
-}
-.cba-settings-page .cba-settings-navigation h1 {
-  margin: 0 12px 22px;
-  font-size: 21px;
-  line-height: 1.35;
-}
-.cba-settings-page .cba-settings-navigation h1:focus {
-  outline: 0;
+  color: var(--settings-row-ink);
+  background: var(--settings-hover-fill);
 }
 .cba-settings-page .cba-settings-tablist {
   display: grid;
-  gap: 5px;
+  gap: 1px;
 }
 .cba-settings-page .cba-settings-tablist > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  min-width: 0;
   border: 0;
-  border-radius: 7px;
-  padding: 11px 12px;
-  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 4px 9px;
+  color: var(--settings-row-muted);
   font-size: 13px;
   text-align: left;
 }
-.cba-settings-page .cba-settings-tablist > button:hover {
-  background: var(--surface-hover);
+.cba-settings-page .cba-settings-tablist > button > svg {
+  flex: none;
+}
+.cba-settings-page
+  .cba-settings-tablist
+  > button:not([aria-disabled="true"]):hover {
+  background: var(--settings-hover-fill);
+  color: var(--settings-row-ink);
 }
 .cba-settings-page .cba-settings-tablist > button[aria-selected="true"] {
-  background: var(--surface-active);
-  color: var(--accent-text);
-  font-weight: 600;
+  background: var(--settings-selected-fill);
+  color: var(--settings-row-ink);
+  font-weight: 550;
 }
-
+.cba-settings-page .cba-settings-tablist > button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
 .cba-settings-page .cba-settings-main {
   min-width: 0;
   min-height: 0;
@@ -94,8 +119,9 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   scrollbar-width: thin;
 }
 .cba-settings-page .cba-settings-content {
-  width: min(100%, 900px);
-  padding: 40px clamp(24px, 5vw, 64px) 48px;
+  width: min(100%, var(--settings-body-width));
+  margin-inline: auto;
+  padding: 56px var(--settings-body-gutter) 48px;
 }
 .cba-settings-page .cba-settings-section-panel {
   display: grid;
@@ -106,107 +132,483 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   display: none;
 }
 .cba-settings-page .cba-settings-section-head {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .cba-settings-page .cba-settings-section-head h2 {
-  font-size: 23px;
+  margin: 0;
+  font-size: 21px;
+  font-weight: 650;
   line-height: 1.35;
+}
+.cba-settings-page .cba-settings-section-head h2:focus {
+  outline: none;
+}
+.cba-settings-page .cba-settings-section-panel:focus-visible {
+  outline: none;
+}
+.cba-settings-page
+  .cba-settings-section-panel:focus-visible
+  .cba-settings-section-head
+  h2 {
+  display: inline-block;
+  border-radius: 4px;
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 4px;
+}
+.cba-settings-page .cba-settings-area {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
 }
 .cba-settings-page .cba-settings-card {
   display: grid;
   gap: 8px;
   min-width: 0;
-  padding: 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--canvas-raised);
+  padding: 16px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 11px;
+  background: var(--settings-page-fill);
 }
-.cba-settings-page .cba-settings-card h3 {
-  font-size: 15px;
+.cba-settings-page .cba-settings-card.cba-settings-group {
+  padding: 0;
+  gap: 0;
+}
+.cba-settings-page .cba-settings-card h3,
+.cba-settings-page .cba-settings-group-head h3 {
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
 }
-.cba-settings-page .cba-settings-card p {
-  color: var(--text-muted);
+.cba-settings-page .cba-settings-group-head p,
+.cba-settings-page .cba-settings-card p,
+.cba-settings-page .cba-settings-footnote,
+.cba-settings-page .cba-settings-area > p {
+  margin: 0;
+  color: var(--settings-row-muted);
   font-size: 13px;
 }
+.cba-settings-page .cba-settings-group-head p {
+  margin-top: 3px;
+}
 .cba-settings-page .cba-settings-card .cba-settings-project {
-  color: var(--text-primary);
+  color: var(--settings-row-ink);
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 54px;
+  padding: 8px 16px;
+}
+.cba-settings-page .cba-settings-row + .cba-settings-row,
+.cba-settings-page .cba-settings-font-preview + .cba-settings-row {
+  border-top: 1px solid var(--settings-row-line);
+}
+.cba-settings-page .cba-settings-row-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-row-title {
+  display: block;
+  color: var(--settings-row-ink);
+  font-size: 14px;
+  font-weight: 535;
+}
+.cba-settings-page .cba-settings-card .cba-settings-row-description {
+  margin-top: 2px;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.cba-settings-page .cba-settings-row-control {
+  justify-self: end;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+.cba-settings-page .cba-settings-row-control:has(> select) {
+  max-width: min(230px, 100%);
+}
+.cba-settings-page .cba-settings-row-value {
+  color: var(--settings-row-muted);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-select,
+.cba-settings-page .cba-settings-secondary {
+  min-height: 30px;
+  max-width: 100%;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 7px;
+  color: var(--settings-row-ink);
+  background: var(--settings-control-fill);
+  font: inherit;
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-select {
+  width: auto;
+  min-width: 0;
+  padding: 4px 6px 4px 9px;
+}
+.cba-settings-page .cba-settings-row-control .cba-settings-select {
+  max-width: min(230px, 100%);
+}
+.cba-settings-page .cba-settings-secondary {
+  justify-self: start;
+  padding: 4px 10px;
+}
+.cba-settings-page .cba-settings-secondary:not(:disabled):hover {
+  background: var(--settings-selected-fill);
 }
 .cba-settings-page .cba-settings-themes {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  justify-self: start;
-  padding: 4px;
-  margin-top: 4px;
-  border-radius: 8px;
-  background: var(--surface);
-}
-.cba-settings-page .cba-settings-themes button,
-.cba-settings-page .cba-settings-secondary,
-.cba-settings-page .cba-settings-control select {
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--border-control);
-  border-radius: 6px;
+  justify-content: flex-end;
+  gap: 2px;
 }
 .cba-settings-page .cba-settings-themes button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  border-color: transparent;
-  color: var(--text-muted);
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cba-settings-page .cba-settings-themes button:hover {
+  background: var(--settings-hover-fill);
 }
 .cba-settings-page .cba-settings-themes button[aria-pressed="true"] {
-  border-color: var(--border-subtle);
-  color: var(--text-primary);
-  background: var(--canvas-raised);
-  font-weight: 600;
+  color: var(--settings-row-ink);
+  background: var(--settings-selected-fill);
+  font-weight: 550;
 }
-.cba-settings-page .cba-settings-control {
-  display: grid;
-  grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr);
-  gap: 12px;
+.cba-settings-page .cba-settings-number {
+  display: inline-flex;
   align-items: center;
-  max-width: 520px;
-  margin-top: 4px;
-  font-size: 13px;
+  gap: 7px;
+  color: var(--settings-row-muted);
+  font-size: 12px;
 }
-.cba-settings-page .cba-settings-control select {
+.cba-settings-page .cba-settings-number input {
+  width: 64px;
+  min-height: 28px;
+  padding: 3px 5px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 6px;
+  color: var(--settings-row-ink);
+  background: var(--settings-control-fill);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.cba-settings-page .cba-settings-number input::-webkit-inner-spin-button {
+  opacity: 0;
+}
+.cba-settings-page
+  .cba-settings-number
+  input:is(:hover, :focus)::-webkit-inner-spin-button {
+  opacity: 1;
+}
+/* The reference preview is a small side-by-side code diff. Keep the current
+ * CBA theme/typography variables so the sample changes with the real settings. */
+.cba-settings-page .cba-settings-font-preview {
+  container: cba-settings-preview / inline-size;
+  display: grid;
   min-width: 0;
-  width: 100%;
-  background: var(--canvas);
+  border-top: 1px solid var(--settings-row-line);
+  background: var(--settings-control-fill);
+  font-size: var(--desktop-ui-font, 14px);
 }
-.cba-settings-page .cba-settings-secondary {
-  justify-self: start;
+.cba-settings-page .cba-settings-preview-caption {
+  padding: 4px 16px;
+  color: var(--settings-row-muted);
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-preview-diff {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  border-top: 1px solid var(--settings-row-line);
+  color: var(--settings-row-ink);
   background: var(--canvas);
+  font-size: var(--desktop-code-font, 12px);
+  line-height: 1.4;
+}
+.cba-settings-page .cba-settings-preview-side {
+  display: grid;
+  min-width: 0;
+}
+.cba-settings-page .cba-settings-preview-side + .cba-settings-preview-side {
+  border-inline-start: 1px solid var(--settings-row-line);
+}
+.cba-settings-page .cba-settings-preview-line {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.75ch;
+  min-width: 0;
+  padding-inline: 10px;
+  border-inline-start: 2px solid transparent;
+}
+.cba-settings-page .cba-settings-preview-line > :last-child {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-preview-gutter {
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-align: end;
+}
+.cba-settings-page .cba-settings-preview-keyword {
+  color: var(--accent-text);
+}
+.cba-settings-page .cba-settings-preview-number {
+  color: var(--intent-warn);
+}
+.cba-settings-page .cba-settings-preview-line[data-diff-change="removed"] {
+  background: var(--intent-del-tint);
+  border-inline-start-color: var(--intent-danger);
+}
+.cba-settings-page .cba-settings-preview-line[data-diff-change="added"] {
+  background: var(--intent-add-tint);
+  border-inline-start-color: var(--intent-positive);
+}
+.cba-settings-page
+  .cba-settings-preview-line[data-diff-change="removed"]
+  .cba-settings-preview-gutter {
+  color: var(--intent-danger);
+}
+.cba-settings-page
+  .cba-settings-preview-line[data-diff-change="added"]
+  .cba-settings-preview-gutter {
+  color: var(--intent-positive);
+}
+@container cba-settings-preview (max-width: 420px) {
+  .cba-settings-page .cba-settings-preview-diff {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cba-settings-page .cba-settings-preview-side + .cba-settings-preview-side {
+    border-inline-start: 0;
+    border-top: 1px solid var(--settings-row-line);
+  }
+}
+.cba-settings-page .cba-settings-group-actions {
+  min-height: 0;
+  justify-content: end;
+  grid-template-columns: max-content;
+}
+.cba-settings-page .cba-settings-switch {
+  appearance: none;
+  display: inline-grid;
+  align-items: center;
+  justify-items: start;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 999px;
+  background: var(--settings-selected-fill);
+  cursor: pointer;
+}
+.cba-settings-page .cba-settings-switch::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0002;
+}
+.cba-settings-page .cba-settings-switch:checked {
+  justify-items: end;
+  background: var(--accent-ring);
+  border-color: transparent;
+}
+.cba-settings-page .cba-settings-facts {
+  margin: 0;
+}
+.cba-settings-page .cba-settings-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 16px;
   font-size: 13px;
 }
-.cba-settings-page .cba-settings-card summary {
+.cba-settings-page .cba-settings-facts > div + div {
+  border-top: 1px solid var(--settings-row-line);
+}
+.cba-settings-page .cba-settings-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--settings-row-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-facts .cba-settings-path {
+  margin-top: 0;
+}
+.cba-settings-page .cba-settings-shortcuts {
+  width: 100%;
+  table-layout: fixed;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 11px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  text-align: left;
+}
+.cba-settings-page .cba-settings-shortcuts :is(th, td) {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+.cba-settings-page .cba-settings-shortcuts thead th {
+  background: var(--settings-control-fill);
+  color: var(--settings-row-muted);
+  font-weight: 500;
+}
+.cba-settings-page .cba-settings-shortcuts thead th:first-child {
+  width: 46%;
+  border-radius: 10px 0 0;
+}
+.cba-settings-page .cba-settings-shortcuts thead th:last-child {
+  border-radius: 0 10px 0 0;
+}
+.cba-settings-page .cba-settings-shortcut-row :is(th, td) {
+  border-top: 1px solid var(--settings-row-line);
+}
+.cba-settings-page .cba-settings-shortcut-row th {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.cba-settings-page .cba-settings-shortcut-row th small {
+  display: block;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+}
+.cba-settings-page .cba-settings-keybindings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  justify-content: flex-start;
+}
+.cba-settings-page .cba-settings-shortcut-row kbd {
+  /* The main navigation's global keycaps use margin-left:auto. */
+  margin: 0;
+  min-width: 23px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--settings-row-ink);
+  background: var(--settings-selected-fill);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+.cba-settings-page summary {
   width: fit-content;
   cursor: pointer;
-  color: var(--text-muted);
+  color: var(--settings-row-muted);
   font-size: 13px;
+}
+.cba-settings-page dd summary {
+  margin-inline-start: auto;
 }
 .cba-settings-page .cba-settings-path {
   display: block;
+  min-width: 0;
   margin-top: 6px;
-  color: var(--text-primary);
+  color: var(--settings-row-ink);
+  font-size: var(--desktop-code-font, 12px);
   overflow-wrap: anywhere;
 }
 .cba-settings-page .cba-settings-error {
   display: grid;
   gap: 5px;
-}
-.cba-settings-page .cba-settings-error > p {
   color: var(--intent-danger);
 }
+.cba-settings-page .cba-settings-error > p {
+  margin: 0;
+}
+.cba-settings-page .cba-settings-archive-filter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--settings-row-muted);
+  font-size: 13px;
+}
+.cba-settings-page .cba-settings-archive-filter select {
+  max-width: min(280px, 100%);
+}
+.cba-settings-page .cba-settings-archive-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cba-settings-page .cba-settings-archive-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 13px;
+  border: 1px solid var(--settings-row-line);
+  border-radius: 12px;
+}
+.cba-settings-page .cba-settings-archive-list strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 550;
+}
+.cba-settings-page .cba-settings-archive-list small {
+  display: block;
+  color: var(--settings-row-muted);
+  font-size: 12px;
+}
+.cba-settings-page .cba-settings-archive-actions {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.cba-settings-page .cba-settings-archive-actions button {
+  min-height: 28px;
+  border-color: transparent;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+:root[data-desktop-ui-scaled]
+  .cba-settings-page
+  .cba-settings-card
+  :is(p, label),
+:root[data-desktop-ui-scaled]
+  .cba-settings-page
+  :is(
+    .cba-settings-facts > div,
+    .cba-settings-shortcut-row,
+    .cba-settings-footnote
+  ) {
+  font-size: var(--desktop-ui-font);
+  line-height: 1.55;
+}
 
-/* Leave the existing Windows-native caption geometry intact on this route.
- * Only the empty top gutter is a drag target, never buttons or inputs. */
+/* Preserve Windows caption drag/click boundaries on the full-page route. */
 :root[data-cba-window-chrome="inset"] .cba-settings-page {
   inset-block-start: max(48px, var(--cba-caption-bottom));
 }
@@ -221,7 +623,7 @@ body:has(#root > .cba-settings-page) > .compose-popup {
 :root[data-cba-window-chrome="inline"]
   .cba-settings-page
   .cba-settings-content {
-  padding-top: max(40px, var(--cba-caption-bottom));
+  padding-top: max(56px, var(--cba-caption-bottom));
 }
 
 @media (max-width: 680px) {
@@ -231,115 +633,61 @@ body:has(#root > .cba-settings-page) > .compose-popup {
   }
   .cba-settings-page .cba-settings-navigation {
     border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
-    padding: 13px 16px 0;
+    border-bottom: 1px solid var(--settings-row-line);
+    padding: 8px 12px 0;
   }
   .cba-settings-page .cba-settings-return {
-    margin-bottom: 12px;
-    padding-left: 0;
-  }
-  .cba-settings-page .cba-settings-navigation h1 {
-    margin: 0 0 13px;
-    font-size: 20px;
+    margin-bottom: 4px;
   }
   .cba-settings-page .cba-settings-tablist {
     display: flex;
+    gap: 2px;
     overflow: auto;
-    gap: 6px;
-    padding: 3px 2px 10px;
-    margin: -3px -2px 0;
+    padding: 3px 2px 6px;
+    margin: -2px -2px 0;
+    scrollbar-width: thin;
   }
   .cba-settings-page .cba-settings-tablist > button {
+    flex: none;
+    gap: 6px;
+    padding-inline: 6px;
     white-space: nowrap;
-    padding: 8px 11px;
+  }
+  .cba-settings-page .cba-settings-tablist > button > svg {
+    width: 14px;
+    height: 14px;
   }
   .cba-settings-page .cba-settings-content,
   :root[data-cba-window-chrome="inline"]
     .cba-settings-page
     .cba-settings-content {
-    padding: 23px 18px 32px;
+    padding: 22px 16px 32px;
+  }
+  .cba-settings-page .cba-settings-section-head {
+    margin-bottom: 3px;
   }
   .cba-settings-page .cba-settings-section-head h2 {
     font-size: 20px;
   }
 }
-
-.cba-settings-section-panel > .cba-settings-card + .cba-settings-card {
-  margin-top: 14px;
-}
-.cba-settings-font,
-.cba-settings-check {
-  display: grid;
-  gap: 8px;
-  margin-block: 12px;
-}
-.cba-settings-font > span {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-.cba-settings-font input[type="range"] {
-  margin: 0;
-  width: 100%;
-  accent-color: var(--blue);
-}
-.cba-settings-check {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-}
-.cba-settings-check input {
-  accent-color: var(--blue);
-}
-.cba-settings-font-preview {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px;
-  margin-block: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--chip);
-  font-size: var(--desktop-ui-font, 14px);
-}
-.cba-settings-font-preview code {
-  font-size: var(--desktop-code-font, 12px);
-}
-.cba-settings-facts {
-  display: grid;
-  grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr);
-  align-items: start;
-  gap: 10px 16px;
-  margin-block: 12px;
-}
-.cba-settings-facts dt {
-  color: var(--muted);
-}
-.cba-settings-facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.cba-settings-shortcut-list kbd {
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 2px 5px;
-}
-.cba-settings-archive-list {
-  list-style: none;
-  padding: 0;
-  margin-block: 12px;
-}
-.cba-settings-archive-list li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 7px;
-  border-top: 1px solid var(--line);
-  padding-block: 9px;
-}
-.cba-settings-archive-list strong {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.cba-settings-archive-list small {
-  color: var(--muted);
+@media (max-width: 470px) {
+  .cba-settings-page
+    .cba-settings-row:has(.cba-settings-select, .cba-settings-themes) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .cba-settings-page
+    .cba-settings-row-control:has(.cba-settings-select, .cba-settings-themes) {
+    justify-self: start;
+  }
+  .cba-settings-page .cba-settings-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .cba-settings-page .cba-settings-facts dd {
+    text-align: start;
+  }
+  .cba-settings-page dd summary {
+    margin-inline-start: 0;
+  }
 }

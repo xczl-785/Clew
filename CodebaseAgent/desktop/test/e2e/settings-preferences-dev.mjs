@@ -435,12 +435,18 @@ try {
   assert.equal(await toggle.isChecked(), false);
   const uiFont = await selectOptionOwner("settings-ui-font");
   const initialFont = await uiFont.inputValue();
-  await uiFont.press("ArrowRight");
+  await uiFont.press(
+    (await uiFont.getAttribute("type")) === "number" ? "ArrowUp" : "ArrowRight",
+  );
   assert.notEqual(await uiFont.inputValue(), initialFont);
   const savedFont = await uiFont.inputValue();
   const codeFont = await selectOptionOwner("settings-code-font");
   const initialCodeFont = await codeFont.inputValue();
-  await codeFont.press("ArrowRight");
+  await codeFont.press(
+    (await codeFont.getAttribute("type")) === "number"
+      ? "ArrowUp"
+      : "ArrowRight",
+  );
   const savedCodeFont = await codeFont.inputValue();
   assert.notEqual(savedCodeFont, initialCodeFont);
   const preview = page.locator(".cba-settings-font-preview");
@@ -454,6 +460,24 @@ try {
       .evaluate((el) => getComputedStyle(el).fontSize),
     savedCodeFont + "px",
   );
+  if ((await uiFont.getAttribute("type")) === "number") {
+    // Invalid transient text is not a preference. A blur restores the valid value.
+    await uiFont.fill("");
+    assert.equal(await uiFont.inputValue(), "");
+    await codeFont.focus();
+    assert.equal(await uiFont.inputValue(), savedFont);
+    await codeFont.fill("1000");
+    assert.equal(await codeFont.inputValue(), "1000");
+    await uiFont.focus();
+    assert.equal(await codeFont.inputValue(), savedCodeFont);
+    await eventually(async () => {
+      const { ui } = await readState();
+      return (
+        ui.uiFontSize === Number(savedFont) &&
+        ui.codeFontSize === Number(savedCodeFont)
+      );
+    }, "only valid font sizes persisted in the desktop UI state");
+  }
   await screenshot("desktop-preferences");
   await closeSettings();
   await by("release-session").click();

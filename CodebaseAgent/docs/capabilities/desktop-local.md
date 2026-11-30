@@ -17,6 +17,8 @@
 
 ## 脱离 TUI 的独立使用
 
+独立视觉候选把设置壳及通用、外观、快捷键、归档与权限信息按 Codex 的居中列、图标导航、分组行和固定控件列重排。权限、模型接入与原设置行为不变；原图来源和实际 Dev 同尺寸前后截图见[设置视觉对齐](evidence/codex-settings-visual.md)。
+
 模型接入已从 Ariadne 真实组件重建：固定服务先只填 API Key、保存后可为零模型，再刷新目录或手动管理模型；自定义服务按源表单顺序。普通 GUI 不再新建/改绑环境变量，已有 env 保留兼容。行内掩码字段由隔离原生子视图承载，不把凭据送入主页面。参见[接口、差异与隔离复跑](evidence/model-connection-astra6-delivery.md)；`823132f` 已经用户验收并合主，测试报告不以 fixture 成功代替真实默认 Keychain/厂商调用证据。
 
 「设置」和模型空态直接进入同一独立页。宽窗用左侧分类，窄窗转顶部栏；从「模型」「服务」分区直接管理已有接入、默认和实测连接，不通过第二层设置弹窗。返回能保留原会话、草稿、审阅和实际运行；设置前已打开的本机权限仍走既有确认。[设置参照、三列对照及交互复验](evidence/desktop-settings-parity.md)。Windows 已有 Credential Manager 适配；macOS API key 接入原生用户 Keychain，配置照旧只记录引用，不新增明文文件或单独同步账户。备份仍可能引用旧的系统条目。模型与认证配置、会话与审批仍与 CLI/TUI 同语义；是否允许不同二进制读取同一 Keychain 条目由系统决定，不外推为所有构建共享。逐旅程状态、本机验收与证据见[独立客户端](evidence/desktop-standalone.md)和[状态恢复](evidence/desktop-continuity.md)。

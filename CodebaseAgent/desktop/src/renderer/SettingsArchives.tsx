@@ -73,16 +73,22 @@ export function SettingsArchives({
   }
   return (
     <section
-      className="cba-settings-card"
+      className="cba-settings-area"
       aria-labelledby="cba-settings-archive"
       aria-busy={busy || !!restoring || undefined}
     >
-      <h3 id="cba-settings-archive">已归档会话</h3>
-      <p>按工作区查找归档。可以只读打开，或恢复到原项目继续。不会删除会话。</p>
+      <h3 id="cba-settings-archive" className="cba-settings-sr">
+        归档管理
+      </h3>
+      <p className="cba-settings-footnote">
+        可以只读打开会话，或恢复到原项目继续。不会删除会话。
+      </p>
       {!!projects.length && (
-        <label className="cba-settings-control">
-          工作区
+        <div className="cba-settings-archive-filter">
+          <label htmlFor="settings-archive-project">工作区</label>
           <select
+            id="settings-archive-project"
+            className="cba-settings-select"
             data-testid="settings-archive-project"
             value={project?.id ?? ""}
             disabled={!!restoring}
@@ -100,9 +106,11 @@ export function SettingsArchives({
               </option>
             ))}
           </select>
-        </label>
+        </div>
       )}
-      {!projects.length ? <p>未登记本机工作区。</p> : null}
+      {!projects.length ? (
+        <p className="cba-settings-footnote">未登记本机工作区。</p>
+      ) : null}
       {busy && <p role="status">正在读取归档…</p>}
       {error && (
         <div className="cba-settings-error" role="alert">
@@ -123,7 +131,7 @@ export function SettingsArchives({
       {project &&
         page &&
         (!page.threads.length && !busy ? (
-          <p>此工作区没有已归档会话。</p>
+          <p className="cba-settings-footnote">此工作区没有已归档会话。</p>
         ) : (
           <ul
             className="cba-settings-archive-list"
@@ -137,24 +145,26 @@ export function SettingsArchives({
                     <small>{new Date(row.updatedAt).toLocaleString()}</small>
                   )}
                 </div>
-                <button
-                  type="button"
-                  data-testid="settings-archive-open"
-                  className="cba-settings-secondary"
-                  disabled={!!restoring}
-                  onClick={() => open(project, row)}
-                >
-                  打开
-                </button>
-                <button
-                  type="button"
-                  data-testid="settings-archive-restore"
-                  className="cba-settings-secondary"
-                  disabled={busy || !!restoring}
-                  onClick={() => void restoreRow(project.id, row.id)}
-                >
-                  {restoring === row.id ? "正在恢复…" : "恢复"}
-                </button>
+                <div className="cba-settings-archive-actions">
+                  <button
+                    type="button"
+                    data-testid="settings-archive-open"
+                    className="cba-settings-secondary"
+                    disabled={!!restoring}
+                    onClick={() => open(project, row)}
+                  >
+                    打开
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-archive-restore"
+                    className="cba-settings-secondary"
+                    disabled={busy || !!restoring}
+                    onClick={() => void restoreRow(project.id, row.id)}
+                  >
+                    {restoring === row.id ? "正在恢复…" : "恢复"}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
