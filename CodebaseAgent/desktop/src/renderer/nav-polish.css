@@ -1,150 +1,245 @@
-/* Rail typography and fixed action/state slots keep titles steady. */
-.nav-workbench .brand {
-  height: var(--desk-titlebar);
-  padding-inline: var(--desk-16) 46px;
-  gap: var(--desk-8);
-  color: var(--text-muted);
-}
-.nav-workbench .brand strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.nav-workbench .brand .mark {
-  width: 20px;
-  height: 20px;
+/* The sidebar chrome, command list and project catalog stay distinct. */
+.sidebar.nav-workbench {
+  --nav-paper: light-dark(#f8f8f8, #202020);
+  --nav-edge: light-dark(#e6e6e7, #343434);
+  --nav-ink: light-dark(#202124, #ececec);
+  --nav-secondary: light-dark(#64656a, #a8a8ab);
+  --nav-hover: light-dark(#efefef, #292929);
+  --nav-selected: light-dark(#eaeaea, #343434);
+  --nav-row-height: 30px;
+  --nav-content-inset: 28px;
+  --nav-action-width: 26px;
+  padding-block-start: var(--desk-titlebar);
+  background: var(--nav-paper);
+  border-color: var(--nav-edge);
+  color: var(--nav-ink);
 }
 .nav-workbench .nav-primary,
 .nav-workbench .nav-footer {
-  padding-inline: var(--desk-12);
+  padding-inline: var(--desk-8);
 }
 .nav-workbench .nav-primary {
-  padding-block: var(--desk-8) var(--desk-12);
+  display: grid;
+  gap: 1px;
+  padding-block: 0 var(--desk-16);
 }
-.nav-workbench .nav-primary button,
+.nav-workbench .nav-primary > button,
 .nav-workbench .nav-footer > button {
-  min-height: var(--desk-control);
-  padding-block: 4px;
+  min-height: var(--nav-row-height);
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: var(--desk-radius);
+  color: var(--nav-ink);
+  font-size: 13px;
 }
-.nav-workbench .nav-primary svg,
-.nav-workbench .nav-footer svg {
-  width: 16px;
-  height: 16px;
+.nav-workbench :is(.nav-primary, .nav-footer) > button:not(:disabled):hover,
+.nav-workbench .ib:not(:disabled):hover {
+  background: var(--nav-hover);
+}
+.nav-workbench .nav-primary > button kbd {
+  opacity: 0.75;
+  color: var(--nav-secondary);
+  white-space: nowrap;
+}
+.nav-workbench :is(.nav-primary, .nav-footer) > button > svg {
+  width: 15px;
+  height: 15px;
+  color: var(--nav-secondary);
+}
+.nav-workbench .nav-footer {
+  padding-block: 6px var(--desk-8);
+  border-top: 0;
 }
 .nav-workbench .project-list {
-  padding-inline: var(--desk-12);
+  padding: 0 var(--desk-8) var(--desk-12);
+}
+.nav-workbench .project-group + .project-group {
+  margin-block-start: 6px;
 }
 .nav-project-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--desk-4) var(--desk-12) var(--desk-4) var(--desk-16);
-  gap: var(--desk-4);
+  gap: 2px;
+  padding: 0 var(--desk-8) 4px calc(var(--desk-8) + 7px);
 }
 .nav-project-heading h2 {
   margin: 0;
   font-size: 12px;
   line-height: 18px;
-  color: var(--text-muted);
-  font-weight: 600;
-}
-.nav-project-heading button {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  gap: var(--desk-4);
-  color: var(--text-muted);
-  font-size: 12px;
-  padding: var(--desk-4);
-  white-space: nowrap;
-}
-.nav-workbench .project-row {
-  gap: var(--desk-4);
-  min-height: var(--desk-control);
-  padding: 4px 5px;
+  color: var(--nav-secondary);
   font-weight: 500;
-  color: var(--text-muted);
 }
-.nav-project-row[aria-current] {
+.nav-project-heading .ib {
+  width: 24px;
+  height: 24px;
+  color: var(--nav-secondary);
+}
+.nav-project-heading .nav-project-refresh {
+  margin-inline-start: auto;
+}
+.nav-workbench :is(.nav-thread-wrap, .nav-project-wrap) {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--desk-radius);
+}
+.nav-workbench .nav-project-wrap {
+  grid-template-columns: minmax(0, 1fr) 22px var(--nav-action-width);
+}
+.nav-workbench .nav-project-wrap:is(:hover, :focus-within),
+.nav-workbench .nav-thread-wrap:not(.active):is(:hover, :focus-within) {
+  background: var(--nav-hover);
+}
+.nav-workbench .nav-project-wrap > .project-row {
+  min-width: 0;
+  min-height: var(--nav-row-height);
+  gap: 7px;
+  padding: 4px 2px 4px 7px;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--nav-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.nav-workbench .nav-project-wrap > .project-row[aria-current] {
   font-weight: 600;
 }
-.nav-project-row[aria-current] svg {
-  color: var(--text-primary);
+.nav-workbench .project-row > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--nav-secondary);
+}
+.nav-workbench .nav-project-disclosure.ib {
+  width: 22px;
+  height: 26px;
+  padding: 0;
+  color: var(--nav-secondary);
 }
 .nav-workbench .thread-list {
-  margin: 0 0 var(--desk-8) var(--desk-8);
+  margin: 1px 0 0;
   padding: 0;
   border: 0;
 }
-.nav-thread-wrap {
+.nav-workbench .nav-thread-wrap {
+  grid-template-columns: minmax(0, 1fr) var(--nav-action-width);
+  margin: 1px 0;
+}
+.nav-workbench .nav-thread-wrap.active {
+  background: var(--nav-selected);
+}
+.nav-workbench .nav-thread-wrap > .thread-row {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 28px;
-  margin: 2px 0;
-  border-radius: var(--desk-radius);
-}
-.nav-thread-wrap.active {
-  background: var(--surface-active);
-}
-.nav-thread-wrap:not(.active):hover {
-  background: var(--surface-hover);
-}
-.nav-thread-wrap .thread-row {
-  display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(0, 1fr) 16px;
   min-width: 0;
-  min-height: var(--desk-control);
+  min-height: var(--nav-row-height);
+  gap: 4px;
+  padding: 4px 1px 4px var(--nav-content-inset);
   background: transparent;
-  padding: 4px 1px 4px var(--desk-8);
-  gap: var(--desk-4);
+  color: var(--nav-ink);
   font-size: 13px;
   line-height: 20px;
 }
+.nav-workbench .nav-thread-wrap > .thread-row.selected {
+  font-weight: 550;
+}
+.nav-workbench :is(.nav-project-wrap, .nav-thread-wrap) > button:focus-visible {
+  outline-offset: -2px;
+}
 .nav-thread-title i {
   color: var(--intent-warn);
-  margin-inline-end: var(--desk-4);
+  margin-inline-end: 4px;
   font-style: normal;
 }
-.nav-thread-status {
-  font-size: 12px;
-  line-height: 18px;
+.nav-workbench .thread-row > .nav-thread-status {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+  overflow: visible;
   color: var(--accent-text);
-  text-align: end;
+}
+.nav-workbench .thread-row > .nav-thread-status--approval {
+  color: var(--intent-warn);
+}
+.nav-thread-status-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
-.nav-thread-status--approval {
-  color: var(--intent-warn);
-  font-weight: 600;
+/* Pointer hover uses the native title; focus exposes the same text without
+ * changing the row columns or repeating the state in the accessible name. */
+.nav-workbench .thread-row:focus-visible .nav-thread-status-text {
+  z-index: 2;
+  inset-block-end: calc(100% + 1px);
+  inset-inline-end: 0;
+  width: max-content;
+  height: auto;
+  padding: 2px 7px;
+  clip-path: none;
+  pointer-events: none;
+  color: var(--nav-ink);
+  background: var(--canvas-raised);
+  border: 1px solid var(--nav-edge);
+  border-radius: 6px;
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nav-thread-status--busy svg {
+    animation: nav-thread-working 1.15s linear infinite;
+  }
+}
+@keyframes nav-thread-working {
+  to {
+    transform: rotate(1turn);
+  }
 }
 .nav-thread-more.ib {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   justify-self: center;
 }
-.nav-thread-wrap > .nav-thread-more {
+.nav-workbench :is(.nav-thread-wrap, .nav-project-wrap) > .nav-thread-more {
   opacity: 0;
+  color: var(--nav-secondary);
 }
-.nav-thread-wrap:hover .nav-thread-more,
-.nav-thread-wrap:focus-within .nav-thread-more,
-.nav-thread-wrap.active .nav-thread-more,
-.nav-thread-more:focus-visible,
-.nav-thread-more[aria-expanded="true"] {
+.nav-workbench
+  :is(.nav-thread-wrap, .nav-project-wrap):is(:hover, :focus-within)
+  > .nav-thread-more,
+.nav-workbench
+  :is(.nav-thread-wrap, .nav-project-wrap)
+  > .nav-thread-more[aria-expanded="true"] {
   opacity: 1;
 }
 @media (hover: none) {
-  .nav-thread-more.ib {
+  .nav-workbench :is(.nav-thread-wrap, .nav-project-wrap) > .nav-thread-more {
     opacity: 1;
   }
+}
+.nav-workbench
+  :is(
+    .thread-list .sidebar-empty,
+    .nav-thread-pagination,
+    .nav-archived-caption
+  ) {
+  margin: 0;
+  padding-inline-start: var(--nav-content-inset);
+  color: var(--nav-secondary);
+}
+.nav-workbench .nav-thread-pagination {
+  min-height: 28px;
 }
 .nav-thread-menu {
   position: fixed;
   z-index: 20;
   display: grid;
   width: min(184px, calc(100vw - 12px));
-  padding: var(--desk-8);
+  padding: 4px;
   border-radius: 8px;
   background: var(--canvas-raised);
   border: 1px solid var(--border-subtle);
@@ -153,7 +248,7 @@
 .nav-thread-menu button {
   text-align: start;
   padding: 4px var(--desk-8);
-  min-height: var(--desk-control);
+  min-height: 30px;
   display: flex;
   gap: var(--desk-8);
   align-items: center;
@@ -199,31 +294,9 @@
   border: 1px solid var(--edge);
 }
 
-.nav-project-wrap {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 28px;
-  align-items: center;
-  border-radius: var(--desk-radius);
-}
-.nav-project-disclosure.ib {
-  width: 24px;
-  min-height: var(--desk-control);
-  padding: 0;
-}
-.nav-project-wrap .nav-project-row[aria-current] {
-  background: transparent;
-}
-
-.nav-project-wrap .project-row {
-  min-width: 0;
-}
-.nav-project-wrap .nav-thread-more {
-  color: var(--muted);
-}
 .nav-archived-caption {
-  margin: var(--desk-4) 0 var(--desk-4) 17px;
+  padding-block: 3px;
   font-size: 12px;
-  color: var(--muted);
 }
 .project-remove-card {
   padding: 0 16px 15px;
@@ -249,14 +322,6 @@
 .toast.catalog-success {
   color: var(--fg);
   border-color: var(--line);
-}
-
-.nav-project-heading .nav-project-refresh {
-  margin-inline-start: auto;
-  width: 21px;
-  height: 22px;
-  padding: 0;
-  justify-content: center;
 }
 
 /* A lifecycle notice must never sit over the input or eat the action pointer. */

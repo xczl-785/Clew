@@ -12,16 +12,18 @@
   height: var(--desk-titlebar);
   gap: var(--desk-12);
   padding-inline: var(--desk-16);
+  border-color: light-dark(#e8e8e8, #353535);
   background: var(--canvas);
 }
 .conversation .title-block {
   flex: 1;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   min-width: 0;
-  gap: var(--desk-12);
+  gap: var(--desk-8);
 }
 .conversation .title-block h1 {
+  flex: 0 1 auto;
   min-width: 0;
   color: var(--text-primary);
   font-size: 14px;
@@ -32,18 +34,21 @@
   white-space: nowrap;
 }
 .conversation .title-block .active-project {
-  display: inline-flex;
-  align-items: center;
+  display: block;
+  flex: 0 3 auto;
   min-width: 0;
-  max-width: 35%;
-  gap: var(--desk-4);
+  max-width: min(34%, 17ch);
   color: var(--text-muted);
   font-size: 12px;
   line-height: 18px;
 }
-.active-project > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.thread-owner-actions {
+  display: flex;
+  flex: none;
+  margin-inline-start: -3px;
+  /* The title is draggable in the existing Windows overlay. This button and
+     its panel remain client controls when moved into the title block. */
+  app-region: no-drag;
 }
 .thread-actions {
   display: flex;
@@ -51,15 +56,20 @@
   flex-shrink: 0;
   gap: 2px;
 }
-.thread-actions .ib,
-.thread-actions .nav-thread-more.ib,
+.thread-head :is(.thread-owner-actions, .thread-actions) .ib,
 .thread-actions .review-entry {
   width: var(--head-control);
   height: var(--head-control);
   border: 1px solid transparent;
   border-radius: var(--desk-radius);
 }
-.thread-actions .review-entry {
+.thread-head
+  :is(.thread-owner-actions, .thread-actions)
+  button:not(:disabled):hover {
+  background: light-dark(#efefef, #2d2d2d);
+}
+.thread-actions .review-entry,
+.thread-head .thread-actions .thread-agents-toggle {
   width: auto;
   min-width: var(--head-control);
   padding: 0 var(--desk-8);
@@ -69,13 +79,6 @@
   align-items: center;
   justify-content: center;
   gap: var(--desk-4);
-}
-.thread-actions .thread-agents-toggle {
-  width: auto;
-  min-width: var(--head-control);
-  gap: var(--desk-4);
-  padding: 0 var(--desk-8);
-  font-size: 12px;
   white-space: nowrap;
 }
 .thread-agents-unavailable {
@@ -90,16 +93,16 @@
   min-height: 28px;
 }
 @media (max-width: 950px) {
-  .thread-actions .thread-agents-toggle {
+  .thread-head .thread-actions .thread-agents-toggle {
     padding: 0;
   }
-  .thread-agents-toggle > span {
+  .thread-actions .thread-agents-toggle > span {
     display: none;
   }
 }
 .thread-actions .review-entry[aria-pressed="true"] {
   color: var(--text-primary);
-  background: var(--surface-active);
+  background: light-dark(#eaeaea, #343434);
 }
 .conversation-content {
   position: relative;
@@ -397,9 +400,6 @@
   }
   .conversation .thread-head {
     padding-left: 54px;
-  }
-  .conversation .title-block .active-project {
-    display: none;
   }
   .app.review-on .conversation .thread-head {
     padding-left: 12px;

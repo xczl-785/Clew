@@ -517,17 +517,32 @@ function Conversation({
         }
       }}
     >
-      <div className="thread-head">
+      <header className="thread-head">
         <div className="title-block">
           <h1 title={title}>{project ? title : "工作台"}</h1>
           {project && (
             <span className="active-project" title={project.name}>
-              <Icon n="folder" size={14} />
-              <span>{project.name}</span>
+              {project.name}
             </span>
           )}
+          {!archiveUnavailable && (v?.tid || s.thread) && (
+            <div className="thread-owner-actions">
+              <ThreadMenu
+                title={title}
+                ariaLabel="整理当前会话"
+                align="start"
+                favorite={favorite}
+                archived={archived}
+                onAction={manage}
+              />
+            </div>
+          )}
         </div>
-        <div className="thread-actions">
+        <div
+          className="thread-actions"
+          role="group"
+          aria-label="查看与工作区工具"
+        >
           {!empty && (
             <button
               type="button"
@@ -572,15 +587,6 @@ function Conversation({
               onClick={openUsage}
             />
           )}
-          {!archiveUnavailable && (v?.tid || s.thread) && (
-            <ThreadMenu
-              title={title}
-              ariaLabel="整理当前会话"
-              favorite={favorite}
-              archived={archived}
-              onAction={manage}
-            />
-          )}
           {hasOwner && (
             <IB
               n="release"
@@ -604,7 +610,7 @@ function Conversation({
             <span>更改</span>
           </button>
         </div>
-      </div>
+      </header>
       <div className="conversation-content">
         {childCatalog.error && !childCatalog.value?.items.length && (
           <div className="thread-agents-unavailable" role="status">

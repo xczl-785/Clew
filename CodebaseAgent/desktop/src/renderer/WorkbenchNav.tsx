@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Dialog, Icon, Mark } from "./parts";
+import { Dialog, Icon } from "./parts";
 import "./nav-polish.css";
 
 export type ThreadAction = "rename" | "favorite" | "archive" | "restore";
@@ -63,6 +63,7 @@ type PopupProps<Action extends string> = {
   label: string;
   menuLabel: string;
   test?: string;
+  align?: "start" | "end";
   items: MenuItem<Action>[];
   onAction: (action: Action) => void;
   content?: (triggers: RowTriggers) => React.ReactNode;
@@ -71,6 +72,7 @@ function RowMenu<Action extends string>({
   label,
   menuLabel,
   test,
+  align = "end",
   items,
   onAction,
   content,
@@ -84,26 +86,31 @@ function RowMenu<Action extends string>({
     if (!ref.current) return;
     origin.current = target || ref.current;
     const r = ref.current.getBoundingClientRect();
-    const width = 184,
-      height = items.length * 32 + 18;
+    const width = Math.min(184, window.innerWidth - 12),
+      height = items.length * 30 + 10;
     move({
       top:
-        r.bottom + height > window.innerHeight
-          ? Math.max(6, r.top - height)
+        r.bottom + height + 10 > window.innerHeight
+          ? Math.max(6, r.top - height - 4)
           : r.bottom + 4,
       left: Math.max(
         6,
-        Math.min(window.innerWidth - width - 6, r.right - width),
+        Math.min(
+          window.innerWidth - width - 6,
+          align === "start" ? r.left : r.right - width,
+        ),
       ),
     });
   };
   const close = (focus: boolean) => {
     move(null);
-    if (focus) origin.current?.focus();
+    if (focus) origin.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!position) return;
-    popup.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    popup.current
+      ?.querySelector<HTMLButtonElement>("button")
+      ?.focus({ preventScroll: true });
     const outside = (e: PointerEvent) => {
       if (
         !popup.current?.contains(e.target as Node) &&
@@ -151,6 +158,7 @@ function RowMenu<Action extends string>({
         ref={ref}
         className="nav-thread-more ib"
         aria-label={label}
+        title={position ? undefined : label}
         data-testid={test}
         aria-haspopup="menu"
         aria-expanded={!!position}
@@ -229,6 +237,7 @@ function RowMenu<Action extends string>({
 type ThreadMenuProps = {
   title: string;
   ariaLabel?: string;
+  align?: "start" | "end";
   favorite: boolean;
   archived?: boolean;
   onAction: (action: ThreadAction) => void;
@@ -239,6 +248,7 @@ type ThreadMenuProps = {
 export function ThreadMenu({
   title,
   ariaLabel,
+  align,
   favorite,
   archived,
   onAction,
@@ -259,12 +269,51 @@ export function ThreadMenu({
     <RowMenu
       label={ariaLabel || "整理会话 " + title}
       menuLabel="会话操作"
+      align={align}
       items={items}
       onAction={onAction}
       content={content}
     />
   );
 }
+function ThreadActivity({
+  activity,
+}: {
+  activity: NonNullable<NavThread["activity"]>;
+}) {
+  const needsApproval = activity === "approval";
+  const label = needsApproval ? "待批" : "运行中";
+  return (
+    <span
+      className={"nav-thread-status nav-thread-status--" + activity}
+      data-activity={activity}
+      title={label}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        {needsApproval ? (
+          <>
+            <path d="M8 1.7 14.3 8 8 14.3 1.7 8 8 1.7Z" />
+            <path d="M8 5v3.5m0 2.2h.01" />
+          </>
+        ) : (
+          <path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5" />
+        )}
+      </svg>
+      <span className="nav-thread-status-text">{label}</span>
+    </span>
+  );
+}
+
 const projectItems = (archived: boolean): MenuItem<ProjectAction>[] => [
   {
     action: "archives",
@@ -293,17 +342,18 @@ export function WorkbenchNav({
   const mac = /mac/i.test(navigator.platform);
   return (
     <nav className="sidebar nav-workbench" aria-label="项目与会话">
-      <header className="brand">
-        <Mark />
-        <strong>CBA</strong>
-        <span>Desktop</span>
-      </header>
       <div className="nav-primary">
-        <button disabled={!activeId} onClick={onNew} data-testid="new-thread">
+        <button
+          type="button"
+          disabled={!activeId}
+          onClick={onNew}
+          data-testid="new-thread"
+        >
           <Icon n="compose" />
           新建对话
         </button>
         <button
+          type="button"
           onClick={onSearch}
           aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
         >
@@ -325,12 +375,14 @@ export function WorkbenchNav({
         </button>
         <button
           type="button"
+          className="ib"
           data-testid="project-open"
+          aria-label="打开文件夹"
+          title="打开文件夹"
           disabled={opening}
           onClick={onOpen}
         >
-          <Icon n="plus" size={14} />
-          打开文件夹
+          <Icon n="plus" size={15} />
         </button>
       </div>
       <div className="project-list">
@@ -344,18 +396,6 @@ export function WorkbenchNav({
           return (
             <section className="project-group" key={p.id}>
               <div className="nav-project-wrap">
-                <button
-                  type="button"
-                  className="ib nav-project-disclosure"
-                  data-testid={"project-disclosure-" + p.id}
-                  aria-label={disclosureLabel}
-                  aria-controls={panel}
-                  aria-expanded={p.expanded}
-                  title={disclosureLabel}
-                  onClick={() => onToggleProject(p.id)}
-                >
-                  <Icon n={p.expanded ? "down" : "right"} size={12} />
-                </button>
                 <RowMenu
                   label={"管理项目 " + p.label}
                   menuLabel="项目操作"
@@ -363,18 +403,32 @@ export function WorkbenchNav({
                   items={projectItems(!!p.archivedView)}
                   onAction={(action) => onProjectAction(p.id, action)}
                   content={(triggers) => (
-                    <button
-                      type="button"
-                      className="project-row nav-project-row"
-                      data-testid={"project-" + p.id}
-                      aria-current={current ? "true" : undefined}
-                      title={p.label}
-                      onClick={() => onProject(p.id)}
-                      {...triggers}
-                    >
-                      <Icon n="folder" size={16} />
-                      <span>{p.label}</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="project-row nav-project-row"
+                        data-testid={"project-" + p.id}
+                        aria-current={current ? "true" : undefined}
+                        title={p.label}
+                        onClick={() => onProject(p.id)}
+                        {...triggers}
+                      >
+                        <Icon n="folder" size={16} />
+                        <span>{p.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ib nav-project-disclosure"
+                        data-testid={"project-disclosure-" + p.id}
+                        aria-label={disclosureLabel}
+                        aria-controls={panel}
+                        aria-expanded={p.expanded}
+                        title={disclosureLabel}
+                        onClick={() => onToggleProject(p.id)}
+                      >
+                        <Icon n={p.expanded ? "down" : "right"} size={12} />
+                      </button>
+                    </>
                   )}
                 />
               </div>
@@ -419,14 +473,7 @@ export function WorkbenchNav({
                               {t.title}
                             </span>
                             {t.activity && (
-                              <small
-                                className={
-                                  "nav-thread-status nav-thread-status--" +
-                                  t.activity
-                                }
-                              >
-                                {t.activity === "approval" ? "待批" : "运行中"}
-                              </small>
+                              <ThreadActivity activity={t.activity} />
                             )}
                           </button>
                         );
@@ -464,7 +511,8 @@ export function WorkbenchNav({
                       )}
                       {p.hasMore && (
                         <button
-                          className="link"
+                          type="button"
+                          className="link nav-thread-pagination"
                           disabled={p.loading}
                           onClick={() => onMore(p.id)}
                         >
@@ -481,6 +529,7 @@ export function WorkbenchNav({
       </div>
       <footer className="nav-footer">
         <button
+          type="button"
           data-testid="settings"
           onClick={onSettings}
           aria-keyshortcuts={mac ? "Meta+," : "Control+,"}

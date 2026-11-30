@@ -1,6 +1,6 @@
 # CBA 桌面：Codex 主界面视觉对齐计划
 
-状态：**规划，尚未实施**。基线：macOS，`feature/cba-desktop-gui` @ `5b3bc91`；用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)、[Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)不重做。范围从独立启动到打开项目、继续对话、处理异常、看代码更改和收尾。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先；这份计划只指导后续界面整理，不代表现有能力改变或已通过验收。
+状态：**设置页内与主界面批 1 已验证，接着推进批 2**。基线：macOS，`feature/cba-desktop-gui` @ `5b3bc91`；用户已认可的 [Codex 设置视觉](../capabilities/evidence/codex-settings-visual.md)、[Ariadne 模型接入](../capabilities/evidence/model-connection-astra6-delivery.md)不重做。范围从独立启动到打开项目、继续对话、处理异常、看代码更改和收尾。原[桌面能力范围](cba-desktop-gui.md)与行为契约优先；这份计划只指导后续界面整理，不代表现有能力改变或已通过验收。
 
 ## 一、设置优先
 
@@ -32,7 +32,7 @@
 
 ### 现有 CBA 实机基线
 
-新开发副本真实运行 npm run dev。用两个合成工作区和三条真实持久会话，在独立 HOME、应用数据和本地模拟服务下采集 [1200×800 浅色宽窗](../capabilities/evidence/codex-main-visual-baseline/01-wide-light.png)及 [680×700 深色窄窗](../capabilities/evidence/codex-main-visual-baseline/05-narrow-dark.png)。宽窗侧栏 232 逻辑 px，正文标题行 48 px，活动行的状态文字确实占用标题空间；窄窗关侧栏后仍保留独立内容标题。这已经使用无框答复、单输入卡与整行选中，不重造，只修层级和密度。截图是 Electron 内容区，不涵盖 OS 窗框；退出阶段有 saveUI 来源检查日志，不能外推为关闭持久化完整通过。没有任何本轮生产实现或前后差异图。
+新开发副本真实运行 npm run dev。用两个合成工作区和三条真实持久会话，在独立 HOME、应用数据和本地模拟服务下采集 [1200×800 浅色宽窗](../capabilities/evidence/codex-main-visual-baseline/01-wide-light.png)及 [680×700 深色窄窗](../capabilities/evidence/codex-main-visual-baseline/05-narrow-dark.png)。宽窗侧栏 232 逻辑 px，正文标题行 48 px，活动行的状态文字确实占用标题空间；窄窗关侧栏后仍保留独立内容标题。这已经使用无框答复、单输入卡与整行选中，不重造，只修层级和密度。截图是 Electron 内容区，不涵盖 OS 窗框；退出阶段有 saveUI 来源检查日志，不能外推为关闭持久化完整通过。此处保留规划时基线；主界面批 1 的 Mac 同态前后及功能复验另见[侧栏、会话行和标题](../capabilities/evidence/codex-main-visual-stage1.md)。
 
 ### 可直接对齐可见版式的 6 个场景
 
