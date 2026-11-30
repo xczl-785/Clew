@@ -76,6 +76,9 @@
     "context": "Command-line product presentation; command/option tokens stay unchanged",
     "max_columns": null
   },
+  "cli-thread-archived": {"args": {}, "context": "Archived managed conversation cannot resume until explicitly restored; command tokens stay unchanged", "max_columns": null},
+  "cli-thread-managed-id": {"args": {}, "context": "The --id maintenance target is an exact managed ID and never a path", "max_columns": null},
+  "cli-archive-active": {"args": {}, "context": "A writer owns the conversation; an archive/restore never stops that writer", "max_columns": null},
   "cli-thread-option": {
     "args": {
       "option": "text"

@@ -6,11 +6,11 @@
 
 | 字段 | 当前值 |
 | --- | --- |
-| State | `CBA local stdio app-server technical delivery recorded` |
-| Active | `feature/cba-app-server-transport`在[已拆分 TUI](archive/2026-11-30-cba-ui-separation-delivery.md)后增加了显式本机子进程与 Rust 客户端；见[阶段交付](archive/2026-11-30-cba-stdio-transport-delivery.md) |
-| Recommended action | 先审阅跨进程前置验证；首个 GUI 仍是以后独立决策，不自动启动其他 Deferred |
-| Delivery constraint | 默认 TUI 直连路径、持久格式及权威和原有权限不变；显式本机 stdio，不做后台、多客户端、重连或 GUI |
-| Open verification | 标注完整测试基线与平台边界；真实 provider、Windows 物理交互与 GUI 不在本轮实测 |
+| State | 受管会话的共享归档与恢复 |
+| Active | [会话生命周期两阶段计划](practice/session-lifecycle-plan.md)：共享能力先独立验证、合入，桌面接入后做 |
+| Recommended action | 先确认同一会话 ID、同一仓库、历史与权限不变，且在持锁时拒绝归档。共享变更合入后，再接桌面的归档入口、仅本机项目移除和已打开窗口的历史刷新。 |
+| Delivery constraint | 复用 CLI/TUI 与 [本机 stdio](archive/2026-11-30-cba-stdio-transport-delivery.md)；不改 JSONL、权限或工作区归属，不增加 daemon、运行中接管或共享项目目录登记。 |
+| Verification | Mac 隔离测试使用实际 CLI/stdio 和合成服务、不用真实凭据；Windows 与 GUI 交互本阶段不验证。 |
 
 ## Active
 

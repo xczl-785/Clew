@@ -1,3 +1,5 @@
+mod archive;
+
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -21,8 +23,18 @@ pub enum ConversationCatalogError {
     AmbiguousThreadId,
     CurrentThread,
     ThreadAlreadyActive,
+    ThreadArchived,
+    InvalidArchiveState,
     Io(ErrorKind),
     ThreadStore(ThreadStoreError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConversationArchiveFilter {
+    Active,
+    Archived,
+    /// Retains malformed marker rows for diagnostics; they cannot be resumed.
+    All,
 }
 
 #[derive(Debug, Clone)]
@@ -34,9 +46,15 @@ pub struct ConversationCatalogEntry {
     inspect_error: Option<ThreadStoreError>,
     user_messages: Vec<String>,
     custom_title: Option<String>,
+    archived: Result<bool, ConversationCatalogError>,
 }
 
 impl ConversationCatalogEntry {
+    /// Validated metadata observed at the time this entry was listed.
+    pub fn archived(&self) -> Result<bool, ConversationCatalogError> {
+        self.archived.clone()
+    }
+
     pub fn custom_title(&self) -> Option<&str> {
         self.custom_title.as_deref()
     }
@@ -76,6 +94,16 @@ impl ConversationCatalog {
     /// Resolve one complete root Thread ID within the existing managed storage.
     /// Discovery is read-only and never follows linked partitions or imports files.
     pub fn find_thread(
+        root: &LocalDataRoot,
+        thread_id: &str,
+    ) -> Result<ThreadInspection, ConversationCatalogError> {
+        let inspection = Self::find_thread_any(root, thread_id)?;
+        Self::ensure_resumable(inspection.path())?;
+        Ok(inspection)
+    }
+
+    /// Read-only discovery even for an archived root (e.g. to restore it).
+    pub fn find_thread_any(
         root: &LocalDataRoot,
         thread_id: &str,
     ) -> Result<ThreadInspection, ConversationCatalogError> {
@@ -166,6 +194,39 @@ impl ConversationCatalog {
         Self::at(root.path(), repository)
     }
 
+    /// Open existing managed directories without initializing any storage.
+    /// A missing partition is an empty view; linked or non-directory state
+    /// is an error, not another data source.
+    pub fn open_existing(
+        root: &LocalDataRoot,
+        repository: RepositoryBinding,
+    ) -> Result<Option<Self>, ConversationCatalogError> {
+        let prospective = canonicalize_with_missing_tail(root.path())?;
+        if prospective.starts_with(repository.root()) {
+            return Err(ConversationCatalogError::StateInsideRepository);
+        }
+        let Some(app) = existing_directory(root.path(), None)? else {
+            return Ok(None);
+        };
+        if app.starts_with(repository.root()) {
+            return Err(ConversationCatalogError::StateInsideRepository);
+        }
+        let Some(threads) = existing_directory(&app.join("threads"), Some(&app))? else {
+            return Ok(None);
+        };
+        let Some(workspace_dir) = existing_directory(
+            &threads.join(workspace_key(repository.root())),
+            Some(&threads),
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            repository,
+            workspace_dir,
+        }))
+    }
+
     pub fn at(
         app_data_dir: impl AsRef<Path>,
         repository: RepositoryBinding,
@@ -221,7 +282,16 @@ impl ConversationCatalog {
             .map_err(ConversationCatalogError::ThreadStore)
     }
 
+    /// Existing resume pickers enumerate active conversations; archive
+    /// inspection and recovery use explicit filters.
     pub fn list(&self) -> Result<Vec<ConversationCatalogEntry>, ConversationCatalogError> {
+        self.list_with_filter(ConversationArchiveFilter::Active)
+    }
+
+    pub fn list_with_filter(
+        &self,
+        filter: ConversationArchiveFilter,
+    ) -> Result<Vec<ConversationCatalogEntry>, ConversationCatalogError> {
         let entries = fs::read_dir(&self.workspace_dir)
             .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
         let mut conversations = Vec::new();
@@ -238,15 +308,29 @@ impl ConversationCatalog {
             if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
                 continue;
             }
+            let archived = archive::read(&path);
+            if !match filter {
+                ConversationArchiveFilter::Active => archived == Ok(false),
+                ConversationArchiveFilter::Archived => archived == Ok(true),
+                ConversationArchiveFilter::All => true,
+            } {
+                continue;
+            }
             let modified = entry
                 .metadata()
                 .ok()
                 .and_then(|value| value.modified().ok());
             let custom_title = read_title(&path);
             match JsonlThreadStore::inspect(&path) {
-                Ok(inspection) if inspection.repository().root() == self.repository.root() => {
+                Ok(inspection)
+                    if inspection.repository() == &self.repository
+                        && inspection.subagent_origin().is_none()
+                        && path.file_stem().and_then(|stem| stem.to_str())
+                            == Some(inspection.thread_id()) =>
+                {
                     conversations.push(ConversationCatalogEntry {
                         custom_title,
+                        archived,
                         path,
                         thread_id: Some(inspection.thread_id().to_owned()),
                         history_len: Some(inspection.history_len()),
@@ -258,6 +342,7 @@ impl ConversationCatalog {
                 Ok(_) => {}
                 Err(error) => conversations.push(ConversationCatalogEntry {
                     custom_title,
+                    archived,
                     path,
                     thread_id: None,
                     history_len: None,
@@ -274,6 +359,57 @@ impl ConversationCatalog {
                 .then_with(|| left.path.cmp(&right.path))
         });
         Ok(conversations)
+    }
+
+    /// Read archive state of an existing managed root, independently of titles.
+    pub fn archived(&self, path: impl AsRef<Path>) -> Result<bool, ConversationCatalogError> {
+        let path = path.as_ref();
+        self.validate_archive_root(path)?;
+        archive::read(path)
+    }
+
+    /// Observer check for an already verified managed path. A caller intending
+    /// to open a writer must repeat under the same thread lock before repair.
+    pub fn ensure_resumable(path: impl AsRef<Path>) -> Result<(), ConversationCatalogError> {
+        if archive::read(path.as_ref())? {
+            return Err(ConversationCatalogError::ThreadArchived);
+        }
+        Ok(())
+    }
+
+    pub fn archive(&self, path: impl AsRef<Path>) -> Result<(), ConversationCatalogError> {
+        catalog_operation("archive", || self.set_archive(path.as_ref(), true))
+    }
+
+    pub fn restore(&self, path: impl AsRef<Path>) -> Result<(), ConversationCatalogError> {
+        catalog_operation("restore", || self.set_archive(path.as_ref(), false))
+    }
+
+    fn set_archive(&self, path: &Path, archived: bool) -> Result<(), ConversationCatalogError> {
+        self.validate_archive_root(path)?;
+        let _lock = acquire_thread_lock(path).map_err(catalog_lock_error)?;
+        // Both validation and marker write are protected against CLI/Desktop
+        // writers or another lifecycle operation winning the lock.
+        let id = self.validate_archive_root(path)?;
+        archive::set(path, &id, archived)
+    }
+
+    fn validate_archive_root(&self, path: &Path) -> Result<String, ConversationCatalogError> {
+        self.validate_path(path).map_err(|e| match e {
+            ConversationCatalogError::Io(ErrorKind::NotFound) => {
+                ConversationCatalogError::ThreadNotFound
+            }
+            other => other,
+        })?;
+        let h = JsonlThreadStore::inspect_header(path)
+            .map_err(ConversationCatalogError::ThreadStore)?;
+        if h.repository != self.repository
+            || h.subagent_origin.is_some()
+            || !is_managed_root_path(path, &h.repository, &h.thread_id)
+        {
+            return Err(ConversationCatalogError::InvalidConversationPath);
+        }
+        Ok(h.thread_id)
     }
 
     /// Read only the display title, without loading conversation history.
@@ -371,26 +507,7 @@ impl ConversationCatalog {
         metadata: &TitleMetadata,
     ) -> Result<(), ConversationCatalogError> {
         let bytes = serde_json::to_vec(metadata).expect("title metadata is serializable");
-        let temporary = title_path.with_extension(format!(
-            "tmp-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
-        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
-        drop(file);
-        let result = result.and_then(|_| replace_title(&temporary, title_path));
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result.map_err(|error| ConversationCatalogError::Io(error.kind()))
+        write_metadata(title_path, &bytes)
     }
 
     fn validate_path(&self, path: &Path) -> Result<(), ConversationCatalogError> {
@@ -448,10 +565,7 @@ impl ConversationCatalog {
         if canonical_path.parent() != Some(self.workspace_dir.as_path()) {
             return Err(ConversationCatalogError::InvalidConversationPath);
         }
-        let lock = acquire_thread_lock(&canonical_path).map_err(|error| match error {
-            ThreadStoreError::ThreadAlreadyActive => ConversationCatalogError::ThreadAlreadyActive,
-            other => ConversationCatalogError::ThreadStore(other),
-        })?;
+        let lock = acquire_thread_lock(&canonical_path).map_err(catalog_lock_error)?;
         let title_path = canonical_path.with_extension("title.json");
         let _metadata_lock =
             acquire_thread_lock(&title_path).map_err(ConversationCatalogError::ThreadStore)?;
@@ -463,9 +577,65 @@ impl ConversationCatalog {
             remove_metadata(&canonical_path.with_extension("permissions.json"))
                 .err()
                 .map(|error| error.kind());
+        let archive_warning = remove_metadata(&archive::path(&canonical_path))
+            .err()
+            .map(|error| error.kind());
         drop(lock);
-        Ok(warning.or(permission_warning))
+        Ok(warning.or(permission_warning).or(archive_warning))
     }
+}
+
+fn catalog_lock_error(error: ThreadStoreError) -> ConversationCatalogError {
+    match error {
+        ThreadStoreError::ThreadAlreadyActive => ConversationCatalogError::ThreadAlreadyActive,
+        other => ConversationCatalogError::ThreadStore(other),
+    }
+}
+
+/// Check the native managed layout; arbitrary standalone JSONL files and child
+/// logs do not acquire a new dependency on neighbouring archive metadata.
+pub(crate) fn is_managed_root_path(
+    path: &Path,
+    repository: &RepositoryBinding,
+    thread_id: &str,
+) -> bool {
+    valid_thread_id(thread_id)
+        && path.extension().and_then(|ext| ext.to_str()) == Some("jsonl")
+        && path.file_stem().and_then(|id| id.to_str()) == Some(thread_id)
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|p| p.to_str())
+            == Some(workspace_key(repository.root()).as_str())
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .and_then(|p| p.to_str())
+            == Some("threads")
+}
+
+fn write_metadata(path: &Path, bytes: &[u8]) -> Result<(), ConversationCatalogError> {
+    let temporary = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| crate::state_files::replace(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(|error| ConversationCatalogError::Io(error.kind()))
 }
 
 fn read_title(path: &Path) -> Option<String> {
@@ -503,8 +673,24 @@ fn remove_metadata(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn replace_title(source: &Path, destination: &Path) -> std::io::Result<()> {
-    crate::state_files::replace(source, destination)
+fn existing_directory(
+    path: &Path,
+    parent: Option<&Path>,
+) -> Result<Option<PathBuf>, ConversationCatalogError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(ConversationCatalogError::Io(error.kind())),
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(ConversationCatalogError::InvalidConversationPath);
+    }
+    let canonical =
+        fs::canonicalize(path).map_err(|error| ConversationCatalogError::Io(error.kind()))?;
+    if parent.is_some_and(|parent| canonical.parent() != Some(parent)) {
+        return Err(ConversationCatalogError::InvalidConversationPath);
+    }
+    Ok(Some(canonical))
 }
 
 fn ensure_direct_child_directory(
@@ -612,6 +798,8 @@ fn catalog_operation<T>(
                 ConversationCatalogError::AmbiguousThreadId => "ambiguous_thread_id",
                 ConversationCatalogError::CurrentThread => "current_thread",
                 ConversationCatalogError::ThreadAlreadyActive => "thread_active",
+                ConversationCatalogError::ThreadArchived => "thread_archived",
+                ConversationCatalogError::InvalidArchiveState => "invalid_archive_state",
                 ConversationCatalogError::Io(_) => "io",
                 ConversationCatalogError::ThreadStore(_) => "thread_store",
             };

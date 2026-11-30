@@ -11,6 +11,11 @@ cli-repository-binding = 仓库绑定失败：{ $error }
 cli-catalog-failed = 会话目录不可用：{ $error }
 cli-no-model = 未选择模型
 cli-thread-usage = 用法：codebase-agent thread <create|show|compact> --state <thread.jsonl> [--repo <repository-root> | --summary-file <summary.md>]
+    codebase-agent thread list --repo <repository-root> [--archived]
+    codebase-agent thread <archive|restore> --id <conversation-id>
+cli-thread-archived = 此对话已归档。请先运行 codebase-agent thread restore --id <conversation-id>，再继续对话。
+cli-thread-managed-id = --id 需要完整受管对话 ID，不支持文件路径
+cli-archive-active = 此对话正在另一个进程中打开。请先关闭该会话，再归档或恢复。
 cli-thread-option = 未知会话选项：{ $option }
 cli-summary-compact-only = --summary-file 仅适用于 thread compact
 cli-thread-create = 会话创建失败：{ $error }
@@ -19,7 +24,7 @@ cli-thread-inspect = 会话检查失败：{ $error }
 cli-repo-create-only = --repo 仅适用于 thread create
 cli-summary-read = 无法读取压缩摘要：{ $error }
 cli-thread-compact = 会话压缩失败：{ $error }
-cli-thread-action = 会话命令必须为 create、show 或 compact
+cli-thread-action = 会话命令必须为 create、show、compact、list、archive 或 restore
 cli-command-retired = { $command } 命令已移除；请使用 codebase-agent 进入交互会话
 cli-command-unknown = 未知命令；请使用 codebase-agent [tui]、thread、config 或 logs
 cli-config-value = --config 需要文件路径

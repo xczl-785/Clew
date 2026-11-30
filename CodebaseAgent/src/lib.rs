@@ -50,7 +50,8 @@ pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
 };
 pub use conversation_catalog::{
-    ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,
+    ConversationArchiveFilter, ConversationCatalog, ConversationCatalogEntry,
+    ConversationCatalogError,
 };
 pub use history::{
     AssistantState, CallId, FunctionCall, FunctionCallBatch, FunctionCallOutput, HistoryEntry,
