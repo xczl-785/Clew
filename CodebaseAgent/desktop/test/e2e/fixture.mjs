@@ -12,6 +12,78 @@ export const longQuestion =
   "QA: stream until the independent observer releases the gate.";
 export const nextQuestion = "QA: second workspace task.";
 export const receipt = "QA: request complete.";
+export const navHistoryId = "fixture-search-transcript";
+export const navHistoryTitle = "QA transcript navigation fixture.";
+export const navSearchWord = "NAVMATCHNEEDLE";
+export const navEarlierWord = "ARCHEOLOGYONLYNEEDLE";
+export const navToolArgMarker = "TOOLARGONLYCANARY";
+export const navToolOutputMarker = "TOOLOUTPUTONLYCANARY";
+export const navStreamQuestion = "QA: stream for manual scroll review.";
+export const usageQuestion = "QA: return one metered sample.";
+export const navOtherThreadWord = "QA: second workspace task.";
+
+// Only closed synthetic turns. Never insert into the running thread or into a
+// user profile. This ensures the production Rust catalog and cursor serve them.
+export async function seedSearchTranscript(f, shard, header) {
+  const records = [{ ...header, thread_id: navHistoryId, sequence: 1 }];
+  const append = (turn, event, rest) => {
+    records.push({
+      schema_version: header.schema_version,
+      thread_id: navHistoryId,
+      sequence: records.length + 1,
+      session_id: "fixture-search-session",
+      turn_id: turn,
+      event,
+      ...rest,
+    });
+  };
+  for (let i = 1; i <= 70; i++) {
+    append(i, "turn_started", {});
+    append(i, "user_message", {
+      content:
+        i === 1
+          ? navHistoryTitle
+          : i === 2
+            ? navEarlierWord
+            : i === 63
+              ? "First " + navSearchWord
+              : "Historic question " + i,
+    });
+    if (i === 69) {
+      append(i, "function_call_batch", {
+        calls: [
+          {
+            call_id: 1,
+            provider_call_id: "fixture-stored-read",
+            tool_name: "read_file",
+            arguments: JSON.stringify({ path: navToolArgMarker }),
+          },
+        ],
+      });
+      append(i, "function_call_output", {
+        call_id: 1,
+        content: navToolOutputMarker,
+        is_error: false,
+      });
+    }
+    append(i, "assistant_message_committed", {
+      content: i === 69 ? "Second " + navSearchWord : "Historic reply " + i,
+    });
+    append(i, "turn_completed", {});
+  }
+  const target = path.join(
+    f.home,
+    ".cba",
+    "threads",
+    shard,
+    navHistoryId + ".jsonl",
+  );
+  await writeFile(
+    target,
+    records.map((x) => JSON.stringify(x)).join("\n") + "\n",
+    { flag: "wx" },
+  );
+}
 export const beforeText = "Before independent review.\n";
 export const afterText = "After independent review.\n";
 
@@ -22,9 +94,15 @@ export async function newFixture() {
   const home = path.join(root, "home"),
     repo = path.join(root, "demo-repo"),
     userData = path.join(root, "app-state");
-  let permit;
+  let permit, advanceNavigation, finishNavigation;
   const streamGate = new Promise((resolve) => {
     permit = resolve;
+  });
+  const navAdvance = new Promise((resolve) => {
+    advanceNavigation = resolve;
+  });
+  const navFinish = new Promise((resolve) => {
+    finishNavigation = resolve;
   });
   const seen = [],
     errors = [],
@@ -32,6 +110,8 @@ export async function newFixture() {
   let server;
   const clean = async () => {
     permit();
+    advanceNavigation();
+    finishNavigation();
     if (server) {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
@@ -175,6 +255,42 @@ export async function newFixture() {
             },
             "tool_calls",
           );
+        } else if (user === navStreamQuestion) {
+          const paragraphs = (label, count) =>
+            Array.from({ length: count }, (_, i) => label + " " + i).join(
+              "\n\n",
+            );
+          emit({
+            role: "assistant",
+            content: paragraphs("NAVSTREAMFIRST", 24),
+          });
+          await navAdvance;
+          if (res.destroyed) return;
+          emit({ content: "\n\n" + paragraphs("NAVSTREAMMORE", 24) });
+          await navFinish;
+          if (res.destroyed) return;
+          emit({ content: "\n\nNAVSTREAMFINISHED." }, "stop");
+        } else if (user === usageQuestion) {
+          emit(
+            { role: "assistant", content: "QA metered response complete." },
+            "stop",
+          );
+          res.write(
+            "data: " +
+              JSON.stringify({
+                id: "qa",
+                object: "chat.completion.chunk",
+                model: "qa-model",
+                choices: [],
+                usage: {
+                  prompt_tokens: 137,
+                  completion_tokens: 17,
+                  total_tokens: 154,
+                  prompt_tokens_details: { cached_tokens: 31 },
+                },
+              }) +
+              "\n\n",
+          );
         } else if (user === longQuestion) {
           const initial =
             "QA stream is active.\n" +
@@ -269,6 +385,8 @@ export async function newFixture() {
       errors,
       metrics,
       releaseStream: permit,
+      advanceNavigationStream: advanceNavigation,
+      finishNavigationStream: finishNavigation,
       clean,
     };
   } catch (error) {

@@ -29,7 +29,7 @@ npm run dev
 ```sh
 npm run typecheck
 npm run test:shell
-node --test test/workspace-review.test.mjs src/renderer/session.test.mjs
+node --test test/workspace-review.test.mjs src/renderer/session.test.mjs src/renderer/conversation-find.test.mjs
 node scripts/test-rich.mjs
 npm run format:check
 ```
