@@ -1,6 +1,6 @@
 # 设置页的 Codex 视觉对齐
 
-从 `master 22f81da` 的实际产品布局起步；不改变 [CBA 设置能力与权限边界](desktop-composer-settings.md)，不重做已采用的 Ariadne 模型接入子页面、输入框上下文环、主会话侧栏。独立分支 `feature/cba-codex-settings`，源码运行，不打包、不自动合主。
+从 `master 22f81da` 的实际产品布局起步；不改变 [CBA 设置能力与权限边界](desktop-composer-settings.md)，不重做已采用的 Ariadne 模型接入子页面、输入框上下文环、主会话侧栏。视觉候选 `2a9f53d` 已收拢到长期 GUI 分支 `feature/cba-desktop-gui`，源码运行，不打包、不自动合主。
 
 ## 参考和证据边界
 
