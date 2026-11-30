@@ -1,12 +1,11 @@
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use codebase_agent::i18n::{LocaleSnapshot, messages};
-use codebase_agent::project_instructions::GlobalInstructionSource;
 use codebase_agent::{
     AgentLimits, ConversationCatalog, JsonlThreadStore, RepositoryBinding, TokenContextPolicy,
 };
@@ -19,6 +18,7 @@ use tracing::Instrument;
 
 mod access_diagnostics;
 mod app_config;
+mod application_host;
 mod config_store;
 mod conversation_title;
 mod credentials;
@@ -360,42 +360,16 @@ async fn run_managed_tui(
         repository,
         resume_path,
     } = target;
-    let startup_settings = management
-        .config()
-        .unwrap_or_else(|_| app_config::AppConfig::parse("{}").expect("default tool settings"));
-    let repository_root = repository.root().display().to_string();
-    let application_root =
-        data_root.ok_or_else(|| locale.format(&messages::cli_data_unavailable()))?;
-    let catalog = ConversationCatalog::with_data_root(application_root, repository.clone())
-        .map_err(|error| {
-            if error == codebase_agent::ConversationCatalogError::StateInsideRepository {
-                locale.format(&messages::cli_workspace_contains_data())
-            } else {
-                locale.format(&messages::cli_catalog_failed(format!("{error:?}")))
-            }
-        })?;
-    let tool_runtime = startup_settings.execution_runtime();
-    let skill_environment = skill_environment(data_root, &management.view().path)?;
-    let factory = model_runtime::SessionFactory::new(
+    let mut app = application_host::StartupSession::open(
         repository,
-        startup_settings.clone(),
-        tool_runtime.clone(),
+        resume_path,
+        arguments.resume_id.as_deref(),
         arguments.debug_compact,
-    )
-    .with_global_instruction_source(GlobalInstructionSource::Directory(
-        application_root.path().to_owned(),
-    ))
-    .with_skill_environment(skill_environment);
-    let management = std::sync::Arc::new(std::sync::Mutex::new(management));
-    let mut runtime = model_runtime::ModelRuntime::new(selected_model);
-    if let Some(path) = resume_path {
-        runtime
-            .switch_thread(&factory, path)
-            .map_err(|error| locale.text(&error))?;
-        if runtime.thread_id.as_deref() != arguments.resume_id.as_deref() {
-            return Err(locale.format(&messages::cli_thread_recovery("thread identity changed")));
-        }
-    }
+        management,
+        selected_model,
+        data_root,
+        &locale,
+    )?;
     let mut initial_question = None;
     let mut preferences = tui::TuiPreferences::default();
     let mut collaboration = subagent_tools::CollaborationOwner::default();
@@ -404,101 +378,56 @@ async fn run_managed_tui(
     let result = async {
         loop {
             collaboration
-                .retain_parent(runtime.thread_id.as_deref())
+                .retain_parent(app.runtime.thread_id.as_deref())
                 .await;
-            management.lock().unwrap().publish_current(
-                runtime.current(),
-                runtime.ready(),
-                runtime.error.as_ref(),
+            app.management.lock().unwrap().publish_current(
+                app.runtime.current(),
+                app.runtime.ready(),
+                app.runtime.error.as_ref(),
             );
-            let model_profiles = managed_model_items(&management.lock().unwrap());
+            let model_profiles = managed_model_items(&app.management.lock().unwrap());
             let mut context = tui::ManagedTuiContext {
-                catalog: catalog.clone(),
-                current_path: runtime.thread_path.clone(),
-                model_management: Some(management.clone()),
-                collaboration: runtime
+                catalog: app.catalog.clone(),
+                current_path: app.runtime.thread_path.clone(),
+                model_management: Some(app.management.clone()),
+                collaboration: app
+                    .runtime
                     .thread_id
                     .as_deref()
                     .and_then(|parent| collaboration.view(parent)),
             };
-            if runtime.thread_path.is_none() {
-                match factory.workspace_skills() {
+            if app.runtime.thread_path.is_none() {
+                match app.factory.workspace_skills() {
                     Ok(session) => {
-                        preferences.set_workspace_skills(session, factory.tool_runtime())
+                        preferences.set_workspace_skills(session, app.factory.tool_runtime())
                     }
                     Err(error) => {
-                        preferences.set_workspace_skills(None, factory.tool_runtime());
+                        preferences.set_workspace_skills(None, app.factory.tool_runtime());
                         preferences.workspace_skills_failed(error);
                     }
                 }
             }
-            let outcome = if let Some(mut prepared) = runtime.take_prepared() {
+            let outcome = if let Some(prepared) = app.runtime.take_prepared() {
                 preferences.set_file_search(
                     prepared
                         .permissions
                         .clone()
-                        .and_then(|permissions| factory.file_search_source(permissions).ok()),
-                    factory.tool_runtime(),
+                        .and_then(|permissions| app.factory.file_search_source(permissions).ok()),
+                    app.factory.tool_runtime(),
                 );
-                collaboration
-                    .retain_permissions(prepared.permissions.as_ref())
-                    .await;
-                if let Some(broker) = collaboration.approval_broker(&prepared.thread_id) {
-                    prepared = factory
-                        .reuse_approval_broker(
-                            prepared,
-                            broker,
-                            &runtime.snapshot().expect("prepared model").config,
-                        )
-                        .map_err(|error| {
-                            language
-                                .lock()
-                                .unwrap()
-                                .selection
-                                .locale
-                                .text(&error.message())
-                        })?;
-                }
-                let turn_model = prepared.turn_model.clone();
-                let child_factory = factory
-                    .clone()
-                    .with_parent_permissions(prepared.permissions.clone())
-                    .with_parent_instruction_discovery(prepared.instruction_discovery.clone())
-                    .with_parent_approval_broker(prepared.agent.approval_broker())
-                    .with_cache_root_thread_id(prepared.thread_id.clone())
-                    .with_global_instruction_source(GlobalInstructionSource::Inherited(
-                        prepared.global_instructions.clone(),
-                    ));
-                let session = collaboration.attach(&prepared.thread_id, &child_factory, &catalog);
-                context.collaboration = collaboration.view(&prepared.thread_id);
-                let inbox = session.inbox();
-                let (settings, accounts_root) = {
-                    let management = management.lock().unwrap();
-                    (
-                        management
-                            .config()
-                            .unwrap_or_else(|_| startup_settings.clone()),
-                        management.accounts_root(),
-                    )
-                };
-                let snapshot = runtime
-                    .snapshot()
-                    .expect("prepared session has a frozen model")
-                    .clone();
-                terminal.titles.model = Some(snapshot.config.clone());
+                let locale = language.lock().unwrap().selection.locale.clone();
+                let application_host::PresentedSession {
+                    agent,
+                    title_config,
+                    turn_model,
+                    thread_id,
+                    session_id,
+                    recovery_events,
+                    instruction_notice,
+                } = app.attach(prepared, &mut collaboration, &locale).await?;
+                context.collaboration = collaboration.view(&thread_id);
+                terminal.titles.model = Some(title_config);
                 terminal.titles.turn_model = Some(turn_model.clone());
-                let agent = prepared
-                    .agent
-                    .map_tool_executor(|tools| {
-                        subagent_tools::SubagentTools::new(
-                            tools,
-                            session,
-                            snapshot,
-                            settings,
-                            accounts_root,
-                        )
-                    })
-                    .with_collaboration_inbox(inbox);
                 let restored_session = initial_question
                     .is_none()
                     .then(|| agent.restored_session_view());
@@ -508,51 +437,61 @@ async fn run_managed_tui(
                         agent.with_run_observer(observer),
                         receiver,
                         tui::TuiMetadata {
-                            access_context: runtime
+                            access_context: app
+                                .runtime
                                 .current()
                                 .map(access_diagnostics::AccessContext::from_model)
                                 .unwrap_or_default(),
-                            thread_id: prepared.thread_id,
-                            session_id: prepared.session_id,
-                            repository_root: repository_root.clone(),
-                            model_presentation: runtime.current().map(|model| model.presentation()),
+                            thread_id,
+                            session_id,
+                            repository_root: app.repository_root.clone(),
+                            model_presentation: app
+                                .runtime
+                                .current()
+                                .map(|model| model.presentation()),
                             model_profiles,
                             restored_session,
-                            recovery_events: prepared.recovery_events,
-                            instruction_notice: prepared.instruction_notice,
+                            recovery_events,
+                            instruction_notice,
                             initial_question: initial_question.take(),
                         },
                         Some(context),
                         &mut preferences,
                     )
                     .await?;
-                runtime.adopt_turn_model(turn_model.snapshot.lock().unwrap().clone());
+                app.runtime
+                    .adopt_turn_model(turn_model.snapshot.lock().unwrap().clone());
                 outcome
             } else {
                 // Preview completion uses the same configuration and protected
                 // application-data roots as a newly assembled session.
-                let source = factory
-                    .session_permissions(&application_root.threads_dir().join("preview"))
+                let source = app
+                    .factory
+                    .session_permissions(&app.application_root.threads_dir().join("preview"))
                     .ok()
-                    .and_then(|permissions| factory.file_search_source(permissions).ok());
-                preferences.set_file_search(source, factory.tool_runtime());
+                    .and_then(|permissions| app.factory.file_search_source(permissions).ok());
+                preferences.set_file_search(source, app.factory.tool_runtime());
                 terminal
                     .run_blank(
                         tui::TuiMetadata {
-                            access_context: runtime
+                            access_context: app
+                                .runtime
                                 .current()
                                 .map(access_diagnostics::AccessContext::from_model)
                                 .unwrap_or_default(),
-                            thread_id: runtime.thread_id.clone().unwrap_or_else(|| {
-                                if runtime.thread_path.is_some() {
+                            thread_id: app.runtime.thread_id.clone().unwrap_or_else(|| {
+                                if app.runtime.thread_path.is_some() {
                                     "unrecovered".to_owned()
                                 } else {
                                     "new".to_owned()
                                 }
                             }),
                             session_id: "not-started".to_owned(),
-                            repository_root: repository_root.clone(),
-                            model_presentation: runtime.current().map(|model| model.presentation()),
+                            repository_root: app.repository_root.clone(),
+                            model_presentation: app
+                                .runtime
+                                .current()
+                                .map(|model| model.presentation()),
                             model_profiles,
                             restored_session: None,
                             recovery_events: Vec::new(),
@@ -567,9 +506,12 @@ async fn run_managed_tui(
 
             match outcome {
                 tui::TuiOutcome::Exit => return Ok(()),
-                tui::TuiOutcome::NewConversation => runtime.new_conversation(),
+                tui::TuiOutcome::NewConversation => app.runtime.new_conversation(),
                 tui::TuiOutcome::DeleteConversation(path) => {
-                    match runtime.delete_conversation(&factory, &catalog, &path) {
+                    match app
+                        .runtime
+                        .delete_conversation(&app.factory, &app.catalog, &path)
+                    {
                         Ok((current, warning)) => {
                             if current {
                                 preferences.deleted_current_conversation();
@@ -581,14 +523,16 @@ async fn run_managed_tui(
                 }
                 tui::TuiOutcome::StartConversation(question) => {
                     let admission = {
-                        let mut management = management.lock().unwrap();
+                        let mut management = app.management.lock().unwrap();
                         management.poll();
                         management.can_submit()
                     };
-                    let initial_factory = factory
+                    let initial_factory = app
+                        .factory
                         .clone()
                         .with_initial_approval_mode(preferences.initial_permission_mode());
-                    match admission.and_then(|_| runtime.start_question(&initial_factory, &catalog))
+                    match admission
+                        .and_then(|_| app.runtime.start_question(&initial_factory, &app.catalog))
                     {
                         Ok(()) => initial_question = Some(question),
                         Err(error) => {
@@ -597,16 +541,16 @@ async fn run_managed_tui(
                     }
                 }
                 tui::TuiOutcome::SelectModel(choice) => {
-                    let candidate = management.lock().unwrap().resolve_choice(&choice);
+                    let candidate = app.management.lock().unwrap().resolve_choice(&choice);
                     let result = if choice.new_thread {
-                        runtime.choose_new_conversation(candidate)
+                        app.runtime.choose_new_conversation(candidate)
                     } else {
-                        runtime.choose(&factory, candidate)
+                        app.runtime.choose(&app.factory, candidate)
                     };
                     match result {
                         Ok(()) => {
-                            if let Some(snapshot) = runtime.snapshot() {
-                                management.lock().unwrap().remember_selection(snapshot);
+                            if let Some(snapshot) = app.runtime.snapshot() {
+                                app.management.lock().unwrap().remember_selection(snapshot);
                             }
                             if choice.new_thread {
                                 preferences.new_selection_conversation();
@@ -619,16 +563,16 @@ async fn run_managed_tui(
                 }
                 tui::TuiOutcome::SwitchModel(profile) => {
                     let candidate = {
-                        let mut management = management.lock().unwrap();
+                        let mut management = app.management.lock().unwrap();
                         management.poll();
                         management.resolve(&profile)
                     };
-                    if let Err(error) = runtime.choose(&factory, candidate) {
+                    if let Err(error) = app.runtime.choose(&app.factory, candidate) {
                         preferences.model_selection_failed(error.message().into());
                     }
                 }
                 tui::TuiOutcome::SwitchConversation(path) => {
-                    match runtime.switch_thread(&factory, path) {
+                    match app.runtime.switch_thread(&app.factory, path) {
                         Ok(()) => preferences.conversation_switched(),
                         Err(error) => preferences.session_operation_failed(error),
                     }
@@ -637,14 +581,7 @@ async fn run_managed_tui(
         }
     }
     .await;
-    tool_runtime.request_shutdown();
-    collaboration.shutdown().await;
-    if !tool_runtime.shutdown_and_wait(Duration::from_secs(5)).await {
-        tracing::warn!(
-            event = "tool_shutdown_unconfirmed",
-            count = tool_runtime.snapshot().running
-        );
-    }
+    application_host::shutdown(&app.tool_runtime, &mut collaboration).await;
     terminal.finish(result)
 }
 
@@ -659,26 +596,6 @@ fn create_managed_conversation(
     catalog
         .create(&new_runtime_id("thread"))
         .map_err(|error| format!("thread creation failed: {error:?}"))
-}
-
-fn skill_environment(
-    data_root: Option<&LocalDataRoot>,
-    config_path: &Path,
-) -> Result<model_runtime::SkillEnvironment, String> {
-    #[cfg(windows)]
-    let home = std::env::var_os("USERPROFILE");
-    #[cfg(not(windows))]
-    let home = std::env::var_os("HOME");
-    Ok(model_runtime::SkillEnvironment {
-        application: data_root
-            .cloned()
-            .ok_or_else(|| "application data directory unavailable".to_owned())?,
-        home: home
-            .map(PathBuf::from)
-            .ok_or_else(|| "user home directory unavailable".to_owned())?,
-        discovery_directory: std::env::current_dir().map_err(|error| error.to_string())?,
-        config_path: config_path.to_owned(),
-    })
 }
 
 fn managed_model_items(management: &model_management::ModelManagement) -> Vec<tui::ModelListItem> {
