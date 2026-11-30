@@ -86,7 +86,7 @@ mod settings_panel;
 mod siwc_configuration;
 use session_picker::{SessionAction, SessionPopup};
 mod display_messages;
-mod file_popup;
+pub(crate) mod file_popup;
 mod file_search_interaction;
 mod rendering;
 mod skill_popup;

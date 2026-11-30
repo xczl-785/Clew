@@ -1,3 +1,6 @@
+#[path = "desktop_catalog.rs"]
+pub mod desktop;
+
 use std::env;
 use std::ffi::OsString;
 use std::fs;

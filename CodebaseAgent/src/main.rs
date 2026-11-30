@@ -23,6 +23,9 @@ mod application_host;
 mod config_store;
 mod conversation_title;
 mod credentials;
+mod desktop_data;
+mod desktop_extensions;
+mod file_completion_ui;
 #[cfg(test)]
 mod live_reasoning_tests;
 mod model_budget;
@@ -123,6 +126,9 @@ fn main() -> ExitCode {
 async fn application_main() -> ExitCode {
     let mut raw_arguments = env::args().skip(1).collect::<Vec<_>>();
     let data_root = LocalDataRoot::resolve().map_err(|error| error.to_string());
+    if raw_arguments.as_slice() == ["desktop-data"] {
+        return desktop_data::run(data_root.as_ref().ok());
+    }
     let environment_language = env::var("CODEBASE_AGENT_LANG").ok();
     let system_languages = codebase_agent::application_settings::system_language::detect();
     let fallback = codebase_agent::application_settings::LanguageController::new(

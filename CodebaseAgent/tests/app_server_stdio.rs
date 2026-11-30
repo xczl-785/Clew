@@ -211,6 +211,12 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     bounded(client.request(Command::Hello { version: VERSION }))
         .await
         .unwrap();
+    bounded(client.request(Command::FileCandidates {
+        query: "editing".into(),
+        include_ignored: false,
+    }))
+    .await
+    .unwrap();
     bounded(client.request(Command::Start {
         input_id: "fixture-id".into(),
         text: "fixture question".into(),
@@ -218,6 +224,15 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     .await
     .unwrap();
     bounded(arrival).await.unwrap();
+    assert_eq!(
+        bounded(client.request(Command::FileCandidates {
+            query: "inside-turn".into(),
+            include_ignored: false
+        }))
+        .await
+        .unwrap(),
+        json!({"status":"deferred","items":[]})
+    );
     // Deliberately don't call next_event until after the foreground requests.
     assert_eq!(
         bounded(client.request(Command::Ping)).await.unwrap()["busy"],
@@ -355,4 +370,75 @@ async fn subprocess_exits_on_invalid_or_oversized_frames_without_starting_sessio
         assert!(!bounded(child.wait()).await.unwrap().success());
         assert!(!fixture.has_thread());
     }
+}
+
+#[tokio::test]
+async fn desktop_file_suggestions_are_scoped_paths_not_turns() {
+    let fixture = Fixture::new();
+    let repo = fixture.0.join("repo").canonicalize().unwrap();
+    fs::create_dir(repo.join("src")).unwrap();
+    fs::write(repo.join("src/readme.md"), "BODY-NEVER-RETURNED").unwrap();
+    fs::write(repo.join("src/read-hidden.md"), "IGNORED-BODY").unwrap();
+    fs::write(repo.join("src/read-secret.md"), "DENIED-BODY").unwrap();
+    fs::write(repo.join(".gitignore"), "src/read-hidden.md\n").unwrap();
+    fs::write(
+        fixture.0.join("config.json"),
+        json!({"permissions":{"denied":[repo.join("src/read-secret.md")]}}).to_string(),
+    )
+    .unwrap();
+    let client = Client::spawn(fixture.process(), 3).unwrap();
+    bounded(client.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    for include in [false, true] {
+        let result = bounded(async {
+            loop {
+                let res = client
+                    .request(Command::FileCandidates {
+                        query: "read".into(),
+                        include_ignored: include,
+                    })
+                    .await
+                    .unwrap();
+                if matches!(res["status"].as_str(), Some("ready" | "limited")) {
+                    break res;
+                }
+                assert_eq!(res["status"], "searching", "{res}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let rows = result["items"].as_array().unwrap();
+        assert!(rows.iter().any(|r| r["path"] == "src/readme.md"));
+        assert_eq!(
+            rows.iter().any(|r| r["path"] == "src/read-hidden.md"),
+            include
+        );
+        assert!(!result.to_string().contains("read-secret"));
+        assert!(!result.to_string().contains("BODY"));
+    }
+    let closed = bounded(client.request(Command::FileCandidates {
+        query: String::new(),
+        include_ignored: false,
+    }))
+    .await
+    .unwrap();
+    assert_eq!(closed["status"], "empty");
+    assert_eq!(closed["items"], json!([]));
+    assert!(
+        bounded(client.request(Command::FileCandidates {
+            query: "x".repeat(257),
+            include_ignored: false
+        }))
+        .await
+        .is_err()
+    );
+    bounded(client.request(Command::FileCandidates {
+        query: "again".into(),
+        include_ignored: false,
+    }))
+    .await
+    .unwrap();
+    bounded(client.close()).await.unwrap();
+    assert!(!fixture.has_thread());
 }

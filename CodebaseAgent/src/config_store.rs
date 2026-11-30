@@ -116,6 +116,18 @@ impl std::fmt::Debug for ConfigVersion {
 }
 
 impl ConfigSnapshot {
+    /// Opaque compare token for local clients. Neither raw configuration nor
+    /// credentials are exposed. Use the original snapshot for the actual CAS.
+    pub(crate) fn desktop_revision(&self) -> String {
+        match &self.version {
+            None => "missing".into(),
+            Some(bytes) => ring::digest::digest(&ring::digest::SHA256, bytes)
+                .as_ref()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        }
+    }
     pub fn version(&self) -> ConfigVersion {
         ConfigVersion {
             bytes: self.version.clone(),

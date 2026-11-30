@@ -26,6 +26,12 @@ pub enum Command {
     HelloIdentity {
         version: u64,
     },
+    /// GUI path suggestions only; exposes no file body or model/tool input.
+    FileCandidates {
+        query: String,
+        #[serde(default)]
+        include_ignored: bool,
+    },
     Ping,
     Start {
         input_id: String,

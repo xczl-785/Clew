@@ -49,6 +49,7 @@ pub use agent::{
 pub use compaction::{
     CODEX_COMPACTION_PROMPT, CompactionError, Compactor, ModelCompactor, NoCompactor,
 };
+pub use conversation_catalog::desktop as desktop_catalog;
 pub use conversation_catalog::{
     ConversationCatalog, ConversationCatalogEntry, ConversationCatalogError,
 };

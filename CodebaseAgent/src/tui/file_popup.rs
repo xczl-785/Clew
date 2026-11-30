@@ -52,20 +52,9 @@ fn completion_token(text: &str, cursor: usize, protected: &[Range<usize>]) -> Op
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum FilePopupStatus {
-    #[default]
-    Empty,
-    Searching,
-    Ready,
-    Limited,
-    Restricted,
-    Deferred,
-    Failed,
-}
-
+pub(crate) use crate::file_completion_ui::FilePopupStatus;
 #[derive(Default)]
-pub(super) struct FilePopup {
+pub(crate) struct FilePopup {
     token: Option<FileToken>,
     dismissed: Option<FileToken>,
     rows: Vec<FileMatch>,
@@ -75,7 +64,7 @@ pub(super) struct FilePopup {
 }
 
 impl FilePopup {
-    pub(super) fn update(&mut self, text: &str, cursor: usize, protected: &[Range<usize>]) {
+    pub(crate) fn update(&mut self, text: &str, cursor: usize, protected: &[Range<usize>]) {
         let token = completion_token(text, cursor, protected);
         let still_dismissed =
             token
@@ -105,18 +94,18 @@ impl FilePopup {
         }
     }
 
-    pub(super) fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.token.is_some() && self.dismissed.is_none()
     }
 
-    pub(super) fn query(&self) -> Option<&str> {
+    pub(crate) fn query(&self) -> Option<&str> {
         self.token
             .as_ref()
             .filter(|token| self.is_open() && !token.query.is_empty())
             .map(|token| token.query.as_str())
     }
 
-    pub(super) fn set_results(
+    pub(crate) fn set_results(
         &mut self,
         query: &str,
         rows: Vec<FileMatch>,
@@ -135,13 +124,13 @@ impl FilePopup {
         self.status = status;
     }
 
-    pub(super) fn set_status(&mut self, status: FilePopupStatus) {
+    pub(crate) fn set_status(&mut self, status: FilePopupStatus) {
         self.rows.clear();
         self.selected = 0;
         self.status = status;
     }
 
-    pub(super) fn selected(&self) -> Option<(Range<usize>, String)> {
+    pub(crate) fn selected(&self) -> Option<(Range<usize>, String)> {
         if !self.is_open() {
             return None;
         }
@@ -151,17 +140,17 @@ impl FilePopup {
         ))
     }
 
-    pub(super) fn dismiss(&mut self) {
+    pub(crate) fn dismiss(&mut self) {
         self.dismissed = self.token.clone();
         self.include_ignored = false;
         self.set_status(FilePopupStatus::Empty);
     }
 
-    pub(super) fn includes_ignored(&self) -> bool {
+    pub(crate) fn includes_ignored(&self) -> bool {
         self.include_ignored
     }
 
-    pub(super) fn toggle_ignored(&mut self) {
+    pub(crate) fn toggle_ignored(&mut self) {
         self.include_ignored = !self.include_ignored;
         self.set_status(if self.query().is_some() {
             FilePopupStatus::Searching
@@ -170,19 +159,19 @@ impl FilePopup {
         });
     }
 
-    pub(super) fn previous(&mut self) {
+    pub(crate) fn previous(&mut self) {
         if !self.rows.is_empty() {
             self.selected = (self.selected + self.rows.len() - 1) % self.rows.len();
         }
     }
 
-    pub(super) fn next(&mut self) {
+    pub(crate) fn next(&mut self) {
         if !self.rows.is_empty() {
             self.selected = (self.selected + 1) % self.rows.len();
         }
     }
 
-    pub(super) fn height(&self) -> u16 {
+    pub(crate) fn height(&self) -> u16 {
         if self.is_open() {
             self.rows.len().max(1) as u16 + 5
         } else {
@@ -190,7 +179,7 @@ impl FilePopup {
         }
     }
 
-    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, locale: &LocaleSnapshot) {
+    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect, locale: &LocaleSnapshot) {
         if !self.is_open() || area.width == 0 || area.height == 0 {
             return;
         }
@@ -527,5 +516,20 @@ mod tests {
                 assert!(!value.contains(['?', '\u{fffd}']), "{id}: {value}");
             }
         }
+    }
+}
+
+impl crate::file_completion_ui::FileResults for FilePopup {
+    fn query(&self) -> Option<&str> {
+        self.query()
+    }
+    fn includes_ignored(&self) -> bool {
+        self.includes_ignored()
+    }
+    fn set_status(&mut self, status: FilePopupStatus) {
+        self.set_status(status)
+    }
+    fn set_results(&mut self, query: &str, rows: Vec<FileMatch>, status: FilePopupStatus) {
+        self.set_results(query, rows, status)
     }
 }

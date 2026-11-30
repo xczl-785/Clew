@@ -36,9 +36,22 @@ pub(crate) async fn run(
         } else {
             None
         };
+        // Resolve through the same capability-bound factory as TUI. No model or
+        // history is created to enumerate a new project's path suggestions.
+        let permissions = match already_open.as_ref() {
+            Some(port) => port.effective_permissions_snapshot(),
+            None => app
+                .factory
+                .session_permissions(&app.application_root.threads_dir().join("preview"))
+                .ok(),
+        };
+        let files = permissions
+            .and_then(|p| app.factory.file_search_source(p).ok())
+            .map(|s| (s, app.factory.tool_runtime()));
         let transport = Transport::stdio()
             .map_err(|error| error.to_string())?
-            .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone());
+            .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone())
+            .bind_files(files);
         // There is only one successful lazy open. State is moved into that
         // session port so a transport request cannot open a second writer.
         let mut staged = Some((&mut app, &mut owners));

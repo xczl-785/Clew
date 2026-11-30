@@ -36,6 +36,7 @@ pub struct Transport {
     write_started: Arc<Mutex<Option<std::time::Instant>>>,
     repo: Option<String>,
     thread: Option<String>,
+    files: crate::desktop_extensions::FileSuggestions,
     last_id: u64,
     initialized: bool,
     next_event: u64,
@@ -135,6 +136,7 @@ impl Transport {
             write_started,
             repo: None,
             thread: None,
+            files: Default::default(),
             last_id: 0,
             initialized: false,
             next_event: 0,
@@ -144,6 +146,17 @@ impl Transport {
     pub(super) fn bind_identity(mut self, repo: String, thread: Option<String>) -> Self {
         self.repo = Some(repo);
         self.thread = thread;
+        self
+    }
+
+    pub(super) fn bind_files(
+        mut self,
+        source: Option<(
+            codebase_agent::file_search::FileSearchSource,
+            codebase_agent::ToolExecutionRuntime,
+        )>,
+    ) -> Self {
+        self.files = crate::desktop_extensions::FileSuggestions::new(source);
         self
     }
 
@@ -316,9 +329,19 @@ where
                     Ok(json!({"version":wire::VERSION,"repo":transport.repo,"thread":transport.thread,"restored":restored})),
                 )?;
             }
-            Command::Close => return transport.close(request.id).await,
+            Command::Close => {
+                transport.files.quiesce().await;
+                return transport.close(request.id).await;
+            }
             _ if !transport.initialized => {
                 transport.response(request.id, Err("handshake_required"))?
+            }
+            Command::FileCandidates {
+                query,
+                include_ignored,
+            } => {
+                let result = transport.files.poll(query, include_ignored);
+                transport.response(request.id, result)?;
             }
             Command::Ping => transport.response(request.id, Ok(json!({"busy":false})))?,
             Command::Approval {
@@ -339,6 +362,7 @@ where
                         continue;
                     }
                 };
+                transport.files.quiesce().await;
                 if port.is_none() {
                     match prepare().await {
                         Ok(prepared) => port = Some(prepared),
@@ -348,6 +372,19 @@ where
                         }
                     }
                 }
+                // Replace preview permissions with this attached session's immutable
+                // snapshot. A prior scan cannot outlive Start or carry candidates across policies.
+                let source = port.as_ref().and_then(|p| {
+                    let repo =
+                        codebase_agent::RepositoryBinding::new(transport.repo.as_deref()?).ok()?;
+                    let src = codebase_agent::file_search::FileSearchSource::new(
+                        repo,
+                        p.effective_permissions_snapshot()?,
+                    )
+                    .ok()?;
+                    Some((src, p.tool_execution_runtime()))
+                });
+                transport.files = crate::desktop_extensions::FileSuggestions::new(source);
                 transport.response(request.id, Ok(json!({"accepted":true})))?;
                 if !active(
                     &mut transport,
@@ -420,6 +457,7 @@ async fn active<M: Model + Send, T: ToolExecutor, C: Compactor>(
             request = transport.command() => {
                 let Some(request) = request? else { return Ok(false); };
                 let result = match request.command {
+                    Command::FileCandidates {query,..} => Ok(json!({"items":[],"status":if query.is_empty(){"empty"}else{"deferred"}})),
                     Command::Ping => Ok(json!({"busy":true})),
                     Command::Close => {
                         // Stop the active producer first, then fence facts
@@ -820,6 +858,9 @@ mod tests {
                 reader_state: Arc::new(AtomicU8::new(READER_OPEN)),
                 write_started: Arc::new(Mutex::new(None)),
                 last_id: 0,
+                files: Default::default(),
+                repo: None,
+                thread: None,
                 initialized: true,
                 next_event: 0,
             },

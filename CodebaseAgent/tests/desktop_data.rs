@@ -1,0 +1,438 @@
+//! Real one-shot process; never inherit a real CBA home or provider credentials.
+use codebase_agent::{ConversationCatalog, RepositoryBinding, local_data_root::LocalDataRoot};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+struct Case {
+    dir: PathBuf,
+    repo: PathBuf,
+    other: PathBuf,
+    root: LocalDataRoot,
+}
+impl Case {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "cba-desktop-data-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for name in ["home", "repo", "other"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let dir = dir.canonicalize().unwrap();
+        Self {
+            repo: dir.join("repo"),
+            other: dir.join("other"),
+            root: LocalDataRoot::new(dir.join("home/.cba")),
+            dir,
+        }
+    }
+    fn call(&self, req: Value, success: bool) -> Value {
+        self.call_with_env(req, success, &[])
+    }
+    fn call_with_env(&self, req: Value, success: bool, extra: &[(&str, &str)]) -> Value {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_codebase-agent"))
+            .arg("desktop-data")
+            .env_clear()
+            .env("HOME", self.dir.join("home"))
+            .env("USERPROFILE", self.dir.join("home"))
+            .envs(extra.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(c.stdin.take().unwrap(), "{req}").unwrap();
+        let o = c.wait_with_output().unwrap();
+        let data: Value =
+            serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("bad JSON {e}: {:?}", o));
+        assert_eq!(
+            o.status.success(),
+            success,
+            "request={req}, response={data}"
+        );
+        data
+    }
+    fn cat(&self) -> ConversationCatalog {
+        ConversationCatalog::with_data_root(&self.root, RepositoryBinding::new(&self.repo).unwrap())
+            .unwrap()
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn append_rows(path: &std::path::Path, id: &str) {
+    let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+    for (i, event) in [
+        json!({"event":"turn_started"}),
+        json!({"event":"user_message","content":"Original question"}),
+        json!({"event":"assistant_message_committed","content":"Original answer"}),
+        json!({"event":"turn_completed"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut row = event;
+        for (k, v) in [
+            ("schema_version", json!(1)),
+            ("sequence", json!(i + 2)),
+            ("thread_id", json!(id)),
+            ("session_id", json!("s")),
+            ("turn_id", json!(1)),
+        ] {
+            row[k] = v;
+        }
+        writeln!(f, "{row}").unwrap();
+    }
+}
+
+#[test]
+fn empty_project_and_settings_inspection_are_non_mutating() {
+    let c = Case::new();
+    assert_eq!(
+        c.call(json!({"op":"projects"}), true),
+        json!({"projects":[]})
+    );
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo}), true),
+        json!({"threads":[],"nextOffset":null})
+    );
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.repo,"id":"not-here"}), true)["exists"],
+        false
+    );
+    assert_eq!(
+        c.call(json!({"op":"settings","repo":c.repo}), true)["profiles"],
+        json!([])
+    );
+    assert!(!c.root.path().exists());
+}
+
+#[test]
+fn cwd_is_not_authority_read_while_writer_active_and_rename_use_native_title() {
+    let c = Case::new();
+    let cat = c.cat();
+    let store = cat.create("desk-thread").unwrap();
+    let path = store.path();
+    append_rows(path, "desk-thread");
+    let bytes = fs::read(path).unwrap();
+    let time = fs::metadata(path).unwrap().modified().unwrap();
+    assert_eq!(
+        c.call(json!({"op":"projects"}), true),
+        json!({"projects":[{"repo":c.repo}]})
+    );
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo}), true)["threads"][0]["title"],
+        "Original question"
+    );
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.repo,"id":"desk-thread"}), true)["exists"],
+        true
+    );
+    assert_eq!(
+        c.call(json!({"op":"owns","repo":c.other,"id":"desk-thread"}), true)["exists"],
+        false
+    );
+    assert_eq!(
+        c.call(
+            json!({"op":"read","repo":c.other,"id":"desk-thread"}),
+            false
+        )["error"]["code"],
+        "thread_not_found"
+    );
+    assert_eq!(
+        c.call(
+            json!({"op":"read","repo":c.repo,"id":"../desk-thread"}),
+            false
+        )["error"]["code"],
+        "protected_path"
+    );
+    assert_eq!(
+        c.call(
+            json!({"op":"rename","repo":c.repo,"id":"desk-thread","title":"改名   后"}),
+            true
+        )["title"],
+        "改名 后"
+    );
+    assert_eq!(cat.title(path).unwrap().as_deref(), Some("改名 后"));
+    assert_eq!(
+        c.call(
+            json!({"op":"rename","repo":c.repo,"id":"desk-thread","title":""}),
+            true
+        )["title"],
+        "Original question"
+    );
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), time);
+    let mut cursor = Value::Null;
+    let mut pages = Vec::new();
+    loop {
+        let page = c.call(
+            json!({"op":"read","repo":c.repo,"id":"desk-thread","before":cursor,"limit":1}),
+            true,
+        );
+        assert_eq!(page["partialTail"], false);
+        let mut rows = page["entries"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 1);
+        pages.push(rows.pop().unwrap());
+        cursor = page["before"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    pages.reverse();
+    assert!(
+        pages
+            .iter()
+            .any(|e| e["kind"] == "user" && e["text"] == "Original question")
+    );
+    assert!(
+        pages
+            .iter()
+            .any(|e| e["kind"] == "assistant" && e["text"] == "Original answer")
+    );
+    let mut tail = fs::OpenOptions::new().append(true).open(path).unwrap();
+    tail.write_all(b"{\"event\":").unwrap();
+    assert_eq!(
+        c.call(json!({"op":"read","repo":c.repo,"id":"desk-thread"}), true)["partialTail"],
+        true
+    );
+    assert!(fs::read(path).unwrap().ends_with(b"{\"event\":"));
+}
+
+#[test]
+fn damaged_body_is_not_scanned_for_sidebar_and_bad_headers_are_not_imported() {
+    let c = Case::new();
+    let cat = c.cat();
+    let store = cat.create("good-header").unwrap();
+    cat.rename(store.path(), "Display only").unwrap();
+    let mut f = fs::OpenOptions::new()
+        .append(true)
+        .open(store.path())
+        .unwrap();
+    writeln!(f, "not-json").unwrap();
+    fs::write(
+        cat.workspace_dir().join("malformed.jsonl"),
+        vec![b'x'; 200_000],
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(store.path(), cat.workspace_dir().join("external.jsonl")).unwrap();
+    let listed = c.call(json!({"op":"list","repo":c.repo}), true);
+    let threads = listed["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0]["title"], "Display only");
+    assert_eq!(
+        c.call(json!({"op":"read","repo":c.repo,"id":"good-header"}), false)["error"]["code"],
+        "history_unavailable"
+    );
+    assert_eq!(
+        c.call(json!({"op":"list","repo":c.repo,"limit":0}), false)["error"]["code"],
+        "invalid_limit"
+    );
+}
+
+#[test]
+fn settings_are_allowlisted_cas_and_do_not_incidentally_apply_to_other_profiles() {
+    let c = Case::new();
+    fs::create_dir_all(c.root.path()).unwrap();
+    let mut doc: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    doc["models"]["profiles"]["strata-responses"]["responses_reasoning_levels"] =
+        json!(["low", "high"]);
+    doc["models"]["profiles"]["strata"]["visible"] = json!(false);
+    fs::write(c.root.config_path(), doc.to_string()).unwrap();
+    let initial = c.call(json!({"op":"settings","repo":c.repo}), true);
+    assert_eq!(initial["profiles"].as_array().unwrap().len(), 2);
+    let text = initial.to_string();
+    for omitted in [
+        "DEEPSEEK_API_KEY",
+        "127.0.0.1",
+        "extra_body",
+        "https://",
+        "auth",
+        "workspace_write",
+    ] {
+        assert!(!text.contains(omitted), "{omitted}");
+    }
+    let v = &initial["version"];
+    assert_eq!(
+        c.call(
+            json!({"op":"setProfile","repo":c.repo,"profile":"strata","version":v}),
+            false
+        )["error"]["code"],
+        "invalid_profile"
+    );
+    assert_eq!(c.call(json!({"op":"setReasoning","repo":c.repo,"profile":"strata-responses","effort":"max","version":v}),false)["error"]["code"],"undeclared_effort");
+    let changed = c.call(
+        json!({"op":"setProfile","repo":c.repo,"profile":"strata-responses","version":v}),
+        true,
+    );
+    assert_eq!(changed["defaultProfile"], "strata-responses");
+    assert_eq!(
+        c.call(
+            json!({"op":"setPermission","repo":c.repo,"mode":"auto","version":v}),
+            false
+        )["error"]["code"],
+        "version_conflict"
+    );
+    let mode = c.call(
+        json!({"op":"setPermission","repo":c.repo,"mode":"auto","version":changed["version"]}),
+        true,
+    );
+    assert_eq!(mode["permission"], "auto");
+    let r=c.call(json!({"op":"setReasoning","repo":c.repo,"profile":"strata-responses","effort":"high","version":mode["version"]}),true);
+    let p = r["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "strata-responses")
+        .unwrap();
+    assert_eq!(p["reasoning"], json!({"mode":"enabled","effort":"high"}));
+    assert_eq!(p["reasoningLevels"], json!(["low", "high"]));
+    let disk: Value = serde_json::from_slice(&fs::read(c.root.config_path()).unwrap()).unwrap();
+    assert_eq!(
+        disk["models"]["services"]["deepseek"]["auth"],
+        doc["models"]["services"]["deepseek"]["auth"]
+    );
+}
+
+#[test]
+fn sidebar_pages_cursor_and_limited_detail_never_return_the_whole_large_output() {
+    use std::collections::HashSet;
+    let c = Case::new();
+    let cat = c.cat();
+    for i in 0..65 {
+        drop(cat.create(&format!("session-{i:02}")).unwrap());
+    }
+    let id = "session-00";
+    let path = cat.workspace_dir().join(format!("{id}.jsonl"));
+    let f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let mut out = std::io::BufWriter::new(f);
+    let mut sequence = 1;
+    for turn in 1..=96u64 {
+        for row in [
+            json!({"event":"turn_started"}),
+            json!({"event":"user_message","content":format!("turn {turn}")}),
+            json!({"event":"assistant_message_committed","content":if turn==96{"中".repeat(20_000)}else{"A".repeat(32768)}}),
+            json!({"event":"turn_completed"}),
+        ] {
+            sequence += 1;
+            let mut record = row;
+            for (k, v) in [
+                ("schema_version", json!(1)),
+                ("sequence", json!(sequence)),
+                ("thread_id", json!(id)),
+                ("session_id", json!("fixture")),
+                ("turn_id", json!(turn)),
+            ] {
+                record[k] = v;
+            }
+            writeln!(out, "{record}").unwrap();
+        }
+    }
+    drop(out);
+    let t = std::time::Instant::now();
+    let first = c.call(json!({"op":"list","repo":c.repo,"limit":60}), true);
+    let next = c.call(
+        json!({"op":"list","repo":c.repo,"limit":60,"offset":first["nextOffset"]}),
+        true,
+    );
+    assert_eq!(next["nextOffset"], Value::Null);
+    let ids: HashSet<_> = first["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(next["threads"].as_array().unwrap())
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 65);
+    let list_ms = t.elapsed().as_millis();
+    let t = std::time::Instant::now();
+    let page = c.call(json!({"op":"read","repo":c.repo,"id":id,"limit":3}), true);
+    assert!(page["before"].is_u64());
+    assert_eq!(page["entries"].as_array().unwrap().len(), 3);
+    let assistant = page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "assistant")
+        .unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(assistant.starts_with('中'));
+    assert!(assistant.ends_with("[… truncated in preview]"));
+    assert!(page.to_string().len() < 34_000);
+    assert_eq!(page["sequence"], 1 + 96 * 4);
+    eprintln!(
+        "desktop-data synthetic: 65 thread headers, 2 list processes {list_ms}ms; {} bytes, selected tail {}ms, returned {} bytes",
+        fs::metadata(path).unwrap().len(),
+        t.elapsed().as_millis(),
+        page.to_string().len()
+    );
+}
+
+#[test]
+fn credential_diagnostics_report_only_local_presence_not_account_or_service_readiness() {
+    let c = Case::new();
+    let req = json!({"op":"settings","repo":c.repo});
+    let empty = c.call(req.clone(), true);
+    assert_eq!(empty["diagnostic"], "no_visible_profile");
+    assert_eq!(empty["profiles"], json!([]));
+    assert!(!c.root.path().exists());
+    fs::create_dir_all(c.root.path()).unwrap();
+    let mut doc: Value = serde_json::from_str(include_str!("../config.example.json")).unwrap();
+    const NAME: &str = "DESKTOP_TEST_FAKE_KEY";
+    const VALUE: &str = "desktop-fixture-not-a-secret";
+    const REF: &str = "reference-that-must-not-appear";
+    doc["models"]["services"]["deepseek"]["auth"] = json!({"type":"bearer_env","variable":NAME});
+    doc["models"]["services"]["keychain"] = json!({
+        "base_url":"http://127.0.0.1:1/v1", "auth":{"type":"local_credential","reference":REF}
+    });
+    let mut secure = doc["models"]["profiles"]["strata"].clone();
+    secure["service"] = json!("keychain");
+    doc["models"]["profiles"]["secure"] = secure;
+    fs::write(c.root.config_path(), doc.to_string()).unwrap();
+    let status = |doc: &Value, id: &str| -> Value {
+        doc["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["credentialStatus"]
+            .clone()
+    };
+    let absent = c.call(req.clone(), true);
+    assert_eq!(absent["diagnostic"], "configured");
+    assert_eq!(status(&absent, "deepseek"), "env_missing");
+    assert_eq!(status(&absent, "strata"), "not_required");
+    assert_eq!(status(&absent, "secure"), "unknown");
+    assert_eq!(
+        status(
+            &c.call_with_env(req.clone(), true, &[(NAME, "   ")]),
+            "deepseek"
+        ),
+        "env_missing"
+    );
+    let present = c.call_with_env(req, true, &[(NAME, VALUE)]);
+    assert_eq!(status(&present, "deepseek"), "unverified");
+    assert_eq!(present["version"], absent["version"]);
+    let text = present.to_string();
+    for field in [NAME, VALUE, REF, "base_url", "127.0.0.1", "ready", "auth"] {
+        assert!(!text.contains(field), "unexpected projection of {field}");
+    }
+    assert_eq!(
+        fs::read_to_string(c.root.config_path()).unwrap(),
+        doc.to_string()
+    );
+}
