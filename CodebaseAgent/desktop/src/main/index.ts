@@ -16,6 +16,7 @@ import { sameProject } from "./identity.ts";
 import { Peer, query } from "./transport.ts";
 import { DesktopStore } from "./store.ts";
 import { sessionArgs, sessionProfile } from "./session-profile.ts";
+import { readCatalogRevision } from "./catalog-revision.ts";
 import { ProjectSessionGate } from "./project-session-gate.ts";
 import {
   archiveFailureAfterResume,
@@ -181,6 +182,12 @@ function routes() {
         if (typeof r.repo === "string") store.discover(r.repo);
       }
       return store.projects();
+    },
+    catalogRevision: (key, ...extra) => {
+      if (extra.length) throw Error("invalid_revision_request");
+      return readCatalogRevision(key, project, (request) =>
+        query(bin, request),
+      );
     },
     chooseProject: async () => {
       if (!win) return null;

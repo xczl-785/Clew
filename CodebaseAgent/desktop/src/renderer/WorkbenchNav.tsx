@@ -10,16 +10,14 @@ import type { Settings } from "../shared";
 import { Dialog, Icon, Mark } from "./parts";
 import "./nav-polish.css";
 
-export type ThreadAction =
-  "rename" | "favorite" | "hidden" | "archive" | "restore";
-type ProjectAction = "refresh" | "remove";
+export type ThreadAction = "rename" | "favorite" | "archive" | "restore";
+type ProjectAction = "refresh" | "archives" | "remove";
 export type NavThread = {
   key: string;
   id?: string;
   live?: string;
   title: string;
   favorite: boolean;
-  hidden: boolean;
   archived?: boolean;
   selected: boolean;
   activity?: "busy" | "approval";
@@ -44,7 +42,6 @@ type NavProps = {
     action: ThreadAction,
   ) => void;
   onMore: (id: string) => void;
-  onArchiveView: (id: string, archived: boolean) => void;
   onProjectAction: (id: string, action: ProjectAction) => void;
   onNew: () => void;
   onOpen: () => void;
@@ -206,11 +203,7 @@ function RowMenu<Action extends string>({
               onClick={() => {
                 close(true);
                 onAction(action);
-                if (
-                  action === "hidden" ||
-                  action === "archive" ||
-                  action === "restore"
-                )
+                if (action === "archive" || action === "restore")
                   requestAnimationFrame(() => {
                     if (
                       !origin.current?.isConnected &&
@@ -238,18 +231,16 @@ type ThreadMenuProps = {
   title: string;
   ariaLabel?: string;
   favorite: boolean;
-  hidden: boolean;
   archived?: boolean;
   onAction: (action: ThreadAction) => void;
   content?: (triggers: RowTriggers) => React.ReactNode;
 };
 
-/** Genuine archive is shared. Hide/unhide remains an independent desktop choice. */
+/** Desktop uses the shared conversation archive, not a second hide action. */
 export function ThreadMenu({
   title,
   ariaLabel,
   favorite,
-  hidden,
   archived,
   onAction,
   content,
@@ -264,11 +255,6 @@ export function ThreadMenu({
           mark: favorite ? "★" : "☆",
         },
         { action: "archive", label: "归档会话", mark: "⇩" },
-        {
-          action: "hidden",
-          label: hidden ? "在侧栏恢复显示" : "从桌面侧栏隐藏",
-          mark: hidden ? "↶" : "↘",
-        },
       ];
   return (
     <RowMenu
@@ -280,7 +266,12 @@ export function ThreadMenu({
     />
   );
 }
-const projectItems: MenuItem<ProjectAction>[] = [
+const projectItems = (archived: boolean): MenuItem<ProjectAction>[] => [
+  {
+    action: "archives",
+    label: archived ? "返回会话列表" : "查看已归档会话",
+    mark: archived ? "↶" : "⇩",
+  },
   { action: "refresh", label: "刷新会话", mark: "↻" },
   { action: "remove", label: "从桌面移除", mark: "−" },
 ];
@@ -292,7 +283,6 @@ export function WorkbenchNav({
   onThread,
   onThreadAction,
   onMore,
-  onArchiveView,
   onProjectAction,
   onNew,
   onOpen,
@@ -358,7 +348,7 @@ export function WorkbenchNav({
                   label={"管理项目 " + p.label}
                   menuLabel="项目操作"
                   test={"project-menu-" + p.id}
-                  items={projectItems}
+                  items={projectItems(current && !!p.archivedView)}
                   onAction={(action) => onProjectAction(p.id, action)}
                   content={(triggers) => (
                     <button
@@ -380,44 +370,14 @@ export function WorkbenchNav({
               </div>
               {current && (
                 <>
-                  <div
-                    className="nav-thread-filters"
-                    role="group"
-                    aria-label="会话视图"
-                  >
-                    <button
-                      type="button"
-                      data-testid="project-thread-active"
-                      aria-pressed={!p.archivedView}
-                      onClick={() => onArchiveView(p.id, false)}
-                    >
-                      会话
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="project-thread-archived"
-                      aria-pressed={!!p.archivedView}
-                      onClick={() => onArchiveView(p.id, true)}
-                    >
-                      已归档
-                    </button>
-                    <button
-                      type="button"
-                      className="ib nav-list-refresh"
-                      data-testid="project-refresh"
-                      aria-label="刷新会话"
-                      title="刷新会话"
-                      aria-disabled={p.loading || undefined}
-                      onClick={() => {
-                        if (!p.loading) onProjectAction(p.id, "refresh");
-                      }}
-                    >
-                      <Icon n="refresh" size={14} />
-                    </button>
-                  </div>
+                  {p.archivedView && (
+                    <p className="nav-archived-caption">已归档会话</p>
+                  )}
                   <div
                     className="thread-list"
-                    aria-label={p.label + " 的会话"}
+                    aria-label={
+                      p.label + (p.archivedView ? " 的已归档会话" : " 的会话")
+                    }
                     aria-busy={p.loading || undefined}
                   >
                     {p.rows.map((t) => {
@@ -470,7 +430,6 @@ export function WorkbenchNav({
                             <ThreadMenu
                               title={t.title}
                               favorite={t.favorite}
-                              hidden={t.hidden}
                               archived={t.archived}
                               content={row}
                               onAction={(action) =>

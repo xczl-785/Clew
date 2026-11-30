@@ -5,6 +5,7 @@ const call = (name: string, ...args: unknown[]) =>
 const api: DesktopAPI = {
   openWebLink: (...a) => call("openWebLink", ...a),
   projects: () => call("projects"),
+  catalogRevision: (...a) => call("catalogRevision", ...a),
   chooseProject: () => call("chooseProject"),
   removeProject: (...a) => call("removeProject", ...a),
   threads: (...a) => call("threads", ...a),

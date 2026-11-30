@@ -4,11 +4,11 @@ use super::{ConversationCatalogError as Error, archive, valid_thread_id, workspa
 use crate::{JsonlThreadStore, RepositoryBinding, local_data_root::LocalDataRoot};
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const TITLE_BYTES: usize = 16 * 1024;
@@ -84,6 +84,157 @@ fn root_header(path: &Path, partition: &Path) -> Option<(String, PathBuf)> {
         return None;
     }
     Some((h.thread_id, h.repository.root().to_path_buf()))
+}
+
+// Bound the number of directory entries examined, including unrelated entries.
+// This observation never enumerates the contents of a project partition.
+const REVISION_PARTITION_LIMIT: usize = 1024;
+
+#[derive(Debug)]
+pub enum RevisionError {
+    Catalog(Error),
+    Limit,
+}
+
+impl From<Error> for RevisionError {
+    fn from(error: Error) -> Self {
+        Self::Catalog(error)
+    }
+}
+
+#[derive(Serialize)]
+pub struct Revision {
+    pub catalog: String,
+    pub project: Option<String>,
+}
+
+fn hash_time(hash: &mut ring::digest::Context, time: SystemTime) {
+    let (sign, duration) = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => (1, duration),
+        Err(before_epoch) => (0, before_epoch.duration()),
+    };
+    hash.update(&[sign]);
+    hash.update(&duration.as_secs().to_le_bytes());
+    hash.update(&duration.subsec_nanos().to_le_bytes());
+}
+
+fn hash_directory(
+    hash: &mut ring::digest::Context,
+    name: &str,
+    meta: &fs::Metadata,
+) -> Result<(), Error> {
+    hash.update(&(name.len() as u64).to_le_bytes());
+    hash.update(name.as_bytes());
+    hash_time(hash, meta.modified().map_err(ioe)?);
+    // Directory identity and change time cover normal atomic replacement
+    // without looking at file bodies. Other platforms still have mtime and
+    // may expose creation time as an additional discriminator.
+    if let Ok(created) = meta.created() {
+        hash.update(&[1]);
+        hash_time(hash, created);
+    } else {
+        hash.update(&[0]);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        hash.update(&meta.dev().to_le_bytes());
+        hash.update(&meta.ino().to_le_bytes());
+        hash.update(&meta.ctime().to_le_bytes());
+        hash.update(&meta.ctime_nsec().to_le_bytes());
+    }
+    Ok(())
+}
+
+fn finish(hash: ring::digest::Context) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut token = String::with_capacity(64);
+    for &byte in hash.finish().as_ref() {
+        token.push(char::from(HEX[usize::from(byte >> 4)]));
+        token.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    token
+}
+
+/// O(number of managed partitions), plus one selected directory stat.
+/// Creating the first record in an already-existing empty partition changes
+/// that directory's times, not the shared threads root. No JSONL is opened.
+pub fn revision(
+    root: &LocalDataRoot,
+    repo: Option<&RepositoryBinding>,
+) -> Result<Revision, RevisionError> {
+    let app_is_present = match fs::symlink_metadata(root.path()) {
+        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => true,
+        Ok(_) => return Err(Error::InvalidConversationPath.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(ioe(e).into()),
+    };
+    let mut h = ring::digest::Context::new(&ring::digest::SHA256);
+    h.update(b"cba-desktop-catalog-revision-v1");
+    let Some(threads) = (if app_is_present {
+        threads_root(root)?
+    } else {
+        None
+    }) else {
+        return Ok(Revision {
+            catalog: finish(h),
+            project: None,
+        });
+    };
+    if repo.is_some_and(|repo| threads.starts_with(repo.root())) {
+        return Err(Error::StateInsideRepository.into());
+    }
+    let mut rows = BTreeMap::new();
+    for (index, entry) in fs::read_dir(&threads).map_err(ioe)?.enumerate() {
+        if index >= REVISION_PARTITION_LIMIT {
+            return Err(RevisionError::Limit);
+        }
+        let entry = entry.map_err(ioe)?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if name.len() != 16
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            continue;
+        }
+        // DirEntry::metadata does not follow symlinks. Ignore candidates
+        // which disappeared during an observed concurrent directory change.
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(ioe(e).into()),
+        };
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            rows.insert(name, meta);
+        }
+    }
+    for (name, meta) in rows {
+        hash_directory(&mut h, &name, &meta)?;
+    }
+    let project = if let Some(repo) = repo {
+        let key = workspace_key(repo.root());
+        if let Some(path) = direct(&threads.join(&key), &threads, true)? {
+            let meta = fs::symlink_metadata(&path).map_err(ioe)?;
+            if !meta.is_dir() || meta.file_type().is_symlink() {
+                return Err(Error::InvalidConversationPath.into());
+            }
+            let mut one = ring::digest::Context::new(&ring::digest::SHA256);
+            one.update(b"cba-desktop-project-revision-v1");
+            hash_directory(&mut one, &key, &meta)?;
+            Some(finish(one))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    Ok(Revision {
+        catalog: finish(h),
+        project,
+    })
 }
 
 pub fn projects(root: &LocalDataRoot) -> Result<BTreeSet<PathBuf>, Error> {

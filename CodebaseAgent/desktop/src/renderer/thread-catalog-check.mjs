@@ -39,10 +39,15 @@ try {
       sends: 0,
       releases: 0,
       newSession: false,
+      catalogTick: 0,
     };
     window.fixture = fixture;
     let saved = { drafts: {}, archivedThreads: ["p:legacy-hidden"] };
     window.cba = {
+      catalogRevision: async (id) => ({
+        catalog: [fixture.known, fixture.catalogTick].join(":"),
+        project: id ? [fixture.newSession, fixture.archived].join(":") : null,
+      }),
       projects: async () => {
         fixture.refresh++;
         const snapshot = fixture.known && !fixture.removed ? [project] : [];
@@ -144,6 +149,10 @@ try {
   const by = (id) => page.getByTestId(id);
   const menu = (label) =>
     page.getByRole("menuitem", { name: label, exact: true });
+  const setArchivedList = async (show) => {
+    await by("project-menu-p").click();
+    await menu(show ? "查看已归档会话" : "返回会话列表").click();
+  };
   const nativeRemove = async () => {
     await by("project-menu-p").click();
     await menu("从桌面移除").click();
@@ -153,7 +162,6 @@ try {
   await page.getByRole("heading", { name: "打开一个项目" }).waitFor();
   await page.evaluate(() => {
     window.fixture.known = true;
-    window.dispatchEvent(new Event("focus"));
   });
   await by("project-p").waitFor();
   assert.equal(
@@ -170,15 +178,19 @@ try {
   await page.evaluate(() => {
     window.fixture.newSession = true;
   });
-  await by("project-p").click();
   await by("thread-B").waitFor();
   assert.equal(await by("composer-input").inputValue(), "saved independently");
-  assert.equal(await by("thread-legacy-hidden").count(), 0);
+  await by("thread-legacy-hidden").waitFor();
+  assert.equal(await by("project-refresh").count(), 0);
+  assert.equal(await by("project-thread-active").count(), 0);
+  assert.equal(await by("project-thread-archived").count(), 0);
+  await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
+  assert.equal(await menu("从桌面侧栏隐藏").count(), 0);
+  await page.keyboard.press("Escape");
   const reads = await page.evaluate(() => window.fixture.historyRead);
   await page.evaluate(() => {
     window.fixture.archived = true;
   });
-  await by("project-refresh").click();
   await by("archived-readonly").waitFor();
   assert.equal(await by("composer-input").isEnabled(), false);
   assert.equal(
@@ -192,7 +204,7 @@ try {
       .isVisible(),
   );
   assert.equal(await by("resume-session").count(), 0);
-  await by("project-thread-archived").click();
+  await setArchivedList(true);
   await by("thread-A").click();
   await by("archived-readonly").waitFor();
   assert.equal(await by("composer-input").inputValue(), "saved independently");
@@ -203,7 +215,7 @@ try {
     })
     .click();
   await menu("恢复会话").click();
-  await by("project-thread-active").click();
+  await setArchivedList(false);
   await by("thread-A").waitFor();
   await page.waitForFunction(
     () =>
@@ -247,15 +259,12 @@ try {
   await page.getByRole("button", { name: "整理当前会话", exact: true }).click();
   await menu("归档会话").click();
   await by("archive-lock-conflict").waitFor();
-  await by("project-refresh").click();
-  await by("writer-conflict").waitFor({ state: "detached" });
-  await by("archive-lock-conflict").waitFor({ state: "detached" });
   await page.evaluate(() => {
     window.fixture.externalWriter = false;
   });
   assert.ok(
     await unobstructed(),
-    "ordinary pointer resumes after real release/refresh",
+    "ordinary pointer resumes after real release",
   );
   await send.click();
   await by("release-session").waitFor();
@@ -292,8 +301,10 @@ try {
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await by("release-session").click();
   await by("release-session").waitFor({ state: "detached" });
-  await page.evaluate(() => (window.fixture.holdDiscovery = true));
-  await by("projects-refresh").click();
+  await page.evaluate(() => {
+    window.fixture.holdDiscovery = true;
+    window.fixture.catalogTick++;
+  });
   await page.waitForFunction(() => window.fixture.stalled);
   await nativeRemove();
   await by("project-p").waitFor({ state: "detached" });
@@ -322,7 +333,7 @@ try {
       passed: true,
       checks: [
         "foreground discovery without selection",
-        "same-project refresh preserves draft",
+        "visible same-project automatic discovery preserves draft",
         "external archive state-only refresh",
         "archived history is readable/no send",
         "restore does not open",

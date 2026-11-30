@@ -29,6 +29,9 @@ const MAX_SNAPSHOT_BYTES: u64 = 64 * 1024 * 1024;
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Query {
     Projects,
+    CatalogRevision {
+        repo: Option<PathBuf>,
+    },
     List {
         repo: PathBuf,
         archived: Option<bool>,
@@ -132,6 +135,9 @@ pub(crate) fn run(root: Option<&LocalDataRoot>) -> ExitCode {
                     "This conversation is too large for a validated desktop snapshot."
                 }
                 "history_unavailable" => "Conversation history could not be validated.",
+                "revision_limit" => {
+                    "The number of catalog directories exceeds the revision probe limit."
+                }
                 "protected_path" => "The selected location is not a valid managed CBA path.",
                 "busy" => "Another process is saving configuration. Retry after it finishes.",
                 _ => "The requested local data is unavailable or the request is invalid.",
@@ -171,6 +177,14 @@ fn execute(root: &LocalDataRoot, req: Query) -> Reply {
         Query::Projects => Ok(
             json!({"projects":catalog::projects(root).map_err(error)?.into_iter().map(|repo|json!({"repo":repo})).collect::<Vec<_>>()}),
         ),
+        Query::CatalogRevision { repo } => {
+            let repo = repo.as_deref().map(binding).transpose()?;
+            let revision = catalog::revision(root, repo.as_ref()).map_err(|e| match e {
+                catalog::RevisionError::Limit => "revision_limit",
+                catalog::RevisionError::Catalog(e) => error(e),
+            })?;
+            Ok(json!(revision))
+        }
         Query::List {
             repo,
             archived,

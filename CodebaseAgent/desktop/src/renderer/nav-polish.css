@@ -317,32 +317,10 @@
 .nav-project-wrap .nav-thread-more {
   color: var(--muted);
 }
-.nav-thread-filters {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin: 2px 0 var(--desk-4) var(--desk-12);
-  color: var(--muted);
-}
-.nav-thread-filters > button {
-  min-height: 28px;
+.nav-archived-caption {
+  margin: var(--desk-4) 0 var(--desk-4) 17px;
   font-size: 12px;
-  padding: 4px 6px;
-  white-space: nowrap;
-}
-.nav-thread-filters button[aria-pressed="true"] {
-  background: transparent;
-  color: var(--text-primary);
-  box-shadow: inset 0 -1px var(--border-control);
-  font-weight: 600;
-}
-.nav-thread-filters .nav-list-refresh {
-  width: 28px;
-  height: 28px;
-  margin-inline-start: auto;
-}
-.nav-thread-filters .nav-list-refresh[aria-disabled="true"] {
-  opacity: 0.55;
+  color: var(--muted);
 }
 .project-remove-card {
   padding: 0 16px 15px;

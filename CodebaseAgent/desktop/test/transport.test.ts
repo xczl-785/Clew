@@ -21,6 +21,7 @@ import { sameProject } from "../src/main/identity.ts";
 import { DesktopStore, checkedUI } from "../src/main/store.ts";
 import { ProjectSessionGate } from "../src/main/project-session-gate.ts";
 import { sessionProfile, sessionArgs } from "../src/main/session-profile.ts";
+import { readCatalogRevision } from "../src/main/catalog-revision.ts";
 import {
   archiveFailureAfterResume,
   observeArchiveState,
@@ -165,6 +166,106 @@ test("startup args preserve the normal default and the exact managed resume pref
     "thread_already_active",
   );
 });
+
+test("catalog revision is a read-only opaque hint for an optionally registered project", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "cba-revision-host-"));
+  try {
+    const store = new DesktopStore(path.join(dir, "desktop"));
+    const project = await store.register(dir);
+    await store.saveUI({ drafts: { [project.id]: "untouched" } });
+    const before = await readFile(store.file);
+    const catalog = "0".repeat(64),
+      revision = "a".repeat(64);
+    let calls = 0;
+    const call = (key?: unknown) =>
+      readCatalogRevision(
+        key,
+        (id) => store.get(id),
+        async (request) => {
+          calls++;
+          assert.deepEqual(
+            request,
+            key === undefined
+              ? { op: "catalogRevision" }
+              : { op: "catalogRevision", repo: project.path },
+          );
+          return {
+            catalog,
+            project: key === undefined ? null : revision,
+            repo: project.path,
+            extra: { thread: "do not project this" },
+          };
+        },
+      );
+    assert.deepEqual(await call(), { catalog, project: null });
+    assert.deepEqual(await call(project.id), { catalog, project: revision });
+    for (const key of ["", " ", null, {}, false, project.path, "0".repeat(33)])
+      await assert.rejects(call(key), /invalid_project_id/);
+    await assert.rejects(call("f".repeat(32)), /unknown_project/);
+    assert.equal(
+      calls,
+      2,
+      "invalid/unregistered selectors never spawn the data query",
+    );
+
+    const failure = new Error("revision_limit");
+    await assert.rejects(
+      readCatalogRevision(
+        project.id,
+        (id) => store.get(id),
+        async () => {
+          throw failure;
+        },
+      ),
+      (error: unknown) => error === failure,
+    );
+    assert.deepEqual(
+      await readCatalogRevision(
+        project.id,
+        (id) => store.get(id),
+        async () => ({ catalog, project: null }),
+      ),
+      { catalog, project: null },
+    );
+    assert.deepEqual(store.projects(), [project]);
+    assert.equal(store.ui().drafts[project.id], "untouched");
+    assert.deepEqual(await readFile(store.file), before);
+    await store.remove(project.id);
+    await assert.rejects(call(project.id), /unknown_project/);
+    assert.equal(calls, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("missing, path-like and out-of-scope revision replies are rejected", async () => {
+  const catalog = "0".repeat(64),
+    revision = "a".repeat(64),
+    good = { catalog, project: revision };
+  const lookup = () => ({ path: process.cwd() });
+  for (const raw of [
+    null,
+    [],
+    {},
+    { catalog },
+    { catalog: "/Users/project", project: null },
+    { catalog: catalog.toUpperCase().replace("0", "A"), project: null },
+    { catalog: "1".repeat(65), project: null },
+    { catalog, project: "/Volumes/private-project" },
+    { catalog, project: true },
+    { catalog, project: revision + "\n" },
+  ]) {
+    await assert.rejects(
+      readCatalogRevision("f".repeat(32), lookup, async () => raw),
+      /invalid_catalog_revision/,
+    );
+  }
+  await assert.rejects(
+    readCatalogRevision(undefined, lookup, async () => good),
+    /invalid_catalog_revision/,
+  );
+});
+
 test("lightweight archive projection does not mistake unknown state for active", async () => {
   assert.equal(
     await observeArchiveState(async () => ({ exists: true })),

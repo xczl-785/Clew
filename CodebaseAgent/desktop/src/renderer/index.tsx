@@ -134,7 +134,6 @@ function Conversation({
   queueBusy,
   manage,
   favorite,
-  hidden,
   pauseQueue,
 }: {
   v: View | undefined;
@@ -168,7 +167,6 @@ function Conversation({
   queueBusy: boolean;
   manage: (action: ThreadAction) => void;
   favorite: boolean;
-  hidden: boolean;
   pauseQueue: (id: string) => void;
 }) {
   const s = useLive(v?.sid),
@@ -428,7 +426,6 @@ function Conversation({
               title={title}
               ariaLabel="整理当前会话"
               favorite={favorite}
-              hidden={hidden}
               archived={archived}
               onAction={manage}
             />
@@ -843,7 +840,6 @@ function App() {
       name: string;
       projectId: string;
     } | null>(null),
-    [showHidden, setShowHidden] = useState(false),
     [menuName, setMenuName] = useState("");
   const [projects, setProjects] = useState<Project[]>([]),
     [pid, setPid] = useState(""),
@@ -895,7 +891,13 @@ function App() {
     refreshingAt = useRef(new Map<string, number>()),
     archiveJobs = useRef(new Set<string>()),
     pageRefs = useRef<Record<string, Page>>({}),
-    liveSelection = useRef({ pid, sel });
+    liveSelection = useRef({ pid, sel }),
+    observedCatalog = useRef<{
+      catalog?: { value: string; confirmed: boolean };
+      projects: Map<string, { value: string | null; confirmed: boolean }>;
+    }>({ projects: new Map() }),
+    synchronizeCatalog = useRef<() => Promise<void>>(async () => {}),
+    pendingArchiveProbe = useRef<string | null>(null);
   liveSelection.current = { pid, sel };
   const archiveView = (id: string) => !!archiveTabs[id];
   const viewRefs = useRef(views);
@@ -992,7 +994,12 @@ function App() {
     return () =>
       canReadProject(id) && (projectLifecycle.current.get(id) || 0) === value;
   };
-  const page = async (id: string, offset = 0, archived = false) => {
+  const page = async (
+    id: string,
+    offset = 0,
+    archived = false,
+    quiet = false,
+  ) => {
     if (!canReadProject(id)) return;
     const key = catalogKey(id, archived);
     if (listFlights.current.has(key)) return;
@@ -1011,13 +1018,15 @@ function App() {
             read,
             valid,
           );
-      if (valid() && next)
+      if (valid() && next) {
         updatePages((old) => ({
           ...old,
           [key]: offset ? appendThreadPages(old[key], next) : next,
         }));
+        return true;
+      }
     } catch (e) {
-      if (valid()) fail(apiError(e));
+      if (valid() && !quiet) fail(apiError(e));
     } finally {
       if (current()) {
         listFlights.current.delete(key);
@@ -1029,27 +1038,29 @@ function App() {
     const view = viewRefs.current[key];
     if (
       !view?.tid ||
-      view.busy ||
       view.pid !== id ||
       (view.sid && live(view.sid).status !== "closed") ||
-      !canReadProject(id) ||
-      archiveJobs.current.has(byThread(id, view.tid))
+      !canReadProject(id)
     )
-      return;
+      return true;
+    if (view.busy || archiveJobs.current.has(byThread(id, view.tid)))
+      return false;
     const tid = view.tid;
     const valid = knownLifetime(id);
     const current = stateEpoch.current.begin(byThread(id, tid));
     try {
       const archiveState = await api.archiveState(id, tid);
-      if (current() && valid())
-        patchView(key, (old) =>
-          old.tid === tid && old.archiveState !== archiveState
-            ? { ...old, archiveState }
-            : old,
-        );
+      if (!current() || !valid()) return false;
+      patchView(key, (old) =>
+        old.tid === tid && old.archiveState !== archiveState
+          ? { ...old, archiveState }
+          : old,
+      );
+      return true;
     } catch {
       // Keep previously loaded text and its last known state. The write bridge
       // still enforces authoritative archive/lock checks before opening.
+      return false;
     }
   };
   const refreshProject = (
@@ -1070,7 +1081,7 @@ function App() {
       void readArchiveState(id, selected.sel);
     }
   };
-  const discoverProjects = async (force = false) => {
+  const discoverProjects = async (force = false, report = force) => {
     const gate = discovery.current;
     if (
       gate.busy ||
@@ -1092,10 +1103,64 @@ function App() {
         );
         return extra.length ? [...old, ...extra] : old;
       });
+      return true;
     } catch (e) {
-      if (force && epoch === registryEpoch.current) fail(apiError(e));
+      if (report && epoch === registryEpoch.current) fail(apiError(e));
     } finally {
       gate.busy = false;
+    }
+  };
+  synchronizeCatalog.current = async () => {
+    if (isAdd || removing.current) return;
+    const id = liveSelection.current.pid;
+    const epoch = registryEpoch.current;
+    const stillRegistered = () =>
+      registryEpoch.current === epoch && !removing.current;
+    try {
+      const stamp = await api.catalogRevision(id || undefined);
+      if (!stillRegistered()) return;
+      const known = observedCatalog.current;
+      const previousCatalog = known.catalog;
+      const sameCatalog = stamp.catalog === previousCatalog?.value;
+      // A directory entry can be created before its header is readable. Read
+      // once again after a changed token has had a full quiet pulse to settle.
+      if (
+        (!sameCatalog || !previousCatalog?.confirmed) &&
+        (await discoverProjects(true, false)) &&
+        stillRegistered()
+      )
+        known.catalog = { value: stamp.catalog, confirmed: sameCatalog };
+      if (!id || liveSelection.current.pid !== id || !stillRegistered()) return;
+      const archived = archiveView(id);
+      const key = catalogKey(id, archived);
+      const previousProject = known.projects.get(key);
+      const sameProject = stamp.project === previousProject?.value;
+      if (
+        !(sameProject && previousProject?.confirmed) &&
+        !listFlights.current.has(key) &&
+        (await page(id, 0, archived, true)) &&
+        stillRegistered()
+      ) {
+        known.projects.set(key, {
+          value: stamp.project,
+          confirmed: sameProject,
+        });
+        const selected = liveSelection.current;
+        if (selected.pid === id) pendingArchiveProbe.current = selected.sel;
+      }
+      const selected = liveSelection.current;
+      const pending = pendingArchiveProbe.current;
+      if (!pending) return;
+      if (pending !== selected.sel) pendingArchiveProbe.current = null;
+      else if (
+        selected.pid === id &&
+        !historyBusy[pending] &&
+        (await readArchiveState(id, pending))
+      )
+        pendingArchiveProbe.current = null;
+    } catch {
+      // A transient probe failure cannot clear or replace the visible catalog.
+      // The next visible pulse retries; startup, focus and navigation also reconcile.
     }
   };
   const blankFor = (id: string) => {
@@ -1229,6 +1294,40 @@ function App() {
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
   }, [pid, archiveTabs, historyBusy, isAdd, hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    let stopped = false;
+    let busy = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (!stopped) timer = setTimeout(pulse, 4000);
+    };
+    const pulse = async () => {
+      if (stopped || busy) return;
+      clearTimeout(timer);
+      if (document.visibilityState === "hidden") {
+        schedule();
+        return;
+      }
+      busy = true;
+      try {
+        await synchronizeCatalog.current();
+      } finally {
+        busy = false;
+        schedule();
+      }
+    };
+    const visibility = () => {
+      if (document.visibilityState === "visible") void pulse();
+    };
+    schedule();
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [hydrated]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented) return;
@@ -1794,13 +1893,15 @@ function App() {
         void page(id, 0, true);
       setCatalogNotice(
         archive
-          ? "会话已归档，可在项目的「已归档」里恢复。"
-          : "会话已恢复，可在项目的「会话」列表继续。",
+          ? "会话已归档，可从项目菜单查看并恢复。"
+          : "会话已恢复，可在项目会话列表继续。",
       );
       requestAnimationFrame(() => {
         if (document.activeElement === document.body)
           document
-            .querySelector<HTMLButtonElement>('[data-testid="project-refresh"]')
+            .querySelector<HTMLButtonElement>(
+              '.nav-project-row[aria-current="true"]',
+            )
             ?.focus({ preventScroll: true });
       });
     } catch (e) {
@@ -1918,19 +2019,18 @@ function App() {
       editMeta("thread", id, name, pid);
       return;
     }
-    const field = action === "favorite" ? "favoriteThreads" : "archivedThreads";
     const key = byThread(pid, id);
     setLocal((old) => {
-      const items = old[field] || [];
+      const items = old.favoriteThreads || [];
       return {
         ...old,
-        [field]: items.includes(key)
+        favoriteThreads: items.includes(key)
           ? items.filter((x) => x !== key)
           : [...items, key],
       };
     });
   };
-  const sideRows = (proj: Project, includeHidden = false, archived = false) => {
+  const sideRows = (proj: Project, archived = false) => {
     const owned = archived
         ? []
         : Object.values(views).filter(
@@ -1961,16 +2061,8 @@ function App() {
           archived,
           title: row.title,
           favorite: ui.favoriteThreads?.includes(k) || false,
-          hidden: ui.archivedThreads?.includes(k) || false,
         };
       })
-      .filter(
-        (r) =>
-          archived ||
-          includeHidden ||
-          !r.hidden ||
-          (!!r.live && live(r.live).asks.length > 0),
-      )
       .sort((a, b) => Number(b.favorite) - Number(a.favorite));
   };
   const goRow = (proj: Project, row: ReturnType<typeof sideRows>[number]) => {
@@ -1983,7 +2075,6 @@ function App() {
   };
   const openSearch = () => {
     setFilter("");
-    setShowHidden(false);
     dialog("search");
   };
   useEffect(() => {
@@ -2053,7 +2144,7 @@ function App() {
                 loading: !!pendingPages[key],
                 hasMore: pages[key]?.nextOffset != null,
                 archivedView,
-                rows: sideRows(pr, false, archivedView).map((r) => {
+                rows: sideRows(pr, archivedView).map((r) => {
                   const state = r.live ? live(r.live) : null;
                   return {
                     ...r,
@@ -2083,7 +2174,7 @@ function App() {
             onThread={(id, key) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, true, archiveView(id)).find(
+                const row = sideRows(pr, archiveView(id)).find(
                   (x) => x.key === key,
                 );
                 if (row) goRow(pr, row);
@@ -2092,15 +2183,11 @@ function App() {
             onThreadAction={(id, key, action) => {
               const pr = projects.find((x) => x.id === id);
               if (pr) {
-                const row = sideRows(pr, true, archiveView(id)).find(
+                const row = sideRows(pr, archiveView(id)).find(
                   (x) => x.key === key,
                 );
                 if (row) threadAction(id, row.id, row.title, action);
               }
-            }}
-            onArchiveView={(id, archived) => {
-              setArchiveTabs((old) => ({ ...old, [id]: archived }));
-              refreshProject(id, archived, true);
             }}
             onProjectAction={(id, action) => {
               if (action === "refresh") {
@@ -2108,7 +2195,14 @@ function App() {
                 refreshProject(id, archiveView(id), true);
               } else {
                 const pr = projects.find((x) => x.id === id);
-                if (pr) askRemove(id, ui.projectLabels?.[id] || pr.name);
+                if (!pr) return;
+                if (action === "archives") {
+                  const archived = id !== pid || !archiveView(id);
+                  if (id !== pid) navigateProject(pr);
+                  setArchiveTabs((old) => ({ ...old, [id]: archived }));
+                  openNav(true);
+                  refreshProject(id, archived, true);
+                } else askRemove(id, ui.projectLabels?.[id] || pr.name);
               }
             }}
             onMore={(id) => {
@@ -2145,7 +2239,6 @@ function App() {
           if (window.innerWidth <= 750) openNav(false);
         }}
         favorite={!!ui.favoriteThreads?.includes(dk)}
-        hidden={!!ui.archivedThreads?.includes(dk)}
         projectOpening={isAdd}
         project={
           p ? { ...p, name: ui.projectLabels?.[p.id] || p.name } : undefined
@@ -2326,7 +2419,7 @@ function App() {
         <Dialog
           label="查找会话"
           size="regular"
-          description="按标题查找已载入的活动会话。归档会话可在项目的「已归档」查看。"
+          description="按标题查找已载入的活动会话。可从项目菜单查看归档会话。"
           close={() => dialog("")}
         >
           <label className="search-box">
@@ -2339,17 +2432,9 @@ function App() {
               onChange={(e) => setFilter(e.target.value)}
             />
           </label>
-          <label className="search-hidden">
-            <input
-              type="checkbox"
-              checked={showHidden}
-              onChange={(e) => setShowHidden(e.target.checked)}
-            />
-            包含在桌面隐藏的会话
-          </label>
           <div className="search-results">
             {projects.flatMap((pr) =>
-              sideRows(pr, showHidden)
+              sideRows(pr)
                 .filter((r) =>
                   r.title.toLowerCase().includes(filter.toLowerCase()),
                 )
@@ -2361,7 +2446,7 @@ function App() {
                 )),
             )}
             {!projects.some((pr) =>
-              sideRows(pr, showHidden).some((r) =>
+              sideRows(pr).some((r) =>
                 r.title.toLowerCase().includes(filter.toLowerCase()),
               ),
             ) && <p className="minor">没有匹配的已载入会话。</p>}

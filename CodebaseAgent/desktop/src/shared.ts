@@ -1,4 +1,5 @@
 export type Project = { id: string; path: string; name: string };
+export type CatalogRevision = { catalog: string; project: string | null };
 export type Page = {
   threads: { id: string; title: string; updatedAt: number }[];
   nextOffset: number | null;
@@ -113,6 +114,7 @@ export type Decision = "once" | "deny" | "abort";
 export interface DesktopAPI {
   openWebLink(url: string): Promise<void>;
   projects(): Promise<Project[]>;
+  catalogRevision(projectId?: string): Promise<CatalogRevision>;
   chooseProject(): Promise<Project | null>;
   removeProject(projectId: string): Promise<Project[]>;
   threads(
