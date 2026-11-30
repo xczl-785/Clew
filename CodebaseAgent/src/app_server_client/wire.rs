@@ -22,6 +22,10 @@ pub enum Command {
     Hello {
         version: u64,
     },
+    /// Metadata-only handshake for UIs using the separate read-only history projection.
+    HelloIdentity {
+        version: u64,
+    },
     Ping,
     Start {
         input_id: String,

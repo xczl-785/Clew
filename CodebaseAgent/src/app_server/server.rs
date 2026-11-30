@@ -34,6 +34,8 @@ pub struct Transport {
     writer_closed: oneshot::Receiver<()>,
     reader_state: Arc<AtomicU8>,
     write_started: Arc<Mutex<Option<std::time::Instant>>>,
+    repo: Option<String>,
+    thread: Option<String>,
     last_id: u64,
     initialized: bool,
     next_event: u64,
@@ -131,10 +133,18 @@ impl Transport {
             writer_closed,
             reader_state,
             write_started,
+            repo: None,
+            thread: None,
             last_id: 0,
             initialized: false,
             next_event: 0,
         })
+    }
+
+    pub(super) fn bind_identity(mut self, repo: String, thread: Option<String>) -> Self {
+        self.repo = Some(repo);
+        self.thread = thread;
+        self
     }
 
     fn validate(&mut self, request: &Request) -> io::Result<()> {
@@ -292,15 +302,18 @@ where
             return Ok(());
         };
         match request.command {
-            Command::Hello { version } if !transport.initialized && version == wire::VERSION => {
+            Command::Hello { version } | Command::HelloIdentity { version }
+                if !transport.initialized && version == wire::VERSION =>
+            {
+                let metadata_only = matches!(request.command, Command::HelloIdentity { .. });
                 transport.initialized = true;
-                let restored = port.as_mut().and_then(SessionPort::take_initial_view).map(|view| {
+                let restored = port.as_mut().and_then(SessionPort::take_initial_view).filter(|_| !metadata_only).map(|view| {
                     json!({"history_entries":view.history_entries,
                         "conversation":view.conversation.into_iter().map(snapshot_item).collect::<Vec<_>>()})
                 });
                 transport.response(
                     request.id,
-                    Ok(json!({"version":wire::VERSION,"restored":restored})),
+                    Ok(json!({"version":wire::VERSION,"repo":transport.repo,"thread":transport.thread,"restored":restored})),
                 )?;
             }
             Command::Close => return transport.close(request.id).await,

@@ -36,7 +36,9 @@ pub(crate) async fn run(
         } else {
             None
         };
-        let transport = Transport::stdio().map_err(|error| error.to_string())?;
+        let transport = Transport::stdio()
+            .map_err(|error| error.to_string())?
+            .bind_identity(app.repository_root.clone(), app.runtime.thread_id.clone());
         // There is only one successful lazy open. State is moved into that
         // session port so a transport request cannot open a second writer.
         let mut staged = Some((&mut app, &mut owners));

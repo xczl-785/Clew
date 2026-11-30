@@ -110,6 +110,17 @@ async fn subprocess_request_correlation_and_stale_commands_without_a_model() {
         .await
         .unwrap();
     assert_eq!(hello["version"], VERSION);
+    assert_eq!(
+        hello["repo"],
+        fixture
+            .0
+            .join("repo")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    assert!(hello["thread"].is_null());
     let handle = client.handle();
     let (a, b) = bounded(async {
         tokio::join!(client.request(Command::Ping), handle.request(Command::Ping))
@@ -288,6 +299,27 @@ async fn slow_presentation_over_real_subprocess_preserves_replies_and_committed_
     );
     bounded(restored.request(Command::Close)).await.unwrap();
     bounded(restored.close()).await.unwrap();
+    let metadata = Client::spawn(fixture.process_for(Some(thread)), 2).unwrap();
+    let identity = bounded(metadata.request(Command::HelloIdentity { version: VERSION }))
+        .await
+        .unwrap();
+    assert_eq!(identity["thread"], thread);
+    assert_eq!(
+        identity["repo"],
+        fixture
+            .0
+            .join("repo")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    assert!(
+        identity["restored"].is_null(),
+        "desktop history is read separately"
+    );
+    bounded(metadata.request(Command::Close)).await.unwrap();
+    bounded(metadata.close()).await.unwrap();
 }
 
 #[tokio::test]
